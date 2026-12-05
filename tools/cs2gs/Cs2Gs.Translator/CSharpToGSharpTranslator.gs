@@ -443,7 +443,6 @@ partial class CSharpToGSharpTranslator {
             this.semanticOnlyAbstractTypes
         )
         visitor.PreallocatePartialAggregates()
-        visitor.ReportObliviousContainerFlowDiagnostics(root.SyntaxTree)
         let fileAttributes = if this.includeFileAttributes {
             visitor.MapFileAttributes(
                 root.AttributeLists.Where(
@@ -530,6 +529,13 @@ partial class CSharpToGSharpTranslator {
         // Top-level statements are appended after every declaration so the program
         // entry runs with all package types and funcs already in scope.
         members.AddRange(trailingStatements)
+        visitor.ReportObliviousContainerFlowDiagnostics(
+            root.SyntaxTree,
+            unitDeclarations,
+            globalStatements,
+            hasNativeTopLevelStatements,
+            this.packageFilter
+        )
         visitor.ReportDroppedGsaPragmas(
             root,
             allTopLevelDeclarations,

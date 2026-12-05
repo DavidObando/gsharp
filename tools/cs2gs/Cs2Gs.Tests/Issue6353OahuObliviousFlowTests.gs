@@ -2190,6 +2190,164 @@ namespace Corpus.Issue6353EchoMethodGroupInput
         )
     }
 
+    @Fact
+    func ReviewRound7Regressions_ContainerElementLambdaSink_SingletonContainerCallers_AndPackageFilterDiagnostics() {
+        // 1. Execution regression: lambdas inside array and list initializers must resolve
+        // their containing element's finalized delegate contract so `() => value` does not
+        // emit a throwing `value!!`.
+        let containerLambdaRendered = Render(`using System;
+using System.Collections.Generic;
+
+namespace Corpus.Issue6353ContainerElementLambdaExec
+{
+    public class Host
+    {
+        private static string TakeArray(Func<string>[] callbacks)
+        {
+            var r = callbacks[0]();
+            return r == null ? "arr-ok" : r;
+        }
+
+        private static string TakeList(List<Func<string>> callbacks)
+        {
+            var r = callbacks[0]();
+            return r == null ? "list-ok" : r;
+        }
+
+        public static string Run()
+        {
+            string value = null;
+            var r1 = TakeArray(new Func<string>[] { () => value });
+            var r2 = TakeList(new List<Func<string>> { () => value });
+            return r1 + ":" + r2;
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.DoesNotContain("value!!", containerLambdaRendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            containerLambdaRendered,
+            "Console.WriteLine(Corpus.Issue6353ContainerElementLambdaExec.Host.Run())",
+            "arr-ok:list-ok"
+        )
+
+        // 2a. Separate callers passing singleton arrays with a fixed `Task<string>` method group
+        // and a null-returning async lambda must freeze the shared `Func<Task<string>>[]` sink
+        // and report Unsupported.
+        let singletonArrayDiags = TranslateDiagnostics(`using System;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353SingletonArrayCallers
+{
+    public class Host
+    {
+#nullable enable
+        public static Task<string> FixedNonNull() => Task.FromResult("ok");
+#nullable disable
+
+        public void Run(Func<Task<string>>[] callbacks) { _ = callbacks; }
+
+        public void CallFixed()
+        {
+            Run(new Func<Task<string>>[] { FixedNonNull });
+        }
+
+        public void CallNullable()
+        {
+            Run(new Func<Task<string>>[] { async () => { await Task.Yield(); return null; } });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(singletonArrayDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // 2b. Separate callers passing singleton list initializers with a fixed `Task<string>`
+        // method group and a null-returning async lambda must likewise freeze and report Unsupported.
+        let singletonListDiags = TranslateDiagnostics(`using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+namespace Corpus.Issue6353SingletonListCallers
+{
+    public class Host
+    {
+#nullable enable
+        public static Task<string> FixedNonNull() => Task.FromResult("ok");
+#nullable disable
+
+        public void Run(List<Func<Task<string>>> callbacks) { _ = callbacks; }
+
+        public void CallFixed()
+        {
+            Run(new List<Func<Task<string>>> { FixedNonNull });
+        }
+
+        public void CallNullable()
+        {
+            Run(new List<Func<Task<string>>> { async () => { await Task.Yield(); return null; } });
+        }
+    }
+}
+`, nullable: NullableContextOptions.Disable)
+        Assert.Contains(singletonListDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // 3. Two-package file translated with `packageFilter`: a frozen callback conflict
+        // confined to `Second` must NOT leak an `Unsupported` diagnostic into `First`,
+        // and MUST still be reported when translating `Second`.
+        let multiNamespaceSource = `using System;
+using System.Threading.Tasks;
+
+namespace First
+{
+    public class Clean
+    {
+        public int Value() => 42;
+    }
+}
+
+namespace Second
+{
+    public class Conflicting
+    {
+#nullable enable
+        public static Task<string> FixedNonNull() => Task.FromResult("ok");
+#nullable disable
+
+        public void Run(Func<Task<string>> cb) { _ = cb; }
+
+        public void Drive()
+        {
+            Run(FixedNonNull);
+            Run(async () => { await Task.Yield(); return null; });
+        }
+    }
+}
+`
+        let multiProject = LoadProject(
+            multiNamespaceSource,
+            "Test6353PackageFilter",
+            NullableContextOptions.Disable,
+            nil
+        )
+        let multiDoc = Assert.Single(multiProject.Documents)
+
+        let firstCtx = TranslationContext(multiProject.Compilation, multiDoc.SemanticModel, multiDoc.FilePath)
+        let firstTranslator = CSharpToGSharpTranslator(packageFilter: "First", includeGlobalNamespace: true)
+        let _ = firstTranslator.TranslateDocument(multiDoc, firstCtx)
+        Assert.DoesNotContain(
+            firstCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        let secondCtx = TranslationContext(multiProject.Compilation, multiDoc.SemanticModel, multiDoc.FilePath)
+        let secondTranslator = CSharpToGSharpTranslator(packageFilter: "Second", includeGlobalNamespace: false)
+        let _ = secondTranslator.TranslateDocument(multiDoc, secondCtx)
+        Assert.Contains(
+            secondCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+    }
+
     shared {
         private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
             let peStream = MemoryStream()

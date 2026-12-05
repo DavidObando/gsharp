@@ -298,19 +298,47 @@ partial class CSharpToGSharpTranslator {
             (compilation Compilation) -> this.CollectObliviousContainerFlow(compilation)
         )
 
-        internal func ReportObliviousContainerFlowDiagnostics(tree SyntaxTree) {
+        internal func ReportObliviousContainerFlowDiagnostics(
+            tree SyntaxTree,
+            unitDeclarations IReadOnlyList[MemberDeclarationSyntax],
+            globalStatements IReadOnlyList[GlobalStatementSyntax],
+            hasNativeTopLevelStatements bool,
+            packageFilter string?
+        ) {
             let flow = this.ObliviousContainerFlowState()
             for entry in flow.UnsupportedDiagnostics {
-                if entry.Tree == tree {
-                    this.context.Report(
-                        TranslationDiagnostic(
-                            "ObliviousContainerFlow",
-                            entry.Message,
-                            entry.Location,
-                            TranslationSeverity.Unsupported
-                        )
-                    )
+                if entry.Tree != tree {
+                    continue
                 }
+                if packageFilter != nil {
+                    let span = entry.Location.SourceSpan
+                    var belongsToUnit = false
+                    for member in unitDeclarations {
+                        if !(member is GlobalStatementSyntax) && member.Span.Contains(span) {
+                            belongsToUnit = true
+                            break
+                        }
+                    }
+                    if !belongsToUnit && hasNativeTopLevelStatements {
+                        for globalStmt in globalStatements {
+                            if globalStmt.Span.Contains(span) {
+                                belongsToUnit = true
+                                break
+                            }
+                        }
+                    }
+                    if !belongsToUnit {
+                        continue
+                    }
+                }
+                this.context.Report(
+                    TranslationDiagnostic(
+                        "ObliviousContainerFlow",
+                        entry.Message,
+                        entry.Location,
+                        TranslationSeverity.Unsupported
+                    )
+                )
             }
         }
 
@@ -2600,39 +2628,60 @@ partial class CSharpToGSharpTranslator {
                 sinkType = outerLogicalReturn as INamedTypeSymbol
                 combined.UnionWith(outerPositions)
             } else {
-                let sink ISymbol? = switch whole.Parent {
-                    case argument is ArgumentSyntax: ArgumentDestination(argument, activeModel).Parameter
-                    case assignment is AssignmentExpressionSyntax when(
-                        assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
-                            SyntaxKind.AddAssignmentExpression
-                        ) ||
-                            assignment.IsKind(SyntaxKind.SubtractAssignmentExpression)
-                    ) &&
-                        assignment.Right == whole: activeModel.GetSymbolInfo(assignment.Left).Symbol
-                    case EqualsValueClauseSyntax{
-                        Parent: VariableDeclaratorSyntax declarator
-                    }: activeModel.GetDeclaredSymbol(declarator)
-                    case EqualsValueClauseSyntax{
-                        Parent: PropertyDeclarationSyntax property
-                    }: activeModel.GetDeclaredSymbol(property)
-                    case returnStatement is ReturnStatementSyntax: ReturnDestination(
-                        activeModel.GetEnclosingSymbol(returnStatement.SpanStart)
-                    )
-                    case arrow is ArrowExpressionClauseSyntax: ReturnDestination(
-                        activeModel.GetEnclosingSymbol(arrow.Expression.SpanStart)
-                    )
-                    default: default(ISymbol?)
+                let convOp = this.UserDefinedConversionOperator(whole, activeModel)
+                let sink ISymbol? = if convOp is {Parameters: {Length: 1}} convOpNonNull {
+                    convOpNonNull.Parameters[0]
+                } else {
+                    switch whole.Parent {
+                        case argument is ArgumentSyntax: ArgumentDestination(argument, activeModel).Parameter
+                        case assignment is AssignmentExpressionSyntax when(
+                            assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) || assignment.IsKind(
+                                SyntaxKind.AddAssignmentExpression
+                            ) ||
+                                assignment.IsKind(SyntaxKind.SubtractAssignmentExpression)
+                        ) &&
+                            assignment.Right == whole: activeModel.GetSymbolInfo(assignment.Left).Symbol
+                        case EqualsValueClauseSyntax{
+                            Parent: VariableDeclaratorSyntax declarator
+                        }: activeModel.GetDeclaredSymbol(declarator)
+                        case EqualsValueClauseSyntax{
+                            Parent: PropertyDeclarationSyntax property
+                        }: activeModel.GetDeclaredSymbol(property)
+                        case returnStatement is ReturnStatementSyntax: ReturnDestination(
+                            activeModel.GetEnclosingSymbol(returnStatement.SpanStart)
+                        )
+                        case arrow is ArrowExpressionClauseSyntax: ReturnDestination(
+                            activeModel.GetEnclosingSymbol(arrow.Expression.SpanStart)
+                        )
+                        default: default(ISymbol?)
+                    }
                 }
-                if sink == nil {
+                if sink != nil {
+                    let (sinkPositions, resolvedSinkType) = this.SinkStorage(sink, activeFlow, activeModel.Compilation)
+                    sinkType = resolvedSinkType as INamedTypeSymbol
+                    if sinkPositions != nil {
+                        combined.UnionWith(sinkPositions)
+                    }
+                    if activeFlow.Inferred.TryGetValue(UnreducedDefinition(sink), out var inferredSink) {
+                        combined.UnionWith(inferredSink.Nullable)
+                    }
+                }
+                let blockedByCast = whole.Parent is CastExpressionSyntax nonTransCast &&
+                    !this.IsTransparentDelegateCast(nonTransCast, activeModel)
+                if (sinkType == nil || sinkType.TypeKind != TypeKind.Delegate) && convOp == nil && !blockedByCast {
+                    let candidateDelegate = (
+                        activeModel.GetTypeInfo(whole).ConvertedType ?? activeModel.GetTypeInfo(whole).Type
+                    ) as INamedTypeSymbol
+                    if candidateDelegate != nil && candidateDelegate.TypeKind == TypeKind.Delegate {
+                        sinkType = candidateDelegate
+                        combined.Clear()
+                        combined.UnionWith(
+                            this.SinkNullablePositions(whole, candidateDelegate, activeModel, activeFlow)
+                        )
+                    }
+                }
+                if sinkType == nil {
                     return (result, nil)
-                }
-                let (sinkPositions, resolvedSinkType) = this.SinkStorage(sink, activeFlow, activeModel.Compilation)
-                sinkType = resolvedSinkType as INamedTypeSymbol
-                if sinkPositions != nil {
-                    combined.UnionWith(sinkPositions)
-                }
-                if activeFlow.Inferred.TryGetValue(UnreducedDefinition(sink), out var inferredSink) {
-                    combined.UnionWith(inferredSink.Nullable)
                 }
             }
             if sinkType == nil ||
@@ -4025,6 +4074,13 @@ partial class CSharpToGSharpTranslator {
                     }
                     if node is ExpressionSyntax literalNode &&
                         (IsElementLiteral(literalNode) || literalNode is ArrayCreationExpressionSyntax) &&
+                        !(
+                        literalNode is InitializerExpressionSyntax &&
+                            (
+                            literalNode.Parent is ArrayCreationExpressionSyntax ||
+                                literalNode.Parent is ImplicitArrayCreationExpressionSyntax
+                        )
+                    ) &&
                         ElementLiteralType(literalNode, model) is {} elemLiteralType &&
                         ElementIsPositionZero(elemLiteralType) &&
                         PositionType(elemLiteralType, "0") is INamedTypeSymbol{
@@ -4046,7 +4102,7 @@ partial class CSharpToGSharpTranslator {
                                 }
                             }
                         }
-                        if elements.Count > 1 {
+                        if elements.Count > 0 {
                             nestedDelegateLiterals.Add((literalNode, delegateElementType, elements, model))
                         }
                     } else if node is BaseObjectCreationExpressionSyntax{Initializer: {} colInit} colCreation &&
@@ -4055,9 +4111,11 @@ partial class CSharpToGSharpTranslator {
                         colType.TypeArguments[0] is INamedTypeSymbol{TypeKind: TypeKind.Delegate} colDelegateElem {
                         let elements = List[ExpressionSyntax]()
                         for el in colInit.Expressions {
-                            elements.Add(el)
+                            if !(el is InitializerExpressionSyntax) {
+                                elements.Add(el)
+                            }
                         }
-                        if elements.Count > 1 {
+                        if elements.Count > 0 {
                             nestedDelegateLiterals.Add((colCreation, colDelegateElem, elements, model))
                         }
                     }
@@ -4588,6 +4646,7 @@ partial class CSharpToGSharpTranslator {
             this.RecordUnsupportedNestedDelegateContainerDiagnostics(
                 flow,
                 nestedDelegateLiterals,
+                edges,
                 frozenDelegates,
                 compilation
             )
@@ -5333,6 +5392,74 @@ partial class CSharpToGSharpTranslator {
             return true
         }
 
+        private func IsDelegateElementContainer(type ITypeSymbol?) bool {
+            if type is IArrayTypeSymbol {
+                return true
+            }
+            if type is not INamedTypeSymbol named ||
+                named.TypeKind == TypeKind.Delegate ||
+                !ElementIsPositionZero(named) {
+                return false
+            }
+            if named.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T ||
+                named.OriginalDefinition.Name is "Span" or
+                "ReadOnlySpan" {
+                return true
+            }
+            for iface in named.AllInterfaces {
+                if iface.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func CollectContainerValueLeaves(
+            value ExpressionSyntax?,
+            model SemanticModel,
+            leaves List[ExpressionSyntax]
+        ) {
+            var current ExpressionSyntax? = value
+            while current != nil {
+                if this.UserDefinedConversionOperator(current, model) != nil {
+                    leaves.Add(current)
+                    return
+                }
+                if current is ParenthesizedExpressionSyntax paren {
+                    current = paren.Expression
+                    continue
+                }
+                if current is PostfixUnaryExpressionSyntax suppress && suppress.IsKind(
+                    SyntaxKind.SuppressNullableWarningExpression
+                ) {
+                    current = suppress.Operand
+                    continue
+                }
+                if current is CastExpressionSyntax castExpr && this.IsTransparentDelegateCast(castExpr, model) {
+                    current = castExpr.Expression
+                    continue
+                }
+                if current is ConditionalExpressionSyntax cond {
+                    this.CollectContainerValueLeaves(cond.WhenTrue, model, leaves)
+                    this.CollectContainerValueLeaves(cond.WhenFalse, model, leaves)
+                    return
+                }
+                if current is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
+                    this.CollectContainerValueLeaves(coalesce.Left, model, leaves)
+                    this.CollectContainerValueLeaves(coalesce.Right, model, leaves)
+                    return
+                }
+                if current is SwitchExpressionSyntax switchExpr {
+                    for arm in switchExpr.Arms {
+                        this.CollectContainerValueLeaves(arm.Expression, model, leaves)
+                    }
+                    return
+                }
+                leaves.Add(current)
+                return
+            }
+        }
+
         private func DetectNestedDelegateContainerConflicts(
             flow ObliviousContainerFlow,
             nestedDelegateLiterals List[
@@ -5347,12 +5474,20 @@ partial class CSharpToGSharpTranslator {
             frozen Dictionary[ISymbol, Dictionary[string, string]],
             compilation Compilation
         ) bool {
-            if nestedDelegateLiterals.Count == 0 {
-                return false
-            }
             var foundConflict = false
             flow.Memo = Dictionary[ExpressionSyntax, ObliviousPositionSet?]()
+            let literalBySite = Dictionary[
+                ExpressionSyntax,
+                (ElementType INamedTypeSymbol, Elements List[ExpressionSyntax], Model SemanticModel)
+            ]()
             for (site, elemType, elements, model) in nestedDelegateLiterals {
+                literalBySite[site] = (elemType, elements, model)
+            }
+            // 1. Within-literal conflicts (covers multi-element standalone or stored literals).
+            for (site, elemType, elements, model) in nestedDelegateLiterals {
+                if elements.Count <= 1 {
+                    continue
+                }
                 let conflicting = this.FindNestedDelegateElementConflicts(
                     elemType,
                     elements,
@@ -5366,7 +5501,12 @@ partial class CSharpToGSharpTranslator {
                 }
                 let reason = "mixed fixed non-null and nullable delegate elements in container"
                 for edge in edges {
-                    if edge.Kind != 0 || edge.Destination == nil || Unparenthesize(edge.Value) != site {
+                    if edge.Kind != 0 || edge.Destination == nil {
+                        continue
+                    }
+                    let leaves = List[ExpressionSyntax]()
+                    this.CollectContainerValueLeaves(edge.Value, edge.Model, leaves)
+                    if !leaves.Contains(site) {
                         continue
                     }
                     let destSym = UnreducedDefinition(edge.Destination!!)
@@ -5385,7 +5525,227 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
+            // 2. Cross-caller conflicts against the shared receiving container contract
+            // (covers singleton arrays, singleton list initializers, `params` elements,
+            // and fixed container variables flowing into the same delegate-container sink).
+            for edge in edges {
+                if (edge.Kind != 0 && edge.Kind != 1) || edge.Destination == nil {
+                    continue
+                }
+                let destSym = UnreducedDefinition(edge.Destination!!)
+                let destType ITypeSymbol? = StorageType(destSym)
+                if destType == nil || !this.IsDelegateElementContainer(destType) ||
+                    PositionType(destType, "0") is not INamedTypeSymbol{TypeKind: TypeKind.Delegate} destElemType {
+                    continue
+                }
+                let destPositions = HashSet[string](System.StringComparer.Ordinal)
+                if this.EffectiveDeclaredPositions(flow, destSym, compilation) is {} declared {
+                    destPositions.UnionWith(declared)
+                }
+                if flow.Inferred.TryGetValue(destSym, out var inferredDest) {
+                    destPositions.UnionWith(inferredDest.Nullable)
+                }
+                CollectAnnotatedPositions(destType, "", destPositions)
+                let elemSubtree = HashSet[string](System.StringComparer.Ordinal)
+                SubtreeInto(destPositions, "0", elemSubtree)
+                let promotedElemPositions = HashSet[string](System.StringComparer.Ordinal)
+                for pos in elemSubtree {
+                    if pos != "" && DelegatePositionVariance(destElemType, pos) != VarianceKind.In {
+                        promotedElemPositions.Add(pos)
+                    }
+                }
+                if promotedElemPositions.Count == 0 {
+                    continue
+                }
+                let containerLeaves = List[ExpressionSyntax]()
+                this.CollectContainerValueLeaves(edge.Value, edge.Model, containerLeaves)
+                let conflicts = HashSet[string](System.StringComparer.Ordinal)
+                if edge.Prefix == "0" {
+                    for leaf in containerLeaves {
+                        this.FindDelegateElementLeafConflicts(
+                            leaf,
+                            destElemType,
+                            promotedElemPositions,
+                            edge.Model,
+                            flow,
+                            frozen,
+                            compilation,
+                            conflicts
+                        )
+                    }
+                } else if edge.Prefix == "" {
+                    for leaf in containerLeaves {
+                        if literalBySite.TryGetValue(leaf, out var lit) {
+                            for el in lit.Elements {
+                                this.FindDelegateElementLeafConflicts(
+                                    el,
+                                    destElemType,
+                                    promotedElemPositions,
+                                    lit.Model,
+                                    flow,
+                                    frozen,
+                                    compilation,
+                                    conflicts
+                                )
+                            }
+                        } else if ArgumentStorageSymbol(leaf, edge.Model) is {} srcSym {
+                            let unreducedSrc = UnreducedDefinition(srcSym)
+                            let srcType ITypeSymbol? = StorageType(unreducedSrc)
+                            if srcType != nil && this.IsDelegateElementContainer(srcType) &&
+                                PositionType(srcType, "0") is INamedTypeSymbol{TypeKind: TypeKind.Delegate} {
+                                let srcPositions = HashSet[string](System.StringComparer.Ordinal)
+                                if this.EffectiveDeclaredPositions(flow, unreducedSrc, compilation) is {} srcDecl {
+                                    srcPositions.UnionWith(srcDecl)
+                                }
+                                if flow.Inferred.TryGetValue(unreducedSrc, out var srcInf) {
+                                    srcPositions.UnionWith(srcInf.Nullable)
+                                }
+                                CollectAnnotatedPositions(srcType, "", srcPositions)
+                                for pos in promotedElemPositions {
+                                    let nestedPos = JoinPosition("0", pos)
+                                    if srcPositions.Contains(nestedPos) {
+                                        continue
+                                    }
+                                    if DelegatePositionIsCompatible(
+                                        destElemType,
+                                        pos,
+                                        srcIsNullable: false,
+                                        destIsNullable: true,
+                                        isMethodGroup: false
+                                    ) {
+                                        continue
+                                    }
+                                    let srcFixed = IsFrozenDelegatePosition(frozen, unreducedSrc, nestedPos) ||
+                                        !SymbolEqualityComparer.Default.Equals(
+                                        unreducedSrc.ContainingAssembly,
+                                        compilation.Assembly
+                                    ) ||
+                                        PositionType(srcType, nestedPos)?.NullableAnnotation == Microsoft
+                                        .CodeAnalysis
+                                        .NullableAnnotation
+                                        .NotAnnotated
+                                    if srcFixed {
+                                        conflicts.Add(pos)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if conflicts.Count > 0 && SymbolEqualityComparer.Default.Equals(
+                    destSym.ContainingAssembly,
+                    compilation.Assembly
+                ) {
+                    let destKey ISymbol? = SignatureKey(flow, destSym, compilation)
+                    let reason = "mixed fixed non-null and nullable delegate elements across callers"
+                    for pos in conflicts {
+                        let nestedPos = JoinPosition("0", pos)
+                        if AddFrozenDelegatePosition(frozen, destSym, nestedPos, reason) {
+                            foundConflict = true
+                        }
+                        if destKey != nil && AddFrozenDelegatePosition(frozen, destKey, nestedPos, reason) {
+                            foundConflict = true
+                        }
+                    }
+                }
+            }
             return foundConflict
+        }
+
+        private func FindDelegateElementLeafConflicts(
+            element ExpressionSyntax,
+            elemType INamedTypeSymbol,
+            promotedPositions HashSet[string],
+            model SemanticModel,
+            flow ObliviousContainerFlow,
+            frozen Dictionary[ISymbol, Dictionary[string, string]],
+            compilation Compilation,
+            conflicts HashSet[string]
+        ) {
+            let leaves = List[ExpressionSyntax]()
+            this.CollectDelegateValueLeaves(element, model, leaves)
+            for leaf in leaves {
+                if leaf is AnonymousFunctionExpressionSyntax || this.IsNullPreservingElementExpression(leaf, model) {
+                    continue
+                }
+                let convOp IMethodSymbol? = this.UserDefinedConversionOperator(leaf, model)
+                let srcSym ISymbol? = if convOp != nil {
+                    convOp
+                } else {
+                    ArgumentStorageSymbol(leaf, model)
+                }
+                let isMethodGroup = convOp == nil &&
+                    !(leaf is InvocationExpressionSyntax || leaf is BaseObjectCreationExpressionSyntax) &&
+                    (srcSym is IMethodSymbol || model.GetOperation(leaf) is IMethodReferenceOperation)
+                let unreducedSrc ISymbol? = if srcSym != nil {
+                    UnreducedDefinition(srcSym)
+                } else {
+                    nil
+                }
+                let rawSrcPositions = this.ConvertedObliviousPositionsOf(leaf, model, flow)
+                let leafType ITypeSymbol? = if convOp != nil {
+                    convOp.ReturnType
+                } else {
+                    StoredValueType(leaf, model)
+                }
+                let srcPositions = if rawSrcPositions != nil {
+                    this.ProjectReturnPositionsToTarget(leafType, elemType, rawSrcPositions, compilation)
+                } else {
+                    nil
+                }
+                let methodGroupSymbol IMethodSymbol? = if isMethodGroup {
+                    (srcSym as IMethodSymbol) ?? (model.GetOperation(leaf) as IMethodReferenceOperation)?.Method
+                } else {
+                    nil
+                }
+                for pos in promotedPositions {
+                    if methodGroupSymbol != nil && !this.MethodGroupParametersAcceptPromotedPosition(
+                        methodGroupSymbol,
+                        elemType,
+                        pos,
+                        flow,
+                        compilation
+                    ) {
+                        conflicts.Add(pos)
+                        continue
+                    }
+                    if srcPositions != nil && srcPositions.Nullable.Contains(pos) {
+                        continue
+                    }
+                    if DelegatePositionIsCompatible(
+                        elemType,
+                        pos,
+                        srcIsNullable: false,
+                        destIsNullable: true,
+                        isMethodGroup: isMethodGroup
+                    ) {
+                        continue
+                    }
+                    let leafIsFixedAtPos = isMethodGroup ||
+                        (
+                        unreducedSrc != nil &&
+                            (
+                            IsFrozenDelegatePosition(frozen, unreducedSrc, pos) ||
+                                !SymbolEqualityComparer.Default.Equals(
+                                unreducedSrc.ContainingAssembly,
+                                compilation.Assembly
+                            ) ||
+                                (
+                                StorageType(unreducedSrc) is {} unreducedType && PositionType(
+                                    unreducedType,
+                                    pos
+                                )?.NullableAnnotation == Microsoft
+                                    .CodeAnalysis
+                                    .NullableAnnotation
+                                    .NotAnnotated
+                            )
+                        )
+                    )
+                    if leafIsFixedAtPos {
+                        conflicts.Add(pos)
+                    }
+                }
+            }
         }
 
         private func FindNestedDelegateElementConflicts(
@@ -5417,93 +5777,16 @@ partial class CSharpToGSharpTranslator {
                 return conflicts
             }
             for element in elements {
-                let leaves = List[ExpressionSyntax]()
-                this.CollectDelegateValueLeaves(element, model, leaves)
-                for leaf in leaves {
-                    if leaf is AnonymousFunctionExpressionSyntax || this.IsNullPreservingElementExpression(
-                        leaf,
-                        model
-                    ) {
-                        continue
-                    }
-                    let convOp IMethodSymbol? = this.UserDefinedConversionOperator(leaf, model)
-                    let srcSym ISymbol? = if convOp != nil {
-                        convOp
-                    } else {
-                        ArgumentStorageSymbol(leaf, model)
-                    }
-                    let isMethodGroup = convOp == nil &&
-                        !(leaf is InvocationExpressionSyntax || leaf is BaseObjectCreationExpressionSyntax) &&
-                        (srcSym is IMethodSymbol || model.GetOperation(leaf) is IMethodReferenceOperation)
-                    let unreducedSrc ISymbol? = if srcSym != nil {
-                        UnreducedDefinition(srcSym)
-                    } else {
-                        nil
-                    }
-                    let rawSrcPositions = this.ConvertedObliviousPositionsOf(leaf, model, flow)
-                    let leafType ITypeSymbol? = if convOp != nil {
-                        convOp.ReturnType
-                    } else {
-                        StoredValueType(leaf, model)
-                    }
-                    let srcPositions = if rawSrcPositions != nil {
-                        this.ProjectReturnPositionsToTarget(leafType, elemType, rawSrcPositions, compilation)
-                    } else {
-                        nil
-                    }
-                    let methodGroupSymbol IMethodSymbol? = if isMethodGroup {
-                        (srcSym as IMethodSymbol) ?? (model.GetOperation(leaf) as IMethodReferenceOperation)?.Method
-                    } else {
-                        nil
-                    }
-                    for pos in promotedPositions {
-                        if methodGroupSymbol != nil && !this.MethodGroupParametersAcceptPromotedPosition(
-                            methodGroupSymbol,
-                            elemType,
-                            pos,
-                            flow,
-                            compilation
-                        ) {
-                            conflicts.Add(pos)
-                            continue
-                        }
-                        if srcPositions != nil && srcPositions.Nullable.Contains(pos) {
-                            continue
-                        }
-                        if DelegatePositionIsCompatible(
-                            elemType,
-                            pos,
-                            srcIsNullable: false,
-                            destIsNullable: true,
-                            isMethodGroup: isMethodGroup
-                        ) {
-                            continue
-                        }
-                        let leafIsFixedAtPos = isMethodGroup ||
-                            (
-                            unreducedSrc != nil &&
-                                (
-                                IsFrozenDelegatePosition(frozen, unreducedSrc, pos) ||
-                                    !SymbolEqualityComparer.Default.Equals(
-                                    unreducedSrc.ContainingAssembly,
-                                    compilation.Assembly
-                                ) ||
-                                    (
-                                    StorageType(unreducedSrc) is {} unreducedType && PositionType(
-                                        unreducedType,
-                                        pos
-                                    )?.NullableAnnotation == Microsoft
-                                        .CodeAnalysis
-                                        .NullableAnnotation
-                                        .NotAnnotated
-                                )
-                            )
-                        )
-                        if leafIsFixedAtPos {
-                            conflicts.Add(pos)
-                        }
-                    }
-                }
+                this.FindDelegateElementLeafConflicts(
+                    element,
+                    elemType,
+                    promotedPositions,
+                    model,
+                    flow,
+                    frozen,
+                    compilation,
+                    conflicts
+                )
             }
             return conflicts
         }
@@ -5518,14 +5801,15 @@ partial class CSharpToGSharpTranslator {
                     Model SemanticModel
                 )
             ],
+            edges List[(Destination ISymbol?, Value ExpressionSyntax, Model SemanticModel, Prefix string, Kind int32)],
             frozen Dictionary[ISymbol, Dictionary[string, string]],
             compilation Compilation
         ) {
-            if nestedDelegateLiterals.Count == 0 {
-                return
-            }
-            let reported = HashSet[(Tree SyntaxTree, Start int32, Length int32, Message string)]()
+            let reported = HashSet[(Tree SyntaxTree, Start int32, Length int32)]()
             for (site, elemType, elements, model) in nestedDelegateLiterals {
+                if elements.Count <= 1 {
+                    continue
+                }
                 let conflicts = this.FindNestedDelegateElementConflicts(
                     elemType,
                     elements,
@@ -5540,7 +5824,101 @@ partial class CSharpToGSharpTranslator {
                 let message = "Cannot promote nested oblivious delegate element '${elemType.ToDisplayString()}' in container (mixed fixed non-null and nullable delegate elements)."
                 let location = site.GetLocation()
                 let tree = site.SyntaxTree
-                if reported.Add((tree, location.SourceSpan.Start, location.SourceSpan.Length, message)) {
+                if reported.Add((tree, location.SourceSpan.Start, location.SourceSpan.Length)) {
+                    flow.UnsupportedDiagnostics.Add((tree, location, message))
+                }
+            }
+            for edge in edges {
+                if (edge.Kind != 0 && edge.Kind != 1) || edge.Destination == nil {
+                    continue
+                }
+                let destSym = UnreducedDefinition(edge.Destination!!)
+                let destType ITypeSymbol? = StorageType(destSym)
+                if destType == nil || !this.IsDelegateElementContainer(destType) ||
+                    PositionType(destType, "0") is not INamedTypeSymbol{TypeKind: TypeKind.Delegate} destElemType {
+                    continue
+                }
+                let rawSrcPositions = this.ConvertedObliviousPositionsOf(edge.Value, edge.Model, flow)
+                if rawSrcPositions == nil || rawSrcPositions.Nullable.Count == 0 {
+                    continue
+                }
+                let valueType ITypeSymbol? = if this.UserDefinedConversionOperator(edge.Value, edge.Model) is {} op {
+                    op.ReturnType
+                } else {
+                    StoredValueType(edge.Value, edge.Model)
+                }
+                let elemSrcPositions = HashSet[string](System.StringComparer.Ordinal)
+                if edge.Prefix == "0" {
+                    let projected = this.ProjectReturnPositionsToTarget(
+                        valueType,
+                        destElemType,
+                        rawSrcPositions,
+                        compilation
+                    )
+                    elemSrcPositions.UnionWith(projected.Nullable)
+                } else if edge.Prefix == "" {
+                    let projected = this.ProjectReturnPositionsToTarget(
+                        valueType,
+                        destType,
+                        rawSrcPositions,
+                        compilation
+                    )
+                    SubtreeInto(projected.Nullable, "0", elemSrcPositions)
+                }
+                if elemSrcPositions.Count == 0 {
+                    continue
+                }
+                let destEffective = HashSet[string](System.StringComparer.Ordinal)
+                if this.EffectiveDeclaredPositions(flow, destSym, compilation) is {} declared {
+                    destEffective.UnionWith(declared)
+                }
+                if flow.Inferred.TryGetValue(destSym, out var inferredDest) {
+                    destEffective.UnionWith(inferredDest.Nullable)
+                }
+                CollectAnnotatedPositions(destType, "", destEffective)
+                let destElemEffective = HashSet[string](System.StringComparer.Ordinal)
+                SubtreeInto(destEffective, "0", destElemEffective)
+                var uncoveredPos string? = nil
+                for pos in elemSrcPositions {
+                    if pos != "" && !destElemEffective.Contains(pos) &&
+                        IsReferencePosition(destElemType, pos) &&
+                        !DelegatePositionIsCompatible(
+                        destElemType,
+                        pos,
+                        srcIsNullable: true,
+                        destIsNullable: false,
+                        isMethodGroup: false
+                    ) {
+                        uncoveredPos = pos
+                        break
+                    }
+                }
+                if uncoveredPos == nil {
+                    continue
+                }
+                let nestedPos = JoinPosition("0", uncoveredPos)
+                let destKey ISymbol? = if SymbolEqualityComparer.Default.Equals(
+                    destSym.ContainingAssembly,
+                    compilation.Assembly
+                ) {
+                    SignatureKey(flow, destSym, compilation)
+                } else {
+                    nil
+                }
+                let reason = TryGetFrozenDelegateReason(frozen, destSym, destKey, nestedPos) ??
+                    if !SymbolEqualityComparer.Default.Equals(destSym.ContainingAssembly, compilation.Assembly) {
+                    if this.TryResolveDependencySymbol(compilation, destSym, out var dep, out _) {
+                        "upstream oblivious declaration in '${dep!!.AssemblyName}' cannot be rewritten by downstream callers"
+                    } else {
+                        "unmodifiable member '${destSym.ToDisplayString()}'"
+                    }
+                } else {
+                    "signature group contains an unmodifiable member"
+                }
+                let message = "Cannot promote nested oblivious delegate element '${destElemType.ToDisplayString()}' in container '${destSym.Name}' ($reason)."
+                let location = edge.Value.GetLocation()
+                let tree = edge.Value.SyntaxTree
+                if reported.Add((tree, location.SourceSpan.Start, location.SourceSpan.Length)) {
                     flow.UnsupportedDiagnostics.Add((tree, location, message))
                 }
             }
