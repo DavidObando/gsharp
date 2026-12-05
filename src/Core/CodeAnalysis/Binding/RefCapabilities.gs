@@ -454,11 +454,34 @@ internal shared class RefCapabilities {
                     receiver.Type is not(StructSymbol and {IsClass: false}) ||
                     accessor.HasUnscopedRef
             }
+            case evSub is BoundEventSubscriptionExpression {
+                let accessor = if evSub.IsAdd {
+                    evSub.Event.AddMethodSymbol
+                } else {
+                    evSub.Event.RemoveMethodSymbol
+                }
+                return accessor == nil ||
+                    receiver.Type is not(StructSymbol and {IsClass: false}) ||
+                    accessor.HasUnscopedRef
+            }
             case call is BoundImportedInstanceCallExpression when call.ConstrainedReceiverTypeParameter == nil &&
                 call.ConstrainedInterfaceType == nil &&
                 IsConcreteValueType(receiver.Type) &&
                 UsesUpdatedEscapeRules(call.Method) {
                 return HasUnscopedRef(call.Method)
+            }
+            case clrEvSub is BoundClrEventSubscriptionExpression when clrEvSub.ConstrainedReceiverTypeParameter == nil &&
+                clrEvSub.ConstrainedInterfaceType == nil &&
+                IsConcreteValueType(receiver.Type) {
+                let accessor = if clrEvSub.IsAdd {
+                    clrEvSub.Event.GetAddMethod(nonPublic: true)
+                } else {
+                    clrEvSub.Event.GetRemoveMethod(nonPublic: true)
+                }
+                if accessor != nil && UsesUpdatedEscapeRules(accessor) {
+                    return HasUnscopedRef(accessor)
+                }
+                return true
             }
             case access is BoundClrPropertyAccessExpression when access.Member is PropertyInfo property &&
                 access.ConstrainedReceiverTypeParameter == nil &&
@@ -529,8 +552,24 @@ internal shared class RefCapabilities {
                 let accessor = propertyAssign.Property.SetterSymbol ?? propertyAssign.Property.GetterSymbol
                 return accessor != nil && accessor.HasUnscopedRef
             }
+            case evSub is BoundEventSubscriptionExpression {
+                let accessor = if evSub.IsAdd {
+                    evSub.Event.AddMethodSymbol
+                } else {
+                    evSub.Event.RemoveMethodSymbol
+                }
+                return accessor != nil && accessor.HasUnscopedRef
+            }
             case call is BoundImportedInstanceCallExpression {
                 return HasUnscopedRef(call.Method)
+            }
+            case clrEvSub is BoundClrEventSubscriptionExpression {
+                let accessor = if clrEvSub.IsAdd {
+                    clrEvSub.Event.GetAddMethod(nonPublic: true)
+                } else {
+                    clrEvSub.Event.GetRemoveMethod(nonPublic: true)
+                }
+                return accessor != nil && HasUnscopedRef(accessor)
             }
             case access is BoundClrPropertyAccessExpression when access.Member is PropertyInfo property {
                 return property.GetGetMethod(nonPublic: true) is {} getter && HasUnscopedRef(getter)

@@ -13,7 +13,12 @@ import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.Tests.Fixtures
 import System
 import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
+import System.IO
 import System.Linq
+import System.Reflection
+import System.Reflection.Emit
+import System.Runtime.CompilerServices
 import Xunit
 
 /// Issue #6393: native by-value ref struct return and field/parameter store escape checks.
@@ -2340,11 +2345,113 @@ func Good(view SafeIndexableView) readonly span[byte] {
         )
     }
 
+    @Fact
+    func ImportedRefStructEventAccessors_CheckUnscopedRefAddAndRemove() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6393_events_").FullName
+        try {
+            let dllPath = Path.Combine(tempDir, "Issue6393EventContracts.dll")
+            let asmBuilder = PersistedAssemblyBuilder(
+                AssemblyName("Issue6393EventContracts"){Version = Version(1, 0, 0, 0)},
+                typeof(object).Assembly
+            )
+            let moduleBuilder = asmBuilder.DefineDynamicModule("Issue6393EventContracts")
+            let refSafetyCtor = typeof(RefSafetyRulesAttribute).GetConstructor([]Type{typeof(int32)})!!
+            moduleBuilder.SetCustomAttribute(CustomAttributeBuilder(refSafetyCtor, []object{11}))
+            let byRefLikeCtor = typeof(IsByRefLikeAttribute).GetConstructor(Type.EmptyTypes)!!
+            let unscopedCtor = typeof(UnscopedRefAttribute).GetConstructor(Type.EmptyTypes)!!
+            let defineEventStruct = func (typeName string, markUnscoped bool) {
+                let tb = moduleBuilder.DefineType(
+                    "Issue6393EventContracts." + typeName,
+                    TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
+                    typeof(ValueType)
+                )
+                tb.SetCustomAttribute(CustomAttributeBuilder(byRefLikeCtor, []object{}))
+                let _ = tb.DefineField("Data", typeof(ReadOnlySpan[byte]), FieldAttributes.Public)
+                let addMethod = tb.DefineMethod(
+                    "add_Changed",
+                    MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
+                    typeof(void),
+                    []Type{typeof(Action)}
+                )
+                addMethod.GetILGenerator().Emit(OpCodes.Ret)
+                let removeMethod = tb.DefineMethod(
+                    "remove_Changed",
+                    MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig,
+                    typeof(void),
+                    []Type{typeof(Action)}
+                )
+                removeMethod.GetILGenerator().Emit(OpCodes.Ret)
+                if markUnscoped {
+                    addMethod.SetCustomAttribute(CustomAttributeBuilder(unscopedCtor, []object{}))
+                    removeMethod.SetCustomAttribute(CustomAttributeBuilder(unscopedCtor, []object{}))
+                }
+                let ev = tb.DefineEvent("Changed", EventAttributes.None, typeof(Action))
+                ev.SetAddOnMethod(addMethod)
+                ev.SetRemoveOnMethod(removeMethod)
+                let _ = tb.CreateType()
+            }
+            defineEventStruct("UnscopedEventHolder", true)
+            defineEventStruct("SafeEventHolder", false)
+            asmBuilder.Save(dllPath)
+            let badAdd = BindWithReferences(`package P
+import System
+import Issue6393EventContracts
+func BadAdd(safe readonly span[byte], handler Action) readonly span[byte] {
+    var h = UnscopedEventHolder{ Data: safe }
+    h.Changed += handler
+    return h.Data
+}`, dllPath)
+            Assert.True(
+                badAdd.Length > 0 && badAdd.All((d Diagnostic) -> d.Id == "GS0219"),
+                "Expected only GS0219 for [UnscopedRef] event add accessor mutating local receiver, got: " +
+                    string.Join(", ", badAdd.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
+            )
+            let badRemove = BindWithReferences(`package P
+import System
+import Issue6393EventContracts
+func BadRemove(safe readonly span[byte], handler Action) readonly span[byte] {
+    var h = UnscopedEventHolder{ Data: safe }
+    h.Changed -= handler
+    return h.Data
+}`, dllPath)
+            Assert.True(
+                badRemove.Length > 0 && badRemove.All((d Diagnostic) -> d.Id == "GS0219"),
+                "Expected only GS0219 for [UnscopedRef] event remove accessor mutating local receiver, got: " +
+                    string.Join(", ", badRemove.Select((d Diagnostic) -> "${d.Id}: ${d.Message}"))
+            )
+            let goodSafe = BindWithReferences(`package P
+import System
+import Issue6393EventContracts
+func Good(safe readonly span[byte], handler Action) readonly span[byte] {
+    var h = SafeEventHolder{ Data: safe }
+    h.Changed += handler
+    h.Changed -= handler
+    return h.Data
+}`, dllPath)
+            Assert.True(
+                goodSafe.IsEmpty,
+                "Expected no diagnostics for non-[UnscopedRef] event accessors, got: " + string.Join(
+                    ", ",
+                    goodSafe.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+                )
+            )
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch { }
+        }
+    }
+
     shared {
         private func Bind(source string) ImmutableArray[Diagnostic] {
             let tree = SyntaxTree.Parse(SourceText.From(source))
             let compilation = Compilation(tree)
-            let program = Binder.BindProgram(compilation.GlobalScope, compilation.References)
+            let program = GSharp
+                .Core
+                .CodeAnalysis
+                .Binding
+                .Binder
+                .BindProgram(compilation.GlobalScope, compilation.References)
             return tree
                 .Diagnostics
                 .Concat(compilation.GlobalScope.Diagnostics)
@@ -2356,7 +2463,12 @@ func Good(view SafeIndexableView) readonly span[byte] {
             let tree = SyntaxTree.Parse(SourceText.From(source))
             using let resolver = ReferenceResolver.WithReferences([]string{referencePath})
             let compilation = Compilation(resolver, tree)
-            let program = Binder.BindProgram(compilation.GlobalScope, compilation.References)
+            let program = GSharp
+                .Core
+                .CodeAnalysis
+                .Binding
+                .Binder
+                .BindProgram(compilation.GlobalScope, compilation.References)
             return tree
                 .Diagnostics
                 .Concat(compilation.GlobalScope.Diagnostics)

@@ -6345,17 +6345,55 @@ internal partial class StatementBinder {
                     return false
                 }
                 case evSub is BoundEventSubscriptionExpression {
-                    if evSub.Receiver is {} recv {
-                        let _ = EvaluateExpression(recv, state, emitDiagnostics, visited)
+                    let accessor = if evSub.IsAdd {
+                        evSub.Event.AddMethodSymbol
+                    } else {
+                        evSub.Event.RemoveMethodSymbol
                     }
-                    let _ = EvaluateExpression(evSub.Handler, state, emitDiagnostics, visited)
+                    let parameters = accessor?.Parameters ?? ImmutableArray[ParameterSymbol].Empty
+                    let paramOffset = if accessor?.ExplicitReceiverParameter != nil && parameters.Length == 2 {
+                        1
+                    } else {
+                        0
+                    }
+                    let _ = EvaluateCallLike(
+                        evSub,
+                        evSub.Receiver,
+                        isReadOnlyMember: false,
+                        parameters,
+                        paramOffset,
+                        ImmutableArray.Create(evSub.Handler),
+                        TypeSymbol.Void,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
                     return false
                 }
                 case clrEvSub is BoundClrEventSubscriptionExpression {
-                    if clrEvSub.Receiver is {} recv {
-                        let _ = EvaluateExpression(recv, state, emitDiagnostics, visited)
+                    let accessor = if clrEvSub.IsAdd {
+                        clrEvSub.Event.GetAddMethod(nonPublic: true)
+                    } else {
+                        clrEvSub.Event.GetRemoveMethod(nonPublic: true)
                     }
-                    let _ = EvaluateExpression(clrEvSub.Handler, state, emitDiagnostics, visited)
+                    let parameters = if accessor != nil {
+                        RefCapabilities.ImportParameters(accessor.GetParameters())
+                    } else {
+                        ImmutableArray[ParameterSymbol].Empty
+                    }
+                    let isReadOnlyAccessor = accessor != nil && RefCapabilities.IsReadOnlyMethod(accessor)
+                    let _ = EvaluateCallLike(
+                        clrEvSub,
+                        clrEvSub.Receiver,
+                        isReadOnlyAccessor,
+                        parameters,
+                        paramOffset: 0,
+                        ImmutableArray.Create(clrEvSub.Handler),
+                        TypeSymbol.Void,
+                        state,
+                        emitDiagnostics,
+                        visited
+                    )
                     return false
                 }
                 case mg is BoundMethodGroupExpression {
@@ -6372,6 +6410,11 @@ internal partial class StatementBinder {
                 }
                 case managedRef is BoundManagedReferenceExpression {
                     let _ = EvaluateExpression(managedRef.Location, state, emitDiagnostics, visited)
+                    return false
+                }
+                case fieldKey is BoundManagedFieldKeyExpression {
+                    let _ = EvaluateExpression(fieldKey.Parent, state, emitDiagnostics, visited)
+                    let _ = EvaluateExpression(fieldKey.Field, state, emitDiagnostics, visited)
                     return false
                 }
                 default {
