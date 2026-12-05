@@ -1101,6 +1101,106 @@ func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly sp
     *p = safe
     return h.Second
 }`)
+    @InlineData("ref-readonly-alias-captures-pointer-target-at-declaration-for-reads", `package P
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var a = safe
+    var b = safe
+    var p = &a
+    let ref readonly r = *p
+    a = other
+    p = &b
+    return r
+}`)
+    @InlineData("var-ref-alias-captures-pointer-target-at-declaration-for-stores", `package P
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var a = safe
+    var b = safe
+    var p = &a
+    var ref r = *p
+    p = &b
+    r = other
+    return a
+}`)
+    @InlineData("indirect-assignment-through-address-of-deref-captures-pre-rhs-target", `package P
+func Bad(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var a = safe
+    var b = safe
+    var p = &a
+    *(&(*p)) = {
+        p = &b
+        other
+    }
+    return a
+}`)
+    @InlineData("conditional-address-ternary-with-pointer-deref-captures-pre-arg-target", `package P
+func Store(ref dst readonly span[byte], src readonly span[byte]) {
+    dst = src
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte], flag bool) readonly span[byte] {
+    var a = safe
+    var b = safe
+    var c = safe
+    var p = &a
+    Store(ref (flag ? (*p) : b), {
+        p = &c
+        other
+    })
+    return a
+}`)
+    @InlineData("conditional-address-with-pointer-deref-captures-pre-arg-target", `package P
+func Store(ref dst readonly span[byte], src readonly span[byte]) {
+    dst = src
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte], flag bool) readonly span[byte] {
+    var a = safe
+    var b = safe
+    var c = safe
+    var p = &a
+    Store(ref (if flag { *p } else { b }), {
+        p = &c
+        other
+    })
+    return a
+}`)
+    @InlineData("method-group-receiver-side-effect-taints-local", `package P
+class Runner {
+    func Run() { }
+}
+func Taint(ref dst readonly span[byte], src readonly span[byte], r Runner) Runner {
+    dst = src
+    return r
+}
+func Bad(safe readonly span[byte], scoped other readonly span[byte], r Runner) readonly span[byte] {
+    var s = safe
+    let f = Taint(ref s, other, r).Run
+    let _ = f
+    return s
+}`)
+    @InlineData("outer-catch-filter-taints-inner-finally-after-throwing-method-group-receiver", `package P
+import System
+class Runner {
+    func Run() { }
+}
+func MayThrowReturningRunner() Runner {
+    throw Exception()
+}
+func TaintLocalAndFalse(ref dst readonly span[byte], src readonly span[byte]) bool {
+    dst = src
+    return false
+}
+func Bad(ref dst readonly span[byte], safe readonly span[byte], scoped other readonly span[byte]) {
+    var s = safe
+    try {
+        try {
+            let f = MayThrowReturningRunner().Run
+            let _ = f
+        } finally {
+            dst = s
+        }
+    } catch (e Exception) when TaintLocalAndFalse(ref s, other) {
+        let _ = e
+    }
+}`)
     func RejectedByValueRefStructEscapes_ReportGS0219(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -1533,6 +1633,47 @@ func Good(safe readonly span[byte], scoped other readonly span[byte]) readonly s
     *p = safe
     return s
 }`)
+    @InlineData("non-nullable-struct-property-pattern-definite-safe-overwrite-clears-taint", `package P
+struct Pair {
+    var N int32
+}
+func ClearAndInt(out dst readonly span[byte], src readonly span[byte]) int32 {
+    dst = src
+    return 1
+}
+func Good(safe readonly span[byte], scoped other readonly span[byte], p Pair) readonly span[byte] {
+    var s = other
+    switch p {
+        case { N: ClearAndInt(out s, safe) } {
+            return safe
+        }
+        default {
+            return s
+        }
+    }
+}`)
+    @InlineData("conditional-address-ternary-with-pointer-deref-local-write-allowed", `package P
+func Store(ref dst readonly span[byte], src readonly span[byte]) {
+    dst = src
+}
+func Good(safe readonly span[byte], scoped other readonly span[byte], flag bool) readonly span[byte] {
+    var a = safe
+    var b = safe
+    var p = &a
+    Store(ref (flag ? (*p) : b), other)
+    return safe
+}`)
+    @InlineData("conditional-address-with-pointer-deref-local-write-allowed", `package P
+func Store(ref dst readonly span[byte], src readonly span[byte]) {
+    dst = src
+}
+func Good(safe readonly span[byte], scoped other readonly span[byte], flag bool) readonly span[byte] {
+    var a = safe
+    var b = safe
+    var p = &a
+    Store(ref (if flag { *p } else { b }), other)
+    return safe
+}`)
     func ValidByValueRefStructUsage_HasNoDiagnostics(caseName string, source string) {
         let diagnostics = Bind(source)
         Assert.True(
@@ -1612,6 +1753,27 @@ func GoodLocal(safe readonly span[byte]) readonly span[byte] {
             "Expected no diagnostics for caller-safe local ClrHolder[safe] = 0 return, got: " + string.Join(
                 ", ",
                 goodSafeLocalDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+        let badClrFieldDerefDiagnostics = BindWithReferences(`package P
+import Issue6393IndexerContracts
+func BadClrFieldDeref(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] {
+    var a = ClrHolder{ Data: safe }
+    var b = ClrHolder{ Data: safe }
+    var p = &a
+    (*p).Data = {
+        p = &b
+        other
+    }
+    return a.Data
+}`, fixture.AssemblyPath)
+        Assert.True(
+            badClrFieldDerefDiagnostics.Length > 0 && badClrFieldDerefDiagnostics.All(
+                (d Diagnostic) -> d.Id == "GS0219"
+            ),
+            "Expected only GS0219 for imported-field deref receiver capture, got: " + string.Join(
+                ", ",
+                badClrFieldDerefDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
             )
         )
     }
