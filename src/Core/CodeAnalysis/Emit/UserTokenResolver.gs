@@ -216,14 +216,25 @@ internal class UserTokenResolver {
         LambdaEnclosingTypeParameterCollector.Collect(loweredBody, referenced, this.GetPromotedOrClosureExtras)
         // Only an ENCLOSING type parameter gets cloned/promoted here — the
         // function's own declared type parameters (if any) already have a
-        // valid MVar slot on this very method.
-        if !ownTypeParameters.IsDefaultOrEmpty {
-            referenced.RemoveAll((tp TypeParameterSymbol) -> ownTypeParameters.Contains(tp))
+        // valid MVar slot on this very method, and any enclosing type parameters
+        // already reified onto a nested static host class have a valid Var slot.
+        let hostReifiedTypeParameters = if fn.StaticOwnerType is StructSymbol staticHost &&
+            !staticHost.ReifiedFromTypeParameters.IsDefaultOrEmpty {
+            staticHost.ReifiedFromTypeParameters
+        } else {
+            ImmutableArray[TypeParameterSymbol].Empty
         }
+        let RemoveAlreadyInScope = func () {
+            if !ownTypeParameters.IsDefaultOrEmpty {
+                referenced.RemoveAll((tp TypeParameterSymbol) -> ownTypeParameters.Contains(tp))
+            }
+            if !hostReifiedTypeParameters.IsDefaultOrEmpty {
+                referenced.RemoveAll((tp TypeParameterSymbol) -> hostReifiedTypeParameters.Contains(tp))
+            }
+        }
+        RemoveAlreadyInScope()
         SynthesizedClosureReifier.ExpandWithConstraintDependencies(referenced)
-        if !ownTypeParameters.IsDefaultOrEmpty {
-            referenced.RemoveAll((tp TypeParameterSymbol) -> ownTypeParameters.Contains(tp))
-        }
+        RemoveAlreadyInScope()
         if referenced.Count == 0 {
             return
         }
@@ -311,10 +322,26 @@ internal class UserTokenResolver {
     /// bare MethodDef handle.
     /// @param fn The lambda function whose function pointer is loaded.
     /// @returns The MethodDef or MethodSpec token for the `ldftn`.
-    internal func ResolveLambdaFunctionFtnToken(fn FunctionSymbol) EntityHandle {
-        if !this.cache.FunctionHandles.TryGetValue(fn, out var methodHandle) &&
-            !this.cache.MethodHandles.TryGetValue(fn, out methodHandle) {
-            throw InvalidOperationException("Function '${fn.Name}' has no emitted MethodDef.")
+    internal func ResolveLambdaFunctionFtnToken(fn FunctionSymbol) EntityHandle -> this.ResolveFunctionLiteralFtnToken(
+        fn,
+        out _
+    )
+
+    internal func ResolveFunctionLiteralFtnToken(
+        fn FunctionSymbol,
+        out declaringTypeHandle EntityHandle?
+    ) EntityHandle {
+        var methodHandle EntityHandle
+        if this.outer.closures.ConstructedStaticHostByFunction.TryGetValue(fn, out var constructedStaticHost) {
+            declaringTypeHandle = this.outer.memberRefs.GetElementTypeToken(constructedStaticHost)
+            methodHandle = this.ResolveUserStaticMethodToken(constructedStaticHost, fn)
+        } else {
+            declaringTypeHandle = nil
+            if !this.cache.FunctionHandles.TryGetValue(fn, out var defHandle) &&
+                !this.cache.MethodHandles.TryGetValue(fn, out defHandle) {
+                throw InvalidOperationException("Function '${fn.Name}' has no emitted MethodDef.")
+            }
+            methodHandle = defHandle
         }
         if this.lambdaMethodTypeArgsByFunction.TryGetValue(fn, out var typeArgs) && !typeArgs.IsDefaultOrEmpty {
             let args = [typeArgs.Length]TypeSymbol
@@ -1138,6 +1165,7 @@ internal class UserTokenResolver {
         // parameters into one CLR VAR vector. Match the MethodDef encoding.
         {
             using let _ = this.remaps.PushSmRemap(containingType.Definition ?? containingType)
+            using let _lambda = this.remaps.PushLambdaMethodRemap(openMethod)
             return this.EncodeOpenMethodSignature(openMethod)
         }
     }

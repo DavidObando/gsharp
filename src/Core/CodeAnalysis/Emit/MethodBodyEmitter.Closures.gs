@@ -461,17 +461,10 @@ internal partial class MethodBodyEmitter {
             !this.outer.cache.MethodHandles.TryGetValue(targetFunction, out _) {
             throw InvalidOperationException("Function literal '${targetFunction.Name}' has no emitted MethodDef.")
         }
-        var staticHostDeclaringHandle EntityHandle? = nil
-        let ftnToken = if this
+        let ftnToken = this
             .outer
-            .closures
-            .ConstructedStaticHostByFunction
-            .TryGetValue(targetFunction, out var constructedStaticHost) {
-            staticHostDeclaringHandle = this.outer.memberRefs.GetElementTypeToken(constructedStaticHost)
-            this.outer.userTokens.ResolveUserStaticMethodToken(constructedStaticHost, targetFunction)
-        } else {
-            this.outer.userTokens.ResolveLambdaFunctionFtnToken(targetFunction)
-        }
+            .userTokens
+            .ResolveFunctionLiteralFtnToken(targetFunction, out var staticHostDeclaringHandle)
         if literal.ClosedFirstArgument is {} closedReceiver {
             this.EmitClosedStaticMethodGroup(
                 closedReceiver,
@@ -988,17 +981,10 @@ internal partial class MethodBodyEmitter {
             !this.outer.cache.MethodHandles.TryGetValue(targetFunction, out _) {
             throw InvalidOperationException("Function literal '${targetFunction.Name}' has no emitted MethodDef.")
         }
-        var staticHostDeclaringHandle EntityHandle? = nil
-        let ftnToken = if this
+        let ftnToken = this
             .outer
-            .closures
-            .ConstructedStaticHostByFunction
-            .TryGetValue(targetFunction, out var constructedStaticHost) {
-            staticHostDeclaringHandle = this.outer.memberRefs.GetElementTypeToken(constructedStaticHost)
-            this.outer.userTokens.ResolveUserStaticMethodToken(constructedStaticHost, targetFunction)
-        } else {
-            this.outer.userTokens.ResolveLambdaFunctionFtnToken(targetFunction)
-        }
+            .userTokens
+            .ResolveFunctionLiteralFtnToken(targetFunction, out var staticHostDeclaringHandle)
         if literal.ClosedFirstArgument is {} closedReceiver {
             let closedDelegateTypeHandle = if symbolicDelegateTypeRef is {} explicitDelegateTypeHandle {
                 explicitDelegateTypeHandle

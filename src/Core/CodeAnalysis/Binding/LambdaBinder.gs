@@ -2000,7 +2000,16 @@ internal class LambdaBinder {
         if IsIdentityAdapter(literal, targetFunctionType) {
             return literal
         }
+        let hasClosedFirstArg = literal.ClosedFirstArgument != nil && literal.Function.Parameters.Length > 0
+        let closedParamOffset = if hasClosedFirstArg {
+            1
+        } else {
+            0
+        }
         let adapterParameters = ImmutableArray.CreateBuilder[ParameterSymbol](literal.Function.Parameters.Length)
+        let observableParameters = ImmutableArray.CreateBuilder[ParameterSymbol](
+            literal.Function.Parameters.Length - closedParamOffset
+        )
         let replacementMap = Dictionary[VariableSymbol, BoundExpression]()
         let adapterPrefix = ImmutableArray.CreateBuilder[BoundStatement]()
         // Issue #2861: a nested literal inside the body captures the ORIGINAL
@@ -2011,8 +2020,18 @@ internal class LambdaBinder {
         // path for every parameter one of them captures.
         let nestedCaptures = CollectNestedCapturedVariables(literal.Body)
         let nestedSubstitution = Dictionary[VariableSymbol, VariableSymbol]()
-        for var i = 0; i < literal.Function.Parameters.Length; i++ {
-            let original = literal.Function.Parameters[i]
+        if hasClosedFirstArg {
+            let originalRecv = literal.Function.Parameters[0]
+            let adapterRecv = ParameterSymbol(originalRecv, originalRecv.Type, originalRecv.DeclaringSyntax)
+            adapterRecv.SetAttributes(originalRecv.Attributes)
+            adapterParameters.Add(adapterRecv)
+            replacementMap[originalRecv] = BoundVariableExpression(nil, adapterRecv)
+            if nestedCaptures.Contains(originalRecv) {
+                nestedSubstitution[originalRecv] = adapterRecv
+            }
+        }
+        for var i = 0; i < literal.Function.Parameters.Length - closedParamOffset; i++ {
+            let original = literal.Function.Parameters[i + closedParamOffset]
             let targetSlot = if i < targetFunctionType.ParameterTypes.Length {
                 targetFunctionType.ParameterTypes[i]
             } else {
@@ -2037,6 +2056,7 @@ internal class LambdaBinder {
             }
             adapterParameter.SetAttributes(original.Attributes)
             adapterParameters.Add(adapterParameter)
+            observableParameters.Add(adapterParameter)
             let adapterRead = BoundVariableExpression(nil, adapterParameter)
             let bindConvertedLocal = (
                 useExactTargetParameterType && !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
@@ -2115,12 +2135,13 @@ internal class LambdaBinder {
         // ADR-0102 follow-up / issue #818: preserve the target's variadic
         // flag shape through the erased adapter so call-site dispatch keeps
         // its pack / pass-through semantics.
+        let builtObservableParams = observableParameters.ToImmutable()
         let adapterFunctionType = FunctionTypeSymbol.Get(
-            adapterParameters.Select((p ParameterSymbol) -> p.Type).ToImmutableArray(),
+            builtObservableParams.Select((p ParameterSymbol) -> p.Type).ToImmutableArray(),
             targetFunctionType.IsVariadic,
             adapterDelegateReturnType
         )
-            .WithParameters(adapterParameters.ToImmutable())
+            .WithParameters(builtObservableParams)
         let adapterFunction = FunctionSymbol(
             "<lambda_erased${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
             adapterParameters.ToImmutable(),
@@ -2174,7 +2195,16 @@ internal class LambdaBinder {
             adapterFunctionType,
             body,
             literal.CapturedVariables
-        )
+        ){
+            ClosedFirstArgument = literal.ClosedFirstArgument,
+            CanonicalAdapterKey = if literal.CanonicalAdapterKey is {} existingKey && !TypeSymbol.ContainsTypeParameter(
+                adapterFunctionType
+            ) {
+                "${existingKey}|erased:${FormatCanonicalTypeKey(adapterFunctionType)}"
+            } else {
+                default(string?)
+            }
+        }
     }
 
     /// Builds a thunk when a CLR method group's exact parameter types differ
@@ -2391,70 +2421,190 @@ internal class LambdaBinder {
             method.IsVirtual &&
             !method.IsGenericMethod &&
             !hasHiddenContext &&
-            ClrTypeUtilities.SafeIsOverride(method) && group.Receiver is {} virtualReceiver {
-            var baseDef MethodInfo? = nil
-            var walkOwner = method.DeclaringType?.BaseType
-            let sigProbe = []MethodInfo{method}
-            while walkOwner != nil {
-                for candidate in ClrTypeUtilities.SafeGetMethods(
-                    walkOwner,
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
-                ) {
-                    if candidate.IsVirtual && MemberLookup.HasSameSignature(sigProbe, candidate) {
-                        baseDef = candidate
-                        if !ClrTypeUtilities.SafeIsOverride(candidate) {
-                            walkOwner = nil
-                        }
-                        break
+            group.Receiver is {} virtualReceiver {
+            let MatchesNormalizedContract = func (candidate MethodInfo, declaringClr Type) bool {
+                if candidate.IsGenericMethod || RefCapabilities.GetReturnRefKind(candidate) != returnRefKind ||
+                    !candidate.ReturnType.IsSameAs(method.ReturnType) {
+                    return false
+                }
+                let candidateParams = ImportedFunctionSymbol.GetLogicalParameters(candidate, out var candidateHidden)
+                let candidateRefKinds = DelegateRefKindUtilities.GetParameterRefKinds(candidate)
+                if candidateHidden ||
+                    candidateParams.Length != methodParameters.Length ||
+                    !candidateRefKinds.SequenceEqual(methodRefKinds) {
+                    return false
+                }
+                let candidateDeclaringSymbol = MemberLookup.GetClrAncestorTypeSymbol(virtualReceiver.Type, declaringClr)
+                let candidateReturnType = if candidate.ReturnType.IsSameAs(typeof(Void)) {
+                    TypeSymbol.Void
+                } else {
+                    MemberLookup.GetClrMethodReturnTypeSymbol(candidateDeclaringSymbol, candidate)
+                }
+                if FormatCanonicalTypeKey(candidateReturnType) != FormatCanonicalTypeKey(methodReturnType) {
+                    return false
+                }
+                for var i = 0; i < methodParameters.Length; i++ {
+                    var candidateParamType = MemberLookup.GetClrMethodParameterTypeSymbol(
+                        candidateDeclaringSymbol,
+                        candidate,
+                        i
+                    )
+                    if !candidateParams[i].ParameterType.IsByRef && ClrNullability.HasAllowNull(candidateParams[i]) {
+                        candidateParamType = NullabilityImportRule.ApplyAllowNullInput(candidateParamType)
+                    }
+                    let methodParamType = GetAdaptedParameterType(i, methodParameters[i])
+                    if !candidateParams[i].ParameterType.IsSameAs(methodParameters[i].ParameterType) ||
+                        FormatCanonicalTypeKey(candidateParamType) != FormatCanonicalTypeKey(methodParamType) {
+                        return false
                     }
                 }
-                walkOwner = walkOwner?.BaseType
+                return true
             }
-            if baseDef != nil && !object.ReferenceEquals(baseDef, method) &&
-                baseDef.DeclaringType is {} baseDeclaringClr &&
-                (
-                baseDef.IsPublic ||
-                    (
-                    needsLexicalOwner && (baseDef.IsFamily || baseDef.IsFamilyOrAssembly || baseDef.IsFamilyAndAssembly)
-                )
-            ) &&
-                !baseDef.IsGenericMethod &&
-                RefCapabilities.GetReturnRefKind(baseDef) == returnRefKind && baseDef.ReturnType.IsSameAs(
-                method.ReturnType
-            ) {
-                let baseParams = ImportedFunctionSymbol.GetLogicalParameters(baseDef, out var baseHidden)
-                let baseRefKinds = DelegateRefKindUtilities.GetParameterRefKinds(baseDef)
-                if !baseHidden && baseParams.Length == methodParameters.Length && baseRefKinds.SequenceEqual(
-                    methodRefKinds
-                ) {
-                    let baseDeclaringSymbol = MemberLookup.GetClrAncestorTypeSymbol(
-                        virtualReceiver.Type,
-                        baseDeclaringClr
-                    )
-                    let baseReturnType = if baseDef.ReturnType.IsSameAs(typeof(Void)) {
-                        TypeSymbol.Void
-                    } else {
-                        MemberLookup.GetClrMethodReturnTypeSymbol(baseDeclaringSymbol, baseDef)
-                    }
-                    var matchesContract = FormatCanonicalTypeKey(baseReturnType) == FormatCanonicalTypeKey(
-                        methodReturnType
-                    )
-                    for var i = 0; matchesContract && i < methodParameters.Length; i++ {
-                        var baseParamType = MemberLookup.GetClrMethodParameterTypeSymbol(
-                            baseDeclaringSymbol,
-                            baseDef,
-                            i
-                        )
-                        if !baseParams[i].ParameterType.IsByRef && ClrNullability.HasAllowNull(baseParams[i]) {
-                            baseParamType = NullabilityImportRule.ApplyAllowNullInput(baseParamType)
+            if ClrTypeUtilities.SafeIsOverride(method) {
+                var baseDef MethodInfo? = nil
+                var walkOwner = method.DeclaringType?.BaseType
+                let sigProbe = []MethodInfo{method}
+                while walkOwner != nil {
+                    for candidate in ClrTypeUtilities.SafeGetMethods(
+                        walkOwner,
+                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
+                    ) {
+                        if candidate.IsVirtual && MemberLookup.HasSameSignature(sigProbe, candidate) {
+                            baseDef = candidate
+                            if !ClrTypeUtilities.SafeIsOverride(candidate) {
+                                walkOwner = nil
+                            }
+                            break
                         }
-                        let methodParamType = GetAdaptedParameterType(i, methodParameters[i])
-                        matchesContract = baseParams[i].ParameterType.IsSameAs(methodParameters[i].ParameterType) &&
-                            FormatCanonicalTypeKey(baseParamType) == FormatCanonicalTypeKey(methodParamType)
                     }
-                    if matchesContract {
-                        callMethod = baseDef
+                    walkOwner = walkOwner?.BaseType
+                }
+                if baseDef != nil && !object.ReferenceEquals(baseDef, method) &&
+                    baseDef.DeclaringType is {} baseDeclaringClr &&
+                    (
+                    baseDef.IsPublic ||
+                        (
+                        needsLexicalOwner &&
+                            (baseDef.IsFamily || baseDef.IsFamilyOrAssembly || baseDef.IsFamilyAndAssembly)
+                    )
+                ) &&
+                    MatchesNormalizedContract(baseDef, baseDeclaringClr) {
+                    callMethod = baseDef
+                }
+            }
+            if !needsLexicalOwner &&
+                callMethod.IsPublic &&
+                callMethod.DeclaringType is {} classClrType &&
+                !classClrType.IsInterface &&
+                !classClrType.IsValueType {
+                let SameClrMethodTarget = func (a MethodInfo, b MethodInfo) bool {
+                    return object.ReferenceEquals(a, b) ||
+                        (
+                        a.MetadataToken == b.MetadataToken &&
+                            a.Name == b.Name &&
+                            a.DeclaringType != nil &&
+                            b.DeclaringType != nil &&
+                            a.DeclaringType!!.IsSameAs(b.DeclaringType!!)
+                    )
+                }
+                let HasExplicitInterfaceImpl = func (ownerType Type, ifaceMethod MethodInfo) bool {
+                    let suffix = "." + ifaceMethod.Name
+                    let ifaceParams = ifaceMethod.GetParameters()
+                    for var cur Type? = ownerType; cur != nil; cur = cur!!.BaseType {
+                        for cand in ClrTypeUtilities.SafeGetMethods(
+                            cur,
+                            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
+                        ) {
+                            if cand.IsPrivate &&
+                                cand.IsVirtual &&
+                                cand.IsFinal &&
+                                !cand.IsGenericMethod &&
+                                cand.Name.EndsWith(suffix, StringComparison.Ordinal) && cand.ReturnType.IsSameAs(
+                                ifaceMethod.ReturnType
+                            ) {
+                                let candParams = cand.GetParameters()
+                                if candParams.Length == ifaceParams.Length {
+                                    var sameParams = true
+                                    for var pi = 0; pi < candParams.Length; pi++ {
+                                        if !candParams[pi].ParameterType.IsSameAs(ifaceParams[pi].ParameterType) {
+                                            sameParams = false
+                                            break
+                                        }
+                                    }
+                                    if sameParams {
+                                        return true
+                                    }
+                                }
+                            }
+                        }
                     }
+                    return false
+                }
+                let baseInterfaces = if classClrType.BaseType is {} baseClrType {
+                    ClrTypeUtilities.SafeGetInterfaces(baseClrType)
+                } else {
+                    Array.Empty[Type]()
+                }
+                let callIsOverride = ClrTypeUtilities.SafeIsOverride(callMethod)
+                let sigProbe = []MethodInfo{callMethod}
+                var matchedInterfaceMethod MethodInfo? = nil
+                var matchedInterfaceCount = 0
+                for iface in ClrTypeUtilities.SafeGetInterfaces(classClrType) {
+                    if !(iface.IsPublic || iface.IsNestedPublic) {
+                        continue
+                    }
+                    var candidateIfaceMethod MethodInfo? = nil
+                    var resolvedViaMap = false
+                    if !ClrTypeUtilities.IsMetadataLoadContextMember(callMethod) {
+                        try {
+                            let map_ = classClrType.GetInterfaceMap(iface)
+                            resolvedViaMap = true
+                            for var mi = 0; mi < map_.TargetMethods.Length; mi++ {
+                                if SameClrMethodTarget(callMethod, map_.TargetMethods[mi]) {
+                                    candidateIfaceMethod = map_.InterfaceMethods[mi]
+                                    break
+                                }
+                            }
+                        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) ||
+                            ex is ArgumentException {
+                            resolvedViaMap = false
+                        }
+                    }
+                    if !resolvedViaMap {
+                        var inheritedFromBase = false
+                        if !callIsOverride {
+                            for baseIface in baseInterfaces {
+                                if baseIface.IsSameAs(iface) {
+                                    inheritedFromBase = true
+                                    break
+                                }
+                            }
+                        }
+                        if inheritedFromBase {
+                            continue
+                        }
+                        for ifaceCand in ClrTypeUtilities.SafeGetMethods(
+                            iface,
+                            BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly
+                        ) {
+                            if ifaceCand.IsVirtual && MemberLookup.HasSameSignature(sigProbe, ifaceCand) &&
+                                !HasExplicitInterfaceImpl(classClrType, ifaceCand) {
+                                candidateIfaceMethod = ifaceCand
+                                break
+                            }
+                        }
+                    }
+                    if candidateIfaceMethod is {} resolvedIfaceMethod &&
+                        MatchesNormalizedContract(resolvedIfaceMethod, iface) {
+                        matchedInterfaceCount++
+                        matchedInterfaceMethod = resolvedIfaceMethod
+                        if matchedInterfaceCount > 1 {
+                            break
+                        }
+                    }
+                }
+                if matchedInterfaceCount == 1 && matchedInterfaceMethod is {} uniqueIfaceMethod {
+                    callMethod = uniqueIfaceMethod
                 }
             }
         }
@@ -2632,19 +2782,32 @@ internal class LambdaBinder {
                     allowedOwnerTypeParams.Add(ownerTp)
                 }
             }
+            let currentMethod = getCurrentFunction()
+            let allowedMethodTypeParams = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            if currentMethod != nil && !currentMethod.TypeParameters.IsDefaultOrEmpty {
+                for methodTp in currentMethod.TypeParameters {
+                    allowedMethodTypeParams.Add(methodTp)
+                }
+            }
+            var usesCurrentMethodTypeParams = false
             let HasDisallowedTypeParameter = func (candidateType TypeSymbol?) bool {
                 if candidateType == nil || !TypeSymbol.ContainsTypeParameter(candidateType) {
                     return false
                 }
-                if allowedOwnerTypeParams.Count == 0 {
+                if allowedOwnerTypeParams.Count == 0 && allowedMethodTypeParams.Count == 0 {
                     return true
                 }
                 let referenced = List[TypeParameterSymbol]()
                 TypeSymbol.CollectReferencedTypeParameters(candidateType, referenced)
                 for tp in referenced {
-                    if !allowedOwnerTypeParams.Contains(tp) {
-                        return true
+                    if allowedOwnerTypeParams.Contains(tp) {
+                        continue
                     }
+                    if allowedMethodTypeParams.Contains(tp) {
+                        usesCurrentMethodTypeParams = true
+                        continue
+                    }
+                    return true
                 }
                 return false
             }
@@ -2693,6 +2856,18 @@ internal class LambdaBinder {
                         ""
                     }
                 )
+                if usesCurrentMethodTypeParams && currentMethod != nil {
+                    let methodOwner = currentMethod.ReceiverType ?? currentMethod.StaticOwnerType
+                    let methodOwnerKey = if methodOwner != nil {
+                        FormatCanonicalTypeKey(methodOwner)
+                    } else {
+                        ""
+                    }
+                    let methodSpan = currentMethod.Declaration?.Span.Start ?? 0
+                    keyParts.Add(
+                        "M:${methodOwnerKey}::${currentMethod.Name}#${currentMethod.TypeParameters.Length}@${methodSpan}"
+                    )
+                }
                 keyParts.Add(
                     if closedReceiverParamType != nil {
                         FormatCanonicalTypeKey(closedReceiverParamType)
@@ -5937,11 +6112,19 @@ internal class LambdaBinder {
             if target == nil {
                 return false
             }
-            if literal.Function.Parameters.Length != target.ParameterTypes.Length {
+            let paramOffset = if literal.ClosedFirstArgument != nil && literal.Function.Parameters.Length > 0 {
+                1
+            } else {
+                0
+            }
+            if literal.Function.Parameters.Length - paramOffset != target.ParameterTypes.Length {
                 return false
             }
-            for var i = 0; i < literal.Function.Parameters.Length; i++ {
-                if !object.ReferenceEquals(literal.Function.Parameters[i].Type, target.ParameterTypes[i]) {
+            for var i = 0; i < target.ParameterTypes.Length; i++ {
+                if !object.ReferenceEquals(
+                    literal.Function.Parameters[i + paramOffset].Type,
+                    target.ParameterTypes[i]
+                ) {
                     return false
                 }
             }

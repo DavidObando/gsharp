@@ -928,6 +928,185 @@ Console.WriteLine(fb())
         }
     }
 
+    @Fact
+    func ClosedFirstArgument_GoOperandEvaluationOrderAndExceptionSite() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_goorder_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "GoOrder.dll")
+            let log = Compile(tempDir, "GoOrder.gs", `package P
+import System
+import System.Threading
+import ObliviousNonGenericControl
+
+let done = ManualResetEventSlim(false)
+
+func MakeLegacyHolder(fail bool) LegacyHolder {
+    Console.WriteLine("1:make")
+    if fail {
+        throw InvalidOperationException("spawner-boom")
+    }
+    return LegacyHolder()
+}
+
+func Next() int32 {
+    Console.WriteLine("2:next")
+    return 42
+}
+
+func Use(get () -> string, n int32) {
+    Console.WriteLine("3:child:" + get() + ":" + n.ToString())
+    done.Set()
+}
+
+go Use(MakeLegacyHolder(false).GetOk, Next())
+done.Wait(5000)
+
+try {
+    go Use(MakeLegacyHolder(true).GetOk, Next())
+    Console.WriteLine("4:no-throw")
+} catch (ex InvalidOperationException) {
+    Console.WriteLine("4:caught:" + ex.Message)
+}
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "GoOrder must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "GoOrder must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{"1:make", "2:next", "3:child:inst-ok:42", "1:make", "4:caught:spawner-boom"},
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ClosedFirstArgument_ReAdaptedCovarianceAfterCast_PreservesArityAndClosedReceiver() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_recast_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "RecastAdapter.dll")
+            let log = Compile(tempDir, "RecastAdapter.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+let holder = LegacyHolder()
+let f () -> object = cast[() -> string](holder.GetOk)
+Console.WriteLine("ok:" + f().ToString())
+
+let bad () -> object = cast[() -> string](holder.GetNull)
+try {
+    let _ = bad()
+    Console.WriteLine("nil:NO_THROW")
+} catch (ex NullReferenceException) {
+    Console.WriteLine("nil:NRE")
+}
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "RecastAdapter must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "RecastAdapter must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"ok:inst-ok", "nil:NRE"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func GenericProtectedSubclass_GenericMethodAdapter_VerifiesAndRuns() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_genprotm_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "GenericProtectedMethodAdapter.dll")
+            let log = Compile(tempDir, "GenericProtectedMethodAdapter.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+class Sub[T] : ObliviousProtectedBase {
+    func Make[U](sample U, nullSample U) {
+        let f1 Func[U, string] = this.Echo
+        let f2 Func[U, string] = this.Echo
+        Console.WriteLine("eq:" + f1.Equals(f2).ToString())
+        Console.WriteLine("val:" + f1(sample))
+        try {
+            let _ = f1(nullSample)
+            Console.WriteLine("nil:NO_THROW")
+        } catch (ex NullReferenceException) {
+            Console.WriteLine("nil:NRE")
+        }
+    }
+}
+
+Sub[int32]().Make[string]("hello", "RETURN_NULL")
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "GenericProtectedMethodAdapter must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "GenericProtectedMethodAdapter must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"eq:True", "val:echo:hello", "nil:NRE"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func InterfaceAndClassViews_EqualUnsubscribeAndEnforceNilChecks() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_ifaceview_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "InterfaceViewAdapter.dll")
+            let log = Compile(tempDir, "InterfaceViewAdapter.gs", `package P
+import System
+import NonGenericNullabilityControl
+import ObliviousNonGenericControl
+
+let h = InterfaceHandler()
+let iface IHandler = h
+let a LegacyEventHandler = h.Handle
+let b LegacyEventHandler = iface.Handle
+Console.WriteLine("ieq:" + a.Equals(b).ToString())
+
+let ev = LegacyEventInstance()
+ev.OnText += h.Handle
+ev.Raise("abc")
+Console.WriteLine("ihits-1:" + h.Hits.ToString())
+try {
+    ev.Raise(nil)
+    Console.WriteLine("inil:NO_THROW")
+} catch (ex NullReferenceException) {
+    Console.WriteLine("inil:NRE")
+}
+ev.OnText -= iface.Handle
+ev.Raise("zzzz")
+Console.WriteLine("ihits-2:" + h.Hits.ToString())
+
+ev.OnText += iface.Handle
+ev.Raise("hi")
+Console.WriteLine("ihits-3:" + h.Hits.ToString())
+ev.OnText -= h.Handle
+ev.Raise("zzzz")
+Console.WriteLine("ihits-4:" + h.Hits.ToString())
+`, exePath, "/target:exe", "/reference:" + libPath, "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "InterfaceViewAdapter must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{libPath, obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "InterfaceViewAdapter must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{"ieq:True", "ihits-1:3", "inil:NRE", "ihits-2:3", "ihits-3:5", "ihits-4:5"},
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -1160,6 +1339,18 @@ public sealed class DerivedHandler : BaseHandler
     public override void HandleVirtual(string value) => VirtualHits += 100 + value.Length;
 }
 
+public interface IHandler
+{
+    void Handle(string value);
+}
+
+public sealed class InterfaceHandler : IHandler
+{
+    public int Hits;
+
+    public void Handle(string value) => Hits += value.Length;
+}
+
 public class ProtectedBase
 {
     public int ProtectedHits;
@@ -1231,6 +1422,11 @@ public sealed class LegacyHolder
     public string GetNull() => null;
 
     public string GetOk() => "inst-ok";
+}
+
+public class ObliviousProtectedBase
+{
+    protected string Echo(object value) => value?.ToString() == "RETURN_NULL" ? null : "echo:" + value;
 }
 `
 
