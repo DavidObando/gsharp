@@ -1998,7 +1998,7 @@ class StructSymbol : TypeSymbol {
     func TryGetMethod(name string, @NotNullWhen(true) out method FunctionSymbol?) bool {
         if !Methods.IsDefaultOrEmpty {
             for m in Methods {
-                if m.Name == name {
+                if !m.HasExplicitInterfaceClause && m.Name == name {
                     method = m
                     return true
                 }

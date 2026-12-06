@@ -236,6 +236,12 @@ internal partial class MethodBodyEmitter {
                     }
                     let receiverIsValueType = ReflectionMetadataEmitter.IsValueTypeSymbol(receiverType)
                     let receiverIsManagedPointer = instCall.Receiver.Type is ByRefTypeSymbol
+                    // Issue #6423: invoking an interface method (e.g. IDisposable.Dispose or
+                    // IAsyncDisposable.DisposeAsync) on a value-type receiver uses
+                    // `constrained. TStruct` + `callvirt Interface::Method` per ECMA-335 III.2.1,
+                    // avoiding boxing when the struct implements the interface method directly.
+                    let receiverUsesConstrained = receiverIsValueType &&
+                        instCall.Method.DeclaringType?.IsInterface == true
                     // A value-type receiver invoking a method it inherits from a
                     // reference base type (System.Object/ValueType/Enum) — e.g.
                     // GetType(), or ToString()/Equals()/GetHashCode() when the
@@ -244,14 +250,12 @@ internal partial class MethodBodyEmitter {
                     // pointer to the value; without the box the raw value bits
                     // are reinterpreted as a reference, producing an
                     // AccessViolationException (or silent corruption) at runtime.
-                    let receiverNeedsBox = ReflectionMetadataEmitter.ImportedInstanceReceiverRequiresBoxing(
-                        receiverType,
-                        instCall.Method
-                    )
+                    let receiverNeedsBox = !receiverUsesConstrained &&
+                        ReflectionMetadataEmitter.ImportedInstanceReceiverRequiresBoxing(receiverType, instCall.Method)
                     // A value type calling a method it declares itself receives a
                     // managed pointer (`this` is `ref TStruct`) and uses `call`;
-                    // a boxed value or a reference receiver uses `callvirt`.
-                    let useCall = receiverIsValueType && !receiverNeedsBox
+                    // a constrained interface call, boxed value, or reference receiver uses `callvirt`.
+                    let useCall = receiverIsValueType && !receiverNeedsBox && !receiverUsesConstrained
                     if receiverNeedsBox {
                         // Load the receiver value (not its address) and box it so
                         // the inherited reference-type method receives a proper
@@ -274,6 +278,10 @@ internal partial class MethodBodyEmitter {
                         .outer
                         .memberRefs
                         .GetMethodEntityHandle(instCall.Method, instCall.TypeArgumentSymbols, containerType)
+                    if receiverUsesConstrained {
+                        this.il.OpCode(ILOpCode.Constrained)
+                        this.il.Token(this.outer.memberRefs.GetElementTypeToken(receiverType))
+                    }
                     // Issue #1260: a `base.Member(...)` access into an imported/BCL
                     // base class emits a non-virtual `call` (never `callvirt`),
                     // exactly like C# `base.M(...)`. `callvirt` would re-dispatch
