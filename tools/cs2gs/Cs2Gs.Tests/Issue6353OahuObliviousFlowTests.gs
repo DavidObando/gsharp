@@ -2713,6 +2713,84 @@ namespace MapClrType6409Neg2
 `
         let unattributedDiags = TranslateDiagnostics(unattributedSource, NullableContextOptions.Enable)
         Assert.Contains(unattributedDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // Soundness negative control 3: `[AllowNull]` on a delegate's input parameter
+        // permits null inputs despite a `NotAnnotated` type, so `[return: NotNullIfNotNull]`
+        // cannot guarantee a non-null return (both same-compilation and upstream dependency).
+        let allowNullDelegateSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Neg3
+{
+    public delegate R Project<R>([AllowNull] string input);
+
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? ProjectText(string? input) => input;
+    }
+
+    public sealed class Consumer
+    {
+        public static string Run(Project<string> projector) => projector(null);
+        public static string Call() => Run(ReferenceResolver.ProjectText);
+    }
+}
+`
+        let allowNullDiags = TranslateDiagnostics(allowNullDelegateSource, NullableContextOptions.Enable)
+        Assert.Contains(allowNullDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        let upstreamAllowNullLib = `using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Upstream
+{
+    public delegate R Project<R>([AllowNull] string input);
+
+    public sealed class UpstreamConsumer
+    {
+        public static string Run(Project<string> projector) => projector(null);
+    }
+}
+`
+        let downstreamAllowNullCaller = `using System.Diagnostics.CodeAnalysis;
+using MapClrType6409Upstream;
+
+namespace MapClrType6409Downstream
+{
+    public sealed class Caller
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? ProjectText(string? input) => input;
+
+        public static string Call() => UpstreamConsumer.Run(ProjectText);
+    }
+}
+`
+        let upstreamAllowNullProj = LoadProject(
+            upstreamAllowNullLib,
+            "MapClrType6409Upstream",
+            NullableContextOptions.Enable,
+            nil
+        )
+        let upstreamAllowNullRef = EmitPeReference(upstreamAllowNullProj)
+        let downstreamAllowNullProj = LoadProject(
+            downstreamAllowNullCaller,
+            "MapClrType6409Downstream",
+            NullableContextOptions.Enable,
+            []MetadataReference{upstreamAllowNullRef}
+        )
+        let downstreamDoc = Assert.Single(downstreamAllowNullProj.Documents)
+        let downstreamCtx = TranslationContext(
+            downstreamAllowNullProj.Compilation,
+            downstreamDoc.SemanticModel,
+            downstreamDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{upstreamAllowNullProj.Compilation}
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(downstreamDoc, downstreamCtx)
+        Assert.Contains(
+            downstreamCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
     }
 
     @Fact
@@ -2848,6 +2926,81 @@ namespace CoreTests6415Neg2
         let _ = CSharpToGSharpTranslator().TranslateDocument(nullableInputDoc, nullableInputCtx)
         Assert.Contains(
             nullableInputCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        // Negative control 3: deconstruction assignment replaces the local, so the
+        // initializer's `[return: NotNullIfNotNull]` contract must not be trusted.
+        let deconstructionSource = `using System;
+using Core6415;
+
+namespace CoreTests6415Neg3
+{
+    public sealed class SubstitutionTests
+    {
+        public Type Run(ReferenceResolver resolver)
+        {
+            var mapClrType = resolver.MapClrTypeToReferences;
+            (mapClrType, _) = (resolver.NullableProjector, 0);
+            return InterfaceSymbol.Construct(typeof(int), mapClrType);
+        }
+    }
+}
+`
+        let deconstructionProject = LoadProject(
+            deconstructionSource,
+            "CoreTests6415Neg3",
+            NullableContextOptions.Disable,
+            []MetadataReference{coreRef}
+        )
+        let deconstructionDoc = Assert.Single(deconstructionProject.Documents)
+        let deconstructionCtx = TranslationContext(
+            deconstructionProject.Compilation,
+            deconstructionDoc.SemanticModel,
+            deconstructionDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{coreProject.Compilation}
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(deconstructionDoc, deconstructionCtx)
+        Assert.Contains(
+            deconstructionCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        // Negative control 4: writable `ref` alias can replace the local, so the
+        // initializer's `[return: NotNullIfNotNull]` contract must not be trusted.
+        let refAliasSource = `using System;
+using Core6415;
+
+namespace CoreTests6415Neg4
+{
+    public sealed class SubstitutionTests
+    {
+        public Type Run(ReferenceResolver resolver)
+        {
+            var mapClrType = resolver.MapClrTypeToReferences;
+            ref var alias = ref mapClrType;
+            alias = resolver.NullableProjector;
+            return InterfaceSymbol.Construct(typeof(int), mapClrType);
+        }
+    }
+}
+`
+        let refAliasProject = LoadProject(
+            refAliasSource,
+            "CoreTests6415Neg4",
+            NullableContextOptions.Disable,
+            []MetadataReference{coreRef}
+        )
+        let refAliasDoc = Assert.Single(refAliasProject.Documents)
+        let refAliasCtx = TranslationContext(
+            refAliasProject.Compilation,
+            refAliasDoc.SemanticModel,
+            refAliasDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{coreProject.Compilation}
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(refAliasDoc, refAliasCtx)
+        Assert.Contains(
+            refAliasCtx.Diagnostics,
             (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
         )
     }
