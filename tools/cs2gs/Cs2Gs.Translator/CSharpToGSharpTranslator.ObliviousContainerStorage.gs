@@ -3789,19 +3789,38 @@ partial class CSharpToGSharpTranslator {
             }
             if returnPositions.Nullable.Contains("") {
                 var sinkPositions HashSet[string]? = nil
-                if Unparenthesize(value) is {} unwrappedValue {
-                    let (sink, sinkPrefix) = this.DirectValueSink(unwrappedValue, model)
-                    if sink != nil && sinkPrefix == "" {
-                        let merged = HashSet[string](System.StringComparer.Ordinal)
-                        if this.EffectiveDeclaredPositions(flow, sink, model.Compilation) is {} declaredSink {
-                            merged.UnionWith(declaredSink)
-                        }
-                        if flow.Inferred.TryGetValue(sink.OriginalDefinition, out var inferredSink) {
-                            merged.UnionWith(inferredSink.Nullable)
-                        }
-                        if merged.Count > 0 {
-                            sinkPositions = merged
-                        }
+                var destSymbol ISymbol? = nil
+                var whole ExpressionSyntax = value
+                while true {
+                    let next ExpressionSyntax? = switch whole.Parent {
+                        case parenthesized is ParenthesizedExpressionSyntax: parenthesized
+                        case castExpression is CastExpressionSyntax: castExpression
+                        case checkedExpression is CheckedExpressionSyntax: checkedExpression
+                        case conditional is ConditionalExpressionSyntax when conditional.Condition != whole: conditional
+                        case coalesce is BinaryExpressionSyntax when coalesce.IsKind(
+                            SyntaxKind.CoalesceExpression
+                        ): coalesce
+                        case arm is SwitchExpressionArmSyntax when arm.Expression == whole:
+                        arm.Parent as SwitchExpressionSyntax
+                        default: default(ExpressionSyntax?)
+                    }
+                    if next == nil {
+                        break
+                    }
+                    whole = next
+                }
+                let (sink, sinkPrefix) = this.DirectValueSink(whole, model)
+                if sink != nil && sinkPrefix == "" {
+                    destSymbol = sink
+                    let merged = HashSet[string](System.StringComparer.Ordinal)
+                    if this.EffectiveDeclaredPositions(flow, sink, model.Compilation) is {} declaredSink {
+                        merged.UnionWith(declaredSink)
+                    }
+                    if flow.Inferred.TryGetValue(sink.OriginalDefinition, out var inferredSink) {
+                        merged.UnionWith(inferredSink.Nullable)
+                    }
+                    if merged.Count > 0 {
+                        sinkPositions = merged
                     }
                 }
                 if this.MethodGroupNotNullIfNotNullSatisfied(
@@ -3810,7 +3829,8 @@ partial class CSharpToGSharpTranslator {
                     targetDelegate,
                     model,
                     flow,
-                    sinkPositions
+                    sinkPositions,
+                    destSymbol
                 ) {
                     returnPositions.Nullable.Remove("")
                 }
@@ -6684,6 +6704,7 @@ partial class CSharpToGSharpTranslator {
                             model,
                             namedDest,
                             destEffective,
+                            destSym,
                             flow,
                             assignedLocals,
                             compilation
@@ -6760,6 +6781,7 @@ partial class CSharpToGSharpTranslator {
             model SemanticModel,
             targetDelegate INamedTypeSymbol,
             destPositions HashSet[string],
+            destSymbol ISymbol?,
             flow ObliviousContainerFlow,
             assignedLocals HashSet[ISymbol],
             compilation Compilation
@@ -6806,7 +6828,8 @@ partial class CSharpToGSharpTranslator {
                 targetDelegate,
                 initModel,
                 flow,
-                destPositions
+                destPositions,
+                destSymbol
             )
         }
 
@@ -6820,7 +6843,8 @@ partial class CSharpToGSharpTranslator {
             targetDelegate INamedTypeSymbol,
             model SemanticModel,
             flow ObliviousContainerFlow,
-            destPositions HashSet[string]? = nil
+            destPositions HashSet[string]? = nil,
+            destSymbol ISymbol? = nil
         ) bool {
             let names = ConditionalNotNullPostcondition.NamedParameters(method)
             if names.Count == 0 || targetDelegate.DelegateInvokeMethod is not{} invoke {
@@ -6882,6 +6906,7 @@ partial class CSharpToGSharpTranslator {
                     targetDelegate,
                     invokeIndex,
                     destPositions,
+                    destSymbol,
                     flow,
                     model.Compilation
                 ) {
@@ -6909,6 +6934,7 @@ partial class CSharpToGSharpTranslator {
             targetDelegate INamedTypeSymbol,
             invokeIndex int32,
             destPositions HashSet[string]?,
+            destSymbol ISymbol?,
             flow ObliviousContainerFlow,
             compilation Compilation
         ) bool {
@@ -6928,6 +6954,27 @@ partial class CSharpToGSharpTranslator {
                     dep!!
                 ) ||
                     DeclaredPositions(this.ObliviousContainerFlowStateFor(dep!!), depParam)?.Contains("") == true {
+                    return true
+                }
+            }
+            if destSymbol != nil && invokeParam.Type.IsReferenceType {
+                let unreducedDest = UnreducedDefinition(destSymbol)
+                if unreducedDest is IParameterSymbol destParam && SymbolEqualityComparer.Default.Equals(
+                    destParam.ContainingAssembly,
+                    compilation.Assembly
+                ) &&
+                    this.DelegateParameterInvokedWithNullPositions(destParam, compilation).Contains(invokeIndex) {
+                    return true
+                }
+                if !SymbolEqualityComparer.Default.Equals(unreducedDest.ContainingAssembly, compilation.Assembly) &&
+                    this.TryResolveDependencySymbol(
+                    compilation,
+                    unreducedDest,
+                    out var depDestComp,
+                    out var depDestSym
+                ) &&
+                    depDestSym is IParameterSymbol depDestParam &&
+                    this.DelegateParameterInvokedWithNullPositions(depDestParam, depDestComp!!).Contains(invokeIndex) {
                     return true
                 }
             }
