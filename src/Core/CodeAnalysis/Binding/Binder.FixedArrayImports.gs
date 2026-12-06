@@ -124,6 +124,7 @@ partial class Binder {
         )
         private let table Dictionary[string, int32] = Dictionary[string, int32](StringComparer.Ordinal)
         private let sizes List[int32] = List[int32]()
+        private let heights List[int32] = List[int32]()
 
         internal init(references ReferenceResolver) {
             this.references = references
@@ -132,7 +133,10 @@ partial class Binder {
         internal func FormatQualifiedTag(prefix string, ownerPart string, typePart string) string ->
         prefix + ownerPart.Length.ToString() + ":" + ownerPart + ":" + typePart
 
-        internal func Intern(tag string, childIds[]int32, nodeSize int32) int32 {
+        internal func Intern(tag string, childIds[]int32, nodeSize int32, nodeHeight int32) int32 {
+            if nodeHeight > MaxFixedArraySignatureDepth {
+                throw BadImageFormatException("fixed-array generic inheritance exceeds the metadata complexity limit")
+            }
             let key = if childIds.Length == 0 {
                 tag
             } else {
@@ -152,11 +156,14 @@ partial class Binder {
             }
             let id = sizes.Count
             sizes.Add(nodeSize)
+            heights.Add(nodeHeight)
             table[key] = id
             return id
         }
 
         internal func GetSize(id int32) int32 -> sizes[id]
+
+        internal func GetHeight(id int32) int32 -> heights[id]
 
         internal func Instantiate(
             template GenericArgTemplate,
@@ -179,7 +186,7 @@ partial class Binder {
                 return if template.VarIndex < env.Length {
                     env[template.VarIndex]
                 } else {
-                    Intern("RV:" + template.VarIndex.ToString(), Array.Empty[int32](), 1)
+                    Intern("RV:" + template.VarIndex.ToString(), Array.Empty[int32](), 1, 1)
                 }
             }
             let resolvedTag = if template.TypeTarget is {} target {
@@ -207,7 +214,7 @@ partial class Binder {
                 template.Tag
             }
             if template.Children is not{} children || children.Count == 0 {
-                let leafId = Intern(resolvedTag, Array.Empty[int32](), 1)
+                let leafId = Intern(resolvedTag, Array.Empty[int32](), 1, 1)
                 if !template.HasFreeTypeParameters {
                     groundCache[template] = leafId
                 }
@@ -215,6 +222,7 @@ partial class Binder {
             }
             let childIds = [children.Count]int32
             var size int64 = 1
+            var maxChildHeight = 0
             for var i = 0; i < children.Count; i++ {
                 let childId = Instantiate(
                     children[i],
@@ -225,13 +233,17 @@ partial class Binder {
                 )
                 childIds[i] = childId
                 size += int64(sizes[childId])
-                if size > MaxFixedArraySignatureNodes {
+                let childHeight = heights[childId]
+                if childHeight > maxChildHeight {
+                    maxChildHeight = childHeight
+                }
+                if size > MaxFixedArraySignatureNodes || maxChildHeight + 1 > MaxFixedArraySignatureDepth {
                     throw BadImageFormatException(
                         "fixed-array generic inheritance exceeds the metadata complexity limit"
                     )
                 }
             }
-            let internedId = Intern(resolvedTag, childIds, int32(size))
+            let internedId = Intern(resolvedTag, childIds, int32(size), maxChildHeight + 1)
             if !template.HasFreeTypeParameters {
                 groundCache[template] = internedId
             }
@@ -798,16 +810,19 @@ partial class Binder {
             }
             if code == 0x14 {
                 let elem = ValidateType(ref blob, depth + 1)
-                let _ = blob.ReadCompressedInteger()
+                let rank = blob.ReadCompressedInteger()
+                if rank < 1 || rank > 32 {
+                    throw BadImageFormatException("invalid array rank in signature")
+                }
                 let numSizes = blob.ReadCompressedInteger()
-                if numSizes < 0 || numSizes > blob.RemainingBytes {
+                if numSizes < 0 || numSizes > rank || numSizes > blob.RemainingBytes {
                     throw BadImageFormatException("invalid array sizes count in signature")
                 }
                 for var i = 0; i < numSizes; i++ {
                     let _ = blob.ReadCompressedInteger()
                 }
                 let numLoBounds = blob.ReadCompressedInteger()
-                if numLoBounds < 0 || numLoBounds > blob.RemainingBytes {
+                if numLoBounds < 0 || numLoBounds > rank || numLoBounds > blob.RemainingBytes {
                     throw BadImageFormatException("invalid array lower bounds count in signature")
                 }
                 for var i = 0; i < numLoBounds; i++ {
@@ -1700,7 +1715,7 @@ partial class Binder {
                     let rootEnv = if arity > 0 {
                         let arr = [arity]int32
                         for var i = 0; i < arity; i++ {
-                            arr[i] = interner.Intern("RV:" + i.ToString(), Array.Empty[int32](), 1)
+                            arr[i] = interner.Intern("RV:" + i.ToString(), Array.Empty[int32](), 1, 1)
                         }
                         arr
                     } else {
@@ -1711,7 +1726,12 @@ partial class Binder {
                     let rootId = interner.Intern(
                         interner.FormatQualifiedTag("K:", assemblyKey, fullName),
                         rootEnv,
-                        1 + arity
+                        1 + arity,
+                        if arity > 0 {
+                            2
+                        } else {
+                            1
+                        }
                     )
                     distinctSeen.Add(rootId)
                     queue.Enqueue((assemblyKey, fullName, rootEnv))
@@ -1741,6 +1761,7 @@ partial class Binder {
                                 resolvedClosureTargets
                             )
                             var totalSize int64 = 1
+                            var maxArgHeight = 0
                             let nextEnv = if genericArgs != nil {
                                 let arr = [genericArgs.Count]int32
                                 for var j = 0; j < genericArgs.Count; j++ {
@@ -1753,7 +1774,13 @@ partial class Binder {
                                     )
                                     arr[j] = argId
                                     totalSize += int64(interner.GetSize(argId))
-                                    if totalSize > MaxFixedArraySignatureNodes {
+                                    let argHeight = interner.GetHeight(argId)
+                                    if argHeight > maxArgHeight {
+                                        maxArgHeight = argHeight
+                                    }
+                                    if totalSize > MaxFixedArraySignatureNodes ||
+                                        maxArgHeight +
+                                        1 > MaxFixedArraySignatureDepth {
                                         throw BadImageFormatException(
                                             "fixed-array generic inheritance exceeds the metadata complexity limit"
                                         )
@@ -1768,7 +1795,7 @@ partial class Binder {
                             } else {
                                 interner.FormatQualifiedTag("U:", targetAsm?.Name ?? "", targetFullName)
                             }
-                            let targetId = interner.Intern(targetTag, nextEnv, int32(totalSize))
+                            let targetId = interner.Intern(targetTag, nextEnv, int32(totalSize), maxArgHeight + 1)
                             if !distinctSeen.Add(targetId) {
                                 continue
                             }
@@ -2036,6 +2063,9 @@ partial class Binder {
                     ref remainingTemplateNodes
                 )
                 let rank = blob.ReadCompressedInteger()
+                if rank < 1 || rank > 32 {
+                    throw BadImageFormatException("invalid array rank in signature")
+                }
                 let numSizes = blob.ReadCompressedInteger()
                 for var i = 0; i < numSizes; i++ {
                     let _ = blob.ReadCompressedInteger()

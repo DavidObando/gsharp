@@ -2119,6 +2119,76 @@ namespace FlatEnumAttrNs {
         Assert.Contains(asmName, output, StringComparison.Ordinal)
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func MarkedAssemblyLinearGenericDepthGrowthFailsClosedBeforeReflection(exceedDepth bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = if exceedDepth {
+            "MarkedLinearDepthOver"
+        } else {
+            "MarkedLinearDepthWithin"
+        }
+        let markedPath = EmitSyntheticLinearGenericDepthAssembly(
+            Path.Combine(fixture.Directory, asmName + ".dll"),
+            asmName,
+            if exceedDepth {
+                64
+            } else {
+                4
+            },
+            if exceedDepth {
+                200
+            } else {
+                20
+            }
+        )
+        let sourcePath = Path.Combine(fixture.Directory, asmName + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, asmName + ".out.dll")
+        File.WriteAllText(sourcePath, "package LinearDepthConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
+        )
+        if exceedDepth {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+            Assert.Contains("fixed-array generic inheritance exceeds", output, StringComparison.Ordinal)
+            Assert.Contains(asmName, output, StringComparison.Ordinal)
+        } else {
+            Assert.True(exitCode == 0, output)
+        }
+    }
+
+    @Theory
+    @InlineData(2, true)
+    @InlineData(0, false)
+    @InlineData(33, false)
+    @InlineData(0x1FFFFFFF, false)
+    func MarkedAssemblyArrayRankBoundsEnforcedBeforeReflection(rank int32, expectSuccess bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = "MarkedArrayRank_" + rank.ToString()
+        let markedPath = EmitSyntheticArrayRankAssembly(
+            Path.Combine(fixture.Directory, asmName + ".dll"),
+            asmName,
+            rank
+        )
+        let sourcePath = Path.Combine(fixture.Directory, asmName + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, asmName + ".out.dll")
+        File.WriteAllText(sourcePath, "package ArrayRankConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
+        )
+        if expectSuccess {
+            Assert.True(exitCode == 0, output)
+        } else {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+            Assert.Contains("invalid array rank", output, StringComparison.Ordinal)
+        }
+    }
+
     private func EmitSyntheticNestedObjectFlowAttributeAssembly(
         outputPath string,
         assemblyName string,
@@ -2515,6 +2585,239 @@ namespace FlatEnumAttrNs {
         deepBlob.WriteInt32(0)
         deepBlob.WriteUInt16(0)
         metadata.AddCustomAttribute(apiType, attrCtorHandle, metadata.GetOrAddBlob(deepBlob))
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+        return outputPath
+    }
+
+    private func EmitSyntheticLinearGenericDepthAssembly(
+        outputPath string,
+        assemblyName string,
+        links int32,
+        wrapLayersPerLink int32
+    ) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let asmMetadataAttrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let asmMetadataCtorSig = BlobBuilder()
+        BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let asmMetadataCtorRef = metadata.AddMemberReference(
+            asmMetadataAttrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(asmMetadataCtorSig)
+        )
+        let capabilityBlob = BlobBuilder()
+        capabilityBlob.WriteUInt16(1)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        capabilityBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtorRef, metadata.GetOrAddBlob(capabilityBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let wrapDef = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("Wrap`1"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddGenericParameter(wrapDef, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+        let ifaces = [links + 1]TypeDefinitionHandle
+        for var i = 0; i <= links; i++ {
+            let td = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                default(StringHandle),
+                metadata.GetOrAddString("ILink" + i.ToString() + "`1"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddGenericParameter(td, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+            ifaces[i] = td
+        }
+        let wrapCoded = MetadataTokens.GetRowNumber(wrapDef) << 2
+        for var i = 0; i < links; i++ {
+            let nextCoded = MetadataTokens.GetRowNumber(ifaces[i + 1]) << 2
+            let sig = BlobBuilder()
+            sig.WriteByte(0x15)
+            sig.WriteByte(0x12)
+            sig.WriteCompressedInteger(nextCoded)
+            sig.WriteCompressedInteger(1)
+            for var w = 0; w < wrapLayersPerLink; w++ {
+                sig.WriteByte(0x15)
+                sig.WriteByte(0x12)
+                sig.WriteCompressedInteger(wrapCoded)
+                sig.WriteCompressedInteger(1)
+            }
+            sig.WriteByte(0x13)
+            sig.WriteCompressedInteger(0)
+            let ts = metadata.AddTypeSpecification(metadata.GetOrAddBlob(sig))
+            metadata.AddInterfaceImplementation(ifaces[i], ts)
+        }
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+        return outputPath
+    }
+
+    private func EmitSyntheticArrayRankAssembly(outputPath string, assemblyName string, rank int32) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let collectionsRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Collections"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let listRef = metadata.AddTypeReference(
+            collectionsRef,
+            metadata.GetOrAddString("System.Collections.Generic"),
+            metadata.GetOrAddString("List`1")
+        )
+        let asmMetadataAttrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let asmMetadataCtorSig = BlobBuilder()
+        BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let asmMetadataCtorRef = metadata.AddMemberReference(
+            asmMetadataAttrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(asmMetadataCtorSig)
+        )
+        let capabilityBlob = BlobBuilder()
+        capabilityBlob.WriteUInt16(1)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        capabilityBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtorRef, metadata.GetOrAddBlob(capabilityBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let fieldSig = BlobBuilder()
+        fieldSig.WriteByte(0x06)
+        fieldSig.WriteByte(0x15)
+        fieldSig.WriteByte(0x12)
+        fieldSig.WriteCompressedInteger((MetadataTokens.GetRowNumber(listRef) << 2) | 1)
+        fieldSig.WriteCompressedInteger(1)
+        fieldSig.WriteByte(0x14)
+        fieldSig.WriteByte(0x08)
+        fieldSig.WriteCompressedInteger(rank)
+        fieldSig.WriteCompressedInteger(0)
+        fieldSig.WriteCompressedInteger(0)
+        let fieldHandle = metadata.AddFieldDefinition(
+            FieldAttributes.Public | FieldAttributes.Static,
+            metadata.GetOrAddString("Value"),
+            metadata.GetOrAddBlob(fieldSig)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("ArrayRankHost"),
+            objectRef,
+            fieldHandle,
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
         let peBuilder = ManagedPEBuilder(
             PEHeaderBuilder.CreateLibraryHeader(),
             MetadataRootBuilder(metadata),
@@ -6529,6 +6832,40 @@ return 1;
         Assert.Contains("metadata image is unavailable", output, StringComparison.Ordinal)
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func ExternalMlcValidUnmarkedAssemblyWithRegisteredImageResolvesPublicTypes(loadFromBytes bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let libPath = fixture.CompileCSharp(`
+public static class ValidExternalApi {
+    public static int Answer() => 42;
+}
+`, if loadFromBytes {
+                "ValidExternalBytesLib"
+            } else {
+                "ValidExternalDeletedLib"
+            })
+        let bytes = File.ReadAllBytes(libPath)
+        let tpaPaths = ReferenceResolver.HostTrustedPlatformAssemblyPaths().ToList()
+        if !loadFromBytes {
+            tpaPaths.Add(libPath)
+        }
+        using let mlc = MetadataLoadContext(PathAssemblyResolver(tpaPaths))
+        let externalAsm = if loadFromBytes {
+            mlc.LoadFromByteArray(bytes)
+        } else {
+            let loaded = mlc.LoadFromAssemblyPath(libPath)
+            File.Delete(libPath)
+            loaded
+        }
+        Assert.True(ReferenceResolver.RegisterAssemblyImage(externalAsm, bytes))
+        let snapshot = ReferenceResolver.CaptureHostAssemblies().Append(externalAsm).ToImmutableArray()
+        using let resolver = ReferenceResolver.WithRuntimeReferences(nil, snapshot)
+        Assert.True(resolver.TryResolveType("ValidExternalApi", out var resolvedType))
+        Assert.Equal(externalAsm, resolvedType.Assembly)
+    }
+
     private func EmitCyclicNestedTypeAssembly(
         outputPath string,
         assemblyName string,
@@ -7553,14 +7890,7 @@ public static class Api { public static Branch<string,Leaf<string?>,Leaf<string?
             (candidate Assembly) -> candidate.GetName().Name == "UnreadableAnnotations"
         )
         let fault = UnreadableAnnotationAssembly(assembly)
-        let imagesField = typeof(ReferenceResolver).GetField(
-            "AssemblyImages",
-            BindingFlags.Static | BindingFlags.NonPublic
-        )!!
-        let imagesTable = cast[System.Runtime.CompilerServices.ConditionalWeakTable[Assembly, []uint8]](
-            imagesField.GetValue(nil)!!
-        )
-        imagesTable.AddOrUpdate(fault, File.ReadAllBytes(targetPath))
+        Assert.True(ReferenceResolver.RegisterAssemblyImage(fault, File.ReadAllBytes(targetPath)))
         using let resolver = ReferenceResolver.WithRuntimeReferences(
             nil,
             original

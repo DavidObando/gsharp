@@ -2560,6 +2560,12 @@ class ReferenceResolver : IDisposable {
         internal func TryGetLoadedAssemblyImage(assembly Assembly, @NotNullWhen(true) out bytes[]?uint8) bool ->
         AssemblyImages.TryGetValue(assembly, out bytes)
 
+        internal func RegisterAssemblyImage(assembly Assembly, imageBytes[]uint8) bool {
+            let copy = [imageBytes.Length]uint8
+            Buffer.BlockCopy(imageBytes, 0, copy, 0, imageBytes.Length)
+            return AssemblyImages.TryAdd(assembly, copy)
+        }
+
         internal func TryCaptureLoadedAssemblyMetadata(
             assembly Assembly,
             @NotNullWhen(true) out metadata AssemblyMetadataImage?
@@ -4152,10 +4158,8 @@ class ReferenceResolver : IDisposable {
             let defined = List[string]()
             let forwarded = List[KeyValuePair[string, string]]()
             let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
-            if AssemblyImages.TryGetValue(asm, out var image) && AssemblyImageLookups.TryGetValue(
-                asm,
-                out var imageOf
-            ) {
+            if AssemblyImages.TryGetValue(asm, out var image) {
+                let _ = AssemblyImageLookups.TryGetValue(asm, out var imageOf)
                 if MetadataTypeNameReader.TryReadAllNames(image, defined, forwarded, publicNested) {
                     return AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
                 }
