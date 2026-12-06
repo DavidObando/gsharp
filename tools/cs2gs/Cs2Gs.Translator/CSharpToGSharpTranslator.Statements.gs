@@ -319,7 +319,12 @@ partial class CSharpToGSharpTranslator {
                         } else {
                             default(GTypeReference?)
                         }
-                        type = this.PromoteObliviousContainerStorage(type, this.context.GetDeclaredSymbol(declarator))
+                        if !this.IsEnumerateOnlyNullableElementArrayLocal(declaredLocal) {
+                            type = this.PromoteObliviousContainerStorage(
+                                type,
+                                this.context.GetDeclaredSymbol(declarator)
+                            )
+                        }
                         // Issue #1072: a non-nullable reference/array local that is
                         // null-checked or null-assigned in its scope is really nullable.
                         if this.context.GetDeclaredSymbol(declarator) is ILocalSymbol localSymbol {

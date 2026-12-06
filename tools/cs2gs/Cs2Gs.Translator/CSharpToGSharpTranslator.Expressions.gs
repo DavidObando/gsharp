@@ -1119,9 +1119,16 @@ partial class CSharpToGSharpTranslator {
         private func ResolveDefaultLiteralType(
             literal Microsoft.CodeAnalysis.CSharp.Syntax.LiteralExpressionSyntax
         ) GTypeReference? {
-            let resolved GTypeReference? = this.ResolveExpressionType(literal)
+            var resolved GTypeReference? = this.ResolveExpressionType(literal)
             let info = this.context.GetTypeInfo(literal)
-            return if (info.ConvertedType ?? info.Type) is ITypeParameterSymbol &&
+            let targetType = info.ConvertedType ?? info.Type
+            if resolved != nil && targetType != nil && !targetType.IsTupleType {
+                let sinkPositions = this.SinkNullablePositions(literal, targetType)
+                if sinkPositions.Count > 0 {
+                    resolved = PromoteNestedPositions(resolved, targetType, sinkPositions, "")
+                }
+            }
+            return if targetType is ITypeParameterSymbol &&
                 resolved is NamedTypeReference{IsNullable: true} named &&
                 this.TargetIsBareTypeParameter(literal) {
                 cast[GTypeReference](NamedTypeReference(named.Name, named.TypeArguments, named.ContainingType))
@@ -3925,6 +3932,15 @@ partial class CSharpToGSharpTranslator {
             if this.TryBridgeTupleValue(value, translated, targetType, targetSymbol, out var bridgedTuple) {
                 return bridgedTuple
             }
+            if this.TryBridgeImmutableArrayToNullableElement(
+                value,
+                translated,
+                targetType,
+                targetSymbol,
+                out var bridgedImmutableArray
+            ) {
+                return bridgedImmutableArray
+            }
             if this.GSharpExpressionIsStaticallyNonNull(value, translated) || this.PlatformTypedImportNeedsNoBridge(
                 value
             ) {
@@ -3979,6 +3995,7 @@ partial class CSharpToGSharpTranslator {
                     !this.IsUnguardedForwardOfTaintedValueAsRuntimeLambdaResult(value)
             ) &&
                 !this.IsActivePatternBinding(value) && !this.LambdaResultFeedsNullableObservedInvocation(value) &&
+                !(value != nil && this.LambdaResultSlotIsNullable(value)) &&
                 !this.IsNilableOnlyInEmittedGSharp(value) && !this.TryGetEmittedNonNullGenericSlotType(
                 targetSymbol,
                 value?.GetLocation(),
@@ -10223,6 +10240,15 @@ partial class CSharpToGSharpTranslator {
                 out var bridgedTuple
             ) {
                 return bridgedTuple
+            }
+            if !operatorInput && this.TryBridgeImmutableArrayToNullableElement(
+                value,
+                translated,
+                targetType,
+                targetSymbol,
+                out var bridgedImmutableArray
+            ) {
+                return bridgedImmutableArray
             }
             let unwrappedValue = Unparenthesize(value)
             let valueSymbol ISymbol? = this.context.GetSymbolInfo(unwrappedValue).Symbol
@@ -25439,7 +25465,8 @@ partial class CSharpToGSharpTranslator {
                 effectiveReturn
             }
             if resolvedReturn is not{IsReferenceType: true} returnType ||
-                returnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                returnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                this.GetUserDefinedConversionInputOperator(use, resolvedReturn, out _) != nil {
                 return false
             }
             let returnDeclaredInThisCompilation = invoke.DeclaringSyntaxReferences.Any(

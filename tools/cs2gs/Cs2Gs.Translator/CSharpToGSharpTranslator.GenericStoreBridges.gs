@@ -392,7 +392,7 @@ partial class CSharpToGSharpTranslator {
                             knownSlotType != nil && SymbolEqualityComparer.Default.Equals(knownSlotType, parameter.Type)
                         )
                         let expandedParams = parameter.IsParams && !directArgument
-                        return ClassifyParameterSlot(
+                        let classified = ClassifyParameterSlot(
                             parameter,
                             value,
                             expandedParams,
@@ -406,6 +406,33 @@ partial class CSharpToGSharpTranslator {
                             out resultDependsOnSlot,
                             parameterArgument: true
                         )
+                        if classified != nil {
+                            return classified
+                        }
+                        if knownSlotType != nil &&
+                            parameter.OriginalDefinition.Type is INamedTypeSymbol openEnumerable &&
+                            openEnumerable.TypeArguments.Length == 1 &&
+                            openEnumerable
+                            .OriginalDefinition
+                            .ToDisplayString() == "System.Collections.Generic.IEnumerable<T>" &&
+                            openEnumerable.TypeArguments[0] is ITypeParameterSymbol enumerableTp &&
+                            parameter.Type is INamedTypeSymbol closedEnumerable &&
+                            closedEnumerable.TypeArguments.Length == 1 &&
+                            SymbolEqualityComparer.Default.Equals(knownSlotType, closedEnumerable.TypeArguments[0]) {
+                            slotType = GetBridgedSlotType(value, knownSlotType)
+                            resultDependsOnSlot = parameter.ContainingSymbol is IMethodSymbol containingMethod &&
+                                CallResultMentionsTypeParameter(containingMethod, enumerableTp)
+                            if enumerableTp.TypeParameterKind == TypeParameterKind.Method {
+                                let methodKind = if ValueFeedsExplicitTypeArguments(value) {
+                                    "explicit-type-argument"
+                                } else {
+                                    "inferred-method-type-parameter"
+                                }
+                                return methodKind + ",enumerable-element"
+                            }
+                            return "constructed-generic-member,enumerable-element"
+                        }
+                        return nil
                     }
                 }
                 case property is IPropertySymbol when property.OriginalDefinition.Type is ITypeParameterSymbol {
