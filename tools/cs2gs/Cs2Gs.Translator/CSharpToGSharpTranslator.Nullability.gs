@@ -1122,20 +1122,17 @@ partial class CSharpToGSharpTranslator {
         // This stays separate because delegate arrow-parameter positions have no
         // declaration symbol to ask; the distinct signal is an invocation of the
         // delegate parameter with a null/promoted-nullable argument.
-        private func PromoteDelegateParameterInvokedWithNull(
-            type GTypeReference?,
-            symbol IParameterSymbol
-        ) GTypeReference? {
-            if !this.IsObliviousCompilation() ||
-                type is not ArrowTypeReference arrow ||
+        private func DelegateParameterInvokedWithNullPositions(
+            symbol IParameterSymbol,
+            targetCompilation Compilation
+        ) HashSet[int32] {
+            let nullablePositions = HashSet[int32]()
+            if targetCompilation is not CSharpCompilation csharp ||
+                csharp.Options.NullableContextOptions != NullableContextOptions.Disable ||
                 symbol.Type is not INamedTypeSymbol delegateType ||
                 delegateType.TypeKind != TypeKind.Delegate ||
-                delegateType.DelegateInvokeMethod == nil {
-                return type
-            }
-            let invoke IMethodSymbol? = delegateType.DelegateInvokeMethod
-            if invoke!!.Parameters.Length != arrow.ParameterTypes.Count {
-                return type
+                delegateType.DelegateInvokeMethod is not{} invoke {
+                return nullablePositions
             }
             let methodSyntax SyntaxNode? = symbol
                 .ContainingSymbol
@@ -1143,24 +1140,42 @@ partial class CSharpToGSharpTranslator {
                 .FirstOrDefault()
                 ?.GetSyntax()
             if methodSyntax == nil {
-                return type
+                return nullablePositions
             }
-            let nullablePositions = HashSet[int32]()
+            using let _ = this.context.UseSemanticModelFor(methodSyntax.SyntaxTree, csharp)
             for invocation in methodSyntax.DescendantNodes().OfType[InvocationExpressionSyntax]() {
-                if !this.BindsToGuardSymbol(invocation.Expression, symbol) {
+                let targetExpr ExpressionSyntax = if invocation.Expression is MemberAccessExpressionSyntax ma &&
+                    ma.Name.Identifier.ValueText == "Invoke" {
+                    ma.Expression
+                } else {
+                    invocation.Expression
+                }
+                if !this.BindsToGuardSymbol(targetExpr, symbol) {
                     continue
                 }
                 let argumentList = invocation.ArgumentList
-                for var i = 0; i < argumentList.Arguments.Count && i < arrow.ParameterTypes.Count; i++ {
-                    let argument = argumentList.Arguments[i].Expression
+                for var i = 0; i < argumentList.Arguments.Count; i++ {
+                    let argSyntax = argumentList.Arguments[i]
+                    let argument = argSyntax.Expression
+                    let ordinal = if this
+                        .context
+                        .SemanticModel
+                        .GetOperation(argSyntax) is IArgumentOperation{Parameter: {} boundParam} {
+                        boundParam.Ordinal
+                    } else {
+                        i
+                    }
+                    if ordinal < 0 || ordinal >= invoke.Parameters.Length {
+                        continue
+                    }
                     if IsNullOrDefaultLiteral(argument) || this.IsNullablePromotedValue(argument) {
-                        nullablePositions.Add(i)
+                        nullablePositions.Add(ordinal)
                     }
                 }
             }
             let delegateMetadataName = GetMetadataTypeName(delegateType.OriginalDefinition)
-            for tree in this.context.Compilation.SyntaxTrees {
-                let model = TranslationContext.GetEffectiveSemanticModel(this.context.Compilation, tree)
+            for tree in csharp.SyntaxTrees {
+                let model = TranslationContext.GetEffectiveSemanticModel(csharp, tree)
                 for declaration in tree.GetRoot().DescendantNodes().OfType[DelegateDeclarationSyntax]() {
                     if model.GetDeclaredSymbol(declaration) is not INamedTypeSymbol declarationSymbol ||
                         GetMetadataTypeName(declarationSymbol) != delegateMetadataName {
@@ -1181,7 +1196,7 @@ partial class CSharpToGSharpTranslator {
                             .NullableAnnotation
                             .Annotated ||
                             ObliviousNullabilityAnalyzer.IsTainted(
-                            this.context.Compilation,
+                            csharp,
                             declaredParameter,
                             this.context.SiblingCompilations
                         ) {
@@ -1190,6 +1205,24 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
+            return nullablePositions
+        }
+
+        private func PromoteDelegateParameterInvokedWithNull(
+            type GTypeReference?,
+            symbol IParameterSymbol
+        ) GTypeReference? {
+            if !this.IsObliviousCompilation() ||
+                type is not ArrowTypeReference arrow ||
+                symbol.Type is not INamedTypeSymbol delegateType ||
+                delegateType.TypeKind != TypeKind.Delegate ||
+                delegateType.DelegateInvokeMethod is not{} invoke {
+                return type
+            }
+            if invoke.Parameters.Length != arrow.ParameterTypes.Count {
+                return type
+            }
+            let nullablePositions = this.DelegateParameterInvokedWithNullPositions(symbol, this.context.Compilation)
             if nullablePositions.Count == 0 {
                 return type
             }
@@ -1197,7 +1230,7 @@ partial class CSharpToGSharpTranslator {
             var changed = false
             for var i = 0; i < arrow.ParameterTypes.Count; i++ {
                 var parameterType GTypeReference? = arrow.ParameterTypes[i]
-                let invokeParameterType = invoke!!.Parameters[i].Type
+                let invokeParameterType = invoke.Parameters[i].Type
                 if nullablePositions.Contains(i) &&
                     !parameterType!!.IsNullable &&
                     invokeParameterType != nil &&

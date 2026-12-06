@@ -5,6 +5,7 @@
 package Cs2Gs.Tests
 
 import Cs2Gs.CodeModel.Printing
+import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import Microsoft.CodeAnalysis
@@ -2624,6 +2625,1201 @@ namespace Corpus.Issue6353PartialMergeDiags
             part2Ctx.Diagnostics,
             (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
         )
+    }
+
+    @Fact
+    func NotNullIfNotNullMethodGroup_PassedToNonNullDelegateParameter_TranslatesAndBindsWithoutUnsupported() {
+        let positiveSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(hostType))]
+        public Type? MapClrTypeToReferences(Type? hostType) => hostType;
+
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? ProjectText(string? input) => input;
+    }
+
+    public sealed class Binder
+    {
+        private readonly ReferenceResolver? resolver;
+
+        public Binder(ReferenceResolver? resolver)
+        {
+            this.resolver = resolver;
+        }
+
+        private Func<Type, Type>? MapClrType => resolver == null ? null : resolver.MapClrTypeToReferences;
+
+        public static Type SubstituteType(Type type, Func<Type, Type>? mapClrType) =>
+            mapClrType != null ? mapClrType(type) : type;
+
+        public static string Project(string value, Func<string, string> projector) => projector(value);
+
+        public Type Run(ReferenceResolver r)
+        {
+            var mapped = SubstituteType(typeof(string), r.MapClrTypeToReferences);
+            var text = Project("ok", ReferenceResolver.ProjectText);
+            return text.Length > 0 && MapClrType != null ? MapClrType(mapped) : mapped;
+        }
+    }
+}
+`
+        let rendered = Render(positiveSource, NullableContextOptions.Enable)
+        AssertBinds(rendered)
+
+        // Soundness negative control 1: delegate parameter is `Type?`, so
+        // `[return: NotNullIfNotNull(nameof(hostType))]` does not guarantee a non-null return.
+        let nullableInputDelegateSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Neg1
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(hostType))]
+        public Type? MapClrTypeToReferences(Type? hostType) => hostType;
+    }
+
+    public sealed class Consumer
+    {
+        public static Type Run(Func<Type?, Type> mapClrType) => mapClrType(null);
+        public static Type Call(ReferenceResolver r) => Run(r.MapClrTypeToReferences);
+    }
+}
+`
+        let nullableInputDiags = TranslateDiagnostics(nullableInputDelegateSource, NullableContextOptions.Enable)
+        Assert.Contains(nullableInputDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // Soundness negative control 2: method without `[return: NotNullIfNotNull]`
+        // returning `Type?` still triggers Unsupported when passed to non-null `Func<Type, Type>`.
+        let unattributedSource = `using System;
+
+namespace MapClrType6409Neg2
+{
+    public sealed class ReferenceResolver
+    {
+        public Type? MapClrTypeToReferences(Type? hostType) => null;
+    }
+
+    public sealed class Consumer
+    {
+        public static Type Run(Func<Type, Type> mapClrType) => mapClrType(typeof(int));
+        public static Type Call(ReferenceResolver r) => Run(r.MapClrTypeToReferences);
+    }
+}
+`
+        let unattributedDiags = TranslateDiagnostics(unattributedSource, NullableContextOptions.Enable)
+        Assert.Contains(unattributedDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // Soundness negative control 3: `[AllowNull]` on a delegate's input parameter
+        // permits null inputs despite a `NotAnnotated` type, so `[return: NotNullIfNotNull]`
+        // cannot guarantee a non-null return (both same-compilation and upstream dependency).
+        let allowNullDelegateSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Neg3
+{
+    public delegate R Project<R>([AllowNull] string input);
+
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? ProjectText(string? input) => input;
+    }
+
+    public sealed class Consumer
+    {
+        public static string Run(Project<string> projector) => projector(null);
+        public static string Call() => Run(ReferenceResolver.ProjectText);
+    }
+}
+`
+        let allowNullDiags = TranslateDiagnostics(allowNullDelegateSource, NullableContextOptions.Enable)
+        Assert.Contains(allowNullDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        let upstreamAllowNullLib = `using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Upstream
+{
+    public delegate R Project<R>([AllowNull] string input);
+
+    public sealed class UpstreamConsumer
+    {
+        public static string Run(Project<string> projector) => projector(null);
+    }
+}
+`
+        let downstreamAllowNullCaller = `using System.Diagnostics.CodeAnalysis;
+using MapClrType6409Upstream;
+
+namespace MapClrType6409Downstream
+{
+    public sealed class Caller
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? ProjectText(string? input) => input;
+
+        public static string Call() => UpstreamConsumer.Run(ProjectText);
+    }
+}
+`
+        let upstreamAllowNullProj = LoadProject(
+            upstreamAllowNullLib,
+            "MapClrType6409Upstream",
+            NullableContextOptions.Enable,
+            nil
+        )
+        let upstreamAllowNullRef = EmitPeReference(upstreamAllowNullProj)
+        let downstreamAllowNullProj = LoadProject(
+            downstreamAllowNullCaller,
+            "MapClrType6409Downstream",
+            NullableContextOptions.Enable,
+            []MetadataReference{upstreamAllowNullRef}
+        )
+        let downstreamDoc = Assert.Single(downstreamAllowNullProj.Documents)
+        let downstreamCtx = TranslationContext(
+            downstreamAllowNullProj.Compilation,
+            downstreamDoc.SemanticModel,
+            downstreamDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{upstreamAllowNullProj.Compilation}
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(downstreamDoc, downstreamCtx)
+        Assert.Contains(
+            downstreamCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        // Soundness negative control 4: in a nullable-disabled project, a `#nullable enable`
+        // method `Run(Func<string, string> cb) => cb(null)` still has `cb`'s input promoted
+        // nullable by `PromoteDelegateParameterInvokedWithNull`, so passing a
+        // `[return: NotNullIfNotNull]` method group must still report `Unsupported`.
+        let mixedNullabilitySource = `#nullable enable
+using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Neg4
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+    }
+
+    public sealed class Consumer
+    {
+        public static string Run(Func<string, string> cb) => cb(null);
+        public static string Call() => Run(ReferenceResolver.Project);
+    }
+}
+`
+        let mixedNullabilityDiags = TranslateDiagnostics(mixedNullabilitySource, NullableContextOptions.Disable)
+        Assert.Contains(
+            mixedNullabilityDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        // Soundness negative control 5: explicit delegate construction
+        // `Run(new Func<string, string>(ReferenceResolver.Project))` must still climb
+        // the `IDelegateCreationOperation` wrapper to inspect `Run`'s `cb` parameter.
+        let explicitDelegateCtorSource = `#nullable enable
+using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Neg5
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+    }
+
+    public sealed class Consumer
+    {
+        public static string Run(Func<string, string> cb) => cb(null);
+        public static string Call() => Run(new Func<string, string>(ReferenceResolver.Project));
+    }
+}
+`
+        let explicitDelegateCtorDiags = TranslateDiagnostics(explicitDelegateCtorSource, NullableContextOptions.Disable)
+        Assert.Contains(
+            explicitDelegateCtorDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        // Soundness negative control 6: cross-project nullable-disabled dependency declares
+        // `cb` as `Func<string, string>` under `#nullable enable` and invokes `cb(s?.ToString())`
+        // under `#nullable disable`; downstream `NotNullIfNotNull` method group must still
+        // report `Unsupported`.
+        let upstreamMixedDepLib = `using System;
+
+namespace MapClrType6409MixedDep
+{
+    public sealed class UpstreamRunner
+    {
+#nullable enable
+        public static string Run(Func<string, string> cb, object? s)
+        {
+#nullable disable
+            return cb(s?.ToString());
+#nullable enable
+        }
+#nullable disable
+    }
+}
+`
+        let downstreamMixedCaller = `using System.Diagnostics.CodeAnalysis;
+using MapClrType6409MixedDep;
+
+namespace MapClrType6409MixedCaller
+{
+    public sealed class Caller
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+
+        public static string Call(object? s) => UpstreamRunner.Run(Project, s);
+    }
+}
+`
+        let upstreamMixedDepProj = LoadProject(
+            upstreamMixedDepLib,
+            "MapClrType6409MixedDep",
+            NullableContextOptions.Disable,
+            nil
+        )
+        let upstreamMixedDepRef = EmitPeReference(upstreamMixedDepProj)
+        let downstreamMixedCallerProj = LoadProject(
+            downstreamMixedCaller,
+            "MapClrType6409MixedCaller",
+            NullableContextOptions.Enable,
+            []MetadataReference{upstreamMixedDepRef}
+        )
+        let downstreamMixedDoc = Assert.Single(downstreamMixedCallerProj.Documents)
+        let downstreamMixedCtx = TranslationContext(
+            downstreamMixedCallerProj.Compilation,
+            downstreamMixedDoc.SemanticModel,
+            downstreamMixedDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{upstreamMixedDepProj.Compilation}
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(downstreamMixedDoc, downstreamMixedCtx)
+        Assert.Contains(
+            downstreamMixedCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+    }
+
+    @Fact
+    func NotNullIfNotNullMethodGroup_NamedArgsExplicitLocalAndArrayElementReceiver_EnforceSoundness() {
+        // Finding 2 (PRRT_kwDOCzQNb87AS51F): reordered named arguments
+        // `cb(arg2: null, arg1: "ok")` promote parameter ordinal 1 (`arg2`), NOT ordinal 0.
+        let reorderedNamedArgSource = `#nullable enable
+using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409NamedArgs
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(second))]
+        public static string? TakeSecond(string first, string? second) => second;
+    }
+
+    public sealed class Consumer
+    {
+        public static string Run(Func<string, string, string> cb) => cb(arg2: null, arg1: "ok");
+        public static string Call() => Run(ReferenceResolver.TakeSecond);
+    }
+}
+`
+        let reorderedDiags = TranslateDiagnostics(reorderedNamedArgSource, NullableContextOptions.Disable)
+        Assert.Contains(reorderedDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // Finding 3 (PRRT_kwDOCzQNb87AS51H): explicitly typed local
+        // `Func<string, string> cb = ReferenceResolver.Project; return Run(cb);`
+        // must still be checked against `Run`'s promoted nullable input parameter.
+        let explicitTypedLocalSource = `#nullable enable
+using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409ExplicitLocal
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+    }
+
+    public sealed class Consumer
+    {
+        public static string Run(Func<string, string> cb) => cb(null);
+        public static string Call()
+        {
+            Func<string, string> cb = ReferenceResolver.Project;
+            return Run(cb);
+        }
+    }
+}
+`
+        let explicitLocalDiags = TranslateDiagnostics(explicitTypedLocalSource, NullableContextOptions.Disable)
+        Assert.Contains(explicitLocalDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // Finding 4 (PRRT_kwDOCzQNb87AS51Q): reduced extension method group on an
+        // array-element receiver `a[0].Echo` where an oblivious caller passes an array
+        // containing `null` (promoting `a`'s element to `string?`).
+        let arrayElementReceiverSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409ArrayRecv
+{
+    public static class Ext
+    {
+#nullable enable
+        [return: NotNullIfNotNull(nameof(self))]
+        public static string? Echo(this string? self) => self;
+#nullable disable
+    }
+
+    public sealed class Consumer
+    {
+#nullable enable
+        public static string Run(Func<string> cb) => cb();
+        public static string Use(string[] a) => Run(a[0].Echo);
+#nullable disable
+        public static string Trigger() => Use(new string[] { null });
+    }
+}
+`
+        let arrayRecvDiags = TranslateDiagnostics(arrayElementReceiverSource, NullableContextOptions.Disable)
+        Assert.Contains(arrayRecvDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // Finding 5 (PRRT_kwDOCzQNb87ATbyU): storing a `[return: NotNullIfNotNull]`
+        // method group into an array container must not discard nullable-return evidence
+        // before passing an element into a promoted nullable-input sink.
+        let arrayContainerCallbackSource = `#nullable enable
+using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409ArrayContainer
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+    }
+
+    public sealed class Consumer
+    {
+        public static string Run(Func<string, string> cb) => cb(null);
+        public static string Call()
+        {
+            Func<string, string>[] callbacks = { ReferenceResolver.Project };
+            return Run(callbacks[0]);
+        }
+    }
+}
+`
+        let arrayContainerDiags = TranslateDiagnostics(arrayContainerCallbackSource, NullableContextOptions.Disable)
+        Assert.Contains(arrayContainerDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+    }
+
+    @Fact
+    func NotNullIfNotNullDelegateLocal_UnsafeAsIdentityNonNullObliviousAndPromotedParam_CompileVerifyAndRun() {
+        // Covers PRRT_kwDOCzQNb87ATbxv (non-null outer delegate parameter, no double wrap / GS0536),
+        // PRRT_kwDOCzQNb87ATbx6 (oblivious attributed method promoted to nullable return),
+        // PRRT_kwDOCzQNb87ATbyA (two-parameter delegate with promoted first parameter),
+        // and PRRT_kwDOCzQNb87ATbyJ (ReferenceEquals identity preservation via Unsafe.As).
+        let source = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Round5
+{
+    public sealed class Helpers
+    {
+        [return: NotNullIfNotNull(nameof(s))]
+        public static string ObliviousProject(string s) => s == null ? null : s;
+
+#nullable enable
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? EnabledProject(string? input) => input;
+
+        [return: NotNullIfNotNull(nameof(second))]
+        public static string? TakeSecond(string? first, string? second) => second;
+
+        public static string UseNonNull(Func<string, string> cb) => cb("nonnull");
+        public static bool SameIdentity(Func<string, string> a, Func<string, string> b) => ReferenceEquals(a, b);
+        public static string RunTwo(Func<string, string, string> cb) => cb(null, "second");
+
+        public static string Execute()
+        {
+            var cbEnabled = EnabledProject;
+            var cbOblivious = ObliviousProject;
+            var cbTwo = TakeSecond;
+            var a = UseNonNull(cbEnabled);
+            var b = UseNonNull(cbOblivious);
+            var same = SameIdentity(cbEnabled, cbEnabled);
+            var two = RunTwo(cbTwo);
+            return a + "|" + b + "|" + same + "|" + two;
+        }
+#nullable disable
+    }
+}
+`
+        let rendered = Render(source, NullableContextOptions.Disable)
+        Assert.True(
+            rendered.Contains("Unsafe.As[(string) -> string](cbEnabled", StringComparison.Ordinal) && rendered.Contains(
+                "Unsafe.As[(string) -> string](cbOblivious",
+                StringComparison.Ordinal
+            ) &&
+                rendered.Contains("Unsafe.As[(string?, string) -> string](cbTwo", StringComparison.Ordinal),
+            "Unexpected rendered output:\n" + rendered
+        )
+        // Also verify NullableContextOptions.Enable non-null outer delegate parameter
+        // emits bare `Unsafe.As[(string) -> string](cb)` with zero `!!` and zero `GS0536`.
+        let enabledNonNullSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409EnabledNonNull
+{
+    public sealed class Helpers
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+
+        public static string Use(Func<string, string> cb) => cb("ok");
+        public static bool Same(Func<string, string> a, Func<string, string> b) => ReferenceEquals(a, b);
+
+        public static string Run()
+        {
+            var cb = Project;
+            return Use(cb) + "|" + Same(cb, cb);
+        }
+    }
+}
+`
+        let enabledRendered = Render(enabledNonNullSource, NullableContextOptions.Enable)
+        Assert.Contains("Unsafe.As[(string) -> string](cb!!)", enabledRendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("Unsafe.As[(string) -> string](Unsafe.As", enabledRendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            enabledRendered,
+            "Console.WriteLine(Helpers.Run())",
+            "ok|True",
+            rejectRedundantAssertions: true
+        )
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6415-r5", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let gsPath = Path.Combine(workDir, "Round5.gs")
+            let dllPath = Path.Combine(workDir, "Round5.dll")
+            let appSource = rendered +
+                Environment.NewLine +
+                "Console.WriteLine(Helpers.Execute())" +
+                Environment.NewLine
+            File.WriteAllText(gsPath, appSource)
+            let compile = ProcessRunner.Run(
+                "dotnet",
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Round5",
+                    "/out:" + dllPath,
+                    gsPath
+                },
+                timeout: TimeSpan.FromSeconds(30)
+            )
+            Assert.False(compile.TimedOut, compile.Output)
+            Assert.True(
+                compile.ExitCode == 0 && !compile.Output.Contains("GS0536", StringComparison.Ordinal),
+                "gsc must compile with 0 errors and 0 GS0536 warnings. Output:\n" +
+                    compile.Output +
+                    "\nPrinted:\n" +
+                    appSource
+            )
+            let verified = IlVerifyRunner().Verify(dllPath)
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            Assert.Equal(
+                "nonnull|nonnull|True|second",
+                System
+                    .Text
+                    .Encoding
+                    .UTF8
+                    .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{dllPath}, appSource))
+                    .Trim()
+            )
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func NotNullIfNotNullDelegateLocal_ParenthesizedVarianceAndMissingUnsafe_HandledSoundly() {
+        // Covers PRRT_kwDOCzQNb87AUgSj (parenthesized local `Use((cb))`),
+        // PRRT_kwDOCzQNb87AUgS7 (covariant return `Func<string, string?> -> Func<string, object>`
+        // and contravariant input `Func<object?, string?> -> Func<string, string>`),
+        // and PRRT_kwDOCzQNb87AUgTH (missing `System.Runtime.CompilerServices.Unsafe` reports `Unsupported`).
+        let source = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Round6
+{
+    public sealed class Helpers
+    {
+#nullable enable
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? ProjectObj(object? input) => input?.ToString();
+
+        public static string Use(Func<string, string> cb) => cb("paren");
+        public static object UseCovariant(Func<string, object> cb) => cb("cov");
+        public static string UseContravariant(Func<string, string> cb) => cb("contra");
+        public static object UseBoth(Func<string, object> cb) => cb("both");
+
+        public static string Execute()
+        {
+            var cb = Project;
+            var cbObj = ProjectObj;
+            return Use((cb)) + "|" + UseCovariant(cb) + "|" + UseContravariant(cbObj) + "|" + UseBoth((cbObj));
+        }
+#nullable disable
+    }
+}
+`
+        let rendered = Render(source, NullableContextOptions.Disable)
+        Assert.True(
+            rendered.Contains("Unsafe.As[(string) -> string]((cb)", StringComparison.Ordinal) && rendered.Contains(
+                "Unsafe.As[(string) -> object](cb",
+                StringComparison.Ordinal
+            ) &&
+                rendered.Contains("Unsafe.As[(string) -> string](cbObj", StringComparison.Ordinal) && rendered.Contains(
+                "Unsafe.As[(string) -> object]((cbObj)",
+                StringComparison.Ordinal
+            ),
+            "Unexpected rendered output:\n" + rendered
+        )
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6415-r6", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let gsPath = Path.Combine(workDir, "Round6.gs")
+            let dllPath = Path.Combine(workDir, "Round6.dll")
+            let appSource = rendered +
+                Environment.NewLine +
+                "Console.WriteLine(Helpers.Execute())" +
+                Environment.NewLine
+            File.WriteAllText(gsPath, appSource)
+            let compile = ProcessRunner.Run(
+                "dotnet",
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Round6",
+                    "/out:" + dllPath,
+                    gsPath
+                },
+                timeout: TimeSpan.FromSeconds(30)
+            )
+            Assert.False(compile.TimedOut, compile.Output)
+            Assert.True(
+                compile.ExitCode == 0 && !compile.Output.Contains("GS0536", StringComparison.Ordinal),
+                "gsc must compile with 0 errors and 0 GS0536 warnings. Output:\n" +
+                    compile.Output +
+                    "\nPrinted:\n" +
+                    appSource
+            )
+            let verified = IlVerifyRunner().Verify(dllPath)
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            Assert.Equal(
+                "paren|cov|contra|both",
+                System
+                    .Text
+                    .Encoding
+                    .UTF8
+                    .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{dllPath}, appSource))
+                    .Trim()
+            )
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+
+        // Negative control (PRRT_kwDOCzQNb87AUgTH): compilation without
+        // `System.Runtime.CompilerServices.Unsafe` must report `Unsupported` instead of
+        // silently omitting the required delegate-return narrowing bridge.
+        let noUnsafeSource = `namespace System
+{
+    public class Object { }
+    public abstract class ValueType : Object { }
+    public struct Void { }
+    public struct IntPtr { }
+    public sealed class String { }
+    public abstract class Delegate { }
+    public abstract class MulticastDelegate : Delegate { }
+    public abstract class Attribute { }
+    public delegate TResult Func<in T, out TResult>(T arg);
+}
+
+namespace System.Diagnostics.CodeAnalysis
+{
+    public sealed class NotNullIfNotNullAttribute : System.Attribute
+    {
+        public NotNullIfNotNullAttribute(string parameterName) { }
+    }
+}
+
+namespace NoUnsafe6415
+{
+    using System;
+    using System.Diagnostics.CodeAnalysis;
+
+    public sealed class Helpers
+    {
+#nullable enable
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+
+        public static string Use(Func<string, string> cb) => cb("ok");
+
+        public static string Call()
+        {
+            var cb = Project;
+            return Use(cb);
+        }
+#nullable disable
+    }
+}
+`
+        for nullableMode in[]NullableContextOptions{NullableContextOptions.Disable, NullableContextOptions.Enable} {
+            let tree = CSharpSyntaxTree.ParseText(noUnsafeSource, path: "NoUnsafe.cs")
+            let comp = CSharpCompilation.Create(
+                "NoUnsafe6415",
+                []SyntaxTree{tree},
+                []MetadataReference{},
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: nullableMode)
+            )
+            Assert.Null(comp.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe"))
+            Assert.DoesNotContain(comp.GetDiagnostics(), (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            let doc = LoadedDocument("NoUnsafe.cs", tree, comp.GetSemanticModel(tree))
+            let ctx = TranslationContext(comp, doc.SemanticModel, doc.FilePath)
+            let _ = CSharpToGSharpTranslator().TranslateDocument(doc, ctx)
+            Assert.Contains(ctx.Diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+        }
+    }
+
+    @Fact
+    func NotNullIfNotNullDelegateLocal_ExpressionTreeAndFactoryCall_ReportUnsupported() {
+        // Negative control 1 (PRRT_kwDOCzQNb87AWm0c): rewriting a captured
+        // `NotNullIfNotNull` local via `Unsafe.As` inside an expression tree
+        // changes the observable expression-tree structure and must report
+        // `Unsupported` instead of emitting `Unsafe.As`.
+        let exprTreeSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq.Expressions;
+
+namespace MapClrType6409ExprTree
+{
+    public sealed class Helpers
+    {
+#nullable enable
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+
+        public static string Use(Func<string, string> cb) => cb("ok");
+
+        public static Expression<Func<string>> Build()
+        {
+            var cb = Project;
+            return () => Use(cb);
+        }
+#nullable disable
+    }
+}
+`
+        for nullableMode in[]NullableContextOptions{NullableContextOptions.Disable, NullableContextOptions.Enable} {
+            let exprProject = LoadProject(exprTreeSource, "ExprTree6409", nullableMode, nil)
+            let exprDoc = Assert.Single(exprProject.Documents)
+            let exprCtx = TranslationContext(exprProject.Compilation, exprDoc.SemanticModel, exprDoc.FilePath)
+            let exprUnit = CSharpToGSharpTranslator().TranslateDocument(exprDoc, exprCtx)
+            Assert.Contains(
+                exprCtx.Diagnostics,
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+            )
+            let exprRendered = GSharpPrinter.Print(exprUnit)
+            Assert.DoesNotContain("Unsafe.As", exprRendered, StringComparison.Ordinal)
+        }
+
+        // Negative control 2 (PRRT_kwDOCzQNb87AWm0v): a delegate-returning factory
+        // method `Make() => Project` passed to `Run(Make())` where `Run` invokes
+        // `cb(null)` must retain nullable-return evidence and report `Unsupported`.
+        let factoryCallSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Factory
+{
+    public sealed class ReferenceResolver
+    {
+#nullable enable
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+#nullable disable
+    }
+
+    public sealed class Consumer
+    {
+#nullable enable
+        public static Func<string, string> Make() => ReferenceResolver.Project;
+        public static string Run(Func<string, string> cb) => cb(null);
+        public static string Call() => Run(Make());
+#nullable disable
+    }
+}
+`
+        let factoryDiags = TranslateDiagnostics(factoryCallSource, NullableContextOptions.Disable)
+        Assert.Contains(factoryDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // Also cover an oblivious factory returning the attributed method group to
+        // a `#nullable enable` callee that invokes its callback with `null`.
+        let obliviousFactoryCallSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409ObliviousFactory
+{
+    public sealed class ReferenceResolver
+    {
+#nullable enable
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+#nullable disable
+    }
+
+    public sealed class Consumer
+    {
+        public static Func<string, string> Make() => ReferenceResolver.Project;
+#nullable enable
+        public static string Run(Func<string, string> cb) => cb(null);
+#nullable disable
+        public static string Call() => Run(Make());
+    }
+}
+`
+        let obliviousFactoryDiags = TranslateDiagnostics(obliviousFactoryCallSource, NullableContextOptions.Disable)
+        Assert.Contains(
+            obliviousFactoryDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+    }
+
+    @Fact
+    func ReadOnlyNotNullIfNotNullMethodGroupLocal_PassedToUpstreamNonNullDelegateParameter_TranslatesWithoutUnsupported() {
+        let coreSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace Core6415
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(hostType))]
+        public Type? MapClrTypeToReferences(Type? hostType) => hostType;
+
+        public Type? NullableProjector(Type? hostType) => null;
+    }
+
+    public sealed class InterfaceSymbol
+    {
+        public static Type Construct(Type input, Func<Type, Type>? mapClrType = null) =>
+            mapClrType != null ? mapClrType(input) : input;
+
+        public static Type ConstructNullableInput(Type? input, Func<Type?, Type> mapClrType) =>
+            mapClrType(input);
+    }
+}
+`
+        let testSource = `using System;
+using Core6415;
+
+namespace CoreTests6415
+{
+    public sealed class SubstitutionTests
+    {
+        public Type Run(ReferenceResolver resolver)
+        {
+            var mapClrType = resolver.MapClrTypeToReferences;
+            return InterfaceSymbol.Construct(typeof(int), mapClrType);
+        }
+    }
+}
+`
+        let coreProject = LoadProject(coreSource, "Core6415", NullableContextOptions.Enable, nil)
+        let coreDoc = Assert.Single(coreProject.Documents)
+        let coreCtx = TranslationContext(coreProject.Compilation, coreDoc.SemanticModel, coreDoc.FilePath)
+        let coreUnit = CSharpToGSharpTranslator().TranslateDocument(coreDoc, coreCtx)
+        Assert.DoesNotContain(
+            coreCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        let corePrinted = GSharpPrinter.Print(coreUnit)
+        let coreRef = EmitPeReference(coreProject)
+        let testProject = LoadProject(
+            testSource,
+            "CoreTests6415",
+            NullableContextOptions.Disable,
+            []MetadataReference{coreRef}
+        )
+        let testDoc = Assert.Single(testProject.Documents)
+        let testCtx = TranslationContext(
+            testProject.Compilation,
+            testDoc.SemanticModel,
+            testDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{coreProject.Compilation}
+        )
+        let testUnit = CSharpToGSharpTranslator().TranslateDocument(testDoc, testCtx)
+        Assert.DoesNotContain(
+            testCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        let testPrinted = GSharpPrinter.Print(testUnit)
+        Assert.Contains("Unsafe.As[(Type) -> Type](mapClrType)", testPrinted, StringComparison.Ordinal)
+        let _ = TranslationTestValidation.AssertBinds(corePrinted, testPrinted)
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6415-e2e", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let coreGs = Path.Combine(workDir, "Core6415.gs")
+            let coreDll = Path.Combine(workDir, "Core6415.dll")
+            let testGs = Path.Combine(workDir, "CoreTests6415.gs")
+            let testDll = Path.Combine(workDir, "CoreTests6415.dll")
+            File.WriteAllText(coreGs, corePrinted)
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Core6415",
+                    "/out:" + coreDll,
+                    coreGs
+                },
+                corePrinted
+            )
+            let coreVerified = IlVerifyRunner().Verify(coreDll)
+            Assert.True(coreVerified.Status == IlVerifyStatus.Passed, coreVerified.Output)
+            Assert.Empty(coreVerified.Errors)
+
+            let appSource = testPrinted +
+                Environment.NewLine +
+                "Console.WriteLine(SubstitutionTests().Run(ReferenceResolver()).Name)" +
+                Environment.NewLine
+            File.WriteAllText(testGs, appSource)
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:CoreTests6415",
+                    "/reference:" + coreDll,
+                    "/out:" + testDll,
+                    testGs
+                },
+                appSource
+            )
+            let testVerified = IlVerifyRunner().Verify(testDll)
+            Assert.True(testVerified.Status == IlVerifyStatus.Passed, testVerified.Output)
+            Assert.Empty(testVerified.Errors)
+            Assert.Equal(
+                "Int32",
+                System
+                    .Text
+                    .Encoding
+                    .UTF8
+                    .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{testDll}, appSource))
+                    .Trim()
+            )
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+
+        // Negative control 1: reassigned local cannot rely on its initial method group.
+        let reassignedSource = `using System;
+using Core6415;
+
+namespace CoreTests6415Neg1
+{
+    public sealed class SubstitutionTests
+    {
+        public Type Run(ReferenceResolver resolver, bool flag)
+        {
+            var mapClrType = resolver.MapClrTypeToReferences;
+            if (flag)
+            {
+                mapClrType = resolver.NullableProjector;
+            }
+            return InterfaceSymbol.Construct(typeof(int), mapClrType);
+        }
+    }
+}
+`
+        let reassignedProject = LoadProject(
+            reassignedSource,
+            "CoreTests6415Neg1",
+            NullableContextOptions.Disable,
+            []MetadataReference{coreRef}
+        )
+        let reassignedDoc = Assert.Single(reassignedProject.Documents)
+        let reassignedCtx = TranslationContext(
+            reassignedProject.Compilation,
+            reassignedDoc.SemanticModel,
+            reassignedDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{coreProject.Compilation}
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(reassignedDoc, reassignedCtx)
+        Assert.Contains(
+            reassignedCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        // Negative control 2: upstream delegate parameter takes `Type?`, so
+        // `[return: NotNullIfNotNull]` is NOT satisfied.
+        let nullableInputSource = `using System;
+using Core6415;
+
+namespace CoreTests6415Neg2
+{
+    public sealed class SubstitutionTests
+    {
+        public Type Run(ReferenceResolver resolver)
+        {
+            var mapClrType = resolver.MapClrTypeToReferences;
+            return InterfaceSymbol.ConstructNullableInput(null, mapClrType);
+        }
+    }
+}
+`
+        let nullableInputProject = LoadProject(
+            nullableInputSource,
+            "CoreTests6415Neg2",
+            NullableContextOptions.Disable,
+            []MetadataReference{coreRef}
+        )
+        let nullableInputDoc = Assert.Single(nullableInputProject.Documents)
+        let nullableInputCtx = TranslationContext(
+            nullableInputProject.Compilation,
+            nullableInputDoc.SemanticModel,
+            nullableInputDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{coreProject.Compilation}
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(nullableInputDoc, nullableInputCtx)
+        Assert.Contains(
+            nullableInputCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        // Negative control 3: deconstruction assignment replaces the local, so the
+        // initializer's `[return: NotNullIfNotNull]` contract must not be trusted.
+        let deconstructionSource = `using System;
+using Core6415;
+
+namespace CoreTests6415Neg3
+{
+    public sealed class SubstitutionTests
+    {
+        public Type Run(ReferenceResolver resolver)
+        {
+            var mapClrType = resolver.MapClrTypeToReferences;
+            (mapClrType, _) = (resolver.NullableProjector, 0);
+            return InterfaceSymbol.Construct(typeof(int), mapClrType);
+        }
+    }
+}
+`
+        let deconstructionProject = LoadProject(
+            deconstructionSource,
+            "CoreTests6415Neg3",
+            NullableContextOptions.Disable,
+            []MetadataReference{coreRef}
+        )
+        let deconstructionDoc = Assert.Single(deconstructionProject.Documents)
+        let deconstructionCtx = TranslationContext(
+            deconstructionProject.Compilation,
+            deconstructionDoc.SemanticModel,
+            deconstructionDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{coreProject.Compilation}
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(deconstructionDoc, deconstructionCtx)
+        Assert.Contains(
+            deconstructionCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        // Negative control 4: writable `ref` alias can replace the local, so the
+        // initializer's `[return: NotNullIfNotNull]` contract must not be trusted.
+        let refAliasSource = `using System;
+using Core6415;
+
+namespace CoreTests6415Neg4
+{
+    public sealed class SubstitutionTests
+    {
+        public Type Run(ReferenceResolver resolver)
+        {
+            var mapClrType = resolver.MapClrTypeToReferences;
+            ref var alias = ref mapClrType;
+            alias = resolver.NullableProjector;
+            return InterfaceSymbol.Construct(typeof(int), mapClrType);
+        }
+    }
+}
+`
+        let refAliasProject = LoadProject(
+            refAliasSource,
+            "CoreTests6415Neg4",
+            NullableContextOptions.Disable,
+            []MetadataReference{coreRef}
+        )
+        let refAliasDoc = Assert.Single(refAliasProject.Documents)
+        let refAliasCtx = TranslationContext(
+            refAliasProject.Compilation,
+            refAliasDoc.SemanticModel,
+            refAliasDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{coreProject.Compilation}
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(refAliasDoc, refAliasCtx)
+        Assert.Contains(
+            refAliasCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+    }
+
+    @Fact
+    func YieldBreakNullGuard_NarrowsObliviousEfPropertyAcrossClosureInImplicitArray() {
+        let dataSource = `using System.Collections.Generic;
+using System.Linq;
+
+namespace Microsoft.EntityFrameworkCore
+{
+    public abstract class DbContext { }
+    public abstract class DbSet<TEntity> : IQueryable<TEntity> where TEntity : class
+    {
+        public abstract System.Type ElementType { get; }
+        public abstract System.Linq.Expressions.Expression Expression { get; }
+        public abstract IQueryProvider Provider { get; }
+        public abstract IEnumerator<TEntity> GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+}
+
+namespace OahuData6410
+{
+    using Microsoft.EntityFrameworkCore;
+
+    public class Conversion
+    {
+        public string DownloadFileName { get; set; }
+    }
+
+    public class Book
+    {
+        public Conversion Conversion { get; set; }
+    }
+
+    public class BooksDbContext : DbContext
+    {
+        public DbSet<Book> Books { get; set; }
+        public DbSet<Conversion> Conversions { get; set; }
+    }
+}
+`
+        let cliSource = `#nullable enable
+using System;
+using System.Collections.Generic;
+using OahuData6410;
+
+namespace OahuCliApp6410
+{
+    public sealed class AudibleJobExecutor
+    {
+        private static int Consume(IEnumerable<Conversion> selectedConversions)
+        {
+            int count = 0;
+            foreach (var c in selectedConversions)
+            {
+                if (c != null)
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        public IEnumerable<int> Execute(Book book)
+        {
+            var conversion = book.Conversion;
+            if (conversion is null)
+            {
+                yield return -1;
+                yield break;
+            }
+
+            Func<int> run = () => Consume(new[] { conversion });
+            yield return run();
+        }
+    }
+}
+`
+        let dataProject = LoadProject(dataSource, "OahuData6410", NullableContextOptions.Disable, nil)
+        let dataRef = EmitPeReference(dataProject)
+        let cliProject = LoadProject(
+            cliSource,
+            "OahuCliApp6410",
+            NullableContextOptions.Enable,
+            []MetadataReference{dataRef}
+        )
+        let cliDoc = Assert.Single(cliProject.Documents)
+        let cliCtx = TranslationContext(
+            cliProject.Compilation,
+            cliDoc.SemanticModel,
+            cliDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{dataProject.Compilation}
+        )
+        let cliUnit = CSharpToGSharpTranslator().TranslateDocument(cliDoc, cliCtx)
+        Assert.DoesNotContain(
+            cliCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        let printed = GSharpPrinter.Print(cliUnit)
+        Assert.DoesNotContain("[]Conversion?", printed, StringComparison.Ordinal)
+        Assert.Contains("[]Conversion{", printed.Replace(" ", ""), StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ReceiverBoundGenericTupleElementSlot_ProvesNonNullForNullableDelegateResult() {
+        let source = `using System;
+using System.Collections.Generic;
+
+namespace TupleReceiverSlot6415
+{
+    public sealed class Binder
+    {
+        public static int Resolve(Func<int, Type?> projectType)
+        {
+            var matches = new List<(int Id, (Type[] Parameters, Type Return) Signature)>();
+            var returnType = projectType(0);
+            if (returnType == null)
+            {
+                return 0;
+            }
+            var parameters = new Type[0];
+            matches.Add((1, (parameters, returnType)));
+            return matches.Count;
+        }
+    }
+}
+`
+        let rendered = Render(source, NullableContextOptions.Enable)
+        AssertBinds(rendered)
     }
 
     shared {
