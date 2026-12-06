@@ -335,10 +335,24 @@ partial class CSharpToGSharpTranslator {
                 arrayType.Rank != 1 ||
                 !arrayType.ElementType.IsReferenceType ||
                 arrayType.ElementType.TypeKind == TypeKind.Error ||
-                arrayType.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                this.StoresObliviousContainerElements(local) ||
                 this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType.ContainsKey(local) ||
                 this.context.Compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1") == nil {
+                return false
+            }
+            let isAnnotatedNullableElement = arrayType.ElementNullableAnnotation == Microsoft
+                .CodeAnalysis
+                .NullableAnnotation
+                .Annotated &&
+                !this.StoresObliviousContainerElements(local)
+            let obliviousPositions = this.ObliviousContainerPositions(local)
+            let isObliviousNullableElement = arrayType.ElementNullableAnnotation != Microsoft
+                .CodeAnalysis
+                .NullableAnnotation
+                .Annotated &&
+                obliviousPositions != nil &&
+                obliviousPositions.Count == 1 &&
+                obliviousPositions.Contains("0")
+            if !isAnnotatedNullableElement && !isObliviousNullableElement {
                 return false
             }
             let declarator = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() as VariableDeclaratorSyntax
@@ -429,6 +443,8 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if rhsArray.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                !this.ArrayExpressionHasNullableElement(rhs) &&
+                this.ObliviousValuePositions(rhs)?.Nullable.Contains("0") != true &&
                 !(
                 unwrapped is ArrayCreationExpressionSyntax or
                     ImplicitArrayCreationExpressionSyntax or
@@ -439,11 +455,14 @@ partial class CSharpToGSharpTranslator {
             return true
         }
 
-        /// Rule (b): strictly for `System.String.Join` and `System.String.Concat`
-        /// overloads taking `string?[]`, copies a non-null `string[]` argument via
-        /// `Enumerable.ToArray[string?]` only when every later argument is provably
-        /// pure. Reports Unsupported when a later argument may mutate or observe the
-        /// array or when inside an expression tree.
+        /// Rule (b): strictly for `System.String.Join` / `System.String.Concat`
+        /// overloads taking `string?[]` (copies via `Enumerable.ToArray[string?]`
+        /// when all later arguments are provably pure) and `System.String.Format`
+        /// overloads taking `params object?[]` / `params ReadOnlySpan<object?>`
+        /// (zero-copy `Unsafe.As` bridge preserving live `ToString()`/`IFormatProvider`
+        /// mutations and `nil`). Reports Unsupported inside expression trees or when
+        /// required helpers are unavailable (or for non-pure later arguments on
+        /// `string.Join`/`string.Concat`).
         private func TryBridgeStringArrayNullabilityArgument(
             argument ArgumentSyntax,
             targetType ITypeSymbol?,
@@ -451,58 +470,148 @@ partial class CSharpToGSharpTranslator {
             out bridged GExpression?
         ) bool {
             bridged = nil
-            if targetParameter == nil ||
-                targetType is not IArrayTypeSymbol targetArray ||
-                targetArray.Rank != 1 ||
-                targetArray.ElementType.SpecialType != SpecialType.System_String ||
-                targetArray.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+            if targetParameter == nil || targetType == nil {
                 return false
             }
             if targetParameter.ContainingSymbol is not IMethodSymbol method ||
-                method.ContainingType?.SpecialType != SpecialType.System_String ||
-                !(method.Name == "Join" || method.Name == "Concat") {
+                method.ContainingType?.SpecialType != SpecialType.System_String {
+                return false
+            }
+            let targetArray = targetType as IArrayTypeSymbol
+            let isStringJoinOrConcat = (method.Name == "Join" || method.Name == "Concat") &&
+                targetArray != nil &&
+                targetArray.Rank == 1 &&
+                targetArray.ElementType.SpecialType == SpecialType.System_String &&
+                targetArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            let isFormatObjectArray = method.Name == "Format" &&
+                targetParameter.IsParams &&
+                targetArray != nil &&
+                targetArray.Rank == 1 &&
+                targetArray.ElementType.SpecialType == SpecialType.System_Object &&
+                targetArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            let isFormatObjectSpan = method.Name == "Format" &&
+                targetParameter.IsParams &&
+                targetType is INamedTypeSymbol targetSpan &&
+                targetSpan.TypeArguments.Length == 1 &&
+                targetSpan.OriginalDefinition.ToDisplayString() == "System.ReadOnlySpan<T>" &&
+                targetSpan.TypeArguments[0].SpecialType == SpecialType.System_Object &&
+                targetSpan.TypeArguments[0].NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            let isStringFormatParams = isFormatObjectArray || isFormatObjectSpan
+            if !isStringJoinOrConcat && !isStringFormatParams {
                 return false
             }
             // Leave 2-arg `string.Join(sep, arr)` and 1-arg `string.Concat(arr)` bare
             // when an `IEnumerable` overload already binds in G# without copying,
             // unless named arguments pin the `string?[]` overload.
-            if method.Parameters.Length != 4 && argument.NameColon == nil {
+            if isStringJoinOrConcat && method.Parameters.Length != 4 && argument.NameColon == nil {
                 return false
             }
             if argument.Parent?.Parent is not InvocationExpressionSyntax invocation {
                 return false
             }
             let unwrapped = UnwrapParenthesesAndSuppressions(argument.Expression)
-            if unwrapped == nil ||
-                IsNullOrDefaultLiteral(unwrapped) ||
-                unwrapped is ArrayCreationExpressionSyntax or
-                ImplicitArrayCreationExpressionSyntax or
-                CollectionExpressionSyntax {
+            if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) {
                 return false
             }
             let sourceType = this.context.GetTypeInfo(argument.Expression).Type
             if sourceType is not IArrayTypeSymbol sourceArray ||
                 sourceArray.Rank != 1 ||
-                sourceArray.ElementType.SpecialType != SpecialType.System_String ||
-                sourceArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                !sourceArray.ElementType.IsReferenceType ||
+                sourceArray.ElementType.TypeKind == TypeKind.Error {
                 return false
             }
-            if this.ArrayExpressionHasNullableElement(argument.Expression) ||
-                this.ObliviousValuePositions(argument.Expression)?.Nullable.Contains("0") == true ||
-                (
-                this.GetManagedReferenceArrayProjectedExpressionType(argument.Expression) as IArrayTypeSymbol
-            )?.ElementNullableAnnotation == Microsoft
-                .CodeAnalysis
-                .NullableAnnotation
-                .Annotated {
+            let targetElementSpecialType = if isStringFormatParams {
+                SpecialType.System_Object
+            } else {
+                SpecialType.System_String
+            }
+            let sameElement = sourceArray.ElementType.SpecialType == targetElementSpecialType
+            if isStringJoinOrConcat && !sameElement {
                 return false
+            }
+            // Fresh same-element array creations already get `T?` via CallSlotPositions;
+            // derived-element array creations (`new string[] { ... }` -> `params object?[]`)
+            // still need bridging so G# does not pick `string.Format(string, object?)`.
+            if sameElement &&
+                (
+                unwrapped is ArrayCreationExpressionSyntax or
+                    ImplicitArrayCreationExpressionSyntax or
+                    CollectionExpressionSyntax
+            ) {
+                return false
+            }
+            if sameElement &&
+                (
+                sourceArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                    this.ArrayExpressionHasNullableElement(argument.Expression) ||
+                    this.ObliviousValuePositions(argument.Expression)?.Nullable.Contains("0") == true ||
+                    (
+                    this.GetManagedReferenceArrayProjectedExpressionType(argument.Expression) as IArrayTypeSymbol
+                )?.ElementNullableAnnotation == Microsoft
+                    .CodeAnalysis
+                    .NullableAnnotation
+                    .Annotated
+            ) {
+                return false
+            }
+            let apiLabel = if isStringFormatParams {
+                "string.Format object?[]"
+            } else {
+                "string.Join/string.Concat string?[]"
             }
             if this.IsWithinExpressionTreeLambda(argument) {
                 this.context.ReportUnsupported(
                     argument,
-                    "passing string[] to a string.Join/string.Concat string?[] overload inside an expression tree has no exact G# translation."
+                    "passing an array to a " +
+                        apiLabel +
+                        " overload inside an expression tree has no exact G# translation."
                 )
                 return false
+            }
+            if isStringFormatParams {
+                // `string.Format` only reads slots; a zero-copy `Unsafe.As` view
+                // preserves live array identity so `ToString()`, `IFormatProvider`,
+                // and later-argument mutations stay observable without snapshotting.
+                let unsafeType = this
+                    .context
+                    .Compilation
+                    .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
+                if unsafeType == nil {
+                    this.context.ReportUnsupported(
+                        argument,
+                        "System.Runtime.CompilerServices.Unsafe is unavailable to bridge array argument for " +
+                            apiLabel +
+                            "."
+                    )
+                    return false
+                }
+                let translated = this.TranslateExpression(unwrapped)
+                if translated == nil {
+                    return false
+                }
+                let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.GetLocation())
+                let nullableObjectRef = MakeNullable(NamedTypeReference("object"))!!
+                if isFormatObjectSpan {
+                    let mappedSpan = this.typeMapper.Map(targetType, this.context, argument.GetLocation())
+                    if mappedSpan == nil {
+                        return false
+                    }
+                    let nullableArrayRef = ArrayTypeReference(nullableObjectRef, 1){IsNullable = true}
+                    let unsafeAsCall = InvocationExpression(
+                        MemberAccessExpression(unsafeReceiver, "As"),
+                        []GExpression{translated},
+                        []GTypeReference{nullableArrayRef}
+                    )
+                    bridged = BuildConstruction(mappedSpan, []GExpression{unsafeAsCall})
+                    return true
+                }
+                let arrayRef = ArrayTypeReference(nullableObjectRef, 1)
+                bridged = InvocationExpression(
+                    MemberAccessExpression(unsafeReceiver, "As"),
+                    []GExpression{translated},
+                    []GTypeReference{arrayRef}
+                )
+                return true
             }
             let syntaxArgs = invocation.ArgumentList.Arguments
             let argIndex = syntaxArgs.IndexOf(argument)
@@ -513,7 +622,9 @@ partial class CSharpToGSharpTranslator {
                 if !this.IsPureStringJoinLaterArgument(syntaxArgs[k].Expression) {
                     this.context.ReportUnsupported(
                         argument,
-                        "passing string[] to a string.Join/string.Concat string?[] overload with a non-pure later argument cannot be safely copied in G#."
+                        "passing an array to a " +
+                            apiLabel +
+                            " overload with a non-pure later argument cannot be safely copied in G#."
                     )
                     return false
                 }
@@ -522,7 +633,7 @@ partial class CSharpToGSharpTranslator {
             if enumerableType == nil {
                 this.context.ReportUnsupported(
                     argument,
-                    "System.Linq.Enumerable is unavailable to copy string[] for string.Join/string.Concat."
+                    "System.Linq.Enumerable is unavailable to copy array argument for " + apiLabel + "."
                 )
                 return false
             }
@@ -531,20 +642,20 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let enumerableReceiver = this.StaticQualifierReceiver(enumerableType, argument.GetLocation())
-            let nullableStringRef = MakeNullable(NamedTypeReference("string"))!!
+            let nullableElementRef = MakeNullable(NamedTypeReference("string"))!!
             let isStaticallyNonNull = this.GSharpExpressionIsStaticallyNonNull(unwrapped, translated)
             if isStaticallyNonNull {
                 bridged = InvocationExpression(
                     MemberAccessExpression(enumerableReceiver, "ToArray"),
                     []GExpression{translated},
-                    []GTypeReference{nullableStringRef}
+                    []GTypeReference{nullableElementRef}
                 )
                 return true
             }
-            // Preserve nil without double evaluation so string.Join still throws
-            // ArgumentNullException("value") (or a later arr.Length throws NRE).
-            let defaultArrayRef = ArrayTypeReference(nullableStringRef, 1){
-                IsNullable = targetArray.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            // Preserve nil without double evaluation so string.Join/Format still throws
+            // ArgumentNullException (or a later arr.Length throws NRE).
+            let defaultArrayRef = ArrayTypeReference(nullableElementRef, 1){
+                IsNullable = targetArray?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
             }
             let canReuseIdentifier = translated is IdentifierExpression &&
                 unwrapped is IdentifierNameSyntax &&
@@ -553,7 +664,7 @@ partial class CSharpToGSharpTranslator {
                 let copyCall = InvocationExpression(
                     MemberAccessExpression(enumerableReceiver, "ToArray"),
                     []GExpression{translated},
-                    []GTypeReference{nullableStringRef}
+                    []GTypeReference{nullableElementRef}
                 )
                 bridged = IfExpression(
                     BinaryExpression(translated, "==", LiteralExpression.Null()),
@@ -567,7 +678,7 @@ partial class CSharpToGSharpTranslator {
             let copyTempCall = InvocationExpression(
                 MemberAccessExpression(enumerableReceiver, "ToArray"),
                 []GExpression{tempIdent},
-                []GTypeReference{nullableStringRef}
+                []GTypeReference{nullableElementRef}
             )
             let guarded = IfExpression(
                 BinaryExpression(tempIdent, "==", LiteralExpression.Null()),
@@ -674,7 +785,16 @@ partial class CSharpToGSharpTranslator {
             promotedPos string,
             boundTypeArg ITypeSymbol
         ) bool {
-            for argument in operation.Arguments {
+            return this.ReturnSinkPromotionInvalidatesArguments(operation.Arguments, tp, promotedPos, boundTypeArg)
+        }
+
+        private func ReturnSinkPromotionInvalidatesArguments(
+            arguments System.Collections.Immutable.ImmutableArray[IArgumentOperation],
+            tp ITypeParameterSymbol,
+            promotedPos string,
+            boundTypeArg ITypeSymbol
+        ) bool {
+            for argument in arguments {
                 if argument.Parameter == nil || argument.ArgumentKind == ArgumentKind.DefaultValue {
                     continue
                 }
@@ -860,6 +980,318 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             return false
+        }
+
+        /// Zero-copy `ImmutableArray[T?].CastUp[T](value)` bridge for an
+        /// `ImmutableArray<T>` expression (non-null reference `T`) flowing to an
+        /// `ImmutableArray<T?>` sink. Preserves `default`, allocates nothing, and
+        /// evaluates the expression once.
+        private func TryBridgeImmutableArrayToNullableElement(
+            expression ExpressionSyntax?,
+            translated GExpression?,
+            targetType ITypeSymbol?,
+            targetSymbol ISymbol?,
+            out bridged GExpression?
+        ) bool {
+            bridged = nil
+            if expression == nil || translated == nil || this.IsWithinExpressionTreeLambda(expression) {
+                return false
+            }
+            let unwrapped = UnwrapParenthesesAndSuppressions(expression)
+            if unwrapped == nil ||
+                (
+                unwrapped is LiteralExpressionSyntax lit &&
+                    (lit.IsKind(SyntaxKind.NullLiteralExpression) || lit.IsKind(SyntaxKind.DefaultLiteralExpression))
+            ) {
+                return false
+            }
+            let immutableArrayDef = this
+                .context
+                .Compilation
+                .GetTypeByMetadataName("System.Collections.Immutable.ImmutableArray`1")
+            if immutableArrayDef == nil {
+                return false
+            }
+            if translated is InvocationExpression translatedInv &&
+                this.context.SemanticModel.GetOperation(unwrapped) is IInvocationOperation invOp &&
+                invOp.TargetMethod.OriginalDefinition.ReturnType is INamedTypeSymbol openRet &&
+                SymbolEqualityComparer.Default.Equals(openRet.OriginalDefinition, immutableArrayDef) &&
+                openRet.TypeArguments.Length == 1 &&
+                openRet.TypeArguments[0] is ITypeParameterSymbol retTp {
+                var emittedElementIsNullable = false
+                if retTp.TypeParameterKind == TypeParameterKind.Method {
+                    emittedElementIsNullable = retTp.Ordinal < translatedInv.TypeArguments.Count &&
+                        translatedInv.TypeArguments[retTp.Ordinal].IsNullable
+                } else {
+                    var currentSymbol INamedTypeSymbol? = invOp.TargetMethod.ContainingType
+                    var currentRef GTypeReference? = if translatedInv.Target is MemberAccessExpression{
+                        Target: TypeExpression{Type: {} recvType}
+                    } {
+                        recvType
+                    } else {
+                        nil
+                    }
+                    var matchedRef NamedTypeReference? = nil
+                    while currentSymbol != nil && currentRef is NamedTypeReference namedRef {
+                        if SymbolEqualityComparer.Default.Equals(
+                            currentSymbol.OriginalDefinition,
+                            retTp.DeclaringType
+                        ) {
+                            matchedRef = namedRef
+                            break
+                        }
+                        currentSymbol = currentSymbol.ContainingType
+                        currentRef = namedRef.ContainingType
+                    }
+                    emittedElementIsNullable = matchedRef != nil &&
+                        retTp.Ordinal < matchedRef.TypeArguments.Count &&
+                        matchedRef.TypeArguments[retTp.Ordinal].IsNullable
+                }
+                if emittedElementIsNullable {
+                    return false
+                }
+            }
+            if this.context.GetTypeInfo(expression).Type is not INamedTypeSymbol sourceNamed ||
+                !SymbolEqualityComparer.Default.Equals(sourceNamed.OriginalDefinition, immutableArrayDef) ||
+                sourceNamed.TypeArguments.Length != 1 {
+                return false
+            }
+            let sourceElement = sourceNamed.TypeArguments[0]
+            if !sourceElement.IsReferenceType ||
+                sourceElement.TypeKind == TypeKind.Error ||
+                sourceElement.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(sourceElement) ||
+                this.ObliviousValuePositions(expression)?.Nullable.Contains("0") == true {
+                return false
+            }
+            if targetType is not INamedTypeSymbol targetNamed || !SymbolEqualityComparer.Default.Equals(
+                targetNamed.OriginalDefinition,
+                immutableArrayDef
+            ) ||
+                targetNamed.TypeArguments.Length != 1 {
+                return false
+            }
+            let targetElement = targetNamed.TypeArguments[0]
+            if !targetElement.IsReferenceType || targetElement.TypeKind == TypeKind.Error {
+                return false
+            }
+            let targetElementIsNullable = targetElement.NullableAnnotation == Microsoft
+                .CodeAnalysis
+                .NullableAnnotation
+                .Annotated ||
+                (targetSymbol != nil && this.ObliviousContainerPositions(targetSymbol)?.Contains("0") == true) ||
+                (
+                expression.Parent is ArgumentSyntax arg &&
+                    arg.Parent?.Parent is ExpressionSyntax call &&
+                    targetSymbol is IParameterSymbol param &&
+                    this.CallSlotPositions(call, param.OriginalDefinition.Type)?.Nullable.Contains("0") == true
+            )
+            if !targetElementIsNullable {
+                return false
+            }
+            if !SymbolEqualityComparer.Default.Equals(sourceElement, targetElement) &&
+                !this.context.Compilation.ClassifyConversion(sourceElement, targetElement).IsImplicit {
+                return false
+            }
+            let nullableImmutableArray = immutableArrayDef.Construct(
+                targetElement.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+            )
+            let castUpReceiver = this.StaticQualifierReceiver(nullableImmutableArray, expression.GetLocation())
+            let sourceElementRef = this.typeMapper.Map(sourceElement, this.context, expression.GetLocation())
+            if sourceElementRef == nil {
+                return false
+            }
+            bridged = InvocationExpression(
+                MemberAccessExpression(castUpReceiver, "CastUp"),
+                []GExpression{translated},
+                []GTypeReference{sourceElementRef}
+            )
+            return true
+        }
+
+        /// Zero-copy `Unsafe.As[[]?object?](parameters)` bridge for
+        /// `MethodBase.Invoke(..., object?[]? parameters, ...)` when `parameters` is
+        /// a non-nullable-element (or derived-element) 1D reference array. Preserves
+        /// exact array identity (so alias mutations and `ref`/`out` write-backs are
+        /// never overwritten), `nil`, C# evaluation order, and named arguments.
+        private func TryBridgeMethodBaseInvokeParametersArgument(
+            argument ArgumentSyntax,
+            targetType ITypeSymbol?,
+            targetParameter IParameterSymbol?,
+            out bridged GExpression?
+        ) bool {
+            bridged = nil
+            if targetParameter == nil || targetType == nil {
+                return false
+            }
+            if targetParameter.ContainingSymbol is not IMethodSymbol method ||
+                method.Name != "Invoke" ||
+                method.ContainingType?.ToDisplayString() != "System.Reflection.MethodBase" ||
+                targetParameter.Name != "parameters" {
+                return false
+            }
+            if targetType is not IArrayTypeSymbol targetArray ||
+                targetArray.Rank != 1 ||
+                targetArray.ElementType.SpecialType != SpecialType.System_Object ||
+                targetArray.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return false
+            }
+            let unwrapped = UnwrapParenthesesAndSuppressions(argument.Expression)
+            if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) {
+                return false
+            }
+            let sourceType = this.context.GetTypeInfo(argument.Expression).Type
+            if sourceType is not IArrayTypeSymbol sourceArray ||
+                sourceArray.Rank != 1 ||
+                !sourceArray.ElementType.IsReferenceType ||
+                sourceArray.ElementType.TypeKind == TypeKind.Error {
+                return false
+            }
+            let isObjectElement = sourceArray.ElementType.SpecialType == SpecialType.System_Object
+            if isObjectElement &&
+                (
+                unwrapped is ArrayCreationExpressionSyntax or
+                    ImplicitArrayCreationExpressionSyntax or
+                    CollectionExpressionSyntax
+            ) {
+                return false
+            }
+            if isObjectElement &&
+                (
+                sourceArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                    this.ArrayExpressionHasNullableElement(argument.Expression) ||
+                    this.ObliviousValuePositions(argument.Expression)?.Nullable.Contains("0") == true ||
+                    (
+                    this.GetManagedReferenceArrayProjectedExpressionType(argument.Expression) as IArrayTypeSymbol
+                )?.ElementNullableAnnotation == Microsoft
+                    .CodeAnalysis
+                    .NullableAnnotation
+                    .Annotated
+            ) {
+                return false
+            }
+            if this.IsWithinExpressionTreeLambda(argument) {
+                this.context.ReportUnsupported(
+                    argument,
+                    "calling MethodBase.Invoke with a non-nullable-element array inside an expression tree has no exact G# translation."
+                )
+                return false
+            }
+            let unsafeType = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
+            if unsafeType == nil {
+                this.context.ReportUnsupported(
+                    argument,
+                    "System.Runtime.CompilerServices.Unsafe is unavailable to bridge parameters array for MethodBase.Invoke."
+                )
+                return false
+            }
+            let translated = this.TranslateExpression(unwrapped)
+            if translated == nil {
+                return false
+            }
+            let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.GetLocation())
+            let nullableObjectRef = MakeNullable(NamedTypeReference("object"))!!
+            let nullableArrayRef = ArrayTypeReference(nullableObjectRef, 1){IsNullable = true}
+            bridged = InvocationExpression(
+                MemberAccessExpression(unsafeReceiver, "As"),
+                []GExpression{translated},
+                []GTypeReference{nullableArrayRef}
+            )
+            return true
+        }
+
+        /// Lazily bridges an `IEnumerable[E?]` argument (from a promoted source
+        /// iterator or oblivious container) flowing into a generic `IEnumerable<T>`
+        /// parameter whose type parameter `T` forbids nullable reference arguments
+        /// (e.g., `where T : MethodBase`), using `Enumerable.Select(arg, (x) -> x!!)`.
+        private func TryBridgeConstrainedNullableEnumerableArgument(
+            argument ArgumentSyntax,
+            targetType ITypeSymbol?,
+            targetParameter IParameterSymbol?,
+            out bridged GExpression?
+        ) bool {
+            bridged = nil
+            if targetParameter == nil || this.IsWithinExpressionTreeLambda(argument) ||
+                targetParameter.OriginalDefinition.Type is not INamedTypeSymbol openNamed ||
+                openNamed.TypeArguments.Length != 1 ||
+                openNamed.OriginalDefinition.ToDisplayString() != "System.Collections.Generic.IEnumerable<T>" ||
+                openNamed.TypeArguments[0] is not ITypeParameterSymbol tp ||
+                !NullableTypeArgumentViolatesTranslatedConstraints(tp) {
+                return false
+            }
+            let unwrapped = UnwrapParenthesesAndSuppressions(argument.Expression)
+            if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) {
+                return false
+            }
+            if targetType is not INamedTypeSymbol closedNamed || closedNamed.TypeArguments.Length != 1 {
+                return false
+            }
+            let elementType = closedNamed.TypeArguments[0]
+            if !elementType.IsReferenceType ||
+                elementType.TypeKind == TypeKind.Error ||
+                elementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(elementType) {
+                return false
+            }
+            let isPromotedIteratorCall = unwrapped is InvocationExpressionSyntax iterInv &&
+                this.context.GetSymbolInfo(iterInv).Symbol is IMethodSymbol iterMethod &&
+                this.IsPromotedSourceIteratorMethod(iterMethod)
+            if !isPromotedIteratorCall &&
+                this.ObliviousValuePositions(argument.Expression)?.Nullable.Contains("0") != true {
+                return false
+            }
+            let enumerableType = this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+            if enumerableType == nil {
+                return false
+            }
+            let translated = this.TranslateExpression(unwrapped)
+            let elementRef = this.typeMapper.Map(elementType, this.context, argument.GetLocation())
+            if translated == nil || elementRef == nil {
+                return false
+            }
+            let nullableElementRef = MakeNullable(elementRef)!!
+            let itemName = this.AllocateScopedSynthesizedLocalName("item", argument.Expression)
+            let itemIdent = IdentifierExpression(itemName)
+            let selector = LambdaExpression(
+                []Parameter{Parameter(itemName, nullableElementRef)},
+                expressionBody: this.ReportStoreBridge(
+                    argument.Expression,
+                    itemIdent,
+                    EnsureNonNullAssertion(itemIdent),
+                    targetParameter,
+                    knownSlotType: elementType
+                )
+            )
+            let enumerableReceiver = this.StaticQualifierReceiver(enumerableType, argument.GetLocation())
+            let isStaticallyNonNull = this.GSharpExpressionIsStaticallyNonNull(unwrapped, translated)
+            if isStaticallyNonNull {
+                bridged = InvocationExpression(
+                    MemberAccessExpression(enumerableReceiver, "Select"),
+                    []GExpression{translated, selector}
+                )
+                return true
+            }
+            let seqName = this.AllocateScopedSynthesizedLocalName("seq", argument.Expression)
+            let seqIdent = IdentifierExpression(seqName)
+            let selectTempCall = InvocationExpression(
+                MemberAccessExpression(enumerableReceiver, "Select"),
+                []GExpression{seqIdent, selector}
+            )
+            let mappedTargetType = this.typeMapper.Map(targetType, this.context, argument.GetLocation())
+            if mappedTargetType == nil {
+                return false
+            }
+            let defaultEnumerable = DefaultValueExpression(mappedTargetType)
+            let guarded = IfExpression(
+                BinaryExpression(seqIdent, "==", LiteralExpression.Null()),
+                defaultEnumerable,
+                selectTempCall
+            )
+            bridged = BlockExpression(
+                []GStatement{LocalDeclarationStatement(BindingKind.Let, seqName, initializer: translated)},
+                guarded
+            )
+            return true
         }
 
         shared {
