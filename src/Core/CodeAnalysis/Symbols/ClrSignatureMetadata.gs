@@ -411,9 +411,10 @@ internal shared class ClrSignatureMetadata {
             forwarded = declaring
         }
         let forwardedFullName = forwarded.FullName
+        var curOrigin = origin
         var curScope = assemblyScope
         for var depth = 0; depth < 32; depth++ {
-            if !TryOpenReferencedMetadata(origin, curScope, actual, out var metadata) {
+            if !TryOpenReferencedMetadata(curOrigin, curScope, actual, out var metadata, out var nextOrigin) {
                 return false
             }
             let nextScope = metadata.Read(
@@ -440,6 +441,9 @@ internal shared class ClrSignatureMetadata {
             if string.Equals(nextScope, actualAssemblyName, StringComparison.OrdinalIgnoreCase) {
                 return true
             }
+            if nextOrigin != nil {
+                curOrigin = nextOrigin
+            }
             curScope = nextScope
         }
         throw InvalidDataException("type-forwarder chain exceeds the metadata complexity limit")
@@ -449,11 +453,18 @@ internal shared class ClrSignatureMetadata {
         origin Assembly,
         assemblyScope string,
         actual Type,
-        @NotNullWhen(true) out metadata ReferenceResolver.AssemblyMetadataImage?
+        @NotNullWhen(true) out metadata ReferenceResolver.AssemblyMetadataImage?,
+        out resolvedOrigin Assembly?
     ) bool {
-        if ReferenceResolver.TryCaptureReferencedAssemblyMetadata(origin, assemblyScope, out metadata) {
+        if ReferenceResolver.TryCaptureReferencedAssemblyMetadata(
+            origin,
+            assemblyScope,
+            out metadata,
+            out resolvedOrigin
+        ) {
             return true
         }
+        resolvedOrigin = nil
         try {
             let actualLocation = actual.Assembly.Location
             if !string.IsNullOrEmpty(actualLocation) && Path.GetDirectoryName(actualLocation) is {} dir {

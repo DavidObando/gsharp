@@ -2842,12 +2842,15 @@ class ReferenceResolver : IDisposable {
         internal func TryCaptureReferencedAssemblyMetadata(
             origin Assembly,
             simpleName string,
-            @NotNullWhen(true) out metadata AssemblyMetadataImage?
+            @NotNullWhen(true) out metadata AssemblyMetadataImage?,
+            out resolvedOrigin Assembly?
         ) bool {
+            resolvedOrigin = nil
             if AssemblyImageLookups.TryGetValue(origin, out var imageOf) {
                 let image = imageOf(simpleName)
                 if image != nil {
                     metadata = AssemblyMetadataImage(image, isRawMetadata: false)
+                    resolvedOrigin = origin
                     return true
                 }
                 metadata = nil
@@ -2862,14 +2865,37 @@ class ReferenceResolver : IDisposable {
                     )
                 )
                 if inOrigin != nil && TryCaptureLoadedAssemblyMetadata(inOrigin, out metadata) {
+                    resolvedOrigin = inOrigin
                     return true
                 }
-                if originContext is DriverReferenceLoadContext driverAlc && driverAlc.TryReadProbedTargetMetadata(
+                if originContext is DriverReferenceLoadContext driverAlc && driverAlc.TryResolveProbeDecision(
                     simpleName,
-                    out _
-                ) is {} probedMeta {
-                    metadata = probedMeta
-                    return true
+                    out var probedPath,
+                    out var hostReused
+                ) &&
+                    probedPath != nil {
+                    if hostReused != nil {
+                        if TryCaptureLoadedAssemblyMetadata(hostReused, out metadata) {
+                            resolvedOrigin = hostReused
+                            return true
+                        }
+                        metadata = nil
+                        return false
+                    }
+                    try {
+                        metadata = AssemblyMetadataImage(
+                            driverAlc.GetOrCaptureProbeBytes(probedPath),
+                            isRawMetadata: false
+                        )
+                        resolvedOrigin = origin
+                        return true
+                    } catch (IOException) {
+                        metadata = nil
+                        return false
+                    } catch (UnauthorizedAccessException) {
+                        metadata = nil
+                        return false
+                    }
                 }
                 if !object.ReferenceEquals(originContext, AssemblyLoadContext.Default) {
                     let inDefault = AssemblyLoadContext
@@ -2883,6 +2909,7 @@ class ReferenceResolver : IDisposable {
                         )
                     )
                     if inDefault != nil && TryCaptureLoadedAssemblyMetadata(inDefault, out metadata) {
+                        resolvedOrigin = inDefault
                         return true
                     }
                 }

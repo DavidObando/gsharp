@@ -8201,6 +8201,133 @@ try {
         Assert.True(exitCode == 0, output)
     }
 
+    @Theory
+    @InlineData("interface")
+    @InlineData("constraint")
+    func MarkedForwardedRelationshipAdvancesOriginContextAcrossDefaultHops(kind string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let workDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "default-hop-" + kind)).FullName
+        let shadowDir = Directory.CreateDirectory(Path.Combine(workDir, "shadow")).FullName
+        let compileFacadeDir = Directory.CreateDirectory(Path.Combine(workDir, "compile-facade")).FullName
+        let targetName = "DefaultHopTarget_" + kind
+        let targetPath = Path.Combine(workDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+public interface IDefaultHopIface<T> { }
+public class DefaultHopBase<T> { }
+`, targetName), targetPath)
+        let middleName = "DefaultHopMiddle_" + kind
+        let realMiddlePath = Path.Combine(workDir, middleName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Runtime.CompilerServices;
+[assembly: TypeForwardedTo(typeof(IDefaultHopIface<>))]
+[assembly: TypeForwardedTo(typeof(DefaultHopBase<>))]
+`, middleName, targetPath), realMiddlePath)
+        let shadowMiddlePath = Path.Combine(shadowDir, middleName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+public static class ShadowMiddleOnly { }
+`, middleName), shadowMiddlePath)
+        let facadeName = "DefaultHopFacade_" + kind
+        let compileFacadePath = Path.Combine(compileFacadeDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+public interface IDefaultHopIface<T> { }
+public class DefaultHopBase<T> { }
+`, facadeName), compileFacadePath)
+        let forwardedTypeName = if kind == "interface" {
+            "IDefaultHopIface`1"
+        } else {
+            "DefaultHopBase`1"
+        }
+        let facadePath = EmitSyntheticForwarderAssembly(
+            Path.Combine(workDir, facadeName + ".dll"),
+            facadeName,
+            middleName,
+            string.Empty,
+            forwardedTypeName,
+            marked: false,
+            assemblyVersion: Version(0, 0, 0, 0),
+            targetVersion: Version(0, 0, 0, 0)
+        )
+        let markedName = "DefaultHopMarked_" + kind
+        let markedSource = if kind == "interface" {
+            `
+#nullable enable
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+public sealed class DefaultHopImpl : IDefaultHopIface<Branch<string?, Leaf<string?>, Leaf<string?>>> { }
+`
+        } else {
+            `
+#nullable enable
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+public sealed class DefaultHopConstrained<T> where T : DefaultHopBase<Branch<string?, Leaf<string?>, Leaf<string?>>> { }
+`
+        }
+        let markedPath = Path.Combine(workDir, markedName + ".dll")
+        File.Move(fixture.CompileCSharp(markedSource, markedName, compileFacadePath), markedPath)
+        File.Delete(compileFacadePath)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var _ = typeof(Gsharp.Values.Slice<int>).Assembly;
+var targetBytes = File.ReadAllBytes(args[0]);
+var realMiddleBytes = File.ReadAllBytes(args[1]);
+var facadeBytes = File.ReadAllBytes(args[2]);
+var shadowMiddleBytes = File.ReadAllBytes(args[3]);
+var markedBytes = File.ReadAllBytes(args[4]);
+
+var defaultTarget = AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(targetBytes, writable: false));
+var defaultMiddle = AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(realMiddleBytes, writable: false));
+var defaultFacade = AssemblyLoadContext.Default.LoadFromStream(new MemoryStream(facadeBytes, writable: false));
+
+var customAlc = new AssemblyLoadContext("DefaultHopShadowAlc_" + Guid.NewGuid().ToString("N"), isCollectible: true);
+try {
+    var shadowMiddle = customAlc.LoadFromStream(new MemoryStream(shadowMiddleBytes, writable: false));
+    var markedAsm = customAlc.LoadFromStream(new MemoryStream(markedBytes, writable: false));
+    var snapshot = ReferenceResolver.CaptureHostAssemblies()
+        .Append(defaultTarget)
+        .Append(defaultMiddle)
+        .Append(defaultFacade)
+        .Append(shadowMiddle)
+        .Append(markedAsm)
+        .ToImmutableArray();
+    using var resolver = ReferenceResolver.WithRuntimeReferences(null, snapshot);
+    var compilation = new Compilation(
+        resolver,
+        SyntaxTree.Parse(SourceText.From("package DefaultHopConsumer\nfunc Main() { }\n"))
+    );
+    using var image = new MemoryStream();
+    var result = compilation.Emit(image);
+    if (result.Success) {
+        Console.WriteLine("SUCCESS");
+        return 0;
+    }
+    foreach (var diagnostic in result.Diagnostics) {
+        Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Location.Span.Start}:{diagnostic.Message}");
+    }
+    return 1;
+} finally {
+    customAlc.Unload();
+}
+`, "DefaultHopChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{targetPath, realMiddlePath, facadePath, shadowMiddlePath, markedPath}
+        )
+        Assert.True(exitCode == 0, output)
+    }
+
     private func EmitSyntheticMarkedLocalApiFieldRefAssembly(
         outputPath string,
         assemblyName string,
