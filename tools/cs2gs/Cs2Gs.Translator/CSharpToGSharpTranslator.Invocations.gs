@@ -2204,6 +2204,28 @@ partial class CSharpToGSharpTranslator {
             if !IsNameOfArgument(argument) &&
                 !isXunitNullAssertion &&
                 !expandedParamsArgument &&
+                this.TryBridgeMethodBaseInvokeParametersArgument(
+                argument,
+                targetType,
+                targetParameter,
+                out var bridgedMethodInvokeParameters
+            ) {
+                return bridgedMethodInvokeParameters
+            }
+            if !IsNameOfArgument(argument) &&
+                !isXunitNullAssertion &&
+                !expandedParamsArgument &&
+                this.TryBridgeConstrainedNullableEnumerableArgument(
+                argument,
+                targetType,
+                targetParameter,
+                out var bridgedConstrainedEnumerable
+            ) {
+                return bridgedConstrainedEnumerable
+            }
+            if !IsNameOfArgument(argument) &&
+                !isXunitNullAssertion &&
+                !expandedParamsArgument &&
                 this.TryBridgeObliviousNullableSequenceArgument(
                 argument,
                 targetType,
@@ -2268,6 +2290,15 @@ partial class CSharpToGSharpTranslator {
                 out var bridgedArgumentTuple
             ) {
                 return bridgedArgumentTuple
+            }
+            if !IsNameOfArgument(argument) && !isXunitNullAssertion && this.TryBridgeImmutableArrayToNullableElement(
+                argument.Expression,
+                translated,
+                targetType,
+                targetParameter,
+                out var bridgedArgumentImmutableArray
+            ) {
+                return bridgedArgumentImmutableArray
             }
             if !IsNameOfArgument(argument) &&
                 !isXunitNullAssertion &&
@@ -13399,6 +13430,15 @@ partial class CSharpToGSharpTranslator {
             )
             if this.TryBridgeTupleValue(expression, translated, targetType, targetParameter, out var bridgedTuple) {
                 return bridgedTuple
+            }
+            if this.TryBridgeImmutableArrayToNullableElement(
+                expression,
+                translated,
+                targetType,
+                targetParameter,
+                out var bridgedImmutableArray
+            ) {
+                return bridgedImmutableArray
             }
             if targetRequiresNonNull || hasUserDefinedConversion {
                 translated = if IsNullOrSuppressedNull(expression) &&

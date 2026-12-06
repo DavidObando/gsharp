@@ -528,6 +528,11 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let method = invoked.OriginalDefinition
+            return this.IsPromotedSourceIteratorMethod(method)
+        }
+
+        private func IsPromotedSourceIteratorMethod(invoked IMethodSymbol) bool {
+            let method = invoked.OriginalDefinition
             if method.ReturnType is not INamedTypeSymbol enumerable ||
                 !enumerable.IsGenericType ||
                 enumerable.Name != "IEnumerable" {

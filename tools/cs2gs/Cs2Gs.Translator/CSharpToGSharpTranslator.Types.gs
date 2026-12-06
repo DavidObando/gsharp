@@ -336,7 +336,8 @@ partial class CSharpToGSharpTranslator {
                         lambda.AsyncKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsyncKeyword)
                     )
                     expressionBody = this.TranslateExpression(bodyExpression)
-                    if this.IsUnguardedForwardOfTaintedValueAsRuntimeLambdaResult(bodyExpression) {
+                    if !this.LambdaResultSlotIsNullable(bodyExpression) &&
+                        this.IsUnguardedForwardOfTaintedValueAsRuntimeLambdaResult(bodyExpression) {
                         expressionBody = this.ReportStoreBridge(
                             bodyExpression,
                             expressionBody,
