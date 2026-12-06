@@ -8,6 +8,7 @@ import GsCompilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
 import GsSyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.Linq
 import Xunit
 
@@ -88,6 +89,66 @@ var otherLong List[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32
         Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closedLong, types["annotatedLong"]))
         Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(types["annotatedLong"], closedLong))
         Assert.False(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closedLong, types["otherLong"]))
+    }
+
+    /// Sequence, map and function shapes match their CLR generic definition and
+    /// arguments, so a value-type `T?` component matches `Nullable<T>`. A function that
+    /// returns `void` matches `System.Action`. The closed side comes from metadata.
+    @Fact
+    func MetadataSequenceMapAndFunctionArguments_MatchTheClosedArguments() {
+        let types = BindGlobals(`var sequenceKey List[KeyValuePair[sequence[int32?], List[string?]]] = List[KeyValuePair[sequence[int32?], List[string?]]]()
+var plainSequenceKey List[KeyValuePair[sequence[int32], List[string?]]] = List[KeyValuePair[sequence[int32], List[string?]]]()
+var mapKey List[KeyValuePair[map[string, int32?], List[string?]]] = List[KeyValuePair[map[string, int32?], List[string?]]]()
+var functionKey List[KeyValuePair[(int32?) -> bool, List[string?]]] = List[KeyValuePair[(int32?) -> bool, List[string?]]]()
+var actionKey List[KeyValuePair[(int32?) -> void, List[string?]]] = List[KeyValuePair[(int32?) -> void, List[string?]]]()
+`)
+        let closedSequence = TypeSymbol.FromClrType(typeof(List[KeyValuePair[IEnumerable[int32?], List[string]]]))
+        let closedMap = TypeSymbol.FromClrType(typeof(List[KeyValuePair[Dictionary[string, int32?], List[string]]]))
+        let closedFunction = TypeSymbol.FromClrType(typeof(List[KeyValuePair[Func[int32?, bool], List[string]]]))
+        let closedAction = TypeSymbol.FromClrType(typeof(List[KeyValuePair[Action[int32?], List[string]]]))
+        Assert.True(closedSequence is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: true}})
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closedSequence, types["sequenceKey"]))
+        Assert.False(
+            TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closedSequence, types["plainSequenceKey"])
+        )
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closedMap, types["mapKey"]))
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closedFunction, types["functionKey"]))
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closedAction, types["actionKey"]))
+        Assert.False(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closedFunction, types["actionKey"]))
+    }
+
+    /// An imported signature can wrap an argument as a platform type (`T!`). The wrapper
+    /// erases, so a platform-wrapped `[,]int32?` matches `Nullable<int>[,]`, while the
+    /// value-type `int32?` inside it is still distinct from `int32`.
+    @Fact
+    func PlatformWrappedArrayArgument_MatchesTheClosedArgument() {
+        let types = BindGlobals("var annotatedList List[string?] = List[string?]()\n")
+        let nullableInt = NullableTypeSymbol.Get(TypeSymbol.Int32)
+        let closedClr = typeof(KeyValuePair[_, _]).MakeGenericType(
+            typeof(int32?).MakeArrayType(2),
+            typeof(List[string])
+        )
+        let closed = TypeSymbol.FromClrType(closedClr)
+        Assert.True(closed is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: true}})
+        let wrapped = ImportedTypeSymbol.GetConstructed(
+            closedClr,
+            typeof(KeyValuePair[_, _]),
+            ImmutableArray.Create[TypeSymbol](
+                PlatformTypeSymbol.Get(RectangularArrayTypeSymbol.Get(nullableInt, 2)),
+                types["annotatedList"]
+            )
+        )
+        let wrappedPlain = ImportedTypeSymbol.GetConstructed(
+            closedClr,
+            typeof(KeyValuePair[_, _]),
+            ImmutableArray.Create[TypeSymbol](
+                PlatformTypeSymbol.Get(RectangularArrayTypeSymbol.Get(TypeSymbol.Int32, 2)),
+                types["annotatedList"]
+            )
+        )
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closed, wrapped))
+        Assert.True(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(wrapped, closed))
+        Assert.False(TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(closed, wrappedPlain))
     }
 
     @Fact

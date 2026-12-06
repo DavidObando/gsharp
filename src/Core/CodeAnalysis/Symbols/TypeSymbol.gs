@@ -1365,27 +1365,31 @@ open partial class TypeSymbol : Symbol {
         }
 
         /// Returns `true` when [`clr`](paramref) is exactly the CLR type of
-        /// [`symbolic`](paramref), position by position (issue #6395). A reference `?`
-        /// erases, so it matches the unannotated CLR argument. A value-type `T?` must be
-        /// `Nullable<T>`, because a symbolic CLR type can erase a substituted `T?` to `T`
-        /// while G# keeps `int32?` and `int32` distinct. Constructed imported generics and
-        /// tuples are matched argument by argument; a tuple longer than seven elements is
-        /// matched through its `TRest` chain. Arrays are matched by shape (vector or
-        /// rank) and element. Any other shape matches by its own CLR type only when it
-        /// contains no value-type `T?`.
-        /// @param symbolic The symbolic type.
+        /// [`symbolic`](paramref), position by position (issue #6395). One structural
+        /// rule covers every shape:
+        /// - Platform and reference-nullability wrappers erase, so they are removed first
+        ///   (see (cref:StripToBareShape)).
+        /// - A value-type `T?` must be `Nullable<T>`, because a symbolic CLR type can erase
+        ///   a substituted `T?` to `T` while G# keeps `int32?` and `int32` distinct.
+        /// - A tuple matches its `System.ValueTuple` arguments, through the `TRest` chain
+        ///   past seven elements.
+        /// - A shape with component types (see (cref:GetClrComponentTypes)) must have the
+        ///   same CLR form as [`clr`](paramref): the same generic definition, or the same
+        ///   array, by-ref or pointer kind and rank. Its components are then matched
+        ///   against the CLR arguments or element, so no component is judged by a CLR
+        ///   type that may have erased it.
+        /// - A leaf matches by its own CLR type.
+        /// @param symbolicType The symbolic type.
         /// @param clr The closed CLR type.
         /// @returns `true` when the two describe one runtime type.
-        private func MatchesClosedClrType(symbolic TypeSymbol, clr Type) bool {
+        private func MatchesClosedClrType(symbolicType TypeSymbol, clr Type) bool {
+            let symbolic = symbolicType.StripToBareShape()
             if symbolic is NullableTypeSymbol nullable {
                 let underlying = Invariant.Required(
                     nullable.UnderlyingType,
                     "a nullable type has an underlying type",
                     expression: "nullable.UnderlyingType"
                 )
-                if !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    return MatchesClosedClrType(underlying, clr)
-                }
                 return clr.IsConstructedGenericType && string.Equals(
                     clr.GetGenericTypeDefinition().FullName,
                     "System.Nullable`1",
@@ -1393,35 +1397,45 @@ open partial class TypeSymbol : Symbol {
                 ) &&
                     MatchesClosedClrType(underlying, clr.GetGenericArguments()[0])
             }
-            if symbolic is ImportedTypeSymbol imported &&
-                imported.OpenDefinition is {} openDefinition &&
-                !imported.TypeArguments.IsDefaultOrEmpty {
-                return clr.IsConstructedGenericType && ClrTypeUtilities.AreSame(
-                    openDefinition,
-                    clr.GetGenericTypeDefinition()
-                ) &&
-                    MatchClosedClrArguments(imported.TypeArguments, clr.GetGenericArguments())
-            }
             if symbolic is TupleTypeSymbol tuple {
                 return MatchClosedClrTuple(tuple.ElementTypes, 0, clr)
             }
-            if symbolic is SliceTypeSymbol slice {
-                return clr.IsSZArray && MatchesClosedClrType(slice.ElementType, clr.GetElementType()!!)
+            let components = GetClrComponentTypes(symbolic)
+            if components.IsEmpty {
+                return symbolic.ClrType is {} leafClr && ClrTypeUtilities.AreSame(clr, leafClr)
             }
-            if symbolic is ArrayTypeSymbol fixedArray {
-                return clr.IsSZArray && MatchesClosedClrType(fixedArray.ElementType, clr.GetElementType()!!)
+            if clr.IsConstructedGenericType {
+                let definition = if symbolic is ImportedTypeSymbol{OpenDefinition: {} openDefinition} {
+                    openDefinition
+                } else if symbolic.ClrType is {IsConstructedGenericType: true} shapeClr {
+                    shapeClr.GetGenericTypeDefinition()
+                } else {
+                    nil
+                }
+                return definition != nil && ClrTypeUtilities.AreSame(definition, clr.GetGenericTypeDefinition()) &&
+                    MatchClosedClrArguments(components, clr.GetGenericArguments())
             }
-            if symbolic is MetadataArrayTypeSymbol metadataArray {
-                return clr.IsArray && clr.IsSZArray == metadataArray.IsVector && clr.GetArrayRank() == 1 &&
-                    MatchesClosedClrType(metadataArray.ElementType, clr.GetElementType()!!)
+            if clr.HasElementType && components.Length == 1 && symbolic.ClrType is {HasElementType: true} shape {
+                return clr.IsArray == shape.IsArray &&
+                    clr.IsSZArray == shape.IsSZArray &&
+                    clr.IsByRef == shape.IsByRef &&
+                    clr.IsPointer == shape.IsPointer &&
+                    (!clr.IsArray || clr.GetArrayRank() == shape.GetArrayRank()) &&
+                    MatchesClosedClrType(components[0], clr.GetElementType()!!)
             }
-            if symbolic is RectangularArrayTypeSymbol rectangular {
-                return clr.IsArray && !clr.IsSZArray && clr.GetArrayRank() == rectangular.Rank &&
-                    MatchesClosedClrType(rectangular.ElementType, clr.GetElementType()!!)
+            return false
+        }
+
+        /// The component types of [`type`](paramref) in the order of its CLR generic
+        /// arguments or element (issue #6395): (cref:GetWrappedTypes), without the `void`
+        /// return of a function type, which `System.Action` does not carry.
+        /// @param type A shape with its wrappers removed.
+        /// @returns The component types.
+        private func GetClrComponentTypes(type TypeSymbol) ImmutableArray[TypeSymbol] {
+            if type is FunctionTypeSymbol function && FunctionTypeSymbol.IsVoidReturn(function.ReturnType) {
+                return function.ParameterTypes
             }
-            return !ContainsValueTypeNullable(symbolic) &&
-                symbolic.ClrType is {} symbolicClr &&
-                ClrTypeUtilities.AreSame(clr, symbolicClr)
+            return GetWrappedTypes(type).ToImmutableArray()
         }
 
         /// Matches the tuple elements from [`start`](paramref) on against the closed
@@ -1466,22 +1480,6 @@ open partial class TypeSymbol : Symbol {
                 }
             }
             return true
-        }
-
-        /// Returns `true` when [`type`](paramref) contains a value-type `T?` at any
-        /// structural position (issue #6395).
-        /// @param type The type to inspect.
-        /// @returns `true` when a value-type nullable occurs in the type.
-        private func ContainsValueTypeNullable(type TypeSymbol) bool {
-            if type is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) {
-                return true
-            }
-            for inner in GetWrappedTypes(type) {
-                if ContainsValueTypeNullable(inner) {
-                    return true
-                }
-            }
-            return false
         }
 
         /// Returns `true` when a symbolic type projection contains information

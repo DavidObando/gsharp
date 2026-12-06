@@ -121,6 +121,16 @@ func Main() {
         "func Bad(pairs List[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32, int32, List[string])]]) IEnumerable[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32, int32, List[string?])]] -> cast[IEnumerable[KeyValuePair[int32, (int32, int32, int32, int32, int32, int32, int32, List[string?])]]](pairs)",
         "pairs"
     )
+    @InlineData(
+        "struct-sequence-key",
+        "func Bad(pairs List[KeyValuePair[sequence[int32?], List[string]]]) IEnumerable[KeyValuePair[sequence[int32?], List[string?]]] -> cast[IEnumerable[KeyValuePair[sequence[int32?], List[string?]]]](pairs)",
+        "pairs"
+    )
+    @InlineData(
+        "struct-function-key",
+        "func Bad(pairs List[KeyValuePair[(int32?) -> bool, List[string]]]) IEnumerable[KeyValuePair[(int32?) -> bool, List[string?]]] -> cast[IEnumerable[KeyValuePair[(int32?) -> bool, List[string?]]]](pairs)",
+        "pairs"
+    )
     func UnsoundValueKindArgumentCasts_AreRejected(name string, body string, expectedSnippet string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let source = "import System.Collections.Generic\n\n" + body + "\n"
