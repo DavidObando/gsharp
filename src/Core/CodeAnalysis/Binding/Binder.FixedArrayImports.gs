@@ -20,7 +20,7 @@ partial class Binder {
         if $scope.References is not{} references {
             return
         }
-        let rejectedAssemblies = $scope.GetStructuralAdapterRegistry().RejectedFixedArrayAssemblies
+        let registry = $scope.GetStructuralAdapterRegistry()
         let parsedTargets = Dictionary[string, ParsedForwarderTargetMetadata](StringComparer.OrdinalIgnoreCase)
         let validatedClosureKeys = HashSet[string](StringComparer.OrdinalIgnoreCase)
         let resolvedClosureTargets = Dictionary[
@@ -70,7 +70,7 @@ partial class Binder {
                 error is BadImageFormatException ||
                 error is CustomAttributeFormatException ||
                 error is ArgumentException {
-                rejectedAssemblies.Add(assembly)
+                registry.HasFixedArrayValidationFailure = true
                 Diagnostics.ReportFixedArrayContract(location, assembly.FullName + ": " + error.Message)
             }
         }

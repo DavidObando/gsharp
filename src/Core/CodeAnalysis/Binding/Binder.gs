@@ -9243,9 +9243,7 @@ partial class Binder {
                 adapters.ProtocolEntries.AddRange(globalScope.StructuralAdapters.ProtocolEntries)
                 adapters.ImportedProtocolEntries.AddRange(globalScope.StructuralAdapters.ImportedProtocolEntries)
                 adapters.ProtocolQueries.AddRange(globalScope.StructuralAdapters.ProtocolQueries)
-                adapters.RejectedFixedArrayAssemblies.UnionWith(
-                    globalScope.StructuralAdapters.RejectedFixedArrayAssemblies
-                )
+                adapters.HasFixedArrayValidationFailure = globalScope.StructuralAdapters.HasFixedArrayValidationFailure
                 for operation in globalScope.StructuralAdapters.ProtocolOperations {
                     adapters.ProtocolOperations[operation.Key] = operation.Value
                 }
@@ -9262,16 +9260,12 @@ partial class Binder {
             for protocol in globalScope.Interfaces.Where((item InterfaceSymbol) -> item.IsProtocol) {
                 NativeProtocolOperations.GetOrCreate(parentScope, protocol)
             }
-            if parentScope.References is {} nativeReferences {
-                let rejectedFixedArrayAssemblies = parentScope.GetStructuralAdapterRegistry()
-                    .RejectedFixedArrayAssemblies
+            if parentScope.References is {} nativeReferences && !parentScope.GetStructuralAdapterRegistry()
+                .HasFixedArrayValidationFailure {
                 for assembly in nativeReferences.Assemblies.OrderBy(
                     (item Assembly) -> item.FullName,
                     StringComparer.Ordinal
                 ) {
-                    if rejectedFixedArrayAssemblies.Contains(assembly) {
-                        continue
-                    }
                     for protocol in NativeProtocolMetadata
                         .Read(assembly)
                         .Protocols

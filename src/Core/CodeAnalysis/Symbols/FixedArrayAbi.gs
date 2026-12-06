@@ -338,10 +338,20 @@ internal class FixedArrayAbi {
             out attrNs string,
             out attrName string,
             out sigHandle BlobHandle
+        ) bool -> TryReadCustomAttributeType(reader, ctorHandle, out attrNs, out attrName, out sigHandle, out _)
+
+        internal func TryReadCustomAttributeType(
+            reader MetadataReader,
+            ctorHandle EntityHandle,
+            out attrNs string,
+            out attrName string,
+            out sigHandle BlobHandle,
+            out typeHandle EntityHandle
         ) bool {
             attrNs = ""
             attrName = ""
             sigHandle = default(BlobHandle)
+            typeHandle = default(EntityHandle)
             var parent = default(EntityHandle)
             if ctorHandle.Kind == HandleKind.MethodDefinition {
                 let md = reader.GetMethodDefinition(cast[MethodDefinitionHandle](ctorHandle))
@@ -354,7 +364,7 @@ internal class FixedArrayAbi {
             } else {
                 return false
             }
-            return TryReadAttributeParentName(reader, parent, out attrNs, out attrName)
+            return TryReadAttributeParent(reader, parent, out attrNs, out attrName, out typeHandle)
         }
 
         internal func TryReadAttributeParentName(
@@ -362,9 +372,18 @@ internal class FixedArrayAbi {
             handle EntityHandle,
             out attrNs string,
             out attrName string
+        ) bool -> TryReadAttributeParent(reader, handle, out attrNs, out attrName, out _)
+
+        internal func TryReadAttributeParent(
+            reader MetadataReader,
+            handle EntityHandle,
+            out attrNs string,
+            out attrName string,
+            out typeHandle EntityHandle
         ) bool {
             attrNs = ""
             attrName = ""
+            typeHandle = default(EntityHandle)
             var current = handle
             var visiting HashSet[TypeSpecificationHandle]? = nil
             let typeSpecCount = reader.GetTableRowCount(TableIndex.TypeSpec)
@@ -376,12 +395,14 @@ internal class FixedArrayAbi {
                     let tr = reader.GetTypeReference(cast[TypeReferenceHandle](current))
                     attrNs = reader.GetString(tr.Namespace)
                     attrName = reader.GetString(tr.Name)
+                    typeHandle = current
                     return true
                 }
                 if current.Kind == HandleKind.TypeDefinition {
                     let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](current))
                     attrNs = reader.GetString(td.Namespace)
                     attrName = reader.GetString(td.Name)
+                    typeHandle = current
                     return true
                 }
                 if current.Kind == HandleKind.TypeSpecification {

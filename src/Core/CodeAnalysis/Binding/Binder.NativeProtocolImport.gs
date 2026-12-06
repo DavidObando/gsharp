@@ -18,10 +18,10 @@ partial class Binder {
             return
         }
         let registry = $scope.GetStructuralAdapterRegistry()
+        if registry.HasFixedArrayValidationFailure {
+            return
+        }
         for assembly in references.Assemblies.OrderBy((item Assembly) -> item.FullName, StringComparer.Ordinal) {
-            if registry.RejectedFixedArrayAssemblies.Contains(assembly) {
-                continue
-            }
             let contract = NativeProtocolMetadata.Read(assembly)
             if contract.Error is {} error {
                 Diagnostics.ReportNativeProtocol(location, assembly.FullName + ": " + error)
@@ -71,9 +71,6 @@ partial class Binder {
                         throw InvalidDataException("missing canonical native protocol origin reference")
                     }
                     if origin != assembly.FullName {
-                        if registry.RejectedFixedArrayAssemblies.Contains(originAssembly) {
-                            throw InvalidDataException("native protocol origin failed fixed-array contract validation")
-                        }
                         let original = NativeProtocolMetadata.Read(originAssembly)
                         if original.Error != nil ||
                             original.Manifest.ValueKind == JsonValueKind.Undefined ||
