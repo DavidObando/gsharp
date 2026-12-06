@@ -9,9 +9,12 @@ import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.CodeFixes
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Symbols.Display
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Tests
+import Gsharp.Values
+import RoslynMetadataReference = Microsoft.CodeAnalysis.MetadataReference
 import System
 import System.Collections.Immutable
 import System.Globalization
@@ -632,9 +635,9 @@ func Check(flag bool) {
             diagnostics[7].Message
         )
 
-        Assert.Equal("GS0156", diagnostics[8].Id)
+        Assert.Equal("GS0155", diagnostics[8].Id)
         Assert.Equal(
-            "Cannot convert type 'System.Collections.Generic.List[string?]?' to 'System.Collections.Generic.List[string?]'. An explicit conversion exists (are you missing a cast?)",
+            "Cannot convert type 'System.Collections.Generic.List[string?]?' to 'System.Collections.Generic.List[string?]'.",
             diagnostics[8].Message
         )
 
@@ -648,6 +651,124 @@ func Check(flag bool) {
         Assert.Equal(
             "All switch-expression arms must produce the same type; expected 'System.Collections.Generic.List[string?]' but arm produces 'System.Collections.Generic.List[string]'.",
             diagnostics[10].Message
+        )
+    }
+
+    /// Issue #6307 (R1): oblivious `ManagedRef<string>` and `ReadOnlyManagedRef<string>`
+    /// preserve both outer and inner platform markers (`managed[string!]!`,
+    /// `readonly managed[string!]!`), distinct from annotated nullable forms.
+    @Fact
+    func Gs0155_ObliviousAndNullableManagedReference_PreservesOuterAndInnerNullability() {
+        let valuesPath = typeof(ManagedRef[_]).Assembly.Location
+        using let fixture = CSharpFixture(`#nullable disable
+using Gsharp.Values;
+namespace ObManaged6307 {
+    public static class Ob {
+        public static ManagedRef<string> Handle() => null;
+        public static ReadOnlyManagedRef<string> ReadOnlyHandle() => null;
+    }
+}
+#nullable enable
+namespace ObManaged6307 {
+    public static class Ann {
+        public static ManagedRef<string?>? NullableHandle() => null;
+    }
+}
+`, additionalReferences: []RoslynMetadataReference{RoslynMetadataReference.CreateFromFile(valuesPath)})
+        let source = `package Demo
+
+import ObManaged6307
+
+func Check() {
+    let a int32 = Ob.Handle()
+    let b int32 = Ob.ReadOnlyHandle()
+    let c int32 = Ann.NullableHandle()
+}
+`
+        let text = SourceText.From(source, "test.gs")
+        let tree = SyntaxTree.Parse(text)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath, valuesPath})
+        let compilation = Compilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics().OrderBy((d Diagnostic) -> d.Location.Span.Start).ToArray()
+        Assert.Equal(3, diagnostics.Length)
+
+        Assert.Equal("GS0155", diagnostics[0].Id)
+        Assert.Equal("Cannot convert type 'managed[string!]!' to 'int32'.", diagnostics[0].Message)
+
+        Assert.Equal("GS0155", diagnostics[1].Id)
+        Assert.Equal("Cannot convert type 'readonly managed[string!]!' to 'int32'.", diagnostics[1].Message)
+
+        Assert.Equal("GS0155", diagnostics[2].Id)
+        Assert.Equal("Cannot convert type 'managed[string?]?' to 'int32'.", diagnostics[2].Message)
+    }
+
+    /// Issue #6307 (R1): annotated non-SZ rank-one arrays (`[*]`) preserve `[*]` and
+    /// outer/inner nullability (`[*]string?`, `[*]?string?`, `[*]!string!`) instead of
+    /// conflating with vector arrays (`[]`).
+    @Fact
+    func Gs0155AndGs0154_AnnotatedNonSzRankOneArray_PreservesStarArrayPrefixAndNullability() {
+        let nonSzClr = typeof(string).MakeArrayType(1)
+        let nonNullElemsNullable = ClrNullability.SymbolFromFlagsOffset(
+            nonSzClr,
+            ImmutableArray.Create(uint8(1), uint8(2)),
+            0
+        )
+        let nullableElemsNullable = ClrNullability.SymbolFromFlagsOffset(
+            nonSzClr,
+            ImmutableArray.Create(uint8(2), uint8(2)),
+            0
+        )
+        let obliviousArray = ClrNullability.SymbolFromFlagsOffset(nonSzClr, ImmutableArray[uint8].Empty, 0)
+
+        let bag = DiagnosticBag()
+        let location = TextLocation(SourceText.From("x", "test.gs"), TextSpan(0, 1))
+        bag.ReportCannotConvert(location, nonNullElemsNullable, TypeSymbol.Int32)
+        bag.ReportCannotConvert(location, nullableElemsNullable, TypeSymbol.Int32)
+        bag.ReportWrongArgumentType(location, "a", TypeSymbol.Int32, obliviousArray)
+
+        let diagnostics = bag.ToImmutableArray()
+        Assert.Equal(3, diagnostics.Length)
+        Assert.Equal("Cannot convert type '[*]string?' to 'int32'.", diagnostics[0].Message)
+        Assert.Equal("Cannot convert type '[*]?string?' to 'int32'.", diagnostics[1].Message)
+        Assert.Equal(
+            "Parameter 'a' requires a value of type 'int32' but was given a value of type '[*]!string!'.",
+            diagnostics[2].Message
+        )
+        Assert.Equal("[*]!string!", diagnostics[2].Properties[DiagnosticPropertyKeys.ActualType])
+        Assert.Equal("[*]?string?", SymbolDisplay.ToTypeDisplayString(nullableElemsNullable))
+        Assert.Equal("[*]!string!", SymbolDisplay.ToTypeDisplayString(obliviousArray))
+    }
+
+    /// Issue #6307 (R1): GS0474 shows inner nullability on a non-delegate `Expression[T]`
+    /// target type (`Expression[List[string?]]`).
+    @Fact
+    func Gs0474_ExpressionTreeNonDelegateTargetWithAnnotatedType_ShowsInnerNullability() {
+        using let fixture = CSharpFixture(`#nullable enable
+using System.Collections.Generic;
+using System.Linq.Expressions;
+namespace Expr6307 {
+    public static class Sink {
+        public static Expression<List<string?>> Target = null!;
+    }
+}
+`)
+        let source = `package Demo
+
+import Expr6307
+
+func Check() {
+    Sink.Target = () -> 1
+}
+`
+        let text = SourceText.From(source, "test.gs")
+        let tree = SyntaxTree.Parse(text)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let compilation = Compilation(resolver, tree){IsLibrary = true}
+        let diagnostic = Assert.Single(compilation.GetDiagnostics())
+        Assert.Equal("GS0474", diagnostic.Id)
+        Assert.Equal(
+            "Cannot convert a lambda expression to 'System.Linq.Expressions.Expression[System.Collections.Generic.List[string?]]' because expression-tree targets must be 'System.Linq.Expressions.Expression[TDelegate]' where 'TDelegate' is a delegate type.",
+            diagnostic.Message
         )
     }
 

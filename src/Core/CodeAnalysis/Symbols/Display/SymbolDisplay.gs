@@ -709,18 +709,16 @@ shared class SymbolDisplay {
         if type == nil || IsVoid(type) {
             return "void"
         }
-        if !(type is NullableTypeSymbol) && ByteStringTypes.IsDefinition(type.ClrType) {
-            return "bytestring"
-        }
-        if !(type is NullableTypeSymbol) && NativeSliceTypes.TryGetElement(
-            type,
-            out var sliceElement,
-            out var readOnlySlice
-        ) {
-            return "${(if readOnlySlice { "readonly " } else { string.Empty })}slice[${FormatType(sliceElement, qualifyNames, includeAnnotatedNullability)}]"
-        }
-        if ManagedReferenceTypes.TryGetElement(type, out var managedElement, out var readOnlyManaged) {
-            return "${(if readOnlyManaged { "readonly " } else { string.Empty })}managed[${FormatType(managedElement, qualifyNames, includeAnnotatedNullability)}]"
+        if !(type is NullableTypeSymbol || type is PlatformTypeSymbol) {
+            if ByteStringTypes.IsDefinition(type.ClrType) {
+                return "bytestring"
+            }
+            if NativeSliceTypes.TryGetElement(type, out var sliceElement, out var readOnlySlice) {
+                return "${(if readOnlySlice { "readonly " } else { string.Empty })}slice[${FormatType(sliceElement, qualifyNames, includeAnnotatedNullability)}]"
+            }
+            if ManagedReferenceTypes.TryGetElement(type, out var managedElement, out var readOnlyManaged) {
+                return "${(if readOnlyManaged { "readonly " } else { string.Empty })}managed[${FormatType(managedElement, qualifyNames, includeAnnotatedNullability)}]"
+            }
         }
         // Reconstruct the display name from the type's structure rather than
         // returning the raw TypeSymbol.Name. For constructed generics backed by
@@ -754,8 +752,12 @@ shared class SymbolDisplay {
                 // to the trailing-`?` form below and printed `[]string!?`
                 // (or `[]string?`), ADR-0132's spelling of a slice of nullable
                 // ELEMENTS. The positional form is `[]?string!`.
-                if TryGetImportedArrayElement(nullable.UnderlyingType, out var nullableImportedElement) {
-                    return "[]?${FormatType(nullableImportedElement, qualifyNames, includeAnnotatedNullability)}"
+                if TryGetImportedArrayElement(
+                    nullable.UnderlyingType,
+                    out var nullableImportedElement,
+                    out var nullableArrayPrefix
+                ) {
+                    return "$nullableArrayPrefix?${FormatType(nullableImportedElement, qualifyNames, includeAnnotatedNullability)}"
                 }
                 let underlying = FormatType(nullable.UnderlyingType, qualifyNames, includeAnnotatedNullability)
                 return if nullable.UnderlyingType is FunctionTypeSymbol or FunctionPointerTypeSymbol {
@@ -786,8 +788,12 @@ shared class SymbolDisplay {
                 // the trailing-`!` form and print `[]string!`, which is
                 // ADR-0132's spelling of a slice of platform ELEMENTS: the
                 // opposite type.
-                if TryGetImportedArrayElement(platform.UnderlyingType, out var platformImportedElement) {
-                    return "[]!${FormatType(platformImportedElement, qualifyNames, includeAnnotatedNullability)}"
+                if TryGetImportedArrayElement(
+                    platform.UnderlyingType,
+                    out var platformImportedElement,
+                    out var platformArrayPrefix
+                ) {
+                    return "$platformArrayPrefix!${FormatType(platformImportedElement, qualifyNames, includeAnnotatedNullability)}"
                 }
                 let platformUnderlying = FormatType(platform.UnderlyingType, qualifyNames, includeAnnotatedNullability)
                 return if platform.UnderlyingType is FunctionTypeSymbol {
@@ -954,11 +960,11 @@ shared class SymbolDisplay {
     ) bool {
         formatted = nil
         let clr = annotated.ClrType
-        if TryGetImportedArrayElement(annotated, out var element) {
+        if TryGetImportedArrayElement(annotated, out var element, out var arrayPrefix) {
             if !includeAnnotatedNullability && !ContainsPlatformType(element) {
                 return false
             }
-            formatted = "[]${FormatType(element, qualifyNames, includeAnnotatedNullability)}"
+            formatted = "$arrayPrefix${FormatType(element, qualifyNames, includeAnnotatedNullability)}"
             return true
         }
         if !(clr != nil && clr.IsGenericType == true && clr.IsGenericTypeDefinition == false) {
@@ -1014,15 +1020,20 @@ shared class SymbolDisplay {
         type
     }
 
-    /// The element of an imported single-dimension CLR array, with the
+    /// The element and array prefix of an imported CLR array, with the
     /// reader's nullability applied when the array is annotated.
     /// @param type The candidate array type.
     /// @param element The element type when it is one.
-    /// @returns `true` for an imported rank-1 array.
-    private func TryGetImportedArrayElement(type TypeSymbol, @NotNullWhen(true) out element TypeSymbol?) bool {
+    /// @param prefix The G# array prefix (`[]`, `[*]`, or `[,]`, ...).
+    /// @returns `true` for an imported CLR array.
+    private func TryGetImportedArrayElement(
+        type TypeSymbol,
+        @NotNullWhen(true) out element TypeSymbol?,
+        out prefix string
+    ) bool {
         element = nil
-        if type.ClrType is not{IsArray: true} arrayClr || arrayClr.GetArrayRank() != 1 ||
-            arrayClr.GetElementType() is not{} elementClr {
+        prefix = string.Empty
+        if type.ClrType is not{IsArray: true} arrayClr || arrayClr.GetElementType() is not{} elementClr {
             return false
         }
         element = switch type {
@@ -1033,7 +1044,20 @@ shared class SymbolDisplay {
             )
             default: default(TypeSymbol?)
         }
-        return element != nil
+        if element == nil {
+            return false
+        }
+        let rank = arrayClr.GetArrayRank()
+        prefix = if rank == 1 {
+            if arrayClr.IsSZArray {
+                "[]"
+            } else {
+                "[*]"
+            }
+        } else {
+            "[${String(',', rank - 1)}]"
+        }
+        return true
     }
 
     /// Whether a platform wrapper appears anywhere in a displayed type's argument structure.
@@ -1051,7 +1075,7 @@ shared class SymbolDisplay {
                 return ContainsPlatformType(nullable.UnderlyingType)
             }
             case annotated is NullabilityAnnotatedTypeSymbol {
-                if TryGetImportedArrayElement(annotated, out var element) {
+                if TryGetImportedArrayElement(annotated, out var element, out _) {
                     return ContainsPlatformType(element)
                 }
                 if annotated.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} clr {
