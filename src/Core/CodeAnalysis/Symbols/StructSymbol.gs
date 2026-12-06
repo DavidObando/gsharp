@@ -3791,9 +3791,18 @@ class StructSymbol : TypeSymbol {
                 // mapClrType fix. Without this, a raw host CLR type mixed with an
                 // MLC-resolved open definition throws ArgumentException and
                 // silently erases the substitution.
+                let existingClosedArgs = if imported.ClrType is {IsGenericType: true} existingClosed {
+                    existingClosed.GetGenericArguments()
+                } else {
+                    Array.Empty[Type]()
+                }
                 let resolvedClrArgs = [substitutedArgs.Count]Type
                 for var i = 0; i < substitutedArgs.Count; i++ {
-                    let clr = if MemberLookup.TryProjectErasedClrType(substitutedArgs[i], out var projected) {
+                    let clr = if substitutedArgs[i] is TypeParameterSymbol &&
+                        imported.TypeArguments[i] is TypeParameterSymbol &&
+                        i < existingClosedArgs.Length {
+                        existingClosedArgs[i]
+                    } else if MemberLookup.TryProjectErasedClrType(substitutedArgs[i], out var projected) {
                         projected
                     } else {
                         substitutedArgs[i].ClrType ?? typeof(object)

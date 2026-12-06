@@ -280,6 +280,29 @@ internal class SynthesizedRefDelegateCache {
                 FunctionTypeSymbol.AppendIdentityKey(sb, delSym)
                 return
             }
+            if type is ImportedTypeSymbol imported && !imported.TypeArguments.IsDefaultOrEmpty {
+                let openDef = imported.OpenDefinition ?? imported.ClrType
+                sb.Append("!imported:")
+                if openDef != nil {
+                    sb
+                        .Append(openDef.Assembly.FullName ?? "")
+                        .Append("::")
+                        .Append(openDef.FullName ?? openDef.Name)
+                        .Append('#')
+                        .Append(openDef.MetadataToken)
+                } else {
+                    sb.Append(imported.Name)
+                }
+                sb.Append('(')
+                for var i = 0; i < imported.TypeArguments.Length; i++ {
+                    if i > 0 {
+                        sb.Append(',')
+                    }
+                    AppendTypeKey(sb, imported.TypeArguments[i], tpSlots)
+                }
+                sb.Append(')')
+                return
+            }
             if TypeSymbol.ContainsTypeParameter(type) {
                 FunctionTypeSymbol.AppendStructuralKey(
                     sb,

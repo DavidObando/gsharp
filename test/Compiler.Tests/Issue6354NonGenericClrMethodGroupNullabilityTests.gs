@@ -1919,6 +1919,221 @@ GC.KeepAlive(again)
         }
     }
 
+    @Fact
+    func StaticGenericClrOwner_ObliviousMethodGroup_PreservesTypeArgumentAtRuntime() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_statgen_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "StaticGenericOwner.dll")
+            let log = Compile(tempDir, "StaticGenericOwner.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func Make[T]() Func[string] {
+    return LegacyStaticBox[T].Get
+}
+
+func MakeInt() Func[string] {
+    return LegacyStaticBox[int32].Get
+}
+
+Console.WriteLine("gen-int:" + Make[int32]()())
+Console.WriteLine("gen-str:" + Make[string]()())
+Console.WriteLine("con-int:" + MakeInt()())
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "StaticGenericOwner must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "StaticGenericOwner must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"gen-int:Int32", "gen-str:String", "con-int:Int32"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func InstanceGenericVsConcrete_AdaptedDelegates_EqualAndUnsubscribe() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_instgencon_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "InstanceGenVsConcrete.dll")
+            let log = Compile(tempDir, "InstanceGenVsConcrete.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func Make[T](h LegacyHolder) Func[T, string] {
+    return h.EchoObj
+}
+
+let h = LegacyHolder()
+let ev = LegacyGenericEvent[string]()
+let dGen = Make[string](h)
+let dCon Func[string, string] = h.EchoObj
+Console.WriteLine("str-eq:" + dGen.Equals(dCon).ToString())
+ev.OnVal += dGen
+Console.WriteLine("before:" + (ev.Raise("hi") ?? "none"))
+ev.OnVal -= dCon
+Console.WriteLine("after:" + (ev.Raise("hi") ?? "none"))
+
+let dGenInt = Make[int32](h)
+let dConInt Func[int32, string] = h.EchoObj
+Console.WriteLine("int-eq:" + dGenInt.Equals(dConInt).ToString())
+Console.WriteLine("int-val:" + dGenInt(9))
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "InstanceGenVsConcrete must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "InstanceGenVsConcrete must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{"str-eq:True", "before:inst-obj:hi", "after:none", "int-eq:True", "int-val:inst-obj:9"},
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func StaticGenericVsConcrete_AdaptedDelegates_EqualAndUnsubscribe_AndDistinctContractsStaySeparate() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_statgencon_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "StaticGenVsConcrete.dll")
+            let log = Compile(tempDir, "StaticGenVsConcrete.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func MakeStatic[T]() Func[T, string] {
+    return LegacyApi.ObliviousEchoObj
+}
+
+let ev = LegacyGenericEvent[string]()
+let dGen = MakeStatic[string]()
+let dCon Func[string, string] = LegacyApi.ObliviousEchoObj
+Console.WriteLine("static-eq:" + dGen.Equals(dCon).ToString())
+ev.OnVal += dGen
+Console.WriteLine("before:" + (ev.Raise("hi") ?? "none"))
+ev.OnVal -= dCon
+Console.WriteLine("after:" + (ev.Raise("hi") ?? "none"))
+
+let h = LegacyHolder()
+let dStrict Func[string, string] = h.EchoObj
+let dNullable Func[string, string?] = h.EchoObj
+Console.WriteLine("diff-contract-eq:" + dStrict.Equals(dNullable).ToString())
+var threw = false
+try {
+    let _ = dStrict("RETURN_NULL")
+} catch (NullReferenceException) {
+    threw = true
+}
+Console.WriteLine("strict-threw:" + threw.ToString())
+let nullableRes = dNullable("RETURN_NULL")
+Console.WriteLine("nullable-nil:" + (nullableRes == nil).ToString())
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "StaticGenVsConcrete must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "StaticGenVsConcrete must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{
+                    "static-eq:True",
+                    "before:obj:hi",
+                    "after:none",
+                    "diff-contract-eq:False",
+                    "strict-threw:True",
+                    "nullable-nil:True"
+                },
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func SynthesizedRefDelegateCache_SameNamedImportedGenericsFromDifferentAssemblies_DoNotCollide() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_refasm_").FullName
+        try {
+            let tpa = TrustedPlatformAssemblies().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+                .ToArray()
+            let libAPath = Path.Combine(tempDir, "RefLibA.dll")
+            let libBPath = Path.Combine(tempDir, "RefLibB.dll")
+            let compA = CSharpCompilation.Create("RefLibA", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable disable
+namespace SharedNs
+{
+    public sealed class Carrier<T>
+    {
+        public T Val;
+        public Carrier(T val) => Val = val;
+    }
+}
+namespace LibA
+{
+    public sealed class ReaderA<T>
+    {
+        public string Read(ref SharedNs.Carrier<T> c) => c == null ? null : "A:" + c.Val;
+    }
+    public delegate string DelA<T>(ref SharedNs.Carrier<T> c);
+}
+`)}, tpa, CSharpCompilationOptions(
+                    OutputKind.DynamicallyLinkedLibrary
+                ).WithNullableContextOptions(NullableContextOptions.Disable))
+            Assert.True(compA.Emit(libAPath).Success)
+            let compB = CSharpCompilation.Create("RefLibB", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable disable
+namespace SharedNs
+{
+    public sealed class Carrier<T>
+    {
+        public T Val;
+        public Carrier(T val) => Val = val;
+    }
+}
+namespace LibB
+{
+    public sealed class ReaderB<T>
+    {
+        public string Read(ref SharedNs.Carrier<T> c) => c == null ? null : "B:" + c.Val;
+    }
+    public delegate string DelB<T>(ref SharedNs.Carrier<T> c);
+}
+`)}, tpa, CSharpCompilationOptions(
+                    OutputKind.DynamicallyLinkedLibrary
+                ).WithNullableContextOptions(NullableContextOptions.Disable))
+            Assert.True(compB.Emit(libBPath).Success)
+            let exePath = Path.Combine(tempDir, "CrossAsmRefDelegate.dll")
+            let log = Compile(tempDir, "CrossAsmRefDelegate.gs", `package P
+import System
+import LibA
+import LibB
+
+func MakeA[T](r ReaderA[T]) DelA[T] {
+    return r.Read
+}
+
+func MakeB[T](r ReaderB[T]) DelB[T] {
+    return r.Read
+}
+
+let fa = MakeA[int32](ReaderA[int32]())
+let fb = MakeB[string](ReaderB[string]())
+Console.WriteLine("compiled:" + (fa != nil && fb != nil).ToString())
+`, exePath, "/target:exe", "/reference:" + libAPath, "/reference:" + libBPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "CrossAsmRefDelegate must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{libAPath, libBPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "CrossAsmRefDelegate must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"compiled:True"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -2327,6 +2542,11 @@ public sealed class LegacyGenericHolder<T>
     public string Get() => "holder:" + _value;
 
     public string Read(ref T value) => value == null ? null : "gref:" + value;
+}
+
+public static class LegacyStaticBox<T>
+{
+    public static string Get() => typeof(T).Name;
 }
 
 public delegate string GenericRefHandler<T>(ref T value);

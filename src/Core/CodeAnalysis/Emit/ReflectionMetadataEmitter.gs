@@ -219,12 +219,20 @@ internal class ReflectionMetadataEmitter {
     private var needsDelegateInternHelper bool
     private var delegateInternCtorHandle MethodDefinitionHandle
     private var delegateInternMethodHandle MethodDefinitionHandle
+    private var delegateInternAdaptedMethodHandle MethodDefinitionHandle
 
     internal func GetDelegateInternMethodHandle() MethodDefinitionHandle {
         if this.delegateInternMethodHandle.IsNil {
             throw InvalidOperationException("Delegate intern helper was requested without being planned.")
         }
         return this.delegateInternMethodHandle
+    }
+
+    internal func GetDelegateInternAdaptedMethodHandle() MethodDefinitionHandle {
+        if this.delegateInternAdaptedMethodHandle.IsNil {
+            throw InvalidOperationException("Delegate intern-adapted helper was requested without being planned.")
+        }
+        return this.delegateInternAdaptedMethodHandle
     }
 
     // Issue #1336: cached TypeSpec for the `unmanaged` constraint's
@@ -1262,7 +1270,7 @@ internal class ReflectionMetadataEmitter {
         let canonicalAdaptersByKey = Dictionary[string, FunctionSymbol](StringComparer.Ordinal)
         let lambdaLiterals = List[BoundFunctionLiteralExpression](collectedLambdaLiterals.Count)
         for literal in collectedLambdaLiterals {
-            if literal.InternClosedFirstArgument {
+            if literal.InternClosedFirstArgument || literal.RuntimeInternContractKey != nil {
                 this.needsDelegateInternHelper = true
             }
             if literal.CanonicalAdapterKey is {} adapterKey && literal.CapturedVariables.IsEmpty {
@@ -3091,6 +3099,7 @@ internal class ReflectionMetadataEmitter {
         if this.needsDelegateInternHelper {
             this.delegateInternCtorHandle = MetadataTokens.MethodDefinitionHandle(nextRow++)
             this.delegateInternMethodHandle = MetadataTokens.MethodDefinitionHandle(nextRow++)
+            this.delegateInternAdaptedMethodHandle = MetadataTokens.MethodDefinitionHandle(nextRow++)
         }
         var entryHandle = default(MethodDefinitionHandle)
         if this.emitCtx.Program.EntryPoint is {} entryPoint {
@@ -4026,14 +4035,19 @@ internal class ReflectionMetadataEmitter {
         let objectType = this.emitCtx.CoreObjectType
         let boolType = this.emitCtx.CoreBooleanType
         let int32Type = this.emitCtx.CoreInt32Type
+        let stringType = this.emitCtx.CoreStringType
         let delegateType = this.emitCtx.References.GetCoreType("System.Delegate")
         let cwtDef = this.emitCtx.References.GetCoreType("System.Runtime.CompilerServices.ConditionalWeakTable`2")
         let listDef = this.emitCtx.References.GetCoreType("System.Collections.Generic.List`1")
+        let kvpDef = this.emitCtx.References.GetCoreType("System.Collections.Generic.KeyValuePair`2")
         let weakRefDef = this.emitCtx.References.GetCoreType("System.WeakReference`1")
         let monitorType = this.emitCtx.References.GetCoreType("System.Threading.Monitor")
         let weakRefDelType = weakRefDef.MakeGenericType([]Type{delegateType})
         let listWeakRefType = listDef.MakeGenericType([]Type{weakRefDelType})
         let cwtType = cwtDef.MakeGenericType([]Type{objectType, listWeakRefType})
+        let kvpType = kvpDef.MakeGenericType([]Type{weakRefDelType, stringType})
+        let listKvpType = listDef.MakeGenericType([]Type{kvpType})
+        let cwtAdaptedType = cwtDef.MakeGenericType([]Type{objectType, listKvpType})
 
         let fieldList = MetadataTokens.FieldDefinitionHandle(metadata.GetRowCount(TableIndex.Field) + 1)
         let methodList = MetadataTokens.MethodDefinitionHandle(metadata.GetRowCount(TableIndex.MethodDef) + 1)
@@ -4056,6 +4070,13 @@ internal class ReflectionMetadataEmitter {
             metadata.GetOrAddString("s_table"),
             metadata.GetOrAddBlob(tableFieldSig)
         )
+        let adaptedTableFieldSig = BlobBuilder()
+        this.signatures.EncodeClrType(BlobEncoder(adaptedTableFieldSig).FieldSignature(), cwtAdaptedType)
+        let adaptedTableField = metadata.AddFieldDefinition(
+            FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly,
+            metadata.GetOrAddString("s_adaptedTable"),
+            metadata.GetOrAddBlob(adaptedTableFieldSig)
+        )
         let nullFieldSig = BlobBuilder()
         BlobEncoder(nullFieldSig).FieldSignature().Object()
         let nullField = metadata.AddFieldDefinition(
@@ -4066,14 +4087,20 @@ internal class ReflectionMetadataEmitter {
 
         var cctorBodyOffset = -1
         var internBodyOffset = -1
+        var internAdaptedBodyOffset = -1
         if !this.emitCtx.MetadataOnly {
             let cwtCtor = this.memberRefs.GetCtorReference(cwtType.GetConstructor(Type.EmptyTypes)!!)
+            let cwtAdaptedCtor = this.memberRefs.GetCtorReference(cwtAdaptedType.GetConstructor(Type.EmptyTypes)!!)
             let objCtor = this.memberRefs.GetCtorReference(objectType.GetConstructor(Type.EmptyTypes)!!)
             let cctorIl = InstructionEncoder(BlobBuilder())
             cctorIl.OpCode(ILOpCode.Newobj)
             cctorIl.Token(cwtCtor)
             cctorIl.OpCode(ILOpCode.Stsfld)
             cctorIl.Token(tableField)
+            cctorIl.OpCode(ILOpCode.Newobj)
+            cctorIl.Token(cwtAdaptedCtor)
+            cctorIl.OpCode(ILOpCode.Stsfld)
+            cctorIl.Token(adaptedTableField)
             cctorIl.OpCode(ILOpCode.Newobj)
             cctorIl.Token(objCtor)
             cctorIl.OpCode(ILOpCode.Stsfld)
@@ -4258,6 +4285,216 @@ internal class ReflectionMetadataEmitter {
                 .emitCtx
                 .MethodBodyStream
                 .AddMethodBody(il, maxStack: 8, localVariablesSignature: localsSig)
+
+            // Emit InternAdapted(Delegate adapted, string contractKey) -> Delegate
+            let delegateTypeRef = this.memberRefs.GetTypeHandleForMember(delegateType)
+            let getOrCreateAdaptedRef = this.memberRefs.GetMethodReference(
+                cwtAdaptedType.GetMethod("GetOrCreateValue", []Type{objectType})!!
+            )
+            let listKvpCountRef = this.memberRefs.GetMethodReference(listKvpType.GetProperty("Count")!!.GetMethod!!)
+            let listKvpCapacityRef = this.memberRefs.GetMethodReference(
+                listKvpType.GetProperty("Capacity")!!.GetMethod!!
+            )
+            let listKvpTrimExcessRef = this.memberRefs.GetMethodReference(
+                listKvpType.GetMethod("TrimExcess", Type.EmptyTypes)!!
+            )
+            let listKvpGetItemRef = this.memberRefs.GetMethodReference(
+                listKvpType.GetMethod("get_Item", []Type{int32Type})!!
+            )
+            let listKvpRemoveAtRef = this.memberRefs.GetMethodReference(
+                listKvpType.GetMethod("RemoveAt", []Type{int32Type})!!
+            )
+            let listKvpAddRef = this.memberRefs.GetMethodReference(listKvpType.GetMethod("Add", []Type{kvpType})!!)
+            let kvpCtorRef = this.memberRefs.GetCtorReference(
+                kvpType.GetConstructor([]Type{weakRefDelType, stringType})!!
+            )
+            let kvpGetKeyRef = this.memberRefs.GetMethodReference(kvpType.GetProperty("Key")!!.GetMethod!!)
+            let kvpGetValueRef = this.memberRefs.GetMethodReference(kvpType.GetProperty("Value")!!.GetMethod!!)
+            let objGetTypeRef = this.memberRefs.GetMethodReference(objectType.GetMethod("GetType", Type.EmptyTypes)!!)
+            let strEqualsRef = this.memberRefs.GetMethodReference(
+                stringType.GetMethod("Equals", []Type{stringType, stringType})!!
+            )
+
+            let aLocalsBlob = BlobBuilder()
+            let aLocalsEncoder = BlobEncoder(aLocalsBlob).LocalVariableSignature(8)
+            aLocalsEncoder.AddVariable().Type().Object() // 0: target (adapted.Target)
+            aLocalsEncoder.AddVariable().Type().Object() // 1: key
+            this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), listKvpType) // 2: list
+            aLocalsEncoder.AddVariable().Type().Boolean() // 3: lockTaken
+            aLocalsEncoder.AddVariable().Type().Int32() // 4: i
+            this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), kvpType) // 5: entry
+            this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), delegateType) // 6: existing
+            this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), delegateType) // 7: result
+            let aLocalsSig = metadata.AddStandaloneSignature(metadata.GetOrAddBlob(aLocalsBlob))
+
+            let aControlFlow = ControlFlowBuilder()
+            let ail = InstructionEncoder(BlobBuilder(), aControlFlow)
+            let aUseTargetAsKey = ail.DefineLabel()
+            let aCheckNullKey = ail.DefineLabel()
+            let aHaveKey = ail.DefineLabel()
+            let aTryStart = ail.DefineLabel()
+            let aLoopBody = ail.DefineLabel()
+            let aCheckMatch = ail.DefineLabel()
+            let aLoopStep = ail.DefineLabel()
+            let aLoopCond = ail.DefineLabel()
+            let aCheckResult = ail.DefineLabel()
+            let aLeaveDone = ail.DefineLabel()
+            let aFinallyStart = ail.DefineLabel()
+            let aSkipExit = ail.DefineLabel()
+            let aDone = ail.DefineLabel()
+
+            ail.LoadArgument(0)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(getTargetRef)
+            ail.StoreLocal(0)
+            ail.LoadLocal(0)
+            ail.OpCode(ILOpCode.Isinst)
+            ail.Token(delegateTypeRef)
+            ail.OpCode(ILOpCode.Dup)
+            ail.Branch(ILOpCode.Brfalse, aUseTargetAsKey)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(getTargetRef)
+            ail.StoreLocal(1)
+            ail.Branch(ILOpCode.Br, aCheckNullKey)
+            ail.MarkLabel(aUseTargetAsKey)
+            ail.OpCode(ILOpCode.Pop)
+            ail.LoadLocal(0)
+            ail.StoreLocal(1)
+            ail.MarkLabel(aCheckNullKey)
+            ail.LoadLocal(1)
+            ail.Branch(ILOpCode.Brtrue, aHaveKey)
+            ail.OpCode(ILOpCode.Ldsfld)
+            ail.Token(nullField)
+            ail.StoreLocal(1)
+            ail.MarkLabel(aHaveKey)
+            ail.OpCode(ILOpCode.Ldsfld)
+            ail.Token(adaptedTableField)
+            ail.LoadLocal(1)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(getOrCreateAdaptedRef)
+            ail.StoreLocal(2)
+            ail.LoadConstantI4(0)
+            ail.StoreLocal(3)
+            ail.OpCode(ILOpCode.Ldnull)
+            ail.StoreLocal(7)
+
+            ail.MarkLabel(aTryStart)
+            ail.LoadLocal(2)
+            ail.LoadLocalAddress(3)
+            ail.Call(monitorEnterRef)
+            ail.LoadLocal(2)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(listKvpCountRef)
+            ail.LoadConstantI4(1)
+            ail.OpCode(ILOpCode.Sub)
+            ail.StoreLocal(4)
+            ail.Branch(ILOpCode.Br, aLoopCond)
+
+            ail.MarkLabel(aLoopBody)
+            ail.LoadLocal(2)
+            ail.LoadLocal(4)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(listKvpGetItemRef)
+            ail.StoreLocal(5)
+            ail.LoadLocalAddress(5)
+            ail.Call(kvpGetKeyRef)
+            ail.LoadLocalAddress(6)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(tryGetTargetRef)
+            ail.Branch(ILOpCode.Brtrue, aCheckMatch)
+            ail.LoadLocal(2)
+            ail.LoadLocal(4)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(listKvpRemoveAtRef)
+            ail.Branch(ILOpCode.Br, aLoopStep)
+
+            ail.MarkLabel(aCheckMatch)
+            ail.LoadLocal(7)
+            ail.Branch(ILOpCode.Brtrue, aLoopStep)
+            ail.LoadLocal(6)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(objGetTypeRef)
+            ail.LoadArgument(0)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(objGetTypeRef)
+            ail.Branch(ILOpCode.Bne_un, aLoopStep)
+            ail.LoadLocal(6)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(getTargetRef)
+            ail.LoadLocal(0)
+            ail.Branch(ILOpCode.Bne_un, aLoopStep)
+            ail.LoadLocalAddress(5)
+            ail.Call(kvpGetValueRef)
+            ail.LoadArgument(1)
+            ail.Call(strEqualsRef)
+            ail.Branch(ILOpCode.Brfalse, aLoopStep)
+            ail.LoadLocal(6)
+            ail.StoreLocal(7)
+
+            ail.MarkLabel(aLoopStep)
+            ail.LoadLocal(4)
+            ail.LoadConstantI4(1)
+            ail.OpCode(ILOpCode.Sub)
+            ail.StoreLocal(4)
+
+            ail.MarkLabel(aLoopCond)
+            ail.LoadLocal(4)
+            ail.LoadConstantI4(0)
+            ail.Branch(ILOpCode.Bge, aLoopBody)
+
+            ail.LoadLocal(2)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(listKvpCapacityRef)
+            ail.LoadConstantI4(8)
+            ail.Branch(ILOpCode.Ble, aCheckResult)
+            ail.LoadLocal(2)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(listKvpCountRef)
+            ail.LoadConstantI4(4)
+            ail.OpCode(ILOpCode.Mul)
+            ail.LoadLocal(2)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(listKvpCapacityRef)
+            ail.Branch(ILOpCode.Bge, aCheckResult)
+            ail.LoadLocal(2)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(listKvpTrimExcessRef)
+
+            ail.MarkLabel(aCheckResult)
+            ail.LoadLocal(7)
+            ail.Branch(ILOpCode.Brtrue, aLeaveDone)
+            ail.LoadLocal(2)
+            ail.LoadArgument(0)
+            ail.OpCode(ILOpCode.Newobj)
+            ail.Token(weakRefCtorRef)
+            ail.LoadArgument(1)
+            ail.OpCode(ILOpCode.Newobj)
+            ail.Token(kvpCtorRef)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(listKvpAddRef)
+            ail.LoadArgument(0)
+            ail.StoreLocal(7)
+
+            ail.MarkLabel(aLeaveDone)
+            ail.Branch(ILOpCode.Leave, aDone)
+
+            ail.MarkLabel(aFinallyStart)
+            ail.LoadLocal(3)
+            ail.Branch(ILOpCode.Brfalse, aSkipExit)
+            ail.LoadLocal(2)
+            ail.Call(monitorExitRef)
+            ail.MarkLabel(aSkipExit)
+            ail.OpCode(ILOpCode.Endfinally)
+
+            ail.MarkLabel(aDone)
+            ail.LoadLocal(7)
+            ail.OpCode(ILOpCode.Ret)
+
+            aControlFlow.AddFinallyRegion(aTryStart, aFinallyStart, aFinallyStart, aDone)
+            internAdaptedBodyOffset = this
+                .emitCtx
+                .MethodBodyStream
+                .AddMethodBody(ail, maxStack: 8, localVariablesSignature: aLocalsSig)
         }
 
         let cctorSig = BlobBuilder()
@@ -4289,7 +4526,26 @@ internal class ReflectionMetadataEmitter {
             internBodyOffset,
             paramList
         )
-        if emittedCtor != this.delegateInternCtorHandle || emittedIntern != this.delegateInternMethodHandle {
+        let internAdaptedSig = BlobBuilder()
+        BlobEncoder(internAdaptedSig).MethodSignature(isInstanceMethod: false).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> this.signatures.EncodeClrType(r.Type(), delegateType),
+            (ps ParametersEncoder) -> {
+                this.signatures.EncodeClrType(ps.AddParameter().Type(), delegateType)
+                ps.AddParameter().Type().String()
+            }
+        )
+        let emittedInternAdapted = metadata.AddMethodDefinition(
+            MethodAttributes.Assembly | MethodAttributes.Static | MethodAttributes.HideBySig,
+            MethodImplAttributes.IL | MethodImplAttributes.Managed,
+            metadata.GetOrAddString("InternAdapted"),
+            metadata.GetOrAddBlob(internAdaptedSig),
+            internAdaptedBodyOffset,
+            paramList
+        )
+        if emittedCtor != this.delegateInternCtorHandle ||
+            emittedIntern != this.delegateInternMethodHandle ||
+            emittedInternAdapted != this.delegateInternAdaptedMethodHandle {
             throw InvalidOperationException("Delegate intern helper handles diverged from planned rows.")
         }
     }

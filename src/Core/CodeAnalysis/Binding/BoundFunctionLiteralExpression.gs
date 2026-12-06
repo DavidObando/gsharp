@@ -130,6 +130,15 @@ class BoundFunctionLiteralExpression : BoundExpression {
         init;
     }
 
+    /// Gets the runtime adaptation contract key used by
+    /// `<GSharp_DelegateInterner>::InternAdapted` so equivalent closed generic
+    /// and concrete CLR method-group adapters share runtime delegate identity
+    /// while adapters with distinct nil-check contracts stay separate.
+    internal prop RuntimeInternContractKey string? {
+        get;
+        init;
+    }
+
     /// Rebuilds this literal with rewritten body, capture list, or closed
     /// first argument while preserving all adapter and binder metadata.
     internal func WithRewritten(
@@ -146,6 +155,7 @@ class BoundFunctionLiteralExpression : BoundExpression {
             InternClosedFirstArgument = InternClosedFirstArgument,
             CanonicalAdapterKey = CanonicalAdapterKey,
             CanonicalAdapterMethodTypeArguments = CanonicalAdapterMethodTypeArguments,
+            RuntimeInternContractKey = RuntimeInternContractKey,
             LoweredBody = if object.ReferenceEquals(body, Body) {
                 LoweredBody
             } else {

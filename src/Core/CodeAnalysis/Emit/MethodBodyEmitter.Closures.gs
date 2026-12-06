@@ -84,7 +84,13 @@ internal partial class MethodBodyEmitter {
             for stmt in blockSource.Statements {
                 this.EmitStatement(stmt)
             }
-            this.EmitFunctionToDelegateConversion(blockLiteral, sourceFn, targetDelegateHostType, symbolicTargetCtorRef)
+            this.EmitFunctionToDelegateConversion(
+                blockLiteral,
+                sourceFn,
+                targetDelegateHostType,
+                symbolicTargetCtorRef,
+                symbolicTargetTypeRef
+            )
             return
         }
         if source is BoundFunctionLiteralExpression literal {
@@ -478,6 +484,7 @@ internal partial class MethodBodyEmitter {
                 declaringTypeHandle: staticHostDeclaringHandle,
                 internReceiver: literal.InternClosedFirstArgument
             )
+            this.EmitInternAdaptedIfNeeded(literal, delegateTypeHandle)
             return
         }
         this.il.OpCode(ILOpCode.Ldnull)
@@ -485,6 +492,7 @@ internal partial class MethodBodyEmitter {
         this.il.Token(ftnToken)
         this.il.OpCode(ILOpCode.Newobj)
         this.il.Token(delegateCtorHandle)
+        this.EmitInternAdaptedIfNeeded(literal, delegateTypeHandle)
     }
 
     /// ADR-0059 / issue #255: emits a static method group bound to a
@@ -996,27 +1004,28 @@ internal partial class MethodBodyEmitter {
             isCanonicalized: literal.CanonicalAdapterKey != nil,
             out var staticHostDeclaringHandle
         )
+        let resolvedDelegateTypeHandle EntityHandle = if symbolicDelegateTypeRef is {} explicitDelegateTypeHandle {
+            explicitDelegateTypeHandle
+        } else if overrideDelegateType == nil &&
+            (
+            literal.FunctionType.ClrType == nil ||
+                this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(literal.FunctionType)
+        ) {
+            this.outer.memberRefs.GetFunctionDelegateTypeSpec(literal.FunctionType)
+        } else {
+            let delegateType = overrideDelegateType ??
+                this.outer.signatures.ResolveDelegateClrType(literal.FunctionType)
+            this.outer.memberRefs.GetTypeHandleForMember(delegateType)
+        }
         if literal.ClosedFirstArgument is {} closedReceiver {
-            let closedDelegateTypeHandle = if symbolicDelegateTypeRef is {} explicitDelegateTypeHandle {
-                explicitDelegateTypeHandle
-            } else if overrideDelegateType == nil &&
-                (
-                literal.FunctionType.ClrType == nil ||
-                    this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(literal.FunctionType)
-            ) {
-                this.outer.memberRefs.GetFunctionDelegateTypeSpec(literal.FunctionType)
-            } else {
-                let delegateType = overrideDelegateType ??
-                    this.outer.signatures.ResolveDelegateClrType(literal.FunctionType)
-                this.outer.memberRefs.GetTypeHandleForMember(delegateType)
-            }
             this.EmitClosedStaticMethodGroup(
                 closedReceiver,
                 ftnToken,
-                closedDelegateTypeHandle,
+                resolvedDelegateTypeHandle,
                 declaringTypeHandle: staticHostDeclaringHandle,
                 internReceiver: literal.InternClosedFirstArgument
             )
+            this.EmitInternAdaptedIfNeeded(literal, resolvedDelegateTypeHandle)
             return
         }
         this.il.OpCode(ILOpCode.Ldnull)
@@ -1037,6 +1046,16 @@ internal partial class MethodBodyEmitter {
             let delegateType = overrideDelegateType ??
                 this.outer.signatures.ResolveDelegateClrType(literal.FunctionType)
             this.il.Token(this.outer.memberRefs.GetDelegateCtorReference(delegateType))
+        }
+        this.EmitInternAdaptedIfNeeded(literal, resolvedDelegateTypeHandle)
+    }
+
+    private func EmitInternAdaptedIfNeeded(literal BoundFunctionLiteralExpression, delegateTypeHandle EntityHandle) {
+        if literal.RuntimeInternContractKey is {} contractKey {
+            this.il.LoadString(this.outer.emitCtx.Metadata.GetOrAddUserString(contractKey))
+            this.il.Call(this.outer.GetDelegateInternAdaptedMethodHandle())
+            this.il.OpCode(ILOpCode.Castclass)
+            this.il.Token(delegateTypeHandle)
         }
     }
 
