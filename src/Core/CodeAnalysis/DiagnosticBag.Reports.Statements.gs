@@ -558,8 +558,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         DiagnosticDescriptors.SwitchCaseTypeMismatch,
         caseType,
         switchType,
-        caseType,
-        switchType
+        SymbolDisplay.FormatTypeWithInnerNullability(caseType),
+        SymbolDisplay.FormatTypeWithInnerNullability(switchType)
     )
 
     /// Reports that a property pattern was used on a non-aggregate type.
@@ -666,8 +666,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         DiagnosticDescriptors.SwitchExpressionArmTypeMismatch,
         armType,
         expectedType,
-        expectedType,
-        armType
+        SymbolDisplay.FormatTypeWithInnerNullability(expectedType),
+        SymbolDisplay.FormatTypeWithInnerNullability(armType)
     )
 
     /// GS9003: Variable must be definitely assigned before being passed by ref.

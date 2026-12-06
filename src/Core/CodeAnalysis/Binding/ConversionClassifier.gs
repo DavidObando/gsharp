@@ -4809,11 +4809,10 @@ internal class ConversionClassifier {
                 parameter.Name ?? "arg${parameter.Position}",
                 targetType,
                 argument.Type,
-                ctx,
-                showInnerNullability: true
+                ctx
             )
         } else {
-            Diagnostics.ReportWrongArgumentTypeWithInnerNullability(
+            Diagnostics.ReportWrongArgumentType(
                 location,
                 parameter.Name ?? "arg${parameter.Position}",
                 targetType,

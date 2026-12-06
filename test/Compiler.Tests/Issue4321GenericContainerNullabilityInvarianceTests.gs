@@ -1565,11 +1565,15 @@ func Pick[T](a T, b T) T -> b
         Assert.Equal(Encoding.UTF8.GetBytes("2|1|2|1|0|2"), fixture.RunBytes(dll))
 
         let rejectedCases = [](Name string, Body string, Expected string){
-            ("pick-strict-rows", "    let bad = Pick(Src.Items(), Src.MaybeStrict())", "(9,33,9,50): error GS0154:"),
+            (
+                "pick-strict-rows",
+                "    let bad = Pick(Src.Items(), Src.MaybeStrict())",
+                "(9,33,9,50): error GS0154: Parameter 'b' requires a value of type 'System.Collections.Generic.List[string?]?' but was given a value of type 'Merge4321.StrictRows?'."
+            ),
             (
                 "pick-strict-rows-reversed",
                 "    let bad = Pick(Src.MaybeStrict(), Src.Items())",
-                "(9,20,9,37): error GS0154:"
+                "(9,20,9,37): error GS0154: Parameter 'a' requires a value of type 'System.Collections.Generic.List[string?]?' but was given a value of type 'Merge4321.StrictRows?'."
             ),
             (
                 "create-strict-rows",
@@ -1589,12 +1593,12 @@ func Pick[T](a T, b T) T -> b
             (
                 "pick-fixed-type-stays-nullable",
                 "    let bad List[string?] = Pick(Src.Items(), Src.MaybeRows())",
-                "(9,29,9,63): error GS0155:"
+                "(9,29,9,63): error GS0155: Cannot convert type 'System.Collections.Generic.List[string?]?' to 'System.Collections.Generic.List[string?]'."
             ),
             (
                 "declared-nullable-base-stays-nullable",
                 "    let rows List[string?]? = Src.Items()\n    let bad List[string?] = rows",
-                "(10,29,10,33): error GS0155:"
+                "(10,29,10,33): error GS0155: Cannot convert type 'System.Collections.Generic.List[string?]?' to 'System.Collections.Generic.List[string?]'."
             ),
             (
                 "notnull-type-parameter-keeps-conflict",
@@ -1604,7 +1608,7 @@ func Pick[T](a T, b T) T -> b
             (
                 "create-fixed-type-stays-nullable",
                 "    let bad ImmutableArray[List[string?]] = ImmutableArray.Create(Src.Items(), Src.MaybeRows())",
-                "(9,45,9,96): error GS0155:"
+                "(9,45,9,96): error GS0155: Cannot convert type 'System.Collections.Immutable.ImmutableArray[System.Collections.Generic.List[string?]?]' to 'System.Collections.Immutable.ImmutableArray[System.Collections.Generic.List[string?]]'."
             )
         }
         Assert.NotEmpty(rejectedCases)
@@ -1612,7 +1616,10 @@ func Pick[T](a T, b T) T -> b
             let source = prefix + "func Check() {\n" + body + "\n}\n"
             let (code, output) = fixture.TryCompile(source, "MergeRejected4321_" + name, executable: false, refArgs)
             Assert.True(code != 0, name + ": expected failure " + expected + ", got exit 0:\n" + output)
-            Assert.Contains("MergeRejected4321_" + name + ".gs" + expected, output, StringComparison.Ordinal)
+            Assert.True(
+                output.Contains("MergeRejected4321_" + name + ".gs" + expected, StringComparison.Ordinal),
+                name + ": expected '" + expected + "' in:\n" + output
+            )
             Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
             Assert.False(File.Exists(Path.Combine(fixture.Directory, "MergeRejected4321_" + name + ".dll")))
         }
