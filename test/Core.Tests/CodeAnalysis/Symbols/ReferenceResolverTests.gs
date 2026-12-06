@@ -998,6 +998,130 @@ public static class Probe {
         }
     }
 
+    @Fact
+    func Issue6399_SharedReferenceImages_TruncatedRead_ThrowsEndOfStream_AndDoesNotCachePartialImage() {
+        let baseDir = Path.Combine(AppContext.BaseDirectory, "shared-ref-6399-trunc", Guid.NewGuid().ToString("N"))
+
+        // 1. Cold miss truncation (`ReadStreamBytes`): must throw EndOfStreamException and not populate cache.
+        let coldPath = Path.Combine(baseDir, "ColdTruncated.dll")
+        let coldPayload = [1024]uint8
+        for var i = 0; i < coldPayload.Length; i++ {
+            coldPayload[i] = uint8(i & 0xff)
+        }
+        Assert.Throws[EndOfStreamException](
+            func () object? {
+                return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+                    coldPath,
+                    (p string) -> cast[Stream](TruncatingStream(coldPayload, reportedLength: 4096))
+                )
+            }
+        )
+        Assert.False(ReferenceResolver.ContainsSharedReferenceImageEntry(coldPath))
+
+        // 2. Candidate-verify early-EOF truncation (`VerifyOrReadReferenceBytes` loop): must throw
+        // EndOfStreamException and leave the previously cached full image intact.
+        let verifyPath = Path.Combine(baseDir, "VerifyTruncated.dll")
+        let fullBytes = [4096]uint8
+        for var i = 0; i < fullBytes.Length; i++ {
+            fullBytes[i] = uint8((i * 7) & 0xff)
+        }
+        let cachedFull = ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+            verifyPath,
+            (p string) -> cast[Stream](MemoryStream(fullBytes, writable: false))
+        )
+        Assert.True(ReferenceResolver.ContainsSharedReferenceImageEntry(verifyPath))
+        let matchingPrefix = fullBytes.AsSpan(0, 1024).ToArray()
+        Assert.Throws[EndOfStreamException](
+            func () object? {
+                return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+                    verifyPath,
+                    (p string) -> cast[Stream](
+                        TruncatingStream(matchingPrefix, reportedLength: int64(fullBytes.Length))
+                    )
+                )
+            }
+        )
+        let afterVerifyTruncate = ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+            verifyPath,
+            (p string) -> cast[Stream](MemoryStream(fullBytes, writable: false))
+        )
+        Assert.Same(cachedFull, afterVerifyTruncate)
+
+        // 3. Mismatch followed by truncation (`ReadRemainingAfterMismatch`): must throw
+        // EndOfStreamException and leave the previously cached full image intact.
+        let mismatchPath = Path.Combine(baseDir, "MismatchTruncated.dll")
+        let largeFull = [70000]uint8
+        for var i = 0; i < largeFull.Length; i++ {
+            largeFull[i] = uint8((i * 13) & 0xff)
+        }
+        let cachedLarge = ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+            mismatchPath,
+            (p string) -> cast[Stream](MemoryStream(largeFull, writable: false))
+        )
+        let mismatchPrefix = [1024]uint8
+        mismatchPrefix[0] = uint8(largeFull[0] ^ 0xff)
+        Assert.Throws[EndOfStreamException](
+            func () object? {
+                return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+                    mismatchPath,
+                    (p string) -> cast[Stream](
+                        TruncatingStream(mismatchPrefix, reportedLength: int64(largeFull.Length))
+                    )
+                )
+            }
+        )
+        let afterMismatchTruncate = ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+            mismatchPath,
+            (p string) -> cast[Stream](MemoryStream(largeFull, writable: false))
+        )
+        Assert.Same(cachedLarge, afterMismatchTruncate)
+        GC.KeepAlive(cachedFull)
+        GC.KeepAlive(cachedLarge)
+    }
+
+    private class TruncatingStream : Stream {
+        private let payload[]uint8
+        private let reportedLength int64
+        private var position int64
+
+        init(payload[]uint8, reportedLength int64) {
+            this.payload = payload
+            this.reportedLength = reportedLength
+        }
+
+        override prop CanRead bool -> true
+
+        override prop CanSeek bool -> false
+
+        override prop CanWrite bool -> false
+
+        override prop Length int64 -> reportedLength
+
+        override prop Position int64 {
+            get -> position
+            set -> throw NotSupportedException()
+        }
+
+        override func Flush() { }
+
+        override func Read(buffer[]uint8, offset int32, count int32) int32 {
+            let remaining = int64(payload.Length) - position
+            if remaining <= 0 {
+                return 0
+            }
+            let toCopy = int32(Math.Min(int64(count), remaining))
+            Buffer.BlockCopy(payload, int32(position), buffer, offset, toCopy)
+            position += int64(toCopy)
+            return toCopy
+        }
+
+        override func Seek(offset int64, origin SeekOrigin) int64 -> throw NotSupportedException()
+
+        override func SetLength(value int64) -> throw NotSupportedException()
+
+        override func Write(buffer[]uint8, offset int32, count int32) -> throw NotSupportedException()
+    }
+
     @MethodImpl(MethodImplOptions.NoInlining)
     private func LoadAndDropSingleReferenceImage(path string) WeakReference {
         using let resolver = ReferenceResolver.WithReferences([]string{path})

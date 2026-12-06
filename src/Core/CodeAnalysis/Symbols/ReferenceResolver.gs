@@ -1642,7 +1642,12 @@ class ReferenceResolver : IDisposable {
                 }
             }
 
-            internal func GetOrReadSharedReferenceBytes(fullPath string)[]uint8 {
+            internal func GetOrReadSharedReferenceBytes(fullPath string)[]uint8 -> GetOrReadSharedReferenceBytes(
+                fullPath,
+                OpenReadSharedFileStream
+            )
+
+            internal func GetOrReadSharedReferenceBytes(fullPath string, openStream Func[string, Stream])[]uint8 {
                 var existingEntry SharedReferenceImageEntry? = nil
                 var candidate([]uint8)? = nil
                 lock SharedReferenceGate {
@@ -1655,7 +1660,7 @@ class ReferenceResolver : IDisposable {
                 // Verify or read outside the lock so disk I/O never blocks other resolvers
                 // and no file handle stays open (ADR-0209). Direct byte comparison prevents
                 // stale reads when an overwrite keeps the same length and mtime (#6399).
-                let loadedBytes = VerifyOrReadReferenceBytes(fullPath, candidate, out var matchedCandidate)
+                let loadedBytes = VerifyOrReadReferenceBytes(fullPath, candidate, openStream, out var matchedCandidate)
                 if matchedCandidate {
                     lock SharedReferenceGate {
                         sharedReferenceAccessCounter++
@@ -1688,19 +1693,23 @@ class ReferenceResolver : IDisposable {
                 return loadedBytes
             }
 
+            private func OpenReadSharedFileStream(path string) Stream -> FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete
+            )
+
             private func VerifyOrReadReferenceBytes(
                 fullPath string,
                 candidate([]uint8)?,
+                openStream Func[string, Stream],
                 out matchedCandidate bool
             )[]uint8 {
                 matchedCandidate = false
-                using let stream = FileStream(
-                    fullPath,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete
-                )
-                if candidate == nil || stream.Length != int64(candidate.Length) {
+                using let stream = openStream(fullPath)
+                let initialLength = stream.Length
+                if candidate == nil || initialLength != int64(candidate.Length) {
                     return ReadStreamBytes(stream)
                 }
                 let bufferSize = if candidate.Length == 0 {
@@ -1718,8 +1727,7 @@ class ReferenceResolver : IDisposable {
                         let toRead = Math.Min(buffer.Length, remaining)
                         let read = stream.Read(buffer, 0, toRead)
                         if read == 0 {
-                            matched = false
-                            break
+                            throw EndOfStreamException("Reference assembly image was truncated while reading.")
                         }
                         if !buffer.AsSpan(0, read).SequenceEqual(candidate.AsSpan(offset, read)) {
                             matched = false
@@ -1739,7 +1747,7 @@ class ReferenceResolver : IDisposable {
                         matchedCandidate = true
                         return candidate
                     }
-                    return ReadRemainingAfterMismatch(stream, candidate, offset, buffer, mismatchRead)
+                    return ReadRemainingAfterMismatch(stream, initialLength, candidate, offset, buffer, mismatchRead)
                 } finally {
                     ArrayPool[uint8].Shared.Return(buffer)
                 }
@@ -1777,7 +1785,8 @@ class ReferenceResolver : IDisposable {
             }
 
             private func ReadRemainingAfterMismatch(
-                stream FileStream,
+                stream Stream,
+                expectedLength int64,
                 matchedPrefix[]uint8,
                 matchedLength int32,
                 mismatchChunk[]uint8,
@@ -1785,7 +1794,7 @@ class ReferenceResolver : IDisposable {
             )[]uint8 {
                 let estimatedCapacity = int32(
                     Math.Min(
-                        Math.Max(int64(matchedLength) + int64(mismatchLength), stream.Length),
+                        Math.Max(int64(matchedLength) + int64(mismatchLength), expectedLength),
                         int64(int32.MaxValue)
                     )
                 )
@@ -1797,10 +1806,16 @@ class ReferenceResolver : IDisposable {
                     ms.Write(mismatchChunk, 0, mismatchLength)
                 }
                 stream.CopyTo(ms)
+                if ms.Length < expectedLength {
+                    throw EndOfStreamException("Reference assembly image was truncated while reading.")
+                }
+                if ms.Length == int64(ms.Capacity) {
+                    return ms.GetBuffer()
+                }
                 return ms.ToArray()
             }
 
-            private func ReadStreamBytes(stream FileStream)[]uint8 {
+            private func ReadStreamBytes(stream Stream)[]uint8 {
                 let initialLength = stream.Length
                 if initialLength > int64(int32.MaxValue) {
                     throw IOException("Reference assembly image exceeds maximum supported size.")
@@ -1811,7 +1826,7 @@ class ReferenceResolver : IDisposable {
                 while offset < expected {
                     let read = stream.Read(bytes, offset, expected - offset)
                     if read == 0 {
-                        return bytes.AsSpan(0, offset).ToArray()
+                        throw EndOfStreamException("Reference assembly image was truncated while reading.")
                     }
                     offset += read
                 }
@@ -1824,6 +1839,9 @@ class ReferenceResolver : IDisposable {
                 ms.Write(bytes, 0, bytes.Length)
                 ms.Write(probe, 0, extra)
                 stream.CopyTo(ms)
+                if ms.Length == int64(ms.Capacity) {
+                    return ms.GetBuffer()
+                }
                 return ms.ToArray()
             }
 
@@ -1958,6 +1976,9 @@ class ReferenceResolver : IDisposable {
 
         internal func ContainsSharedReferenceImageEntry(path string) bool ->
         FallbackMetadataAssemblyResolver.ContainsSharedReferenceImageEntry(path)
+
+        internal func GetOrReadSharedReferenceBytesForTest(path string, openStream Func[string, Stream])[]uint8 ->
+        FallbackMetadataAssemblyResolver.GetOrReadSharedReferenceBytes(Path.GetFullPath(path), openStream)
 
         internal func OpenAssemblyImage(assembly Assembly) Stream? {
             if AssemblyImages.TryGetValue(assembly, out var image) {
