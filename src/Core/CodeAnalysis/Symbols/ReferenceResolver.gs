@@ -2840,24 +2840,56 @@ class ReferenceResolver : IDisposable {
             return nil
         }
 
-        internal func OpenReferencedAssemblyImage(origin Assembly, simpleName string) Stream? {
+        internal func TryCaptureReferencedAssemblyMetadata(
+            origin Assembly,
+            simpleName string,
+            @NotNullWhen(true) out metadata AssemblyMetadataImage?
+        ) bool {
             if AssemblyImageLookups.TryGetValue(origin, out var imageOf) {
                 let image = imageOf(simpleName)
-                return if image != nil {
-                    MemoryStream(image, writable: false)
-                } else {
-                    nil
+                if image != nil {
+                    metadata = AssemblyMetadataImage(image, isRawMetadata: false)
+                    return true
+                }
+                metadata = nil
+                return false
+            }
+            if AssemblyLoadContext.GetLoadContext(origin) is {} originContext {
+                let inOrigin = originContext.Assemblies.FirstOrDefault(
+                    (candidate Assembly) -> string.Equals(
+                        candidate.GetName().Name,
+                        simpleName,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
+                if inOrigin != nil && TryCaptureLoadedAssemblyMetadata(inOrigin, out metadata) {
+                    return true
+                }
+                if originContext is DriverReferenceLoadContext driverAlc && driverAlc.TryReadProbedTargetMetadata(
+                    simpleName,
+                    out _
+                ) is {} probedMeta {
+                    metadata = probedMeta
+                    return true
+                }
+                if !object.ReferenceEquals(originContext, AssemblyLoadContext.Default) {
+                    let inDefault = AssemblyLoadContext
+                        .Default
+                        .Assemblies
+                        .FirstOrDefault(
+                        (candidate Assembly) -> string.Equals(
+                            candidate.GetName().Name,
+                            simpleName,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    )
+                    if inDefault != nil && TryCaptureLoadedAssemblyMetadata(inDefault, out metadata) {
+                        return true
+                    }
                 }
             }
-            let assembly = AssemblyLoadContext
-                .GetLoadContext(origin)
-                ?.Assemblies
-                .FirstOrDefault((candidate Assembly) -> candidate.GetName().Name == simpleName)
-            return if assembly != nil {
-                OpenAssemblyImage(assembly)
-            } else {
-                nil
-            }
+            metadata = nil
+            return false
         }
 
         /// Gets a resolver that searches the runtime's currently loaded

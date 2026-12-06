@@ -403,54 +403,75 @@ internal shared class ClrSignatureMetadata {
         return owner.GetName().Name!!
     }
 
-    private func HasForwardedIdentity(origin Assembly, assemblyScope string, actual Type, depth int32 = 0) bool {
-        if assemblyScope == actual.Assembly.GetName().Name {
+    private func HasForwardedIdentity(origin Assembly, assemblyScope string, actual Type) bool {
+        let actualAssemblyName = actual.Assembly.GetName().Name
+        if string.Equals(assemblyScope, actualAssemblyName, StringComparison.OrdinalIgnoreCase) {
             return true
-        }
-        if depth >= 32 {
-            throw InvalidDataException("type-forwarder chain exceeds the metadata complexity limit")
         }
         // CLR nested identities follow the forwarder of their outermost declaring type.
         var forwarded = actual
         while forwarded.DeclaringType is {} declaring {
             forwarded = declaring
         }
-        using let image = OpenReferencedImage(origin, assemblyScope, actual)
-        if image == nil {
-            return false
-        }
-        using let pe = PEReader(image)
-        let reader = pe.GetMetadataReader()
-        for handle in reader.ExportedTypes {
-            let exported = reader.GetExportedType(handle)
-            if QualifiedName(
-                reader.GetString(exported.Namespace),
-                reader.GetString(exported.Name)
-            ) != forwarded.FullName ||
-                !exported.IsForwarder ||
-                exported.Implementation.Kind != HandleKind.AssemblyReference {
-                continue
+        let forwardedFullName = forwarded.FullName
+        var curScope = assemblyScope
+        for var depth = 0; depth < 32; depth++ {
+            if !TryOpenReferencedMetadata(origin, curScope, actual, out var metadata) {
+                return false
             }
-            let target = reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
-            return HasForwardedIdentity(origin, reader.GetString(target.Name), actual, depth + 1)
+            let nextScope = metadata.Read(
+                (reader MetadataReader) -> {
+                    for handle in reader.ExportedTypes {
+                        let exported = reader.GetExportedType(handle)
+                        if QualifiedName(
+                            reader.GetString(exported.Namespace),
+                            reader.GetString(exported.Name)
+                        ) != forwardedFullName ||
+                            !exported.IsForwarder ||
+                            exported.Implementation.Kind != HandleKind.AssemblyReference {
+                            continue
+                        }
+                        let target = reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
+                        return reader.GetString(target.Name)
+                    }
+                    return default(string?)
+                }
+            )
+            if nextScope == nil {
+                return false
+            }
+            if string.Equals(nextScope, actualAssemblyName, StringComparison.OrdinalIgnoreCase) {
+                return true
+            }
+            curScope = nextScope
         }
-        return false
+        throw InvalidDataException("type-forwarder chain exceeds the metadata complexity limit")
     }
 
-    private func OpenReferencedImage(origin Assembly, assemblyScope string, actual Type) Stream? {
-        if ReferenceResolver.OpenReferencedAssemblyImage(origin, assemblyScope) is {} stream {
-            return stream
+    private func TryOpenReferencedMetadata(
+        origin Assembly,
+        assemblyScope string,
+        actual Type,
+        @NotNullWhen(true) out metadata ReferenceResolver.AssemblyMetadataImage?
+    ) bool {
+        if ReferenceResolver.TryCaptureReferencedAssemblyMetadata(origin, assemblyScope, out metadata) {
+            return true
         }
         try {
             let actualLocation = actual.Assembly.Location
             if !string.IsNullOrEmpty(actualLocation) && Path.GetDirectoryName(actualLocation) is {} dir {
                 let candidate = Path.Combine(dir, assemblyScope + ".dll")
                 if File.Exists(candidate) {
-                    return File.OpenRead(candidate)
+                    metadata = ReferenceResolver.AssemblyMetadataImage(
+                        File.ReadAllBytes(candidate),
+                        isRawMetadata: false
+                    )
+                    return true
                 }
             }
         } catch (Exception) { }
-        return nil
+        metadata = nil
+        return false
     }
 
     private class SignatureMatcher : ISignatureTypeProvider[Func[Type, bool], object] {

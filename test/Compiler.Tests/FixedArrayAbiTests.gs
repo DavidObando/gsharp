@@ -8099,6 +8099,108 @@ return 1;
         }
     }
 
+    @Theory
+    @InlineData("interface")
+    @InlineData("constraint")
+    func MarkedAllStreamLoadedForwardedInterfaceAndConstraintCompilesCleanly(kind string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let workDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "stream-fwd-" + kind)).FullName
+        let targetName = "StreamFwdTarget_" + kind
+        let targetPath = Path.Combine(workDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+public interface IStreamFwdIface<T> { }
+public class StreamFwdBase<T> { }
+`, targetName), targetPath)
+        let facadeName = "StreamFwdFacade_" + kind
+        let compileFacadeDir = Directory.CreateDirectory(Path.Combine(workDir, "compile-facade")).FullName
+        let compileFacadePath = Path.Combine(compileFacadeDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+public interface IStreamFwdIface<T> { }
+public class StreamFwdBase<T> { }
+`, facadeName), compileFacadePath)
+        let facadePath = Path.Combine(workDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Runtime.CompilerServices;
+[assembly: TypeForwardedTo(typeof(IStreamFwdIface<>))]
+[assembly: TypeForwardedTo(typeof(StreamFwdBase<>))]
+`, facadeName, targetPath), facadePath)
+        let markedName = "StreamFwdMarked_" + kind
+        let markedSource = if kind == "interface" {
+            `
+#nullable enable
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+public sealed class StreamMarkedImpl : IStreamFwdIface<Branch<string?, Leaf<string?>, Leaf<string?>>> { }
+`
+        } else {
+            `
+#nullable enable
+using System.Reflection;
+using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+public sealed class StreamMarkedConstrained<T> where T : StreamFwdBase<Branch<string?, Leaf<string?>, Leaf<string?>>> { }
+`
+        }
+        let markedPath = Path.Combine(workDir, markedName + ".dll")
+        File.Move(fixture.CompileCSharp(markedSource, markedName, compileFacadePath), markedPath)
+        File.Delete(compileFacadePath)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var _ = typeof(Gsharp.Values.Slice<int>).Assembly;
+var targetBytes = File.ReadAllBytes(args[0]);
+var facadeBytes = File.ReadAllBytes(args[1]);
+var markedBytes = File.ReadAllBytes(args[2]);
+File.Delete(args[0]);
+File.Delete(args[1]);
+File.Delete(args[2]);
+
+var customAlc = new AssemblyLoadContext("AllStreamFwdAlc_" + Guid.NewGuid().ToString("N"), isCollectible: true);
+try {
+    var targetAsm = customAlc.LoadFromStream(new MemoryStream(targetBytes, writable: false));
+    var facadeAsm = customAlc.LoadFromStream(new MemoryStream(facadeBytes, writable: false));
+    var markedAsm = customAlc.LoadFromStream(new MemoryStream(markedBytes, writable: false));
+    var snapshot = ReferenceResolver.CaptureHostAssemblies()
+        .Append(targetAsm)
+        .Append(facadeAsm)
+        .Append(markedAsm)
+        .ToImmutableArray();
+    using var resolver = ReferenceResolver.WithRuntimeReferences(null, snapshot);
+    var compilation = new Compilation(
+        resolver,
+        SyntaxTree.Parse(SourceText.From("package AllStreamFwdConsumer\nfunc Main() { }\n"))
+    );
+    using var image = new MemoryStream();
+    var result = compilation.Emit(image);
+    if (result.Success) {
+        Console.WriteLine("SUCCESS");
+        return 0;
+    }
+    foreach (var diagnostic in result.Diagnostics) {
+        Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Location.Span.Start}:{diagnostic.Message}");
+    }
+    return 1;
+} finally {
+    customAlc.Unload();
+}
+`, "AllStreamFwdChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{targetPath, facadePath, markedPath}
+        )
+        Assert.True(exitCode == 0, output)
+    }
+
     private func EmitSyntheticMarkedLocalApiFieldRefAssembly(
         outputPath string,
         assemblyName string,
