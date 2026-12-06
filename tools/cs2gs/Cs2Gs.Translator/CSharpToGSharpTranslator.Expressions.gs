@@ -9772,26 +9772,35 @@ partial class CSharpToGSharpTranslator {
             reportedTarget ISymbol? = nil,
             reportedSlotType ITypeSymbol? = nil,
             fixedSink bool = false
-        ) GExpression? -> this
-            .BridgeWidenedImplicitArrayConsumer(
-            value,
-            this.ReportStoreBridge(
+        ) GExpression? {
+            if this.TryWrapReadOnlyNotNullIfNotNullDelegateLocal(
                 value,
                 translated,
-                this.ForgiveNullableReferenceValueCore(
+                targetType,
+                targetSymbol ?? reportedTarget
+            ) is {} wrappedDelegateLocal {
+                return wrappedDelegateLocal
+            }
+            return this.BridgeWidenedImplicitArrayConsumer(
+                value,
+                this.ReportStoreBridge(
                     value,
                     translated,
-                    targetType,
-                    targetSymbol,
-                    includePromotedValue,
-                    fixedSink: fixedSink
+                    this.ForgiveNullableReferenceValueCore(
+                        value,
+                        translated,
+                        targetType,
+                        targetSymbol,
+                        includePromotedValue,
+                        fixedSink: fixedSink
+                    ),
+                    targetSymbol ?? reportedTarget,
+                    reportedSlotType
                 ),
-                targetSymbol ?? reportedTarget,
-                reportedSlotType
-            ),
-            targetType,
-            targetSymbol
-        )
+                targetType,
+                targetSymbol
+            )
+        }
 
         private var widenedImplicitArrayLocalCache Dictionary[
             ILocalSymbol,

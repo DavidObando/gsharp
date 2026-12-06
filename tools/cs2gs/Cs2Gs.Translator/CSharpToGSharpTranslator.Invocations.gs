@@ -2223,14 +2223,18 @@ partial class CSharpToGSharpTranslator {
                 widenedSinkInfersType: this.SinkInfersTypeFromValue(targetParameter, argument.Expression)
             ) {
                 let unbridged GExpression? = this.TranslateExpression(argument.Expression)
+                let asserted GExpression? = EnsureNonNullAssertion(unbridged)
+                if targetType != nil && this.TryWrapReadOnlyNotNullIfNotNullDelegateLocal(
+                    argument.Expression,
+                    asserted,
+                    targetType,
+                    targetParameter
+                ) is {} wrappedAssertedDelegate {
+                    return wrappedAssertedDelegate
+                }
                 return this.BridgeWidenedImplicitArrayConsumer(
                     argument.Expression,
-                    this.ReportStoreBridge(
-                        argument.Expression,
-                        unbridged,
-                        EnsureNonNullAssertion(unbridged),
-                        targetParameter
-                    ),
+                    this.ReportStoreBridge(argument.Expression, unbridged, asserted, targetParameter),
                     targetType,
                     targetParameter
                 )
@@ -2591,6 +2595,17 @@ partial class CSharpToGSharpTranslator {
                         assertNonNullResult: needsPromotedSelectorReturnBridge
                     )
                 )
+            }
+            if effectiveInvoke != nil && expression is IdentifierNameSyntax {
+                let targetParam IParameterSymbol? = this.GetArgumentParameter(argument)
+                if this.TryWrapReadOnlyNotNullIfNotNullDelegateLocal(
+                    argument.Expression,
+                    this.TranslateExpression(argument.Expression),
+                    effectiveInvoke.ContainingType,
+                    targetParam
+                ) is {} wrappedLocal {
+                    return wrappedLocal
+                }
             }
             return nil
         }
