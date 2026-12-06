@@ -1117,20 +1117,17 @@ partial class CSharpToGSharpTranslator {
         // This stays separate because delegate arrow-parameter positions have no
         // declaration symbol to ask; the distinct signal is an invocation of the
         // delegate parameter with a null/promoted-nullable argument.
-        private func PromoteDelegateParameterInvokedWithNull(
-            type GTypeReference?,
-            symbol IParameterSymbol
-        ) GTypeReference? {
-            if !this.IsObliviousCompilation() ||
-                type is not ArrowTypeReference arrow ||
+        private func DelegateParameterInvokedWithNullPositions(
+            symbol IParameterSymbol,
+            targetCompilation Compilation
+        ) HashSet[int32] {
+            let nullablePositions = HashSet[int32]()
+            if targetCompilation is not CSharpCompilation csharp ||
+                csharp.Options.NullableContextOptions != NullableContextOptions.Disable ||
                 symbol.Type is not INamedTypeSymbol delegateType ||
                 delegateType.TypeKind != TypeKind.Delegate ||
-                delegateType.DelegateInvokeMethod == nil {
-                return type
-            }
-            let invoke IMethodSymbol? = delegateType.DelegateInvokeMethod
-            if invoke!!.Parameters.Length != arrow.ParameterTypes.Count {
-                return type
+                delegateType.DelegateInvokeMethod is not{} invoke {
+                return nullablePositions
             }
             let methodSyntax SyntaxNode? = symbol
                 .ContainingSymbol
@@ -1138,24 +1135,54 @@ partial class CSharpToGSharpTranslator {
                 .FirstOrDefault()
                 ?.GetSyntax()
             if methodSyntax == nil {
-                return type
+                return nullablePositions
             }
-            let nullablePositions = HashSet[int32]()
-            for invocation in methodSyntax.DescendantNodes().OfType[InvocationExpressionSyntax]() {
-                if !this.BindsToGuardSymbol(invocation.Expression, symbol) {
-                    continue
+            if SymbolEqualityComparer.Default.Equals(csharp.Assembly, this.context.Compilation.Assembly) {
+                using let _ = this.context.UseSemanticModelFor(methodSyntax.SyntaxTree)
+                for invocation in methodSyntax.DescendantNodes().OfType[InvocationExpressionSyntax]() {
+                    if !this.BindsToGuardSymbol(invocation.Expression, symbol) {
+                        continue
+                    }
+                    let argumentList = invocation.ArgumentList
+                    for var i = 0; i < argumentList.Arguments.Count && i < invoke.Parameters.Length; i++ {
+                        let argument = argumentList.Arguments[i].Expression
+                        if IsNullOrDefaultLiteral(argument) || this.IsNullablePromotedValue(argument) {
+                            nullablePositions.Add(i)
+                        }
+                    }
                 }
-                let argumentList = invocation.ArgumentList
-                for var i = 0; i < argumentList.Arguments.Count && i < arrow.ParameterTypes.Count; i++ {
-                    let argument = argumentList.Arguments[i].Expression
-                    if IsNullOrDefaultLiteral(argument) || this.IsNullablePromotedValue(argument) {
-                        nullablePositions.Add(i)
+            } else {
+                let methodModel = this.context.GetOwnedSemanticModel(methodSyntax.SyntaxTree, csharp)
+                for invocation in methodSyntax.DescendantNodes().OfType[InvocationExpressionSyntax]() {
+                    if Unparenthesize(invocation.Expression) is not{} targetExpr ||
+                        !SymbolEqualityComparer.Default.Equals(methodModel.GetSymbolInfo(targetExpr).Symbol, symbol) {
+                        continue
+                    }
+                    let argumentList = invocation.ArgumentList
+                    for var i = 0; i < argumentList.Arguments.Count && i < invoke.Parameters.Length; i++ {
+                        let argument = argumentList.Arguments[i].Expression
+                        if IsNullOrDefaultLiteral(argument) ||
+                            methodModel
+                            .GetTypeInfo(argument)
+                            .Nullability
+                            .Annotation == Microsoft
+                            .CodeAnalysis
+                            .NullableAnnotation
+                            .Annotated ||
+                            (
+                            ArgumentStorageSymbol(argument, methodModel) is {} argSym && this.EmittedTopLevelIsNullable(
+                                argSym,
+                                csharp
+                            )
+                        ) {
+                            nullablePositions.Add(i)
+                        }
                     }
                 }
             }
             let delegateMetadataName = GetMetadataTypeName(delegateType.OriginalDefinition)
-            for tree in this.context.Compilation.SyntaxTrees {
-                let model = TranslationContext.GetEffectiveSemanticModel(this.context.Compilation, tree)
+            for tree in csharp.SyntaxTrees {
+                let model = TranslationContext.GetEffectiveSemanticModel(csharp, tree)
                 for declaration in tree.GetRoot().DescendantNodes().OfType[DelegateDeclarationSyntax]() {
                     if model.GetDeclaredSymbol(declaration) is not INamedTypeSymbol declarationSymbol ||
                         GetMetadataTypeName(declarationSymbol) != delegateMetadataName {
@@ -1176,7 +1203,7 @@ partial class CSharpToGSharpTranslator {
                             .NullableAnnotation
                             .Annotated ||
                             ObliviousNullabilityAnalyzer.IsTainted(
-                            this.context.Compilation,
+                            csharp,
                             declaredParameter,
                             this.context.SiblingCompilations
                         ) {
@@ -1185,6 +1212,24 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
+            return nullablePositions
+        }
+
+        private func PromoteDelegateParameterInvokedWithNull(
+            type GTypeReference?,
+            symbol IParameterSymbol
+        ) GTypeReference? {
+            if !this.IsObliviousCompilation() ||
+                type is not ArrowTypeReference arrow ||
+                symbol.Type is not INamedTypeSymbol delegateType ||
+                delegateType.TypeKind != TypeKind.Delegate ||
+                delegateType.DelegateInvokeMethod is not{} invoke {
+                return type
+            }
+            if invoke.Parameters.Length != arrow.ParameterTypes.Count {
+                return type
+            }
+            let nullablePositions = this.DelegateParameterInvokedWithNullPositions(symbol, this.context.Compilation)
             if nullablePositions.Count == 0 {
                 return type
             }
@@ -1192,7 +1237,7 @@ partial class CSharpToGSharpTranslator {
             var changed = false
             for var i = 0; i < arrow.ParameterTypes.Count; i++ {
                 var parameterType GTypeReference? = arrow.ParameterTypes[i]
-                let invokeParameterType = invoke!!.Parameters[i].Type
+                let invokeParameterType = invoke.Parameters[i].Type
                 if nullablePositions.Contains(i) &&
                     !parameterType!!.IsNullable &&
                     invokeParameterType != nil &&

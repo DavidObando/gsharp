@@ -2791,6 +2791,35 @@ namespace MapClrType6409Downstream
             downstreamCtx.Diagnostics,
             (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
         )
+
+        // Soundness negative control 4: in a nullable-disabled project, a `#nullable enable`
+        // method `Run(Func<string, string> cb) => cb(null)` still has `cb`'s input promoted
+        // nullable by `PromoteDelegateParameterInvokedWithNull`, so passing a
+        // `[return: NotNullIfNotNull]` method group must still report `Unsupported`.
+        let mixedNullabilitySource = `#nullable enable
+using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Neg4
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+    }
+
+    public sealed class Consumer
+    {
+        public static string Run(Func<string, string> cb) => cb(null);
+        public static string Call() => Run(ReferenceResolver.Project);
+    }
+}
+`
+        let mixedNullabilityDiags = TranslateDiagnostics(mixedNullabilitySource, NullableContextOptions.Disable)
+        Assert.Contains(
+            mixedNullabilityDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
     }
 
     @Fact
