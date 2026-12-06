@@ -4093,6 +4093,12 @@ internal class ReflectionMetadataEmitter {
             )
             let monitorExitRef = this.memberRefs.GetMethodReference(monitorType.GetMethod("Exit", []Type{objectType})!!)
             let listCountRef = this.memberRefs.GetMethodReference(listWeakRefType.GetProperty("Count")!!.GetMethod!!)
+            let listCapacityRef = this.memberRefs.GetMethodReference(
+                listWeakRefType.GetProperty("Capacity")!!.GetMethod!!
+            )
+            let listTrimExcessRef = this.memberRefs.GetMethodReference(
+                listWeakRefType.GetMethod("TrimExcess", Type.EmptyTypes)!!
+            )
             let listGetItemRef = this.memberRefs.GetMethodReference(
                 listWeakRefType.GetMethod("get_Item", []Type{int32Type})!!
             )
@@ -4174,6 +4180,23 @@ internal class ReflectionMetadataEmitter {
             il.LoadLocal(3)
             il.OpCode(ILOpCode.Callvirt)
             il.Token(listRemoveAtRef)
+            il.LoadLocal(1)
+            il.OpCode(ILOpCode.Callvirt)
+            il.Token(listCapacityRef)
+            il.LoadConstantI4(8)
+            il.Branch(ILOpCode.Ble, loopStep)
+            il.LoadLocal(1)
+            il.OpCode(ILOpCode.Callvirt)
+            il.Token(listCountRef)
+            il.LoadConstantI4(4)
+            il.OpCode(ILOpCode.Mul)
+            il.LoadLocal(1)
+            il.OpCode(ILOpCode.Callvirt)
+            il.Token(listCapacityRef)
+            il.Branch(ILOpCode.Bge, loopStep)
+            il.LoadLocal(1)
+            il.OpCode(ILOpCode.Callvirt)
+            il.Token(listTrimExcessRef)
             il.Branch(ILOpCode.Br, loopStep)
 
             il.MarkLabel(checkEqual)

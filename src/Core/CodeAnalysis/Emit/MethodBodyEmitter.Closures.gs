@@ -467,6 +467,7 @@ internal partial class MethodBodyEmitter {
             .ResolveFunctionLiteralFtnToken(
             targetFunction,
             literal.CanonicalAdapterMethodTypeArguments,
+            isCanonicalized: literal.CanonicalAdapterKey != nil,
             out var staticHostDeclaringHandle
         )
         if literal.ClosedFirstArgument is {} closedReceiver {
@@ -992,6 +993,7 @@ internal partial class MethodBodyEmitter {
             .ResolveFunctionLiteralFtnToken(
             targetFunction,
             literal.CanonicalAdapterMethodTypeArguments,
+            isCanonicalized: literal.CanonicalAdapterKey != nil,
             out var staticHostDeclaringHandle
         )
         if literal.ClosedFirstArgument is {} closedReceiver {

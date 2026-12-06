@@ -1469,6 +1469,203 @@ try {
         }
     }
 
+    @Fact
+    func InstanceByRefParameter_InnerDelegatePeelsByRefAndEnforcesNilCheck() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_instref_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "InstanceByRefAdapter.dll")
+            let log = Compile(tempDir, "InstanceByRefAdapter.gs", `package P
+import System
+import NonGenericNullabilityControl
+import ObliviousNonGenericControl
+
+let h = LegacyHolder()
+let d1 RefIntToString = h.ReadRef
+let d2 RefIntToString = h.ReadRef
+Console.WriteLine("eq:" + d1.Equals(d2).ToString())
+
+var n = 5
+Console.WriteLine(d1(ref n))
+Console.WriteLine("n:" + n.ToString())
+
+var neg = -20
+try {
+    let _ = d1(ref neg)
+    Console.WriteLine("nil:NO_THROW")
+} catch (ex NullReferenceException) {
+    Console.WriteLine("nil:NRE")
+}
+`, exePath, "/target:exe", "/reference:" + libPath, "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "InstanceByRefAdapter must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{libPath, obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "InstanceByRefAdapter must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"eq:True", "ref:15", "n:15", "nil:NRE"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ExpressionTree_ClosedReceiverMethodGroupAdapter_ReportsUnsupportedNotGS9998() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_exprtree_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "ExprTreeMethodGroup.dll")
+            let log = Compile(tempDir, "ExprTreeMethodGroup.gs", `package P
+import System
+import System.Linq.Expressions
+import ObliviousNonGenericControl
+
+let expr Expression[Func[LegacyHolder, Func[string]]] = (h LegacyHolder) -> cast[Func[string]](h.GetOk)
+Console.WriteLine(expr.ToString())
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.False(File.Exists(exePath), "ExpressionTreeMethodGroup must not emit. Log:\n$log")
+            Assert.Contains("error GS0473:", log, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func NonProtectedGenericClass_EventSubscriptionAcrossMethods_EqualsAndUnsubscribes() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_gencls_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "GenericClassSub.dll")
+            let log = Compile(tempDir, "GenericClassSub.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+class Subscription[T] {
+    func Add(ev LegacyGenericEvent[T], h LegacyHolder) {
+        ev.OnVal += h.EchoObj
+    }
+
+    func Remove(ev LegacyGenericEvent[T], h LegacyHolder) {
+        ev.OnVal -= h.EchoObj
+    }
+}
+
+let sub = Subscription[string]()
+let ev = LegacyGenericEvent[string]()
+let h = LegacyHolder()
+sub.Add(ev, h)
+Console.WriteLine("r1:" + (ev.Raise("hi") ?? "<nil>"))
+sub.Remove(ev, h)
+Console.WriteLine("r2:" + (ev.Raise("hi") ?? "<nil>"))
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "GenericClassSub must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "GenericClassSub must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"r1:inst-obj:hi", "r2:<nil>"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ErasedOuterLambda_RewritesInnerClosedFirstArgumentParameter() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_outerlam_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "ErasedOuterLambda.dll")
+            let log = Compile(tempDir, "ErasedOuterLambda.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+let a Action[string] = (msg object) -> {
+    let get Func[string] = msg.LegacyNonNull
+    Console.WriteLine(get())
+}
+a("hello")
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "ErasedOuterLambda must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "ErasedOuterLambda must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"ok:hello"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func RecursiveAndExpandingGenericDelegates_DoNotStackOverflow() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_recdel_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "RecursiveDelegateAdapter.dll")
+            let log = Compile(tempDir, "RecursiveDelegateAdapter.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+delegate Callback(other Callback) Callback;
+delegate BoxCb[T](other BoxCb[[]T]) T;
+
+func SelfCb(other Callback) Callback -> other
+func IntBoxCb(other BoxCb[[]int32]) int32 -> 1
+
+let f1 Func[Callback, string] = LegacyApi.ObliviousEchoObj
+let f2 Func[BoxCb[int32], string] = LegacyApi.ObliviousEchoObj
+let r1 = f1(SelfCb)
+let r2 = f2(IntBoxCb)
+Console.WriteLine("cb:" + r1.StartsWith("obj:").ToString())
+Console.WriteLine("box:" + r2.StartsWith("obj:").ToString())
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "RecursiveDelegateAdapter must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "RecursiveDelegateAdapter must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"cb:True", "box:True"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func DependentGenericMethodConstraints_ExpandTransitiveTypeParameters_VerifyAndDeduplicate() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_depgen_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "DependentGenConstraints.dll")
+            let log = Compile(tempDir, "DependentGenConstraints.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func MakeA[T class, A, U T](h LegacyHolder) Func[U, string] {
+    return h.EchoObj
+}
+
+func MakeB[T class, U T](h LegacyHolder) Func[U, string] {
+    return h.EchoObj
+}
+
+let h = LegacyHolder()
+let d1 = MakeA[object, int32, string](h)
+let d2 = MakeB[object, string](h)
+Console.WriteLine("eq:" + d1.Equals(d2).ToString())
+Console.WriteLine("val:" + d1("dep"))
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "DependentGenConstraints must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "DependentGenConstraints must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"eq:True", "val:inst-obj:dep"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -1592,6 +1789,8 @@ using System.Diagnostics.CodeAnalysis;
 namespace NonGenericNullabilityControl;
 
 public delegate string NonNullCsDelegate(string value);
+
+public delegate string RefIntToString(ref int value);
 
 public delegate void MutateNonNull(ref string value);
 
@@ -1843,6 +2042,12 @@ public sealed class LegacyHolder
     public string GetOk() => "inst-ok";
 
     public string EchoObj(object value) => value?.ToString() == "RETURN_NULL" ? null : "inst-obj:" + value;
+
+    public string ReadRef(ref int value)
+    {
+        value += 10;
+        return value > 0 ? "ref:" + value : null;
+    }
 }
 
 public sealed class LegacyGenericEvent<T>

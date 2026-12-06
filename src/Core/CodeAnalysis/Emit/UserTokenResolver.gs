@@ -325,20 +325,22 @@ internal class UserTokenResolver {
     internal func ResolveLambdaFunctionFtnToken(fn FunctionSymbol) EntityHandle -> this.ResolveFunctionLiteralFtnToken(
         fn,
         default(ImmutableArray[TypeParameterSymbol]),
+        isCanonicalized: false,
         out _
     )
 
     internal func ResolveFunctionLiteralFtnToken(
         fn FunctionSymbol,
         callSiteMethodTypeArgs ImmutableArray[TypeParameterSymbol],
+        isCanonicalized bool,
         out declaringTypeHandle EntityHandle?
     ) EntityHandle {
+        declaringTypeHandle = nil
         var methodHandle EntityHandle
         if this.outer.closures.ConstructedStaticHostByFunction.TryGetValue(fn, out var constructedStaticHost) {
             declaringTypeHandle = this.outer.memberRefs.GetElementTypeToken(constructedStaticHost)
             methodHandle = this.ResolveUserStaticMethodToken(constructedStaticHost, fn)
         } else {
-            declaringTypeHandle = nil
             if !this.cache.FunctionHandles.TryGetValue(fn, out var defHandle) &&
                 !this.cache.MethodHandles.TryGetValue(fn, out defHandle) {
                 throw InvalidOperationException("Function '${fn.Name}' has no emitted MethodDef.")
@@ -346,11 +348,19 @@ internal class UserTokenResolver {
             methodHandle = defHandle
         }
         if this.lambdaMethodTypeArgsByFunction.TryGetValue(fn, out var typeArgs) && !typeArgs.IsDefaultOrEmpty {
-            let effectiveArgs = if !callSiteMethodTypeArgs.IsDefaultOrEmpty &&
-                callSiteMethodTypeArgs.Length == typeArgs.Length {
-                callSiteMethodTypeArgs
-            } else {
-                typeArgs
+            var effectiveArgs = typeArgs
+            if isCanonicalized {
+                let suppliedCount = if callSiteMethodTypeArgs.IsDefault {
+                    0
+                } else {
+                    callSiteMethodTypeArgs.Length
+                }
+                if suppliedCount != typeArgs.Length {
+                    throw InvalidOperationException(
+                        "Canonical adapter '${fn.Name}' call-site type argument count ($suppliedCount) does not match promoted parameter count (${typeArgs.Length})."
+                    )
+                }
+                effectiveArgs = callSiteMethodTypeArgs
             }
             let args = [effectiveArgs.Length]TypeSymbol
             for var i = 0; i < effectiveArgs.Length; i++ {

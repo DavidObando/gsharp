@@ -2192,73 +2192,24 @@ internal class LambdaBinder {
         var erasedCanonicalKey string? = nil
         var erasedMethodTypeArgs = default(ImmutableArray[TypeParameterSymbol])
         if literal.CanonicalAdapterKey is {} existingKey && literal.CapturedVariables.IsEmpty {
-            let allowedOwnerTypeParams = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
-            if adapterFunction.LexicalEnclosingType is {} enclosingOwner {
-                let ownerTps = List[TypeParameterSymbol]()
-                TypeSymbol.CollectReferencedTypeParameters(enclosingOwner, ownerTps)
-                for ownerTp in ownerTps {
-                    allowedOwnerTypeParams.Add(ownerTp)
-                }
-            }
-            let currentMethod = getCurrentFunction()
-            let allowedMethodTypeParams = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
-            if currentMethod != nil && !currentMethod.TypeParameters.IsDefaultOrEmpty {
-                for methodTp in currentMethod.TypeParameters {
-                    allowedMethodTypeParams.Add(methodTp)
-                }
-            }
-            let referencedMethodTps = List[TypeParameterSymbol]()
-            let seenMethodTps = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
-            if !literal.CanonicalAdapterMethodTypeArguments.IsDefaultOrEmpty {
-                for existingTp in literal.CanonicalAdapterMethodTypeArguments {
-                    if seenMethodTps.Add(existingTp) {
-                        referencedMethodTps.Add(existingTp)
-                    }
-                }
-            }
-            var hasDisallowedTp = false
-            let checkTypes = List[TypeSymbol]()
+            let checkTypes = List[TypeSymbol?]()
             checkTypes.Add(adapterFunctionType)
             checkTypes.Add(adapterResultType)
             for p in adapterFunction.Parameters {
                 checkTypes.Add(p.Type)
             }
-            for checkType in checkTypes {
-                if !TypeSymbol.ContainsTypeParameter(checkType) {
-                    continue
-                }
-                let referenced = List[TypeParameterSymbol]()
-                TypeSymbol.CollectReferencedTypeParameters(checkType, referenced)
-                for tp in referenced {
-                    if allowedOwnerTypeParams.Contains(tp) {
-                        continue
-                    }
-                    if allowedMethodTypeParams.Contains(tp) {
-                        if seenMethodTps.Add(tp) {
-                            referencedMethodTps.Add(tp)
-                        }
-                        continue
-                    }
-                    hasDisallowedTp = true
-                    break
-                }
-                if hasDisallowedTp {
-                    break
-                }
-            }
-            if !hasDisallowedTp {
-                referencedMethodTps.Sort((a TypeParameterSymbol, b TypeParameterSymbol) -> a.Ordinal - b.Ordinal)
-                let methodTpSlots = Dictionary[TypeParameterSymbol, int32](
-                    referencedMethodTps.Count,
-                    ReferenceEqualityComparer.Instance
-                )
-                for var idx = 0; idx < referencedMethodTps.Count; idx++ {
-                    methodTpSlots[referencedMethodTps[idx]] = idx
-                }
+            if TryBuildCanonicalPromotedTypeParameters(
+                adapterFunction.LexicalEnclosingType,
+                getCurrentFunction(),
+                checkTypes,
+                literal.CanonicalAdapterMethodTypeArguments,
+                out var promotedTps,
+                out var methodTpSlots
+            ) {
                 let formattedShape = FormatCanonicalTypeKey(adapterFunctionType, methodTpSlots)
-                let constraintsKey = FormatMethodTypeParameterConstraints(referencedMethodTps, methodTpSlots)
+                let constraintsKey = FormatMethodTypeParameterConstraints(promotedTps, methodTpSlots)
                 erasedCanonicalKey = "${existingKey}|erased:${formattedShape}|mtp:${constraintsKey}"
-                erasedMethodTypeArgs = referencedMethodTps.ToImmutableArray()
+                erasedMethodTypeArgs = promotedTps.ToImmutableArray()
             }
         }
         return BoundFunctionLiteralExpression(
@@ -2516,19 +2467,24 @@ internal class LambdaBinder {
             !instDeclClr.IsValueType
         if canTryInnerDelegate && group.Receiver is {} groupReceiver {
             let innerParamTypes = ImmutableArray.CreateBuilder[TypeSymbol](logicalParameterCount)
-            var hasPointer = methodReturnType is PointerTypeSymbol
+            var hasUnsupportedInnerType = methodReturnType is PointerTypeSymbol or
+                FunctionPointerTypeSymbol or
+                ByRefTypeSymbol
             var needsRefDelegate = TypeSymbol.IsByRefLike(methodReturnType) || logicalParameterCount > 16
             for var i = 0; i < logicalParameterCount; i++ {
-                let pType = GetAdaptedParameterType(i, methodParameters[i])
+                var pType = GetAdaptedParameterType(i, methodParameters[i])
+                if methodRefKinds[i] != RefKind.None && pType is ByRefTypeSymbol byRefParam {
+                    pType = byRefParam.PointeeType
+                }
                 innerParamTypes.Add(pType)
-                if pType is PointerTypeSymbol {
-                    hasPointer = true
+                if pType is PointerTypeSymbol or FunctionPointerTypeSymbol or ByRefTypeSymbol {
+                    hasUnsupportedInnerType = true
                 }
                 if methodRefKinds[i] != RefKind.None || TypeSymbol.IsByRefLike(pType) {
                     needsRefDelegate = true
                 }
             }
-            if !hasPointer {
+            if !hasUnsupportedInnerType {
                 let builtInnerParamTypes = innerParamTypes.MoveToImmutable()
                 let fnShape = FunctionTypeSymbol.Get(builtInnerParamTypes, methodReturnType)
                 let resolvedInnerDelegate TypeSymbol = if needsRefDelegate {
@@ -2738,72 +2694,32 @@ internal class LambdaBinder {
             adapterLexicalOwner is StructSymbol ||
             adapterLexicalOwner is InterfaceSymbol
         if !hasHiddenContext && captured.IsEmpty && canCanonicalizeOwner {
-            let allowedOwnerTypeParams = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
-            if adapterLexicalOwner != nil {
-                let ownerTps = List[TypeParameterSymbol]()
-                TypeSymbol.CollectReferencedTypeParameters(adapterLexicalOwner, ownerTps)
-                for ownerTp in ownerTps {
-                    allowedOwnerTypeParams.Add(ownerTp)
-                }
+            let candidateTypes = List[TypeSymbol?]()
+            candidateTypes.Add(targetFunctionType)
+            candidateTypes.Add(methodReturnType)
+            candidateTypes.Add(closedReceiverParamType)
+            for var i = 0; i < builtAdapterParams.Length; i++ {
+                candidateTypes.Add(builtAdapterParams[i].Type)
             }
-            let currentMethod = getCurrentFunction()
-            let allowedMethodTypeParams = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
-            if currentMethod != nil && !currentMethod.TypeParameters.IsDefaultOrEmpty {
-                for methodTp in currentMethod.TypeParameters {
-                    allowedMethodTypeParams.Add(methodTp)
-                }
+            for var i = 0; i < methodParameters.Length; i++ {
+                candidateTypes.Add(GetAdaptedParameterType(i, methodParameters[i]))
             }
-            let referencedMethodTps = List[TypeParameterSymbol]()
-            let seenMethodTps = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
-            let HasDisallowedTypeParameter = func (candidateType TypeSymbol?) bool {
-                if candidateType == nil || !TypeSymbol.ContainsTypeParameter(candidateType) {
-                    return false
-                }
-                if allowedOwnerTypeParams.Count == 0 && allowedMethodTypeParams.Count == 0 {
-                    return true
-                }
-                let referenced = List[TypeParameterSymbol]()
-                TypeSymbol.CollectReferencedTypeParameters(candidateType, referenced)
-                for tp in referenced {
-                    if allowedOwnerTypeParams.Contains(tp) {
-                        continue
-                    }
-                    if allowedMethodTypeParams.Contains(tp) {
-                        if seenMethodTps.Add(tp) {
-                            referencedMethodTps.Add(tp)
-                        }
-                        continue
-                    }
-                    return true
-                }
-                return false
-            }
-            var hasDisallowedTp = HasDisallowedTypeParameter(targetFunctionType) ||
-                HasDisallowedTypeParameter(methodReturnType) ||
-                HasDisallowedTypeParameter(closedReceiverParamType)
-            for var i = 0; !hasDisallowedTp && i < builtAdapterParams.Length; i++ {
-                hasDisallowedTp = HasDisallowedTypeParameter(builtAdapterParams[i].Type)
-            }
-            if !hasDisallowedTp && innerParam == nil && !group.SymbolicMethodTypeArguments.IsDefaultOrEmpty {
-                for symArg in group.SymbolicMethodTypeArguments {
-                    if HasDisallowedTypeParameter(symArg) {
-                        hasDisallowedTp = true
-                        break
+            if innerParam == nil {
+                candidateTypes.Add(declaringOwnerType)
+                if !group.SymbolicMethodTypeArguments.IsDefaultOrEmpty {
+                    for symArg in group.SymbolicMethodTypeArguments {
+                        candidateTypes.Add(symArg)
                     }
                 }
             }
-            if !hasDisallowedTp {
-                // Match UserTokenResolver.TryPromoteNonCapturingGenericLambda's
-                // exact ordering (by Original Ordinal) so positional slots !M0..
-                // align 1:1 with the emitted promoted method type parameters.
-                referencedMethodTps.Sort((a TypeParameterSymbol, b TypeParameterSymbol) -> a.Ordinal - b.Ordinal)
-                let methodTpSlots = Dictionary[TypeParameterSymbol, int32](
-                    referencedMethodTps.Count,
-                    ReferenceEqualityComparer.Instance
-                )
-                for var idx = 0; idx < referencedMethodTps.Count; idx++ {
-                    methodTpSlots[referencedMethodTps[idx]] = idx
-                }
+            if TryBuildCanonicalPromotedTypeParameters(
+                adapterLexicalOwner,
+                getCurrentFunction(),
+                candidateTypes,
+                default(ImmutableArray[TypeParameterSymbol]),
+                out var referencedMethodTps,
+                out var methodTpSlots
+            ) {
                 let FormatClrTypeKey = func (clrType Type?) string {
                     if clrType == nil {
                         return ""
@@ -4803,10 +4719,20 @@ internal class LambdaBinder {
         // current method". Rewrite the nested literal against the converted
         // locals the adapter prologue declares for exactly these captures.
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
-            return if this.nestedSubstitution.Count == 0 {
-                node
+            let rewrittenClosed = if node.ClosedFirstArgument is {} closedArg {
+                this.RewriteExpression(closedArg)
             } else {
-                NestedCaptureSubstitutionRewriter.Rewrite(node, this.nestedSubstitution)
+                default(BoundExpression?)
+            }
+            let withClosed = if !object.ReferenceEquals(rewrittenClosed, node.ClosedFirstArgument) {
+                node.WithRewritten(node.Body, node.CapturedVariables, rewrittenClosed)
+            } else {
+                node
+            }
+            return if this.nestedSubstitution.Count == 0 {
+                withClosed
+            } else {
+                NestedCaptureSubstitutionRewriter.Rewrite(withClosed, this.nestedSubstitution)
             }
         }
 
@@ -4814,10 +4740,7 @@ internal class LambdaBinder {
         /// <inheritdoc />
         /// ```
         protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {
-            if this.nestedSubstitution.Count == 0 {
-                return node
-            }
-            let rewritten = NestedCaptureSubstitutionRewriter.Rewrite(node.Literal, this.nestedSubstitution)
+            let rewritten = cast[BoundFunctionLiteralExpression](this.RewriteFunctionLiteralExpression(node.Literal))
             return if object.ReferenceEquals(rewritten, node.Literal) {
                 node
             } else {
@@ -5584,51 +5507,54 @@ internal class LambdaBinder {
             return false
         }
 
-        private func TypeSymbolRequiresLexicalOwner(type TypeSymbol?) bool {
+        private func TypeSymbolRequiresLexicalOwner(
+            type TypeSymbol?,
+            visitedDelegates HashSet[DelegateTypeSymbol]? = nil
+        ) bool {
             if type == nil {
                 return false
             }
             switch type {
                 case platform is PlatformTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(platform.UnderlyingType)
+                    return TypeSymbolRequiresLexicalOwner(platform.UnderlyingType, visitedDelegates)
                 }
                 case nullable is NullableTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(nullable.UnderlyingType)
+                    return TypeSymbolRequiresLexicalOwner(nullable.UnderlyingType, visitedDelegates)
                 }
                 case annotated is NullabilityAnnotatedTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(annotated.BaseType)
+                    return TypeSymbolRequiresLexicalOwner(annotated.BaseType, visitedDelegates)
                 }
                 case byRef is ByRefTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(byRef.PointeeType)
+                    return TypeSymbolRequiresLexicalOwner(byRef.PointeeType, visitedDelegates)
                 }
                 case pointer is PointerTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(pointer.PointeeType)
+                    return TypeSymbolRequiresLexicalOwner(pointer.PointeeType, visitedDelegates)
                 }
                 case slice is SliceTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(slice.ElementType)
+                    return TypeSymbolRequiresLexicalOwner(slice.ElementType, visitedDelegates)
                 }
                 case array is ArrayTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(array.ElementType)
+                    return TypeSymbolRequiresLexicalOwner(array.ElementType, visitedDelegates)
                 }
                 case rect is RectangularArrayTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(rect.ElementType)
+                    return TypeSymbolRequiresLexicalOwner(rect.ElementType, visitedDelegates)
                 }
                 case map_ is MapTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(map_.KeyType) ||
-                        TypeSymbolRequiresLexicalOwner(map_.ValueType)
+                    return TypeSymbolRequiresLexicalOwner(map_.KeyType, visitedDelegates) ||
+                        TypeSymbolRequiresLexicalOwner(map_.ValueType, visitedDelegates)
                 }
                 case ch is ChannelTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(ch.ElementType)
+                    return TypeSymbolRequiresLexicalOwner(ch.ElementType, visitedDelegates)
                 }
                 case seq is SequenceTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(seq.ElementType)
+                    return TypeSymbolRequiresLexicalOwner(seq.ElementType, visitedDelegates)
                 }
                 case aseq is AsyncSequenceTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(aseq.ElementType)
+                    return TypeSymbolRequiresLexicalOwner(aseq.ElementType, visitedDelegates)
                 }
                 case tuple is TupleTypeSymbol {
                     for elem in tuple.ElementTypes {
-                        if TypeSymbolRequiresLexicalOwner(elem) {
+                        if TypeSymbolRequiresLexicalOwner(elem, visitedDelegates) {
                             return true
                         }
                     }
@@ -5636,31 +5562,35 @@ internal class LambdaBinder {
                 }
                 case fn is FunctionTypeSymbol {
                     for p in fn.ParameterTypes {
-                        if TypeSymbolRequiresLexicalOwner(p) {
+                        if TypeSymbolRequiresLexicalOwner(p, visitedDelegates) {
                             return true
                         }
                     }
-                    return TypeSymbolRequiresLexicalOwner(fn.ReturnType)
+                    return TypeSymbolRequiresLexicalOwner(fn.ReturnType, visitedDelegates)
                 }
                 case delSym is DelegateTypeSymbol {
                     if delSym.Accessibility == Accessibility.Protected ||
                         delSym.Accessibility == Accessibility.Private ||
-                        TypeSymbolRequiresLexicalOwner(delSym.ContainingType) {
-                        return true
-                    }
-                    for p in delSym.Parameters {
-                        if TypeSymbolRequiresLexicalOwner(p.Type) {
-                            return true
-                        }
-                    }
-                    if TypeSymbolRequiresLexicalOwner(delSym.ReturnType) {
+                        TypeSymbolRequiresLexicalOwner(delSym.ContainingType, visitedDelegates) {
                         return true
                     }
                     if !delSym.TypeArguments.IsDefaultOrEmpty {
                         for arg in delSym.TypeArguments {
-                            if TypeSymbolRequiresLexicalOwner(arg) {
+                            if TypeSymbolRequiresLexicalOwner(arg, visitedDelegates) {
                                 return true
                             }
+                        }
+                    }
+                    let def = delSym.Definition ?? delSym
+                    let seen = visitedDelegates ?? HashSet[DelegateTypeSymbol](ReferenceEqualityComparer.Instance)
+                    if seen.Add(def) {
+                        for p in def.Parameters {
+                            if TypeSymbolRequiresLexicalOwner(p.Type, seen) {
+                                return true
+                            }
+                        }
+                        if TypeSymbolRequiresLexicalOwner(def.ReturnType, seen) {
+                            return true
                         }
                     }
                     return false
@@ -5668,12 +5598,12 @@ internal class LambdaBinder {
                 case structSym is StructSymbol {
                     if structSym.Accessibility == Accessibility.Protected ||
                         structSym.Accessibility == Accessibility.Private ||
-                        TypeSymbolRequiresLexicalOwner(structSym.ContainingType) {
+                        TypeSymbolRequiresLexicalOwner(structSym.ContainingType, visitedDelegates) {
                         return true
                     }
                     if !structSym.TypeArguments.IsDefaultOrEmpty {
                         for arg in structSym.TypeArguments {
-                            if TypeSymbolRequiresLexicalOwner(arg) {
+                            if TypeSymbolRequiresLexicalOwner(arg, visitedDelegates) {
                                 return true
                             }
                         }
@@ -5683,12 +5613,12 @@ internal class LambdaBinder {
                 case ifaceSym is InterfaceSymbol {
                     if ifaceSym.Accessibility == Accessibility.Protected ||
                         ifaceSym.Accessibility == Accessibility.Private ||
-                        TypeSymbolRequiresLexicalOwner(ifaceSym.ContainingType) {
+                        TypeSymbolRequiresLexicalOwner(ifaceSym.ContainingType, visitedDelegates) {
                         return true
                     }
                     if !ifaceSym.TypeArguments.IsDefaultOrEmpty {
                         for arg in ifaceSym.TypeArguments {
-                            if TypeSymbolRequiresLexicalOwner(arg) {
+                            if TypeSymbolRequiresLexicalOwner(arg, visitedDelegates) {
                                 return true
                             }
                         }
@@ -5701,7 +5631,7 @@ internal class LambdaBinder {
                     }
                     if !imported.TypeArguments.IsDefaultOrEmpty {
                         for arg in imported.TypeArguments {
-                            if TypeSymbolRequiresLexicalOwner(arg) {
+                            if TypeSymbolRequiresLexicalOwner(arg, visitedDelegates) {
                                 return true
                             }
                         }
@@ -5712,6 +5642,115 @@ internal class LambdaBinder {
                     return TypeRequiresLexicalOwner(type.ClrType)
                 }
             }
+        }
+
+        /// Computes the complete, transitive-constraint-expanded, deterministically
+        /// ordered list of promoted type parameters matching
+        /// (cref:UserTokenResolver.TryPromoteNonCapturingGenericLambda) so canonical
+        /// adapter keys and call-site `MethodSpec` vectors stay in exact 1:1 alignment.
+        private func TryBuildCanonicalPromotedTypeParameters(
+            adapterLexicalOwner TypeSymbol?,
+            currentMethod FunctionSymbol?,
+            candidateTypes List[TypeSymbol?],
+            existingPromoted ImmutableArray[TypeParameterSymbol],
+            out promotedTps List[TypeParameterSymbol],
+            out tpSlots Dictionary[TypeParameterSymbol, int32]
+        ) bool {
+            promotedTps = List[TypeParameterSymbol]()
+            tpSlots = Dictionary[TypeParameterSymbol, int32](ReferenceEqualityComparer.Instance)
+
+            let hostOwnerTypeParams = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            if adapterLexicalOwner != nil {
+                let ownerTps = List[TypeParameterSymbol]()
+                TypeSymbol.CollectReferencedTypeParameters(adapterLexicalOwner, ownerTps)
+                SynthesizedClosureReifier.ExpandWithConstraintDependencies(ownerTps)
+                for ownerTp in ownerTps {
+                    hostOwnerTypeParams.Add(ownerTp)
+                }
+            }
+
+            let promotableTypeParams = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            if adapterLexicalOwner == nil {
+                if ResolveLexicalEnclosingType(currentMethod) is {} enclosingOwner {
+                    let classTps = List[TypeParameterSymbol]()
+                    TypeSymbol.CollectReferencedTypeParameters(enclosingOwner, classTps)
+                    SynthesizedClosureReifier.ExpandWithConstraintDependencies(classTps)
+                    for classTp in classTps {
+                        promotableTypeParams.Add(classTp)
+                    }
+                }
+            }
+            if currentMethod != nil && !currentMethod.TypeParameters.IsDefaultOrEmpty {
+                for methodTp in currentMethod.TypeParameters {
+                    promotableTypeParams.Add(methodTp)
+                }
+            }
+
+            let collected = List[TypeParameterSymbol]()
+            if !existingPromoted.IsDefaultOrEmpty {
+                for tp in existingPromoted {
+                    collected.Add(tp)
+                }
+            }
+            for candidateType in candidateTypes {
+                if candidateType == nil || !TypeSymbol.ContainsTypeParameter(candidateType) {
+                    continue
+                }
+                TypeSymbol.CollectReferencedTypeParameters(candidateType, collected)
+            }
+            if collected.Count == 0 {
+                return true
+            }
+            if hostOwnerTypeParams.Count > 0 {
+                collected.RemoveAll((tp TypeParameterSymbol) -> hostOwnerTypeParams.Contains(tp))
+            }
+            SynthesizedClosureReifier.ExpandWithConstraintDependencies(collected)
+            if hostOwnerTypeParams.Count > 0 {
+                collected.RemoveAll((tp TypeParameterSymbol) -> hostOwnerTypeParams.Contains(tp))
+            }
+            let seen = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            collected.RemoveAll((tp TypeParameterSymbol) -> !seen.Add(tp))
+            for tp in collected {
+                if !promotableTypeParams.Contains(tp) {
+                    return false
+                }
+            }
+            // Match UserTokenResolver.TryPromoteNonCapturingGenericLambda's exact
+            // sort order: class TPs before method TPs, each by original ordinal.
+            collected.Sort(
+                (a TypeParameterSymbol, b TypeParameterSymbol) -> {
+                    let ak = if a.IsMethodTypeParameter {
+                        1
+                    } else {
+                        0
+                    }
+                    let bk = if b.IsMethodTypeParameter {
+                        1
+                    } else {
+                        0
+                    }
+                    return if ak != bk {
+                        ak - bk
+                    } else {
+                        a.Ordinal - b.Ordinal
+                    }
+                }
+            )
+            // Decline canonicalization if two distinct non-method TPs from nested
+            // generic owners collide on ordinal (tie order would be unstable).
+            for var i = 1; i < collected.Count; i++ {
+                let prev = collected[i - 1]
+                let cur = collected[i]
+                if prev.IsMethodTypeParameter == cur.IsMethodTypeParameter && prev.Ordinal == cur.Ordinal {
+                    return false
+                }
+            }
+            promotedTps = collected
+            tpSlots = Dictionary[TypeParameterSymbol, int32](collected.Count, ReferenceEqualityComparer.Instance)
+            for var i = 0; i < collected.Count; i++ {
+                tpSlots[collected[i]] = i
+            }
+            return true
         }
 
         private func FormatMethodTypeParameterConstraints(
