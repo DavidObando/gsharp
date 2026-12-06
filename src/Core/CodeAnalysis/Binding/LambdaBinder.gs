@@ -1173,6 +1173,30 @@ internal class LambdaBinder {
         return result
     }
 
+    /// Issue #6396: the call that supplies the target of [`syntax`](paramref): the
+    /// nearest enclosing call with an argument that is the literal under the value
+    /// wrappers overload resolution looks through
+    /// (cref:OverloadResolver.GetLambdaArgumentSyntax). Only such an argument takes
+    /// its target from a candidate of the call. Anywhere else (an assignment, a
+    /// collection or object initializer, another literal) the target comes from that
+    /// context, so there is no owning call.
+    /// @param syntax The function literal.
+    /// @returns The location of the owning call syntax, or `nil`.
+    private func GetOwningCallLocation(syntax LambdaExpressionSyntax) TextLocation? {
+        var node = syntax.Parent
+        while node != nil && !(node is CallExpressionSyntax) && !(node is StatementSyntax) {
+            node = node.Parent
+        }
+        if node is CallExpressionSyntax call {
+            for argument in call.Arguments {
+                if object.ReferenceEquals(OverloadResolver.GetLambdaArgumentSyntax(argument), syntax) {
+                    return call.Location
+                }
+            }
+        }
+        return nil
+    }
+
     private func BindLambdaExpressionCore(
         syntax LambdaExpressionSyntax,
         targetFunctionType FunctionTypeSymbol?,
@@ -1319,6 +1343,8 @@ internal class LambdaBinder {
                                 tupleParameterType
                             )
                         }
+                        // Issue #6396: a GS0159 for this call repeats this error.
+                        Diagnostics.MarkLambdaParameterMismatchSince(parameterMark, GetOwningCallLocation(syntax))
                         // Issue #5569: held as for an ordinary written parameter type.
                         if naturalTypeAvailable {
                             parameterTargetDiagnostics.AddRange(Diagnostics.VisibleSince(parameterMark))
@@ -1484,6 +1510,8 @@ internal class LambdaBinder {
                     } else {
                         Diagnostics.ReportCannotConvert(p.Type!!.Location, targetParameterType, parameterType)
                     }
+                    // Issue #6396: a GS0159 for this call repeats this error.
+                    Diagnostics.MarkLambdaParameterMismatchSince(parameterMark, GetOwningCallLocation(syntax))
                     if naturalTypeAvailable {
                         parameterTargetDiagnostics.AddRange(Diagnostics.VisibleSince(parameterMark))
                         Diagnostics.TruncateTo(parameterMark)

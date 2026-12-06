@@ -384,10 +384,96 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// (cref:SuppressMemberLookupCascadeIn{T}). The bag itself keeps
     /// those entries so (cref:Count) and (cref:TruncateTo) retain
     /// their exact meaning for the binder's speculative-rebind paths.
-    private func Visible() IEnumerable[Diagnostic] -> if cascadeSuppressed.Count == 0 && reboundSuppressed.Count == 0 {
-        cast[IEnumerable[Diagnostic]](diagnostics)
-    } else {
-        diagnostics.Where((d Diagnostic) -> !cascadeSuppressed.Contains(d) && !reboundSuppressed.Contains(d))
+    /// Issue #6396: the argument cascade (see (cref:IsArgumentCascade)) is
+    /// filtered here in the same way.
+    private func Visible() IEnumerable[Diagnostic] {
+        let unsuppressed = if cascadeSuppressed.Count == 0 && reboundSuppressed.Count == 0 {
+            cast[IEnumerable[Diagnostic]](diagnostics)
+        } else {
+            diagnostics.Where((d Diagnostic) -> !cascadeSuppressed.Contains(d) && !reboundSuppressed.Contains(d))
+        }
+        // Issue #6396: one pass finds the marked lambda parameter mismatches. A bag
+        // without one (the usual case) or without a GS0159 is returned as is, so
+        // reading it stays linear.
+        var mismatches List[Diagnostic]? = nil
+        var hasUnableToFindFunction = false
+        for diagnostic in unsuppressed {
+            if diagnostic.Id == DiagnosticDescriptors.UnableToFindFunction.Id {
+                hasUnableToFindFunction = true
+            } else if diagnostic.Severity == DiagnosticSeverity.Error && LambdaParameterMismatches.TryGetValue(
+                diagnostic,
+                out _
+            ) {
+                mismatches ??= List[Diagnostic]()
+                mismatches.Add(diagnostic)
+            }
+        }
+        if hasUnableToFindFunction && mismatches is {} marked {
+            return unsuppressed.Where((d Diagnostic) -> !IsArgumentCascade(d, marked)).ToList()
+        }
+        return unsuppressed
+    }
+
+    /// Issue #6396: marks the errors reported since [`startCount`](paramref) as
+    /// the rejection of an explicitly typed lambda parameter by the delegate
+    /// parameter of a candidate of the call at [`owningCall`](paramref). That
+    /// candidate exists, so a GS0159 for that call only repeats this error (see
+    /// (cref:IsArgumentCascade)). The mark and its call are kept on the
+    /// diagnostic itself, so they hold after the binder moves the diagnostic to
+    /// another bag or holds it for a literal target. A literal that is not a
+    /// call argument has no call to repeat, so nothing is marked.
+    /// @param startCount The diagnostic count before the parameter was reported.
+    /// @param owningCall The call whose argument list holds the literal.
+    internal func MarkLambdaParameterMismatchSince(startCount int32, owningCall TextLocation?) {
+        if owningCall == nil {
+            return
+        }
+        let call object = owningCall
+        let start = Math.Clamp(startCount, 0, diagnostics.Count)
+        for var i = start; i < diagnostics.Count; i++ {
+            if diagnostics[i].Severity == DiagnosticSeverity.Error {
+                LambdaParameterMismatches.AddOrUpdate(diagnostics[i], call)
+            }
+        }
+    }
+
+    /// Issue #6396: whether [`candidate`](paramref) is a GS0159 that only
+    /// repeats an explicitly typed lambda parameter mismatch in the same call.
+    /// A call reports GS0159 at the call syntax when no candidate takes its
+    /// arguments. When a lambda parameter mismatch (see
+    /// (cref:MarkLambdaParameterMismatchSince)) is reported strictly inside that
+    /// span, and the GS0159 lies within the call that owns the literal, a
+    /// candidate exists and the lambda is why it does not apply, so GS0159
+    /// would name a function that exists. A GS0159 for an enclosing call is
+    /// not within the owning call, so it is kept. Every call path that reports
+    /// GS0159 shares this rule. Other errors inside the call, such as an unknown
+    /// type argument or a lambda arity mismatch, keep GS0159. As with
+    /// (cref:SuppressMemberLookupCascadeIn{T}), the entry stays in the bag, so
+    /// (cref:Count), (cref:TruncateTo) and (cref:HasErrorSince), and so every
+    /// binding decision, are unchanged.
+    /// @param candidate The diagnostic to test.
+    /// @param mismatches The visible marked mismatches of the bag.
+    /// @returns `true` when the diagnostic is hidden as a cascade.
+    private func IsArgumentCascade(candidate Diagnostic, mismatches List[Diagnostic]) bool {
+        if candidate.Id != DiagnosticDescriptors.UnableToFindFunction.Id {
+            return false
+        }
+        let owner = candidate.Location
+        for other in mismatches {
+            if !LambdaParameterMismatches.TryGetValue(other, out var marked) {
+                continue
+            }
+            if marked is TextLocation call && object.ReferenceEquals(other.Location.Text, owner.Text) &&
+                object.ReferenceEquals(call.Text, owner.Text) &&
+                other.Location.Span.Start >= owner.Span.Start &&
+                other.Location.Span.End <= owner.Span.End &&
+                other.Location.Span.Length < owner.Span.Length &&
+                owner.Span.Start >= call.Span.Start &&
+                owner.Span.End <= call.Span.End {
+                return true
+            }
+        }
+        return false
     }
 
     private func Add(diagnostic Diagnostic) {
@@ -1146,6 +1232,12 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     }
 
     shared {
+        // Issue #6396: the diagnostics that (cref:MarkLambdaParameterMismatchSince) marked.
+        private let LambdaParameterMismatches ConditionalWeakTable[Diagnostic, object] = ConditionalWeakTable[
+            Diagnostic,
+            object
+        ]()
+
         internal let EquivalenceComparer IEqualityComparer[Diagnostic] = EqualityComparer[Diagnostic].Create(
             (left Diagnostic?, right Diagnostic?) -> object.ReferenceEquals(left, right) ||
                 (left != nil && right != nil && AreEquivalent(left, right)),
