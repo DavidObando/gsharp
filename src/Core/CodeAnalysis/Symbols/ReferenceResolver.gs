@@ -757,6 +757,14 @@ class ReferenceResolver : IDisposable {
             return LoadFromBytes(path)
         }
 
+        internal func LoadReference(path string, capturedBytes[]?uint8) Assembly {
+            AddProbeDirectory(path)
+            if capturedBytes != nil {
+                return LoadFromCapturedBytes(Path.GetFullPath(path), capturedBytes)
+            }
+            return LoadFromBytes(path)
+        }
+
         // Issue #3818: a reference reused from the host context (rather than
         // loaded here) still contributes its directory, so a private
         // dependency sitting beside it stays resolvable from this context.
@@ -2646,6 +2654,8 @@ class ReferenceResolver : IDisposable {
                     return nil
                 } catch (error DirectoryNotFoundException) {
                     return nil
+                } catch (error UnauthorizedAccessException) {
+                    return nil
                 }
             }
             return nil
@@ -2903,7 +2913,7 @@ class ReferenceResolver : IDisposable {
                         if reused != nil {
                             runtimeContext.AddProbeDirectory(fullPath)
                         }
-                        reused ?? runtimeContext.LoadReference(fullPath)
+                        reused ?? runtimeContext.LoadReference(fullPath, explicitBytes)
                     }
                     RegisterAssemblyOriginalPath(assembly, fullPath)
                     runtimeAssemblies.Add(assembly)
@@ -4205,7 +4215,7 @@ class ReferenceResolver : IDisposable {
                         if MetadataTypeNameReader.TryReadAllNames(externalImage, defined, forwarded, publicNested) {
                             return AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, nil)
                         }
-                    } catch (IOException) { }
+                    } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 }
                 return AssemblyTypeNames(
                     List[string](),
