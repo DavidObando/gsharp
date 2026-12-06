@@ -999,10 +999,8 @@ public static class Probe {
     }
 
     @Fact
-    func Issue6399_SharedReferenceImages_TruncatedRead_ThrowsEndOfStream_AndDoesNotCachePartialImage() {
-        let baseDir = Path.Combine(AppContext.BaseDirectory, "shared-ref-6399-trunc", Guid.NewGuid().ToString("N"))
-
-        // 1. Cold miss truncation (`ReadStreamBytes`): must throw EndOfStreamException and not populate cache.
+    func Issue6399_SharedReferenceImages_ColdMissTruncatedRead_ThrowsEndOfStream_AndDoesNotCache() {
+        let baseDir = Path.Combine(AppContext.BaseDirectory, "shared-ref-6399-trunc-cold", Guid.NewGuid().ToString("N"))
         let coldPath = Path.Combine(baseDir, "ColdTruncated.dll")
         let coldPayload = [1024]uint8
         for var i = 0; i < coldPayload.Length; i++ {
@@ -1017,9 +1015,15 @@ public static class Probe {
             }
         )
         Assert.False(ReferenceResolver.ContainsSharedReferenceImageEntry(coldPath))
+    }
 
-        // 2. Candidate-verify early-EOF truncation (`VerifyOrReadReferenceBytes` loop): must throw
-        // EndOfStreamException and leave the previously cached full image intact.
+    @Fact
+    func Issue6399_SharedReferenceImages_CandidateVerifyTruncatedRead_ThrowsEndOfStream_AndPreservesCache() {
+        let baseDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "shared-ref-6399-trunc-verify",
+            Guid.NewGuid().ToString("N")
+        )
         let verifyPath = Path.Combine(baseDir, "VerifyTruncated.dll")
         let fullBytes = [4096]uint8
         for var i = 0; i < fullBytes.Length; i++ {
@@ -1046,9 +1050,16 @@ public static class Probe {
             (p string) -> cast[Stream](MemoryStream(fullBytes, writable: false))
         )
         Assert.Same(cachedFull, afterVerifyTruncate)
+        GC.KeepAlive(cachedFull)
+    }
 
-        // 3. Mismatch followed by truncation (`ReadRemainingAfterMismatch`): must throw
-        // EndOfStreamException and leave the previously cached full image intact.
+    @Fact
+    func Issue6399_SharedReferenceImages_MismatchTruncatedRead_ThrowsEndOfStream_AndPreservesCache() {
+        let baseDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "shared-ref-6399-trunc-mismatch",
+            Guid.NewGuid().ToString("N")
+        )
         let mismatchPath = Path.Combine(baseDir, "MismatchTruncated.dll")
         let largeFull = [70000]uint8
         for var i = 0; i < largeFull.Length; i++ {
@@ -1075,18 +1086,54 @@ public static class Probe {
             (p string) -> cast[Stream](MemoryStream(largeFull, writable: false))
         )
         Assert.Same(cachedLarge, afterMismatchTruncate)
-        GC.KeepAlive(cachedFull)
         GC.KeepAlive(cachedLarge)
+    }
+
+    @Fact
+    func Issue6399_SharedReferenceImages_LengthDropBeforeRead_ThrowsEndOfStream_AndDoesNotCache() {
+        let baseDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "shared-ref-6399-trunc-len-drop",
+            Guid.NewGuid().ToString("N")
+        )
+        let dropPath = Path.Combine(baseDir, "LengthDropTruncated.dll")
+        let shortPayload = [1024]uint8
+        for var i = 0; i < shortPayload.Length; i++ {
+            shortPayload[i] = uint8((i * 3) & 0xff)
+        }
+        // First Length query reports 4096; any subsequent Length query drops to 1024.
+        Assert.Throws[EndOfStreamException](
+            func () object? {
+                return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+                    dropPath,
+                    (p string) -> cast[Stream](
+                        TruncatingStream(
+                            shortPayload,
+                            reportedLength: 4096,
+                            subsequentLength: int64(shortPayload.Length)
+                        )
+                    )
+                )
+            }
+        )
+        Assert.False(ReferenceResolver.ContainsSharedReferenceImageEntry(dropPath))
     }
 
     private class TruncatingStream : Stream {
         private let payload[]uint8
-        private let reportedLength int64
+        private let initialLength int64
+        private let subsequentLength int64
+        private var lengthQueries int32
         private var position int64
 
-        init(payload[]uint8, reportedLength int64) {
+        init(payload[]uint8, reportedLength int64, subsequentLength int64 = -1) {
             this.payload = payload
-            this.reportedLength = reportedLength
+            this.initialLength = reportedLength
+            this.subsequentLength = if subsequentLength >= 0 {
+                subsequentLength
+            } else {
+                reportedLength
+            }
         }
 
         override prop CanRead bool -> true
@@ -1095,7 +1142,16 @@ public static class Probe {
 
         override prop CanWrite bool -> false
 
-        override prop Length int64 -> reportedLength
+        override prop Length int64 {
+            get {
+                lengthQueries++
+                return if lengthQueries == 1 {
+                    initialLength
+                } else {
+                    subsequentLength
+                }
+            }
+        }
 
         override prop Position int64 {
             get -> position

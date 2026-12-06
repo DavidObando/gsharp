@@ -1710,7 +1710,7 @@ class ReferenceResolver : IDisposable {
                 using let stream = openStream(fullPath)
                 let initialLength = stream.Length
                 if candidate == nil || initialLength != int64(candidate.Length) {
-                    return ReadStreamBytes(stream)
+                    return ReadStreamBytes(stream, initialLength)
                 }
                 let bufferSize = if candidate.Length == 0 {
                     1
@@ -1815,8 +1815,7 @@ class ReferenceResolver : IDisposable {
                 return ms.ToArray()
             }
 
-            private func ReadStreamBytes(stream Stream)[]uint8 {
-                let initialLength = stream.Length
+            private func ReadStreamBytes(stream Stream, initialLength int64)[]uint8 {
                 if initialLength > int64(int32.MaxValue) {
                     throw IOException("Reference assembly image exceeds maximum supported size.")
                 }
@@ -1852,7 +1851,7 @@ class ReferenceResolver : IDisposable {
                     FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete
                 )
-                return ReadStreamBytes(stream)
+                return ReadStreamBytes(stream, stream.Length)
             }
         }
     }
