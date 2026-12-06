@@ -2209,8 +2209,26 @@ internal class LambdaBinder {
         } else {
             default(ImmutableArray[TypeSymbol?])
         }
+        let declaringOwnerType TypeSymbol? = if !closesStaticReceiver {
+            let rawOwner = group.Receiver?.Type ?? group.DeclaringTypeSymbol
+            if rawOwner is ByRefTypeSymbol byRefOwner {
+                byRefOwner.PointeeType
+            } else {
+                rawOwner
+            }
+        } else {
+            default(TypeSymbol?)
+        }
         let GetAdaptedParameterType = func (paramIndex int32, closedParameter ParameterInfo) TypeSymbol {
             if openMethodForSymbolic != nil && paramIndex < openParametersForSymbolic.Length {
+                if declaringOwnerType != nil {
+                    return MemberLookup.GetClrMethodParameterTypeSymbol(
+                        declaringOwnerType,
+                        method,
+                        paramIndex,
+                        effectiveMethodArgsForSymbolic
+                    )
+                }
                 return MemberLookup.GetClrOpenParameterTypeSymbol(
                     openParametersForSymbolic[paramIndex],
                     openMethodForSymbolic.DeclaringType,
@@ -2218,6 +2236,9 @@ internal class LambdaBinder {
                     openMethodForSymbolic,
                     effectiveMethodArgsForSymbolic
                 )
+            }
+            if declaringOwnerType != nil {
+                return MemberLookup.GetClrMethodParameterTypeSymbol(declaringOwnerType, method, paramIndex)
             }
             return ClrNullability.GetParameterTypeSymbol(closedParameter)
         }
@@ -2341,12 +2362,18 @@ internal class LambdaBinder {
         let methodReturnType = if method.ReturnType.IsSameAs(typeof(Void)) {
             TypeSymbol.Void
         } else if openMethodForSymbolic != nil {
-            MemberLookup.GetClrOpenMethodReturnTypeSymbol(
-                openMethodForSymbolic,
-                openMethodForSymbolic.DeclaringType,
-                ImmutableArray[TypeSymbol].Empty,
-                effectiveMethodArgsForSymbolic
-            )
+            if declaringOwnerType != nil {
+                MemberLookup.GetClrMethodReturnTypeSymbol(declaringOwnerType, method, effectiveMethodArgsForSymbolic)
+            } else {
+                MemberLookup.GetClrOpenMethodReturnTypeSymbol(
+                    openMethodForSymbolic,
+                    openMethodForSymbolic.DeclaringType,
+                    ImmutableArray[TypeSymbol].Empty,
+                    effectiveMethodArgsForSymbolic
+                )
+            }
+        } else if declaringOwnerType != nil {
+            MemberLookup.GetClrMethodReturnTypeSymbol(declaringOwnerType, method)
         } else {
             ClrNullability.GetReturnTypeSymbol(method)
         }

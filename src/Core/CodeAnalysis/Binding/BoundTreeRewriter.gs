@@ -2451,9 +2451,11 @@ abstract class BoundTreeRewriter {
                     expression: "node.DelegateType"
                 ),
                 node.SymbolicMethodTypeArguments
-            )
+            ){DeclaringTypeSymbol = node.DeclaringTypeSymbol}
         } else {
-            BoundClrMethodGroupExpression(node.Syntax, receiver, node.DeclaringType, node.MethodName, node.Candidates)
+            BoundClrMethodGroupExpression(node.Syntax, receiver, node.DeclaringType, node.MethodName, node.Candidates){
+                DeclaringTypeSymbol = node.DeclaringTypeSymbol
+            }
         }
     }
 

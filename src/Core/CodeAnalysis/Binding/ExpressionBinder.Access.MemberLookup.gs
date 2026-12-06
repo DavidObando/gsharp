@@ -907,7 +907,7 @@ internal partial class ExpressionBinder {
                                 classSymbol.ClassType,
                                 ne.IdentifierToken.ValueText,
                                 staticMethods
-                            )
+                            ){DeclaringTypeSymbol = classSymbol.ConstructedReceiver}
                         }
                         if TryBindImportedStaticExtensionPropertyRead(classSymbol, ne, out var staticExtProp) {
                             return staticExtProp
