@@ -332,6 +332,137 @@ Console.WriteLine((interpLegacy.Length > 0).ToString())
         }
     }
 
+    @Fact
+    func ObliviousEventSubscription_StaticAndInstanceHandlers_PreserveDelegateEqualityAndNilChecks() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_events_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "ObliviousEventEquality.dll")
+            let log = Compile(tempDir, "ObliviousEventEquality.gs", `package P
+import System
+import NonGenericNullabilityControl
+import ObliviousNonGenericControl
+
+func MakeStaticHandler() LegacyEventHandler -> Api.HandleNonNull
+
+func UnsubscribeStatic() {
+    LegacyEventSource.OnText -= Api.HandleNonNull
+}
+
+func MakeInstanceHandler(holder PlainHolder) LegacyEventHandler -> holder.HandleInstanceNonNull
+
+func UnsubscribeInstance(src LegacyEventInstance, holder PlainHolder) {
+    src.OnText -= holder.HandleInstanceNonNull
+}
+
+func CheckThrows(name string, action () -> void) {
+    try {
+        action()
+        Console.WriteLine(name + ":NO_THROW")
+    } catch (ex NullReferenceException) {
+        Console.WriteLine(name + ":NRE")
+    }
+}
+
+let s1 LegacyEventHandler = Api.HandleNonNull
+let s2 LegacyEventHandler = MakeStaticHandler()
+Console.WriteLine("static-eq:" + s1.Equals(s2).ToString())
+
+LegacyEventSource.OnText += Api.HandleNonNull
+LegacyEventSource.Raise("abc")
+Console.WriteLine("static-hits-1:" + Api.StaticEventHits.ToString())
+CheckThrows("static-nil", () -> {
+    LegacyEventSource.Raise(nil)
+})
+UnsubscribeStatic()
+LegacyEventSource.Raise("zzzz")
+Console.WriteLine("static-hits-2:" + Api.StaticEventHits.ToString())
+
+let holder1 = PlainHolder()
+let holder2 = PlainHolder()
+let i1 LegacyEventHandler = holder1.HandleInstanceNonNull
+let i2 LegacyEventHandler = MakeInstanceHandler(holder1)
+let i3 LegacyEventHandler = holder2.HandleInstanceNonNull
+Console.WriteLine("inst-eq-same:" + i1.Equals(i2).ToString())
+Console.WriteLine("inst-eq-diff:" + i1.Equals(i3).ToString())
+
+let ev = LegacyEventInstance()
+ev.OnText += holder1.HandleInstanceNonNull
+ev.Raise("hi")
+Console.WriteLine("inst-hits-1:" + holder1.InstanceHits.ToString())
+CheckThrows("inst-nil", () -> {
+    ev.Raise(nil)
+})
+UnsubscribeInstance(ev, holder1)
+ev.Raise("zzzz")
+Console.WriteLine("inst-hits-2:" + holder1.InstanceHits.ToString())
+`, exePath, "/target:exe", "/reference:" + libPath, "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "ObliviousEventEquality must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{libPath, obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "ObliviousEventEquality must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{
+                    "static-eq:True",
+                    "static-hits-1:3",
+                    "static-nil:NRE",
+                    "static-hits-2:3",
+                    "inst-eq-same:True",
+                    "inst-eq-diff:False",
+                    "inst-hits-1:2",
+                    "inst-nil:NRE",
+                    "inst-hits-2:2"
+                },
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func AllowNullMethodGroupInput_AcceptsNullableAndObliviousDelegatesWithoutThrowing() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_allownull_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "AllowNullInputs.dll")
+            let log = Compile(tempDir, "AllowNullInputs.gs", `package P
+import System
+import NonGenericNullabilityControl
+import ObliviousNonGenericControl
+
+let nullableStatic Func[string?, string] = Api.AcceptAllowNull
+let obliviousStatic LegacyAllowNullDelegate = Api.AcceptAllowNull
+let holder = PlainHolder()
+let nullableInst Func[string?, string] = holder.AcceptInstanceAllowNull
+let obliviousInst LegacyAllowNullDelegate = holder.AcceptInstanceAllowNull
+let interpAllowNull = "${Api.AcceptAllowNull}"
+
+Console.WriteLine(nullableStatic(nil))
+Console.WriteLine(nullableStatic("hi"))
+Console.WriteLine(obliviousStatic(nil))
+Console.WriteLine(obliviousStatic("ok"))
+Console.WriteLine(nullableInst(nil))
+Console.WriteLine(obliviousInst(nil))
+Console.WriteLine((interpAllowNull.Length > 0).ToString())
+`, exePath, "/target:exe", "/reference:" + libPath, "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "AllowNullInputs must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{libPath, obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "AllowNullInputs must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{"<allow-null>", "hi", "<allow-null>", "ok", "<inst-allow-null>", "<inst-allow-null>", "True"},
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -450,6 +581,7 @@ let bad Func[List[string]] = LegacyApi.GetLegacyList
         private const EnabledProducerSource string = `#nullable enable
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 
 namespace NonGenericNullabilityControl;
 
@@ -469,9 +601,15 @@ public delegate void ProduceNullableOut(out string? value);
 
 public static class Api
 {
+    public static int StaticEventHits;
+
     public static string? NonGenericEcho(string value) => null;
 
     public static string StrictEcho(string value) => "strict:" + value;
+
+    public static void HandleNonNull(string value) => StaticEventHits += value.Length;
+
+    public static string AcceptAllowNull([AllowNull] string value) => value ?? "<allow-null>";
 
     public static string TakeNullable(string? value) => value ?? "<nil>";
 
@@ -506,9 +644,15 @@ public static class StringExtensions
 
 public sealed class PlainHolder
 {
+    public int InstanceHits;
+
     public string? GetMaybe() => null;
 
     public void AcceptNonNull(string value) { }
+
+    public void HandleInstanceNonNull(string value) => InstanceHits += value.Length;
+
+    public string AcceptInstanceAllowNull([AllowNull] string value) => value ?? "<inst-allow-null>";
 }
 
 public sealed class Box<T>
@@ -531,6 +675,24 @@ using System.Collections.Generic;
 namespace ObliviousNonGenericControl;
 
 public delegate string LegacyEchoDelegate(string value);
+
+public delegate string LegacyAllowNullDelegate(string value);
+
+public delegate void LegacyEventHandler(string value);
+
+public static class LegacyEventSource
+{
+    public static event LegacyEventHandler OnText;
+
+    public static void Raise(string value) => OnText?.Invoke(value);
+}
+
+public sealed class LegacyEventInstance
+{
+    public event LegacyEventHandler OnText;
+
+    public void Raise(string value) => OnText?.Invoke(value);
+}
 
 public static class LegacyApi
 {

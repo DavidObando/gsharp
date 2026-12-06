@@ -2248,27 +2248,35 @@ internal class LambdaBinder {
             default(TypeSymbol?)
         }
         let GetAdaptedParameterType = func (paramIndex int32, closedParameter ParameterInfo) TypeSymbol {
+            var paramType TypeSymbol
+            var effectiveParamInfo ParameterInfo = closedParameter
             if openMethodForSymbolic != nil && paramIndex < openParametersForSymbolic.Length {
-                if declaringOwnerType != nil {
-                    return MemberLookup.GetClrMethodParameterTypeSymbol(
+                effectiveParamInfo = openParametersForSymbolic[paramIndex]
+                paramType = if declaringOwnerType != nil {
+                    MemberLookup.GetClrMethodParameterTypeSymbol(
                         declaringOwnerType,
                         method,
                         paramIndex,
                         effectiveMethodArgsForSymbolic
                     )
+                } else {
+                    MemberLookup.GetClrOpenParameterTypeSymbol(
+                        effectiveParamInfo,
+                        openMethodForSymbolic.DeclaringType,
+                        ImmutableArray[TypeSymbol].Empty,
+                        openMethodForSymbolic,
+                        effectiveMethodArgsForSymbolic
+                    )
                 }
-                return MemberLookup.GetClrOpenParameterTypeSymbol(
-                    openParametersForSymbolic[paramIndex],
-                    openMethodForSymbolic.DeclaringType,
-                    ImmutableArray[TypeSymbol].Empty,
-                    openMethodForSymbolic,
-                    effectiveMethodArgsForSymbolic
-                )
+            } else if declaringOwnerType != nil {
+                paramType = MemberLookup.GetClrMethodParameterTypeSymbol(declaringOwnerType, method, paramIndex)
+            } else {
+                paramType = ClrNullability.GetParameterTypeSymbol(closedParameter)
             }
-            if declaringOwnerType != nil {
-                return MemberLookup.GetClrMethodParameterTypeSymbol(declaringOwnerType, method, paramIndex)
+            if !effectiveParamInfo.ParameterType.IsByRef && ClrNullability.HasAllowNull(effectiveParamInfo) {
+                paramType = NullabilityImportRule.ApplyAllowNullInput(paramType)
             }
-            return ClrNullability.GetParameterTypeSymbol(closedParameter)
+            return paramType
         }
         let methodReturnType = if method.ReturnType.IsSameAs(typeof(Void)) {
             TypeSymbol.Void
@@ -2372,12 +2380,16 @@ internal class LambdaBinder {
                 cast[BoundExpression](BoundConversionExpression(nil, targetType, value))
             }
         }
-        let adapterParameters = ImmutableArray.CreateBuilder[ParameterSymbol](targetFunctionType.ParameterTypes.Length)
+        let adapterParameters = ImmutableArray.CreateBuilder[ParameterSymbol](
+            targetFunctionType.ParameterTypes.Length + 1
+        )
         let arguments = ImmutableArray.CreateBuilder[BoundExpression](logicalParameterCount)
         let argumentRefKinds = ImmutableArray.CreateBuilder[RefKind](logicalParameterCount)
         var receiverTemp LocalVariableSymbol? = nil
         var receiverInitializer BoundExpression? = group.Receiver
         var adapterReceiver BoundExpression? = group.Receiver
+        var closedFirstArgument BoundExpression? = nil
+        var closedReceiverParamType TypeSymbol? = nil
         if group.Receiver is {} groupReceiver {
             let capturedReceiverType = if closesStaticReceiver {
                 GetAdaptedParameterType(0, methodParameters[0])
@@ -2387,13 +2399,26 @@ internal class LambdaBinder {
             if closesStaticReceiver {
                 receiverInitializer = ConvertAdaptedSlot(groupReceiver, capturedReceiverType)
             }
-            let temp = LocalVariableSymbol(
-                "<method_group_receiver${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
-                isReadOnly: true,
+            let canUseClosedFirstArg = !hasHiddenContext && !ReflectionMetadataEmitter.IsValueTypeSymbol(
                 capturedReceiverType
-            )
-            receiverTemp = temp
-            adapterReceiver = BoundVariableExpression(nil, temp)
+            ) &&
+                !(capturedReceiverType is TypeParameterSymbol) &&
+                !(closesStaticReceiver && methodRefKinds.Length > 0 && methodRefKinds[0] != RefKind.None)
+            if canUseClosedFirstArg {
+                let recvParam = ParameterSymbol("recv", capturedReceiverType, declaringSyntax: group.Syntax)
+                adapterParameters.Add(recvParam)
+                adapterReceiver = BoundVariableExpression(nil, recvParam)
+                closedFirstArgument = receiverInitializer
+                closedReceiverParamType = capturedReceiverType
+            } else {
+                let temp = LocalVariableSymbol(
+                    "<method_group_receiver${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
+                    isReadOnly: true,
+                    capturedReceiverType
+                )
+                receiverTemp = temp
+                adapterReceiver = BoundVariableExpression(nil, temp)
+            }
         }
         if closesStaticReceiver {
             let receiverRefKind = methodRefKinds[0]
@@ -2487,20 +2512,117 @@ internal class LambdaBinder {
             cast[BoundStatement](BoundReturnStatement(nil, ConvertAdaptedSlot(call, targetFunctionType.ReturnType)))
         }
         let body = statement as BoundBlockStatement ?? BoundBlockStatement(nil, ImmutableArray.Create(statement))
+        let needsLexicalOwner = method.IsFamily || method.IsFamilyOrAssembly || method.IsFamilyAndAssembly
+        let adapterLexicalOwner TypeSymbol? = if needsLexicalOwner {
+            getCurrentFunction()?.LexicalEnclosingType
+        } else {
+            default(TypeSymbol?)
+        }
+        let builtAdapterParams = adapterParameters.ToImmutable()
         let function = FunctionSymbol(
             "<method_group_adapter${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
-            adapterParameters.MoveToImmutable(),
+            builtAdapterParams,
             targetFunctionType.ReturnType,
             $package: getCurrentFunction()?.Package
-        ){LexicalEnclosingType = getCurrentFunction()?.LexicalEnclosingType, ReturnRefKind = returnRefKind}
+        ){LexicalEnclosingType = adapterLexicalOwner, ReturnRefKind = returnRefKind}
         let captured = CollectCapturedVariables(body, function)
+        var canonicalAdapterKey string? = nil
+        if !hasHiddenContext && captured.IsEmpty && adapterLexicalOwner == nil && !TypeSymbol.ContainsTypeParameter(
+            targetFunctionType
+        ) &&
+            !TypeSymbol.ContainsTypeParameter(methodReturnType) &&
+            (closedReceiverParamType == nil || !TypeSymbol.ContainsTypeParameter(closedReceiverParamType)) {
+            var hasOpenParamType = false
+            for p in builtAdapterParams {
+                if TypeSymbol.ContainsTypeParameter(p.Type) {
+                    hasOpenParamType = true
+                    break
+                }
+            }
+            if !hasOpenParamType && !group.SymbolicMethodTypeArguments.IsDefaultOrEmpty {
+                for symArg in group.SymbolicMethodTypeArguments {
+                    if symArg != nil && TypeSymbol.ContainsTypeParameter(symArg) {
+                        hasOpenParamType = true
+                        break
+                    }
+                }
+            }
+            if !hasOpenParamType {
+                let keyParts = List[string]()
+                keyParts.Add(method.DeclaringType?.AssemblyQualifiedName ?? method.DeclaringType?.FullName ?? "")
+                keyParts.Add(method.Name)
+                keyParts.Add(
+                    if method.IsStatic {
+                        "S"
+                    } else {
+                        "I"
+                    }
+                )
+                keyParts.Add(
+                    if closesStaticReceiver {
+                        "CS"
+                    } else {
+                        "N"
+                    }
+                )
+                keyParts.Add(
+                    if closedReceiverParamType != nil {
+                        SymbolDisplay.FormatTypeWithInnerNullability(closedReceiverParamType)
+                    } else {
+                        ""
+                    }
+                )
+                for rawParam in method.GetParameters() {
+                    keyParts.Add(rawParam.ParameterType.AssemblyQualifiedName ?? rawParam.ParameterType.FullName ?? "")
+                }
+                keyParts.Add("->")
+                keyParts.Add(method.ReturnType.AssemblyQualifiedName ?? method.ReturnType.FullName ?? "")
+                if method.IsGenericMethod {
+                    keyParts.Add("G")
+                    for ga in method.GetGenericArguments() {
+                        keyParts.Add(ga.AssemblyQualifiedName ?? ga.FullName ?? "")
+                    }
+                }
+                if !group.SymbolicMethodTypeArguments.IsDefaultOrEmpty {
+                    keyParts.Add("SG")
+                    for symArg in group.SymbolicMethodTypeArguments {
+                        keyParts.Add(
+                            if symArg != nil {
+                                SymbolDisplay.FormatTypeWithInnerNullability(symArg)
+                            } else {
+                                ""
+                            }
+                        )
+                    }
+                }
+                keyParts.Add("AP")
+                for var i = 0; i < builtAdapterParams.Length; i++ {
+                    keyParts.Add(
+                        "${builtAdapterParams[i].RefKind}:${SymbolDisplay.FormatTypeWithInnerNullability(builtAdapterParams[i].Type)}"
+                    )
+                }
+                keyParts.Add("MP")
+                for var i = 0; i < methodParameters.Length; i++ {
+                    keyParts.Add(
+                        "${methodRefKinds[i]}:${SymbolDisplay.FormatTypeWithInnerNullability(GetAdaptedParameterType(i, methodParameters[i]))}"
+                    )
+                }
+                keyParts.Add("MR")
+                keyParts.Add("$returnRefKind:${SymbolDisplay.FormatTypeWithInnerNullability(methodReturnType)}")
+                keyParts.Add("TR")
+                keyParts.Add(
+                    "$returnRefKind:${SymbolDisplay.FormatTypeWithInnerNullability(targetFunctionType.ReturnType)}"
+                )
+                canonicalAdapterKey = string.Join("|", keyParts)
+            }
+        }
         let adapter BoundExpression = BoundFunctionLiteralExpression(
             group.Syntax,
             function,
             targetFunctionType,
             body,
             captured
-        )
+        ){ClosedFirstArgument = closedFirstArgument, CanonicalAdapterKey = canonicalAdapterKey}
         return if receiverTemp == nil {
             adapter
         } else {
@@ -4816,6 +4938,9 @@ internal class LambdaBinder {
         }
 
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
+            if node.ClosedFirstArgument != nil {
+                this.RewriteExpression(node.ClosedFirstArgument)
+            }
             this.RecordNestedBodyFunctionReferences(node.Function)
             this.RecordDirectReferencesFrom(node.Function, node.CapturedVariables)
             // Issue #503 follow-up: a nested function literal's captures

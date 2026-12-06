@@ -3393,7 +3393,9 @@ internal class ConversionClassifier {
                 argIndex int32,
                 candidateSymbolicArgs ImmutableArray[TypeSymbol?]
             ) bool {
-                let substitutedParam TypeSymbol = if closedCandidate.IsGenericMethod {
+                var substitutedParam TypeSymbol
+                var parameterInfo ParameterInfo
+                if closedCandidate.IsGenericMethod {
                     let openMethodForSig = if closedCandidate.IsGenericMethodDefinition {
                         closedCandidate
                     } else {
@@ -3403,8 +3405,9 @@ internal class ConversionClassifier {
                     if argIndex < 0 || argIndex >= openParametersForSig.Length {
                         return false
                     }
+                    parameterInfo = openParametersForSig[argIndex]
                     let effectiveMethodArgsForSig = BuildEffectiveMethodArgs(closedCandidate, candidateSymbolicArgs)
-                    if declaringOwnerType != nil {
+                    substitutedParam = if declaringOwnerType != nil {
                         MemberLookup.GetClrMethodParameterTypeSymbol(
                             declaringOwnerType,
                             closedCandidate,
@@ -3413,7 +3416,7 @@ internal class ConversionClassifier {
                         )
                     } else {
                         MemberLookup.GetClrOpenParameterTypeSymbol(
-                            openParametersForSig[argIndex],
+                            parameterInfo,
                             openMethodForSig.DeclaringType,
                             ImmutableArray[TypeSymbol].Empty,
                             openMethodForSig,
@@ -3425,11 +3428,15 @@ internal class ConversionClassifier {
                     if argIndex < 0 || argIndex >= closedParametersForSig.Length {
                         return false
                     }
-                    if declaringOwnerType != nil {
+                    parameterInfo = closedParametersForSig[argIndex]
+                    substitutedParam = if declaringOwnerType != nil {
                         MemberLookup.GetClrMethodParameterTypeSymbol(declaringOwnerType, closedCandidate, argIndex)
                     } else {
-                        ClrNullability.GetParameterTypeSymbol(closedParametersForSig[argIndex])
+                        ClrNullability.GetParameterTypeSymbol(parameterInfo)
                     }
+                }
+                if !parameterInfo.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameterInfo) {
+                    substitutedParam = NullabilityImportRule.ApplyAllowNullInput(substitutedParam)
                 }
                 if closesExtensionReceiver && argIndex == 0 {
                     if group.Receiver is {} extReceiverForSig {

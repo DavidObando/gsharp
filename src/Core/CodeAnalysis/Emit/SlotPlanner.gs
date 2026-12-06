@@ -762,6 +762,9 @@ internal class SlotPlanner {
                 return
             }
             this.sink.Add(lambda)
+            if lambda.ClosedFirstArgument != nil {
+                this.VisitExpression(lambda.ClosedFirstArgument)
+            }
             this.VisitStatement(lambda.Body)
         }
 

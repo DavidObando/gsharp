@@ -212,6 +212,10 @@ internal class ReflectionMetadataEmitter {
         FunctionSymbol,
         BoundBlockStatement
     ]()
+    internal let canonicalAdapterFunctions Dictionary[FunctionSymbol, FunctionSymbol] = Dictionary[
+        FunctionSymbol,
+        FunctionSymbol
+    ](ReferenceEqualityComparer.Instance)
 
     // Issue #1336: cached TypeSpec for the `unmanaged` constraint's
     // modreq-decorated System.ValueType GenericParamConstraint. Built lazily and
@@ -1241,7 +1245,19 @@ internal class ReflectionMetadataEmitter {
         // closure classes that fold into the existing class TypeDef/method/
         // field row planning. The host package for both is the entry-point
         // package (which always exists for compilable programs that run).
-        let lambdaLiterals = this.methodBodyPlanner.CollectFunctionLiterals()
+        let collectedLambdaLiterals = this.methodBodyPlanner.CollectFunctionLiterals()
+        let canonicalAdaptersByKey = Dictionary[string, FunctionSymbol](StringComparer.Ordinal)
+        let lambdaLiterals = List[BoundFunctionLiteralExpression](collectedLambdaLiterals.Count)
+        for literal in collectedLambdaLiterals {
+            if literal.CanonicalAdapterKey is {} adapterKey && literal.CapturedVariables.IsEmpty {
+                if canonicalAdaptersByKey.TryGetValue(adapterKey, out var existingAdapter) {
+                    this.canonicalAdapterFunctions[literal.Function] = existingAdapter
+                    continue
+                }
+                canonicalAdaptersByKey[adapterKey] = literal.Function
+            }
+            lambdaLiterals.Add(literal)
+        }
         let goStatements = this.methodBodyPlanner.CollectGoStatements()
         let hostPackageGuess PackageSymbol? = this.emitCtx.Program.EntryPoint?.Package ??
             this.emitCtx.Program.EntryPointPackage ??

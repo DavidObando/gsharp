@@ -141,9 +141,13 @@ abstract class BoundTreeWalker {
             BoundNodeKind.TypeOfExpression,
             BoundNodeKind.SizeOfExpression,
             BoundNodeKind.FunctionPointerFromMethodExpression,
-            BoundNodeKind.FunctionLiteralExpression,
             BoundNodeKind.StateMachineAwaitOnCompleted,
             BoundNodeKind.StateMachineBuilderMoveNext { }
+            case BoundNodeKind.FunctionLiteralExpression {
+                if (cast[BoundFunctionLiteralExpression](node)).ClosedFirstArgument is {} closedArg {
+                    VisitExpression(closedArg)
+                }
+            }
             case BoundNodeKind.MethodGroupExpression {
                 VisitMethodGroupExpression(cast[BoundMethodGroupExpression](node))
             }

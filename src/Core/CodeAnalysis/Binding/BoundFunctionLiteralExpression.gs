@@ -96,4 +96,19 @@ class BoundFunctionLiteralExpression : BoundExpression {
     /// (cref:CapturedVariables) widens) does not report it a second
     /// time.
     internal prop EnclosingTypeParameterDiagnosticReported bool
+
+    /// Gets the reference-type receiver expression bound as argument 0 of a
+    /// closed static method-group adapter, or `null` for an ordinary literal.
+    internal prop ClosedFirstArgument BoundExpression? {
+        get;
+        init;
+    }
+
+    /// Gets a deterministic compilation-wide key for deduplicating identical
+    /// zero-capture method-group adapters so repeated conversions of the same
+    /// method preserve delegate equality and event unsubscription.
+    internal prop CanonicalAdapterKey string? {
+        get;
+        init;
+    }
 }

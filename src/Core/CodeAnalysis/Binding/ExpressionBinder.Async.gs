@@ -1141,42 +1141,6 @@ internal partial class ExpressionBinder {
                 return conversions.BindConversion(handlerSyntax.Location, group, targetDelegateType)
             }
         }
-        // `recv.OnHit` where recv is a user-defined class: bind the receiver
-        // once, then surface the named instance method as a method group
-        // captured against that receiver. We bind the LeftPart inline so the
-        // fallback `BindExpression(handlerSyntax)` doesn't re-emit any
-        // diagnostics produced during LeftPart binding.
-        if handlerSyntax is AccessorExpressionSyntax memberAccess &&
-            memberAccess.RightPart is NameExpressionSyntax memberName &&
-            !memberAccess.IsNullConditional {
-            let boundReceiver = BindExpression(memberAccess.LeftPart)
-            if boundReceiver is BoundErrorExpression || boundReceiver.Type == TypeSymbol.Error {
-                // LeftPart already reported its own diagnostic; surface the
-                // error directly to avoid re-binding (and re-reporting) below.
-                return boundReceiver
-            }
-            if boundReceiver.Type is StructSymbol receiverStruct {
-                let methods = TypeMemberModel.GetMethods(
-                    receiverStruct,
-                    memberName.IdentifierToken.ValueText,
-                    MemberQuery.Instance(MemberKinds.Method)
-                )
-                if !methods.IsDefaultOrEmpty {
-                    let group = BuildInstanceMethodGroup(boundReceiver, methods)
-                    return conversions.BindConversion(handlerSyntax.Location, group, targetDelegateType)
-                }
-            }
-            // Not an instance method on a user class — fall through to the
-            // standard accessor binder via a synthetic accessor reusing the
-            // already-bound LeftPart. The fast path is `recv.MemberName`
-            // where the rebind is cheap; the slower path materializes the
-            // bound receiver into a synthetic local so it isn't re-evaluated.
-            return ConvertEventSubscriptionHandler(
-                handlerSyntax,
-                BindEventSubscriptionHandlerFromBoundAccessor(memberAccess, boundReceiver, targetDelegateType),
-                targetDelegateType
-            )
-        }
         // Issue #2389: an untyped arrow lambda handler (`Ticked += (count) ->
         // ...`) omits its parameter type clauses and relies entirely on a
         // target function type to infer them (ADR-0076 / issue #716). The
@@ -1227,29 +1191,6 @@ internal partial class ExpressionBinder {
         } else {
             handler
         }
-    }
-
-    /// Helper for (cref:BindEventSubscriptionHandler): completes
-    /// binding for an `obj.Member` handler when `obj` has already
-    /// been bound (so we don't re-bind it and double-report diagnostics) and
-    /// the member isn't a user-instance method. Defers to the standard
-    /// accessor binder for the simple `name.member` shape; for any
-    /// other shape we still re-bind the full syntax (no duplicate diagnostic
-    /// risk since this branch is entered only when `boundReceiver`
-    /// produced no errors).
-    private func BindEventSubscriptionHandlerFromBoundAccessor(
-        memberAccess AccessorExpressionSyntax,
-        boundReceiver BoundExpression,
-        targetDelegateType TypeSymbol
-    ) BoundExpression {
-        let bound = BindExpression(memberAccess)
-        if bound is BoundClrMethodGroupExpression clrGroup && clrGroup.ResolvedMethod == nil {
-            return conversions.BindConversion(memberAccess.Location, clrGroup, targetDelegateType)
-        }
-        if bound is BoundMethodGroupExpression userGroup {
-            return conversions.BindConversion(memberAccess.Location, userGroup, targetDelegateType)
-        }
-        return bound
     }
 
     internal func BindConditionalRefParts(

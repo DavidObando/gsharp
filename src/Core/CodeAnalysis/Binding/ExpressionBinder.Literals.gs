@@ -1124,11 +1124,15 @@ internal partial class ExpressionBinder {
         }
         let parameterTypes = [methodParameters.Length - offset]TypeSymbol
         for var i = offset; i < methodParameters.Length; i++ {
-            parameterTypes[i - offset] = if declaringOwnerType != nil {
+            var paramType = if declaringOwnerType != nil {
                 MemberLookup.GetClrMethodParameterTypeSymbol(declaringOwnerType, method, i)
             } else {
                 ClrNullability.GetParameterTypeSymbol(methodParameters[i])
             }
+            if !methodParameters[i].ParameterType.IsByRef && ClrNullability.HasAllowNull(methodParameters[i]) {
+                paramType = NullabilityImportRule.ApplyAllowNullInput(paramType)
+            }
+            parameterTypes[i - offset] = paramType
         }
         let returnType = if method.ReturnType.IsSameAs(typeof(Void)) {
             TypeSymbol.Void
