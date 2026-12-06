@@ -203,6 +203,7 @@ class ReferenceResolver : IDisposable {
         private let loadedAssembly Assembly?
         private let probedPath string?
         private let probeContext DriverReferenceLoadContext?
+        private var manifestIdentity AssemblyIdentity?
 
         internal init(
             identityKey string,
@@ -223,6 +224,17 @@ class ReferenceResolver : IDisposable {
         internal prop IdentityKey string
         internal prop Metadata AssemblyMetadataImage
         internal prop LoadedAssembly Assembly? -> loadedAssembly
+
+        internal prop ManifestIdentity AssemblyIdentity {
+            get {
+                if manifestIdentity is {} existing {
+                    return existing
+                }
+                let read = Metadata.Read((reader MetadataReader) -> AssemblyIdentity.FromDefinition(reader))
+                manifestIdentity = read
+                return read
+            }
+        }
 
         internal func ResolveType(fullName string) Type? {
             if loadedAssembly is {} loaded {
@@ -404,7 +416,7 @@ class ReferenceResolver : IDisposable {
             return false
         }
         resolved = found
-        resolvedFullIdentity = found.Metadata.Read((reader MetadataReader) -> AssemblyIdentity.FromDefinition(reader))
+        resolvedFullIdentity = found.ManifestIdentity
         return true
     }
 

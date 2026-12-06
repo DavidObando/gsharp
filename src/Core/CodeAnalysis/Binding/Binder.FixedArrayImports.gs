@@ -1627,6 +1627,14 @@ partial class Binder {
             return true
         }
 
+        private func TargetIdentityMatchesAssembly(
+            requested AssemblyIdentity,
+            candidate AssemblyIdentity
+        ) bool -> string.Equals(requested.Name, candidate.Name, StringComparison.OrdinalIgnoreCase) &&
+            candidate.Version >= requested.Version &&
+            string.Equals(requested.CultureName, candidate.CultureName, StringComparison.OrdinalIgnoreCase) &&
+            candidate.PublicKeyToken.AsSpan().SequenceEqual(requested.PublicKeyToken.AsSpan())
+
         private func TryResolveSerializedClosureTarget(
             origin Assembly,
             originKey string,
@@ -1664,8 +1672,17 @@ partial class Binder {
                 frozenMatch = exactExisting
             }
             for entry in resolvedCache {
-                if !string.Equals(entry.Key.OriginKey, originKey, StringComparison.OrdinalIgnoreCase) ||
-                    !SerializedNameMatchesIdentity(asmInfo, entry.Key.Target) {
+                if !string.Equals(entry.Key.OriginKey, originKey, StringComparison.OrdinalIgnoreCase) {
+                    continue
+                }
+                let matchesAlias = SerializedNameMatchesIdentity(asmInfo, entry.Key.Target) ||
+                    (entry.Value is {} val && SerializedNameMatchesIdentity(asmInfo, val.ManifestIdentity)) ||
+                    (
+                    foundTarget &&
+                        found != nil &&
+                        TargetIdentityMatchesAssembly(entry.Key.Target, found.ManifestIdentity)
+                )
+                if !matchesAlias {
                     continue
                 }
                 if entry.Value is not{} existingEntry {
@@ -1680,6 +1697,9 @@ partial class Binder {
                 frozenMatch ??= existingEntry
             }
             if frozenMatch != nil {
+                if resolvedFullIdentity != nil {
+                    resolvedCache.TryAdd((originKey, resolvedFullIdentity), frozenMatch)
+                }
                 return frozenMatch
             }
             if !foundTarget || found == nil {
@@ -1720,12 +1740,40 @@ partial class Binder {
                     "unresolved fixed-array assembly reference (incompatible assembly identity): " + targetIdentity.Name
                 )
             }
-            let resolved = if foundTarget {
+            var frozenMatch ReferenceResolver.ResolvedForwarderTarget? = nil
+            for entry in resolvedCache {
+                if !string.Equals(entry.Key.OriginKey, originKey, StringComparison.OrdinalIgnoreCase) {
+                    continue
+                }
+                let matchesAlias = TargetIdentityMatchesAssembly(targetIdentity, entry.Key.Target) ||
+                    (entry.Value is {} val && TargetIdentityMatchesAssembly(targetIdentity, val.ManifestIdentity)) ||
+                    (
+                    foundTarget &&
+                        found != nil &&
+                        TargetIdentityMatchesAssembly(entry.Key.Target, found.ManifestIdentity)
+                )
+                if !matchesAlias {
+                    continue
+                }
+                if entry.Value is not{} existingEntry {
+                    if foundTarget && found != nil {
+                        throw InvalidDataException("fixed-array target assembly changed after preflight")
+                    }
+                    continue
+                }
+                if !foundTarget || found == nil || !SameFrozenTargetBinding(existingEntry, found) {
+                    throw InvalidDataException("fixed-array target assembly changed after preflight")
+                }
+                frozenMatch ??= existingEntry
+            }
+            let resolved = if frozenMatch != nil {
+                frozenMatch
+            } else if foundTarget {
                 found
             } else {
                 nil
             }
-            resolvedCache[cacheKey] = resolved
+            resolvedCache.TryAdd(cacheKey, resolved)
             return resolved
         }
 

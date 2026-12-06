@@ -4175,35 +4175,64 @@ using System.Runtime.CompilerServices;
     }
 
     @Theory
-    @InlineData(true)
-    @InlineData(false)
-    func SerializedAttributeAliasCannotOverwriteFrozenForwarderTargetAfterConcurrentInjection(injectConcurrent bool) {
+    @InlineData(true, false)
+    @InlineData(false, false)
+    @InlineData(true, true)
+    @InlineData(false, true)
+    func SerializedAttributeAliasCannotOverwriteFrozenForwarderTargetAfterConcurrentInjection(
+        injectConcurrent bool,
+        rollForward bool
+    ) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let tag = Guid.NewGuid().ToString("N")
         let targetName = "SerializedAliasTarget_" + tag
         let facadeName = "SerializedAliasFacade_" + tag
         let probeDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "serialized-alias-probe")).FullName
         let probeTargetPath = Path.Combine(probeDir, targetName + ".dll")
-        File.Move(fixture.CompileCSharp(`
+        let compileTargetDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "serialized-alias-compile"))
+            .FullName
+        let compileTargetPath = if rollForward {
+            let v2Path = Path.Combine(compileTargetDir, targetName + ".dll")
+            File.Move(fixture.CompileCSharp(`
+using System.Reflection;
 using Gsharp.Values.FixedArrays.V1;
+[assembly: AssemblyVersion("2.0.0.0")]
+public static class SerializedAliasApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, targetName), v2Path)
+            v2Path
+        } else {
+            probeTargetPath
+        }
+        let targetVersionAttr = if rollForward {
+            "[assembly: System.Reflection.AssemblyVersion(\"3.0.0.0\")]\n"
+        } else {
+            ""
+        }
+        File.Move(fixture.CompileCSharp("using Gsharp.Values.FixedArrays.V1;\n" + targetVersionAttr + `
 public static class SerializedAliasApi {
     public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
 }
 `, targetName), probeTargetPath)
-        let replacementBytes = File.ReadAllBytes(fixture.CompileCSharp(`
-using Gsharp.Values.FixedArrays.V1;
+        let replacementBytes = File.ReadAllBytes(
+            fixture.CompileCSharp("using Gsharp.Values.FixedArrays.V1;\n" + targetVersionAttr + `
 public static class SerializedAliasApi {
     public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
     public static int InjectedMarker() => 0x55667788;
 }
-`, targetName))
+`, targetName)
+        )
         let facadePath = Path.Combine(probeDir, facadeName + ".dll")
         File.Move(fixture.CompileCSharp(`
 using System.Reflection;
 using System.Runtime.CompilerServices;
 [assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
 [assembly: TypeForwardedTo(typeof(SerializedAliasApi))]
-`, facadeName, probeTargetPath), facadePath)
+`, facadeName, compileTargetPath), facadePath)
+        if rollForward {
+            File.Delete(compileTargetPath)
+        }
         let snapshot = ReferenceResolver.CaptureHostAssemblies()
         using let resolver = ReferenceResolver.WithRuntimeReferences([]string{facadePath}, snapshot)
         let facade = resolver.Assemblies.Single((item Assembly) -> item.GetName().Name == facadeName)
@@ -4229,7 +4258,12 @@ using System.Runtime.CompilerServices;
         let resolvedTargets = Activator.CreateInstance(resolvedTargetsType)!!
         validateClosure.Invoke(nil, []object? {facade, resolver, parsedTargets, validatedKeys, resolvedTargets})
         let facadeKey = resolver.GetAssemblyIdentityKey(facade)
-        let asmInfo = System.Reflection.Metadata.AssemblyNameInfo.Parse(targetName.AsSpan())
+        let serializedSpec = if rollForward {
+            targetName + ", Version=3.0.0.0, Culture=neutral, PublicKeyToken=null"
+        } else {
+            targetName
+        }
+        let asmInfo = System.Reflection.Metadata.AssemblyNameInfo.Parse(serializedSpec.AsSpan())
         if injectConcurrent {
             let _ = alc.LoadFromStream(MemoryStream(replacementBytes, writable: false))
             let ex = Assert.Throws[TargetInvocationException](
