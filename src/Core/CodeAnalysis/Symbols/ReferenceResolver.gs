@@ -53,6 +53,7 @@ import SystemObject = System.Object
 class ReferenceResolver : IDisposable {
     private let assemblies ImmutableArray[Assembly]
     private let ownAssemblies ImmutableHashSet[Assembly]
+    private let ownAssemblySimpleNames ImmutableHashSet[string]
     private let metadataContext MetadataLoadContext?
     // ADR-0209 PR 1: the handle-backed reference set, built beside the MetadataLoadContext
     // when GSHARP_METADATA_MODEL is `handles` or `compare`. No binder code reads it yet.
@@ -781,6 +782,13 @@ class ReferenceResolver : IDisposable {
     ) {
         this.assemblies = assemblies
         this.ownAssemblies = ImmutableHashSet.CreateRange[Assembly](ReferenceEqualityComparer.Instance, assemblies)
+        let simpleNames = ImmutableHashSet.CreateBuilder[string](StringComparer.OrdinalIgnoreCase)
+        for asm in assemblies {
+            if asm.GetName().Name is {} simpleName && !string.IsNullOrEmpty(simpleName) {
+                simpleNames.Add(simpleName)
+            }
+        }
+        this.ownAssemblySimpleNames = simpleNames.ToImmutable()
         this.metadataContext = metadataContext
         this.runtimeContext = runtimeContext
         this.missingTransitiveReferences = missingTransitiveReferences
@@ -1670,6 +1678,13 @@ class ReferenceResolver : IDisposable {
 
     internal func OwnsType(type Type?) bool -> type != nil && ownAssemblies.Contains(type.Assembly)
 
+    internal func HasAssemblySimpleName(simpleName string) bool -> !string.IsNullOrEmpty(simpleName) &&
+        ownAssemblySimpleNames.Contains(simpleName)
+
+    internal func IsUnreferencedAssembly(assembly Assembly?) bool -> assembly != nil &&
+        metadataContext != nil &&
+        !ownAssemblies.Contains(assembly)
+
     internal func GetTypeProjector(consumerAssemblyName string?) Func[Type, Type] ->
     (hostType Type) -> ProjectClrType(hostType, consumerAssemblyName)!!
 
@@ -1796,12 +1811,18 @@ class ReferenceResolver : IDisposable {
         // ("was not loaded by the MetadataLoadContext that loaded the generic
         // type or method"). Surface the failure at the projection site instead,
         // where the offending type is known.
-        throw InvalidOperationException(
+        let assemblyIdentity = hostType.Assembly?.GetName().FullName ??
+            hostType.Assembly?.GetName().Name ??
+            string.Empty
+        let ex = InvalidOperationException(
             "Unable to project CLR type '$hostType' (assembly '${hostType.Assembly?.GetName().Name}') " +
                 "into the reference set's MetadataLoadContext. The type could not be resolved by name from the " +
                 "supplied references and is not a recognised array/byref/pointer/generic shape. Returning the host " +
                 "type would cause a cross-context identity mismatch in later reflection calls."
         )
+        ex.Data[UnprojectableTypeNameKey] = hostType.FullName ?? hostType.Name
+        ex.Data[UnprojectableAssemblyNameKey] = assemblyIdentity
+        throw ex
     }
 
     /// Resolves a well-known core CLR type (e.g. `System.Object`,
@@ -2655,6 +2676,21 @@ class ReferenceResolver : IDisposable {
     }
 
     shared {
+        internal const UnprojectableTypeNameKey string = "GSharp.UnprojectableTypeName"
+        internal const UnprojectableAssemblyNameKey string = "GSharp.UnprojectableAssemblyName"
+
+        internal func TryGetUnprojectableClrType(ex Exception, out info MissingAssemblyReferenceInfo) bool {
+            info = default(MissingAssemblyReferenceInfo)
+            if ex is InvalidOperationException &&
+                ex.Data[UnprojectableTypeNameKey] is string typeName &&
+                ex.Data[UnprojectableAssemblyNameKey] is string assemblyName &&
+                !string.IsNullOrEmpty(typeName) && !string.IsNullOrEmpty(assemblyName) {
+                info = MissingAssemblyReferenceInfo(typeName, assemblyName)
+                return true
+            }
+            return false
+        }
+
         private let WellKnownBclAssemblyNames[]string = []string{
             "System.Runtime",
             "System.Console",
@@ -3532,7 +3568,7 @@ class ReferenceResolver : IDisposable {
         /// @param referencePaths Paths to additional assemblies to load.
         /// @returns A resolver including the supplied references.
         func WithReferences(referencePaths IEnumerable[string]?) ReferenceResolver ->
-        WithReferences(referencePaths, GetHostTrustedPlatformAssemblies())
+        WithReferences(referencePaths, GetHostBclTrustedPlatformAssemblies())
 
         /// Gets a resolver like (cref:WithReferences), whose effect trust comes from the build's targeting packs.
         /// @remarks ADR-0208, #6365: the assemblies that this resolver loads are trusted for framework
@@ -3545,7 +3581,7 @@ class ReferenceResolver : IDisposable {
         internal func WithTargetingPackReferences(
             referencePaths IEnumerable[string]?,
             targetingPacks IEnumerable[string]
-        ) ReferenceResolver -> WithReferences(referencePaths, GetHostTrustedPlatformAssemblies(), targetingPacks)
+        ) ReferenceResolver -> WithReferences(referencePaths, GetHostBclTrustedPlatformAssemblies(), targetingPacks)
 
         /// Gets a resolver over a .NET reference pack and the bundled G# runtime assemblies (ADR-0223 D3).
         /// @remarks The result does not depend on the assemblies that the host process has loaded. The
@@ -5089,6 +5125,19 @@ class ReferenceResolver : IDisposable {
             let paths = List[string]()
             for path in tpa.Split(Path.PathSeparator) {
                 if !string.IsNullOrWhiteSpace(path) && File.Exists(path) {
+                    paths.Add(path)
+                }
+            }
+            return paths
+        }
+
+        // Restrict the implicit host fallback to BCL/runtime assemblies so third-party
+        // host assemblies (e.g. Roslyn in cs2gs or test runners) do not leak into a
+        // compilation that omitted them (#6425).
+        private func GetHostBclTrustedPlatformAssemblies() IReadOnlyList[string] {
+            let paths = List[string]()
+            for path in GetHostTrustedPlatformAssemblies() {
+                if IsBclOrRuntimeAssemblyPath(path) {
                     paths.Add(path)
                 }
             }

@@ -3004,6 +3004,15 @@ internal partial class ExpressionBinder {
                 return true
             }
             default {
+                if resolution.MissingAssemblyReference is {} missingExtRef {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        missingExtRef.TypeName,
+                        missingExtRef.AssemblyName
+                    )
+                    result = BoundErrorExpression(ce)
+                    return true
+                }
                 return false
             }
         }

@@ -1130,6 +1130,14 @@ internal partial class ExpressionBinder {
                 ) {
                     return staticExtWrite
                 }
+                if TryReportMissingAssemblyReferenceForMember(
+                    syntax.FieldIdentifier.Location,
+                    importedClass.ClassType,
+                    syntax.FieldIdentifier.ValueText,
+                    isStatic: true
+                ) {
+                    return BoundErrorExpression(nil)
+                }
                 let importedReceiverType = importedClass.ConstructedReceiver ?? importedClass.SymbolicReceiver
                 Diagnostics.ReportUnableToFindMember(
                     syntax.FieldIdentifier.Location,

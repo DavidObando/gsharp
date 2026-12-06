@@ -4,15 +4,25 @@
 
 package GSharp.Core.Tests.CodeAnalysis.Symbols
 
+import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
+import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
 import System
+import System.Collections.Generic
 import System.IO
 import System.Linq
 import System.Reflection
 import System.Reflection.Emit
 import Xunit
+import GSharpCompilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
+import GSharpDiagnostic = GSharp.Core.CodeAnalysis.Diagnostic
+import GSharpSyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
 
 /// Tests for issue #340: when the supplied `/r:` reference set is missing a
 /// transitive dependency of a referenced assembly, the
@@ -70,6 +80,72 @@ open class ReferenceResolverTransitiveClosureTests : IDisposable {
         Assert.NotNull(candidate)
         let result = ClrOverloadResolution.Resolve([]MethodInfo{candidate!!}, Array.Empty[Type]())
         Assert.Equal(ClrOverloadResolution.ResolutionOutcome.NoneApplicable, result.Outcome)
+    }
+
+    @Fact
+    func Issue6425_HostFallbackUnreferencedType_InGenericExtensionCall_DoesNotThrow_AndReportsGS0647() {
+        let bclRefs = ReferenceResolver
+            .HostTrustedPlatformAssemblyPaths()
+            .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+            .ToArray()
+        let depPath = Path.Combine(scratchDir, "HostFallbackDep6425.dll")
+        let depComp = CSharpCompilation.Create(
+            "HostFallbackDep6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`[assembly: System.Reflection.AssemblyVersion("3.1.0.0")]
+namespace FallbackDep {
+    public struct SyntaxToken { public int Kind; }
+}`)},
+            bclRefs,
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let stream = File.Create(depPath)
+            let emitted = depComp.Emit(stream)
+            Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+        }
+        let refPath = Path.Combine(scratchDir, "DirectHostFallback6425.dll")
+        let refComp = CSharpCompilation.Create(
+            "DirectHostFallback6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`using FallbackDep;
+namespace DirectFallback {
+    public sealed class Holder {
+        public static Holder Default => new Holder();
+        public SyntaxToken GetToken() => default;
+    }
+    public static class HolderExtensions {
+        public static T Echo<T>(this T value) => value;
+    }
+}`)},
+            bclRefs.Append(MetadataReference.CreateFromFile(depPath)),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let stream = File.Create(refPath)
+            let emitted = refComp.Emit(stream)
+            Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+        }
+        // Supply depPath only as a host-fallback path (not an explicit reference),
+        // modeling a host process whose TPA happens to contain the unreferenced dependency.
+        let hostPaths = List[string](ReferenceResolver.HostTrustedPlatformAssemblyPaths()){depPath}
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath}, hostPaths)
+        let source = `package Repro
+
+import DirectFallback
+
+public shared class Probe {
+    public func Run() object {
+        let t = Holder.Default.GetToken()
+        return t.Echo()
+    }
+}
+`
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "HostFallbackRepro.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let missing = Assert.Single(diagnostics, (d GSharpDiagnostic) -> d.Id == "GS0647")
+        Assert.Equal(7, missing.Location.StartLine)
+        Assert.Contains("SyntaxToken", missing.Message, StringComparison.Ordinal)
+        Assert.Contains("HostFallbackDep6425", missing.Message, StringComparison.Ordinal)
     }
 
     /// Synthesizes two assemblies on disk: `DepAsmB` defining

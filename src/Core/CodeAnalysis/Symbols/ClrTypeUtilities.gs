@@ -346,7 +346,10 @@ shared class ClrTypeUtilities {
                 // by-name walk, which is reference-context independent and only
                 // ever returns true for real inheritance / implementation.
 
-            } catch (ex Exception) when ex is InvalidOperationException || ex is NotSupportedException {
+            } catch (ex Exception) when IsMetadataLoadFailure(ex) ||
+                ex is InvalidOperationException ||
+                ex is NotSupportedException {
+                // IsMetadataLoadFailure: MLC throws FileNotFoundException when walking a base type in an unreferenced assembly (#6425).
                 // InvalidOperationException: MLC types throw for some cross-context paths.
                 // NotSupportedException: a TypeBuilderInstantiation (generic instantiation of
                 // a type still being defined by emit's TypeBuilders) throws from
@@ -382,7 +385,7 @@ shared class ClrTypeUtilities {
         }
         // Base-class walk: check if source derives from target by comparing
         // base type full names up the chain.
-        for var baseType Type? = source.BaseType; baseType != nil; baseType = baseType!!.BaseType {
+        for var baseType Type? = SafeGetBaseType(source); baseType != nil; baseType = SafeGetBaseType(baseType) {
             if AreSame(baseType, target) {
                 return true
             }
@@ -421,7 +424,7 @@ shared class ClrTypeUtilities {
     /// @param type The candidate type.
     /// @returns `true` when the type is a delegate type.
     func IsDelegateType(type Type?) bool {
-        for var t Type? = type; t != nil; t = t!!.BaseType {
+        for var t Type? = type; t != nil; t = SafeGetBaseType(t) {
             let fullName = t.FullName
             if string.Equals(fullName, "System.MulticastDelegate", StringComparison.Ordinal) || string.Equals(
                 fullName,
@@ -432,6 +435,54 @@ shared class ClrTypeUtilities {
             }
         }
         return false
+    }
+
+    /// Reads (cref:Type.BaseType), returning `nil` when the base type lives in an unreferenced assembly (#6425).
+    internal func SafeGetBaseType(type Type?) Type? {
+        if type == nil {
+            return nil
+        }
+        try {
+            return type.BaseType
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return nil
+        }
+    }
+
+    /// Reads (cref:Type.IsEnum), returning `false` when the base type lives in an unreferenced assembly (#6425).
+    internal func SafeIsEnum(type Type?) bool {
+        if type == nil {
+            return false
+        }
+        try {
+            return type.IsEnum
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return false
+        }
+    }
+
+    /// Reads (cref:Type.IsValueType), returning `false` when the base type lives in an unreferenced assembly (#6425).
+    internal func SafeIsValueType(type Type?) bool {
+        if type == nil {
+            return false
+        }
+        try {
+            return type.IsValueType
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return false
+        }
+    }
+
+    /// Reads (cref:Type.GetGenericParameterConstraints), returning an empty array when a constraint assembly is unreferenced (#6425).
+    internal func SafeGetGenericParameterConstraints(type Type?)[]Type {
+        if type == nil || !type.IsGenericParameter {
+            return Array.Empty[Type]()
+        }
+        try {
+            return type.GetGenericParameterConstraints()
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return Array.Empty[Type]()
+        }
     }
 
     /// The `System.Reflection.Emit.TypeBuilderInstantiation` runtime type, or `nil`
@@ -626,7 +677,7 @@ shared class ClrTypeUtilities {
     func SafeGetProperties(type Type, flags BindingFlags)[]PropertyInfo -> SafeEnumerate[PropertyInfo](
         type,
         flags,
-        (t Type) -> t.GetProperties(flags)
+        (t Type, f BindingFlags) -> t.GetProperties(f)
     )
 
     /// Retains the nearest eligible declaration for each property name.
@@ -690,7 +741,7 @@ shared class ClrTypeUtilities {
     func SafeGetFields(type Type, flags BindingFlags)[]FieldInfo -> SafeEnumerate[FieldInfo](
         type,
         flags,
-        (t Type) -> t.GetFields(flags)
+        (t Type, f BindingFlags) -> t.GetFields(f)
     )
 
     /// Enumerates a type's events tolerantly (issue #338): events whose handler
@@ -701,7 +752,7 @@ shared class ClrTypeUtilities {
     func SafeGetEvents(type Type, flags BindingFlags)[]EventInfo -> SafeEnumerate[EventInfo](
         type,
         flags,
-        (t Type) -> t.GetEvents(flags)
+        (t Type, f BindingFlags) -> t.GetEvents(f)
     )
 
     /// Enumerates a type's constructors tolerantly (issue #338): constructors
@@ -713,7 +764,7 @@ shared class ClrTypeUtilities {
     func SafeGetConstructors(type Type, flags BindingFlags)[]ConstructorInfo -> SafeEnumerate[ConstructorInfo](
         type,
         flags,
-        (t Type) -> t.GetConstructors(flags)
+        (t Type, f BindingFlags) -> t.GetConstructors(f)
     )
 
     /// Enumerates a type's methods tolerantly (issue #338): methods whose
@@ -725,7 +776,7 @@ shared class ClrTypeUtilities {
     func SafeGetMethods(type Type, flags BindingFlags)[]MethodInfo -> SafeEnumerate[MethodInfo](
         type,
         flags,
-        (t Type) -> t.GetMethods(flags)
+        (t Type, f BindingFlags) -> t.GetMethods(f)
     )
 
     /// Matches a G# emitted member spelling to its original CLR metadata name.
@@ -1786,7 +1837,11 @@ shared class ClrTypeUtilities {
         }
     }
 
-    private func SafeEnumerate[TMember MemberInfo](type Type?, flags BindingFlags, getAll(Type) -> []TMember)[]TMember {
+    private func SafeEnumerate[TMember MemberInfo](
+        type Type?,
+        flags BindingFlags,
+        getAll(Type, BindingFlags) -> []TMember
+    )[]TMember {
         if type == nil {
             return Array.Empty[TMember]()
         }
@@ -1806,9 +1861,29 @@ shared class ClrTypeUtilities {
                 }
                 var all[]TMember
                 try {
-                    all = getAll(type)
+                    all = getAll(type, keyFlags)
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                    return Array.Empty[TMember]()
+                    // When an inherited base type lives in an unreferenced assembly,
+                    // fall back to DeclaredOnly along the reachable base chain so own
+                    // declared members remain usable (#6425).
+                    if (keyFlags & BindingFlags.DeclaredOnly) != 0 {
+                        return Array.Empty[TMember]()
+                    }
+                    let partial = List[TMember]()
+                    for var current Type? = type; current != nil; current = SafeGetBaseType(current) {
+                        var declared[]TMember
+                        try {
+                            declared = getAll(current, keyFlags | BindingFlags.DeclaredOnly)
+                        } catch (inner Exception) when IsMetadataLoadFailure(inner) {
+                            continue
+                        }
+                        for member in declared {
+                            if CanLoadSignature(member) {
+                                partial.Add(member)
+                            }
+                        }
+                    }
+                    return partial.ToArray()
                 }
                 let usable = List[TMember](all.Length)
                 for member in all {
@@ -1843,7 +1918,7 @@ shared class ClrTypeUtilities {
         // lookup: an accessible shadow wins at its own level, and an
         // inaccessible one simply doesn't hide the base member.
         let FindCanonical = func () TMember? {
-            for var declaringType Type? = type; declaringType != nil; declaringType = declaringType!!.BaseType {
+            for var declaringType Type? = type; declaringType != nil; declaringType = SafeGetBaseType(declaringType) {
                 var match TMember? = nil
                 for candidate in safeEnumerate(declaringType, flags | BindingFlags.DeclaredOnly) {
                     if !EmittedMemberNameMatches(candidate, name) {
@@ -2112,8 +2187,12 @@ func (type Type?) IsValueTypeSafe() bool {
     // exceptions escape — so a `true` answer, and every throwing shape,
     // behave identically to the raw call this helper replaced. Only the
     // `false` answer gets a second opinion.
-    if type.IsValueType {
-        return true
+    try {
+        if type.IsValueType {
+            return true
+        }
+    } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+        return false
     }
     // Only a type definition can be a cross-context struct answering
     // wrongly; constructed shapes (arrays, byrefs, pointers), interfaces

@@ -2242,10 +2242,8 @@ internal partial class ExpressionBinder {
             // `ldloca/initobj/ldloc`. Reference types (and anything with no
             // declared parameterless ctor) still fall through to the generic
             // "no overload" diagnostic.
-            if syntax.Arguments.Count == 0 &&
-                argumentNames.IsDefault &&
-                clrType.IsValueType &&
-                !clrType.IsEnum &&
+            if syntax.Arguments.Count == 0 && argumentNames.IsDefault && ClrTypeUtilities.SafeIsValueType(clrType) &&
+                !ClrTypeUtilities.SafeIsEnum(clrType) &&
                 !clrType.IsPrimitive &&
                 !(
                 ImportedAssemblySemantics.TryGetTypeSemantics(clrType, out var zeroSemantics) && zeroSemantics.IsData

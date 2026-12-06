@@ -2882,7 +2882,7 @@ internal partial class ExpressionBinder {
         if fieldOwner == nil {
             return false
         }
-        for var current Type? = clrReceiverType; current != nil; current = current?.BaseType {
+        for var current Type? = clrReceiverType; current != nil; current = ClrTypeUtilities.SafeGetBaseType(current) {
             if ClrTypeUtilities.AreSame(current, fieldOwner) {
                 return true
             }
@@ -3944,8 +3944,8 @@ internal partial class ExpressionBinder {
             return false
         }
         var includeInternal = CanAccessInternalsOf(declaringType)
-        for var ancestor Type? = declaringType.BaseType; ancestor != nil &&
-            !includeInternal; ancestor = ancestor?.BaseType {
+        for var ancestor Type? = ClrTypeUtilities.SafeGetBaseType(declaringType); ancestor != nil &&
+            !includeInternal; ancestor = ClrTypeUtilities.SafeGetBaseType(ancestor) {
             includeInternal = CanAccessInternalsOf(ancestor)
         }
         let flags = ClrMemberVisibility.Widen(

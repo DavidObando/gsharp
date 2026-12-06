@@ -3150,6 +3150,14 @@ internal partial class ExpressionBinder {
             ) {
                 return BoundErrorExpression(nil)
             }
+            if TryReportMissingAssemblyReferenceForMember(
+                ce.Location,
+                classSymbol.ClassType,
+                methodName,
+                isStatic: true
+            ) {
+                return BoundErrorExpression(nil)
+            }
             let staticReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
                 ce,
                 receiverSyntax,
@@ -3792,8 +3800,8 @@ internal partial class ExpressionBinder {
         var clrType Type? = lookupType
         if receiver.Type is NullableTypeSymbol nullableRecv {
             let nullableInnerVt = nullableRecv.UnderlyingType?.ClrType
-            if nullableInnerVt?.IsValueType == true && this.memberLookup.TryGetNullableConstructedType(
-                nullableInnerVt,
+            if ClrTypeUtilities.SafeIsValueType(nullableInnerVt) && this.memberLookup.TryGetNullableConstructedType(
+                nullableInnerVt!!,
                 out var nullableConstructed
             ) {
                 clrType = nullableConstructed
@@ -4618,6 +4626,9 @@ internal partial class ExpressionBinder {
             candidates.Count,
             ce.Identifier.Location
         ) {
+            return BoundErrorExpression(nil)
+        }
+        if TryReportMissingAssemblyReferenceForMember(ce.Location, clrType, methodName, isStatic: false) {
             return BoundErrorExpression(nil)
         }
         let clrCallReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(

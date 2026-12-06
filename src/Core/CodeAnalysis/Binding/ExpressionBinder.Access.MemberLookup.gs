@@ -912,6 +912,14 @@ internal partial class ExpressionBinder {
                         if TryBindImportedStaticExtensionPropertyRead(classSymbol, ne, out var staticExtProp) {
                             return staticExtProp
                         }
+                        if TryReportMissingAssemblyReferenceForMember(
+                            ne.IdentifierToken.Location,
+                            classSymbol.ClassType,
+                            ne.IdentifierToken.ValueText,
+                            isStatic: true
+                        ) {
+                            return BoundErrorExpression(nil)
+                        }
                         return BindExtensionMethodGroupOrError(receiver, ne)
                     }
                     // Lookup admits a property when either accessor is
@@ -1710,8 +1718,35 @@ internal partial class ExpressionBinder {
                 )
                 return
             }
+            if TryReportMissingAssemblyReferenceForMember(
+                memberNameSyntax.Location,
+                receiver.Type?.ClrType,
+                memberName,
+                isStatic: false
+            ) {
+                return
+            }
         }
         Diagnostics.ReportUnableToFindMember(memberNameSyntax.Location, memberName, properties)
+    }
+
+    private func TryReportMissingAssemblyReferenceForMember(
+        location TextLocation,
+        type Type?,
+        memberName string,
+        isStatic bool
+    ) bool {
+        if type != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+            type,
+            memberName,
+            isStatic,
+            $scope.References,
+            out var missing
+        ) {
+            Diagnostics.ReportMissingAssemblyReference(location, missing.TypeName, missing.AssemblyName)
+            return true
+        }
+        return false
     }
 
     private func IsSourceInstanceMemberAccessible(

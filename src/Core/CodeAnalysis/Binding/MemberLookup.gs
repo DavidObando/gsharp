@@ -974,8 +974,8 @@ internal class MemberLookup {
         // accessibility is admitted.
         let includeInternal = this.binderCtx.CanAccessInternalMembers(clrTarget.Assembly)
         var anyAncestorGrantsInternal = includeInternal
-        for var ancestor Type? = clrTarget.BaseType; ancestor != nil &&
-            !anyAncestorGrantsInternal; ancestor = ancestor?.BaseType {
+        for var ancestor Type? = ClrTypeUtilities.SafeGetBaseType(clrTarget); ancestor != nil &&
+            !anyAncestorGrantsInternal; ancestor = ClrTypeUtilities.SafeGetBaseType(ancestor) {
             anyAncestorGrantsInternal = this.binderCtx.CanAccessInternalMembers(ancestor.Assembly)
         }
         let collected = List[PropertyInfo]()
@@ -1766,7 +1766,7 @@ internal class MemberLookup {
                 BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly,
                 includeInternal || canAccessInternals != nil || isFamilyAccessible != nil
             )
-            for var current Type? = clrType; current != nil; current = current?.BaseType {
+            for var current Type? = clrType; current != nil; current = ClrTypeUtilities.SafeGetBaseType(current) {
                 let eventInfo = ClrTypeUtilities.SafeGetEvent(current, name, declaredFlags)
                 if eventInfo == nil {
                     continue
@@ -4980,7 +4980,7 @@ internal class MemberLookup {
         ) bool {
             functionType = nil
             if !ClrTypeUtilities.IsDelegateType(delegateType) && !string.Equals(
-                delegateType?.BaseType?.FullName,
+                ClrTypeUtilities.SafeGetBaseType(delegateType)?.FullName,
                 "System.MulticastDelegate",
                 StringComparison.Ordinal
             ) &&
@@ -5717,7 +5717,7 @@ internal class MemberLookup {
             } else {
                 target.ClrType!!
             }
-            let baseType Type? = targetDefinition.BaseType
+            let baseType Type? = ClrTypeUtilities.SafeGetBaseType(targetDefinition)
             return string.Equals(targetDefinition.FullName, naturalFullName, StringComparison.Ordinal) &&
                 baseType != nil &&
                 string.Equals(baseType.FullName, "System.MulticastDelegate", StringComparison.Ordinal) && string.Equals(
@@ -8035,7 +8035,9 @@ internal class MemberLookup {
                 }
                 return false
             }
-            for var current Type? = derived.BaseType; current != nil; current = current!!.BaseType {
+            for var current Type? = ClrTypeUtilities.SafeGetBaseType(derived);
+                current != nil;
+                current = ClrTypeUtilities.SafeGetBaseType(current) {
                 if ClrTypeUtilities.AreSame(current, baseType) {
                     return true
                 }
@@ -8348,7 +8350,7 @@ internal class MemberLookup {
                 !openDefinition.IsGenericTypeDefinition ||
                 (
                 !ClrTypeUtilities.IsDelegateType(openDefinition) && !string.Equals(
-                    openDefinition.BaseType?.FullName,
+                    ClrTypeUtilities.SafeGetBaseType(openDefinition)?.FullName,
                     "System.MulticastDelegate",
                     StringComparison.Ordinal
                 ) &&
@@ -8468,7 +8470,7 @@ internal class MemberLookup {
                 return contextObject
             }
             for p in openDef.GetGenericArguments() {
-                let baseType Type? = p.BaseType
+                let baseType Type? = ClrTypeUtilities.SafeGetBaseType(p)
                 if baseType != nil && baseType.FullName == "System.Object" {
                     return baseType
                 }
@@ -10939,10 +10941,12 @@ internal class MemberLookup {
             yield openDef
             // Seed in reverse so popping visits the type's own interfaces first,
             // in metadata order, then those of its base types.
-            let roots = List[Type](openDef.GetInterfaces())
-            for var baseType Type? = openDef.BaseType; baseType != nil && !baseType.IsSameAs(typeof(object));
-                baseType = baseType!!.BaseType {
-                roots.AddRange(baseType.GetInterfaces())
+            let roots = List[Type](ClrTypeUtilities.SafeGetInterfaces(openDef))
+            for var baseType Type? = ClrTypeUtilities.SafeGetBaseType(openDef); baseType != nil && !baseType.IsSameAs(
+                typeof(object)
+            );
+                baseType = ClrTypeUtilities.SafeGetBaseType(baseType) {
+                roots.AddRange(ClrTypeUtilities.SafeGetInterfaces(baseType))
             }
             for var i = roots.Count - 1; i >= 0; i-- {
                 pending.Push(roots[i])
@@ -10953,13 +10957,15 @@ internal class MemberLookup {
                     continue
                 }
                 yield iface
-                let inherited = iface.GetInterfaces()
+                let inherited = ClrTypeUtilities.SafeGetInterfaces(iface)
                 for var i = inherited.Length - 1; i >= 0; i-- {
                     pending.Push(inherited[i])
                 }
             }
-            for var baseType Type? = openDef.BaseType; baseType != nil && !baseType.IsSameAs(typeof(object));
-                baseType = baseType!!.BaseType {
+            for var baseType Type? = ClrTypeUtilities.SafeGetBaseType(openDef); baseType != nil && !baseType.IsSameAs(
+                typeof(object)
+            );
+                baseType = ClrTypeUtilities.SafeGetBaseType(baseType) {
                 yield baseType
             }
         }

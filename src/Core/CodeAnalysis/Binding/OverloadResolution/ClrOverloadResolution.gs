@@ -74,13 +74,15 @@ internal shared class ClrOverloadResolution {
             best T?,
             ambiguous ImmutableArray[T],
             parameterMapping ImmutableArray[int32],
-            isExpanded bool
+            isExpanded bool,
+            missingAssemblyReference MissingAssemblyReferenceInfo? = nil
         ) {
             Outcome = outcome
             Best = best
             Ambiguous = ambiguous
             ParameterMapping = parameterMapping
             IsExpanded = isExpanded
+            MissingAssemblyReference = missingAssemblyReference
         }
 
         /// Gets the resolution outcome.
@@ -119,13 +121,22 @@ internal shared class ClrOverloadResolution {
             get;
         }
 
+        /// Gets the first missing assembly reference encountered while evaluating
+        /// candidates when no candidate applied (#6425).
+        prop MissingAssemblyReference MissingAssemblyReferenceInfo? {
+            get;
+        }
+
         shared {
-            internal func NoneApplicable() Result[T] -> Result[T](
+            internal func NoneApplicable(missingAssemblyReference MissingAssemblyReferenceInfo? = nil) Result[
+                T
+            ] -> Result[T](
                 ResolutionOutcome.NoneApplicable,
                 default(T?),
                 ImmutableArray[T].Empty,
                 default(ImmutableArray[int32]),
-                false
+                false,
+                missingAssemblyReference
             )
 
             internal func Single(best T) Result[T] -> Result[T](
@@ -426,7 +437,7 @@ internal shared class ClrOverloadResolution {
                 return ImplicitConversionKind.NullableWrap
             }
             // Any reference type (class, interface, array, delegate, string)
-            if !t.IsValueType {
+            if !ClrTypeUtilities.SafeIsValueType(t) {
                 return ImplicitConversionKind.Reference
             }
             return ImplicitConversionKind.None
@@ -458,7 +469,7 @@ internal shared class ClrOverloadResolution {
             return ImplicitConversionKind.NumericWidening
         }
         if string.Equals(target.FullName, "System.Object", StringComparison.Ordinal) {
-            return if source.IsValueType {
+            return if ClrTypeUtilities.SafeIsValueType(source) {
                 ImplicitConversionKind.Boxing
             } else {
                 ImplicitConversionKind.Reference
@@ -530,8 +541,8 @@ internal shared class ClrOverloadResolution {
                         return ImplicitConversionKind.Reference
                     }
                 }
-            } catch (InvalidOperationException) {
-                // MLC cross-context paths throw; fall through to user-defined lookup.
+            } catch (ex Exception) when IsMetadataLoadFailure(ex) || ex is InvalidOperationException {
+                // MLC cross-context or missing-assembly paths throw; fall through to safe walks (#6425).
 
             }
         }
@@ -559,8 +570,12 @@ internal shared class ClrOverloadResolution {
         // Cross-context base-class walk (#610): covers inheritance across
         // reflection contexts (e.g. an MLC-loaded subclass passed to a
         // parameter typed as its live-runtime base class or vice versa).
-        if !source.IsValueType && !target.IsValueType && !target.IsInterface {
-            for var baseType Type? = source.BaseType; baseType != nil; baseType = baseType!!.BaseType {
+        if !ClrTypeUtilities.SafeIsValueType(source) && !ClrTypeUtilities.SafeIsValueType(target) &&
+            !target.IsInterface {
+            for var baseType Type? = ClrTypeUtilities.SafeGetBaseType(source);
+                baseType != nil;
+                baseType = ClrTypeUtilities
+                .SafeGetBaseType(baseType) {
                 if ClrTypeUtilities.AreSame(baseType, target) {
                     return ImplicitConversionKind.Reference
                 }
@@ -787,6 +802,7 @@ internal shared class ClrOverloadResolution {
         let applicable = List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ]()
+        var firstMissingRef MissingAssemblyReferenceInfo? = nil
         // Materialize the candidate set so we can run both the normal-form pass
         // and (if necessary) a second params-expansion pass without re-querying
         // the underlying enumerable.
@@ -832,6 +848,9 @@ internal shared class ClrOverloadResolution {
                     symbolicArgumentConversionClassifier,
                     trailingParameterCountToIgnore
                 )
+            } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(ex, out var unprojectableInfo) {
+                firstMissingRef ??= unprojectableInfo
+                continue
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                 continue
             }
@@ -871,13 +890,19 @@ internal shared class ClrOverloadResolution {
                         symbolicArgumentConversionClassifier,
                         trailingParameterCountToIgnore
                     )
+                } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(
+                    ex,
+                    out var expandedUnprojectableInfo
+                ) {
+                    firstMissingRef ??= expandedUnprojectableInfo
+                    continue
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                     continue
                 }
             }
         }
         if applicable.Count == 0 {
-            return Result[T].NoneApplicable()
+            return Result[T].NoneApplicable(firstMissingRef)
         }
         if HasCandidateWithoutDelegateRefKindMismatch(applicable) {
             let refKindMatched = List[
@@ -11106,10 +11131,10 @@ internal shared class ClrOverloadResolution {
                     MatchesOpenDefinition(current.GetGenericTypeDefinition(), openDefinition, openDefName) {
                     return current
                 }
-                current = current.BaseType
+                current = ClrTypeUtilities.SafeGetBaseType(current)
             }
-        } catch (NotSupportedException) {
-            // TypeBuilderInstantiation (cross-context constructed generics) may
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            // TypeBuilderInstantiation or missing base assembly may
             // throw on BaseType traversal; fall through to interface walk.
 
         }
