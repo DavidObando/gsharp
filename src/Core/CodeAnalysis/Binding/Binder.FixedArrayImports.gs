@@ -679,7 +679,7 @@ partial class Binder {
             RequireNoNamedArgs(ref valBlob)
         }
 
-        private func ValidateEntityHandle(handle EntityHandle, depth int32)(Height int32, Nodes int32) {
+        internal func ValidateEntityHandle(handle EntityHandle, depth int32)(Height int32, Nodes int32) {
             if handle.IsNil {
                 throw BadImageFormatException("nil type handle in signature")
             }
@@ -782,7 +782,7 @@ partial class Binder {
             return (maxHeight + 1, totalNodes)
         }
 
-        private func ValidateType(ref blob BlobReader, depth int32)(Height int32, Nodes int32) {
+        internal func ValidateType(ref blob BlobReader, depth int32)(Height int32, Nodes int32) {
             if depth >= MaxFixedArraySignatureDepth {
                 throw BadImageFormatException("signature exceeds nesting depth limit")
             }
@@ -878,6 +878,7 @@ partial class Binder {
 
     private class CustomAttributePayloadValidator {
         private let reader MetadataReader
+        private let sigValidator SignatureBlobValidator
         private let origin Assembly
         private let originKey string
         private let parsedTargets Dictionary[string, ParsedForwarderTargetMetadata]
@@ -906,6 +907,7 @@ partial class Binder {
             inFlightKeys HashSet[string]
         ) {
             this.reader = reader
+            this.sigValidator = SignatureBlobValidator(reader)
             this.origin = origin
             this.originKey = originKey
             this.parsedTargets = parsedTargets
@@ -1028,10 +1030,79 @@ partial class Binder {
             return args
         }
 
-        private func TryResolveEnumHandle(handle EntityHandle, out underlyingCode uint8, out unresolvable bool) bool {
+        private func TryResolveEnumHandle(
+            handle EntityHandle,
+            allowGenericInst bool,
+            out underlyingCode uint8,
+            out unresolvable bool
+        ) bool {
             underlyingCode = 0
             unresolvable = false
-            if TryReadTypeHandleTarget(reader, originKey, handle) is not{} target {
+            var current = handle
+            var canUnwrapGenericInst = allowGenericInst
+            for var step = 0; step < MaxFixedArraySignatureDepth; step++ {
+                if current.Kind != HandleKind.TypeSpecification {
+                    break
+                }
+                let _ = sigValidator.ValidateEntityHandle(current, 0)
+                var tsBlob = reader.GetBlobReader(
+                    reader.GetTypeSpecification(cast[TypeSpecificationHandle](current)).Signature
+                )
+                if tsBlob.RemainingBytes <= 0 {
+                    return false
+                }
+                var code = tsBlob.ReadByte()
+                var modSteps = 0
+                while (code == 0x1F || code == 0x20) && tsBlob.RemainingBytes > 0 {
+                    modSteps++
+                    if modSteps > MaxFixedArraySignatureDepth {
+                        throw BadImageFormatException("custom attribute enum TypeSpec exceeds complexity limit")
+                    }
+                    let _ = tsBlob.ReadTypeHandle()
+                    if tsBlob.RemainingBytes <= 0 {
+                        return false
+                    }
+                    code = tsBlob.ReadByte()
+                }
+                if code == 0x11 {
+                    current = tsBlob.ReadTypeHandle()
+                    if tsBlob.RemainingBytes != 0 {
+                        return false
+                    }
+                    continue
+                }
+                if code == 0x15 && canUnwrapGenericInst {
+                    if tsBlob.RemainingBytes <= 0 || tsBlob.ReadByte() != 0x11 {
+                        return false
+                    }
+                    current = tsBlob.ReadTypeHandle()
+                    if tsBlob.RemainingBytes <= 0 {
+                        return false
+                    }
+                    let argCount = tsBlob.ReadCompressedInteger()
+                    if argCount <= 0 || argCount > tsBlob.RemainingBytes || argCount > MaxFixedArraySignatureNodes {
+                        throw BadImageFormatException("invalid generic enum argument count in TypeSpec")
+                    }
+                    var totalNodes = 1
+                    for var i = 0; i < argCount; i++ {
+                        let arg = sigValidator.ValidateType(ref tsBlob, 1)
+                        totalNodes += arg.Nodes
+                        if totalNodes > MaxFixedArraySignatureNodes {
+                            throw BadImageFormatException("generic enum TypeSpec exceeds complexity limit")
+                        }
+                    }
+                    if tsBlob.RemainingBytes != 0 {
+                        return false
+                    }
+                    canUnwrapGenericInst = false
+                    continue
+                }
+                return false
+            }
+            if current.Kind == HandleKind.TypeSpecification {
+                throw BadImageFormatException("custom attribute enum TypeSpec exceeds nesting depth limit")
+            }
+            if TryReadTypeHandleTarget(reader, originKey, current) is not{} target {
                 return false
             }
             let resolvedKey = ResolveInheritanceTargetAssembly(
@@ -1055,13 +1126,35 @@ partial class Binder {
         private func TryResolveEnumByName(enumTypeName string, out underlyingCode uint8, out unresolvable bool) bool {
             underlyingCode = 0
             unresolvable = false
-            SplitAssemblyQualifiedTypeName(enumTypeName, out var typeName, out var assemblySpec)
-            if typeName.Length == 0 {
+            let rootName = ParseAndValidateSerializedTypeName(enumTypeName)
+            if rootName.IsArray || rootName.IsPointer || rootName.IsByRef {
                 return false
             }
-            let topLevelName = ExtractTopLevelTypeName(typeName)
+            let defName = if rootName.IsConstructedGenericType {
+                rootName.GetGenericTypeDefinition()
+            } else {
+                rootName
+            }
+            if defName.IsArray || defName.IsPointer || defName.IsByRef || defName.IsConstructedGenericType {
+                return false
+            }
+            var top = defName
+            var nestingDepth = 0
+            while top.IsNested {
+                nestingDepth++
+                if nestingDepth >= MaxFixedArrayNestingDepth {
+                    throw BadImageFormatException("serialized enum nesting exceeds metadata complexity limit")
+                }
+                top = top.DeclaringType
+            }
+            if !top.IsSimple {
+                return false
+            }
+            let typeName = defName.FullName
+            let topLevelName = top.FullName
+            let asmInfo = rootName.AssemblyName ?? defName.AssemblyName
             var resolvedKey string? = nil
-            if assemblySpec == nil {
+            if asmInfo == nil || string.IsNullOrEmpty(asmInfo.Name) {
                 resolvedKey = ResolveInheritanceTargetAssembly(
                     originKey,
                     nil,
@@ -1078,11 +1171,6 @@ partial class Binder {
                     }
                 }
             } else {
-                if !System.Reflection.Metadata.AssemblyNameInfo.TryParse(assemblySpec.AsSpan(), out var asmInfo) ||
-                    asmInfo == nil ||
-                    string.IsNullOrEmpty(asmInfo.Name) {
-                    return false
-                }
                 let resolvedTarget = TryResolveSerializedClosureTarget(
                     origin,
                     originKey,
@@ -1135,37 +1223,6 @@ partial class Binder {
                 return true
             }
             return false
-        }
-
-        private func SplitAssemblyQualifiedTypeName(fullSpec string, out typeName string, out assemblySpec string?) {
-            for var i = 0; i < fullSpec.Length; i++ {
-                let c = fullSpec[i]
-                if c == '\\' {
-                    i++
-                    continue
-                }
-                if c == ',' {
-                    typeName = fullSpec.Substring(0, i).Trim()
-                    assemblySpec = fullSpec.Substring(i + 1).Trim()
-                    return
-                }
-            }
-            typeName = fullSpec.Trim()
-            assemblySpec = nil
-        }
-
-        private func ExtractTopLevelTypeName(typeName string) string {
-            for var i = 0; i < typeName.Length; i++ {
-                let c = typeName[i]
-                if c == '\\' {
-                    i++
-                    continue
-                }
-                if c == '+' {
-                    return typeName.Substring(0, i)
-                }
-            }
-            return typeName
         }
 
         private func TryReadParamKind(
@@ -1223,7 +1280,37 @@ partial class Binder {
             }
             if code == 0x11 {
                 let h = sigBlob.ReadTypeHandle()
-                if TryResolveEnumHandle(h, out var enumCode, out unresolvable) {
+                if TryResolveEnumHandle(h, true, out var enumCode, out unresolvable) {
+                    paramKind = enumCode
+                    return true
+                }
+                return false
+            }
+            if code == 0x15 {
+                if sigBlob.RemainingBytes <= 0 {
+                    return false
+                }
+                let instKind = sigBlob.ReadByte()
+                if instKind != 0x11 {
+                    return false
+                }
+                let genHandle = sigBlob.ReadTypeHandle()
+                if sigBlob.RemainingBytes <= 0 {
+                    return false
+                }
+                let argCount = sigBlob.ReadCompressedInteger()
+                if argCount <= 0 || argCount > sigBlob.RemainingBytes || argCount > MaxFixedArraySignatureNodes {
+                    throw BadImageFormatException("invalid generic enum argument count in custom attribute signature")
+                }
+                var totalNodes = 1
+                for var i = 0; i < argCount; i++ {
+                    let arg = sigValidator.ValidateType(ref sigBlob, 1)
+                    totalNodes += arg.Nodes
+                    if totalNodes > MaxFixedArraySignatureNodes {
+                        throw BadImageFormatException("generic enum signature exceeds complexity limit")
+                    }
+                }
+                if TryResolveEnumHandle(genHandle, false, out var enumCode, out unresolvable) {
                     paramKind = enumCode
                     return true
                 }
@@ -1496,6 +1583,10 @@ partial class Binder {
         }
 
         private func ValidateSerializedTypeName(serializedTypeName string) {
+            let _ = ParseAndValidateSerializedTypeName(serializedTypeName)
+        }
+
+        private func ParseAndValidateSerializedTypeName(serializedTypeName string) System.Reflection.Metadata.TypeName {
             let options = System.Reflection.Metadata.TypeNameParseOptions()
             options.MaxNodes = MaxFixedArraySignatureDepth
             if !System.Reflection.Metadata.TypeName.TryParse(serializedTypeName.AsSpan(), out var rootName, options) ||
@@ -1539,6 +1630,7 @@ partial class Binder {
                     stack.Push(node.DeclaringType)
                 }
             }
+            return rootName
         }
 
         private func ReadNullableSerString(ref blob BlobReader) string? {

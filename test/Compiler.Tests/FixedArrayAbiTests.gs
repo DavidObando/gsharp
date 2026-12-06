@@ -8492,6 +8492,474 @@ try {
         Assert.Contains(asmName, output, StringComparison.Ordinal)
     }
 
+    @Theory
+    @InlineData("direct-genericinst")
+    @InlineData("generic-attr-var")
+    @InlineData("array-genericinst")
+    @InlineData("boxed-and-named-same-asm")
+    @InlineData("boxed-and-named-cross-asm")
+    func MarkedLibraryWithConstructedNestedEnumCustomAttributesCompilesCleanly(scenario string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let producer = fixture.CompileCSharp(`
+using System;
+using System.Reflection;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+public class Holder<T> {
+    public enum E : short { First = 1, Second = 2 }
+}
+public class DirectNestedEnumAttr : Attribute {
+    public DirectNestedEnumAttr(Holder<int>.E value) { }
+}
+public class GenericNestedEnumAttr<T> : Attribute {
+    public GenericNestedEnumAttr(Holder<T>.E value) { }
+}
+public class NestedEnumArrayAttr : Attribute {
+    public NestedEnumArrayAttr(Holder<int>.E[] values) { }
+}
+public class BoxedAndNamedAttr : Attribute {
+    public BoxedAndNamedAttr(object value) { }
+    public object? Extra { get; set; }
+    public Holder<int>.E Named { get; set; }
+    public Holder<int>.E[]? NamedArr { get; set; }
+}
+` + switch scenario {
+                case "direct-genericinst": "[DirectNestedEnumAttr(Holder<int>.E.Second)]"
+                case "generic-attr-var": "[GenericNestedEnumAttr<int>(Holder<int>.E.Second)]"
+                case "array-genericinst": "[NestedEnumArrayAttr(new[] { Holder<int>.E.First, Holder<int>.E.Second })]"
+                case "boxed-and-named-same-asm": "[BoxedAndNamedAttr(Holder<int>.E.Second, Extra = Holder<int>.E.First, Named = Holder<int>.E.Second, NamedArr = new[] { Holder<int>.E.First, Holder<int>.E.Second })]"
+                default: ""
+            } + `
+public static class ProducerApi {
+    public static int Ping() => 42;
+}
+`, "ConstructedNestedEnumProducer")
+        let (code, diagnostics) = if scenario == "boxed-and-named-cross-asm" {
+            let consumer = fixture.CompileCSharp(`
+using System.Reflection;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[DirectNestedEnumAttr(Holder<int>.E.Second)]
+[GenericNestedEnumAttr<int>(Holder<int>.E.Second)]
+[NestedEnumArrayAttr(new[] { Holder<int>.E.First, Holder<int>.E.Second })]
+[BoxedAndNamedAttr(Holder<int>.E.Second, Extra = Holder<int>.E.First, Named = Holder<int>.E.Second, NamedArr = new[] { Holder<int>.E.First, Holder<int>.E.Second })]
+public static class CrossAsmApi {
+    public static int Pong() => ProducerApi.Ping();
+}
+`, "ConstructedNestedEnumConsumer", producer)
+            fixture.TryCompile(
+                "package ConstructedNestedEnumHostConsumer\nfunc Main() { }\n",
+                "constructed-nested-enum",
+                true,
+                "/reference:" + producer,
+                "/reference:" + consumer
+            )
+        } else {
+            fixture.TryCompile(
+                "package ConstructedNestedEnumHostConsumer\nfunc Main() { }\n",
+                "constructed-nested-enum",
+                true,
+                "/reference:" + producer
+            )
+        }
+        Assert.True(code == 0, diagnostics)
+    }
+
+    @Fact
+    func MarkedAssemblyTypeSpecAliasedGenericEnumCtorParamCompilesCleanly() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = "TypeSpecAliasedGenericEnumHost"
+        let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
+        EmitSyntheticTypeSpecAliasedGenericEnumAssembly(dllPath, asmName)
+        let sourcePath = Path.Combine(fixture.Directory, asmName + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, asmName + ".out.dll")
+        File.WriteAllText(sourcePath, "package TypeSpecEnumConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + dllPath, sourcePath}
+        )
+        Assert.True(exitCode == 0, "exit=" + exitCode.ToString() + "\n" + output)
+    }
+
+    @Fact
+    func MarkedSerializedConstructedNestedEnumGenericArgForwarderCycleFailsClosedBeforeReflection() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let cycleAPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "EnumArgCycleA.dll"),
+            "EnumArgCycleA",
+            "EnumArgCycleB",
+            "",
+            "CycleType",
+            false
+        )
+        let cycleBPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "EnumArgCycleB.dll"),
+            "EnumArgCycleB",
+            "EnumArgCycleA",
+            "",
+            "CycleType",
+            false
+        )
+        let hostName = "EnumArgCycleHost"
+        let hostPath = Path.Combine(fixture.Directory, hostName + ".dll")
+        EmitSyntheticBoxedConstructedNestedEnumAssembly(
+            hostPath,
+            hostName,
+            "Holder`1+E[[CycleType, EnumArgCycleA, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null]], " + hostName
+        )
+        let sourcePath = Path.Combine(fixture.Directory, hostName + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, hostName + ".out.dll")
+        File.WriteAllText(sourcePath, "package EnumArgCycleConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{
+                "/out:" + outputPath,
+                "/reference:" + hostPath,
+                "/reference:" + cycleAPath,
+                "/reference:" + cycleBPath,
+                sourcePath
+            }
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        Assert.Contains("cyclic fixed-array type forwarder", output, StringComparison.Ordinal)
+    }
+
+    private func EmitSyntheticTypeSpecAliasedGenericEnumAssembly(outputPath string, assemblyName string) {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let enumRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Enum")
+        )
+        let attrRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        let asmMetadataAttrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let asmMetadataCtorSig = BlobBuilder()
+        BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let asmMetadataCtor = metadata.AddMemberReference(
+            asmMetadataAttrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(asmMetadataCtorSig)
+        )
+        let markerBlob = BlobBuilder()
+        markerBlob.WriteUInt16(1)
+        markerBlob.WriteSerializedString("GSharp.FixedArrays")
+        markerBlob.WriteSerializedString("1")
+        markerBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtor, metadata.GetOrAddBlob(markerBlob))
+
+        let _ = metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let holderType = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("Holder`1"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let _ = metadata.AddGenericParameter(
+            holderType,
+            GenericParameterAttributes.None,
+            metadata.GetOrAddString("T"),
+            0
+        )
+
+        let fieldSig = BlobBuilder()
+        fieldSig.WriteByte(0x06)
+        fieldSig.WriteByte(0x06)
+        let _ = metadata.AddFieldDefinition(
+            FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName,
+            metadata.GetOrAddString("value__"),
+            metadata.GetOrAddBlob(fieldSig)
+        )
+        let enumType = metadata.AddTypeDefinition(
+            TypeAttributes.NestedPublic | TypeAttributes.Sealed,
+            default(StringHandle),
+            metadata.GetOrAddString("E"),
+            enumRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddNestedType(enumType, holderType)
+
+        // TypeSpec #1: VALUETYPE Holder`1+E (alias for enum definition)
+        let aliasSig = BlobBuilder()
+        aliasSig.WriteByte(0x11)
+        aliasSig.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(enumType))
+        let aliasTs = metadata.AddTypeSpecification(metadata.GetOrAddBlob(aliasSig))
+
+        // TypeSpec #2: GENERICINST VALUETYPE Holder`1+E <int32>
+        let instSig = BlobBuilder()
+        instSig.WriteByte(0x15)
+        instSig.WriteByte(0x11)
+        instSig.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(enumType))
+        instSig.WriteCompressedInteger(1)
+        instSig.WriteByte(0x08)
+        let instTs = metadata.AddTypeSpecification(metadata.GetOrAddBlob(instSig))
+
+        // Attr ctor takes 2 params:
+        //   param 0: VALUETYPE TypeSpec#2 (GENERICINST alias inside VALUETYPE TypeSpec)
+        //   param 1: GENERICINST VALUETYPE TypeSpec#1 <int32> (TypeSpec alias inside GENERICINST)
+        let ctorSig = BlobBuilder()
+        ctorSig.WriteByte(0x20)
+        ctorSig.WriteCompressedInteger(2)
+        ctorSig.WriteByte(0x01)
+        ctorSig.WriteByte(0x11)
+        ctorSig.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(instTs))
+        ctorSig.WriteByte(0x15)
+        ctorSig.WriteByte(0x11)
+        ctorSig.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(aliasTs))
+        ctorSig.WriteCompressedInteger(1)
+        ctorSig.WriteByte(0x08)
+        let attrCtor = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(ctorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let _ = metadata.AddTypeDefinition(
+            TypeAttributes.NotPublic | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("AliasedEnumAttr"),
+            attrRef,
+            MetadataTokens.FieldDefinitionHandle(2),
+            attrCtor
+        )
+        let apiType = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("Api"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(2),
+            MetadataTokens.MethodDefinitionHandle(2)
+        )
+        let attrVal = BlobBuilder()
+        attrVal.WriteUInt16(1)
+        attrVal.WriteInt16(1)
+        attrVal.WriteInt16(2)
+        attrVal.WriteUInt16(0)
+        metadata.AddCustomAttribute(apiType, attrCtor, metadata.GetOrAddBlob(attrVal))
+
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+    }
+
+    private func EmitSyntheticBoxedConstructedNestedEnumAssembly(
+        outputPath string,
+        assemblyName string,
+        serializedEnumName string
+    ) {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let enumRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Enum")
+        )
+        let attrRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        let asmMetadataAttrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let asmMetadataCtorSig = BlobBuilder()
+        BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let asmMetadataCtor = metadata.AddMemberReference(
+            asmMetadataAttrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(asmMetadataCtorSig)
+        )
+        let markerBlob = BlobBuilder()
+        markerBlob.WriteUInt16(1)
+        markerBlob.WriteSerializedString("GSharp.FixedArrays")
+        markerBlob.WriteSerializedString("1")
+        markerBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtor, metadata.GetOrAddBlob(markerBlob))
+
+        let _ = metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let holderType = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("Holder`1"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let _ = metadata.AddGenericParameter(
+            holderType,
+            GenericParameterAttributes.None,
+            metadata.GetOrAddString("T"),
+            0
+        )
+
+        let fieldSig = BlobBuilder()
+        fieldSig.WriteByte(0x06)
+        fieldSig.WriteByte(0x06)
+        let _ = metadata.AddFieldDefinition(
+            FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName,
+            metadata.GetOrAddString("value__"),
+            metadata.GetOrAddBlob(fieldSig)
+        )
+        let enumType = metadata.AddTypeDefinition(
+            TypeAttributes.NestedPublic | TypeAttributes.Sealed,
+            default(StringHandle),
+            metadata.GetOrAddString("E"),
+            enumRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddNestedType(enumType, holderType)
+
+        let ctorSig = BlobBuilder()
+        ctorSig.WriteByte(0x20)
+        ctorSig.WriteCompressedInteger(1)
+        ctorSig.WriteByte(0x01)
+        ctorSig.WriteByte(0x1C)
+        let attrCtor = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(ctorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let _ = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("BoxedAttr"),
+            attrRef,
+            MetadataTokens.FieldDefinitionHandle(2),
+            attrCtor
+        )
+        let apiType = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("Api"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(2),
+            MetadataTokens.MethodDefinitionHandle(2)
+        )
+        let attrVal = BlobBuilder()
+        attrVal.WriteUInt16(1)
+        attrVal.WriteByte(0x55)
+        attrVal.WriteSerializedString(serializedEnumName)
+        attrVal.WriteInt16(1)
+        attrVal.WriteUInt16(0)
+        metadata.AddCustomAttribute(apiType, attrCtor, metadata.GetOrAddBlob(attrVal))
+
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+    }
+
     private func EmitSyntheticModuleRefBaseAssembly(outputPath string, assemblyName string, sameModule bool) {
         let metadata = MetadataBuilder()
         metadata.AddModule(
