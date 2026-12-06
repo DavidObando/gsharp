@@ -3157,6 +3157,162 @@ namespace MapClrType6409EnabledNonNull
     }
 
     @Fact
+    func NotNullIfNotNullDelegateLocal_ParenthesizedVarianceAndMissingUnsafe_HandledSoundly() {
+        // Covers PRRT_kwDOCzQNb87AUgSj (parenthesized local `Use((cb))`),
+        // PRRT_kwDOCzQNb87AUgS7 (covariant return `Func<string, string?> -> Func<string, object>`
+        // and contravariant input `Func<object?, string?> -> Func<string, string>`),
+        // and PRRT_kwDOCzQNb87AUgTH (missing `System.Runtime.CompilerServices.Unsafe` reports `Unsupported`).
+        let source = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Round6
+{
+    public sealed class Helpers
+    {
+#nullable enable
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? ProjectObj(object? input) => input?.ToString();
+
+        public static string Use(Func<string, string> cb) => cb("paren");
+        public static object UseCovariant(Func<string, object> cb) => cb("cov");
+        public static string UseContravariant(Func<string, string> cb) => cb("contra");
+        public static object UseBoth(Func<string, object> cb) => cb("both");
+
+        public static string Execute()
+        {
+            var cb = Project;
+            var cbObj = ProjectObj;
+            return Use((cb)) + "|" + UseCovariant(cb) + "|" + UseContravariant(cbObj) + "|" + UseBoth((cbObj));
+        }
+#nullable disable
+    }
+}
+`
+        let rendered = Render(source, NullableContextOptions.Disable)
+        Assert.True(
+            rendered.Contains("Unsafe.As[(string) -> string]((cb)", StringComparison.Ordinal) && rendered.Contains(
+                "Unsafe.As[(string) -> object](cb",
+                StringComparison.Ordinal
+            ) &&
+                rendered.Contains("Unsafe.As[(string) -> string](cbObj", StringComparison.Ordinal) && rendered.Contains(
+                "Unsafe.As[(string) -> object]((cbObj)",
+                StringComparison.Ordinal
+            ),
+            "Unexpected rendered output:\n" + rendered
+        )
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6415-r6", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let gsPath = Path.Combine(workDir, "Round6.gs")
+            let dllPath = Path.Combine(workDir, "Round6.dll")
+            let appSource = rendered +
+                Environment.NewLine +
+                "Console.WriteLine(Helpers.Execute())" +
+                Environment.NewLine
+            File.WriteAllText(gsPath, appSource)
+            let compile = ProcessRunner.Run(
+                "dotnet",
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Round6",
+                    "/out:" + dllPath,
+                    gsPath
+                },
+                timeout: TimeSpan.FromSeconds(30)
+            )
+            Assert.False(compile.TimedOut, compile.Output)
+            Assert.True(
+                compile.ExitCode == 0 && !compile.Output.Contains("GS0536", StringComparison.Ordinal),
+                "gsc must compile with 0 errors and 0 GS0536 warnings. Output:\n" +
+                    compile.Output +
+                    "\nPrinted:\n" +
+                    appSource
+            )
+            let verified = IlVerifyRunner().Verify(dllPath)
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            Assert.Equal(
+                "paren|cov|contra|both",
+                System
+                    .Text
+                    .Encoding
+                    .UTF8
+                    .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{dllPath}, appSource))
+                    .Trim()
+            )
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+
+        // Negative control (PRRT_kwDOCzQNb87AUgTH): compilation without
+        // `System.Runtime.CompilerServices.Unsafe` must report `Unsupported` instead of
+        // silently omitting the required delegate-return narrowing bridge.
+        let noUnsafeSource = `namespace System
+{
+    public class Object { }
+    public abstract class ValueType : Object { }
+    public struct Void { }
+    public struct IntPtr { }
+    public sealed class String { }
+    public abstract class Delegate { }
+    public abstract class MulticastDelegate : Delegate { }
+    public abstract class Attribute { }
+    public delegate TResult Func<in T, out TResult>(T arg);
+}
+
+namespace System.Diagnostics.CodeAnalysis
+{
+    public sealed class NotNullIfNotNullAttribute : System.Attribute
+    {
+        public NotNullIfNotNullAttribute(string parameterName) { }
+    }
+}
+
+namespace NoUnsafe6415
+{
+    using System;
+    using System.Diagnostics.CodeAnalysis;
+
+    public sealed class Helpers
+    {
+#nullable enable
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+
+        public static string Use(Func<string, string> cb) => cb("ok");
+
+        public static string Call()
+        {
+            var cb = Project;
+            return Use(cb);
+        }
+#nullable disable
+    }
+}
+`
+        for nullableMode in[]NullableContextOptions{NullableContextOptions.Disable, NullableContextOptions.Enable} {
+            let tree = CSharpSyntaxTree.ParseText(noUnsafeSource, path: "NoUnsafe.cs")
+            let comp = CSharpCompilation.Create(
+                "NoUnsafe6415",
+                []SyntaxTree{tree},
+                []MetadataReference{},
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: nullableMode)
+            )
+            Assert.Null(comp.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe"))
+            Assert.DoesNotContain(comp.GetDiagnostics(), (d Diagnostic) -> d.Severity == DiagnosticSeverity.Error)
+            let doc = LoadedDocument("NoUnsafe.cs", tree, comp.GetSemanticModel(tree))
+            let ctx = TranslationContext(comp, doc.SemanticModel, doc.FilePath)
+            let _ = CSharpToGSharpTranslator().TranslateDocument(doc, ctx)
+            Assert.Contains(ctx.Diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+        }
+    }
+
+    @Fact
     func ReadOnlyNotNullIfNotNullMethodGroupLocal_PassedToUpstreamNonNullDelegateParameter_TranslatesWithoutUnsupported() {
         let coreSource = `using System;
 using System.Diagnostics.CodeAnalysis;

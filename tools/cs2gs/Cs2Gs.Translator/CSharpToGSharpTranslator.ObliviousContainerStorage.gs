@@ -6844,7 +6844,7 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return false
             }
-            return this.MethodGroupNotNullIfNotNullSatisfied(
+            if !this.MethodGroupNotNullIfNotNullSatisfied(
                 initExpr!!,
                 method!!,
                 targetDelegate,
@@ -6852,6 +6852,83 @@ partial class CSharpToGSharpTranslator {
                 flow,
                 destPositions,
                 destSymbol
+            ) {
+                return false
+            }
+            if Unparenthesize(value) is IdentifierNameSyntax identifier && model.GetSymbolInfo(identifier)
+                .Symbol is ILocalSymbol local &&
+                local.Type is INamedTypeSymbol localNamed &&
+                localNamed.TypeKind == TypeKind.Delegate &&
+                localNamed.DelegateInvokeMethod is {} localInvoke &&
+                this.LocalDelegateReturnIsEmittedNullable(
+                local,
+                localNamed,
+                localInvoke,
+                method!!,
+                initModel!!,
+                flow,
+                compilation
+            ) {
+                if !this.DelegateTypeAllowsUnsafeAsBridge(localNamed, targetDelegate, compilation) ||
+                    compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") == nil {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func IsPlainLocalDelegateExpression(expr GExpression?) bool {
+            var current = expr
+            while true {
+                if current is ParenthesizedExpression paren {
+                    current = paren.Inner
+                    continue
+                }
+                if current is NonNullAssertionExpression nonNull {
+                    current = nonNull.Operand
+                    continue
+                }
+                break
+            }
+            return current is IdentifierExpression
+        }
+
+        private func DelegateTypeAllowsUnsafeAsBridge(
+            source INamedTypeSymbol,
+            target INamedTypeSymbol,
+            compilation Compilation
+        ) bool {
+            if !SymbolEqualityComparer.Default.Equals(source.OriginalDefinition, target.OriginalDefinition) {
+                return false
+            }
+            if compilation is not CSharpCompilation csharpComp {
+                return SymbolEqualityComparer.Default.Equals(source, target)
+            }
+            let conversion = csharpComp.ClassifyConversion(source, target)
+            return conversion.IsImplicit && (conversion.IsIdentity || conversion.IsReference)
+        }
+
+        private func LocalDelegateReturnIsEmittedNullable(
+            local ILocalSymbol,
+            localNamed INamedTypeSymbol,
+            localInvoke IMethodSymbol,
+            method IMethodSymbol,
+            initModel SemanticModel,
+            flow ObliviousContainerFlow,
+            compilation Compilation
+        ) bool {
+            return localInvoke.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                this.EmittedTopLevelIsNullable(method, initModel.Compilation) ||
+                (
+                DirectDelegateReturnPosition(localNamed) is {} localRetPos &&
+                    (
+                    this.EffectiveDeclaredPositions(flow, local, compilation)?.Contains(localRetPos) == true ||
+                        (
+                        flow.Inferred.TryGetValue(local.OriginalDefinition, out var localInferred) &&
+                            localInferred.Nullable.Contains(localRetPos)
+                    )
+                )
             )
         }
 
@@ -6932,11 +7009,7 @@ partial class CSharpToGSharpTranslator {
             targetType ITypeSymbol?,
             targetSymbol ISymbol?
         ) GExpression? {
-            if value == nil ||
-                !(
-                translated is IdentifierExpression ||
-                    translated is NonNullAssertionExpression{Operand: IdentifierExpression}
-            ) ||
+            if value == nil || !this.IsPlainLocalDelegateExpression(translated) ||
                 targetType is not INamedTypeSymbol namedTarget ||
                 namedTarget.TypeKind != TypeKind.Delegate ||
                 namedTarget.DelegateInvokeMethod is not{} targetInvoke ||
@@ -6953,7 +7026,7 @@ partial class CSharpToGSharpTranslator {
                 localInvoke.ReturnsVoid ||
                 !localInvoke.ReturnType.IsReferenceType ||
                 localInvoke.Parameters.Length != targetInvoke.Parameters.Length ||
-                !SymbolEqualityComparer.Default.Equals(localNamed, namedTarget) {
+                !this.DelegateTypeAllowsUnsafeAsBridge(localNamed, namedTarget, this.context.Compilation) {
                 return nil
             }
             let flow = this.ObliviousContainerFlowState()
@@ -6985,26 +7058,15 @@ partial class CSharpToGSharpTranslator {
                 initModel == nil {
                 return nil
             }
-            let localEmittedReturnIsNullable = localInvoke
-                .ReturnType
-                .NullableAnnotation == Microsoft
-                .CodeAnalysis
-                .NullableAnnotation
-                .Annotated ||
-                method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                this.EmittedTopLevelIsNullable(method, initModel.Compilation) ||
-                (
-                DirectDelegateReturnPosition(localNamed) is {} localRetPos &&
-                    (
-                    this.EffectiveDeclaredPositions(flow, local, this.context.Compilation)?.Contains(localRetPos) ==
-                    true ||
-                        (
-                        flow.Inferred.TryGetValue(local.OriginalDefinition, out var localInferred) &&
-                            localInferred.Nullable.Contains(localRetPos)
-                    )
-                )
-            )
-            if !localEmittedReturnIsNullable {
+            if !this.LocalDelegateReturnIsEmittedNullable(
+                local,
+                localNamed,
+                localInvoke,
+                method,
+                initModel,
+                flow,
+                this.context.Compilation
+            ) {
                 return nil
             }
             if !this.MethodGroupNotNullIfNotNullSatisfied(
@@ -7023,6 +7085,17 @@ partial class CSharpToGSharpTranslator {
                 .Compilation
                 .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
             if unsafeType == nil {
+                let loc = value.GetLocation()
+                let alreadyReported = flow.UnsupportedDiagnostics.Any(
+                    (entry(Tree SyntaxTree, Location Location, Message string)) -> entry.Tree == value.SyntaxTree &&
+                        entry.Location.SourceSpan == loc.SourceSpan
+                )
+                if !alreadyReported {
+                    this.context.ReportUnsupported(
+                        value,
+                        "Cannot narrow nullable delegate return for '${local.Name}' without System.Runtime.CompilerServices.Unsafe."
+                    )
+                }
                 return nil
             }
             var targetGType GTypeReference? = this.typeMapper.Map(
