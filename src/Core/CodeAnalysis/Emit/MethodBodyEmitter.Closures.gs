@@ -464,13 +464,18 @@ internal partial class MethodBodyEmitter {
         let ftnToken = this
             .outer
             .userTokens
-            .ResolveFunctionLiteralFtnToken(targetFunction, out var staticHostDeclaringHandle)
+            .ResolveFunctionLiteralFtnToken(
+            targetFunction,
+            literal.CanonicalAdapterMethodTypeArguments,
+            out var staticHostDeclaringHandle
+        )
         if literal.ClosedFirstArgument is {} closedReceiver {
             this.EmitClosedStaticMethodGroup(
                 closedReceiver,
                 ftnToken,
                 delegateTypeHandle,
-                declaringTypeHandle: staticHostDeclaringHandle
+                declaringTypeHandle: staticHostDeclaringHandle,
+                internReceiver: literal.InternClosedFirstArgument
             )
             return
         }
@@ -984,7 +989,11 @@ internal partial class MethodBodyEmitter {
         let ftnToken = this
             .outer
             .userTokens
-            .ResolveFunctionLiteralFtnToken(targetFunction, out var staticHostDeclaringHandle)
+            .ResolveFunctionLiteralFtnToken(
+            targetFunction,
+            literal.CanonicalAdapterMethodTypeArguments,
+            out var staticHostDeclaringHandle
+        )
         if literal.ClosedFirstArgument is {} closedReceiver {
             let closedDelegateTypeHandle = if symbolicDelegateTypeRef is {} explicitDelegateTypeHandle {
                 explicitDelegateTypeHandle
@@ -1003,7 +1012,8 @@ internal partial class MethodBodyEmitter {
                 closedReceiver,
                 ftnToken,
                 closedDelegateTypeHandle,
-                declaringTypeHandle: staticHostDeclaringHandle
+                declaringTypeHandle: staticHostDeclaringHandle,
+                internReceiver: literal.InternClosedFirstArgument
             )
             return
         }
@@ -1127,15 +1137,31 @@ internal partial class MethodBodyEmitter {
             throw InvalidOperationException(
             "CLR method group '${methodGroup.MethodName}' reached emit without overload resolution."
         )
-        let hostDelegate = methodGroup.DelegateType?.ClrType ??
+        let delegateTypeSymbol = methodGroup.DelegateType ??
             throw InvalidOperationException(
             "CLR method group '${methodGroup.MethodName}' has no resolved target delegate type."
         )
-        let delegateType = this.outer.signatures.ResolveTargetDelegateClrType(hostDelegate)
+        var delegateType Type? = nil
+        var delegateCtorHandle EntityHandle
+        if delegateTypeSymbol is DelegateTypeSymbol namedDelegate {
+            delegateCtorHandle = this.outer.userTokens.ResolveDelegateCtorToken(namedDelegate)
+        } else if delegateTypeSymbol is FunctionTypeSymbol fnType &&
+            (fnType.ClrType == nil || this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(fnType)) {
+            delegateCtorHandle = this.outer.memberRefs.GetFunctionDelegateCtorRef(fnType)
+        } else {
+            let hostDelegate = delegateTypeSymbol.ClrType ??
+                throw InvalidOperationException(
+                "CLR method group '${methodGroup.MethodName}' has no resolved target delegate type."
+            )
+            let resolvedClrDelegate = this.outer.signatures.ResolveTargetDelegateClrType(hostDelegate)
+            delegateType = resolvedClrDelegate
+            delegateCtorHandle = this.outer.memberRefs.GetDelegateCtorReference(resolvedClrDelegate)
+        }
         let methodRef = this.outer.memberRefs.GetMethodEntityHandle(method, methodGroup.SymbolicMethodTypeArguments)
         if method.IsStatic && methodGroup.Receiver is {} staticReceiver {
-            let delegateTypeHandle = if methodGroup.DelegateType is {} delegateTypeSymbol &&
-                TypeSymbol.RequiresSymbolicProjection(delegateTypeSymbol) {
+            let delegateTypeHandle = if delegateType == nil || TypeSymbol.RequiresSymbolicProjection(
+                delegateTypeSymbol
+            ) {
                 this.outer.memberRefs.GetTypeOfToken(delegateTypeSymbol)
             } else {
                 this.outer.memberRefs.GetTypeHandleForMember(delegateType)
@@ -1177,7 +1203,7 @@ internal partial class MethodBodyEmitter {
             }
         }
         this.il.OpCode(ILOpCode.Newobj)
-        this.il.Token(this.outer.memberRefs.GetDelegateCtorReference(delegateType))
+        this.il.Token(delegateCtorHandle)
     }
 
     private func EmitClosedStaticMethodGroup(
@@ -1185,7 +1211,8 @@ internal partial class MethodBodyEmitter {
         methodHandle EntityHandle,
         delegateTypeHandle EntityHandle,
         importedMethod MethodInfo? = nil,
-        declaringTypeHandle EntityHandle? = nil
+        declaringTypeHandle EntityHandle? = nil,
+        internReceiver bool = false
     ) {
         this.il.OpCode(ILOpCode.Ldtoken)
         this.il.Token(delegateTypeHandle)
@@ -1194,6 +1221,9 @@ internal partial class MethodBodyEmitter {
         if ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) || receiver.Type is TypeParameterSymbol {
             this.il.OpCode(ILOpCode.Box)
             this.il.Token(this.outer.memberRefs.GetElementTypeToken(receiver.Type))
+        }
+        if internReceiver {
+            this.il.Call(this.outer.GetDelegateInternMethodHandle())
         }
         if importedMethod != nil {
             this.EmitMethodInfoLiteral(importedMethod, methodReference: methodHandle)

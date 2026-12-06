@@ -1107,6 +1107,368 @@ Console.WriteLine("ihits-4:" + h.Hits.ToString())
         }
     }
 
+    @Fact
+    func ProtectedNestedTypeStaticMethod_InSubclass_VerifiesAndRuns() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_protnested_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "ProtectedNestedType.dll")
+            let log = Compile(tempDir, "ProtectedNestedType.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+class SubNested : NestedOwnerBase {
+    func Run() {
+        let f1 Func[string] = NestedOwnerBase.Secret.Get
+        let f2 Func[string] = NestedOwnerBase.Secret.Get
+        Console.WriteLine("eq:" + f1.Equals(f2).ToString())
+        Console.WriteLine("val:" + f1())
+        let bad Func[string] = NestedOwnerBase.Secret.GetNull
+        try {
+            let _ = bad()
+            Console.WriteLine("nil:NO_THROW")
+        } catch (ex NullReferenceException) {
+            Console.WriteLine("nil:NRE")
+        }
+    }
+}
+
+SubNested().Run()
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "ProtectedNestedType must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "ProtectedNestedType must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"eq:True", "val:secret-ok", "nil:NRE"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func BaseAndDerivedExplicitInterfaceReimplementation_PreservesDistinctDispatchAndBaseDerivedEquality() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_reimpl_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "ExplicitReimpl.dll")
+            let log = Compile(tempDir, "ExplicitReimpl.gs", `package P
+import System
+import NonGenericNullabilityControl
+import ObliviousNonGenericControl
+
+let d = ReimplDerived()
+let b ReimplBase = d
+let i IHandler = d
+let db LegacyEventHandler = b.Handle
+let dd LegacyEventHandler = d.Handle
+let di LegacyEventHandler = i.Handle
+Console.WriteLine("bd-eq:" + db.Equals(dd).ToString())
+Console.WriteLine("bi-eq:" + db.Equals(di).ToString())
+
+db("abc")
+di("xy")
+Console.WriteLine("counts:" + d.ClassHits.ToString() + ":" + d.ExplicitHits.ToString())
+
+let ev = LegacyEventInstance()
+ev.OnText += b.Handle
+ev.OnText += i.Handle
+ev.Raise("hi")
+Console.WriteLine("both:" + d.ClassHits.ToString() + ":" + d.ExplicitHits.ToString())
+ev.OnText -= d.Handle
+ev.Raise("hi")
+Console.WriteLine("after-class-unsub:" + d.ClassHits.ToString() + ":" + d.ExplicitHits.ToString())
+ev.OnText -= i.Handle
+ev.Raise("hi")
+Console.WriteLine("after-iface-unsub:" + d.ClassHits.ToString() + ":" + d.ExplicitHits.ToString())
+`, exePath, "/target:exe", "/reference:" + libPath, "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "ExplicitReimpl must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{libPath, obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "ExplicitReimpl must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{
+                    "bd-eq:True",
+                    "bi-eq:False",
+                    "counts:3:2",
+                    "both:5:4",
+                    "after-class-unsub:5:6",
+                    "after-iface-unsub:5:6"
+                },
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func SealedClassPublicIFooAndExplicitIBar_PreservesExactViewIdentity() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_sealeddual_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "SealedDualView.dll")
+            let log = Compile(tempDir, "SealedDualView.gs", `package P
+import System
+import NonGenericNullabilityControl
+import ObliviousNonGenericControl
+
+let s = SealedDual()
+let f IFoo = s
+let b IBar = s
+let ds LegacyEventHandler = s.Handle
+let df LegacyEventHandler = f.Handle
+let db LegacyEventHandler = b.Handle
+Console.WriteLine("sf-eq:" + ds.Equals(df).ToString())
+Console.WriteLine("sb-eq:" + ds.Equals(db).ToString())
+
+let ev = LegacyEventInstance()
+ev.OnText += s.Handle
+ev.Raise("abc")
+Console.WriteLine("h1:" + s.PublicHits.ToString() + ":" + s.BarHits.ToString())
+ev.OnText -= f.Handle
+ev.Raise("abc")
+Console.WriteLine("h2:" + s.PublicHits.ToString() + ":" + s.BarHits.ToString())
+
+ev.OnText += b.Handle
+ev.Raise("xy")
+Console.WriteLine("h3:" + s.PublicHits.ToString() + ":" + s.BarHits.ToString())
+try {
+    ev.Raise(nil)
+    Console.WriteLine("nil:NO_THROW")
+} catch (ex NullReferenceException) {
+    Console.WriteLine("nil:NRE")
+}
+ev.OnText -= b.Handle
+ev.Raise("xy")
+Console.WriteLine("h4:" + s.PublicHits.ToString() + ":" + s.BarHits.ToString())
+`, exePath, "/target:exe", "/reference:" + libPath, "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "SealedDualView must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{libPath, obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "SealedDualView must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{"sf-eq:True", "sb-eq:False", "h1:3:0", "h2:3:0", "h3:3:2", "nil:NRE", "h4:3:2"},
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func TwoInterfacesSamePublicImpl_AndDistinctExplicitDual_PreserveEqualityAndDispatch() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_twoiface_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "TwoInterfaces.dll")
+            let log = Compile(tempDir, "TwoInterfaces.gs", `package P
+import System
+import NonGenericNullabilityControl
+import ObliviousNonGenericControl
+
+let shared_ = SharedDual()
+let sf IFoo = shared_
+let sb IBar = shared_
+let dClass LegacyEventHandler = shared_.Handle
+let dFoo LegacyEventHandler = sf.Handle
+let dBar LegacyEventHandler = sb.Handle
+Console.WriteLine("shared-cf:" + dClass.Equals(dFoo).ToString())
+Console.WriteLine("shared-fb:" + dFoo.Equals(dBar).ToString())
+
+let ev = LegacyEventInstance()
+ev.OnText += sf.Handle
+ev.Raise("abc")
+Console.WriteLine("s1:" + shared_.Hits.ToString())
+ev.OnText -= sb.Handle
+ev.Raise("abc")
+Console.WriteLine("s2:" + shared_.Hits.ToString())
+
+ev.OnText += shared_.Handle
+ev.Raise("hi")
+Console.WriteLine("s3:" + shared_.Hits.ToString())
+ev.OnText -= sb.Handle
+ev.Raise("hi")
+Console.WriteLine("s4:" + shared_.Hits.ToString())
+
+let dual = ExplicitDual()
+let ef IFoo = dual
+let eb IBar = dual
+let def_ LegacyEventHandler = ef.Handle
+let deb LegacyEventHandler = eb.Handle
+Console.WriteLine("dual-fb:" + def_.Equals(deb).ToString())
+def_("abc")
+deb("xy")
+Console.WriteLine("dual-hits:" + dual.FooHits.ToString() + ":" + dual.BarHits.ToString())
+`, exePath, "/target:exe", "/reference:" + libPath, "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "TwoInterfaces must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{libPath, obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "TwoInterfaces must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{
+                    "shared-cf:True",
+                    "shared-fb:True",
+                    "s1:3",
+                    "s2:3",
+                    "s3:5",
+                    "s4:5",
+                    "dual-fb:False",
+                    "dual-hits:3:2"
+                },
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func CrossPackageSameOffsetGenericMethods_WithDifferentConstraints_DoNotCollide() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_crossgen_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let pkgAPath = Path.Combine(tempDir, "PkgA.gs")
+            let pkgBPath = Path.Combine(tempDir, "PkgB.gs")
+            // Deliberately keep identical byte offsets for `Build` in both files.
+            File.WriteAllText(pkgAPath, `package PkgA
+import System
+import ObliviousNonGenericControl
+
+public func Build[T class]() Func[T, string] {
+    return LegacyApi.ObliviousEchoObj
+}
+
+public func RunA() string -> Build[string]()("hello")
+`)
+            File.WriteAllText(pkgBPath, `package PkgB
+import System
+import ObliviousNonGenericControl
+
+public func Build[T struct]() Func[T, string] {
+    return LegacyApi.ObliviousEchoObj
+}
+
+public func RunB() string -> Build[int32]()(42)
+`)
+            let exePath = Path.Combine(tempDir, "CrossPkgGen.dll")
+            let log = Compile(tempDir, "Main.gs", `package Main
+import System
+import PkgA
+import PkgB
+
+Console.WriteLine(RunA())
+Console.WriteLine(RunB())
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath, pkgAPath, pkgBPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "CrossPkgGen must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "CrossPkgGen must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"obj:hello", "obj:42"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func SharedGenericMethodAdapter_AcrossDistinctGenericMethods_EqualsAndUnsubscribes() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_sharedgen_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "SharedGenAdapter.dll")
+            let log = Compile(tempDir, "SharedGenAdapter.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func MakeA[A, U](h LegacyHolder) Func[U, string] {
+    return h.EchoObj
+}
+
+func MakeB[V](h LegacyHolder) Func[V, string] {
+    return h.EchoObj
+}
+
+func Add[A, U](ev LegacyGenericEvent[U], h LegacyHolder) {
+    ev.OnVal += h.EchoObj
+}
+
+func Remove[V](ev LegacyGenericEvent[V], h LegacyHolder) {
+    ev.OnVal -= h.EchoObj
+}
+
+let h = LegacyHolder()
+let d1 = MakeA[int32, string](h)
+let d2 = MakeB[string](h)
+Console.WriteLine("eq:" + d1.Equals(d2).ToString())
+Console.WriteLine("call:" + d1("abc"))
+
+let ev = LegacyGenericEvent[string]()
+Add[int32, string](ev, h)
+Console.WriteLine("r1:" + (ev.Raise("hi") ?? "<nil>"))
+Remove[string](ev, h)
+Console.WriteLine("r2:" + (ev.Raise("hi") ?? "<nil>"))
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "SharedGenAdapter must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "SharedGenAdapter must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"eq:True", "call:inst-obj:abc", "r1:inst-obj:hi", "r2:<nil>"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func GenericCastReAdaptedMethodGroup_PreservesCanonicalEqualityAcrossSites() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_gencast_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "GenericCastAdapter.dll")
+            let log = Compile(tempDir, "GenericCastAdapter.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func CastOne[A, U](h LegacyHolder) (U) -> object {
+    let f (U) -> object = cast[Func[U, string]](h.EchoObj)
+    return f
+}
+
+func CastTwo[V](h LegacyHolder) (V) -> object {
+    let f (V) -> object = cast[Func[V, string]](h.EchoObj)
+    return f
+}
+
+let h = LegacyHolder()
+let c1 = CastOne[int32, string](h)
+let c2 = CastTwo[string](h)
+Console.WriteLine("eq:" + c1.Equals(c2).ToString())
+Console.WriteLine("val:" + c1("ok").ToString())
+try {
+    let _ = c1("RETURN_NULL")
+    Console.WriteLine("nil:NO_THROW")
+} catch (ex NullReferenceException) {
+    Console.WriteLine("nil:NRE")
+}
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "GenericCastAdapter must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "GenericCastAdapter must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"eq:True", "val:inst-obj:ok", "nil:NRE"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -1351,6 +1713,61 @@ public sealed class InterfaceHandler : IHandler
     public void Handle(string value) => Hits += value.Length;
 }
 
+public class ReimplBase : IHandler
+{
+    public int ClassHits;
+
+    public virtual void Handle(string value) => ClassHits += value.Length;
+}
+
+public sealed class ReimplDerived : ReimplBase, IHandler
+{
+    public int ExplicitHits;
+
+    public override void Handle(string value) => ClassHits += value.Length;
+
+    void IHandler.Handle(string value) => ExplicitHits += value.Length;
+}
+
+public interface IFoo
+{
+    void Handle(string value);
+}
+
+public interface IBar
+{
+    void Handle(string value);
+}
+
+public sealed class SealedDual : IFoo, IBar
+{
+    public int PublicHits;
+
+    public int BarHits;
+
+    public void Handle(string value) => PublicHits += value.Length;
+
+    void IBar.Handle(string value) => BarHits += value.Length;
+}
+
+public sealed class SharedDual : IFoo, IBar
+{
+    public int Hits;
+
+    public void Handle(string value) => Hits += value.Length;
+}
+
+public sealed class ExplicitDual : IFoo, IBar
+{
+    public int FooHits;
+
+    public int BarHits;
+
+    void IFoo.Handle(string value) => FooHits += value.Length;
+
+    void IBar.Handle(string value) => BarHits += value.Length;
+}
+
 public class ProtectedBase
 {
     public int ProtectedHits;
@@ -1405,6 +1822,8 @@ public static class LegacyApi
 {
     public static string ObliviousEcho(string value) => value;
 
+    public static string ObliviousEchoObj(object value) => value?.ToString() == "RETURN_NULL" ? null : "obj:" + value;
+
     public static string ObliviousNull(string value) => null;
 
     public static List<string> GetLegacyList() => new List<string> { "legacy" };
@@ -1422,6 +1841,25 @@ public sealed class LegacyHolder
     public string GetNull() => null;
 
     public string GetOk() => "inst-ok";
+
+    public string EchoObj(object value) => value?.ToString() == "RETURN_NULL" ? null : "inst-obj:" + value;
+}
+
+public sealed class LegacyGenericEvent<T>
+{
+    public event System.Func<T, string> OnVal;
+
+    public string Raise(T value) => OnVal != null ? OnVal(value) : null;
+}
+
+public class NestedOwnerBase
+{
+    protected static class Secret
+    {
+        public static string Get() => "secret-ok";
+
+        public static string GetNull() => null;
+    }
 }
 
 public class ObliviousProtectedBase

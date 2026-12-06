@@ -324,11 +324,13 @@ internal class UserTokenResolver {
     /// @returns The MethodDef or MethodSpec token for the `ldftn`.
     internal func ResolveLambdaFunctionFtnToken(fn FunctionSymbol) EntityHandle -> this.ResolveFunctionLiteralFtnToken(
         fn,
+        default(ImmutableArray[TypeParameterSymbol]),
         out _
     )
 
     internal func ResolveFunctionLiteralFtnToken(
         fn FunctionSymbol,
+        callSiteMethodTypeArgs ImmutableArray[TypeParameterSymbol],
         out declaringTypeHandle EntityHandle?
     ) EntityHandle {
         var methodHandle EntityHandle
@@ -344,9 +346,15 @@ internal class UserTokenResolver {
             methodHandle = defHandle
         }
         if this.lambdaMethodTypeArgsByFunction.TryGetValue(fn, out var typeArgs) && !typeArgs.IsDefaultOrEmpty {
-            let args = [typeArgs.Length]TypeSymbol
-            for var i = 0; i < typeArgs.Length; i++ {
-                args[i] = typeArgs[i]
+            let effectiveArgs = if !callSiteMethodTypeArgs.IsDefaultOrEmpty &&
+                callSiteMethodTypeArgs.Length == typeArgs.Length {
+                callSiteMethodTypeArgs
+            } else {
+                typeArgs
+            }
+            let args = [effectiveArgs.Length]TypeSymbol
+            for var i = 0; i < effectiveArgs.Length; i++ {
+                args[i] = effectiveArgs[i]
             }
             return this.BuildMethodSpec(methodHandle, args)
         }

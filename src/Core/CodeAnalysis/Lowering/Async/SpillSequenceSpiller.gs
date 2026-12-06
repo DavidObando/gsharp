@@ -1280,6 +1280,30 @@ shared class SpillSequenceSpiller {
                         literal.WithRewritten(literal.Body, literal.CapturedVariables, spilledClosed.Value)
                     )
                 }
+                case clrGroup is BoundClrMethodGroupExpression {
+                    if clrGroup.Receiver is not{} recv {
+                        return Trivial(clrGroup)
+                    }
+                    let spilledRecv = SpillExpression(recv)
+                    let rebuilt = if clrGroup.ResolvedMethod != nil && clrGroup.DelegateType != nil {
+                        BoundClrMethodGroupExpression(
+                            clrGroup.Syntax,
+                            spilledRecv.Value,
+                            clrGroup.ResolvedMethod,
+                            clrGroup.DelegateType,
+                            clrGroup.SymbolicMethodTypeArguments
+                        ){DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol}
+                    } else {
+                        BoundClrMethodGroupExpression(
+                            clrGroup.Syntax,
+                            spilledRecv.Value,
+                            clrGroup.DeclaringType,
+                            clrGroup.MethodName,
+                            clrGroup.Candidates
+                        ){DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol}
+                    }
+                    return BoundSpillSequenceExpression(nil, spilledRecv.Locals, spilledRecv.SideEffects, rebuilt)
+                }
                 case BoundLiteralExpression,
                 BoundUtf8StringExpression,
                 BoundPatternOperandExpression,
@@ -1290,7 +1314,6 @@ shared class SpillSequenceSpiller {
                 BoundSizeOfExpression,
                 BoundFunctionPointerFromMethodExpression,
                 BoundMethodGroupExpression,
-                BoundClrMethodGroupExpression,
                 BoundErrorExpression,
                 BoundSpillSequenceExpression,
                 BoundStateMachineAwaitOnCompleted,

@@ -105,10 +105,27 @@ class BoundFunctionLiteralExpression : BoundExpression {
         init;
     }
 
+    /// Gets a value indicating whether (cref:ClosedFirstArgument) is a raw
+    /// inner CLR delegate that must be interned via the per-assembly
+    /// weak-table delegate interner so equal runtime `(target, method)` pairs
+    /// produce equal adapted delegates across class/interface/override views.
+    internal prop InternClosedFirstArgument bool {
+        get;
+        init;
+    }
+
     /// Gets a deterministic compilation-wide key for deduplicating identical
     /// zero-capture method-group adapters so repeated conversions of the same
     /// method preserve delegate equality and event unsubscription.
     internal prop CanonicalAdapterKey string? {
+        get;
+        init;
+    }
+
+    /// Gets the ordered enclosing method type parameters referenced at this
+    /// call site when (cref:CanonicalAdapterKey) deduplicates a promoted
+    /// generic adapter across methods.
+    internal prop CanonicalAdapterMethodTypeArguments ImmutableArray[TypeParameterSymbol] {
         get;
         init;
     }
@@ -126,7 +143,9 @@ class BoundFunctionLiteralExpression : BoundExpression {
         }
         return BoundFunctionLiteralExpression(Syntax, Function, FunctionType, body, capturedVariables){
             ClosedFirstArgument = closedFirstArgument,
+            InternClosedFirstArgument = InternClosedFirstArgument,
             CanonicalAdapterKey = CanonicalAdapterKey,
+            CanonicalAdapterMethodTypeArguments = CanonicalAdapterMethodTypeArguments,
             LoweredBody = if object.ReferenceEquals(body, Body) {
                 LoweredBody
             } else {
