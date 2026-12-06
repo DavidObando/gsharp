@@ -45,14 +45,87 @@ internal shared class MetadataTypeNameReader {
         defined List[string],
         forwarded List[KeyValuePair[string, string]],
         publicNested Dictionary[string, List[string]]
+    ) bool -> TryReadNames(image, defined, forwarded, publicNested, out _)
+
+    /// Reads the defined and forwarded type names of [`image`](paramref), distinguishing
+    /// a valid image whose names need reflection escaping (`malformed == false`) from
+    /// malformed metadata (`malformed == true`, such as a cyclic `NestedClass` table) so
+    /// callers never fall back to unbounded reflection on malformed metadata.
+    func TryReadNames(
+        image[]uint8,
+        defined List[string],
+        forwarded List[KeyValuePair[string, string]],
+        publicNested Dictionary[string, List[string]],
+        out malformed bool
+    ) bool {
+        malformed = false
+        try {
+            using let peReader = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image))
+            if !peReader.HasMetadata {
+                malformed = true
+                ClearPartialResults(defined, forwarded, publicNested, nil)
+                return false
+            }
+            let reader = peReader.GetMetadataReader()
+            if ReadCore(reader, defined, forwarded, publicNested, nil, false) {
+                return true
+            }
+            ClearPartialResults(defined, forwarded, publicNested, nil)
+            // Validate remaining rows with escaped spelling before allowing reflection fallback,
+            // so malformed metadata (such as a cyclic NestedClass row after an escaped name) sets
+            // malformed = true instead of falling back to unbounded reflection.
+            if !ReadCore(reader, defined, forwarded, publicNested, nil, true) {
+                malformed = true
+            }
+            ClearPartialResults(defined, forwarded, publicNested, nil)
+            return false
+        } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+            malformed = true
+            ClearPartialResults(defined, forwarded, publicNested, nil)
+            return false
+        }
+    }
+
+    /// Reads all defined and forwarded type names of [`image`](paramref), spelling names
+    /// that reflection escapes directly from metadata (ADR-0209 section 5).
+    /// Returns `false` and clears all output collections when the metadata is malformed.
+    func TryReadAllNames(
+        image[]uint8,
+        defined List[string],
+        forwarded List[KeyValuePair[string, string]],
+        publicNested Dictionary[string, List[string]]
     ) bool {
         try {
             using let peReader = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image))
             if !peReader.HasMetadata {
+                ClearPartialResults(defined, forwarded, publicNested, nil)
                 return false
             }
-            return ReadCore(peReader.GetMetadataReader(), defined, forwarded, publicNested, nil, false)
+            if ReadCore(peReader.GetMetadataReader(), defined, forwarded, publicNested, nil, true) {
+                return true
+            }
+            ClearPartialResults(defined, forwarded, publicNested, nil)
+            return false
         } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+            ClearPartialResults(defined, forwarded, publicNested, nil)
+            return false
+        }
+    }
+
+    func TryReadAllNames(
+        reader MetadataReader,
+        defined List[string],
+        forwarded List[KeyValuePair[string, string]],
+        publicNested Dictionary[string, List[string]]
+    ) bool {
+        try {
+            if ReadCore(reader, defined, forwarded, publicNested, nil, true) {
+                return true
+            }
+            ClearPartialResults(defined, forwarded, publicNested, nil)
+            return false
+        } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+            ClearPartialResults(defined, forwarded, publicNested, nil)
             return false
         }
     }
@@ -74,7 +147,27 @@ internal shared class MetadataTypeNameReader {
         publicNested Dictionary[string, List[string]],
         definedHandles List[TypeDefinitionHandle]
     ) {
-        ReadCore(reader, defined, forwarded, publicNested, definedHandles, true)
+        try {
+            if !ReadCore(reader, defined, forwarded, publicNested, definedHandles, true) {
+                ClearPartialResults(defined, forwarded, publicNested, definedHandles)
+                throw BadImageFormatException("Metadata type names could not be read.")
+            }
+        } catch (Exception) {
+            ClearPartialResults(defined, forwarded, publicNested, definedHandles)
+            rethrow
+        }
+    }
+
+    private func ClearPartialResults(
+        defined List[string],
+        forwarded List[KeyValuePair[string, string]],
+        publicNested Dictionary[string, List[string]],
+        definedHandles List[TypeDefinitionHandle]?
+    ) {
+        defined.Clear()
+        forwarded.Clear()
+        publicNested.Clear()
+        definedHandles?.Clear()
     }
 
     /// Spells an identifier as reflection spells it in a full name.
@@ -173,13 +266,14 @@ internal shared class MetadataTypeNameReader {
         definedHandles List[TypeDefinitionHandle]?,
         spellEscaped bool
     ) bool {
+        let spelledByHandle = Dictionary[TypeDefinitionHandle, string]()
         for handle in reader.TypeDefinitions {
             // Row 1 is the `<Module>` pseudo-type that holds global members;
             // reflection does not list it.
             if MetadataTokens.GetRowNumber(handle) == 1 {
                 continue
             }
-            let name = SpellDefinition(reader, handle, spellEscaped)
+            let name = SpellDefinition(reader, handle, spellEscaped, spelledByHandle)
             if name == nil {
                 return false
             }
@@ -190,7 +284,7 @@ internal shared class MetadataTypeNameReader {
             let visibility = definition.Attributes & TypeAttributes.VisibilityMask
             if !declaring.IsNil && visibility == TypeAttributes.NestedPublic {
                 // The enclosing name is spelled again: a '+' inside an escaped name is not a separator.
-                let outer = SpellDefinition(reader, declaring, spellEscaped)
+                let outer = SpellDefinition(reader, declaring, spellEscaped, spelledByHandle)
                 if outer == nil {
                     return false
                 }
@@ -228,22 +322,51 @@ internal shared class MetadataTypeNameReader {
 
     // Returns the reflection spelling of a type definition, or null when a name
     // needs escaping and the caller does not spell escaped names.
-    private func SpellDefinition(reader MetadataReader, handle TypeDefinitionHandle, spellEscaped bool) string? {
-        let definition = reader.GetTypeDefinition(handle)
-        let typeName = Identifier(reader.GetString(definition.Name), spellEscaped)
-        if typeName == nil {
-            return nil
+    // Iterative + memoized so deep or cyclic NestedClass chains cannot overflow the stack.
+    private func SpellDefinition(
+        reader MetadataReader,
+        handle TypeDefinitionHandle,
+        spellEscaped bool,
+        cache Dictionary[TypeDefinitionHandle, string]
+    ) string? {
+        if cache.TryGetValue(handle, out var cached) {
+            return cached
         }
-        let declaring = definition.GetDeclaringType()
-        if !declaring.IsNil {
-            let outer = SpellDefinition(reader, declaring, spellEscaped)
-            return if outer == nil {
-                nil
-            } else {
-                outer + "+" + typeName
+        let chain = List[(Handle TypeDefinitionHandle, Name string)]()
+        let visiting = HashSet[TypeDefinitionHandle]()
+        var current = handle
+        var prefix string? = nil
+        while true {
+            if cache.TryGetValue(current, out var existing) {
+                prefix = existing
+                break
             }
+            if !visiting.Add(current) {
+                throw BadImageFormatException("Cyclic nested type definition.")
+            }
+            let definition = reader.GetTypeDefinition(current)
+            let typeName = Identifier(reader.GetString(definition.Name), spellEscaped)
+            if typeName == nil {
+                return nil
+            }
+            let declaring = definition.GetDeclaringType()
+            if declaring.IsNil {
+                prefix = Qualify(reader.GetString(definition.Namespace), typeName, spellEscaped)
+                if prefix == nil {
+                    return nil
+                }
+                cache[current] = prefix
+                break
+            }
+            chain.Add((current, typeName))
+            current = declaring
         }
-        return Qualify(reader.GetString(definition.Namespace), typeName, spellEscaped)
+        var spelled = prefix ?? string.Empty
+        for var i = chain.Count - 1; i >= 0; i-- {
+            spelled = spelled + "+" + chain[i].Name
+            cache[chain[i].Handle] = spelled
+        }
+        return spelled
     }
 
     // Returns the reflection spelling of a top-level exported type, or null when

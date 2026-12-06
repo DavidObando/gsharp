@@ -9,6 +9,7 @@ import System.IO
 import System.Linq
 import System.Reflection
 import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
 
 /// Validates nominal ADR-0210 carriers without changing source array symbols.
@@ -19,6 +20,7 @@ internal class FixedArrayAbi {
     internal const Revision string = "1"
     internal const MaxLength int32 = 32
     private const MaxDepth int32 = 256
+    private const MaxNodes int32 = 16384
 
     private let empty Type
     private let leaf Type
@@ -31,12 +33,15 @@ internal class FixedArrayAbi {
             ReadMarker(owner, OwnerKey) != Revision {
             throw InvalidDataException("missing or incompatible canonical fixed-array ABI owner")
         }
+        ValidateLocalCarrierMetadata(owner)
         empty = RequireDefinition(owner, "Empty`1", 1, []string{})
         leaf = RequireDefinition(owner, "Leaf`1", 1, []string{"Item"})
         branch = RequireDefinition(owner, "Branch`3", 3, []string{"Left", "Right"})
     }
 
     internal prop Owner Assembly -> empty.Assembly
+
+    internal func IsCanonicalDefinition(type Type) bool -> type == empty || type == leaf || type == branch
 
     internal func Encode(element Type, length int32) Type {
         CheckElement(element)
@@ -96,15 +101,22 @@ internal class FixedArrayAbi {
         return (element, length)
     }
 
-    internal func ValidateSignature(type TypeSymbol) -> ValidateSignatureCore(type, 0)
+    internal func ValidateSignature(type TypeSymbol) {
+        var remainingNodes = MaxNodes
+        ValidateSignatureCore(type, 0, ref remainingNodes)
+    }
 
-    private func ValidateSignatureCore(type TypeSymbol, depth int32) {
+    private func ValidateSignatureCore(type TypeSymbol, depth int32, ref remainingNodes int32) {
         if depth >= MaxDepth {
+            throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
+        }
+        remainingNodes--
+        if remainingNodes <= 0 {
             throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
         }
         let core = type.StripToBareShape()
         if core is ByRefTypeSymbol byRef {
-            ValidateSignatureCore(byRef.PointeeType, depth + 1)
+            ValidateSignatureCore(byRef.PointeeType, depth + 1, ref remainingNodes)
             return
         }
         let positions = type.GetElementPositions()
@@ -145,46 +157,79 @@ internal class FixedArrayAbi {
             }
         }
         for position in positions {
-            ValidateSignatureCore(position, depth + 1)
+            ValidateSignatureCore(position, depth + 1, ref remainingNodes)
         }
     }
 
     shared {
-        internal func ContainsCandidate(type TypeSymbol) bool -> ContainsCandidateCore(type, 0)
+        internal func ContainsCandidate(type TypeSymbol) bool {
+            var remainingNodes = MaxNodes
+            return ContainsCandidateCore(type, 0, ref remainingNodes)
+        }
 
-        private func ContainsCandidateCore(type TypeSymbol, depth int32) bool {
+        private func ContainsCandidateCore(type TypeSymbol, depth int32, ref remainingNodes int32) bool {
             if depth >= MaxDepth {
                 throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
             }
-            return (type.ClrType is {} shape && ContainsCandidateCore(shape, depth)) || TypeSymbol.GetWrappedTypes(type)
-                .Any((position TypeSymbol) -> ContainsCandidateCore(position, depth + 1))
+            remainingNodes--
+            if remainingNodes <= 0 {
+                throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
+            }
+            if IsCandidate(type.ClrType) {
+                return true
+            }
+            var hasWrapped = false
+            for position in TypeSymbol.GetWrappedTypes(type) {
+                hasWrapped = true
+                if ContainsCandidateCore(position, depth + 1, ref remainingNodes) {
+                    return true
+                }
+            }
+            return !hasWrapped && type.ClrType is {} shape && ContainsCandidateCore(shape, depth, ref remainingNodes)
         }
 
         internal prop ExpectedOwnerVersion Version ->
         typeof(FixedArrayAbi).Assembly.GetName().Version ??
             throw InvalidDataException("missing canonical fixed-array ABI owner version")
 
-        internal func ContainsCandidate(type Type) bool -> ContainsCandidateCore(type, 0)
+        internal func ContainsCandidate(type Type) bool {
+            var remainingNodes = MaxNodes
+            return ContainsCandidateCore(type, 0, ref remainingNodes)
+        }
 
-        private func ContainsCandidateCore(type Type, depth int32) bool {
+        private func ContainsCandidateCore(type Type, depth int32, ref remainingNodes int32) bool {
             if depth >= MaxDepth {
+                throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
+            }
+            remainingNodes--
+            if remainingNodes <= 0 {
                 throw InvalidDataException("fixed-array signature exceeds the metadata complexity limit")
             }
             if IsCandidate(type) {
                 return true
             }
             if type.HasElementType {
-                return ContainsCandidateCore(type.GetElementType()!!, depth + 1)
+                return ContainsCandidateCore(type.GetElementType()!!, depth + 1, ref remainingNodes)
             }
             if type.IsFunctionPointer {
-                return ContainsCandidateCore(type.GetFunctionPointerReturnType(), depth + 1) ||
-                    type.GetFunctionPointerParameterTypes().Any(
-                    (parameter Type) -> ContainsCandidateCore(parameter, depth + 1)
-                )
+                if ContainsCandidateCore(type.GetFunctionPointerReturnType(), depth + 1, ref remainingNodes) {
+                    return true
+                }
+                for parameter in type.GetFunctionPointerParameterTypes() {
+                    if ContainsCandidateCore(parameter, depth + 1, ref remainingNodes) {
+                        return true
+                    }
+                }
+                return false
             }
-            return type.IsGenericType && type.GetGenericArguments().Any(
-                (argument Type) -> ContainsCandidateCore(argument, depth + 1)
-            )
+            if type.IsGenericType {
+                for argument in type.GetGenericArguments() {
+                    if ContainsCandidateCore(argument, depth + 1, ref remainingNodes) {
+                        return true
+                    }
+                }
+            }
+            return false
         }
 
         internal func IsCandidate(type Type?) bool {
@@ -203,11 +248,39 @@ internal class FixedArrayAbi {
         }
 
         internal func ReadMarker(assembly Assembly, key string) string? {
-            // Inspect marker blobs without resolving unrelated attribute dependencies.
-            using let stream = ReferenceResolver.OpenAssemblyImage(assembly)
-            if stream != nil {
-                using let pe = PEReader(stream)
-                let reader = pe.GetMetadataReader()
+            // Inspect marker blobs directly from the loaded assembly metadata without resolving
+            // unrelated attribute dependencies or re-reading Assembly.Location from disk.
+            if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var metadata) {
+                return ReadMarkerFromMetadata(metadata, key)
+            }
+            if ReferenceResolver.IsExternalMetadataLoadContextAssembly(assembly) {
+                if ReferenceResolver.TryGetAssemblyPath(assembly, out var externalPath) {
+                    let bytes = File.ReadAllBytes(externalPath)
+                    return ReadMarkerFromMetadata(
+                        ReferenceResolver.AssemblyMetadataImage(bytes, isRawMetadata: false),
+                        key
+                    )
+                }
+                throw InvalidDataException("fixed-array contract metadata image is unavailable")
+            }
+            var value string? = nil
+            for attribute in assembly.GetCustomAttributesData() {
+                if attribute.AttributeType.FullName != "System.Reflection.AssemblyMetadataAttribute" ||
+                    attribute.ConstructorArguments.Count != 2 ||
+                    attribute.ConstructorArguments[0].Value as string != key {
+                    continue
+                }
+                if value != nil || attribute.ConstructorArguments[1].Value is not string marker {
+                    throw InvalidDataException("duplicate or malformed fixed-array capability metadata")
+                }
+                value = marker
+            }
+            return value
+        }
+
+        private func ReadMarkerFromMetadata(metadata ReferenceResolver.AssemblyMetadataImage, key string) string? ->
+        metadata.Read(
+            (reader MetadataReader) -> {
                 var marker string? = nil
                 for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
                     let attribute = reader.GetCustomAttribute(handle)
@@ -229,48 +302,106 @@ internal class FixedArrayAbi {
                 }
                 return marker
             }
-            var value string? = nil
-            for attribute in assembly.GetCustomAttributesData() {
-                if attribute.AttributeType.FullName != "System.Reflection.AssemblyMetadataAttribute" ||
-                    attribute.ConstructorArguments.Count != 2 ||
-                    attribute.ConstructorArguments[0].Value as string != key {
-                    continue
-                }
-                if value != nil || attribute.ConstructorArguments[1].Value is not string marker {
-                    throw InvalidDataException("duplicate or malformed fixed-array capability metadata")
-                }
-                value = marker
-            }
-            return value
-        }
+        )
 
-        private func IsMetadataAttribute(reader MetadataReader, attribute CustomAttribute) bool {
-            let parent = switch attribute.Constructor.Kind {
-                case HandleKind.MemberReference:
-                reader.GetMemberReference(cast[MemberReferenceHandle](attribute.Constructor)).Parent
-                case HandleKind.MethodDefinition:
-                cast[EntityHandle](
-                    reader.GetMethodDefinition(cast[MethodDefinitionHandle](attribute.Constructor)).GetDeclaringType()
-                )
-                default: default(EntityHandle)
-            }
-            if parent.IsNil {
+        internal func TryReadCustomAttributeTypeName(
+            reader MetadataReader,
+            ctorHandle EntityHandle,
+            out attrNs string,
+            out attrName string,
+            out sigHandle BlobHandle
+        ) bool {
+            attrNs = ""
+            attrName = ""
+            sigHandle = default(BlobHandle)
+            var parent = default(EntityHandle)
+            if ctorHandle.Kind == HandleKind.MethodDefinition {
+                let md = reader.GetMethodDefinition(cast[MethodDefinitionHandle](ctorHandle))
+                parent = md.GetDeclaringType()
+                sigHandle = md.Signature
+            } else if ctorHandle.Kind == HandleKind.MemberReference {
+                let mr = reader.GetMemberReference(cast[MemberReferenceHandle](ctorHandle))
+                parent = mr.Parent
+                sigHandle = mr.Signature
+            } else {
                 return false
             }
-            if parent.Kind == HandleKind.TypeReference {
-                let type = reader.GetTypeReference(cast[TypeReferenceHandle](parent))
-                return reader.GetString(type.Namespace) == "System.Reflection" && reader.GetString(
-                    type.Name
-                ) == "AssemblyMetadataAttribute"
-            }
-            if parent.Kind == HandleKind.TypeDefinition {
-                let type = reader.GetTypeDefinition(cast[TypeDefinitionHandle](parent))
-                return reader.GetString(type.Namespace) == "System.Reflection" && reader.GetString(
-                    type.Name
-                ) == "AssemblyMetadataAttribute"
-            }
-            return false
+            return TryReadAttributeParentName(reader, parent, out attrNs, out attrName)
         }
+
+        internal func TryReadAttributeParentName(
+            reader MetadataReader,
+            handle EntityHandle,
+            out attrNs string,
+            out attrName string
+        ) bool {
+            attrNs = ""
+            attrName = ""
+            var current = handle
+            var visiting HashSet[TypeSpecificationHandle]? = nil
+            let typeSpecCount = reader.GetTableRowCount(TableIndex.TypeSpec)
+            for var step = 0; step < MaxDepth; step++ {
+                if current.IsNil {
+                    return false
+                }
+                if current.Kind == HandleKind.TypeReference {
+                    let tr = reader.GetTypeReference(cast[TypeReferenceHandle](current))
+                    attrNs = reader.GetString(tr.Namespace)
+                    attrName = reader.GetString(tr.Name)
+                    return true
+                }
+                if current.Kind == HandleKind.TypeDefinition {
+                    let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](current))
+                    attrNs = reader.GetString(td.Namespace)
+                    attrName = reader.GetString(td.Name)
+                    return true
+                }
+                if current.Kind == HandleKind.TypeSpecification {
+                    let tsHandle = cast[TypeSpecificationHandle](current)
+                    let row = MetadataTokens.GetRowNumber(tsHandle)
+                    if row <= 0 || row > typeSpecCount {
+                        throw BadImageFormatException("out-of-range TypeSpec attribute parent")
+                    }
+                    let seen = visiting ?? HashSet[TypeSpecificationHandle]()
+                    visiting = seen
+                    if !seen.Add(tsHandle) {
+                        throw BadImageFormatException("cyclic TypeSpec attribute parent")
+                    }
+                    var blob = reader.GetBlobReader(reader.GetTypeSpecification(tsHandle).Signature)
+                    if blob.RemainingBytes <= 0 {
+                        throw BadImageFormatException("truncated TypeSpec attribute parent")
+                    }
+                    var code = blob.ReadByte()
+                    while (code == 0x1F || code == 0x20) && blob.RemainingBytes > 0 {
+                        let _ = blob.ReadTypeHandle()
+                        if blob.RemainingBytes <= 0 {
+                            throw BadImageFormatException("truncated modified TypeSpec attribute parent")
+                        }
+                        code = blob.ReadByte()
+                    }
+                    if code == 0x15 {
+                        if blob.RemainingBytes <= 0 {
+                            throw BadImageFormatException("truncated generic TypeSpec attribute parent")
+                        }
+                        let _ = blob.ReadByte()
+                        current = blob.ReadTypeHandle()
+                        continue
+                    }
+                    if code == 0x11 || code == 0x12 {
+                        current = blob.ReadTypeHandle()
+                        continue
+                    }
+                    return false
+                }
+                return false
+            }
+            throw BadImageFormatException("TypeSpec attribute parent exceeds depth limit")
+        }
+
+        private func IsMetadataAttribute(reader MetadataReader, attribute CustomAttribute) bool ->
+        TryReadCustomAttributeTypeName(reader, attribute.Constructor, out var attrNs, out var attrName, out _) &&
+            attrNs == "System.Reflection" &&
+            attrName == "AssemblyMetadataAttribute"
 
         private func SameElement(left TypeSymbol, right TypeSymbol) bool -> left.ClrType == right.ClrType &&
             NullableFlagsBuilder.Build(left).SequenceEqual(NullableFlagsBuilder.Build(right))
@@ -285,6 +416,75 @@ internal class FixedArrayAbi {
                 (element.GenericParameterAttributes & GenericParameterAttributes.AllowByRefLike) != 0 {
                 throw InvalidDataException("fixed-array elements must be ordinary heap-storable generic arguments")
             }
+        }
+
+        private func ValidateLocalCarrierMetadata(owner Assembly) {
+            if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(owner, out var metadata) {
+                throw InvalidDataException("missing or incompatible canonical fixed-array ABI owner")
+            }
+            let _ = metadata.Read(
+                (reader MetadataReader) -> {
+                    var hasEmpty = false
+                    var hasLeaf = false
+                    var hasBranch = false
+                    let visiting = HashSet[TypeDefinitionHandle]()
+                    for handle in reader.TypeDefinitions {
+                        if MetadataTokens.GetRowNumber(handle) == 1 {
+                            continue
+                        }
+                        let definition = reader.GetTypeDefinition(handle)
+                        let declaring = definition.GetDeclaringType()
+                        if declaring.IsNil {
+                            if reader.GetString(definition.Namespace) == "Gsharp.Values.FixedArrays.V1" {
+                                let name = reader.GetString(definition.Name)
+                                if name == "Empty`1" {
+                                    hasEmpty = true
+                                } else if name == "Leaf`1" {
+                                    hasLeaf = true
+                                } else if name == "Branch`3" {
+                                    hasBranch = true
+                                }
+                            }
+                            continue
+                        }
+                        visiting.Clear()
+                        visiting.Add(handle)
+                        var current = declaring
+                        var depth = 0
+                        while !current.IsNil {
+                            depth++
+                            if depth >= MaxDepth || !visiting.Add(current) {
+                                throw InvalidDataException(
+                                    "fixed-array owner type hierarchy exceeds the metadata complexity limit"
+                                )
+                            }
+                            current = reader.GetTypeDefinition(current).GetDeclaringType()
+                        }
+                    }
+                    for handle in reader.ExportedTypes {
+                        let exported = reader.GetExportedType(handle)
+                        if !exported.IsForwarder {
+                            continue
+                        }
+                        if reader.GetString(exported.Namespace) == "Gsharp.Values.FixedArrays.V1" {
+                            let name = reader.GetString(exported.Name)
+                            if name == "Empty`1" || name == "Leaf`1" || name == "Branch`3" {
+                                throw InvalidDataException("incompatible fixed-array value definition " + name)
+                            }
+                        }
+                    }
+                    if !hasEmpty {
+                        throw InvalidDataException("incompatible fixed-array value definition Empty`1")
+                    }
+                    if !hasLeaf {
+                        throw InvalidDataException("incompatible fixed-array value definition Leaf`1")
+                    }
+                    if !hasBranch {
+                        throw InvalidDataException("incompatible fixed-array value definition Branch`3")
+                    }
+                    return true
+                }
+            )
         }
 
         private func RequireDefinition(owner Assembly, name string, arity int32, names[]string) Type {

@@ -355,6 +355,9 @@ internal shared class NativeProtocolMetadata {
         (image Assembly) -> {
             using let stream = ReferenceResolver.OpenAssemblyImage(image)
             if stream == nil {
+                if ReferenceResolver.IsExternalMetadataLoadContextAssembly(image) {
+                    return StrongBox[bool](false)
+                }
                 return StrongBox[bool](true)
             }
             using let pe = PEReader(stream)
