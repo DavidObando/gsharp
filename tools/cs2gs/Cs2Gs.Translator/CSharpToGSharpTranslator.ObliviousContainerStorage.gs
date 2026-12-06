@@ -3814,7 +3814,7 @@ partial class CSharpToGSharpTranslator {
                         sinkPositions = merged
                     }
                 }
-                if this.MethodGroupNotNullIfNotNullSatisfied(
+                if destSymbol != nil && this.MethodGroupNotNullIfNotNullSatisfied(
                     value,
                     method,
                     targetDelegate,
@@ -6651,10 +6651,10 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
-        // Emits a target-typed wrapper `(p T) -> local(p)!!` when a read-only local
-        // initialized from a `[return: NotNullIfNotNull]` method group is emitted with
-        // a nullable return type (`(Type?) -> Type?`) and passed to a delegate slot
-        // requiring a non-null return (`(Type) -> Type`).
+        // Emits a zero-copy, identity-preserving `Unsafe.As[TargetDelegate](local)`
+        // when a read-only local initialized from a `[return: NotNullIfNotNull]`
+        // method group has an emitted nullable return type (`(Type?) -> Type?`) and
+        // flows into a delegate slot requiring a non-null return (`(Type) -> Type`).
         private func TryWrapReadOnlyNotNullIfNotNullDelegateLocal(
             value ExpressionSyntax?,
             translated GExpression?,
@@ -6662,7 +6662,10 @@ partial class CSharpToGSharpTranslator {
             targetSymbol ISymbol?
         ) GExpression? {
             if value == nil ||
-                translated == nil ||
+                !(
+                translated is IdentifierExpression ||
+                    translated is NonNullAssertionExpression{Operand: IdentifierExpression}
+            ) ||
                 targetType is not INamedTypeSymbol namedTarget ||
                 namedTarget.TypeKind != TypeKind.Delegate ||
                 namedTarget.DelegateInvokeMethod is not{} targetInvoke ||
@@ -6678,8 +6681,8 @@ partial class CSharpToGSharpTranslator {
                 localNamed.DelegateInvokeMethod is not{} localInvoke ||
                 localInvoke.ReturnsVoid ||
                 !localInvoke.ReturnType.IsReferenceType ||
-                localInvoke.ReturnType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                localInvoke.Parameters.Length != targetInvoke.Parameters.Length {
+                localInvoke.Parameters.Length != targetInvoke.Parameters.Length ||
+                !SymbolEqualityComparer.Default.Equals(localNamed, namedTarget) {
                 return nil
             }
             let flow = this.ObliviousContainerFlowState()
@@ -6705,59 +6708,116 @@ partial class CSharpToGSharpTranslator {
                 out var initExpr,
                 out var method,
                 out var initModel
-            ) {
+            ) ||
+                initExpr == nil ||
+                method == nil ||
+                initModel == nil {
+                return nil
+            }
+            let localEmittedReturnIsNullable = localInvoke
+                .ReturnType
+                .NullableAnnotation == Microsoft
+                .CodeAnalysis
+                .NullableAnnotation
+                .Annotated ||
+                method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                this.EmittedTopLevelIsNullable(method, initModel.Compilation) ||
+                (
+                DirectDelegateReturnPosition(localNamed) is {} localRetPos &&
+                    (
+                    this.EffectiveDeclaredPositions(flow, local, this.context.Compilation)?.Contains(localRetPos) ==
+                    true ||
+                        (
+                        flow.Inferred.TryGetValue(local.OriginalDefinition, out var localInferred) &&
+                            localInferred.Nullable.Contains(localRetPos)
+                    )
+                )
+            )
+            if !localEmittedReturnIsNullable {
                 return nil
             }
             if !this.MethodGroupNotNullIfNotNullSatisfied(
-                initExpr!!,
-                method!!,
+                initExpr,
+                method,
                 namedTarget,
-                initModel!!,
+                initModel,
                 flow,
                 destEffective,
                 targetSymbol
             ) {
                 return nil
             }
-            let wrapperParameterNames = HashSet[string](StringComparer.Ordinal)
-            ReserveMethodGroupReceiverName(translated, wrapperParameterNames)
-            let wrapperNameParameters = MethodGroupWrapperNameParameters(method, targetInvoke)
-            let parameters = List[Parameter](targetInvoke.Parameters.Length)
-            let arguments = List[GExpression](targetInvoke.Parameters.Length)
-            for var index = 0; index < targetInvoke.Parameters.Length; index++ {
-                let invokeParameter = targetInvoke.Parameters[index]
-                let mapped = this.MapParameter(invokeParameter, value, promoteNullability: false)
-                let name string? = MethodGroupWrapperParameterName(
-                    this.nameAllocator,
-                    wrapperNameParameters,
-                    index,
-                    wrapperParameterNames
-                )
-                parameters.Add(Parameter(name, mapped.Type, mapped.IsVariadic, mapped.RefKind))
-                var forwarded GExpression = IdentifierExpression(name)
-                if invokeParameter.RefKind == RefKind.Ref || invokeParameter.RefKind == RefKind.Out {
-                    forwarded = UnaryExpression("&", forwarded)
-                }
-                arguments.Add(forwarded)
+            let unsafeType INamedTypeSymbol? = this
+                .context
+                .Compilation
+                .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
+            if unsafeType == nil {
+                return nil
             }
-            let call = InvocationExpression(translated, arguments)
-            let assertedCall = NonNullAssertionExpression(call)
-            let hasByRefParameter = targetInvoke.Parameters.Any(
-                (parameter IParameterSymbol) -> parameter.RefKind == RefKind.Ref || parameter.RefKind == RefKind.Out
-            )
-            if !hasByRefParameter {
-                return LambdaExpression(parameters, expressionBody: assertedCall)
-            }
-            let returnType GTypeReference? = this.MapDelegateLikeReturnType(
-                targetInvoke,
-                isAsync: false,
+            var targetGType GTypeReference? = this.typeMapper.Map(
+                namedTarget.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
+                this.context,
                 value.GetLocation()
             )
-            return LambdaExpression(
-                parameters,
-                blockBody: BlockStatement([]GStatement{ReturnStatement(assertedCall)}),
-                returnType: returnType,
-                isFunctionLiteral: true
+            if targetGType == nil {
+                return nil
+            }
+            if targetSymbol != nil {
+                targetGType = this.PromoteObliviousContainerStorage(targetGType, targetSymbol)
+                if targetGType is ArrowTypeReference arrow {
+                    let unreducedTarget = UnreducedDefinition(targetSymbol)
+                    let invokedWithNull HashSet[int32] = if unreducedTarget is IParameterSymbol tp &&
+                        SymbolEqualityComparer.Default.Equals(
+                        tp.ContainingAssembly,
+                        this.context.Compilation.Assembly
+                    ) {
+                        this.DelegateParameterInvokedWithNullPositions(tp, this.context.Compilation)
+                    } else if !SymbolEqualityComparer.Default.Equals(
+                        unreducedTarget.ContainingAssembly,
+                        this.context.Compilation.Assembly
+                    ) &&
+                        this.TryResolveDependencySymbol(
+                        this.context.Compilation,
+                        unreducedTarget,
+                        out var depComp,
+                        out var depSym
+                    ) &&
+                        depSym is IParameterSymbol depParam {
+                        this.DelegateParameterInvokedWithNullPositions(depParam, depComp!!)
+                    } else {
+                        HashSet[int32]()
+                    }
+                    let parameterTypes = List[GTypeReference](arrow.ParameterTypes.Count)
+                    var paramsChanged = false
+                    for var i = 0; i < arrow.ParameterTypes.Count && i < targetInvoke.Parameters.Length; i++ {
+                        var paramGType = arrow.ParameterTypes[i]
+                        let invokeParam = targetInvoke.Parameters[i]
+                        if !paramGType.IsNullable &&
+                            invokeParam.Type.IsReferenceType &&
+                            (
+                            invokedWithNull.Contains(i) ||
+                                ParameterCarriesAllowNullAttribute(invokeParam) ||
+                                this.EmittedTopLevelIsNullable(invokeParam, this.context.Compilation)
+                        ) {
+                            paramGType = MakeNullable(paramGType)!!
+                            paramsChanged = true
+                        }
+                        parameterTypes.Add(paramGType)
+                    }
+                    if paramsChanged || arrow.IsNullable {
+                        targetGType = ArrowTypeReference(parameterTypes, arrow.ReturnTypes, arrow.IsAsync){
+                            IsNullable = false
+                        }
+                    }
+                }
+            }
+            if targetGType!!.IsNullable {
+                targetGType = CSharpTypeMapper.WithNullable(targetGType, false)
+            }
+            return InvocationExpression(
+                MemberAccessExpression(this.StaticQualifierReceiver(unsafeType, value.GetLocation()), "As"),
+                []GExpression{translated!!},
+                []GTypeReference{targetGType!!}
             )
         }
 

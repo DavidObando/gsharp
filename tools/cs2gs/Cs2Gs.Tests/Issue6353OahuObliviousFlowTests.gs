@@ -2995,6 +2995,165 @@ namespace MapClrType6409ArrayRecv
 `
         let arrayRecvDiags = TranslateDiagnostics(arrayElementReceiverSource, NullableContextOptions.Disable)
         Assert.Contains(arrayRecvDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // Finding 5 (PRRT_kwDOCzQNb87ATbyU): storing a `[return: NotNullIfNotNull]`
+        // method group into an array container must not discard nullable-return evidence
+        // before passing an element into a promoted nullable-input sink.
+        let arrayContainerCallbackSource = `#nullable enable
+using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409ArrayContainer
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+    }
+
+    public sealed class Consumer
+    {
+        public static string Run(Func<string, string> cb) => cb(null);
+        public static string Call()
+        {
+            Func<string, string>[] callbacks = { ReferenceResolver.Project };
+            return Run(callbacks[0]);
+        }
+    }
+}
+`
+        let arrayContainerDiags = TranslateDiagnostics(arrayContainerCallbackSource, NullableContextOptions.Disable)
+        Assert.Contains(arrayContainerDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+    }
+
+    @Fact
+    func NotNullIfNotNullDelegateLocal_UnsafeAsIdentityNonNullObliviousAndPromotedParam_CompileVerifyAndRun() {
+        // Covers PRRT_kwDOCzQNb87ATbxv (non-null outer delegate parameter, no double wrap / GS0536),
+        // PRRT_kwDOCzQNb87ATbx6 (oblivious attributed method promoted to nullable return),
+        // PRRT_kwDOCzQNb87ATbyA (two-parameter delegate with promoted first parameter),
+        // and PRRT_kwDOCzQNb87ATbyJ (ReferenceEquals identity preservation via Unsafe.As).
+        let source = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Round5
+{
+    public sealed class Helpers
+    {
+        [return: NotNullIfNotNull(nameof(s))]
+        public static string ObliviousProject(string s) => s == null ? null : s;
+
+#nullable enable
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? EnabledProject(string? input) => input;
+
+        [return: NotNullIfNotNull(nameof(second))]
+        public static string? TakeSecond(string? first, string? second) => second;
+
+        public static string UseNonNull(Func<string, string> cb) => cb("nonnull");
+        public static bool SameIdentity(Func<string, string> a, Func<string, string> b) => ReferenceEquals(a, b);
+        public static string RunTwo(Func<string, string, string> cb) => cb(null, "second");
+
+        public static string Execute()
+        {
+            var cbEnabled = EnabledProject;
+            var cbOblivious = ObliviousProject;
+            var cbTwo = TakeSecond;
+            var a = UseNonNull(cbEnabled);
+            var b = UseNonNull(cbOblivious);
+            var same = SameIdentity(cbEnabled, cbEnabled);
+            var two = RunTwo(cbTwo);
+            return a + "|" + b + "|" + same + "|" + two;
+        }
+#nullable disable
+    }
+}
+`
+        let rendered = Render(source, NullableContextOptions.Disable)
+        Assert.True(
+            rendered.Contains("Unsafe.As[(string) -> string](cbEnabled", StringComparison.Ordinal) && rendered.Contains(
+                "Unsafe.As[(string) -> string](cbOblivious",
+                StringComparison.Ordinal
+            ) &&
+                rendered.Contains("Unsafe.As[(string?, string) -> string](cbTwo", StringComparison.Ordinal),
+            "Unexpected rendered output:\n" + rendered
+        )
+        // Also verify NullableContextOptions.Enable non-null outer delegate parameter
+        // emits bare `Unsafe.As[(string) -> string](cb)` with zero `!!` and zero `GS0536`.
+        let enabledNonNullSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409EnabledNonNull
+{
+    public sealed class Helpers
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+
+        public static string Use(Func<string, string> cb) => cb("ok");
+        public static bool Same(Func<string, string> a, Func<string, string> b) => ReferenceEquals(a, b);
+
+        public static string Run()
+        {
+            var cb = Project;
+            return Use(cb) + "|" + Same(cb, cb);
+        }
+    }
+}
+`
+        let enabledRendered = Render(enabledNonNullSource, NullableContextOptions.Enable)
+        Assert.Contains("Unsafe.As[(string) -> string](cb!!)", enabledRendered, StringComparison.Ordinal)
+        Assert.DoesNotContain("Unsafe.As[(string) -> string](Unsafe.As", enabledRendered, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            enabledRendered,
+            "Console.WriteLine(Helpers.Run())",
+            "ok|True",
+            rejectRedundantAssertions: true
+        )
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6415-r5", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let gsPath = Path.Combine(workDir, "Round5.gs")
+            let dllPath = Path.Combine(workDir, "Round5.dll")
+            let appSource = rendered +
+                Environment.NewLine +
+                "Console.WriteLine(Helpers.Execute())" +
+                Environment.NewLine
+            File.WriteAllText(gsPath, appSource)
+            let compile = ProcessRunner.Run(
+                "dotnet",
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Round5",
+                    "/out:" + dllPath,
+                    gsPath
+                },
+                timeout: TimeSpan.FromSeconds(30)
+            )
+            Assert.False(compile.TimedOut, compile.Output)
+            Assert.True(
+                compile.ExitCode == 0 && !compile.Output.Contains("GS0536", StringComparison.Ordinal),
+                "gsc must compile with 0 errors and 0 GS0536 warnings. Output:\n" +
+                    compile.Output +
+                    "\nPrinted:\n" +
+                    appSource
+            )
+            let verified = IlVerifyRunner().Verify(dllPath)
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            Assert.Equal(
+                "nonnull|nonnull|True|second",
+                System
+                    .Text
+                    .Encoding
+                    .UTF8
+                    .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{dllPath}, appSource))
+                    .Trim()
+            )
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
     }
 
     @Fact
@@ -3066,7 +3225,7 @@ namespace CoreTests6415
             (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
         )
         let testPrinted = GSharpPrinter.Print(testUnit)
-        Assert.Contains("mapClrType(hostType)!!", testPrinted, StringComparison.Ordinal)
+        Assert.Contains("Unsafe.As[(Type) -> Type](mapClrType)", testPrinted, StringComparison.Ordinal)
         let _ = TranslationTestValidation.AssertBinds(corePrinted, testPrinted)
         let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6415-e2e", Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(workDir)
