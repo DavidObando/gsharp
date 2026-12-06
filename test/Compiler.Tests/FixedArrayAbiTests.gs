@@ -8832,6 +8832,243 @@ namespace System.Reflection {
         Assert.DoesNotContain("GS0629", diagnostics, StringComparison.Ordinal)
     }
 
+    @Fact
+    func RejectedStreamLoadedNativeProtocolAssemblyBaseClauseDoesNotOverflow() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = "StreamBaseClauseNativeHost"
+        let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
+        EmitSyntheticMarkedNativeAssemblyWithDeepUnmanifestedInterface(dllPath, asmName)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Runtime.Loader;
+using System.Threading;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var _ = typeof(Gsharp.Values.Slice<int>).Assembly;
+var markedBytes = File.ReadAllBytes(args[0]);
+File.Delete(args[0]);
+
+var customAlc = new AssemblyLoadContext("StreamBaseClauseAlc_" + Guid.NewGuid().ToString("N"), isCollectible: true);
+try {
+    var markedAsm = customAlc.LoadFromStream(new MemoryStream(markedBytes, writable: false));
+    var snapshot = ReferenceResolver.CaptureHostAssemblies()
+        .Append(markedAsm)
+        .ToImmutableArray();
+    using var resolver = ReferenceResolver.WithRuntimeReferences(null, snapshot);
+    var compilation = new Compilation(
+        resolver,
+        SyntaxTree.Parse(SourceText.From("package BaseClauseConsumer\nimport BaseClauseNs\nclass Derived : IUnmanifestedProto { }\nfunc Main() { }\n"))
+    );
+    int threadExit = 0;
+    var worker = new Thread(() => {
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        if (result.Success) {
+            Console.WriteLine("UNEXPECTED_SUCCESS");
+            threadExit = 0;
+            return;
+        }
+        foreach (var diagnostic in result.Diagnostics) {
+            Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Message}");
+        }
+        threadExit = 1;
+    }, 1024 * 1024);
+    worker.Start();
+    worker.Join();
+    return threadExit;
+} finally {
+    customAlc.Unload();
+}
+`, "StreamBaseClauseChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(fixture.Directory, runnerPath, []string{dllPath})
+        Assert.True(exitCode == 1, "exit=" + exitCode.ToString() + "\n" + output)
+        Assert.Contains("DIAG:GS0630:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("DIAG:GS0629:", output, StringComparison.Ordinal)
+        Assert.Contains(asmName, output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func UnmarkedNativeProtocolAssemblyWithTrailingNamedArgReportsGS0629() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = "TrailingNamedNativeProtocolHost"
+        let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
+        EmitSyntheticTypeSpecNativeProtocolAssembly(
+            dllPath,
+            asmName,
+            useTypeSpecParent: false,
+            trailingNumNamed: 1,
+            includeProtocolDeclaration: false
+        )
+        let (code, diagnostics) = fixture.TryCompile(
+            "package TrailingNamedConsumer\nfunc Main() { }\n",
+            "trailing-named-native",
+            true,
+            "/reference:" + dllPath
+        )
+        Assert.NotEqual(0, code)
+        Assert.Contains("GS0629", diagnostics, StringComparison.Ordinal)
+        Assert.Contains("malformed native protocol attribute encoding", diagnostics, StringComparison.Ordinal)
+        Assert.Contains(asmName, diagnostics, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ExternalMlcPathBackedNativeProtocolAssemblyWithoutRegisteredLookupImportsCleanly() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = "ExternalMlcNativeProtoHost"
+        let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
+        EmitSyntheticTypeSpecNativeProtocolAssembly(dllPath, asmName, useTypeSpecParent: false, trailingNumNamed: 0)
+        let runtimeDir = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory()
+        let resolverPaths = Directory.GetFiles(runtimeDir, "*.dll").Append(dllPath)
+        using let mlc = MetadataLoadContext(PathAssemblyResolver(resolverPaths))
+        let externalAsm = mlc.LoadFromAssemblyPath(dllPath)
+        let contract = NativeProtocolMetadata.Read(externalAsm)
+        Assert.Null(contract.Error)
+        Assert.Single(contract.Protocols)
+        Assert.Equal("ITypeSpecProto", contract.Protocols[0].FullName)
+    }
+
+    private func EmitSyntheticMarkedNativeAssemblyWithDeepUnmanifestedInterface(
+        outputPath string,
+        assemblyName string
+    ) {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let attrRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        let asmMetadataAttrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let asmMetadataCtorSig = BlobBuilder()
+        BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let asmMetadataCtor = metadata.AddMemberReference(
+            asmMetadataAttrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(asmMetadataCtorSig)
+        )
+        let fixedBlob = BlobBuilder()
+        fixedBlob.WriteUInt16(1)
+        fixedBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        fixedBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        fixedBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtor, metadata.GetOrAddBlob(fixedBlob))
+
+        let featureBlob = BlobBuilder()
+        featureBlob.WriteUInt16(1)
+        featureBlob.WriteSerializedString(NativeProtocolMetadata.FeatureKey)
+        featureBlob.WriteSerializedString(NativeProtocolMetadata.Schema)
+        featureBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtor, metadata.GetOrAddBlob(featureBlob))
+
+        let manifestJson =
+        "{\"schema\":\"" + NativeProtocolMetadata.Schema + "\",\"declarations\":[],\"entries\":[]}"
+        let manifestBlob = BlobBuilder()
+        manifestBlob.WriteUInt16(1)
+        manifestBlob.WriteSerializedString(NativeProtocolMetadata.Key)
+        manifestBlob.WriteSerializedString(manifestJson)
+        manifestBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtor, metadata.GetOrAddBlob(manifestBlob))
+
+        let _ = metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let deepAttrCtorSig = BlobBuilder()
+        BlobEncoder(deepAttrCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> p.AddParameter().Type().Object()
+        )
+        let deepAttrCtor = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(deepAttrCtorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let _ = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("DeepBaseClausePayloadAttribute"),
+            attrRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            deepAttrCtor
+        )
+        let ifaceHandle = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+            metadata.GetOrAddString("BaseClauseNs"),
+            metadata.GetOrAddString("IUnmanifestedProto"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(2)
+        )
+        let nestedBlob = BlobBuilder()
+        nestedBlob.WriteUInt16(1)
+        for var i = 0; i < 50000; i++ {
+            nestedBlob.WriteByte(0x1D)
+            nestedBlob.WriteByte(0x51)
+            nestedBlob.WriteInt32(1)
+        }
+        nestedBlob.WriteByte(0x08)
+        nestedBlob.WriteInt32(0)
+        nestedBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(ifaceHandle, deepAttrCtor, metadata.GetOrAddBlob(nestedBlob))
+
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+    }
+
     private func EmitSyntheticUnmarkedNativeProtocolDepWithDeepInterfaceAttr(outputPath string, assemblyName string) {
         let metadata = MetadataBuilder()
         metadata.AddModule(
@@ -8960,7 +9197,13 @@ namespace System.Reflection {
         peBlob.WriteContentTo(stream)
     }
 
-    private func EmitSyntheticTypeSpecNativeProtocolAssembly(outputPath string, assemblyName string) {
+    private func EmitSyntheticTypeSpecNativeProtocolAssembly(
+        outputPath string,
+        assemblyName string,
+        useTypeSpecParent bool = true,
+        trailingNumNamed uint16 = 0,
+        includeProtocolDeclaration bool = true
+    ) {
         let metadata = MetadataBuilder()
         metadata.AddModule(
             0,
@@ -8990,10 +9233,14 @@ namespace System.Reflection {
             metadata.GetOrAddString("System.Reflection"),
             metadata.GetOrAddString("AssemblyMetadataAttribute")
         )
-        let tsBlob = BlobBuilder()
-        tsBlob.WriteByte(0x12)
-        tsBlob.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(asmMetadataAttrType))
-        let asmMetadataAttrTs = metadata.AddTypeSpecification(metadata.GetOrAddBlob(tsBlob))
+        let parentHandle EntityHandle = if useTypeSpecParent {
+            let tsBlob = BlobBuilder()
+            tsBlob.WriteByte(0x12)
+            tsBlob.WriteCompressedInteger(CodedIndex.TypeDefOrRefOrSpec(asmMetadataAttrType))
+            metadata.AddTypeSpecification(metadata.GetOrAddBlob(tsBlob))
+        } else {
+            asmMetadataAttrType
+        }
 
         let asmMetadataCtorSig = BlobBuilder()
         BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
@@ -9005,7 +9252,7 @@ namespace System.Reflection {
             }
         )
         let asmMetadataCtor = metadata.AddMemberReference(
-            asmMetadataAttrTs,
+            parentHandle,
             metadata.GetOrAddString(".ctor"),
             metadata.GetOrAddBlob(asmMetadataCtorSig)
         )
@@ -9016,15 +9263,22 @@ namespace System.Reflection {
         featureBlob.WriteUInt16(0)
         metadata.AddCustomAttribute(asmHandle, asmMetadataCtor, metadata.GetOrAddBlob(featureBlob))
 
+        let declarationsJson = if includeProtocolDeclaration {
+            "[{\"type\":\"ITypeSpecProto\",\"slots\":[]}]"
+        } else {
+            "[]"
+        }
         let manifestJson =
         "{\"schema\":\"" +
             NativeProtocolMetadata.Schema +
-            "\",\"declarations\":[{\"type\":\"ITypeSpecProto\",\"slots\":[]}],\"entries\":[]}"
+            "\",\"declarations\":" +
+            declarationsJson +
+            ",\"entries\":[]}"
         let manifestBlob = BlobBuilder()
         manifestBlob.WriteUInt16(1)
         manifestBlob.WriteSerializedString(NativeProtocolMetadata.Key)
         manifestBlob.WriteSerializedString(manifestJson)
-        manifestBlob.WriteUInt16(0)
+        manifestBlob.WriteUInt16(trailingNumNamed)
         metadata.AddCustomAttribute(asmHandle, asmMetadataCtor, metadata.GetOrAddBlob(manifestBlob))
 
         let _ = metadata.AddTypeDefinition(

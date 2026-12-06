@@ -2925,6 +2925,49 @@ class ReferenceResolver : IDisposable {
                         return true
                     }
                 }
+            } else if IsExternalMetadataLoadContextAssembly(origin) && TryGetAssemblyPath(origin, out var originPath) {
+                if !string.IsNullOrEmpty(simpleName) && simpleName.IndexOfAny([]char{'/', '\\', ':'}) < 0 &&
+                    !simpleName.Contains("..", StringComparison.Ordinal) {
+                    let originDir = Path.GetDirectoryName(originPath)
+                    if !string.IsNullOrEmpty(originDir) {
+                        let beside = Path.Combine(originDir, simpleName + ".dll")
+                        if File.Exists(beside) {
+                            try {
+                                metadata = AssemblyMetadataImage(File.ReadAllBytes(beside), isRawMetadata: false)
+                                resolvedOrigin = origin
+                                return true
+                            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                        }
+                    }
+                    let inDefault = AssemblyLoadContext
+                        .Default
+                        .Assemblies
+                        .FirstOrDefault(
+                        (candidate Assembly) -> string.Equals(
+                            candidate.GetName().Name,
+                            simpleName,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    )
+                    if inDefault != nil && TryCaptureLoadedAssemblyMetadata(inDefault, out metadata) {
+                        resolvedOrigin = inDefault
+                        return true
+                    }
+                    let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
+                    if !string.IsNullOrEmpty(runtimeDir) {
+                        let runtimeCandidate = Path.Combine(runtimeDir, simpleName + ".dll")
+                        if File.Exists(runtimeCandidate) {
+                            try {
+                                metadata = AssemblyMetadataImage(
+                                    File.ReadAllBytes(runtimeCandidate),
+                                    isRawMetadata: false
+                                )
+                                resolvedOrigin = origin
+                                return true
+                            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                        }
+                    }
+                }
             }
             metadata = nil
             return false

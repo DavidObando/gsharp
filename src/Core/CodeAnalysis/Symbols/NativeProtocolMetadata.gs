@@ -419,6 +419,9 @@ internal shared class NativeProtocolMetadata {
                 continue
             }
             let value = blob.ReadSerializedString()
+            if blob.RemainingBytes != 2 || blob.ReadUInt16() != 0 {
+                throw BadImageFormatException("invalid AssemblyMetadataAttribute trailing named arguments")
+            }
             entries.Add((key, value))
         }
         return entries
