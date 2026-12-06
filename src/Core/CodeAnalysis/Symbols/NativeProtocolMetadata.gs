@@ -39,6 +39,10 @@ internal shared class NativeProtocolMetadata {
     private let compilerFeatureRequiredOwner AssemblyIdentity = IdentityOf(
         typeof(CompilerFeatureRequiredAttribute).Assembly
     )
+    private let coreLibToken[]uint8 = []uint8{0x7C, 0xEC, 0x85, 0xD7, 0xBE, 0xA7, 0x79, 0x8E}
+    private let systemRuntimeToken[]uint8 = []uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}
+    private let mscorlibToken[]uint8 = []uint8{0xB7, 0x7A, 0x5C, 0x56, 0x19, 0x34, 0xE0, 0x89}
+    private let netstandardToken[]uint8 = []uint8{0xCC, 0x7B, 0x13, 0xFF, 0xCD, 0x2D, 0xDD, 0x51}
 
     private func IdentityOf(assembly Assembly) AssemblyIdentity {
         let name = assembly.GetName()
@@ -522,7 +526,9 @@ internal shared class NativeProtocolMetadata {
             if !td.GetDeclaringType().IsNil {
                 return false
             }
-            return MatchesFrameworkOwner(IdentityOf(origin), expectedOwner)
+            let originIdentity = IdentityOf(origin)
+            return MatchesFrameworkOwner(originIdentity, expectedOwner) ||
+                (IsCanonicalCoreFrameworkIdentity(originIdentity) && DefinesTopLevelType(reader, "System", "Object"))
         }
         if typeHandle.Kind != HandleKind.TypeReference {
             return false
@@ -530,7 +536,9 @@ internal shared class NativeProtocolMetadata {
         let tr = reader.GetTypeReference(cast[TypeReferenceHandle](typeHandle))
         let resScope = tr.ResolutionScope
         if resScope.Kind == HandleKind.ModuleDefinition || resScope.IsNil {
-            return MatchesFrameworkOwner(IdentityOf(origin), expectedOwner)
+            let originIdentity = IdentityOf(origin)
+            return MatchesFrameworkOwner(originIdentity, expectedOwner) ||
+                (IsCanonicalCoreFrameworkIdentity(originIdentity) && DefinesTopLevelType(reader, "System", "Object"))
         }
         if resScope.Kind != HandleKind.AssemblyReference {
             return false
@@ -558,20 +566,13 @@ internal shared class NativeProtocolMetadata {
                     if !IsCompatibleReferencedIdentity(actualIdentity, curExpected) {
                         return (true, false, default(AssemblyIdentity?))
                     }
-                    for tdHandle in targetReader.TypeDefinitions {
-                        let td = targetReader.GetTypeDefinition(tdHandle)
-                        if !td.GetDeclaringType().IsNil {
-                            continue
-                        }
-                        if targetReader.GetString(td.Namespace) == expectedNs && targetReader.GetString(
-                            td.Name
-                        ) == expectedName {
-                            return (
-                                true,
-                                MatchesFrameworkOwner(actualIdentity, expectedOwner),
-                                default(AssemblyIdentity?)
-                            )
-                        }
+                    if DefinesTopLevelType(targetReader, expectedNs, expectedName) {
+                        let isCanonical = MatchesFrameworkOwner(actualIdentity, expectedOwner) ||
+                            (
+                            IsCanonicalCoreFrameworkIdentity(actualIdentity) &&
+                                DefinesTopLevelType(targetReader, "System", "Object")
+                        )
+                        return (true, isCanonical, default(AssemblyIdentity?))
                     }
                     for expHandle in targetReader.ExportedTypes {
                         let exported = targetReader.GetExportedType(expHandle)
@@ -600,6 +601,39 @@ internal shared class NativeProtocolMetadata {
             if nextOrigin != nil {
                 curOrigin = nextOrigin
             }
+        }
+        return false
+    }
+
+    private func DefinesTopLevelType(reader MetadataReader, expectedNs string, expectedName string) bool {
+        for tdHandle in reader.TypeDefinitions {
+            let td = reader.GetTypeDefinition(tdHandle)
+            if !td.GetDeclaringType().IsNil {
+                continue
+            }
+            if reader.GetString(td.Namespace) == expectedNs && reader.GetString(td.Name) == expectedName {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func IsCanonicalCoreFrameworkIdentity(identity AssemblyIdentity) bool {
+        if identity.CultureName.Length != 0 {
+            return false
+        }
+        let token = identity.PublicKeyToken.AsSpan()
+        if string.Equals(identity.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) {
+            return token.SequenceEqual(coreLibToken.AsSpan())
+        }
+        if string.Equals(identity.Name, "System.Runtime", StringComparison.OrdinalIgnoreCase) {
+            return token.SequenceEqual(systemRuntimeToken.AsSpan())
+        }
+        if string.Equals(identity.Name, "mscorlib", StringComparison.OrdinalIgnoreCase) {
+            return token.SequenceEqual(mscorlibToken.AsSpan())
+        }
+        if string.Equals(identity.Name, "netstandard", StringComparison.OrdinalIgnoreCase) {
+            return token.SequenceEqual(netstandardToken.AsSpan())
         }
         return false
     }
@@ -633,7 +667,17 @@ internal shared class NativeProtocolMetadata {
         return sig.ReadByte() == 0x01 && sig.ReadByte() == 0x0E
     }
 
-    private func IsAttributeType(attribute CustomAttributeData, expected Type) bool ->
-    ClrTypeUtilities.AreSame(attribute.AttributeType, expected) &&
-        attribute.AttributeType.Assembly.FullName == expected.Assembly.FullName
+    private func IsAttributeType(attribute CustomAttributeData, expected Type) bool {
+        if !ClrTypeUtilities.AreSame(attribute.AttributeType, expected) {
+            return false
+        }
+        let actualAssembly = attribute.AttributeType.Assembly
+        if actualAssembly.FullName == expected.Assembly.FullName {
+            return true
+        }
+        return IsCanonicalCoreFrameworkIdentity(IdentityOf(actualAssembly)) && actualAssembly.GetType(
+            "System.Object",
+            throwOnError: false
+        ) != nil
+    }
 }

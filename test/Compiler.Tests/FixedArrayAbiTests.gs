@@ -8933,6 +8933,96 @@ try {
         Assert.Equal("ITypeSpecProto", contract.Protocols[0].FullName)
     }
 
+    @Fact
+    func ReferencePackNativeProtocolProducerAndConsumerImportsCleanly() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tfm = "net" + Environment.Version.Major.ToString() + ".0"
+        let packPaths = List[string]()
+        {
+            using let basePackResolver = ReferenceResolver.ForReferencePack(tfm)
+            Assert.DoesNotContain(
+                "System.Private.CoreLib",
+                basePackResolver.Assemblies.Select((a Assembly) -> a.GetName().Name)
+            )
+            for asm in basePackResolver.Assemblies {
+                if ReferenceResolver.TryGetAssemblyPath(asm, out var asmPath) {
+                    packPaths.Add(asmPath)
+                }
+            }
+        }
+        let producerPath = Path.Combine(fixture.Directory, "RefPackProtoProducer.dll")
+        {
+            using let producerResolver = ReferenceResolver.ForReferencePack(tfm)
+            Assert.DoesNotContain(
+                "System.Private.CoreLib",
+                producerResolver.Assemblies.Select((a Assembly) -> a.GetName().Name)
+            )
+            let producerComp = GSharp
+                .Core
+                .CodeAnalysis
+                .Compilation
+                .Compilation(
+                producerResolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(
+                    SourceText.From(
+                        "package RefPackProto\npublic protocol IRefPackReader { func Read() int32; }\npublic struct RefPackValue { public func Read() int32 -> 42 }\npublic func Observe(value IRefPackReader) int32 -> value.Read()\n"
+                    )
+                )
+            )
+            using let producerStream = File.Create(producerPath)
+            let producerEmit = producerComp.Emit(producerStream, nil, nil, assemblyName: "RefPackProtoProducer")
+            Assert.True(
+                producerEmit.Success,
+                string.Join(
+                    "\n",
+                    producerEmit.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString())
+                )
+            )
+        }
+        let consumerPaths = List[string](packPaths)
+        consumerPaths.Add(producerPath)
+        using let consumerResolver = ReferenceResolver.WithReferences(consumerPaths.ToArray())
+        let consumerSysRuntime = consumerResolver.Assemblies.Single(
+            (a Assembly) -> a.GetName().Name == "System.Runtime"
+        )
+        Assert.True(ReferenceResolver.TryGetAssemblyPath(consumerSysRuntime, out var consumerSysRuntimePath))
+        Assert.Contains("Microsoft.NETCore.App.Ref", consumerSysRuntimePath, StringComparison.OrdinalIgnoreCase)
+        let loadedProducer = consumerResolver.Assemblies.Single(
+            (a Assembly) -> a.GetName().Name == "RefPackProtoProducer"
+        )
+        let contract = NativeProtocolMetadata.Read(loadedProducer)
+        Assert.Null(contract.Error)
+        Assert.Contains(contract.Protocols, (t Type) -> t.FullName == "RefPackProto.IRefPackReader")
+        let consumerComp = GSharp
+            .Core
+            .CodeAnalysis
+            .Compilation
+            .Compilation(
+            consumerResolver,
+            GSharp
+                .Core
+                .CodeAnalysis
+                .Syntax
+                .SyntaxTree
+                .Parse(
+                SourceText.From(
+                    "package RefPackConsumer\nimport RefPackProto\npublic struct ConsumerValue { public func Read() int32 -> 99 }\nfunc Main() {\n    let a IRefPackReader = RefPackValue{}\n    let b IRefPackReader = ConsumerValue{}\n    let _ = Observe(a) + Observe(b)\n}\n"
+                )
+            )
+        )
+        using let consumerStream = MemoryStream()
+        let consumerEmit = consumerComp.Emit(consumerStream, nil, nil, assemblyName: "RefPackConsumer")
+        Assert.True(
+            consumerEmit.Success,
+            string.Join("\n", consumerEmit.Diagnostics.Select((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.ToString()))
+        )
+    }
+
     private func EmitSyntheticMarkedNativeAssemblyWithDeepUnmanifestedInterface(
         outputPath string,
         assemblyName string
