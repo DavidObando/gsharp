@@ -1038,6 +1038,8 @@ shared class SymbolDisplay {
         }
         element = switch type {
             case annotated is NullabilityAnnotatedTypeSymbol: annotated.GetTypeArgumentSymbolForClrType(elementClr)
+            case imported is ImportedTypeSymbol when !imported.TypeArguments.IsDefault &&
+                imported.TypeArguments.Length == 1: imported.TypeArguments[0]
             case _ is ImportedTypeSymbol: TypeSymbol.FromClrTypeWithoutNullability(
                 elementClr,
                 NullabilityFreeReason.TypeStructure

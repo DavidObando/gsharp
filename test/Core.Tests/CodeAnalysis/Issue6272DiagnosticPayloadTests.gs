@@ -739,6 +739,37 @@ func Check() {
         Assert.Equal("[*]!string!", SymbolDisplay.ToTypeDisplayString(obliviousArray))
     }
 
+    /// Issue #6307 (R2): symbolic non-SZ rank-one arrays retain their symbolic
+    /// `ImportedTypeSymbol.TypeArguments[0]` element nullability under platform and
+    /// nullable wrappers (`[*]!string?`, `[*]?string?`) instead of erasing via CLR type.
+    @Fact
+    func Gs0155AndGs0154_SymbolicNonSzRankOneArray_PreservesSymbolicElementNullability() {
+        let nonSzClr = typeof(string).MakeArrayType(1)
+        let symbolicNonSz = ImportedTypeSymbol.GetConstructed(
+            nonSzClr,
+            openDefinition: nil,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String))
+        )
+        let obliviousSymbolic = PlatformTypeSymbol.Get(symbolicNonSz)
+        let nullableSymbolic = NullableTypeSymbol.Get(symbolicNonSz)
+
+        let bag = DiagnosticBag()
+        let location = TextLocation(SourceText.From("x", "test.gs"), TextSpan(0, 1))
+        bag.ReportCannotConvert(location, obliviousSymbolic, TypeSymbol.Int32)
+        bag.ReportWrongArgumentType(location, "a", TypeSymbol.Int32, nullableSymbolic)
+
+        let diagnostics = bag.ToImmutableArray()
+        Assert.Equal(2, diagnostics.Length)
+        Assert.Equal("Cannot convert type '[*]!string?' to 'int32'.", diagnostics[0].Message)
+        Assert.Equal(
+            "Parameter 'a' requires a value of type 'int32' but was given a value of type '[*]?string?'.",
+            diagnostics[1].Message
+        )
+        Assert.Equal("[*]?string?", diagnostics[1].Properties[DiagnosticPropertyKeys.ActualType])
+        Assert.Equal("[*]!string?", SymbolDisplay.ToTypeDisplayString(obliviousSymbolic))
+        Assert.Equal("[*]?string?", SymbolDisplay.ToTypeDisplayString(nullableSymbolic))
+    }
+
     /// Issue #6307 (R1): GS0474 shows inner nullability on a non-delegate `Expression[T]`
     /// target type (`Expression[List[string?]]`).
     @Fact
