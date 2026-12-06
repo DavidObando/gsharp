@@ -1585,10 +1585,20 @@ func Pick[T](a T, b T) T -> b
                 "    let bad = ImmutableArray.Create(Src.MaybeStrict(), Src.Items())",
                 "(9,56,9,67): error GS0154:"
             ),
+            // Issue #6395: the fixed `T` is `List[string?]?`, so this conversion is the
+            // one in `declared-nullable-base-stays-nullable` and reports the same GS0155.
+            // The former GS0156 came from comparing the closed `List<string>` with the
+            // symbolic `List[string?]` as different runtime types, which sent the
+            // conversion to the by-name checked reference rule.
             (
                 "pick-fixed-type-stays-nullable",
                 "    let bad List[string?] = Pick(Src.Items(), Src.MaybeRows())",
-                "(9,29,9,63): error GS0156: Cannot convert type 'System.Collections.Generic.List[string?]?' to 'System.Collections.Generic.List[string?]'. An explicit conversion exists (are you missing a cast?)"
+                "(9,29,9,63): error GS0155: Cannot convert type 'System.Collections.Generic.List[string?]?' to 'System.Collections.Generic.List[string?]'."
+            ),
+            (
+                "declared-nullable-base-stays-nullable",
+                "    let rows List[string?]? = Src.Items()\n    let bad List[string?] = rows",
+                "(10,29,10,33): error GS0155: Cannot convert type 'System.Collections.Generic.List[string?]?' to 'System.Collections.Generic.List[string?]'."
             ),
             (
                 "notnull-type-parameter-keeps-conflict",
