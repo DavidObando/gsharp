@@ -25,6 +25,7 @@ import System.Text
 /// mirroring (cref:AnonymousTypeCache).
 internal class SynthesizedRefDelegateCache {
     private let byShape Dictionary[string, DelegateTypeSymbol] = Dictionary[string, DelegateTypeSymbol]()
+    private let openDefByShape Dictionary[string, DelegateTypeSymbol] = Dictionary[string, DelegateTypeSymbol]()
     private let symbols List[DelegateTypeSymbol] = List[DelegateTypeSymbol]()
     private var counter int32
 
@@ -50,6 +51,9 @@ internal class SynthesizedRefDelegateCache {
         let copy = SynthesizedRefDelegateCache()
         for pair in byShape {
             copy.byShape.Add(pair.Key, pair.Value)
+        }
+        for pair in openDefByShape {
+            copy.openDefByShape.Add(pair.Key, pair.Value)
         }
         copy.symbols.AddRange(symbols)
         copy.counter = counter
@@ -86,36 +90,49 @@ internal class SynthesizedRefDelegateCache {
         // remaining a valid CLR TypeDef name.
         if freeTypeParams.Count > 0 {
             let origTPs = freeTypeParams.ToImmutableArray()
-            let delegateTypeParams = SynthesizedClosureReifier.CloneWithRemappedConstraints(
-                origTPs,
-                preserveVariance: false
-            )
-            let subst = Dictionary[TypeParameterSymbol, TypeSymbol](origTPs.Length)
+            let tpSlots = Dictionary[TypeParameterSymbol, int32](origTPs.Length, ReferenceEqualityComparer.Instance)
             for var i = 0; i < origTPs.Length; i++ {
-                subst[origTPs[i]] = delegateTypeParams[i]
+                tpSlots[origTPs[i]] = i
             }
-            let openParameters = ImmutableArray.CreateBuilder[ParameterSymbol](parameters.Length)
-            for var i = 0; i < parameters.Length; i++ {
-                let parameter = parameters[i]
-                let openParamType = StructSymbol.SubstituteTypeParameters(parameter.Type, subst)!!
-                let openParam = ParameterSymbol(parameter, openParamType, parameter.DeclaringSyntax, name: "arg${i}")
-                if parameter.HasExplicitDefaultValue {
-                    openParam.SetExplicitDefaultValue(parameter.ExplicitDefaultValue)
+            let openKey = BuildPositionalOpenKey(parameters, returnType, origTPs, tpSlots)
+            if !openDefByShape.TryGetValue(openKey, out var openDef) {
+                let delegateTypeParams = SynthesizedClosureReifier.CloneWithRemappedConstraints(
+                    origTPs,
+                    preserveVariance: false
+                )
+                let subst = Dictionary[TypeParameterSymbol, TypeSymbol](origTPs.Length)
+                for var i = 0; i < origTPs.Length; i++ {
+                    subst[origTPs[i]] = delegateTypeParams[i]
                 }
-                openParameters.Add(openParam)
+                let openParameters = ImmutableArray.CreateBuilder[ParameterSymbol](parameters.Length)
+                for var i = 0; i < parameters.Length; i++ {
+                    let parameter = parameters[i]
+                    let openParamType = StructSymbol.SubstituteTypeParameters(parameter.Type, subst)!!
+                    let openParam = ParameterSymbol(
+                        parameter,
+                        openParamType,
+                        parameter.DeclaringSyntax,
+                        name: "arg${i}"
+                    )
+                    if parameter.HasExplicitDefaultValue {
+                        openParam.SetExplicitDefaultValue(parameter.ExplicitDefaultValue)
+                    }
+                    openParameters.Add(openParam)
+                }
+                let openReturnType = StructSymbol.SubstituteTypeParameters(returnType, subst)!!
+                openDef = DelegateTypeSymbol(
+                    "<>RefFunc${counter++}",
+                    packageName ?? string.Empty,
+                    Accessibility.Internal,
+                    ImmutableArray[ParameterSymbol].Empty,
+                    TypeSymbol.Void,
+                    declaration: nil
+                )
+                openDef.SetTypeParameters(delegateTypeParams)
+                openDef.SetSignature(openParameters.MoveToImmutable(), openReturnType)
+                openDefByShape[openKey] = openDef
+                symbols.Add(openDef)
             }
-            let openReturnType = StructSymbol.SubstituteTypeParameters(returnType, subst)!!
-            let openDef = DelegateTypeSymbol(
-                "<>RefFunc${counter++}",
-                packageName ?? string.Empty,
-                Accessibility.Internal,
-                ImmutableArray[ParameterSymbol].Empty,
-                TypeSymbol.Void,
-                declaration: nil
-            )
-            openDef.SetTypeParameters(delegateTypeParams)
-            openDef.SetSignature(openParameters.MoveToImmutable(), openReturnType)
-            symbols.Add(openDef)
             let typeArgs = origTPs.Cast[TypeSymbol]().ToImmutableArray()
             let constructed = DelegateTypeSymbol.Construct(openDef, typeArgs)!!
             byShape[key] = constructed
@@ -147,9 +164,71 @@ internal class SynthesizedRefDelegateCache {
     shared {
         private func BuildKey(parameters ImmutableArray[ParameterSymbol], returnType TypeSymbol) string {
             let sb = StringBuilder()
+            AppendSignatureKey(sb, parameters, returnType, tpSlots: nil)
+            return sb.ToString()
+        }
+
+        private func BuildPositionalOpenKey(
+            parameters ImmutableArray[ParameterSymbol],
+            returnType TypeSymbol,
+            origTPs ImmutableArray[TypeParameterSymbol],
+            tpSlots Dictionary[TypeParameterSymbol, int32]
+        ) string {
+            let sb = StringBuilder()
+            AppendSignatureKey(sb, parameters, returnType, tpSlots)
+            sb.Append("|tp:")
+            for var i = 0; i < origTPs.Length; i++ {
+                let tp = origTPs[i]
+                sb
+                    .Append(i)
+                    .Append('[')
+                    .Append(int32(tp.Constraint))
+                    .Append(':')
+                    .Append(tp.HasReferenceTypeConstraint)
+                    .Append(':')
+                    .Append(tp.HasNullableReferenceTypeConstraint)
+                    .Append(':')
+                    .Append(tp.HasNotNullConstraint)
+                    .Append(':')
+                    .Append(tp.HasValueTypeConstraint)
+                    .Append(':')
+                    .Append(tp.HasDefaultConstructorConstraint)
+                    .Append(':')
+                    .Append(tp.HasUnmanagedConstraint)
+                    .Append(':')
+                    .Append(tp.HasNullableClassBound)
+                    .Append(':')
+                    .Append(tp.HasNullableInterfaceConstraint)
+                    .Append('|')
+                if tp.TypeParameterBound is {} tpBound {
+                    AppendTypeKey(sb, tpBound, tpSlots)
+                }
+                sb.Append('|')
+                if tp.ClassConstraint is {} clsBound {
+                    AppendTypeKey(sb, clsBound, tpSlots)
+                }
+                sb.Append('|')
+                if tp.InterfaceConstraint is {} ifaceBound {
+                    AppendTypeKey(sb, ifaceBound, tpSlots)
+                }
+                sb.Append('|')
+                if tp.ClrInterfaceConstraint is {} clrIfaceBound {
+                    AppendTypeKey(sb, clrIfaceBound, tpSlots)
+                }
+                sb.Append("];")
+            }
+            return sb.ToString()
+        }
+
+        private func AppendSignatureKey(
+            sb StringBuilder,
+            parameters ImmutableArray[ParameterSymbol],
+            returnType TypeSymbol,
+            tpSlots Dictionary[TypeParameterSymbol, int32]?
+        ) {
             for parameter in parameters {
                 sb.Append(int32(parameter.RefKind)).Append(':')
-                FunctionTypeSymbol.AppendIdentityKey(sb, parameter.Type)
+                AppendTypeKey(sb, parameter.Type, tpSlots)
                 if parameter.HasExplicitDefaultValue {
                     sb.Append('=')
                     if parameter.ExplicitDefaultValue is decimal decimalDefault {
@@ -181,8 +260,35 @@ internal class SynthesizedRefDelegateCache {
                 sb.Append(';')
             }
             sb.Append("->")
-            FunctionTypeSymbol.AppendIdentityKey(sb, returnType)
-            return sb.ToString()
+            AppendTypeKey(sb, returnType, tpSlots)
+        }
+
+        private func AppendTypeKey(
+            sb StringBuilder,
+            type TypeSymbol?,
+            tpSlots Dictionary[TypeParameterSymbol, int32]?
+        ) {
+            if tpSlots == nil || type == nil {
+                FunctionTypeSymbol.AppendIdentityKey(sb, type)
+                return
+            }
+            if type is TypeParameterSymbol tp && tpSlots.TryGetValue(tp, out var slot) {
+                sb.Append("!pos").Append(slot)
+                return
+            }
+            if type is DelegateTypeSymbol delSym && delSym.TypeArguments.IsDefaultOrEmpty {
+                FunctionTypeSymbol.AppendIdentityKey(sb, delSym)
+                return
+            }
+            if TypeSymbol.ContainsTypeParameter(type) {
+                FunctionTypeSymbol.AppendStructuralKey(
+                    sb,
+                    type,
+                    appendComponent: (b StringBuilder, t TypeSymbol?) -> AppendTypeKey(b, t, tpSlots)
+                )
+                return
+            }
+            FunctionTypeSymbol.AppendIdentityKey(sb, type)
         }
     }
 }

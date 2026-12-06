@@ -235,36 +235,56 @@ internal class UserTokenResolver {
         RemoveAlreadyInScope()
         SynthesizedClosureReifier.ExpandWithConstraintDependencies(referenced)
         RemoveAlreadyInScope()
-        if referenced.Count == 0 {
+        if referenced.Count == 0 &&
+            (literal.CanonicalAdapterKey == nil || literal.CanonicalAdapterMethodTypeArguments.IsDefaultOrEmpty) {
             return
         }
-        // Canonical order: class type parameters (Var) before method type
-        // parameters (MVar), each by original ordinal — matching
-        // SynthesizedClosureReifier.CollectOrdered so the clone list is
-        // deterministic. Deduplicated (a repeated pass, or a callee's extras,
-        // can rediscover a parameter this function's own scan already found).
-        let seen = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
-        referenced.RemoveAll((tp TypeParameterSymbol) -> !seen.Add(tp))
-        referenced.Sort(
-            (a TypeParameterSymbol, b TypeParameterSymbol) -> {
-                let ak = if a.IsMethodTypeParameter {
-                    1
-                } else {
-                    0
-                }
-                let bk = if b.IsMethodTypeParameter {
-                    1
-                } else {
-                    0
-                }
-                return if ak != bk {
-                    ak - bk
-                } else {
-                    a.Ordinal - b.Ordinal
+        var origTPs ImmutableArray[TypeParameterSymbol]
+        if literal.CanonicalAdapterKey != nil && !literal.CanonicalAdapterMethodTypeArguments.IsDefaultOrEmpty {
+            // Canonical adapters share one signature-driven promoted TP order
+            // across structurally equivalent call sites (e.g. MakeA[A,B] and
+            // MakeB[X,Y] returning Func[Y,X,string]).
+            let canonicalSet = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            for tp in literal.CanonicalAdapterMethodTypeArguments {
+                canonicalSet.Add(tp)
+            }
+            for tp in referenced {
+                if !canonicalSet.Contains(tp) {
+                    throw InvalidOperationException(
+                        "Canonical adapter '${fn.Name}' references promoted type parameter '${tp.Name}' missing from CanonicalAdapterMethodTypeArguments."
+                    )
                 }
             }
-        )
-        let origTPs = referenced.ToImmutableArray()
+            origTPs = literal.CanonicalAdapterMethodTypeArguments
+        } else {
+            // Canonical order: class type parameters (Var) before method type
+            // parameters (MVar), each by original ordinal — matching
+            // SynthesizedClosureReifier.CollectOrdered so the clone list is
+            // deterministic. Deduplicated (a repeated pass, or a callee's extras,
+            // can rediscover a parameter this function's own scan already found).
+            let seen = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            referenced.RemoveAll((tp TypeParameterSymbol) -> !seen.Add(tp))
+            referenced.Sort(
+                (a TypeParameterSymbol, b TypeParameterSymbol) -> {
+                    let ak = if a.IsMethodTypeParameter {
+                        1
+                    } else {
+                        0
+                    }
+                    let bk = if b.IsMethodTypeParameter {
+                        1
+                    } else {
+                        0
+                    }
+                    return if ak != bk {
+                        ak - bk
+                    } else {
+                        a.Ordinal - b.Ordinal
+                    }
+                }
+            )
+            origTPs = referenced.ToImmutableArray()
+        }
         let ownCount = ownTypeParameters.Length
         let clones = SynthesizedClosureReifier.CloneWithRemappedConstraints(origTPs, ordinalOffset: ownCount)
         // Setting TypeParameters flips each clone's IsMethodTypeParameter flag,

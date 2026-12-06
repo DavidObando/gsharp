@@ -1159,7 +1159,20 @@ internal partial class MethodBodyEmitter {
             delegateType = resolvedClrDelegate
             delegateCtorHandle = this.outer.memberRefs.GetDelegateCtorReference(resolvedClrDelegate)
         }
-        let methodRef = this.outer.memberRefs.GetMethodEntityHandle(method, methodGroup.SymbolicMethodTypeArguments)
+        let containingOwner TypeSymbol? = if method.IsStatic {
+            methodGroup.DeclaringTypeSymbol
+        } else {
+            let rawOwner = methodGroup.DeclaringTypeSymbol ?? methodGroup.Receiver?.Type
+            if rawOwner is ByRefTypeSymbol byRefOwner {
+                byRefOwner.PointeeType
+            } else {
+                rawOwner
+            }
+        }
+        let methodRef = this
+            .outer
+            .memberRefs
+            .GetMethodEntityHandle(method, methodGroup.SymbolicMethodTypeArguments, containingOwner)
         if method.IsStatic && methodGroup.Receiver is {} staticReceiver {
             let delegateTypeHandle = if delegateType == nil || TypeSymbol.RequiresSymbolicProjection(
                 delegateTypeSymbol

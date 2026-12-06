@@ -1666,6 +1666,259 @@ Console.WriteLine("val:" + d1("dep"))
         }
     }
 
+    @Fact
+    func PrivateNestedClassReceiver_AndEnclosingGenericTypeArg_PlaceAdapterInLexicalOwner() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_privnested_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "PrivateNestedAdapter.dll")
+            let log = Compile(tempDir, "PrivateNestedAdapter.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+public class Outer[T] {
+    public class Inner {
+        override func ToString() string -> "inner"
+    }
+}
+
+public class Owner {
+    private class Hidden {
+        override func ToString() string -> "hidden"
+    }
+
+    public func Run() string {
+        let ext Func[string] = Hidden().LegacyNonNull
+        let inner Func[Outer[Hidden].Inner, string] = LegacyApi.ObliviousEchoObj
+        return ext() + "|" + inner(Outer[Hidden].Inner())
+    }
+}
+
+Console.WriteLine(Owner().Run())
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "PrivateNestedAdapter must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "PrivateNestedAdapter must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"ok:hidden|obj:inner"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func GenericClrHolder_InstanceObliviousGetter_PreservesSymbolicDeclaringOwner() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_genholder_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "GenericHolderAdapter.dll")
+            let log = Compile(tempDir, "GenericHolderAdapter.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func Make[T](h LegacyGenericHolder[T]) Func[string] {
+    return h.Get
+}
+
+let fInt = Make[int32](LegacyGenericHolder[int32](42))
+let fStr = Make[string](LegacyGenericHolder[string]("hi"))
+Console.WriteLine(fInt())
+Console.WriteLine(fStr())
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "GenericHolderAdapter must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "GenericHolderAdapter must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"holder:42", "holder:hi"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func GenericByRefMethodGroup_CrossHelperAddRemove_SharesSynthesizedRefDelegate() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_genref_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "GenericByRefAddRemove.dll")
+            let log = Compile(tempDir, "GenericByRefAddRemove.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func Add[T](ev LegacyGenericRefEvent[T], h LegacyGenericHolder[T]) {
+    ev.OnRef += h.Read
+}
+
+func Remove[U](ev LegacyGenericRefEvent[U], h LegacyGenericHolder[U]) {
+    ev.OnRef -= h.Read
+}
+
+let ev = LegacyGenericRefEvent[int32]()
+let h = LegacyGenericHolder[int32](0)
+Add[int32](ev, h)
+var n int32 = 7
+Console.WriteLine("before:" + (ev.Raise(ref n) ?? "none"))
+Remove[int32](ev, h)
+Console.WriteLine("after:" + (ev.Raise(ref n) ?? "none"))
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "GenericByRefAddRemove must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "GenericByRefAddRemove must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"before:gref:7", "after:none"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ReorderedGenericParameters_CrossHelperEventRemoval_ProducesEqualCanonicalDelegates() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_reordered_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "ReorderedGenericParams.dll")
+            let log = Compile(tempDir, "ReorderedGenericParams.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func MakeA[A, B](h LegacyHolder) Func[A, B, string] {
+    return h.EchoTwoObj
+}
+
+func MakeB[X, Y](h LegacyHolder) Func[Y, X, string] {
+    return h.EchoTwoObj
+}
+
+let ev = LegacyGenericPairEvent[string, int32]()
+let h = LegacyHolder()
+let d1 = MakeA[string, int32](h)
+let d2 = MakeB[int32, string](h)
+Console.WriteLine("eq:" + d1.Equals(d2).ToString())
+ev.OnPair += d1
+Console.WriteLine("before:" + (ev.Raise("hi", 7) ?? "none"))
+ev.OnPair -= d2
+Console.WriteLine("after:" + (ev.Raise("hi", 7) ?? "none"))
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "ReorderedGenericParams must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "ReorderedGenericParams must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"eq:True", "before:two:hi:7", "after:none"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func NestedLambdaInsideGenericMethod_AdaptsObliviousMethodGroup_SharesCanonicalAdapter() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_nestedgen_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "NestedGenericAdapter.dll")
+            let log = Compile(tempDir, "NestedGenericAdapter.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func MakeOuter[T](h LegacyHolder) Func[Func[T, string]] {
+    return () -> h.EchoObj
+}
+
+func MakeDirect[U](h LegacyHolder) Func[U, string] {
+    return h.EchoObj
+}
+
+let h = LegacyHolder()
+let d1 = MakeOuter[string](h)()
+let d2 = MakeDirect[string](h)
+Console.WriteLine("eq:" + d1.Equals(d2).ToString())
+Console.WriteLine("val:" + d1("nest"))
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "NestedGenericAdapter must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "NestedGenericAdapter must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"eq:True", "val:inst-obj:nest"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func DelegateInterner_PrunesOlderDeadEntriesWhenNewestEntryMatches() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_prune_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "InternerPruning.dll")
+            let log = Compile(tempDir, "InternerPruning.gs", `package P
+import System
+import System.Collections.Generic
+import System.Reflection
+import System.Runtime.CompilerServices
+import ObliviousNonGenericControl
+
+@MethodImpl(MethodImplOptions.NoInlining)
+func PopulateTransient(h LegacyHolder) {
+    let d1 Func[string] = h.M1
+    let d2 Func[string] = h.M2
+    let d3 Func[string] = h.M3
+    let d4 Func[string] = h.M4
+    let d5 Func[string] = h.M5
+    let d6 Func[string] = h.M6
+    let d7 Func[string] = h.M7
+    let d8 Func[string] = h.M8
+    let d9 Func[string] = h.M9
+    let d10 Func[string] = h.M10
+    let d11 Func[string] = h.M11
+    let d12 Func[string] = h.M12
+    GC.KeepAlive(d1)
+    GC.KeepAlive(d2)
+    GC.KeepAlive(d3)
+    GC.KeepAlive(d4)
+    GC.KeepAlive(d5)
+    GC.KeepAlive(d6)
+    GC.KeepAlive(d7)
+    GC.KeepAlive(d8)
+    GC.KeepAlive(d9)
+    GC.KeepAlive(d10)
+    GC.KeepAlive(d11)
+    GC.KeepAlive(d12)
+}
+
+let h = LegacyHolder()
+PopulateTransient(h)
+let keepAlive Func[string] = h.GetOk
+GC.Collect()
+GC.WaitForPendingFinalizers()
+GC.Collect()
+let again Func[string] = h.GetOk
+let same = keepAlive.Equals(again)
+let interner = Assembly.GetExecutingAssembly().GetType("<GSharp_DelegateInterner>")!!
+let tableField = interner.GetField("s_table", BindingFlags.NonPublic | BindingFlags.Static)!!
+let table = cast[ConditionalWeakTable[object, List[WeakReference[Delegate]]]](tableField.GetValue(nil)!!)
+let found = table.TryGetValue(h, out var list)
+Console.WriteLine("same:" + same.ToString())
+Console.WriteLine("found:" + found.ToString())
+Console.WriteLine("count:" + list!!.Count.ToString())
+Console.WriteLine("trimmed:" + (list!!.Capacity <= 8).ToString())
+GC.KeepAlive(keepAlive)
+GC.KeepAlive(again)
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "InternerPruning must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "InternerPruning must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"same:True", "found:True", "count:1", "trimmed:True"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -2043,11 +2296,53 @@ public sealed class LegacyHolder
 
     public string EchoObj(object value) => value?.ToString() == "RETURN_NULL" ? null : "inst-obj:" + value;
 
+    public string EchoTwoObj(object a, object b) => a == null || b == null ? null : "two:" + a + ":" + b;
+
     public string ReadRef(ref int value)
     {
         value += 10;
         return value > 0 ? "ref:" + value : null;
     }
+
+    public string M1() => "1";
+    public string M2() => "2";
+    public string M3() => "3";
+    public string M4() => "4";
+    public string M5() => "5";
+    public string M6() => "6";
+    public string M7() => "7";
+    public string M8() => "8";
+    public string M9() => "9";
+    public string M10() => "10";
+    public string M11() => "11";
+    public string M12() => "12";
+}
+
+public sealed class LegacyGenericHolder<T>
+{
+    private T _value;
+
+    public LegacyGenericHolder(T value) => _value = value;
+
+    public string Get() => "holder:" + _value;
+
+    public string Read(ref T value) => value == null ? null : "gref:" + value;
+}
+
+public delegate string GenericRefHandler<T>(ref T value);
+
+public sealed class LegacyGenericRefEvent<T>
+{
+    public event GenericRefHandler<T> OnRef;
+
+    public string Raise(ref T value) => OnRef != null ? OnRef(ref value) : null;
+}
+
+public sealed class LegacyGenericPairEvent<A, B>
+{
+    public event System.Func<A, B, string> OnPair;
+
+    public string Raise(A a, B b) => OnPair != null ? OnPair(a, b) : null;
 }
 
 public sealed class LegacyGenericEvent<T>
