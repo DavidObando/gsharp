@@ -715,26 +715,27 @@ func Run() {
         }
 
         private func RunDotnetExec(workingDir string, dllPath string, dotnetExe string) string {
-            let psi = ProcessStartInfo(dotnetExe){
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                WorkingDirectory = workingDir
-            }
-            psi.ArgumentList.Add("exec")
-            psi.ArgumentList.Add("--runtimeconfig")
-            psi.ArgumentList.Add(Path.ChangeExtension(dllPath, ".runtimeconfig.json"))
-            psi.ArgumentList.Add(dllPath)
-            using let proc = Process.Start(psi) ?? throw InvalidOperationException("Failed to start dotnet exec")
-            let stdout = proc.StandardOutput.ReadToEnd()
-            let stderr = proc.StandardError.ReadToEnd()
-            Assert.True(proc.WaitForExit(30_000), "dotnet exec timed out")
-            Assert.True(proc.ExitCode == 0, "exited ${proc.ExitCode}\nstdout:\n$stdout\nstderr:\n$stderr")
+            let (exitCode, stdout, stderr) = RunProcess(
+                workingDir,
+                dotnetExe,
+                []string{"exec", "--runtimeconfig", Path.ChangeExtension(dllPath, ".runtimeconfig.json"), dllPath},
+                timeoutMs: 30_000
+            )
+            Assert.True(exitCode == 0, "exited $exitCode\nstdout:\n$stdout\nstderr:\n$stderr")
             return stdout.ReplaceLineEndings(Environment.NewLine)
         }
 
         private func RunDotnetCli(workingDir string, args[]string) {
-            let psi = ProcessStartInfo("dotnet"){
+            let (exitCode, stdout, stderr) = RunProcess(workingDir, "dotnet", args, timeoutMs: 60_000)
+            Assert.True(exitCode == 0, "dotnet failed ($exitCode):\n$stdout\n$stderr")
+        }
+
+        private func RunProcess(workingDir string, fileName string, args[]string, timeoutMs int32)(
+            ExitCode int32,
+            Stdout string,
+            Stderr string
+        ) {
+            let psi = ProcessStartInfo(fileName){
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
@@ -743,11 +744,22 @@ func Run() {
             for arg in args {
                 psi.ArgumentList.Add(arg)
             }
-            using let proc = Process.Start(psi) ?? throw InvalidOperationException("Failed to start dotnet")
-            let stdout = proc.StandardOutput.ReadToEnd()
-            let stderr = proc.StandardError.ReadToEnd()
-            Assert.True(proc.WaitForExit(60_000), "dotnet timed out")
-            Assert.True(proc.ExitCode == 0, "dotnet failed (${proc.ExitCode}):\n$stdout\n$stderr")
+            using let proc = Process.Start(psi) ?? throw InvalidOperationException("Failed to start $fileName")
+            let stdoutTask = proc.StandardOutput.ReadToEndAsync()
+            let stderrTask = proc.StandardError.ReadToEndAsync()
+            if !proc.WaitForExit(timeoutMs) {
+                try {
+                    proc.Kill(entireProcessTree: true)
+                } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+                try {
+                    proc.WaitForExit()
+                } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+                let partialOut = stdoutTask.GetAwaiter().GetResult()
+                let partialErr = stderrTask.GetAwaiter().GetResult()
+                Assert.Fail("$fileName timed out after ${timeoutMs}ms\nstdout:\n$partialOut\nstderr:\n$partialErr")
+            }
+            proc.WaitForExit()
+            return (proc.ExitCode, stdoutTask.GetAwaiter().GetResult(), stderrTask.GetAwaiter().GetResult())
         }
 
         private func ReadMethodIlBytes(assemblyPath string, typeName string, methodName string)[]uint8 {
@@ -886,16 +898,47 @@ func Run() {
             return tpa.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
         }
 
-        private func LocateNet11DotnetHost() string {
-            let candidates = []string{
-                Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT") ?? string.Empty, "dotnet"),
-                "/opt/homebrew/opt/dotnet/bin/dotnet",
-                "/opt/homebrew/bin/dotnet",
-                "/usr/local/share/dotnet/dotnet",
-                "/usr/share/dotnet/dotnet"
+        private func DotnetRootCandidates() List[string] {
+            let roots = List[string]()
+            if Environment.GetEnvironmentVariable("DOTNET_ROOT") is {} envRoot && !string.IsNullOrWhiteSpace(envRoot) {
+                roots.Add(envRoot)
             }
-            for candidate in candidates {
-                if !string.IsNullOrEmpty(candidate) && File.Exists(candidate) {
+            if Environment.ProcessPath is {} processPath && Path.GetDirectoryName(processPath) is {} processDir &&
+                !string.IsNullOrEmpty(processDir) {
+                roots.Add(processDir)
+            }
+            let userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+            if !string.IsNullOrEmpty(userProfile) {
+                roots.Add(Path.Combine(userProfile, ".dotnet"))
+            }
+            let programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)
+            if !string.IsNullOrEmpty(programFiles) {
+                roots.Add(Path.Combine(programFiles, "dotnet"))
+            }
+            roots.Add("/usr/local/share/dotnet")
+            roots.Add("/opt/homebrew/opt/dotnet/libexec")
+            roots.Add("/opt/homebrew/Cellar/dotnet/11.0.100/libexec")
+            roots.Add("/usr/share/dotnet")
+            return roots
+        }
+
+        private func LocateNet11DotnetHost() string {
+            let exeName = if OperatingSystem.IsWindows() {
+                "dotnet.exe"
+            } else {
+                "dotnet"
+            }
+            for root in DotnetRootCandidates() {
+                let candidate = Path.Combine(root, exeName)
+                let sharedDir = Path.Combine(root, "shared", "Microsoft.NETCore.App")
+                if File.Exists(candidate) && Directory.Exists(sharedDir) && Directory.GetDirectories(sharedDir, "11.*")
+                    .Length > 0 {
+                    return candidate
+                }
+            }
+            for root in DotnetRootCandidates() {
+                let candidate = Path.Combine(root, exeName)
+                if File.Exists(candidate) {
                     return candidate
                 }
             }
@@ -903,15 +946,7 @@ func Run() {
         }
 
         private func LocateNet11ReferencePaths()[]string {
-            let roots = List[string]()
-            if Environment.GetEnvironmentVariable("DOTNET_ROOT") is {} envRoot && !string.IsNullOrWhiteSpace(envRoot) {
-                roots.Add(envRoot)
-            }
-            roots.Add("/opt/homebrew/Cellar/dotnet/11.0.100/libexec")
-            roots.Add("/opt/homebrew/opt/dotnet/libexec")
-            roots.Add("/usr/local/share/dotnet")
-            roots.Add("/usr/share/dotnet")
-            for root in roots {
+            for root in DotnetRootCandidates() {
                 let packRoot = Path.Combine(root, "packs", "Microsoft.NETCore.App.Ref")
                 if !Directory.Exists(packRoot) {
                     continue
@@ -930,6 +965,9 @@ func Run() {
                         }
                     }
                 }
+            }
+            if Environment.Version.Major >= 11 {
+                return ReferenceClosure.TrustedPlatformAssemblies().ToArray()
             }
             throw InvalidOperationException(
                 "Could not locate .NET 11 reference pack (packs/Microsoft.NETCore.App.Ref/11.*/ref/net11.0)."
