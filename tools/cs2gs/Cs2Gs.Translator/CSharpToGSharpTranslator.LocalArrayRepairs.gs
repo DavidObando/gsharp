@@ -785,7 +785,16 @@ partial class CSharpToGSharpTranslator {
             promotedPos string,
             boundTypeArg ITypeSymbol
         ) bool {
-            for argument in operation.Arguments {
+            return this.ReturnSinkPromotionInvalidatesArguments(operation.Arguments, tp, promotedPos, boundTypeArg)
+        }
+
+        private func ReturnSinkPromotionInvalidatesArguments(
+            arguments System.Collections.Immutable.ImmutableArray[IArgumentOperation],
+            tp ITypeParameterSymbol,
+            promotedPos string,
+            boundTypeArg ITypeSymbol
+        ) bool {
+            for argument in arguments {
                 if argument.Parameter == nil || argument.ArgumentKind == ArgumentKind.DefaultValue {
                     continue
                 }
@@ -1005,15 +1014,34 @@ partial class CSharpToGSharpTranslator {
                 SymbolEqualityComparer.Default.Equals(openRet.OriginalDefinition, immutableArrayDef) &&
                 openRet.TypeArguments.Length == 1 &&
                 openRet.TypeArguments[0] is ITypeParameterSymbol retTp {
-                let emittedElementIsNullable = if retTp.TypeParameterKind == TypeParameterKind.Method {
-                    retTp.Ordinal < translatedInv.TypeArguments.Count &&
+                var emittedElementIsNullable = false
+                if retTp.TypeParameterKind == TypeParameterKind.Method {
+                    emittedElementIsNullable = retTp.Ordinal < translatedInv.TypeArguments.Count &&
                         translatedInv.TypeArguments[retTp.Ordinal].IsNullable
                 } else {
-                    translatedInv.Target is MemberAccessExpression{
-                        Target: TypeExpression{Type: NamedTypeReference{TypeArguments: {} recvArgs}}
-                    } &&
-                        retTp.Ordinal < recvArgs.Count &&
-                        recvArgs[retTp.Ordinal].IsNullable
+                    var currentSymbol INamedTypeSymbol? = invOp.TargetMethod.ContainingType
+                    var currentRef GTypeReference? = if translatedInv.Target is MemberAccessExpression{
+                        Target: TypeExpression{Type: {} recvType}
+                    } {
+                        recvType
+                    } else {
+                        nil
+                    }
+                    var matchedRef NamedTypeReference? = nil
+                    while currentSymbol != nil && currentRef is NamedTypeReference namedRef {
+                        if SymbolEqualityComparer.Default.Equals(
+                            currentSymbol.OriginalDefinition,
+                            retTp.DeclaringType
+                        ) {
+                            matchedRef = namedRef
+                            break
+                        }
+                        currentSymbol = currentSymbol.ContainingType
+                        currentRef = namedRef.ContainingType
+                    }
+                    emittedElementIsNullable = matchedRef != nil &&
+                        retTp.Ordinal < matchedRef.TypeArguments.Count &&
+                        matchedRef.TypeArguments[retTp.Ordinal].IsNullable
                 }
                 if emittedElementIsNullable {
                     return false
@@ -1246,11 +1274,11 @@ partial class CSharpToGSharpTranslator {
                 MemberAccessExpression(enumerableReceiver, "Select"),
                 []GExpression{seqIdent, selector}
             )
-            let defaultEnumerable = DefaultValueExpression(
-                NamedTypeReference("IEnumerable", []GTypeReference{elementRef}){
-                    IsNullable = targetType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                }
-            )
+            let mappedTargetType = this.typeMapper.Map(targetType, this.context, argument.GetLocation())
+            if mappedTargetType == nil {
+                return false
+            }
+            let defaultEnumerable = DefaultValueExpression(mappedTargetType)
             let guarded = IfExpression(
                 BinaryExpression(seqIdent, "==", LiteralExpression.Null()),
                 defaultEnumerable,

@@ -266,6 +266,18 @@ public static class Consumer
 
     public static string TakeNonNullStrings(ImmutableArray<string> items)
         => $"{items.Length}:{items[0]}";
+
+    public static string TakeNullableStrings(ImmutableArray<string?> items)
+        => items.IsDefault ? "default" : $"{items.Length}:{(items[0] ?? "nil")}";
+}
+
+public static class Outer<T> where T : class
+{
+    public static class Inner<U>
+    {
+        public static ImmutableArray<T> Build(T value)
+            => ImmutableArray.Create(value);
+    }
 }
 
 #nullable disable
@@ -297,9 +309,10 @@ public static class P
         ImmutableArray<Sym?> nullableActual = ImmutableArray.Create<Sym?>(new Sym("R"));
         var genericMatch = AssertSame(recovered, nullableActual);
         var independent = Consumer.Take(Consumer.BuildIndependent<string?>());
+        var nestedOuter = Consumer.TakeNullableStrings(Outer<string>.Inner<object?>.Build("nested"));
         var wrapped = Consumer.TakeNonNullStrings(Consumer.WrapOptional<string>("ok", null));
         var wrappedInferred = Consumer.TakeNonNullStrings(Consumer.WrapOptional("ok2", null));
-        Console.Write($"{fromLambda}|{direct}|{genericMatch}|{independent}|{wrapped}|{wrappedInferred}|{Pick("absent")}|{Pick("present")}|{Pick("null-slot")}|{Pick("leading-null")}");
+        Console.Write($"{fromLambda}|{direct}|{genericMatch}|{independent}|{nestedOuter}|{wrapped}|{wrappedInferred}|{Pick("absent")}|{Pick("present")}|{Pick("null-slot")}|{Pick("leading-null")}");
     }
 }
 `, verifyAssembly: VerifyStrictIL)
@@ -516,6 +529,93 @@ public static class P
                 StringComparison.Ordinal
             ) == true
         )
+    }
+
+    @Fact
+    func SourceIteratorWithNullableYields_LocalHomonymousIEnumerable_UsesQualifiedDefaultAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Linq;
+using System.Reflection;
+
+namespace CustomPkg
+{
+    public interface IEnumerable<T> { }
+
+#nullable enable
+    public static class Resolver
+    {
+        public static int CountValid<T>(System.Collections.Generic.IEnumerable<T>? candidates) where T : MethodBase
+            => candidates == null ? -1 : candidates.Count(c => c is not null);
+    }
+
+#nullable disable
+    public static class P
+    {
+        public static void Alpha() { }
+
+        private static System.Collections.Generic.IEnumerable<MethodInfo> Candidates()
+        {
+            yield return typeof(P).GetMethod(nameof(Alpha), BindingFlags.Public | BindingFlags.Static);
+        }
+
+        private static System.Collections.Generic.IEnumerable<MethodInfo> MaybeCandidates(bool include)
+            => include ? Candidates() : null;
+
+        public static void Main()
+        {
+            var present = Resolver.CountValid(MaybeCandidates(true));
+            var missing = Resolver.CountValid(MaybeCandidates(false));
+            Console.Write($"{present}|{missing}");
+        }
+    }
+}
+`, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func NullAndLambdaPromotion_WithInvariantSiblingArgument_PreservesTypeArgumentAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+#nullable enable
+public sealed class Box<T>
+{
+    public readonly T[] Values;
+    public readonly T Missing;
+    public Box(T[] values, T missing)
+    {
+        Values = values;
+        Missing = missing;
+    }
+}
+
+public static class EnabledSource
+{
+    public static string? Missing(bool present) => present ? "hit" : null;
+}
+
+#nullable disable
+public static class P
+{
+    private static async Task<T> Wrap<T>(Func<T> factory, List<T> items)
+    {
+        await Task.Yield();
+        items.Add(factory());
+        return items[items.Count - 1];
+    }
+
+    public static void Main()
+    {
+        var box = new Box<string>(Environment.GetCommandLineArgs(), null);
+        var items = new List<string> { "seed" };
+        var wrapped = Wrap<string>(() => EnabledSource.Missing(true), items).GetAwaiter().GetResult();
+        Console.Write($"{box.Values.Length >= 0}|{box.Missing == null}|{wrapped}|{items.Count}");
+    }
+}
+`, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
     shared {

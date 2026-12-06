@@ -3997,24 +3997,14 @@ partial class CSharpToGSharpTranslator {
                     Unparenthesize(argumentValue) is LiteralExpressionSyntax nullLit &&
                     nullLit.IsKind(SyntaxKind.NullLiteralExpression) {
                     var safeNullArg = true
-                    if call is InvocationExpressionSyntax nullInv && model.GetOperation(
-                        nullInv
-                    ) is IInvocationOperation nullOp {
-                        let tpIndex = nullOp.TargetMethod.OriginalDefinition.TypeParameters.IndexOf(nullTp)
-                        let boundArg ITypeSymbol? = if tpIndex >= 0 &&
-                            tpIndex < nullOp.TargetMethod.TypeArguments.Length {
-                            nullOp.TargetMethod.TypeArguments[tpIndex]
-                        } else {
-                            nil
-                        }
-                        if boundArg != nil && this.ReturnSinkPromotionInvalidatesAnyArgument(
-                            nullOp,
-                            nullTp,
-                            "",
-                            boundArg
-                        ) {
-                            safeNullArg = false
-                        }
+                    let nullBoundArg ITypeSymbol? = ResolveCallBoundTypeArgument(call, model, nullTp)
+                    if nullBoundArg != nil && this.ReturnSinkPromotionInvalidatesArguments(
+                        arguments,
+                        nullTp,
+                        "",
+                        nullBoundArg
+                    ) {
+                        safeNullArg = false
                     }
                     if safeNullArg {
                         let nullPos = ObliviousPositionSet()
@@ -4098,15 +4088,14 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 for result in LambdaResults(lambda) {
-                    var resultPositions = this.ConvertedObliviousPositionsOf(result, model, flow)
-                    if callReturnsGenericTaskLike && !model.GetNullableContext(result.SpanStart).HasFlag(
-                        NullableContext.AnnotationsEnabled
-                    ) &&
+                    let resultPositions = this.ConvertedObliviousPositionsOf(result, model, flow)
+                    let addTopLevelFromCall = callReturnsGenericTaskLike && !model.GetNullableContext(result.SpanStart)
+                        .HasFlag(NullableContext.AnnotationsEnabled) &&
                         ArgumentStorageSymbol(result, model) is IMethodSymbol resultMethod &&
                         !ObliviousNullabilityAnalyzer.IsReferenceReturnEnvelope(resultMethod) &&
-                        !this.IsPromotedSourceIteratorMethod(resultMethod) {
+                        !this.IsPromotedSourceIteratorMethod(resultMethod) && {
                         let resultReturn = StorageType(UnreducedDefinition(resultMethod))
-                        let isTopLevelNullable = (
+                        (
                             resultReturn != nil &&
                                 resultReturn.IsReferenceType &&
                                 resultReturn.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
@@ -4121,20 +4110,42 @@ partial class CSharpToGSharpTranslator {
                                 this.context.SiblingCompilations
                             )
                         )
-                        if isTopLevelNullable {
-                            let withTop = ObliviousPositionSet()
-                            withTop.UnionWith(resultPositions)
-                            withTop.Nullable.Add("")
-                            resultPositions = withTop
+                    }
+                    if resultPositions != nil {
+                        if isAsync {
+                            Unify(invoke.ReturnType, lambdaTask, Prefixed(resultPositions, "0"), found)
+                        } else {
+                            Unify(invoke.ReturnType, StoredValueType(result, model), resultPositions, found)
                         }
                     }
-                    if resultPositions == nil {
-                        continue
-                    }
-                    if isAsync {
-                        Unify(invoke.ReturnType, lambdaTask, Prefixed(resultPositions, "0"), found)
-                    } else {
-                        Unify(invoke.ReturnType, StoredValueType(result, model), resultPositions, found)
+                    if addTopLevelFromCall {
+                        let topOnly = ObliviousPositionSet()
+                        topOnly.Nullable.Add("")
+                        let candidateFound = TypeParameterMap()
+                        if isAsync {
+                            Unify(invoke.ReturnType, lambdaTask, Prefixed(topOnly, "0"), candidateFound)
+                        } else {
+                            Unify(invoke.ReturnType, StoredValueType(result, model), topOnly, candidateFound)
+                        }
+                        for kv in candidateFound {
+                            let candidateTp = kv.Key
+                            let candidatePos = kv.Value
+                            let boundArg ITypeSymbol? = ResolveCallBoundTypeArgument(call, model, candidateTp)
+                            let safePositions = ObliviousPositionSet()
+                            for pos in candidatePos.Nullable {
+                                if boundArg == nil || !this.ReturnSinkPromotionInvalidatesArguments(
+                                    arguments,
+                                    candidateTp,
+                                    pos,
+                                    boundArg
+                                ) {
+                                    safePositions.Nullable.Add(pos)
+                                }
+                            }
+                            if !safePositions.IsEmpty {
+                                AddTypeParameterPositions(found, candidateTp, safePositions)
+                            }
+                        }
                     }
                 }
             }
@@ -7697,6 +7708,40 @@ partial class CSharpToGSharpTranslator {
                 }
                 arguments.AddRange(type.TypeArguments)
                 return arguments
+            }
+
+            private func ResolveCallBoundTypeArgument(
+                call SyntaxNode,
+                model SemanticModel,
+                tp ITypeParameterSymbol
+            ) ITypeSymbol? {
+                let operation = model.GetOperation(call)
+                if operation is IInvocationOperation invOp {
+                    let tpIndex = invOp.TargetMethod.OriginalDefinition.TypeParameters.IndexOf(tp)
+                    if tpIndex >= 0 && tpIndex < invOp.TargetMethod.TypeArguments.Length {
+                        return invOp.TargetMethod.TypeArguments[tpIndex]
+                    }
+                    if invOp.TargetMethod.ContainingType is {} owner {
+                        let openArgs = FlatTypeArguments(owner.OriginalDefinition)
+                        let closedArgs = FlatTypeArguments(owner)
+                        for var i = 0; i < openArgs.Count && i < closedArgs.Count; i++ {
+                            if SymbolEqualityComparer.Default.Equals(openArgs[i], tp) {
+                                return closedArgs[i]
+                            }
+                        }
+                    }
+                    return nil
+                }
+                if operation is IObjectCreationOperation ctorOp && ctorOp.Type is INamedTypeSymbol created {
+                    let openArgs = FlatTypeArguments(created.OriginalDefinition)
+                    let closedArgs = FlatTypeArguments(created)
+                    for var i = 0; i < openArgs.Count && i < closedArgs.Count; i++ {
+                        if SymbolEqualityComparer.Default.Equals(openArgs[i], tp) {
+                            return closedArgs[i]
+                        }
+                    }
+                }
+                return nil
             }
 
             // The types at the positions directly below [`type`](paramref).
