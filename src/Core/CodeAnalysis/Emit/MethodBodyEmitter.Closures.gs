@@ -461,9 +461,24 @@ internal partial class MethodBodyEmitter {
             !this.outer.cache.MethodHandles.TryGetValue(targetFunction, out _) {
             throw InvalidOperationException("Function literal '${targetFunction.Name}' has no emitted MethodDef.")
         }
-        let ftnToken = this.outer.userTokens.ResolveLambdaFunctionFtnToken(targetFunction)
+        var staticHostDeclaringHandle EntityHandle? = nil
+        let ftnToken = if this
+            .outer
+            .closures
+            .ConstructedStaticHostByFunction
+            .TryGetValue(targetFunction, out var constructedStaticHost) {
+            staticHostDeclaringHandle = this.outer.memberRefs.GetElementTypeToken(constructedStaticHost)
+            this.outer.userTokens.ResolveUserStaticMethodToken(constructedStaticHost, targetFunction)
+        } else {
+            this.outer.userTokens.ResolveLambdaFunctionFtnToken(targetFunction)
+        }
         if literal.ClosedFirstArgument is {} closedReceiver {
-            this.EmitClosedStaticMethodGroup(closedReceiver, ftnToken, delegateTypeHandle)
+            this.EmitClosedStaticMethodGroup(
+                closedReceiver,
+                ftnToken,
+                delegateTypeHandle,
+                declaringTypeHandle: staticHostDeclaringHandle
+            )
             return
         }
         this.il.OpCode(ILOpCode.Ldnull)
@@ -973,7 +988,17 @@ internal partial class MethodBodyEmitter {
             !this.outer.cache.MethodHandles.TryGetValue(targetFunction, out _) {
             throw InvalidOperationException("Function literal '${targetFunction.Name}' has no emitted MethodDef.")
         }
-        let ftnToken = this.outer.userTokens.ResolveLambdaFunctionFtnToken(targetFunction)
+        var staticHostDeclaringHandle EntityHandle? = nil
+        let ftnToken = if this
+            .outer
+            .closures
+            .ConstructedStaticHostByFunction
+            .TryGetValue(targetFunction, out var constructedStaticHost) {
+            staticHostDeclaringHandle = this.outer.memberRefs.GetElementTypeToken(constructedStaticHost)
+            this.outer.userTokens.ResolveUserStaticMethodToken(constructedStaticHost, targetFunction)
+        } else {
+            this.outer.userTokens.ResolveLambdaFunctionFtnToken(targetFunction)
+        }
         if literal.ClosedFirstArgument is {} closedReceiver {
             let closedDelegateTypeHandle = if symbolicDelegateTypeRef is {} explicitDelegateTypeHandle {
                 explicitDelegateTypeHandle
@@ -988,7 +1013,12 @@ internal partial class MethodBodyEmitter {
                     this.outer.signatures.ResolveDelegateClrType(literal.FunctionType)
                 this.outer.memberRefs.GetTypeHandleForMember(delegateType)
             }
-            this.EmitClosedStaticMethodGroup(closedReceiver, ftnToken, closedDelegateTypeHandle)
+            this.EmitClosedStaticMethodGroup(
+                closedReceiver,
+                ftnToken,
+                closedDelegateTypeHandle,
+                declaringTypeHandle: staticHostDeclaringHandle
+            )
             return
         }
         this.il.OpCode(ILOpCode.Ldnull)
@@ -1168,7 +1198,8 @@ internal partial class MethodBodyEmitter {
         receiver BoundExpression,
         methodHandle EntityHandle,
         delegateTypeHandle EntityHandle,
-        importedMethod MethodInfo? = nil
+        importedMethod MethodInfo? = nil,
+        declaringTypeHandle EntityHandle? = nil
     ) {
         this.il.OpCode(ILOpCode.Ldtoken)
         this.il.Token(delegateTypeHandle)
@@ -1180,6 +1211,14 @@ internal partial class MethodBodyEmitter {
         }
         if importedMethod != nil {
             this.EmitMethodInfoLiteral(importedMethod, methodReference: methodHandle)
+        } else if declaringTypeHandle is {} genericDeclaringHandle {
+            this.il.OpCode(ILOpCode.Ldtoken)
+            this.il.Token(methodHandle)
+            this.il.OpCode(ILOpCode.Ldtoken)
+            this.il.Token(genericDeclaringHandle)
+            this.il.Call(this.outer.wellKnown.GetMethodFromHandleWithDeclaringTypeReference())
+            this.il.OpCode(ILOpCode.Castclass)
+            this.il.Token(this.outer.memberRefs.GetTypeReference(typeof(MethodInfo)))
         } else {
             this.il.OpCode(ILOpCode.Ldtoken)
             this.il.Token(methodHandle)

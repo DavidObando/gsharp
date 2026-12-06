@@ -1349,6 +1349,9 @@ internal class ReflectionMetadataEmitter {
         do {
             promotedAnyThisPass = false
             for literal in zeroCaptureLiterals {
+                if this.closures.ConstructedStaticHostByFunction.ContainsKey(literal.Function) {
+                    continue
+                }
                 let beforeCount = literal.Function.TypeParameters.Length
                 this.userTokens.TryPromoteNonCapturingGenericLambda(literal, this.lambdaBodies[literal.Function])
                 if literal.Function.TypeParameters.Length != beforeCount {

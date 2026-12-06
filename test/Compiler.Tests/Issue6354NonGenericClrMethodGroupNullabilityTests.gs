@@ -724,6 +724,210 @@ Console.WriteLine(Api.LastVoidValue)
         }
     }
 
+    @Fact
+    func ClosedFirstArgument_UnassignedOutReceiver_ReportsGS0239() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_defassign_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let outPath = Path.Combine(tempDir, "UnassignedReceiver.dll")
+            let log = Compile(tempDir, "UnassignedReceiver.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func Bad(out value string) Func[string] {
+    let h Func[string] = value.LegacyNonNull
+    value = "assigned-later"
+    return h
+}
+`, outPath, "/target:library", "/reference:" + obliviousLibPath)
+            Assert.False(File.Exists(outPath), "Unassigned out receiver must not emit. Log:\n$log")
+            Assert.True(
+                log.Contains("error GS0239:", StringComparison.Ordinal),
+                "Expected GS0239 for unassigned out receiver. Log:\n$log"
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ClosedFirstArgument_AwaitedReceiver_CompilesUnderLegacyAsyncAndRuns() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_awaitrecv_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "AwaitedReceiverLegacyAsync.dll")
+            let log = Compile(tempDir, "AwaitedReceiverLegacyAsync.gs", `package P
+import System
+import System.Threading.Tasks
+import NonGenericNullabilityControl
+import ObliviousNonGenericControl
+
+async func GetHolderAsync() Task[PlainHolder] {
+    await Task.Yield()
+    return PlainHolder.Make("awaited")
+}
+
+async func RunAsync() Task[string] {
+    let h LegacyEventHandler = (await GetHolderAsync()).HandleInstanceNonNull
+    h("ok")
+    return PlainHolder.LastTag
+}
+
+Console.WriteLine(RunAsync().GetAwaiter().GetResult())
+`, exePath, "/target:exe", "/runtime-async-", "/reference:" + libPath, "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "AwaitedReceiverLegacyAsync must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{libPath, obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "AwaitedReceiverLegacyAsync must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"awaited:ok"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func VirtualOverride_DerivedAndBaseViews_EqualUnsubscribeAndDispatchVirtually() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_voverride_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "VirtualOverrideEquality.dll")
+            let log = Compile(tempDir, "VirtualOverrideEquality.gs", `package P
+import System
+import NonGenericNullabilityControl
+import ObliviousNonGenericControl
+
+let derived = DerivedHandler()
+let baseRef BaseHandler = derived
+let d1 LegacyEventHandler = derived.HandleVirtual
+let d2 LegacyEventHandler = baseRef.HandleVirtual
+Console.WriteLine("veq:" + d1.Equals(d2).ToString())
+
+let ev = LegacyEventInstance()
+ev.OnText += derived.HandleVirtual
+ev.Raise("abc")
+Console.WriteLine("vhits-1:" + derived.VirtualHits.ToString())
+ev.OnText -= baseRef.HandleVirtual
+ev.Raise("zzzz")
+Console.WriteLine("vhits-2:" + derived.VirtualHits.ToString())
+`, exePath, "/target:exe", "/reference:" + libPath, "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "VirtualOverrideEquality must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{libPath, obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "VirtualOverrideEquality must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"veq:True", "vhits-1:103", "vhits-2:103"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func GenericProtectedSubclass_InstanceAndStaticHandlers_VerifyEqualAndUnsubscribe() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_genprot_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "GenericProtectedAdapter.dll")
+            let log = Compile(tempDir, "GenericProtectedAdapter.gs", `package P
+import System
+import NonGenericNullabilityControl
+import ObliviousNonGenericControl
+
+class GenericSubHandler[T] : ProtectedBase {
+    func Run() {
+        let a LegacyEventHandler = this.HandleProtected
+        let b LegacyEventHandler = this.HandleProtected
+        Console.WriteLine("gprot-inst-eq:" + a.Equals(b).ToString())
+
+        let ev = LegacyEventInstance()
+        ev.OnText += this.HandleProtected
+        ev.Raise("abc")
+        Console.WriteLine("gprot-inst-hits-1:" + this.ProtectedHits.ToString())
+        try {
+            ev.Raise(nil)
+            Console.WriteLine("gprot-inst-nil:NO_THROW")
+        } catch (ex NullReferenceException) {
+            Console.WriteLine("gprot-inst-nil:NRE")
+        }
+        ev.OnText -= this.HandleProtected
+        ev.Raise("zzzz")
+        Console.WriteLine("gprot-inst-hits-2:" + this.ProtectedHits.ToString())
+
+        let s1 LegacyEventHandler = ProtectedBase.HandleProtectedStatic
+        let s2 LegacyEventHandler = ProtectedBase.HandleProtectedStatic
+        Console.WriteLine("gprot-stat-eq:" + s1.Equals(s2).ToString())
+        LegacyEventSource.OnText += ProtectedBase.HandleProtectedStatic
+        LegacyEventSource.Raise("hi")
+        Console.WriteLine("gprot-stat-hits-1:" + ProtectedBase.ProtectedStaticHits.ToString())
+        LegacyEventSource.OnText -= ProtectedBase.HandleProtectedStatic
+        LegacyEventSource.Raise("zzzz")
+        Console.WriteLine("gprot-stat-hits-2:" + ProtectedBase.ProtectedStaticHits.ToString())
+    }
+}
+
+GenericSubHandler[int32]().Run()
+`, exePath, "/target:exe", "/reference:" + libPath, "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "GenericProtectedAdapter must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{libPath, obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "GenericProtectedAdapter must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{
+                    "gprot-inst-eq:True",
+                    "gprot-inst-hits-1:3",
+                    "gprot-inst-nil:NRE",
+                    "gprot-inst-hits-2:3",
+                    "gprot-stat-eq:True",
+                    "gprot-stat-hits-1:2",
+                    "gprot-stat-hits-2:2"
+                },
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func CanonicalAdapterKey_NestedTypesWithDistinctEnclosingTypeArgs_DoNotCollide() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_enclosing_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "EnclosingTypeArgsKey.dll")
+            let log = Compile(tempDir, "EnclosingTypeArgsKey.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+class Outer[T] {
+    public class Inner {
+    }
+}
+
+let a = Outer[int32].Inner()
+let b = Outer[string].Inner()
+let fa Func[string] = a.LegacyNonNull
+let fb Func[string] = b.LegacyNonNull
+Console.WriteLine(fa())
+Console.WriteLine(fb())
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "EnclosingTypeArgsKey must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "EnclosingTypeArgsKey must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{"ok:P.Outer`1+Inner[System.Int32]", "ok:P.Outer`1+Inner[System.String]"},
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -944,11 +1148,16 @@ public class BaseHandler
 {
     public int BaseHits;
 
+    public int VirtualHits;
+
     public void HandleBase(string value) => BaseHits += value.Length;
+
+    public virtual void HandleVirtual(string value) => VirtualHits += value.Length;
 }
 
 public sealed class DerivedHandler : BaseHandler
 {
+    public override void HandleVirtual(string value) => VirtualHits += 100 + value.Length;
 }
 
 public class ProtectedBase

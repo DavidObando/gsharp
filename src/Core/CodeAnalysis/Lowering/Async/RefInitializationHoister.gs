@@ -306,7 +306,13 @@ shared class RefInitializationHoister {
             }
 
             override func VisitExpression(node BoundExpression?) {
-                if node == nil || node is BoundFunctionLiteralExpression {
+                if node == nil {
+                    return
+                }
+                if node is BoundFunctionLiteralExpression literal {
+                    if literal.ClosedFirstArgument != nil {
+                        VisitExpression(literal.ClosedFirstArgument)
+                    }
                     return
                 }
                 if node is BoundVariableExpression varExpr &&

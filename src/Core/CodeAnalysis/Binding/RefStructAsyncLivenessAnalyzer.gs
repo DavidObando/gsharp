@@ -2867,6 +2867,9 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 return
             }
             if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument != nil {
+                    VisitExpression(literal.ClosedFirstArgument)
+                }
                 // Issue #2350: a function-literal body is bound but not
                 // lowered until emit time (see
                 // ReflectionMetadataEmitter/ClosureEmitter, which each call
@@ -4829,7 +4832,13 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         }
 
         public override func VisitExpression(node BoundExpression) {
-            if Found || node is BoundFunctionLiteralExpression {
+            if Found {
+                return
+            }
+            if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument != nil {
+                    VisitExpression(literal.ClosedFirstArgument)
+                }
                 return
             }
             base.VisitExpression(node)

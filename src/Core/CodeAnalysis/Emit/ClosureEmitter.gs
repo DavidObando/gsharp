@@ -109,6 +109,7 @@ internal class ClosureEmitter {
     ) {
         ClosureInfos = Dictionary[BoundFunctionLiteralExpression, ClosureInfo]()
         ClosureInfosByFunction = Dictionary[FunctionSymbol, ClosureInfo](ReferenceEqualityComparer.Instance)
+        ConstructedStaticHostByFunction = Dictionary[FunctionSymbol, StructSymbol](ReferenceEqualityComparer.Instance)
         GenericLocalClosures = Dictionary[FunctionSymbol, (Literal BoundFunctionLiteralExpression, Info ClosureInfo)]()
         GoClosureInfos = Dictionary[BoundGoStatement, ClosureInfo]()
         GoClosureInfosBySyntax = Dictionary[SyntaxNode, ClosureInfo](ReferenceEqualityComparer.Instance)
@@ -131,6 +132,10 @@ internal class ClosureEmitter {
     }
 
     internal prop ClosureInfosByFunction Dictionary[FunctionSymbol, ClosureInfo] {
+        get;
+    }
+
+    internal prop ConstructedStaticHostByFunction Dictionary[FunctionSymbol, StructSymbol] {
         get;
     }
 
@@ -201,13 +206,19 @@ internal class ClosureEmitter {
     // NotSupportedException for that case.
     func SynthesizeClosures(literals List[BoundFunctionLiteralExpression], hostPackage PackageSymbol) {
         for literal in literals {
-            if (
-                literal.Function.LocalDeclaration != nil ||
-                    literal.ClosedFirstArgument != nil ||
-                    literal.CanonicalAdapterKey != nil
-            ) &&
+            let canHostAsStaticNested = (
+                literal.Function.LocalDeclaration != nil && literal.Function.HasNonGenericLexicalOwner
+            ) ||
+                (
+                (literal.ClosedFirstArgument != nil || literal.CanonicalAdapterKey != nil) &&
+                    !literal.Function.IsGeneric &&
+                    (
+                    literal.Function.LexicalEnclosingType is StructSymbol ||
+                        literal.Function.LexicalEnclosingType is InterfaceSymbol
+                )
+            )
+            if canHostAsStaticNested &&
                 literal.CapturedVariables.IsEmpty &&
-                literal.Function.HasNonGenericLexicalOwner &&
                 literal.Function.LexicalEnclosingType is {} localEnclosing {
                 // Keep direct generic MethodDef/MethodSpec identity while sharing the
                 // lexical type's accessibility domain. No delegate or host instance.
@@ -226,6 +237,15 @@ internal class ClosureEmitter {
                 literal.Function.IsStatic = true
                 literal.Function.StaticOwnerType = host
                 host.SetMethods(ImmutableArray.Create(literal.Function))
+                let requiredOwnerTypeParams = CollectOwnerTypeParameters(localEnclosing)
+                if !requiredOwnerTypeParams.IsDefaultOrEmpty {
+                    let constructedHost = SynthesizedClosureReifier.Reify(
+                        host,
+                        requiredOwnerTypeParams,
+                        this.emitCtx.References.MapClrTypeToReferences
+                    )
+                    this.ConstructedStaticHostByFunction[literal.Function] = constructedHost
+                }
                 this.SynthesizedClosureClasses.Add(host)
                 continue
             }

@@ -846,6 +846,9 @@ internal class SlotPlanner {
             // BoundFunctionLiteralExpression we encounter — go statements
             // need to discover nested go statements inside lambda bodies too.
             if node is BoundFunctionLiteralExpression lambda {
+                if lambda.ClosedFirstArgument != nil {
+                    this.VisitExpression(lambda.ClosedFirstArgument)
+                }
                 this.VisitStatement(lambda.Body)
                 return
             }
