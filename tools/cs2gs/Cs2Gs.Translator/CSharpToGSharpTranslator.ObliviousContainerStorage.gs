@@ -1243,19 +1243,10 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                 }
-                if elementSubtree.Count > 0 {
-                    if SameContainerShape(valueElementType, sinkElementType) {
-                        for rel in elementSubtree {
-                            needed.Add(JoinPosition("0", rel))
-                        }
-                    } else if MapSinkPositionsThroughHierarchy(
-                        valueElementType,
-                        sinkElementType,
-                        elementSubtree
-                    ) is {} mappedElement {
-                        for rel in mappedElement {
-                            needed.Add(JoinPosition("0", rel))
-                        }
+                if elementSubtree.Count > 0 &&
+                    ProjectElementSinkPositions(valueElementType, sinkElementType, elementSubtree) is {} mappedElement {
+                    for rel in mappedElement {
+                        needed.Add(JoinPosition("0", rel))
                     }
                 }
                 return if needed.Count > 0 {
@@ -1306,6 +1297,78 @@ partial class CSharpToGSharpTranslator {
             } else {
                 nil
             }
+        }
+
+        private func ProjectElementSinkPositions(
+            valueType ITypeSymbol?,
+            sinkType ITypeSymbol?,
+            sinkPositions HashSet[string]
+        ) HashSet[string]? {
+            if valueType == nil || sinkType == nil || sinkPositions.Count == 0 {
+                return nil
+            }
+            if SymbolEqualityComparer.Default.Equals(valueType, sinkType) {
+                return HashSet[string](sinkPositions, System.StringComparer.Ordinal)
+            }
+            if valueType is IArrayTypeSymbol{Rank: 1} valArray && sinkType is IArrayTypeSymbol{Rank: 1} sinkArray {
+                let result = HashSet[string](System.StringComparer.Ordinal)
+                let nested = HashSet[string](System.StringComparer.Ordinal)
+                for position in sinkPositions {
+                    if position == "0" {
+                        result.Add("0")
+                    } else if position.StartsWith("0.", System.StringComparison.Ordinal) {
+                        nested.Add(position.Substring(2))
+                    }
+                }
+                if nested.Count > 0 &&
+                    ProjectElementSinkPositions(
+                    valArray.ElementType,
+                    sinkArray.ElementType,
+                    nested
+                ) is {} mappedNested {
+                    for rel in mappedNested {
+                        result.Add(JoinPosition("0", rel))
+                    }
+                }
+                return if result.Count > 0 {
+                    result
+                } else {
+                    nil
+                }
+            }
+            if valueType is INamedTypeSymbol{IsGenericType: true} valNamed &&
+                sinkType is INamedTypeSymbol{IsGenericType: true} sinkNamed &&
+                SymbolEqualityComparer.Default.Equals(valNamed.OriginalDefinition, sinkNamed.OriginalDefinition) {
+                let valArgs = FlatTypeArguments(valNamed)
+                let sinkArgs = FlatTypeArguments(sinkNamed)
+                if valArgs.Count == sinkArgs.Count {
+                    let result = HashSet[string](System.StringComparer.Ordinal)
+                    for var i = 0; i < valArgs.Count; i++ {
+                        let idxStr = IndexPosition(i)
+                        let idxPrefix = idxStr + "."
+                        let childSubtree = HashSet[string](System.StringComparer.Ordinal)
+                        for position in sinkPositions {
+                            if position == idxStr {
+                                result.Add(idxStr)
+                            } else if position.StartsWith(idxPrefix, System.StringComparison.Ordinal) {
+                                childSubtree.Add(position.Substring(idxPrefix.Length))
+                            }
+                        }
+                        if childSubtree.Count > 0 &&
+                            ProjectElementSinkPositions(valArgs[i], sinkArgs[i], childSubtree) is {} mappedChild {
+                            for rel in mappedChild {
+                                result.Add(JoinPosition(idxStr, rel))
+                            }
+                        }
+                    }
+                    return if result.Count > 0 {
+                        result
+                    } else {
+                        nil
+                    }
+                }
+            }
+            return MapSinkPositionsThroughHierarchy(valueType, sinkType, sinkPositions)
         }
 
         private func DirectValueSink(whole ExpressionSyntax, model SemanticModel? = nil)(Sink ISymbol?, Prefix string) {

@@ -854,6 +854,157 @@ public static class P
         Assert.DoesNotContain(".OfType[", printed, StringComparison.Ordinal)
     }
 
+    @Fact
+    func ReviewRound4_NestedSequenceOfSwappedGenericInterface_ProjectsThroughMatchingOuterWrapper() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+
+public interface IPair<T1, T2>
+{
+    T1 First { get; set; }
+    T2 Second { get; set; }
+}
+
+public sealed class Swap<A, B> : IPair<B, A>
+{
+    public B First { get; set; }
+    public A Second { get; set; }
+
+    public Swap(A second, B first)
+    {
+        Second = second;
+        First = first;
+    }
+}
+
+public static class P
+{
+    public static void Main()
+    {
+        IReadOnlyList<IReadOnlyList<IPair<string?, string>>> empty =
+            Array.Empty<IReadOnlyList<Swap<string, string>>>();
+        Console.Write(empty.Count);
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "Array.Empty[IReadOnlyList[Swap[string, string?]]]()",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Enable)
+    }
+
+    @Fact
+    func ReviewRound4_MethodGroupSelectFollowedByNullReplacingSelect_PreservesNullForSecondProjection() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public static class P
+{
+    static string Maybe(string s) => s == "nil" ? null : s;
+
+    static List<string> ReplaceNulls(string[] xs) =>
+        xs.Select(Maybe).Select(s => s ?? "fallback").ToList();
+
+    public static void Main()
+    {
+        var items = ReplaceNulls(new[] { "nil", "ok" });
+        Console.Write($"{items[0]}|{items[1]}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "Maybe(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ReviewRound4_MethodGroupSelectStoredAsObject_PreservesNullElements() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public static class P
+{
+    static string Maybe(string s) => s == "nil" ? null : s;
+
+    static object Keep(string[] xs) => xs.Select(Maybe);
+
+    public static void Main()
+    {
+        var seq = (IEnumerable<string>)Keep(new[] { "nil", "ok" });
+        var list = seq.ToList();
+        Console.Write($"{(list[0] == null ? "nil" : list[0])}|{list[1]}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "Maybe(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ReviewRound4_NullableWidenedArrayLocalToAnnotatedEnumerable_ForgivesOuterArrayReference() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public static class P
+{
+#nullable enable annotations
+    static int Consume(IEnumerable<object> items) => items.Count();
+#nullable disable
+
+    static int Forward(bool clear, bool writeNull)
+    {
+        object[] slots = new object[1];
+        slots[0] = "ok";
+        if (writeNull)
+        {
+            slots[0] = null;
+        }
+        if (clear)
+        {
+            slots = null;
+        }
+        return Consume(slots);
+    }
+
+    public static void Main()
+    {
+        Console.Write(Forward(false, false));
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "Enumerable.Select(slots!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
     shared {
         private func VerifyStrictIL(assembly string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}

@@ -167,16 +167,78 @@ partial class CSharpToGSharpTranslator {
             resultType ITypeSymbol
         ) bool {
             var current SyntaxNode = invocation
+            var producesScalarElement = false
             while true {
                 if current.Parent is ParenthesizedExpressionSyntax or CastExpressionSyntax {
                     current = current.Parent!!
                     continue
                 }
-                if current.Parent is MemberAccessExpressionSyntax member &&
+                if !producesScalarElement &&
+                    current.Parent is MemberAccessExpressionSyntax member &&
                     member.Expression == current &&
                     member.Parent is InvocationExpressionSyntax outerInvocation {
-                    current = outerInvocation
-                    continue
+                    let outerSymbol = this.context.GetSymbolInfo(outerInvocation).Symbol as IMethodSymbol
+                    let outerOriginal = outerSymbol?.ReducedFrom ?? outerSymbol
+                    let outerName string? = outerOriginal?.Name
+                    let outerContainingType = outerOriginal?.ContainingType
+                    let isLinqOrImmutable = outerContainingType != nil &&
+                        (
+                        SymbolEqualityComparer.Default.Equals(
+                            outerContainingType,
+                            this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+                        ) ||
+                            outerContainingType.ToDisplayString() is (
+                            "System.Collections.Immutable.ImmutableArray" or
+                                "System.Collections.Immutable.ImmutableList"
+                        )
+                    )
+                    if isLinqOrImmutable &&
+                        outerName is (
+                        "ToList" or
+                            "ToArray" or
+                            "ToHashSet" or
+                            "ToImmutableArray" or
+                            "ToImmutableList" or
+                            "Where" or
+                            "Distinct" or
+                            "OrderBy" or
+                            "OrderByDescending" or
+                            "ThenBy" or
+                            "ThenByDescending" or
+                            "Reverse" or
+                            "Skip" or
+                            "Take" or
+                            "SkipWhile" or
+                            "TakeWhile" or
+                            "SkipLast" or
+                            "TakeLast" or
+                            "Concat" or
+                            "Union" or
+                            "Intersect" or
+                            "Except" or
+                            "Append" or
+                            "Prepend" or
+                            "AsEnumerable"
+                    ) {
+                        current = outerInvocation
+                        continue
+                    }
+                    if isLinqOrImmutable &&
+                        outerName is (
+                        "First" or
+                            "FirstOrDefault" or
+                            "Single" or
+                            "SingleOrDefault" or
+                            "Last" or
+                            "LastOrDefault" or
+                            "ElementAt" or
+                            "ElementAtOrDefault"
+                    ) {
+                        current = outerInvocation
+                        producesScalarElement = true
+                        continue
+                    }
+                    return false
                 }
                 break
             }
@@ -208,15 +270,17 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let strippedResult = resultType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.None)
-            let scalarConv = this
-                .context
-                .Compilation
-                .ClassifyConversion(
-                strippedResult,
-                sinkType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.None)
-            )
-            if scalarConv.IsImplicit && (scalarConv.IsIdentity || scalarConv.IsReference) {
-                return this.TargetWillRemainNonNullableReference(sinkType, sink)
+            if producesScalarElement {
+                let scalarConv = this
+                    .context
+                    .Compilation
+                    .ClassifyConversion(
+                    strippedResult,
+                    sinkType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.None)
+                )
+                return scalarConv.IsImplicit &&
+                    (scalarConv.IsIdentity || scalarConv.IsReference) &&
+                    this.TargetWillRemainNonNullableReference(sinkType, sink)
             }
             if sinkType is INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} sinkCollection {
                 let sinkElem = sinkCollection.TypeArguments[0]
@@ -421,7 +485,7 @@ partial class CSharpToGSharpTranslator {
                 if mappedElement == nil {
                     return false
                 }
-                let rawTranslated = this.TranslateExpression(argument.Expression)
+                let rawTranslated = this.TranslateReceiverWithNullForgiveness(argument.Expression)
                 translated = this.BuildNonNullSelectExpression(
                     rawTranslated,
                     MakeNullable(mappedElement)!!,
