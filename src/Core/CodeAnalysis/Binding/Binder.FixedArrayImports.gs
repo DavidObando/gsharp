@@ -1580,6 +1580,53 @@ partial class Binder {
         private const MaxFixedArraySignatureDepth int32 = 256
         private const MaxFixedArraySignatureNodes int32 = 16384
 
+        private func SameFrozenTargetBinding(
+            existing ReferenceResolver.ResolvedForwarderTarget,
+            candidate ReferenceResolver.ResolvedForwarderTarget
+        ) bool {
+            if !string.Equals(existing.IdentityKey, candidate.IdentityKey, StringComparison.OrdinalIgnoreCase) {
+                return false
+            }
+            if !object.ReferenceEquals(existing.LoadedAssembly, candidate.LoadedAssembly) {
+                return false
+            }
+            if existing.Metadata.IsRawMetadata == candidate.Metadata.IsRawMetadata {
+                return existing.Metadata.Bytes.AsSpan().SequenceEqual(candidate.Metadata.Bytes.AsSpan())
+            }
+            return existing
+                .Metadata
+                .ExtractRawMetadataBytes()
+                .AsSpan()
+                .SequenceEqual(candidate.Metadata.ExtractRawMetadataBytes().AsSpan())
+        }
+
+        private func SerializedNameMatchesIdentity(
+            asmInfo System.Reflection.Metadata.AssemblyNameInfo,
+            identity AssemblyIdentity
+        ) bool {
+            if !string.Equals(asmInfo.Name, identity.Name, StringComparison.OrdinalIgnoreCase) {
+                return false
+            }
+            if asmInfo.Version is {} expectedVersion && identity.Version < expectedVersion {
+                return false
+            }
+            if asmInfo.CultureName is {} expectedCulture && !string.Equals(
+                identity.CultureName,
+                expectedCulture,
+                StringComparison.OrdinalIgnoreCase
+            ) {
+                return false
+            }
+            if !asmInfo.PublicKeyOrToken.IsDefault {
+                let parsedAsm = asmInfo.ToAssemblyName()
+                let expectedPkt = parsedAsm.GetPublicKeyToken() ?? Array.Empty[uint8]()
+                if !identity.PublicKeyToken.AsSpan().SequenceEqual(expectedPkt.AsSpan()) {
+                    return false
+                }
+            }
+            return true
+        }
+
         private func TryResolveSerializedClosureTarget(
             origin Assembly,
             originKey string,
@@ -1606,11 +1653,40 @@ partial class Binder {
                     "unresolved fixed-array assembly reference (incompatible assembly identity): " + asmInfo.Name
                 )
             }
+            var frozenMatch ReferenceResolver.ResolvedForwarderTarget? = nil
+            if foundTarget && found != nil && resolvedFullIdentity != nil && resolvedCache.TryGetValue(
+                (originKey, resolvedFullIdentity),
+                out var exactExisting
+            ) {
+                if exactExisting == nil || !SameFrozenTargetBinding(exactExisting, found) {
+                    throw InvalidDataException("fixed-array target assembly changed after preflight")
+                }
+                frozenMatch = exactExisting
+            }
+            for entry in resolvedCache {
+                if !string.Equals(entry.Key.OriginKey, originKey, StringComparison.OrdinalIgnoreCase) ||
+                    !SerializedNameMatchesIdentity(asmInfo, entry.Key.Target) {
+                    continue
+                }
+                if entry.Value is not{} existingEntry {
+                    if foundTarget && found != nil {
+                        throw InvalidDataException("fixed-array target assembly changed after preflight")
+                    }
+                    continue
+                }
+                if !foundTarget || found == nil || !SameFrozenTargetBinding(existingEntry, found) {
+                    throw InvalidDataException("fixed-array target assembly changed after preflight")
+                }
+                frozenMatch ??= existingEntry
+            }
+            if frozenMatch != nil {
+                return frozenMatch
+            }
             if !foundTarget || found == nil {
                 return nil
             }
             if resolvedFullIdentity != nil {
-                resolvedCache[(originKey, resolvedFullIdentity)] = found
+                resolvedCache.TryAdd((originKey, resolvedFullIdentity), found)
             }
             return found
         }

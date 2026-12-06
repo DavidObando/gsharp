@@ -4175,6 +4175,89 @@ using System.Runtime.CompilerServices;
     @Theory
     @InlineData(true)
     @InlineData(false)
+    func SerializedAttributeAliasCannotOverwriteFrozenForwarderTargetAfterConcurrentInjection(injectConcurrent bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let tag = Guid.NewGuid().ToString("N")
+        let targetName = "SerializedAliasTarget_" + tag
+        let facadeName = "SerializedAliasFacade_" + tag
+        let probeDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "serialized-alias-probe")).FullName
+        let probeTargetPath = Path.Combine(probeDir, targetName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class SerializedAliasApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, targetName), probeTargetPath)
+        let replacementBytes = File.ReadAllBytes(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class SerializedAliasApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+    public static int InjectedMarker() => 0x55667788;
+}
+`, targetName))
+        let facadePath = Path.Combine(probeDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(SerializedAliasApi))]
+`, facadeName, probeTargetPath), facadePath)
+        let snapshot = ReferenceResolver.CaptureHostAssemblies()
+        using let resolver = ReferenceResolver.WithRuntimeReferences([]string{facadePath}, snapshot)
+        let facade = resolver.Assemblies.Single((item Assembly) -> item.GetName().Name == facadeName)
+        let owner = resolver.Assemblies.Single((item Assembly) -> item.GetName().Name == "Gsharp.Runtime.Values")
+        let alc = AssemblyLoadContext.GetLoadContext(facade)!!
+        let binderType = typeof(GSharp.Core.CodeAnalysis.Binding.Binder)
+        let validateClosure = binderType.GetMethod(
+            "ValidateReachableMetadataClosure",
+            BindingFlags.Static | BindingFlags.NonPublic
+        )!!
+        let resolveSerialized = binderType.GetMethod(
+            "TryResolveSerializedClosureTarget",
+            BindingFlags.Static | BindingFlags.NonPublic
+        )!!
+        let validateSigs = binderType.GetMethod(
+            "ValidateFixedArraySignatures",
+            BindingFlags.Static | BindingFlags.NonPublic
+        )!!
+        let parsedTargetsType = validateClosure.GetParameters()[2].ParameterType
+        let parsedTargets = Activator.CreateInstance(parsedTargetsType, []object? {StringComparer.OrdinalIgnoreCase})!!
+        let validatedKeys = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        let resolvedTargetsType = validateClosure.GetParameters()[4].ParameterType
+        let resolvedTargets = Activator.CreateInstance(resolvedTargetsType)!!
+        validateClosure.Invoke(nil, []object? {facade, resolver, parsedTargets, validatedKeys, resolvedTargets})
+        let facadeKey = resolver.GetAssemblyIdentityKey(facade)
+        let asmInfo = System.Reflection.Metadata.AssemblyNameInfo.Parse(targetName.AsSpan())
+        if injectConcurrent {
+            let _ = alc.LoadFromStream(MemoryStream(replacementBytes, writable: false))
+            let ex = Assert.Throws[TargetInvocationException](
+                () -> resolveSerialized.Invoke(nil, []object? {facade, facadeKey, asmInfo, resolver, resolvedTargets})
+            )
+            Assert.IsType[InvalidDataException](ex.InnerException)
+            Assert.Contains("changed after preflight", ex.InnerException!!.Message, StringComparison.Ordinal)
+            let abi = FixedArrayAbi(owner)
+            let sigEx = Assert.Throws[TargetInvocationException](
+                () -> validateSigs.Invoke(nil, []object? {facade, resolver, abi, parsedTargets, resolvedTargets})
+            )
+            Assert.True(
+                sigEx.InnerException is FileLoadException || sigEx.InnerException is InvalidDataException,
+                "Expected fail-closed FileLoadException or InvalidDataException, got: " +
+                    sigEx.InnerException?.GetType().FullName
+            )
+        } else {
+            let resolved = resolveSerialized.Invoke(
+                nil,
+                []object? {facade, facadeKey, asmInfo, resolver, resolvedTargets}
+            )
+            Assert.NotNull(resolved)
+            let abi = FixedArrayAbi(owner)
+            let _ = validateSigs.Invoke(nil, []object? {facade, resolver, abi, parsedTargets, resolvedTargets})
+        }
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
     func RuntimeResolverTwoHopLateHostLoadDoesNotRedirectBindingContext(implicitLoad bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let tag = Guid.NewGuid().ToString("N")
