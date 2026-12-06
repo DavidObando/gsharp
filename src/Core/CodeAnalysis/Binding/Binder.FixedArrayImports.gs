@@ -83,6 +83,7 @@ partial class Binder {
             TargetTopLevelName string
         )?
         internal let Children List[GenericArgTemplate]?
+        internal let HasFreeTypeParameters bool
 
         internal init(
             varIndex int32,
@@ -99,6 +100,16 @@ partial class Binder {
             Tag = tag
             TypeTarget = typeTarget
             Children = children
+            var hasFree = varIndex >= 0
+            if !hasFree && children != nil {
+                for child in children {
+                    if child.HasFreeTypeParameters {
+                        hasFree = true
+                        break
+                    }
+                }
+            }
+            HasFreeTypeParameters = hasFree
         }
     }
 
@@ -106,6 +117,9 @@ partial class Binder {
         private let references ReferenceResolver
         private let primitiveDefiningKeys Dictionary[string, string?] = Dictionary[string, string?](
             StringComparer.Ordinal
+        )
+        private let groundCache Dictionary[GenericArgTemplate, int32] = Dictionary[GenericArgTemplate, int32](
+            ReferenceEqualityComparer.Instance
         )
         private let table Dictionary[string, int32] = Dictionary[string, int32](StringComparer.Ordinal)
         private let sizes List[int32] = List[int32]()
@@ -150,8 +164,16 @@ partial class Binder {
             resolvedClosureTargets Dictionary[
                 (OriginKey string, Target AssemblyIdentity),
                 ReferenceResolver.ResolvedForwarderTarget?
-            ]
+            ],
+            ref remainingClosureSteps int32
         ) int32 {
+            remainingClosureSteps--
+            if remainingClosureSteps <= 0 {
+                throw BadImageFormatException("fixed-array inheritance hierarchy exceeds the metadata complexity limit")
+            }
+            if !template.HasFreeTypeParameters && groundCache.TryGetValue(template, out var cachedGroundId) {
+                return cachedGroundId
+            }
             if template.VarIndex >= 0 {
                 return if template.VarIndex < env.Length {
                     env[template.VarIndex]
@@ -184,12 +206,22 @@ partial class Binder {
                 template.Tag
             }
             if template.Children is not{} children || children.Count == 0 {
-                return Intern(resolvedTag, Array.Empty[int32](), 1)
+                let leafId = Intern(resolvedTag, Array.Empty[int32](), 1)
+                if !template.HasFreeTypeParameters {
+                    groundCache[template] = leafId
+                }
+                return leafId
             }
             let childIds = [children.Count]int32
             var size int64 = 1
             for var i = 0; i < children.Count; i++ {
-                let childId = Instantiate(children[i], env, parsedTargets, resolvedClosureTargets)
+                let childId = Instantiate(
+                    children[i],
+                    env,
+                    parsedTargets,
+                    resolvedClosureTargets,
+                    ref remainingClosureSteps
+                )
                 childIds[i] = childId
                 size += int64(sizes[childId])
                 if size > MaxFixedArraySignatureNodes {
@@ -198,7 +230,11 @@ partial class Binder {
                     )
                 }
             }
-            return Intern(resolvedTag, childIds, int32(size))
+            let internedId = Intern(resolvedTag, childIds, int32(size))
+            if !template.HasFreeTypeParameters {
+                groundCache[template] = internedId
+            }
+            return internedId
         }
 
         private func TryCanonicalizeCorePrimitiveTag(fullName string, resolvedKey string?) string? {
@@ -403,6 +439,8 @@ partial class Binder {
             ValidateInspectedCustomAttributes()
         }
 
+        private var remainingAttributeElements int32 = 262144
+
         private func ValidateInspectedCustomAttributes() {
             for handle in reader.CustomAttributes {
                 let ca = reader.GetCustomAttribute(handle)
@@ -413,6 +451,9 @@ partial class Binder {
                     out var attrName,
                     out var sigHandle
                 ) {
+                    if !ca.Value.IsNil {
+                        ValidateUnparsedCustomAttributeBlob(ca.Value)
+                    }
                     continue
                 }
                 if attrNs == "System.Runtime.CompilerServices" && attrName == "NullableAttribute" {
@@ -427,8 +468,258 @@ partial class Binder {
                     ValidateDateTimeConstantAttribute(sigHandle, ca.Value)
                 } else if attrNs == "System.Reflection" && attrName == "AssemblyMetadataAttribute" {
                     ValidateAssemblyMetadataAttribute(sigHandle, ca.Value)
+                } else if !ca.Value.IsNil {
+                    ValidateGeneralCustomAttribute(sigHandle, ca.Value)
                 }
             }
+        }
+
+        private func ValidateUnparsedCustomAttributeBlob(valueHandle BlobHandle) {
+            var valBlob = reader.GetBlobReader(valueHandle)
+            var nestedBoxedArrayMarkers = 0
+            while valBlob.RemainingBytes >= 2 {
+                let b = valBlob.ReadByte()
+                if b == 0x1D && valBlob.RemainingBytes > 0 {
+                    let next = valBlob.ReadByte()
+                    if next == 0x51 {
+                        nestedBoxedArrayMarkers++
+                        if nestedBoxedArrayMarkers > 16 {
+                            throw BadImageFormatException("custom attribute payload exceeds nesting depth limit")
+                        }
+                    } else if next == 0x1D {
+                        valBlob.Offset = valBlob.Offset - 1
+                    }
+                }
+            }
+        }
+
+        private func TryGetPrimitiveByteWidth(code uint8) int32 {
+            switch code {
+                case 0x02, 0x04, 0x05 {
+                    return 1
+                }
+                case 0x03, 0x06, 0x07 {
+                    return 2
+                }
+                case 0x08, 0x09, 0x0C {
+                    return 4
+                }
+                case 0x0A, 0x0B, 0x0D {
+                    return 8
+                }
+                default {
+                    return -1
+                }
+            }
+        }
+
+        private func IsSystemTypeHandle(handle EntityHandle) bool {
+            if handle.Kind == HandleKind.TypeReference {
+                let tr = reader.GetTypeReference(cast[TypeReferenceHandle](handle))
+                return reader.StringComparer.Equals(tr.Namespace, "System") && reader.StringComparer.Equals(
+                    tr.Name,
+                    "Type"
+                )
+            }
+            if handle.Kind == HandleKind.TypeDefinition {
+                let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](handle))
+                return reader.StringComparer.Equals(td.Namespace, "System") && reader.StringComparer.Equals(
+                    td.Name,
+                    "Type"
+                )
+            }
+            return false
+        }
+
+        private func TryReadCustomAttributeParamKind(
+            ref sigBlob BlobReader,
+            out paramKind uint8,
+            out elemKind uint8
+        ) bool {
+            paramKind = 0
+            elemKind = 0
+            if sigBlob.RemainingBytes <= 0 {
+                return false
+            }
+            var code = sigBlob.ReadByte()
+            while (code == 0x1F || code == 0x20) && sigBlob.RemainingBytes > 0 {
+                let _ = sigBlob.ReadTypeHandle()
+                if sigBlob.RemainingBytes <= 0 {
+                    return false
+                }
+                code = sigBlob.ReadByte()
+            }
+            if TryGetPrimitiveByteWidth(code) > 0 || code == 0x0E || code == 0x1C {
+                paramKind = code
+                return true
+            }
+            if code == 0x12 {
+                let h = sigBlob.ReadTypeHandle()
+                if IsSystemTypeHandle(h) {
+                    paramKind = 0x50
+                    return true
+                }
+                return false
+            }
+            if code == 0x1D {
+                if !TryReadCustomAttributeParamKind(ref sigBlob, out var innerKind, out _) || innerKind == 0x1D {
+                    return false
+                }
+                paramKind = 0x1D
+                elemKind = innerKind
+                return true
+            }
+            return false
+        }
+
+        private func ValidateGeneralCustomAttribute(sigHandle BlobHandle, valueHandle BlobHandle) {
+            var sigBlob = reader.GetBlobReader(sigHandle)
+            let header = sigBlob.ReadSignatureHeader()
+            if header.Kind != SignatureKind.Method || header.IsGeneric {
+                ValidateUnparsedCustomAttributeBlob(valueHandle)
+                return
+            }
+            let paramCount = sigBlob.ReadCompressedInteger()
+            if sigBlob.RemainingBytes <= 0 || sigBlob.ReadByte() != 0x01 {
+                ValidateUnparsedCustomAttributeBlob(valueHandle)
+                return
+            }
+            let paramKinds = List[(Kind uint8, ElemKind uint8)](paramCount)
+            for var i = 0; i < paramCount; i++ {
+                if !TryReadCustomAttributeParamKind(ref sigBlob, out var kind, out var elemKind) {
+                    ValidateUnparsedCustomAttributeBlob(valueHandle)
+                    return
+                }
+                paramKinds.Add((kind, elemKind))
+            }
+            if sigBlob.RemainingBytes != 0 {
+                ValidateUnparsedCustomAttributeBlob(valueHandle)
+                return
+            }
+            var valBlob = reader.GetBlobReader(valueHandle)
+            if valBlob.RemainingBytes < 2 || valBlob.ReadUInt16() != 1 {
+                return
+            }
+            for (kind, elemKind) in paramKinds {
+                if !ValidateCustomAttributeValue(ref valBlob, kind, elemKind, 0) {
+                    ValidateUnparsedCustomAttributeBlob(valueHandle)
+                    return
+                }
+            }
+            if valBlob.RemainingBytes < 2 {
+                return
+            }
+            let numNamed = int32(valBlob.ReadUInt16())
+            if numNamed > 1024 {
+                throw BadImageFormatException("custom attribute named argument count exceeds metadata limits")
+            }
+            for var i = 0; i < numNamed; i++ {
+                if valBlob.RemainingBytes < 2 {
+                    return
+                }
+                let memberKind = valBlob.ReadByte()
+                if memberKind != 0x53 && memberKind != 0x54 {
+                    ValidateUnparsedCustomAttributeBlob(valueHandle)
+                    return
+                }
+                let fieldType = valBlob.ReadByte()
+                var namedElem uint8 = 0
+                if fieldType == 0x1D {
+                    if valBlob.RemainingBytes <= 0 {
+                        return
+                    }
+                    namedElem = valBlob.ReadByte()
+                    if namedElem == 0x55 {
+                        SkipSerString(ref valBlob)
+                        ValidateUnparsedCustomAttributeBlob(valueHandle)
+                        return
+                    }
+                } else if fieldType == 0x55 {
+                    SkipSerString(ref valBlob)
+                    ValidateUnparsedCustomAttributeBlob(valueHandle)
+                    return
+                }
+                SkipSerString(ref valBlob)
+                if !ValidateCustomAttributeValue(ref valBlob, fieldType, namedElem, 0) {
+                    ValidateUnparsedCustomAttributeBlob(valueHandle)
+                    return
+                }
+            }
+        }
+
+        private func ValidateCustomAttributeValue(
+            ref valBlob BlobReader,
+            kind uint8,
+            elemKind uint8,
+            depth int32
+        ) bool {
+            if depth >= 16 {
+                throw BadImageFormatException("custom attribute payload exceeds nesting depth limit")
+            }
+            let width = TryGetPrimitiveByteWidth(kind)
+            if width > 0 {
+                if valBlob.RemainingBytes < width {
+                    return false
+                }
+                valBlob.Offset = valBlob.Offset + width
+                return true
+            }
+            if kind == 0x0E || kind == 0x50 {
+                SkipSerString(ref valBlob)
+                return true
+            }
+            if kind == 0x1C || kind == 0x51 {
+                if valBlob.RemainingBytes <= 0 {
+                    return false
+                }
+                let boxedTag = valBlob.ReadByte()
+                if boxedTag == 0x1D {
+                    if valBlob.RemainingBytes <= 0 {
+                        return false
+                    }
+                    let boxedElem = valBlob.ReadByte()
+                    if boxedElem == 0x55 {
+                        return false
+                    }
+                    return ValidateCustomAttributeValue(ref valBlob, 0x1D, boxedElem, depth + 1)
+                }
+                if boxedTag == 0x55 {
+                    return false
+                }
+                return ValidateCustomAttributeValue(ref valBlob, boxedTag, 0, depth + 1)
+            }
+            if kind == 0x1D {
+                if valBlob.RemainingBytes < 4 {
+                    return false
+                }
+                let count = valBlob.ReadInt32()
+                if count == -1 {
+                    return true
+                }
+                if count < 0 || count > MaxFixedArraySignatureNodes {
+                    throw BadImageFormatException("custom attribute array length exceeds metadata limits")
+                }
+                remainingAttributeElements -= count
+                if remainingAttributeElements < 0 {
+                    throw BadImageFormatException("custom attribute element budget exceeded")
+                }
+                let elemWidth = TryGetPrimitiveByteWidth(elemKind)
+                if elemWidth > 0 {
+                    let totalBytes = int64(count) * int64(elemWidth)
+                    if totalBytes > int64(valBlob.RemainingBytes) {
+                        return false
+                    }
+                    valBlob.Offset = valBlob.Offset + int32(totalBytes)
+                    return true
+                }
+                for var i = 0; i < count; i++ {
+                    if !ValidateCustomAttributeValue(ref valBlob, elemKind, 0, depth + 1) {
+                        return false
+                    }
+                }
+                return true
+            }
+            return false
         }
 
         private func ReadAttributeCtorParamCount(sigHandle BlobHandle, out sigBlob BlobReader) int32 {
@@ -1012,7 +1303,8 @@ partial class Binder {
                                         genericArgs[j],
                                         curEnv,
                                         parsedTargets,
-                                        resolvedClosureTargets
+                                        resolvedClosureTargets,
+                                        ref remainingClosureSteps
                                     )
                                     arr[j] = argId
                                     totalSize += int64(interner.GetSize(argId))

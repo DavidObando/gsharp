@@ -1922,6 +1922,394 @@ public static class SecondMarkedConsumer { }
         Assert.Contains("MarkedNestedDecimalAttr", output, StringComparison.Ordinal)
     }
 
+    @Theory
+    @InlineData("NotNullWhenAttribute")
+    @InlineData("MemberNotNullAttribute")
+    @InlineData("NotNullIfNotNullAttribute")
+    func MarkedAssemblyMalformedFlowAttributeFailsClosedBeforeReflection(attributeName string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = "MarkedMalformedFlow_" + attributeName
+        let markedPath = EmitSyntheticNestedObjectFlowAttributeAssembly(
+            Path.Combine(fixture.Directory, asmName + ".dll"),
+            asmName,
+            attributeName
+        )
+        let sourcePath = Path.Combine(fixture.Directory, "malformed-flow-" + attributeName + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, "malformed-flow-" + attributeName + ".dll")
+        File.WriteAllText(
+            sourcePath,
+            "package MalformedFlowConsumer\nfunc Main() {\n    var v object? = nil\n    if MalformedFlowApi.TryGet(out v) {\n        let _ = v\n    }\n}\n"
+        )
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        Assert.Contains(asmName, output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func MarkedAssemblyValidFlowAttributesCompileCleanly() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let markedPath = fixture.CompileCSharp(`
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+namespace ValidFlowNs {
+    public class ValidFlowApi {
+        public string? Text;
+        public static bool TryGet([NotNullWhen(true)] out string? value) { value = "ok"; return true; }
+        public static bool TryMiss([MaybeNullWhen(false)] out string value) { value = "ok"; return true; }
+        [MemberNotNull(nameof(Text))]
+        public void InitText() { Text = "ok"; }
+        [MemberNotNullWhen(true, new[] { nameof(Text) })]
+        public bool HasText() => Text != null;
+        [return: NotNullIfNotNull("input")]
+        public static string? Echo(string? input) => input;
+    }
+}
+`, "ValidFlowMarked")
+        let sourcePath = Path.Combine(fixture.Directory, "valid-flow.gs")
+        let outputPath = Path.Combine(fixture.Directory, "valid-flow.dll")
+        File.WriteAllText(
+            sourcePath,
+            "package ValidFlowConsumer\nimport ValidFlowNs\nfunc Main() {\n    if ValidFlowApi.TryGet(out var s) {\n        let _ = ValidFlowApi.Echo(s)\n    }\n}\n"
+        )
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
+        )
+        Assert.True(exitCode == 0, output)
+    }
+
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func MarkedAssemblyClosureTemplateVisitBudgetEnforcedWhileGroundTemplatesMemoize(groundTemplate bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = if groundTemplate {
+            "SharedGroundTemplate2500"
+        } else {
+            "SharedVarTemplate2500"
+        }
+        let markedPath = EmitSyntheticSharedTemplate2500RootsAssembly(
+            Path.Combine(fixture.Directory, asmName + ".dll"),
+            asmName,
+            groundTemplate
+        )
+        let sourcePath = Path.Combine(fixture.Directory, asmName + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, asmName + ".out.dll")
+        File.WriteAllText(sourcePath, "package SharedTemplate2500Consumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
+        )
+        if groundTemplate {
+            Assert.True(exitCode == 0, output)
+        } else {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        }
+    }
+
+    private func EmitSyntheticNestedObjectFlowAttributeAssembly(
+        outputPath string,
+        assemblyName string,
+        attributeName string
+    ) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let attributeRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        let asmMetadataAttrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let asmMetadataCtorSig = BlobBuilder()
+        BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let asmMetadataCtorRef = metadata.AddMemberReference(
+            asmMetadataAttrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(asmMetadataCtorSig)
+        )
+        let capabilityBlob = BlobBuilder()
+        capabilityBlob.WriteUInt16(1)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        capabilityBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtorRef, metadata.GetOrAddBlob(capabilityBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let flowCtorSig = BlobBuilder()
+        BlobEncoder(flowCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> p.AddParameter().Type().Object()
+        )
+        let flowCtorHandle = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(flowCtorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.NotPublic | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("System.Diagnostics.CodeAnalysis"),
+            metadata.GetOrAddString(attributeName),
+            attributeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            flowCtorHandle
+        )
+        let paramHandle = metadata.AddParameter(ParameterAttributes.Out, metadata.GetOrAddString("value"), 1)
+        let methodSig = BlobBuilder()
+        BlobEncoder(methodSig).MethodSignature(isInstanceMethod: false).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Type().Boolean(),
+            (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Object()
+        )
+        let methodHandle = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("TryGet"),
+            metadata.GetOrAddBlob(methodSig),
+            -1,
+            paramHandle
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+            default(StringHandle),
+            metadata.GetOrAddString("MalformedFlowApi"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            methodHandle
+        )
+        let deepBlob = BlobBuilder()
+        deepBlob.WriteUInt16(1)
+        for var i = 0; i < 50000; i++ {
+            deepBlob.WriteByte(0x1D)
+            deepBlob.WriteByte(0x51)
+            deepBlob.WriteInt32(1)
+        }
+        deepBlob.WriteByte(0x08)
+        deepBlob.WriteInt32(0)
+        deepBlob.WriteUInt16(0)
+        let targetHandle EntityHandle = if attributeName == "NotNullWhenAttribute" {
+            paramHandle
+        } else {
+            methodHandle
+        }
+        metadata.AddCustomAttribute(targetHandle, flowCtorHandle, metadata.GetOrAddBlob(deepBlob))
+        let peBuilder = System
+            .Reflection
+            .PortableExecutable
+            .ManagedPEBuilder(
+            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+        return outputPath
+    }
+
+    private func EmitSyntheticSharedTemplate2500RootsAssembly(
+        outputPath string,
+        assemblyName string,
+        groundTemplate bool
+    ) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let attrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let ctorRef = metadata.AddMemberReference(
+            attrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(ctorSig)
+        )
+        let attrBlob = BlobBuilder()
+        attrBlob.WriteUInt16(1)
+        attrBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        attrBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        attrBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, ctorRef, metadata.GetOrAddBlob(attrBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let pairDef = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("Tpl2500Pair`2"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddGenericParameter(pairDef, GenericParameterAttributes.None, metadata.GetOrAddString("A"), 0)
+        metadata.AddGenericParameter(pairDef, GenericParameterAttributes.None, metadata.GetOrAddString("B"), 1)
+        let boxDef = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("Tpl2500Box`1"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddGenericParameter(boxDef, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+        let pairCoded = CodedIndex.TypeDefOrRefOrSpec(pairDef)
+        let boxCoded = CodedIndex.TypeDefOrRefOrSpec(boxDef)
+        // Build a 1,023-node binary Pair tree (depth 9 -> 511 Pair nodes + 512 leaves) inside one shared BaseType TypeSpec.
+        let baseSig = BlobBuilder()
+        baseSig.WriteByte(0x15)
+        baseSig.WriteByte(0x12)
+        baseSig.WriteCompressedInteger(boxCoded)
+        baseSig.WriteCompressedInteger(1)
+        var recurse Action[int32]? = nil
+        recurse = (level int32) -> {
+            if level == 0 {
+                if groundTemplate {
+                    baseSig.WriteByte(0x08)
+                } else {
+                    baseSig.WriteByte(0x13)
+                    baseSig.WriteCompressedInteger(0)
+                }
+                return
+            }
+            baseSig.WriteByte(0x15)
+            baseSig.WriteByte(0x12)
+            baseSig.WriteCompressedInteger(pairCoded)
+            baseSig.WriteCompressedInteger(2)
+            recurse!!(level - 1)
+            recurse!!(level - 1)
+        }
+        recurse(9)
+        let sharedBaseSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(baseSig))
+        for var i = 0; i < 2500; i++ {
+            let td = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                default(StringHandle),
+                metadata.GetOrAddString(
+                    if groundTemplate {
+                        "GroundRoot" + i.ToString()
+                    } else {
+                        "VarRoot" + i.ToString() + "`1"
+                    }
+                ),
+                sharedBaseSpec,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            if !groundTemplate {
+                metadata.AddGenericParameter(td, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+            }
+        }
+        let peBuilder = System
+            .Reflection
+            .PortableExecutable
+            .ManagedPEBuilder(
+            System.Reflection.PortableExecutable.PEHeaderBuilder.CreateLibraryHeader(),
+            System.Reflection.Metadata.Ecma335.MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+        return outputPath
+    }
+
     @Fact
     func MarkedAssemblyValidDecimalConstantOptionalParametersCompileCleanly() {
         using let fixture = NativeSliceLanguageTests.Fixture()
