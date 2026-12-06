@@ -883,11 +883,16 @@ class ReferenceResolver : IDisposable {
             return nil
         }
 
-        internal func TryReadProbedTargetMetadata(simpleName string) ReferenceResolver.AssemblyMetadataImage? {
+        internal func TryReadProbedTargetMetadata(
+            simpleName string,
+            out reusedFromHost bool
+        ) ReferenceResolver.AssemblyMetadataImage? {
+            reusedFromHost = false
             if !TryResolveProbeDecision(simpleName, out var candidatePath, out var reused) {
                 return nil
             }
             if reused != nil {
+                reusedFromHost = true
                 return if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(reused, out var reusedMeta) {
                     reusedMeta
                 } else {
@@ -4124,18 +4129,35 @@ class ReferenceResolver : IDisposable {
         // Any other assembly (a host runtime assembly) is read through reflection.
         // Its Types then hold the Type of each name.
         // Each forwarded name follows the defined names, as reflection reports it.
+        private func GetTypeNameScopeKey(asm Assembly, imageOf Func[string, ([]uint8)?]?) string {
+            if imageOf != nil {
+                return "mlc:" + RuntimeHelpers.GetHashCode(imageOf).ToString()
+            }
+            if AssemblyLoadContext.GetLoadContext(asm) is {} alc {
+                return "alc:" + RuntimeHelpers.GetHashCode(alc).ToString()
+            }
+            return "ext"
+        }
+
+        private func MakeScopedTypeNameKey(scopeKey string, simpleName string) string -> scopeKey + "\0" + simpleName
+
         private func ReadTypeNames(assemblies ImmutableArray[Assembly]) List[AssemblyTypeNames] {
             let result = List[AssemblyTypeNames](assemblies.Length)
-            let bySimpleName = Dictionary[string, AssemblyTypeNames](StringComparer.OrdinalIgnoreCase)
+            let scopeKeys = List[string](assemblies.Length)
+            let scopedKnown = Dictionary[string, AssemblyTypeNames](StringComparer.OrdinalIgnoreCase)
+            let defaultScopeKey = "alc:" + RuntimeHelpers.GetHashCode(AssemblyLoadContext.Default).ToString()
             for asm in assemblies {
                 let names = ReadAssemblyTypeNames(asm)
+                let scopeKey = GetTypeNameScopeKey(asm, names.ImageOf)
                 result.Add(names)
-                bySimpleName.TryAdd(asm.GetName().Name ?? string.Empty, names)
+                scopeKeys.Add(scopeKey)
+                scopedKnown.TryAdd(MakeScopedTypeNameKey(scopeKey, asm.GetName().Name ?? string.Empty), names)
             }
-            let visiting = HashSet[string](StringComparer.Ordinal)
+            let visiting = HashSet[string](StringComparer.OrdinalIgnoreCase)
             let added = List[string]()
             for var i = 0; i < result.Count; i++ {
                 let names = result[i]
+                let scopeKey = scopeKeys[i]
                 let driverAlc = AssemblyLoadContext.GetLoadContext(assemblies[i]) as DriverReferenceLoadContext
                 added.Clear()
                 var exact = true
@@ -4144,9 +4166,11 @@ class ReferenceResolver : IDisposable {
                     let declaring = FindDeclaringAssembly(
                         forward.Key,
                         forward.Value,
+                        scopeKey,
                         names.ImageOf,
                         driverAlc,
-                        bySimpleName,
+                        scopedKnown,
+                        defaultScopeKey,
                         visiting,
                         out var unverifiable
                     )
@@ -4167,9 +4191,12 @@ class ReferenceResolver : IDisposable {
                     // partial answer: read the whole assembly through reflection.
                     let reflected = ReadThroughReflection(assemblies[i])
                     result[i] = reflected
-                    if bySimpleName.TryGetValue(assemblies[i].GetName().Name ?? string.Empty, out var current) &&
-                        object.ReferenceEquals(current, names) {
-                        bySimpleName[assemblies[i].GetName().Name ?? string.Empty] = reflected
+                    let scopedEntryKey = MakeScopedTypeNameKey(scopeKey, assemblies[i].GetName().Name ?? string.Empty)
+                    if scopedKnown.TryGetValue(scopedEntryKey, out var current) && object.ReferenceEquals(
+                        current,
+                        names
+                    ) {
+                        scopedKnown[scopedEntryKey] = reflected
                     }
                 }
             }
@@ -4268,14 +4295,19 @@ class ReferenceResolver : IDisposable {
         private func FindDeclaringAssembly(
             name string,
             target string,
+            scopeKey string,
             imageOf Func[string, ([]uint8)?]?,
             driverAlc DriverReferenceLoadContext?,
-            known Dictionary[string, AssemblyTypeNames],
+            scopedKnown Dictionary[string, AssemblyTypeNames],
+            defaultScopeKey string,
             visiting HashSet[string],
             out unverifiable bool
         ) AssemblyTypeNames? {
             unverifiable = false
-            if !known.TryGetValue(target, out var targetNames) {
+            var targetScopeKey = scopeKey
+            var nextDriverAlc = driverAlc
+            let lookupKey = MakeScopedTypeNameKey(scopeKey, target)
+            if !scopedKnown.TryGetValue(lookupKey, out var targetNames) {
                 let defined = List[string]()
                 let forwarded = List[KeyValuePair[string, string]]()
                 let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
@@ -4284,8 +4316,8 @@ class ReferenceResolver : IDisposable {
                         return nil
                     }
                     targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
-                    known[target] = targetNames
-                } else if driverAlc?.TryReadProbedTargetMetadata(target) is {} probedMeta {
+                    scopedKnown[lookupKey] = targetNames
+                } else if driverAlc?.TryReadProbedTargetMetadata(target, out var reusedFromHost) is {} probedMeta {
                     if !probedMeta.Read(
                         (reader MetadataReader) -> MetadataTypeNameReader.TryReadAllNames(
                             reader,
@@ -4297,7 +4329,18 @@ class ReferenceResolver : IDisposable {
                         return nil
                     }
                     targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, nil)
-                    known[target] = targetNames
+                    if reusedFromHost {
+                        targetScopeKey = defaultScopeKey
+                        nextDriverAlc = nil
+                    }
+                    scopedKnown[MakeScopedTypeNameKey(targetScopeKey, target)] = targetNames
+                } else if imageOf == nil && scopeKey != defaultScopeKey && scopedKnown.TryGetValue(
+                    MakeScopedTypeNameKey(defaultScopeKey, target),
+                    out var defaultTargetNames
+                ) {
+                    targetNames = defaultTargetNames
+                    targetScopeKey = defaultScopeKey
+                    nextDriverAlc = nil
                 } else {
                     return nil
                 }
@@ -4305,7 +4348,7 @@ class ReferenceResolver : IDisposable {
             if targetNames.Declares(name) {
                 return targetNames
             }
-            if !visiting.Add(target) {
+            if !visiting.Add(MakeScopedTypeNameKey(targetScopeKey, target)) {
                 return nil
             }
             for forward in targetNames.Forwarded {
@@ -4313,9 +4356,11 @@ class ReferenceResolver : IDisposable {
                     let declaring = FindDeclaringAssembly(
                         name,
                         forward.Value,
+                        targetScopeKey,
                         targetNames.ImageOf,
-                        driverAlc,
-                        known,
+                        nextDriverAlc,
+                        scopedKnown,
+                        defaultScopeKey,
                         visiting,
                         out unverifiable
                     )

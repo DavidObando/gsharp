@@ -64,8 +64,8 @@ partial class Binder {
             } catch (error Exception) when error is InvalidDataException ||
                 error is TypeLoadException ||
                 error is ReflectionTypeLoadException ||
-                error is FileNotFoundException ||
-                error is FileLoadException ||
+                error is IOException ||
+                error is UnauthorizedAccessException ||
                 error is BadImageFormatException ||
                 error is CustomAttributeFormatException ||
                 error is ArgumentException {

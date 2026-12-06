@@ -7416,6 +7416,110 @@ return 0;
         Assert.Contains("FOUND:PostSnapApi", output, StringComparison.Ordinal)
     }
 
+    @Fact
+    func MarkedFacadeWithUnreadableBesideTargetReportsGS0630() {
+        if OperatingSystem.IsWindows() {
+            return
+        }
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let besideDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "unreadable-beside")).FullName
+        let targetPath = Path.Combine(besideDir, "UnreadableBesideTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class UnreadableBesideApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, "UnreadableBesideTarget"), targetPath)
+        let facadePath = Path.Combine(besideDir, "UnreadableBesideFacade.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(UnreadableBesideApi))]
+`, "UnreadableBesideFacade", targetPath), facadePath)
+        File.SetUnixFileMode(targetPath, UnixFileMode.None)
+        try {
+            let snapshot = ReferenceResolver.CaptureHostAssemblies()
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{facadePath}, snapshot)
+            let compilation = GSharp
+                .Core
+                .CodeAnalysis
+                .Compilation
+                .Compilation(
+                resolver,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Syntax
+                    .SyntaxTree
+                    .Parse(SourceText.From("package UnreadableBesideConsumer\nfunc Main() { }\n"))
+            )
+            using let image = MemoryStream()
+            let result = compilation.Emit(image)
+            Assert.False(result.Success)
+            let diagnostic = Assert.Single(
+                result.Diagnostics,
+                (item GSharp.Core.CodeAnalysis.Diagnostic) -> item.Id == "GS0630"
+            )
+            Assert.Equal(0, diagnostic.Location.Span.Start)
+        } finally {
+            File.SetUnixFileMode(targetPath, UnixFileMode.UserRead | UnixFileMode.UserWrite)
+        }
+    }
+
+    @Fact
+    func RuntimeResolverDriverFacadeForwarderPrefersPrivateTargetOverHostV1Target() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let hostDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "host-v1-dual")).FullName
+        let privateDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "private-v2-dual")).FullName
+        let hostTargetPath = Path.Combine(hostDir, "DualContextTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+public static class OldHostApi {
+    public static int Legacy() => 1;
+}
+`, "DualContextTarget"), hostTargetPath)
+        let privateTargetPath = Path.Combine(privateDir, "DualContextTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+[assembly: System.Reflection.AssemblyVersion("2.0.0.0")]
+public static class NewPrivateApi {
+    public static int Modern() => 2;
+}
+`, "DualContextTarget"), privateTargetPath)
+        let facadePath = Path.Combine(privateDir, "DualContextFacade.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Runtime.CompilerServices;
+[assembly: TypeForwardedTo(typeof(NewPrivateApi))]
+`, "DualContextFacade", privateTargetPath), facadePath)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Symbols;
+
+var hostV1 = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[0]);
+if (hostV1 == null) return 2;
+var snapshot = ReferenceResolver.CaptureHostAssemblies();
+using var resolver = ReferenceResolver.WithRuntimeReferences(new[] { args[1] }, snapshot);
+if (!resolver.TryResolveType("OldHostApi", out var oldType) || oldType == null) {
+    Console.WriteLine("MISS_OLD");
+    return 3;
+}
+if (!resolver.TryResolveType("NewPrivateApi", out var newType) || newType == null) {
+    Console.WriteLine("MISS_NEW");
+    return 4;
+}
+Console.WriteLine($"OK:{oldType.FullName}:{newType.FullName}");
+return 0;
+`, "DualContextForwarderChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{hostTargetPath, facadePath}
+        )
+        Assert.True(exitCode == 0, output)
+        Assert.Contains("OK:OldHostApi:NewPrivateApi", output, StringComparison.Ordinal)
+    }
+
     private func EmitSyntheticMultiModuleManifestAssembly(outputPath string, assemblyName string) {
         let metadata = MetadataBuilder()
         metadata.AddModule(
