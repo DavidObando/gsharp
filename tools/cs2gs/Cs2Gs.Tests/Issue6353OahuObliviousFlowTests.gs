@@ -5,6 +5,7 @@
 package Cs2Gs.Tests
 
 import Cs2Gs.CodeModel.Printing
+import Cs2Gs.Pipeline
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
 import Microsoft.CodeAnalysis
@@ -2912,6 +2913,91 @@ namespace MapClrType6409MixedCaller
     }
 
     @Fact
+    func NotNullIfNotNullMethodGroup_NamedArgsExplicitLocalAndArrayElementReceiver_EnforceSoundness() {
+        // Finding 2 (PRRT_kwDOCzQNb87AS51F): reordered named arguments
+        // `cb(arg2: null, arg1: "ok")` promote parameter ordinal 1 (`arg2`), NOT ordinal 0.
+        let reorderedNamedArgSource = `#nullable enable
+using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409NamedArgs
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(second))]
+        public static string? TakeSecond(string first, string? second) => second;
+    }
+
+    public sealed class Consumer
+    {
+        public static string Run(Func<string, string, string> cb) => cb(arg2: null, arg1: "ok");
+        public static string Call() => Run(ReferenceResolver.TakeSecond);
+    }
+}
+`
+        let reorderedDiags = TranslateDiagnostics(reorderedNamedArgSource, NullableContextOptions.Disable)
+        Assert.Contains(reorderedDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // Finding 3 (PRRT_kwDOCzQNb87AS51H): explicitly typed local
+        // `Func<string, string> cb = ReferenceResolver.Project; return Run(cb);`
+        // must still be checked against `Run`'s promoted nullable input parameter.
+        let explicitTypedLocalSource = `#nullable enable
+using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409ExplicitLocal
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+    }
+
+    public sealed class Consumer
+    {
+        public static string Run(Func<string, string> cb) => cb(null);
+        public static string Call()
+        {
+            Func<string, string> cb = ReferenceResolver.Project;
+            return Run(cb);
+        }
+    }
+}
+`
+        let explicitLocalDiags = TranslateDiagnostics(explicitTypedLocalSource, NullableContextOptions.Disable)
+        Assert.Contains(explicitLocalDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // Finding 4 (PRRT_kwDOCzQNb87AS51Q): reduced extension method group on an
+        // array-element receiver `a[0].Echo` where an oblivious caller passes an array
+        // containing `null` (promoting `a`'s element to `string?`).
+        let arrayElementReceiverSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409ArrayRecv
+{
+    public static class Ext
+    {
+#nullable enable
+        [return: NotNullIfNotNull(nameof(self))]
+        public static string? Echo(this string? self) => self;
+#nullable disable
+    }
+
+    public sealed class Consumer
+    {
+#nullable enable
+        public static string Run(Func<string> cb) => cb();
+        public static string Use(string[] a) => Run(a[0].Echo);
+#nullable disable
+        public static string Trigger() => Use(new string[] { null });
+    }
+}
+`
+        let arrayRecvDiags = TranslateDiagnostics(arrayElementReceiverSource, NullableContextOptions.Disable)
+        Assert.Contains(arrayRecvDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+    }
+
+    @Fact
     func ReadOnlyNotNullIfNotNullMethodGroupLocal_PassedToUpstreamNonNullDelegateParameter_TranslatesWithoutUnsupported() {
         let coreSource = `using System;
 using System.Diagnostics.CodeAnalysis;
@@ -2952,6 +3038,14 @@ namespace CoreTests6415
 }
 `
         let coreProject = LoadProject(coreSource, "Core6415", NullableContextOptions.Enable, nil)
+        let coreDoc = Assert.Single(coreProject.Documents)
+        let coreCtx = TranslationContext(coreProject.Compilation, coreDoc.SemanticModel, coreDoc.FilePath)
+        let coreUnit = CSharpToGSharpTranslator().TranslateDocument(coreDoc, coreCtx)
+        Assert.DoesNotContain(
+            coreCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        let corePrinted = GSharpPrinter.Print(coreUnit)
         let coreRef = EmitPeReference(coreProject)
         let testProject = LoadProject(
             testSource,
@@ -2966,11 +3060,69 @@ namespace CoreTests6415
             testDoc.FilePath,
             siblingCompilations: []CSharpCompilation{coreProject.Compilation}
         )
-        let _ = CSharpToGSharpTranslator().TranslateDocument(testDoc, testCtx)
+        let testUnit = CSharpToGSharpTranslator().TranslateDocument(testDoc, testCtx)
         Assert.DoesNotContain(
             testCtx.Diagnostics,
             (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
         )
+        let testPrinted = GSharpPrinter.Print(testUnit)
+        Assert.Contains("mapClrType(hostType)!!", testPrinted, StringComparison.Ordinal)
+        let _ = TranslationTestValidation.AssertBinds(corePrinted, testPrinted)
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6415-e2e", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let coreGs = Path.Combine(workDir, "Core6415.gs")
+            let coreDll = Path.Combine(workDir, "Core6415.dll")
+            let testGs = Path.Combine(workDir, "CoreTests6415.gs")
+            let testDll = Path.Combine(workDir, "CoreTests6415.dll")
+            File.WriteAllText(coreGs, corePrinted)
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Core6415",
+                    "/out:" + coreDll,
+                    coreGs
+                },
+                corePrinted
+            )
+            let coreVerified = IlVerifyRunner().Verify(coreDll)
+            Assert.True(coreVerified.Status == IlVerifyStatus.Passed, coreVerified.Output)
+            Assert.Empty(coreVerified.Errors)
+
+            let appSource = testPrinted +
+                Environment.NewLine +
+                "Console.WriteLine(SubstitutionTests().Run(ReferenceResolver()).Name)" +
+                Environment.NewLine
+            File.WriteAllText(testGs, appSource)
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:CoreTests6415",
+                    "/reference:" + coreDll,
+                    "/out:" + testDll,
+                    testGs
+                },
+                appSource
+            )
+            let testVerified = IlVerifyRunner().Verify(testDll)
+            Assert.True(testVerified.Status == IlVerifyStatus.Passed, testVerified.Output)
+            Assert.Empty(testVerified.Errors)
+            Assert.Equal(
+                "Int32",
+                System
+                    .Text
+                    .Encoding
+                    .UTF8
+                    .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{testDll}, appSource))
+                    .Trim()
+            )
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
 
         // Negative control 1: reassigned local cannot rely on its initial method group.
         let reassignedSource = `using System;
