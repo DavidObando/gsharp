@@ -1878,8 +1878,10 @@ public static class SecondMarkedConsumer { }
         Assert.Contains("cyclic", output, StringComparison.Ordinal)
     }
 
-    @Fact
-    func MarkedAssemblyCyclicTypeSpecModifierFailsClosedBeforeReflection() {
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func MarkedAssemblyCyclicTypeSpecModifierFailsClosedBeforeReflection(accessMalformedMember bool) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let markedPath = EmitSyntheticTypeSpecCycleAssembly(
             Path.Combine(fixture.Directory, "MarkedTypeSpecCycle.dll"),
@@ -1887,14 +1889,22 @@ public static class SecondMarkedConsumer { }
         )
         let sourcePath = Path.Combine(fixture.Directory, "typespec-cycle-consumer.gs")
         let outputPath = Path.Combine(fixture.Directory, "typespec-cycle-consumer.dll")
-        File.WriteAllText(sourcePath, "package TypeSpecCycleConsumer\nfunc Main() { }\n")
+        let source = if accessMalformedMember {
+            "package TypeSpecCycleConsumer\nimport TypeSpecCycleNs\nfunc Main() {\n    var x = TypeSpecCycleApi.Bad\n    Console.WriteLine(x)\n}\n"
+        } else {
+            "package TypeSpecCycleConsumer\nfunc Main() { }\n"
+        }
+        File.WriteAllText(sourcePath, source)
         let (exitCode, output) = RunIsolatedCompilerChild(
             fixture.Directory,
             []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
         )
-        Assert.Equal(1, exitCode)
+        Assert.True(exitCode == 1, "exit=" + exitCode.ToString() + "\n" + output)
         Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
         Assert.Contains("MarkedTypeSpecCycle", output, StringComparison.Ordinal)
+        if accessMalformedMember {
+            Assert.DoesNotContain("GS01", output, StringComparison.Ordinal)
+        }
     }
 
     @Theory
@@ -6291,7 +6301,7 @@ public struct CrtpNum : ICrtpNumber<CrtpNum> { }
         )
         metadata.AddTypeDefinition(
             TypeAttributes.Public | TypeAttributes.Class,
-            default(StringHandle),
+            metadata.GetOrAddString("TypeSpecCycleNs"),
             metadata.GetOrAddString("TypeSpecCycleApi"),
             objectRef,
             MetadataTokens.FieldDefinitionHandle(1),

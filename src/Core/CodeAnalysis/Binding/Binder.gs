@@ -7759,6 +7759,22 @@ partial class Binder {
             binder.$scope.GetStructuralAdapterRegistry().ProtocolCoverage = nativeCoverage
             let importLocation = syntaxTrees.FirstOrDefault()?.Root.Location ?? default(TextLocation)
             binder.ValidateFixedArrayImports(importLocation)
+            if binder.$scope.GetStructuralAdapterRegistry().HasFixedArrayValidationFailure {
+                // Stop declaration and body binding once fixed-array preflight fails so untrusted
+                // or malformed referenced assemblies cannot reach recursive reflection later.
+                let failedPackage = PackageSymbol(GetDefaultPackageName(binder.$scope), nil)
+                return BoundGlobalScope(
+                    nil,
+                    failedPackage,
+                    ImmutableArray.Create[PackageSymbol](failedPackage),
+                    binder.Diagnostics.ToImmutableArray(),
+                    ImmutableArray[ImportSymbol].Empty,
+                    ImmutableArray[FunctionSymbol].Empty,
+                    ImmutableArray[VariableSymbol].Empty,
+                    nil,
+                    ImmutableArray[BoundStatement].Empty
+                ){StructuralAdapters = binder.$scope.GetStructuralAdapterRegistry()}
+            }
             binder.ImportNativeProtocols(importLocation)
             // Issues #4089/#4090: the declaration phase binds type clauses before
             // every same-compilation declaration's type-parameter constraints are
@@ -8488,6 +8504,21 @@ partial class Binder {
             bodyOptions BodyBindingOptions,
             workBudget CompilationWorkBudget? = nil
         ) BoundProgram {
+            if globalScope.StructuralAdapters.HasFixedArrayValidationFailure {
+                return BoundProgram(
+                    globalScope.Package,
+                    globalScope.Packages,
+                    ImmutableArray[Diagnostic].Empty,
+                    ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Empty,
+                    nil,
+                    BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty),
+                    ImmutableArray[StructSymbol].Empty,
+                    ImmutableArray[InterfaceSymbol].Empty,
+                    ImmutableArray[EnumSymbol].Empty,
+                    ImmutableArray[GlobalVariableSymbol].Empty,
+                    ImmutableArray[DelegateTypeSymbol].Empty
+                )
+            }
             // ADR-0227 D4 (issue #6128): the diagnostics of each member body, for the body-local
             // check of the diagnostic-delta gate.
             let recordedBodyDiagnostics = ConcurrentDictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
