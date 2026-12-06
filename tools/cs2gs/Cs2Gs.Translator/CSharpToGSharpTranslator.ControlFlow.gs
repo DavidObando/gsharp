@@ -2827,6 +2827,7 @@ partial class CSharpToGSharpTranslator {
                     _ is BreakStatementSyntax or
                     _ is ContinueStatementSyntax or
                     _ is GotoStatementSyntax: true
+                case yieldStmt is YieldStatementSyntax when yieldStmt.IsKind(SyntaxKind.YieldBreakStatement): true
                 case BlockSyntax{Statements: {Count: > 0}} block: StatementAlwaysExits(
                     block.Statements[block.Statements.Count - 1]
                 )
