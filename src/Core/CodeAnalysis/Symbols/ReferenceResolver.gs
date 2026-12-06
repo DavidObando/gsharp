@@ -369,6 +369,11 @@ class ReferenceResolver : IDisposable {
             return true
         }
         let originContext = AssemblyLoadContext.GetLoadContext(origin)
+        if originContext == nil && !origin.IsDynamic && origin.GetType()
+            .Assembly == typeof(MetadataLoadContext).Assembly {
+            missingImage = true
+            return false
+        }
         if originContext != nil {
             let inOrigin = SelectLoaderCompatibleAssembly(originContext.Assemblies, targetIdentity)
             if inOrigin != nil {
@@ -878,19 +883,22 @@ class ReferenceResolver : IDisposable {
             return nil
         }
 
-        internal func TryReadProbedTargetImage(simpleName string)([]uint8)? {
+        internal func TryReadProbedTargetMetadata(simpleName string) ReferenceResolver.AssemblyMetadataImage? {
             if !TryResolveProbeDecision(simpleName, out var candidatePath, out var reused) {
                 return nil
             }
             if reused != nil {
-                return if ReferenceResolver.AssemblyImages.TryGetValue(reused, out var reusedImage) {
-                    reusedImage
+                return if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(reused, out var reusedMeta) {
+                    reusedMeta
                 } else {
                     nil
                 }
             }
             try {
-                return GetOrCaptureProbeBytes(candidatePath)
+                return ReferenceResolver.AssemblyMetadataImage(
+                    GetOrCaptureProbeBytes(candidatePath),
+                    isRawMetadata: false
+                )
             } catch (IOException) {
                 return nil
             } catch (UnauthorizedAccessException) {
@@ -4128,6 +4136,7 @@ class ReferenceResolver : IDisposable {
             let added = List[string]()
             for var i = 0; i < result.Count; i++ {
                 let names = result[i]
+                let driverAlc = AssemblyLoadContext.GetLoadContext(assemblies[i]) as DriverReferenceLoadContext
                 added.Clear()
                 var exact = true
                 for forward in names.Forwarded {
@@ -4136,6 +4145,7 @@ class ReferenceResolver : IDisposable {
                         forward.Key,
                         forward.Value,
                         names.ImageOf,
+                        driverAlc,
                         bySimpleName,
                         visiting,
                         out var unverifiable
@@ -4189,12 +4199,7 @@ class ReferenceResolver : IDisposable {
             let forwarded = List[KeyValuePair[string, string]]()
             let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
             if AssemblyImages.TryGetValue(asm, out var image) {
-                var imageOf Func[string, ([]uint8)?]? = nil
-                if !AssemblyImageLookups.TryGetValue(asm, out imageOf) && AssemblyLoadContext.GetLoadContext(
-                    asm
-                ) is DriverReferenceLoadContext driverAlc {
-                    imageOf = driverAlc.TryReadProbedTargetImage
-                }
+                let _ = AssemblyImageLookups.TryGetValue(asm, out var imageOf)
                 if MetadataTypeNameReader.TryReadAllNames(image, defined, forwarded, publicNested) {
                     return AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
                 }
@@ -4264,24 +4269,38 @@ class ReferenceResolver : IDisposable {
             name string,
             target string,
             imageOf Func[string, ([]uint8)?]?,
+            driverAlc DriverReferenceLoadContext?,
             known Dictionary[string, AssemblyTypeNames],
             visiting HashSet[string],
             out unverifiable bool
         ) AssemblyTypeNames? {
             unverifiable = false
             if !known.TryGetValue(target, out var targetNames) {
-                let image = imageOf?.Invoke(target)
-                if image == nil {
-                    return nil
-                }
                 let defined = List[string]()
                 let forwarded = List[KeyValuePair[string, string]]()
                 let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
-                if !MetadataTypeNameReader.TryReadAllNames(image, defined, forwarded, publicNested) {
+                if imageOf?.Invoke(target) is {} image {
+                    if !MetadataTypeNameReader.TryReadAllNames(image, defined, forwarded, publicNested) {
+                        return nil
+                    }
+                    targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
+                    known[target] = targetNames
+                } else if driverAlc?.TryReadProbedTargetMetadata(target) is {} probedMeta {
+                    if !probedMeta.Read(
+                        (reader MetadataReader) -> MetadataTypeNameReader.TryReadAllNames(
+                            reader,
+                            defined,
+                            forwarded,
+                            publicNested
+                        )
+                    ) {
+                        return nil
+                    }
+                    targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, nil)
+                    known[target] = targetNames
+                } else {
                     return nil
                 }
-                targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
-                known[target] = targetNames
             }
             if targetNames.Declares(name) {
                 return targetNames
@@ -4295,6 +4314,7 @@ class ReferenceResolver : IDisposable {
                         name,
                         forward.Value,
                         targetNames.ImageOf,
+                        driverAlc,
                         known,
                         visiting,
                         out unverifiable

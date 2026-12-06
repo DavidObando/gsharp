@@ -7276,6 +7276,220 @@ public static class InaccessibleExternalApi {
         }
     }
 
+    @Fact
+    func MarkedAssemblyWithMetadataBearingSecondaryModuleFailsClosedBeforeReflection() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = "MarkedMultiModuleHost"
+        let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
+        EmitSyntheticMultiModuleManifestAssembly(dllPath, asmName)
+        let sourcePath = Path.Combine(fixture.Directory, "multi-module.gs")
+        let outputPath = Path.Combine(fixture.Directory, "multi-module.out.dll")
+        File.WriteAllText(sourcePath, "package MultiModuleConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + dllPath, sourcePath}
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        Assert.Contains("multi-module fixed-array assemblies are not supported", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func RegisteredExternalMlcFacadeCannotBeShadowedByCleanDefaultTarget() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let cleanDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ext-mlc-clean")).FullName
+        let badDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ext-mlc-bad")).FullName
+        let cleanTarget = Path.Combine(cleanDir, "ExtMlcShadowTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class ShadowApi {
+    public static Branch<string?,Leaf<string?>,Leaf<string?>> Value;
+}
+`, "ExtMlcShadowTarget"), cleanTarget)
+        let badTarget = Path.Combine(badDir, "ExtMlcShadowTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+using Gsharp.Values.FixedArrays.V1;
+public static class ShadowApi {
+    public static Branch<int,Empty<int>,Leaf<int>> Value;
+}
+`, "ExtMlcShadowTarget"), badTarget)
+        let facadePath = Path.Combine(badDir, "ExtMlcShadowFacade.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Reflection;
+using System.Runtime.CompilerServices;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+[assembly: TypeForwardedTo(typeof(ShadowApi))]
+`, "ExtMlcShadowFacade", badTarget), facadePath)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var _ = typeof(Gsharp.Values.Slice<int>).Assembly;
+var cleanDefault = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[0]);
+if (cleanDefault == null) return 2;
+var tpaPaths = ReferenceResolver.HostTrustedPlatformAssemblyPaths().ToList();
+tpaPaths.Add(args[1]);
+tpaPaths.Add(args[2]);
+using var mlc = new MetadataLoadContext(new PathAssemblyResolver(tpaPaths));
+var facadeBytes = File.ReadAllBytes(args[2]);
+var externalFacade = mlc.LoadFromByteArray(facadeBytes);
+var reg = typeof(ReferenceResolver).GetMethod("RegisterAssemblyImage", BindingFlags.Static | BindingFlags.NonPublic)!;
+reg.Invoke(null, new object[] { externalFacade, facadeBytes });
+var snapshot = ReferenceResolver.CaptureHostAssemblies().Append(externalFacade).ToImmutableArray();
+using var resolver = ReferenceResolver.WithRuntimeReferences(null, snapshot);
+var compilation = new Compilation(
+    resolver,
+    SyntaxTree.Parse(SourceText.From("package ExtMlcShadowConsumer\nfunc Main() { }\n"))
+);
+using var image = new MemoryStream();
+var result = compilation.Emit(image);
+if (result.Success) {
+    Console.WriteLine("UNEXPECTED_SUCCESS");
+    return 0;
+}
+foreach (var diagnostic in result.Diagnostics) {
+    Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Location.Span.Start}:{diagnostic.Message}");
+}
+return 1;
+`, "ExtMlcShadowChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{cleanTarget, badTarget, facadePath}
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
+        Assert.Contains("metadata image is unavailable", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func PostSnapshotDefaultLoadedBesideTargetIsIndexedFromRawMetadata() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let besideDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "post-snap-beside")).FullName
+        let targetPath = Path.Combine(besideDir, "PostSnapTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+public static class PostSnapApi {
+    public static int Tag() => 7;
+}
+`, "PostSnapTarget"), targetPath)
+        let facadePath = Path.Combine(besideDir, "PostSnapFacade.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Runtime.CompilerServices;
+[assembly: TypeForwardedTo(typeof(PostSnapApi))]
+`, "PostSnapFacade", targetPath), facadePath)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.IO;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Symbols;
+
+var snapshot = ReferenceResolver.CaptureHostAssemblies();
+var loadedTarget = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[0]);
+if (loadedTarget == null) return 2;
+if (!OperatingSystem.IsWindows()) {
+    var corruptPath = args[0] + ".corrupt";
+    File.WriteAllBytes(corruptPath, new byte[] { 0x00, 0x01, 0x02, 0x03 });
+    File.Move(corruptPath, args[0], overwrite: true);
+}
+using var resolver = ReferenceResolver.WithRuntimeReferences(new[] { args[1] }, snapshot);
+if (!resolver.TryResolveType("PostSnapApi", out var resolved) || resolved == null) {
+    Console.WriteLine("MISS");
+    return 3;
+}
+Console.WriteLine("FOUND:" + resolved.FullName);
+return 0;
+`, "PostSnapBesideChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{targetPath, facadePath}
+        )
+        Assert.True(exitCode == 0, output)
+        Assert.Contains("FOUND:PostSnapApi", output, StringComparison.Ordinal)
+    }
+
+    private func EmitSyntheticMultiModuleManifestAssembly(outputPath string, assemblyName string) {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let asmMetadataAttrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let asmMetadataCtorSig = BlobBuilder()
+        BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let asmMetadataCtorRef = metadata.AddMemberReference(
+            asmMetadataAttrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(asmMetadataCtorSig)
+        )
+        let capabilityBlob = BlobBuilder()
+        capabilityBlob.WriteUInt16(1)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        capabilityBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtorRef, metadata.GetOrAddBlob(capabilityBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddAssemblyFile(
+            metadata.GetOrAddString("Secondary.netmodule"),
+            metadata.GetOrAddBlob([]uint8{1, 2, 3, 4}),
+            containsMetadata: true
+        )
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+    }
+
     private func EmitMalformedNestedObjectAssemblyMetadataAssembly(outputPath string, assemblyName string) {
         let metadata = MetadataBuilder()
         metadata.AddModule(

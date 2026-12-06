@@ -2650,6 +2650,11 @@ partial class Binder {
             }
             let parsed = metadata.Read(
                 (reader MetadataReader) -> {
+                    for fileHandle in reader.AssemblyFiles {
+                        if reader.GetAssemblyFile(fileHandle).ContainsMetadata {
+                            throw BadImageFormatException("multi-module fixed-array assemblies are not supported")
+                        }
+                    }
                     ValidateDefinedTypeNestingDepth(reader)
                     ValidateExportedTypeNestingDepth(reader)
                     ValidateTypeReferenceNestingDepth(reader)
