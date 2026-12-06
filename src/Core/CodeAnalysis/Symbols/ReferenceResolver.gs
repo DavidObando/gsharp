@@ -870,6 +870,26 @@ class ReferenceResolver : IDisposable {
             return nil
         }
 
+        internal func TryReadProbedTargetImage(simpleName string)([]uint8)? {
+            if !TryResolveProbeDecision(simpleName, out var candidatePath, out var reused) {
+                return nil
+            }
+            if reused != nil {
+                return if ReferenceResolver.AssemblyImages.TryGetValue(reused, out var reusedImage) {
+                    reusedImage
+                } else {
+                    nil
+                }
+            }
+            try {
+                return GetOrCaptureProbeBytes(candidatePath)
+            } catch (IOException) {
+                return nil
+            } catch (UnauthorizedAccessException) {
+                return nil
+            }
+        }
+
         private func HasExactRegisteredImage(assembly Assembly, expectedPeBytes[]uint8) bool ->
         ReferenceResolver.AssemblyImages.TryGetValue(assembly, out var existing) && existing.AsSpan().SequenceEqual(
             expectedPeBytes
@@ -4159,7 +4179,12 @@ class ReferenceResolver : IDisposable {
             let forwarded = List[KeyValuePair[string, string]]()
             let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
             if AssemblyImages.TryGetValue(asm, out var image) {
-                let _ = AssemblyImageLookups.TryGetValue(asm, out var imageOf)
+                var imageOf Func[string, ([]uint8)?]? = nil
+                if !AssemblyImageLookups.TryGetValue(asm, out imageOf) && AssemblyLoadContext.GetLoadContext(
+                    asm
+                ) is DriverReferenceLoadContext driverAlc {
+                    imageOf = driverAlc.TryReadProbedTargetImage
+                }
                 if MetadataTypeNameReader.TryReadAllNames(image, defined, forwarded, publicNested) {
                     return AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
                 }

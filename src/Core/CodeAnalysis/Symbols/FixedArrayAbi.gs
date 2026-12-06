@@ -11,6 +11,7 @@ import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
+import System.Runtime.Loader
 
 /// Validates nominal ADR-0210 carriers without changing source array symbols.
 internal class FixedArrayAbi {
@@ -251,30 +252,25 @@ internal class FixedArrayAbi {
             // Inspect marker blobs directly from the loaded assembly metadata without resolving
             // unrelated attribute dependencies or re-reading Assembly.Location from disk.
             if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var metadata) {
-                return metadata.Read(
-                    (reader MetadataReader) -> {
-                        var marker string? = nil
-                        for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
-                            let attribute = reader.GetCustomAttribute(handle)
-                            if !IsMetadataAttribute(reader, attribute) {
-                                continue
-                            }
-                            var blob = reader.GetBlobReader(attribute.Value)
-                            if blob.ReadUInt16() != 1 {
-                                throw InvalidDataException("malformed fixed-array assembly metadata")
-                            }
-                            if blob.ReadSerializedString() != key {
-                                continue
-                            }
-                            let decoded = blob.ReadSerializedString()
-                            if marker != nil || decoded == nil || blob.RemainingBytes != 2 || blob.ReadUInt16() != 0 {
-                                throw InvalidDataException("duplicate or malformed fixed-array capability metadata")
-                            }
-                            marker = decoded
-                        }
-                        return marker
+                return ReadMarkerFromMetadata(metadata, key)
+            }
+            if AssemblyLoadContext.GetLoadContext(assembly) == nil && !assembly.IsDynamic && assembly.GetType()
+                .Assembly == typeof(MetadataLoadContext)
+                .Assembly {
+                if ReferenceResolver.TryGetAssemblyPath(assembly, out var externalPath) {
+                    try {
+                        let bytes = File.ReadAllBytes(externalPath)
+                        return ReadMarkerFromMetadata(
+                            ReferenceResolver.AssemblyMetadataImage(bytes, isRawMetadata: false),
+                            key
+                        )
+                    } catch (IOException) {
+                        return nil
+                    } catch (UnauthorizedAccessException) {
+                        return nil
                     }
-                )
+                }
+                return nil
             }
             var value string? = nil
             for attribute in assembly.GetCustomAttributesData() {
@@ -290,6 +286,32 @@ internal class FixedArrayAbi {
             }
             return value
         }
+
+        private func ReadMarkerFromMetadata(metadata ReferenceResolver.AssemblyMetadataImage, key string) string? ->
+        metadata.Read(
+            (reader MetadataReader) -> {
+                var marker string? = nil
+                for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
+                    let attribute = reader.GetCustomAttribute(handle)
+                    if !IsMetadataAttribute(reader, attribute) {
+                        continue
+                    }
+                    var blob = reader.GetBlobReader(attribute.Value)
+                    if blob.ReadUInt16() != 1 {
+                        throw InvalidDataException("malformed fixed-array assembly metadata")
+                    }
+                    if blob.ReadSerializedString() != key {
+                        continue
+                    }
+                    let decoded = blob.ReadSerializedString()
+                    if marker != nil || decoded == nil || blob.RemainingBytes != 2 || blob.ReadUInt16() != 0 {
+                        throw InvalidDataException("duplicate or malformed fixed-array capability metadata")
+                    }
+                    marker = decoded
+                }
+                return marker
+            }
+        )
 
         internal func TryReadCustomAttributeTypeName(
             reader MetadataReader,

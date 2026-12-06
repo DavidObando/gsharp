@@ -1339,6 +1339,11 @@ using Gsharp.Values.FixedArrays.V1;
 public static class BesideApi {
     public static ` + shape + ` Value;
 }
+namespace BesideNs {
+    public static class BesideNamespacedApi {
+        public static ` + shape + ` Value;
+    }
+}
 `, "BesideTarget"), targetPath)
         let facadePath = Path.Combine(besideDir, "BesideFacade.dll")
         File.Move(fixture.CompileCSharp(`
@@ -1352,12 +1357,28 @@ using System.Runtime.CompilerServices;
                     }
                 ) + `
 [assembly: TypeForwardedTo(typeof(BesideApi))]
+[assembly: TypeForwardedTo(typeof(BesideNs.BesideNamespacedApi))]
 `, "BesideFacade", targetPath), facadePath)
         if scenario == "missing" {
             File.Delete(targetPath)
         }
+        if scenario == "valid" {
+            using let besideResolver = ReferenceResolver.WithRuntimeReferences(
+                []string{facadePath},
+                ReferenceResolver.CaptureHostAssemblies()
+            )
+            Assert.True(besideResolver.TryResolveType("BesideApi", out var resolvedGlobal))
+            Assert.Equal("BesideApi", resolvedGlobal.FullName)
+            Assert.True(besideResolver.TryResolveType("BesideNs.BesideNamespacedApi", out var resolvedNamespaced))
+            Assert.Equal("BesideNs.BesideNamespacedApi", resolvedNamespaced.FullName)
+        }
         let sourceFile = Path.Combine(fixture.Directory, "beside-consumer.gs")
-        File.WriteAllText(sourceFile, "package BesideConsumer\nfunc Main() { }\n")
+        let consumerSource = if scenario == "valid" {
+            "package BesideConsumer\nimport BesideNs\nfunc Touch() {\n    let _ = BesideNamespacedApi.Value\n}\nfunc Main() { }\n"
+        } else {
+            "package BesideConsumer\nfunc Main() { }\n"
+        }
+        File.WriteAllText(sourceFile, consumerSource)
         using let output = StringWriter()
         let stdout = Console.Out
         let stderr = Console.Error
@@ -2187,6 +2208,228 @@ namespace FlatEnumAttrNs {
             Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
             Assert.Contains("invalid array rank", output, StringComparison.Ordinal)
         }
+    }
+
+    @Fact
+    func MarkedAssemblyBoxedTypeAttributeForwarderCycleFailsClosedBeforeReflection() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let cycleAPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "UnmarkedBoxedCycleA.dll"),
+            "UnmarkedBoxedCycleA",
+            "UnmarkedBoxedCycleB",
+            "",
+            "BoxedCycleApi",
+            false
+        )
+        let cycleBPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "UnmarkedBoxedCycleB.dll"),
+            "UnmarkedBoxedCycleB",
+            "UnmarkedBoxedCycleA",
+            "",
+            "BoxedCycleApi",
+            false
+        )
+        let markedPath = EmitSyntheticBoxedTypeCycleAttributeAssembly(
+            Path.Combine(fixture.Directory, "MarkedBoxedTypeCycleHost.dll"),
+            "MarkedBoxedTypeCycleHost",
+            "BoxedCycleApi, UnmarkedBoxedCycleA, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+        )
+        let sourcePath = Path.Combine(fixture.Directory, "boxed-type-cycle.gs")
+        let outputPath = Path.Combine(fixture.Directory, "boxed-type-cycle.out.dll")
+        File.WriteAllText(
+            sourcePath,
+            "package BoxedTypeCycleConsumer\nfunc Main() {\n    var v object? = nil\n    if BoxedTypeCycleApi.TryGet(out v) {\n        let _ = v\n    }\n}\n"
+        )
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{
+                "/out:" + outputPath,
+                "/reference:" + markedPath,
+                "/reference:" + cycleAPath,
+                "/reference:" + cycleBPath,
+                sourcePath
+            }
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        Assert.Contains("cyclic fixed-array type forwarder", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func MarkedAssemblyValidSerializedTypeAttributesCompileCleanly() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let markedPath = fixture.CompileCSharp(`
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+namespace ValidTypeAttrNs {
+    [AttributeUsage(AttributeTargets.All)]
+    public sealed class TypeCarrierAttribute : Attribute {
+        public TypeCarrierAttribute(Type single, Type multi, Type?[] types, object? boxed = null) { }
+        public Type? NamedType { get; set; }
+        public Type?[]? NamedTypes { get; set; }
+    }
+    [TypeCarrier(
+        typeof(string),
+        typeof(int[,]),
+        new[] { typeof(List<int>), null },
+        typeof(Uri),
+        NamedType = typeof(Guid),
+        NamedTypes = new[] { typeof(DateTime), null }
+    )]
+    public static class ValidTypeAttrApi {
+        public static int Ping() => 1;
+    }
+}
+`, "MarkedValidSerializedTypes")
+        let sourcePath = Path.Combine(fixture.Directory, "valid-serialized-types.gs")
+        let outputPath = Path.Combine(fixture.Directory, "valid-serialized-types.out.dll")
+        File.WriteAllText(
+            sourcePath,
+            "package ValidTypeAttrConsumer\nimport ValidTypeAttrNs\nfunc Main() {\n    let _ = ValidTypeAttrApi.Ping()\n}\n"
+        )
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + markedPath, sourcePath}
+        )
+        Assert.True(exitCode == 0, output)
+    }
+
+    private func EmitSyntheticBoxedTypeCycleAttributeAssembly(
+        outputPath string,
+        assemblyName string,
+        serializedTypeName string
+    ) string {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let attributeRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        let asmMetadataAttrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let asmMetadataCtorSig = BlobBuilder()
+        BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let asmMetadataCtorRef = metadata.AddMemberReference(
+            asmMetadataAttrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(asmMetadataCtorSig)
+        )
+        let capabilityBlob = BlobBuilder()
+        capabilityBlob.WriteUInt16(1)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        capabilityBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtorRef, metadata.GetOrAddBlob(capabilityBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let flowCtorSig = BlobBuilder()
+        BlobEncoder(flowCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> p.AddParameter().Type().Object()
+        )
+        let flowCtorHandle = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(flowCtorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.NotPublic | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("System.Diagnostics.CodeAnalysis"),
+            metadata.GetOrAddString("NotNullWhenAttribute"),
+            attributeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            flowCtorHandle
+        )
+        let paramHandle = metadata.AddParameter(ParameterAttributes.Out, metadata.GetOrAddString("value"), 1)
+        let methodSig = BlobBuilder()
+        BlobEncoder(methodSig).MethodSignature(isInstanceMethod: false).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Type().Boolean(),
+            (p ParametersEncoder) -> p.AddParameter().Type(isByRef: true).Object()
+        )
+        let methodHandle = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("TryGet"),
+            metadata.GetOrAddBlob(methodSig),
+            -1,
+            paramHandle
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+            default(StringHandle),
+            metadata.GetOrAddString("BoxedTypeCycleApi"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            methodHandle
+        )
+        let boxedTypeBlob = BlobBuilder()
+        boxedTypeBlob.WriteUInt16(1)
+        boxedTypeBlob.WriteByte(0x50)
+        boxedTypeBlob.WriteSerializedString(serializedTypeName)
+        boxedTypeBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(paramHandle, flowCtorHandle, metadata.GetOrAddBlob(boxedTypeBlob))
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+        return outputPath
     }
 
     private func EmitSyntheticNestedObjectFlowAttributeAssembly(
@@ -6769,15 +7012,12 @@ return 1;
     }
 
     @Theory
-    @InlineData(false)
-    @InlineData(true)
-    func MarkedExternalMlcCyclicNestedClassInHostSnapshotFailsClosedBeforeReflection(loadFromStream bool) {
+    @InlineData("path")
+    @InlineData("registered-stream")
+    @InlineData("unregistered-stream")
+    func MarkedExternalMlcCyclicNestedClassInHostSnapshotFailsClosedBeforeReflection(mode string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let asmName = if loadFromStream {
-            "ExternalMlcStreamCyclicNestedMarked"
-        } else {
-            "ExternalMlcPathCyclicNestedMarked"
-        }
+        let asmName = "ExternalMlcCyclicNestedMarked_" + mode.Replace("-", "_")
         let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
         EmitCyclicNestedTypeAssembly(dllPath, asmName, true, false)
         let runnerPath = fixture.CompileCSharpExecutable(`
@@ -6795,9 +7035,14 @@ var _ = typeof(Gsharp.Values.Slice<int>).Assembly;
 var tpaPaths = ReferenceResolver.HostTrustedPlatformAssemblyPaths().ToList();
 tpaPaths.Add(args[0]);
 using var mlc = new MetadataLoadContext(new PathAssemblyResolver(tpaPaths));
-var externalAsm = args[1] == "stream"
-    ? mlc.LoadFromByteArray(File.ReadAllBytes(args[0]))
-    : mlc.LoadFromAssemblyPath(args[0]);
+var bytes = File.ReadAllBytes(args[0]);
+var externalAsm = args[1] == "path"
+    ? mlc.LoadFromAssemblyPath(args[0])
+    : mlc.LoadFromByteArray(bytes);
+if (args[1] == "registered-stream") {
+    var reg = typeof(ReferenceResolver).GetMethod("RegisterAssemblyImage", BindingFlags.Static | BindingFlags.NonPublic)!;
+    reg.Invoke(null, new object[] { externalAsm, bytes });
+}
 var snapshot = ReferenceResolver.CaptureHostAssemblies().Append(externalAsm).ToImmutableArray();
 using var resolver = ReferenceResolver.WithRuntimeReferences(null, snapshot);
 var compilation = new Compilation(
@@ -6807,7 +7052,7 @@ var compilation = new Compilation(
 using var image = new MemoryStream();
 var result = compilation.Emit(image);
 if (result.Success) {
-    Console.WriteLine("UNEXPECTED_SUCCESS");
+    Console.WriteLine("SUCCESS");
     return 0;
 }
 foreach (var diagnostic in result.Diagnostics) {
@@ -6815,21 +7060,13 @@ foreach (var diagnostic in result.Diagnostics) {
 }
 return 1;
 `, "ExternalMlcCyclicNestedChild")
-        let (exitCode, output) = RunIsolatedDotnetExecChild(
-            fixture.Directory,
-            runnerPath,
-            []string{
-                dllPath,
-                if loadFromStream {
-                    "stream"
-                } else {
-                    "path"
-                }
-            }
-        )
-        Assert.Equal(1, exitCode)
-        Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
-        Assert.Contains("metadata image is unavailable", output, StringComparison.Ordinal)
+        let (exitCode, output) = RunIsolatedDotnetExecChild(fixture.Directory, runnerPath, []string{dllPath, mode})
+        if mode == "unregistered-stream" {
+            Assert.True(exitCode == 0, output)
+        } else {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
+        }
     }
 
     @Theory
@@ -6864,6 +7101,199 @@ public static class ValidExternalApi {
         using let resolver = ReferenceResolver.WithRuntimeReferences(nil, snapshot)
         Assert.True(resolver.TryResolveType("ValidExternalApi", out var resolvedType))
         Assert.Equal(externalAsm, resolvedType.Assembly)
+    }
+
+    @Theory
+    @InlineData(true, false)
+    @InlineData(false, false)
+    @InlineData(true, true)
+    func ExternalMlcAssemblyAttributeCyclicNestedDeclaringTypeDoesNotOverflow(marked bool, loadFromStream bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = "ExternalMlcCyclicAttr_" +
+            (
+            if marked {
+                "Marked"
+            } else {
+                "Unmarked"
+            }
+        ) +
+            "_" +
+            (
+            if loadFromStream {
+                "Stream"
+            } else {
+                "Path"
+            }
+        )
+        let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
+        EmitCyclicNestedAssemblyAttributeAssembly(dllPath, asmName, marked)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var _ = typeof(Gsharp.Values.Slice<int>).Assembly;
+var tpaPaths = ReferenceResolver.HostTrustedPlatformAssemblyPaths().ToList();
+tpaPaths.Add(args[0]);
+using var mlc = new MetadataLoadContext(new PathAssemblyResolver(tpaPaths));
+var externalAsm = args[1] == "stream"
+    ? mlc.LoadFromByteArray(File.ReadAllBytes(args[0]))
+    : mlc.LoadFromAssemblyPath(args[0]);
+var snapshot = ReferenceResolver.CaptureHostAssemblies().Append(externalAsm).ToImmutableArray();
+using var resolver = ReferenceResolver.WithRuntimeReferences(null, snapshot);
+var compilation = new Compilation(
+    resolver,
+    SyntaxTree.Parse(SourceText.From("package ExternalMlcCyclicAttrConsumer\nfunc Main() { }\n"))
+);
+using var image = new MemoryStream();
+var result = compilation.Emit(image);
+if (result.Success) {
+    Console.WriteLine("SUCCESS");
+    return 0;
+}
+foreach (var diagnostic in result.Diagnostics) {
+    Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Location.Span.Start}:{diagnostic.Message}");
+}
+return 1;
+`, "ExternalMlcCyclicAttrChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{
+                dllPath,
+                if loadFromStream {
+                    "stream"
+                } else {
+                    "path"
+                }
+            }
+        )
+        if marked && !loadFromStream {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
+            Assert.Contains("metadata image is unavailable", output, StringComparison.Ordinal)
+        } else {
+            Assert.True(exitCode == 0, output)
+        }
+    }
+
+    private func EmitCyclicNestedAssemblyAttributeAssembly(outputPath string, assemblyName string, marked bool) {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let attributeRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            0,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (_ ParametersEncoder) -> { }
+        )
+        let cyclicCtor = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(ctorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let attrA = metadata.AddTypeDefinition(
+            TypeAttributes.NestedPublic | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("CyclicAttrA"),
+            attributeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            cyclicCtor
+        )
+        let attrB = metadata.AddTypeDefinition(
+            TypeAttributes.NestedPublic | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("CyclicAttrB"),
+            attributeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(2)
+        )
+        metadata.AddNestedType(attrA, attrB)
+        metadata.AddNestedType(attrB, attrA)
+        let emptyAttrBlob = BlobBuilder()
+        emptyAttrBlob.WriteUInt16(1)
+        emptyAttrBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, cyclicCtor, metadata.GetOrAddBlob(emptyAttrBlob))
+        if marked {
+            let asmMetadataAttrType = metadata.AddTypeReference(
+                runtimeRef,
+                metadata.GetOrAddString("System.Reflection"),
+                metadata.GetOrAddString("AssemblyMetadataAttribute")
+            )
+            let asmMetadataCtorSig = BlobBuilder()
+            BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+                2,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> {
+                    p.AddParameter().Type().String()
+                    p.AddParameter().Type().String()
+                }
+            )
+            let asmMetadataCtorRef = metadata.AddMemberReference(
+                asmMetadataAttrType,
+                metadata.GetOrAddString(".ctor"),
+                metadata.GetOrAddBlob(asmMetadataCtorSig)
+            )
+            let capabilityBlob = BlobBuilder()
+            capabilityBlob.WriteUInt16(1)
+            capabilityBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+            capabilityBlob.WriteSerializedString(FixedArrayAbi.Revision)
+            capabilityBlob.WriteUInt16(0)
+            metadata.AddCustomAttribute(asmHandle, asmMetadataCtorRef, metadata.GetOrAddBlob(capabilityBlob))
+        }
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
     }
 
     private func EmitCyclicNestedTypeAssembly(

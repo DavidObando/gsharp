@@ -886,6 +886,9 @@ partial class Binder {
             ReferenceResolver.ResolvedForwarderTarget?
         ]
         private let references ReferenceResolver
+        private let pending Queue[(Origin Assembly, Key string, Metadata ReferenceResolver.AssemblyMetadataImage)]
+        private let validatedClosureKeys HashSet[string]
+        private let inFlightKeys HashSet[string]
         private var remainingAttributeElements int32 = 262144
 
         internal init(
@@ -897,7 +900,10 @@ partial class Binder {
                 (OriginKey string, Target AssemblyIdentity),
                 ReferenceResolver.ResolvedForwarderTarget?
             ],
-            references ReferenceResolver
+            references ReferenceResolver,
+            pending Queue[(Origin Assembly, Key string, Metadata ReferenceResolver.AssemblyMetadataImage)],
+            validatedClosureKeys HashSet[string],
+            inFlightKeys HashSet[string]
         ) {
             this.reader = reader
             this.origin = origin
@@ -905,6 +911,9 @@ partial class Binder {
             this.parsedTargets = parsedTargets
             this.resolvedClosureTargets = resolvedClosureTargets
             this.references = references
+            this.pending = pending
+            this.validatedClosureKeys = validatedClosureKeys
+            this.inFlightKeys = inFlightKeys
         }
 
         internal func ValidateAll() {
@@ -1108,6 +1117,7 @@ partial class Binder {
                         resolvedClosureTargets
                     )
                     if resolvedTarget != nil {
+                        EnqueueIfUnvalidated(resolvedTarget)
                         let _ = ParseAssemblyMetadata(
                             resolvedTarget.IdentityKey,
                             resolvedTarget.Metadata,
@@ -1134,6 +1144,7 @@ partial class Binder {
                                 if nextResolved == nil {
                                     break
                                 }
+                                EnqueueIfUnvalidated(nextResolved)
                                 let _ = ParseAssemblyMetadata(
                                     nextResolved.IdentityKey,
                                     nextResolved.Metadata,
@@ -1405,8 +1416,14 @@ partial class Binder {
                 valBlob.Offset = valBlob.Offset + width
                 return true
             }
-            if kind == 0x0E || kind == 0x50 {
+            if kind == 0x0E {
                 SkipSerString(ref valBlob)
+                return true
+            }
+            if kind == 0x50 {
+                if ReadNullableSerString(ref valBlob) is {} serializedTypeName {
+                    ValidateSerializedTypeName(serializedTypeName)
+                }
                 return true
             }
             if kind == 0x1C || kind == 0x51 {
@@ -1503,6 +1520,88 @@ partial class Binder {
             blob.Offset = blob.Offset + len
         }
 
+        private func EnqueueIfUnvalidated(resolved ReferenceResolver.ResolvedForwarderTarget) {
+            if !validatedClosureKeys.Contains(resolved.IdentityKey) && !inFlightKeys.Contains(resolved.IdentityKey) {
+                pending.Enqueue((resolved.LoadedAssembly ?? origin, resolved.IdentityKey, resolved.Metadata))
+            }
+        }
+
+        private func ValidateSerializedTypeName(serializedTypeName string) {
+            let options = System.Reflection.Metadata.TypeNameParseOptions()
+            options.MaxNodes = MaxFixedArraySignatureDepth
+            if !System.Reflection.Metadata.TypeName.TryParse(serializedTypeName.AsSpan(), out var rootName, options) ||
+                rootName == nil {
+                throw BadImageFormatException("invalid serialized type name in custom attribute")
+            }
+            let stack = Stack[System.Reflection.Metadata.TypeName]()
+            stack.Push(rootName)
+            var visitedNodes = 0
+            while stack.Count > 0 {
+                visitedNodes++
+                if visitedNodes > MaxFixedArraySignatureDepth {
+                    throw BadImageFormatException("serialized type name exceeds metadata complexity limit")
+                }
+                let node = stack.Pop()
+                if node.IsArray && !node.IsSZArray {
+                    let rank = node.GetArrayRank()
+                    if rank < 1 || rank > 32 {
+                        throw BadImageFormatException("invalid serialized array rank in custom attribute")
+                    }
+                }
+                if node.AssemblyName is {} asmInfo {
+                    var parsedAsm AssemblyName? = nil
+                    try {
+                        parsedAsm = asmInfo.ToAssemblyName()
+                    } catch (Exception) {
+                        throw BadImageFormatException("invalid serialized assembly name in custom attribute")
+                    }
+                    if parsedAsm != nil && parsedAsm.Name is {} simpleName && simpleName.Length > 0 {
+                        let targetId = AssemblyIdentity(
+                            simpleName,
+                            parsedAsm.Version ?? Version(0, 0, 0, 0),
+                            parsedAsm.CultureName ?? string.Empty,
+                            ImmutableArray.Create(parsedAsm.GetPublicKeyToken() ?? Array.Empty[uint8]())
+                        )
+                        if TryResolveCachedClosureTarget(
+                            origin,
+                            originKey,
+                            targetId,
+                            references,
+                            resolvedClosureTargets
+                        ) is {} resolved {
+                            EnqueueIfUnvalidated(resolved)
+                        }
+                    }
+                }
+                if node.IsConstructedGenericType {
+                    stack.Push(node.GetGenericTypeDefinition())
+                    for arg in node.GetGenericArguments() {
+                        stack.Push(arg)
+                    }
+                } else if node.IsArray || node.IsPointer || node.IsByRef {
+                    stack.Push(node.GetElementType())
+                } else if node.IsNested {
+                    stack.Push(node.DeclaringType)
+                }
+            }
+        }
+
+        private func ReadNullableSerString(ref blob BlobReader) string? {
+            if blob.RemainingBytes <= 0 {
+                throw BadImageFormatException("truncated custom attribute string")
+            }
+            let peek = blob.ReadByte()
+            if peek == 0xFF {
+                return nil
+            }
+            blob.Offset = blob.Offset - 1
+            let len = blob.ReadCompressedInteger()
+            if len < 0 || len > blob.RemainingBytes || len > MaxFixedArraySignatureNodes {
+                throw BadImageFormatException("invalid custom attribute string length")
+            }
+            return blob.ReadUTF8(len)
+        }
+
         private func ReadSerString(ref blob BlobReader) string {
             if blob.RemainingBytes <= 0 {
                 throw BadImageFormatException("truncated custom attribute string")
@@ -1571,101 +1670,109 @@ partial class Binder {
             let inFlightImages = List[(Origin Assembly, Key string, Metadata ReferenceResolver.AssemblyMetadataImage)]()
             let pending = Queue[(Origin Assembly, Key string, Metadata ReferenceResolver.AssemblyMetadataImage)]()
             pending.Enqueue((root, rootKey, rootMetadata))
+            var payloadIndex = 0
             while pending.Count > 0 {
-                let (origin, key, metadata) = pending.Dequeue()
-                if validatedClosureKeys.Contains(key) || !inFlightKeys.Add(key) {
-                    continue
-                }
-                inFlightOrder.Add(key)
-                inFlightImages.Add((origin, key, metadata))
-                let parsed = ParseAssemblyMetadata(key, metadata, parsedTargets)
-                for refIdentity in parsed.ReferencedAssemblies {
-                    let resolvedRef = TryResolveCachedClosureTarget(
-                        origin,
-                        key,
-                        refIdentity,
-                        references,
-                        resolvedClosureTargets
-                    )
-                    if resolvedRef != nil && !validatedClosureKeys.Contains(resolvedRef.IdentityKey) &&
-                        !inFlightKeys.Contains(resolvedRef.IdentityKey) {
-                        pending.Enqueue(
-                            (resolvedRef.LoadedAssembly ?? origin, resolvedRef.IdentityKey, resolvedRef.Metadata)
-                        )
+                while pending.Count > 0 {
+                    let (origin, key, metadata) = pending.Dequeue()
+                    if validatedClosureKeys.Contains(key) || !inFlightKeys.Add(key) {
+                        continue
                     }
-                }
-                for (fullName, initialTarget) in parsed.Forwarders {
-                    let visited = HashSet[string](StringComparer.OrdinalIgnoreCase)
-                    visited.Add(key)
-                    var curOrigin = origin
-                    var curOriginKey = key
-                    var curTarget = initialTarget
-                    var hops = 0
-                    while true {
-                        hops++
-                        if hops > MaxFixedArrayForwarderHops {
-                            throw InvalidDataException(
-                                "fixed-array type-forwarder chain exceeds the metadata complexity limit"
-                            )
-                        }
-                        let nextResolved = TryResolveCachedClosureTarget(
-                            curOrigin,
-                            curOriginKey,
-                            curTarget,
+                    inFlightOrder.Add(key)
+                    inFlightImages.Add((origin, key, metadata))
+                    let parsed = ParseAssemblyMetadata(key, metadata, parsedTargets)
+                    for refIdentity in parsed.ReferencedAssemblies {
+                        let resolvedRef = TryResolveCachedClosureTarget(
+                            origin,
+                            key,
+                            refIdentity,
                             references,
                             resolvedClosureTargets
                         )
-                        if nextResolved == nil {
-                            break
-                        }
-                        if !visited.Add(nextResolved.IdentityKey) {
-                            throw InvalidDataException("cyclic fixed-array type forwarder: " + fullName)
-                        }
-                        if !validatedClosureKeys.Contains(nextResolved.IdentityKey) && !inFlightKeys.Contains(
-                            nextResolved.IdentityKey
-                        ) {
+                        if resolvedRef != nil && !validatedClosureKeys.Contains(resolvedRef.IdentityKey) &&
+                            !inFlightKeys.Contains(resolvedRef.IdentityKey) {
                             pending.Enqueue(
-                                (
-                                    nextResolved.LoadedAssembly ?? curOrigin,
-                                    nextResolved.IdentityKey,
-                                    nextResolved.Metadata
-                                )
+                                (resolvedRef.LoadedAssembly ?? origin, resolvedRef.IdentityKey, resolvedRef.Metadata)
                             )
                         }
-                        let nextMeta = ParseAssemblyMetadata(
-                            nextResolved.IdentityKey,
-                            nextResolved.Metadata,
-                            parsedTargets
-                        )
-                        if nextMeta.TopLevelDefinitions.ContainsKey(fullName) {
+                    }
+                    for (fullName, initialTarget) in parsed.Forwarders {
+                        let visited = HashSet[string](StringComparer.OrdinalIgnoreCase)
+                        visited.Add(key)
+                        var curOrigin = origin
+                        var curOriginKey = key
+                        var curTarget = initialTarget
+                        var hops = 0
+                        while true {
+                            hops++
+                            if hops > MaxFixedArrayForwarderHops {
+                                throw InvalidDataException(
+                                    "fixed-array type-forwarder chain exceeds the metadata complexity limit"
+                                )
+                            }
+                            let nextResolved = TryResolveCachedClosureTarget(
+                                curOrigin,
+                                curOriginKey,
+                                curTarget,
+                                references,
+                                resolvedClosureTargets
+                            )
+                            if nextResolved == nil {
+                                break
+                            }
+                            if !visited.Add(nextResolved.IdentityKey) {
+                                throw InvalidDataException("cyclic fixed-array type forwarder: " + fullName)
+                            }
+                            if !validatedClosureKeys.Contains(nextResolved.IdentityKey) && !inFlightKeys.Contains(
+                                nextResolved.IdentityKey
+                            ) {
+                                pending.Enqueue(
+                                    (
+                                        nextResolved.LoadedAssembly ?? curOrigin,
+                                        nextResolved.IdentityKey,
+                                        nextResolved.Metadata
+                                    )
+                                )
+                            }
+                            let nextMeta = ParseAssemblyMetadata(
+                                nextResolved.IdentityKey,
+                                nextResolved.Metadata,
+                                parsedTargets
+                            )
+                            if nextMeta.TopLevelDefinitions.ContainsKey(fullName) {
+                                break
+                            }
+                            if nextMeta.Forwarders.TryGetValue(fullName, out var chainedTarget) {
+                                if nextResolved.LoadedAssembly is {} nextOrigin {
+                                    curOrigin = nextOrigin
+                                    curOriginKey = nextResolved.IdentityKey
+                                }
+                                curTarget = chainedTarget
+                                continue
+                            }
                             break
                         }
-                        if nextMeta.Forwarders.TryGetValue(fullName, out var chainedTarget) {
-                            if nextResolved.LoadedAssembly is {} nextOrigin {
-                                curOrigin = nextOrigin
-                                curOriginKey = nextResolved.IdentityKey
-                            }
-                            curTarget = chainedTarget
-                            continue
-                        }
-                        break
                     }
                 }
-            }
-            for (origin, key, metadata) in inFlightImages {
-                let _ = metadata.Read(
-                    (reader MetadataReader) -> {
-                        CustomAttributePayloadValidator(
-                            reader,
-                            origin,
-                            key,
-                            parsedTargets,
-                            resolvedClosureTargets,
-                            references
-                        ).ValidateAll()
-                        return true
-                    }
-                )
+                while payloadIndex < inFlightImages.Count {
+                    let (origin, key, metadata) = inFlightImages[payloadIndex]
+                    payloadIndex++
+                    let _ = metadata.Read(
+                        (reader MetadataReader) -> {
+                            CustomAttributePayloadValidator(
+                                reader,
+                                origin,
+                                key,
+                                parsedTargets,
+                                resolvedClosureTargets,
+                                references,
+                                pending,
+                                validatedClosureKeys,
+                                inFlightKeys
+                            ).ValidateAll()
+                            return true
+                        }
+                    )
+                }
             }
             ValidateInheritanceClosure(inFlightOrder, parsedTargets, resolvedClosureTargets, references)
             validatedClosureKeys.UnionWith(inFlightKeys)
