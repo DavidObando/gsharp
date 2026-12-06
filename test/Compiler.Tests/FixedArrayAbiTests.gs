@@ -2299,7 +2299,8 @@ namespace ValidTypeAttrNs {
     private func EmitSyntheticBoxedTypeCycleAttributeAssembly(
         outputPath string,
         assemblyName string,
-        serializedTypeName string
+        serializedTypeName string,
+        isBoxedEnum bool = false
     ) string {
         let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
         metadata.AddModule(
@@ -2416,8 +2417,14 @@ namespace ValidTypeAttrNs {
         )
         let boxedTypeBlob = BlobBuilder()
         boxedTypeBlob.WriteUInt16(1)
-        boxedTypeBlob.WriteByte(0x50)
-        boxedTypeBlob.WriteSerializedString(serializedTypeName)
+        if isBoxedEnum {
+            boxedTypeBlob.WriteByte(0x55)
+            boxedTypeBlob.WriteSerializedString(serializedTypeName)
+            boxedTypeBlob.WriteInt32(1)
+        } else {
+            boxedTypeBlob.WriteByte(0x50)
+            boxedTypeBlob.WriteSerializedString(serializedTypeName)
+        }
         boxedTypeBlob.WriteUInt16(0)
         metadata.AddCustomAttribute(paramHandle, flowCtorHandle, metadata.GetOrAddBlob(boxedTypeBlob))
         let peBuilder = ManagedPEBuilder(
@@ -8027,6 +8034,69 @@ sealed class BytesMetadataResolver : MetadataAssemblyResolver {
         )
         Assert.True(exitCode == 0, output)
         Assert.Contains("OK:ExtMlcForwardedApi:ExtMlcForwardedApi+Nested", output, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData("type-short-valid", false, "System.String, System.Private.CoreLib", true)
+    @InlineData("enum-short-valid", true, "System.AttributeTargets, System.Runtime", true)
+    @InlineData("type-explicit-null-pkt", false, "System.String, System.Private.CoreLib, PublicKeyToken=null", false)
+    @InlineData(
+        "type-wrong-pkt",
+        false,
+        "System.String, System.Private.CoreLib, PublicKeyToken=1122334455667788",
+        false
+    )
+    @InlineData("enum-explicit-null-pkt", true, "System.AttributeTargets, System.Runtime, PublicKeyToken=null", false)
+    func SerializedAttributeShortAssemblyNamesPreserveOmittedFieldsWhileRejectingMismatchedTokens(
+        scenario string,
+        isBoxedEnum bool,
+        serializedName string,
+        expectSuccess bool
+    ) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = "SerializedShortName_" + scenario.Replace("-", "_")
+        let markedPath = EmitSyntheticBoxedTypeCycleAttributeAssembly(
+            Path.Combine(fixture.Directory, asmName + ".dll"),
+            asmName,
+            serializedName,
+            isBoxedEnum
+        )
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.IO;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var _ = typeof(Gsharp.Values.Slice<int>).Assembly;
+using var resolver = ReferenceResolver.WithRuntimeReferences(
+    new[] { args[0] },
+    ReferenceResolver.CaptureHostAssemblies()
+);
+var compilation = new Compilation(
+    resolver,
+    SyntaxTree.Parse(SourceText.From("package SerializedShortNameConsumer\nfunc Main() { }\n"))
+);
+using var image = new MemoryStream();
+var result = compilation.Emit(image);
+if (result.Success) {
+    Console.WriteLine("SUCCESS");
+    return 0;
+}
+foreach (var diagnostic in result.Diagnostics) {
+    Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Location.Span.Start}:{diagnostic.Message}");
+}
+return 1;
+`, "SerializedShortNameChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(fixture.Directory, runnerPath, []string{markedPath})
+        if expectSuccess {
+            Assert.True(exitCode == 0, output)
+        } else {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
+            Assert.Contains("incompatible assembly identity", output, StringComparison.Ordinal)
+        }
     }
 
     private func EmitSyntheticMarkedLocalApiFieldRefAssembly(

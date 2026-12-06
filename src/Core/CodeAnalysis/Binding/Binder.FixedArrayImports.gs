@@ -1078,83 +1078,52 @@ partial class Binder {
                     }
                 }
             } else {
-                var parsedTargetId AssemblyIdentity? = nil
-                try {
-                    let parsedName = AssemblyName(assemblySpec)
-                    if parsedName.Name is not{} simpleName || simpleName.Length == 0 {
-                        return false
-                    }
-                    parsedTargetId = AssemblyIdentity(
-                        simpleName,
-                        parsedName.Version ?? Version(0, 0, 0, 0),
-                        parsedName.CultureName ?? string.Empty,
-                        ImmutableArray.Create(parsedName.GetPublicKeyToken() ?? Array.Empty[uint8]())
-                    )
-                } catch (Exception) {
+                if !System.Reflection.Metadata.AssemblyNameInfo.TryParse(assemblySpec.AsSpan(), out var asmInfo) ||
+                    asmInfo == nil ||
+                    string.IsNullOrEmpty(asmInfo.Name) {
                     return false
                 }
-                if parsedTargetId is not{} targetId {
-                    return false
-                }
-                if parsedTargets.TryGetValue(originKey, out var originMeta) &&
-                    originMeta.AssemblyIdentity is {} selfId &&
-                    string.Equals(selfId.Name, targetId.Name, StringComparison.OrdinalIgnoreCase) {
-                    resolvedKey = ResolveInheritanceTargetAssembly(
-                        originKey,
-                        nil,
-                        topLevelName,
-                        typeName,
-                        parsedTargets,
-                        resolvedClosureTargets
-                    )
-                }
-                if resolvedKey == nil {
-                    let resolvedTarget = TryResolveCachedClosureTarget(
-                        origin,
-                        originKey,
-                        targetId,
-                        references,
-                        resolvedClosureTargets
-                    )
-                    if resolvedTarget != nil {
-                        EnqueueIfUnvalidated(resolvedTarget)
-                        let _ = ParseAssemblyMetadata(
-                            resolvedTarget.IdentityKey,
-                            resolvedTarget.Metadata,
-                            parsedTargets
-                        )
-                        var current = resolvedTarget
-                        for var hops = 0; hops <= MaxFixedArrayForwarderHops; hops++ {
-                            let curKey = current.IdentityKey
-                            if !parsedTargets.TryGetValue(curKey, out var curMeta) {
-                                break
-                            }
-                            if curMeta.DefinedFullNames.Contains(typeName) {
-                                resolvedKey = curKey
-                                break
-                            }
-                            if curMeta.Forwarders.TryGetValue(topLevelName, out var nextAsm) {
-                                let nextResolved = TryResolveCachedClosureTarget(
-                                    current.LoadedAssembly ?? origin,
-                                    curKey,
-                                    nextAsm,
-                                    references,
-                                    resolvedClosureTargets
-                                )
-                                if nextResolved == nil {
-                                    break
-                                }
-                                EnqueueIfUnvalidated(nextResolved)
-                                let _ = ParseAssemblyMetadata(
-                                    nextResolved.IdentityKey,
-                                    nextResolved.Metadata,
-                                    parsedTargets
-                                )
-                                current = nextResolved
-                                continue
-                            }
+                let resolvedTarget = TryResolveSerializedClosureTarget(
+                    origin,
+                    originKey,
+                    asmInfo,
+                    references,
+                    resolvedClosureTargets
+                )
+                if resolvedTarget != nil {
+                    EnqueueIfUnvalidated(resolvedTarget)
+                    let _ = ParseAssemblyMetadata(resolvedTarget.IdentityKey, resolvedTarget.Metadata, parsedTargets)
+                    var current = resolvedTarget
+                    for var hops = 0; hops <= MaxFixedArrayForwarderHops; hops++ {
+                        let curKey = current.IdentityKey
+                        if !parsedTargets.TryGetValue(curKey, out var curMeta) {
                             break
                         }
+                        if curMeta.DefinedFullNames.Contains(typeName) {
+                            resolvedKey = curKey
+                            break
+                        }
+                        if curMeta.Forwarders.TryGetValue(topLevelName, out var nextAsm) {
+                            let nextResolved = TryResolveCachedClosureTarget(
+                                current.LoadedAssembly ?? origin,
+                                curKey,
+                                nextAsm,
+                                references,
+                                resolvedClosureTargets
+                            )
+                            if nextResolved == nil {
+                                break
+                            }
+                            EnqueueIfUnvalidated(nextResolved)
+                            let _ = ParseAssemblyMetadata(
+                                nextResolved.IdentityKey,
+                                nextResolved.Metadata,
+                                parsedTargets
+                            )
+                            current = nextResolved
+                            continue
+                        }
+                        break
                     }
                 }
             }
@@ -1548,29 +1517,15 @@ partial class Binder {
                         throw BadImageFormatException("invalid serialized array rank in custom attribute")
                     }
                 }
-                if node.AssemblyName is {} asmInfo {
-                    var parsedAsm AssemblyName? = nil
-                    try {
-                        parsedAsm = asmInfo.ToAssemblyName()
-                    } catch (Exception) {
-                        throw BadImageFormatException("invalid serialized assembly name in custom attribute")
-                    }
-                    if parsedAsm != nil && parsedAsm.Name is {} simpleName && simpleName.Length > 0 {
-                        let targetId = AssemblyIdentity(
-                            simpleName,
-                            parsedAsm.Version ?? Version(0, 0, 0, 0),
-                            parsedAsm.CultureName ?? string.Empty,
-                            ImmutableArray.Create(parsedAsm.GetPublicKeyToken() ?? Array.Empty[uint8]())
-                        )
-                        if TryResolveCachedClosureTarget(
-                            origin,
-                            originKey,
-                            targetId,
-                            references,
-                            resolvedClosureTargets
-                        ) is {} resolved {
-                            EnqueueIfUnvalidated(resolved)
-                        }
+                if node.AssemblyName is {} asmInfo && !string.IsNullOrEmpty(asmInfo.Name) {
+                    if TryResolveSerializedClosureTarget(
+                        origin,
+                        originKey,
+                        asmInfo,
+                        references,
+                        resolvedClosureTargets
+                    ) is {} resolved {
+                        EnqueueIfUnvalidated(resolved)
                     }
                 }
                 if node.IsConstructedGenericType {
@@ -1624,6 +1579,41 @@ partial class Binder {
         private const MaxFixedArrayNestingDepth int32 = 256
         private const MaxFixedArraySignatureDepth int32 = 256
         private const MaxFixedArraySignatureNodes int32 = 16384
+
+        private func TryResolveSerializedClosureTarget(
+            origin Assembly,
+            originKey string,
+            asmInfo System.Reflection.Metadata.AssemblyNameInfo,
+            references ReferenceResolver,
+            resolvedCache Dictionary[
+                (OriginKey string, Target AssemblyIdentity),
+                ReferenceResolver.ResolvedForwarderTarget?
+            ]
+        ) ReferenceResolver.ResolvedForwarderTarget? {
+            let foundTarget = references.TryResolveSerializedAssemblyTarget(
+                origin,
+                asmInfo,
+                out var found,
+                out var resolvedFullIdentity,
+                out var missingImage,
+                out var identityRejected
+            )
+            if missingImage {
+                throw InvalidDataException("fixed-array contract metadata image is unavailable")
+            }
+            if identityRejected {
+                throw InvalidDataException(
+                    "unresolved fixed-array assembly reference (incompatible assembly identity): " + asmInfo.Name
+                )
+            }
+            if !foundTarget || found == nil {
+                return nil
+            }
+            if resolvedFullIdentity != nil {
+                resolvedCache[(originKey, resolvedFullIdentity)] = found
+            }
+            return found
+        }
 
         private func TryResolveCachedClosureTarget(
             origin Assembly,

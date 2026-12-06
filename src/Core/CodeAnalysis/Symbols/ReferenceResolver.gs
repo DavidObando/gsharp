@@ -345,6 +345,77 @@ class ReferenceResolver : IDisposable {
         @NotNullWhen(true) out resolved ResolvedForwarderTarget?,
         out missingImage bool,
         out identityRejected bool
+    ) bool -> TryResolveForwarderTargetCore(
+        origin,
+        targetIdentity,
+        matchCulture: true,
+        matchPublicKeyToken: true,
+        out resolved,
+        out missingImage,
+        out identityRejected
+    )
+
+    internal func TryResolveSerializedAssemblyTarget(
+        origin Assembly,
+        asmInfo System.Reflection.Metadata.AssemblyNameInfo,
+        @NotNullWhen(true) out resolved ResolvedForwarderTarget?,
+        out resolvedFullIdentity AssemblyIdentity?,
+        out missingImage bool,
+        out identityRejected bool
+    ) bool {
+        resolved = nil
+        resolvedFullIdentity = nil
+        missingImage = false
+        identityRejected = false
+        let simpleName = asmInfo.Name
+        if string.IsNullOrEmpty(simpleName) {
+            return false
+        }
+        let matchCulture = asmInfo.CultureName != nil
+        let matchPublicKeyToken = !asmInfo.PublicKeyOrToken.IsDefault
+        var resolvedPkt = ImmutableArray[uint8].Empty
+        if matchPublicKeyToken {
+            var parsedAsm AssemblyName? = nil
+            try {
+                parsedAsm = asmInfo.ToAssemblyName()
+            } catch (Exception) {
+                throw BadImageFormatException("invalid serialized assembly name in custom attribute")
+            }
+            if parsedAsm?.GetPublicKeyToken() is {} tokenBytes && tokenBytes.Length > 0 {
+                resolvedPkt = ImmutableArray.Create(tokenBytes)
+            }
+        }
+        let targetIdentity = AssemblyIdentity(
+            simpleName,
+            asmInfo.Version ?? Version(0, 0, 0, 0),
+            asmInfo.CultureName ?? string.Empty,
+            resolvedPkt
+        )
+        if !TryResolveForwarderTargetCore(
+            origin,
+            targetIdentity,
+            matchCulture,
+            matchPublicKeyToken,
+            out var found,
+            out missingImage,
+            out identityRejected
+        ) ||
+            found == nil {
+            return false
+        }
+        resolved = found
+        resolvedFullIdentity = found.Metadata.Read((reader MetadataReader) -> AssemblyIdentity.FromDefinition(reader))
+        return true
+    }
+
+    private func TryResolveForwarderTargetCore(
+        origin Assembly,
+        targetIdentity AssemblyIdentity,
+        matchCulture bool,
+        matchPublicKeyToken bool,
+        @NotNullWhen(true) out resolved ResolvedForwarderTarget?,
+        out missingImage bool,
+        out identityRejected bool
     ) bool {
         resolved = nil
         missingImage = false
@@ -384,7 +455,12 @@ class ReferenceResolver : IDisposable {
             return false
         }
         if originContext != nil {
-            let inOrigin = SelectLoaderCompatibleAssembly(originContext.Assemblies, targetIdentity)
+            let inOrigin = SelectLoaderCompatibleAssembly(
+                originContext.Assemblies,
+                targetIdentity,
+                matchCulture,
+                matchPublicKeyToken
+            )
             if inOrigin != nil {
                 if !TryCaptureLoadedAssemblyMetadata(inOrigin, out var originMetadata) {
                     missingImage = true
@@ -411,7 +487,12 @@ class ReferenceResolver : IDisposable {
             ) &&
                 probedPath != nil {
                 if hostReused != nil {
-                    if !IsLoaderCompatibleAssemblyIdentity(hostReused.GetName(), targetIdentity) {
+                    if !IsLoaderCompatibleAssemblyIdentity(
+                        hostReused.GetName(),
+                        targetIdentity,
+                        matchCulture,
+                        matchPublicKeyToken
+                    ) {
                         identityRejected = true
                         return false
                     }
@@ -436,7 +517,9 @@ class ReferenceResolver : IDisposable {
                     probedIdentity.Version,
                     probedIdentity.CultureName,
                     probedIdentity.PublicKeyToken.AsSpan(),
-                    targetIdentity
+                    targetIdentity,
+                    matchCulture,
+                    matchPublicKeyToken
                 ) {
                     identityRejected = true
                     return false
@@ -456,7 +539,13 @@ class ReferenceResolver : IDisposable {
                 originContext,
                 AssemblyLoadContext.Default
             ) {
-                let loadedInOrigin = TryLoadFromContext(originContext, targetIdentity, out var customRejected)
+                let loadedInOrigin = TryLoadFromContext(
+                    originContext,
+                    targetIdentity,
+                    matchCulture,
+                    matchPublicKeyToken,
+                    out var customRejected
+                )
                 if loadedInOrigin == nil {
                     identityRejected = customRejected
                     return false
@@ -479,7 +568,12 @@ class ReferenceResolver : IDisposable {
         // CoreCLR falls back to AssemblyLoadContext.Default when a custom context does not supply the assembly.
         var inDefault Assembly? = nil
         if !object.ReferenceEquals(originContext, AssemblyLoadContext.Default) {
-            inDefault = SelectLoaderCompatibleAssembly(AssemblyLoadContext.Default.Assemblies, targetIdentity)
+            inDefault = SelectLoaderCompatibleAssembly(
+                AssemblyLoadContext.Default.Assemblies,
+                targetIdentity,
+                matchCulture,
+                matchPublicKeyToken
+            )
             if inDefault == nil &&
                 HasSameSimpleNameAssembly(AssemblyLoadContext.Default.Assemblies, targetIdentity.Name) {
                 identityRejected = true
@@ -487,7 +581,13 @@ class ReferenceResolver : IDisposable {
             }
         }
         if inDefault == nil {
-            inDefault = TryLoadFromContext(AssemblyLoadContext.Default, targetIdentity, out var defaultRejected)
+            inDefault = TryLoadFromContext(
+                AssemblyLoadContext.Default,
+                targetIdentity,
+                matchCulture,
+                matchPublicKeyToken,
+                out var defaultRejected
+            )
             if inDefault == nil && defaultRejected {
                 identityRejected = true
                 return false
@@ -514,20 +614,24 @@ class ReferenceResolver : IDisposable {
     private func TryLoadFromContext(
         context AssemblyLoadContext,
         targetIdentity AssemblyIdentity,
+        matchCulture bool,
+        matchPublicKeyToken bool,
         out identityRejected bool
     ) Assembly? {
         identityRejected = false
         let assemblyName = AssemblyName(targetIdentity.Name)
-        assemblyName.Version = targetIdentity.Version
-        if targetIdentity.CultureName.Length > 0 {
+        if targetIdentity.Version != Version(0, 0, 0, 0) {
+            assemblyName.Version = targetIdentity.Version
+        }
+        if matchCulture {
             assemblyName.CultureName = targetIdentity.CultureName
         }
-        if !targetIdentity.PublicKeyToken.IsEmpty {
+        if matchPublicKeyToken && !targetIdentity.PublicKeyToken.IsEmpty {
             assemblyName.SetPublicKeyToken(targetIdentity.PublicKeyToken.ToArray())
         }
         try {
             let loaded = context.LoadFromAssemblyName(assemblyName)
-            if IsLoaderCompatibleAssemblyIdentity(loaded.GetName(), targetIdentity) {
+            if IsLoaderCompatibleAssemblyIdentity(loaded.GetName(), targetIdentity, matchCulture, matchPublicKeyToken) {
                 return loaded
             }
             identityRejected = true
@@ -562,12 +666,14 @@ class ReferenceResolver : IDisposable {
 
     private func SelectLoaderCompatibleAssembly(
         candidates IEnumerable[Assembly],
-        targetIdentity AssemblyIdentity
+        targetIdentity AssemblyIdentity,
+        matchCulture bool = true,
+        matchPublicKeyToken bool = true
     ) Assembly? {
         var compatible Assembly? = nil
         for candidate in candidates {
             let candidateName = candidate.GetName()
-            if !IsLoaderCompatibleAssemblyIdentity(candidateName, targetIdentity) {
+            if !IsLoaderCompatibleAssemblyIdentity(candidateName, targetIdentity, matchCulture, matchPublicKeyToken) {
                 continue
             }
             let actualVersion = candidateName.Version ?? Version(0, 0, 0, 0)
@@ -579,13 +685,19 @@ class ReferenceResolver : IDisposable {
         return compatible
     }
 
-    private func IsLoaderCompatibleAssemblyIdentity(actual AssemblyName, expected AssemblyIdentity) bool ->
-    IsLoaderCompatibleIdentity(
+    private func IsLoaderCompatibleAssemblyIdentity(
+        actual AssemblyName,
+        expected AssemblyIdentity,
+        matchCulture bool = true,
+        matchPublicKeyToken bool = true
+    ) bool -> IsLoaderCompatibleIdentity(
         actual.Name,
         actual.Version,
         actual.CultureName,
         (actual.GetPublicKeyToken() ?? Array.Empty[uint8]()).AsSpan(),
-        expected
+        expected,
+        matchCulture,
+        matchPublicKeyToken
     )
 
     private func IsLoaderCompatibleIdentity(
@@ -593,7 +705,9 @@ class ReferenceResolver : IDisposable {
         actualVersion Version?,
         actualCulture string?,
         actualPublicKeyToken ReadOnlySpan[uint8],
-        expected AssemblyIdentity
+        expected AssemblyIdentity,
+        matchCulture bool = true,
+        matchPublicKeyToken bool = true
     ) bool {
         if !string.Equals(actualName, expected.Name, StringComparison.OrdinalIgnoreCase) {
             return false
@@ -602,11 +716,16 @@ class ReferenceResolver : IDisposable {
         if version < expected.Version {
             return false
         }
-        let culture = actualCulture ?? string.Empty
-        if !string.Equals(culture, expected.CultureName, StringComparison.OrdinalIgnoreCase) {
+        if matchCulture {
+            let culture = actualCulture ?? string.Empty
+            if !string.Equals(culture, expected.CultureName, StringComparison.OrdinalIgnoreCase) {
+                return false
+            }
+        }
+        if matchPublicKeyToken && !actualPublicKeyToken.SequenceEqual(expected.PublicKeyToken.AsSpan()) {
             return false
         }
-        return actualPublicKeyToken.SequenceEqual(expected.PublicKeyToken.AsSpan())
+        return true
     }
 
     /// Gets or sets the simple name of the assembly currently being compiled.
