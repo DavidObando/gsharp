@@ -1639,7 +1639,16 @@ partial class Binder {
             if resolvedCache.TryGetValue(cacheKey, out var cached) {
                 return cached
             }
-            let resolved = if references.TryResolveForwarderTarget(origin, targetIdentity, out var found, out _) {
+            let foundTarget = references.TryResolveForwarderTarget(
+                origin,
+                targetIdentity,
+                out var found,
+                out var missingImage
+            )
+            if missingImage {
+                throw InvalidDataException("fixed-array contract metadata image is unavailable")
+            }
+            let resolved = if foundTarget {
                 found
             } else {
                 nil

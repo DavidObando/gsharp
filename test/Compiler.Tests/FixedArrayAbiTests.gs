@@ -7520,6 +7520,205 @@ return 0;
         Assert.Contains("OK:OldHostApi:NewPrivateApi", output, StringComparison.Ordinal)
     }
 
+    @Fact
+    func RegisteredExternalMlcLocalApiWithDependencyCycleFailsClosedBeforeReflection() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let cycleAPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "ExtDepCycleA.dll"),
+            "ExtDepCycleA",
+            "ExtDepCycleB",
+            "",
+            "ExtDepCycleType",
+            false
+        )
+        let cycleBPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(fixture.Directory, "ExtDepCycleB.dll"),
+            "ExtDepCycleB",
+            "ExtDepCycleA",
+            "",
+            "ExtDepCycleType",
+            false
+        )
+        let hostPath = Path.Combine(fixture.Directory, "ExtLocalApiHost.dll")
+        EmitSyntheticMarkedLocalApiFieldRefAssembly(hostPath, "ExtLocalApiHost", "ExtDepCycleA", "ExtDepCycleType")
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var _ = typeof(Gsharp.Values.Slice<int>).Assembly;
+var tpaPaths = ReferenceResolver.HostTrustedPlatformAssemblyPaths().ToList();
+tpaPaths.Add(args[0]);
+tpaPaths.Add(args[1]);
+tpaPaths.Add(args[2]);
+using var mlc = new MetadataLoadContext(new PathAssemblyResolver(tpaPaths));
+var hostBytes = File.ReadAllBytes(args[0]);
+var externalHost = mlc.LoadFromByteArray(hostBytes);
+var reg = typeof(ReferenceResolver).GetMethod("RegisterAssemblyImage", BindingFlags.Static | BindingFlags.NonPublic)!;
+reg.Invoke(null, new object[] { externalHost, hostBytes });
+var snapshot = ReferenceResolver.CaptureHostAssemblies().Append(externalHost).ToImmutableArray();
+using var resolver = ReferenceResolver.WithRuntimeReferences(null, snapshot);
+var compilation = new Compilation(
+    resolver,
+    SyntaxTree.Parse(SourceText.From("package ExtLocalDepCycleConsumer\nfunc Main() { }\n"))
+);
+using var image = new MemoryStream();
+var result = compilation.Emit(image);
+if (result.Success) {
+    Console.WriteLine("UNEXPECTED_SUCCESS");
+    return 0;
+}
+foreach (var diagnostic in result.Diagnostics) {
+    Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Location.Span.Start}:{diagnostic.Message}");
+}
+return 1;
+`, "ExtLocalDepCycleChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{hostPath, cycleAPath, cycleBPath}
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
+        Assert.Contains("metadata image is unavailable", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func UnmarkedFacadeWithCorruptBesideTargetDoesNotBreakUnrelatedTypeLookup() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let besideDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "corrupt-beside")).FullName
+        let targetPath = Path.Combine(besideDir, "CorruptBesideTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+public static class CorruptTargetApi {
+    public static int Value() => 1;
+}
+`, "CorruptBesideTarget"), targetPath)
+        let facadePath = Path.Combine(besideDir, "CorruptBesideFacade.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Runtime.CompilerServices;
+[assembly: TypeForwardedTo(typeof(CorruptTargetApi))]
+`, "CorruptBesideFacade", targetPath), facadePath)
+        File.WriteAllBytes(targetPath, []uint8{0x00, 0x01, 0x02, 0x03})
+        using let resolver = ReferenceResolver.WithRuntimeReferences(
+            []string{facadePath},
+            ReferenceResolver.CaptureHostAssemblies()
+        )
+        Assert.True(resolver.TryResolveType("System.String", out var strType))
+        Assert.Equal("System.String", strType.FullName)
+        Assert.False(resolver.TryResolveType("CorruptTargetApi", out _))
+    }
+
+    private func EmitSyntheticMarkedLocalApiFieldRefAssembly(
+        outputPath string,
+        assemblyName string,
+        depAssemblyName string,
+        depTypeName string
+    ) {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let depRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString(depAssemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let depTypeRef = metadata.AddTypeReference(depRef, default(StringHandle), metadata.GetOrAddString(depTypeName))
+        let asmMetadataAttrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let asmMetadataCtorSig = BlobBuilder()
+        BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let asmMetadataCtorRef = metadata.AddMemberReference(
+            asmMetadataAttrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(asmMetadataCtorSig)
+        )
+        let capabilityBlob = BlobBuilder()
+        capabilityBlob.WriteUInt16(1)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        capabilityBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtorRef, metadata.GetOrAddBlob(capabilityBlob))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let fieldSig = BlobBuilder()
+        fieldSig.WriteByte(0x06)
+        fieldSig.WriteByte(0x12)
+        fieldSig.WriteCompressedInteger((MetadataTokens.GetRowNumber(depTypeRef) << 2) | 1)
+        let fieldHandle = metadata.AddFieldDefinition(
+            FieldAttributes.Public | FieldAttributes.Static,
+            metadata.GetOrAddString("Value"),
+            metadata.GetOrAddBlob(fieldSig)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("LocalApi"),
+            objectRef,
+            fieldHandle,
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+    }
+
     private func EmitSyntheticMultiModuleManifestAssembly(outputPath string, assemblyName string) {
         let metadata = MetadataBuilder()
         metadata.AddModule(

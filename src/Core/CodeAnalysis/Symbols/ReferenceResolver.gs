@@ -4318,14 +4318,23 @@ class ReferenceResolver : IDisposable {
                     targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
                     scopedKnown[lookupKey] = targetNames
                 } else if driverAlc?.TryReadProbedTargetMetadata(target, out var reusedFromHost) is {} probedMeta {
-                    if !probedMeta.Read(
-                        (reader MetadataReader) -> MetadataTypeNameReader.TryReadAllNames(
-                            reader,
-                            defined,
-                            forwarded,
-                            publicNested
+                    var readOk = false
+                    try {
+                        readOk = probedMeta.Read(
+                            (reader MetadataReader) -> MetadataTypeNameReader.TryReadAllNames(
+                                reader,
+                                defined,
+                                forwarded,
+                                publicNested
+                            )
                         )
-                    ) {
+                    } catch (ex Exception) when ex is BadImageFormatException ||
+                        ex is InvalidDataException ||
+                        ex is IOException ||
+                        ex is InvalidOperationException {
+                        return nil
+                    }
+                    if !readOk {
                         return nil
                     }
                     targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, nil)
