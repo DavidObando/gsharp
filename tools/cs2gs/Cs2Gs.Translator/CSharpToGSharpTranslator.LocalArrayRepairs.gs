@@ -998,7 +998,11 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let unwrapped = UnwrapParenthesesAndSuppressions(expression)
-            if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) || translated is DefaultValueExpression {
+            if unwrapped == nil ||
+                (
+                unwrapped is LiteralExpressionSyntax lit &&
+                    (lit.IsKind(SyntaxKind.NullLiteralExpression) || lit.IsKind(SyntaxKind.DefaultLiteralExpression))
+            ) {
                 return false
             }
             let immutableArrayDef = this
@@ -1057,7 +1061,6 @@ partial class CSharpToGSharpTranslator {
                 sourceElement.TypeKind == TypeKind.Error ||
                 sourceElement.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
                 !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(sourceElement) ||
-                (sourceElement is ITypeParameterSymbol sourceTp && !sourceTp.HasReferenceTypeConstraint) ||
                 this.ObliviousValuePositions(expression)?.Nullable.Contains("0") == true {
                 return false
             }

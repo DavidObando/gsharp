@@ -676,6 +676,86 @@ public static class P
         )
     }
 
+    @Fact
+    func ImmutableArray_TypedDefaultAndClassConstrainedTypeParameter_EmitsCastUpAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+#nullable enable
+using System;
+using System.Collections.Immutable;
+
+public class Node
+{
+    public readonly string Name;
+    public Node(string name) { Name = name; }
+}
+
+public sealed class LeafNode : Node
+{
+    public LeafNode(string name) : base(name) { }
+}
+
+public static class P
+{
+    private static int Take(ImmutableArray<string?> items)
+        => items.IsDefault ? -1 : items.Length;
+
+    private static int TakeNodes<T>(ImmutableArray<T?> items) where T : Node
+        => items.IsDefault ? -1 : items.Length;
+
+    private static int Forward<T>(ImmutableArray<T> items) where T : Node
+        => TakeNodes<T>(items);
+
+    public static void Main()
+    {
+        var defCount = Take(default(ImmutableArray<string>));
+        var nodeCount = Forward(ImmutableArray.Create(new LeafNode("a"), new LeafNode("b")));
+        Console.Write($"{defCount}|{nodeCount}");
+    }
+}
+`, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Enable)
+    }
+
+    @Fact
+    func FixedNonNullResultSink_NullAndTaskLambdaSeeds_PreserveNonNullContractAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Threading.Tasks;
+
+#nullable enable
+public static class EnabledSinks
+{
+    public static string? Missing(bool present) => present ? "hit" : null;
+
+    public static bool IsCompleted(Task<string> task) => task.IsCompleted;
+
+    public static async Task<string> ReadStrict(Task<string> task) => await task;
+
+#pragma warning disable CS8625
+    public static Task<string> ReturnNullTask()
+        => Task.FromResult<string>(null);
+#pragma warning restore CS8625
+}
+
+#nullable disable
+public static class P
+{
+    private static async Task<T> Wrap<T>(Func<T> factory)
+    {
+        await Task.Yield();
+        return factory();
+    }
+
+    public static void Main()
+    {
+        var fromNullArg = EnabledSinks.IsCompleted(Task.FromResult<string>(null));
+        var fromNullRet = EnabledSinks.IsCompleted(EnabledSinks.ReturnNullTask());
+        var fromLambdaArg = EnabledSinks.ReadStrict(Wrap<string>(() => EnabledSinks.Missing(true))).GetAwaiter().GetResult();
+        Console.Write($"{fromNullArg}|{fromNullRet}|{fromLambdaArg}");
+    }
+}
+`, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
     shared {
         private func Translate(source string)(Printed string, Diagnostics IReadOnlyList[TranslationDiagnostic]) {
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("Source.cs", source)})
