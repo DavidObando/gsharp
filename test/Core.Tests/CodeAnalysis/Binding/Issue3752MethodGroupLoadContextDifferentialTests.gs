@@ -110,6 +110,9 @@ import System
             Add("static-projected-both-positions", `func probe() {
     let g (Type) -> Type? = Nullable.GetUnderlyingType
 }`, "<none>")
+            Add("static-projected-nullable-input", `func probe() {
+    let g (Type?) -> TypeCode = Type.GetTypeCode
+}`, "<none>")
             Add("static-projected-nullable-spelling", `func probe(t Type) {
     let g (Type?) -> bool = t.IsAssignableFrom
 }`, "<none>")

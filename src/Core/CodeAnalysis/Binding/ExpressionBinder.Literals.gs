@@ -1112,12 +1112,28 @@ internal partial class ExpressionBinder {
         } else {
             0
         }
+        let declaringOwnerType TypeSymbol? = if !closesReceiver {
+            let rawOwner = group.Receiver?.Type ?? group.DeclaringTypeSymbol
+            if rawOwner is ByRefTypeSymbol byRefOwner {
+                byRefOwner.PointeeType
+            } else {
+                rawOwner
+            }
+        } else {
+            default(TypeSymbol?)
+        }
         let parameterTypes = [methodParameters.Length - offset]TypeSymbol
         for var i = offset; i < methodParameters.Length; i++ {
-            parameterTypes[i - offset] = ClrNullability.GetParameterTypeSymbol(methodParameters[i])
+            parameterTypes[i - offset] = if declaringOwnerType != nil {
+                MemberLookup.GetClrMethodParameterTypeSymbol(declaringOwnerType, method, i)
+            } else {
+                ClrNullability.GetParameterTypeSymbol(methodParameters[i])
+            }
         }
         let returnType = if method.ReturnType.IsSameAs(typeof(Void)) {
             TypeSymbol.Void
+        } else if declaringOwnerType != nil {
+            MemberLookup.GetClrMethodReturnTypeSymbol(declaringOwnerType, method)
         } else {
             ClrNullability.GetReturnTypeSymbol(method)
         }
