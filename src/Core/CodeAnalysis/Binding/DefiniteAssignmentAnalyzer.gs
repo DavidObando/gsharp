@@ -249,6 +249,16 @@ internal shared class DefiniteAssignmentAnalyzer {
                 switch node {
                     case literal is BoundFunctionLiteralExpression {
                         {
+                            if literal.ClosedFirstArgument is {} closedArg {
+                                DefiniteAssignmentAnalyzer.ProcessExpression(
+                                    closedArg,
+                                    assigned,
+                                    diagnostics,
+                                    pointerAliases,
+                                    tracked,
+                                    flowContext
+                                )
+                            }
                             if diagnostics == nil {
                                 return
                             }

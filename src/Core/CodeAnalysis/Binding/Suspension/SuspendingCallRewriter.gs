@@ -244,16 +244,23 @@ internal class SuspendingCallRewriter : BoundTreeRewriter {
         let capturedContext = Ambient ?? runtime.BindContextNone()
         inner.lexicalContext = capturedContext
         let body = cast[BoundBlockStatement](inner.RewriteStatement(node.Body))
-        if object.ReferenceEquals(body, node.Body) {
+        let closedArg BoundExpression? = if node.ClosedFirstArgument != nil {
+            RewriteExpression(node.ClosedFirstArgument)
+        } else {
+            default(BoundExpression?)
+        }
+        if object.ReferenceEquals(body, node.Body) && object.ReferenceEquals(closedArg, node.ClosedFirstArgument) {
             return node
         }
         var capturedVariables = node.CapturedVariables
-        for variable in GoCapturedVariableCollector.CollectCapturedVariables(capturedContext) {
-            if !capturedVariables.Contains(variable) {
-                capturedVariables = capturedVariables.Add(variable)
+        if !object.ReferenceEquals(body, node.Body) {
+            for variable in GoCapturedVariableCollector.CollectCapturedVariables(capturedContext) {
+                if !capturedVariables.Contains(variable) {
+                    capturedVariables = capturedVariables.Add(variable)
+                }
             }
         }
-        return BoundFunctionLiteralExpression(node.Syntax, node.Function, node.FunctionType, body, capturedVariables)
+        return node.WithRewritten(body, capturedVariables, closedArg)
     }
 
     /// ```xmldoc

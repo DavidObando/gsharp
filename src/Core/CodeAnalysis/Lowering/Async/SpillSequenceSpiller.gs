@@ -1268,6 +1268,18 @@ shared class SpillSequenceSpiller {
                 case condAddr is BoundConditionalAddressExpression {
                     return SpillConditionalAddress(condAddr)
                 }
+                case literal is BoundFunctionLiteralExpression {
+                    if literal.ClosedFirstArgument is not{} closedArg {
+                        return Trivial(literal)
+                    }
+                    let spilledClosed = SpillExpression(closedArg)
+                    return BoundSpillSequenceExpression(
+                        nil,
+                        spilledClosed.Locals,
+                        spilledClosed.SideEffects,
+                        literal.WithRewritten(literal.Body, literal.CapturedVariables, spilledClosed.Value)
+                    )
+                }
                 case BoundLiteralExpression,
                 BoundUtf8StringExpression,
                 BoundPatternOperandExpression,
@@ -1279,7 +1291,6 @@ shared class SpillSequenceSpiller {
                 BoundFunctionPointerFromMethodExpression,
                 BoundMethodGroupExpression,
                 BoundClrMethodGroupExpression,
-                BoundFunctionLiteralExpression,
                 BoundErrorExpression,
                 BoundSpillSequenceExpression,
                 BoundStateMachineAwaitOnCompleted,

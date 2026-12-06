@@ -23,17 +23,18 @@ internal abstract class NestedFunctionBodyRewriter : BoundTreeRewriter {
     /// ```
     protected open override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
         let body = cast[BoundBlockStatement](this.RewriteStatement(node.Body))
-        if object.ReferenceEquals(body, node.Body) {
+        let closedArg BoundExpression? = if node.ClosedFirstArgument != nil {
+            this.RewriteExpression(node.ClosedFirstArgument)
+        } else {
+            default(BoundExpression?)
+        }
+        if object.ReferenceEquals(body, node.Body) && object.ReferenceEquals(closedArg, node.ClosedFirstArgument) {
             return node
         }
-        BodyFacts.PreserveContainsYield(node.Body, body)
-        return BoundFunctionLiteralExpression(
-            node.Syntax,
-            node.Function,
-            node.FunctionType,
-            body,
-            node.CapturedVariables
-        )
+        if !object.ReferenceEquals(body, node.Body) {
+            BodyFacts.PreserveContainsYield(node.Body, body)
+        }
+        return node.WithRewritten(body, node.CapturedVariables, closedArg)
     }
 
     /// ```xmldoc

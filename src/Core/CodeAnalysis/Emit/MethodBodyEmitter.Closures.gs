@@ -92,7 +92,8 @@ internal partial class MethodBodyEmitter {
                 this.EmitFunctionLiteral(
                     literal,
                     overrideDelegateType: nil,
-                    symbolicDelegateCtorRef: symbolicTargetCtorRef
+                    symbolicDelegateCtorRef: symbolicTargetCtorRef,
+                    symbolicDelegateTypeRef: symbolicTargetTypeRef
                 )
                 return
             }
@@ -292,7 +293,11 @@ internal partial class MethodBodyEmitter {
         // non-generic delegate uses the bare `.ctor` MethodDef handle.
         let ctorHandle = this.outer.userTokens.ResolveDelegateCtorToken(targetDelegate)
         if source is BoundFunctionLiteralExpression literal {
-            this.EmitFunctionLiteralToNamedDelegate(literal, ctorHandle)
+            this.EmitFunctionLiteralToNamedDelegate(
+                literal,
+                ctorHandle,
+                this.outer.memberRefs.GetElementTypeToken(targetDelegate)
+            )
             return
         }
         if source is BoundMethodGroupExpression methodGroup {
@@ -362,7 +367,8 @@ internal partial class MethodBodyEmitter {
     /// the same way primary-ctor field stores did before the #2338 fix.
     private func EmitFunctionLiteralToNamedDelegate(
         literal BoundFunctionLiteralExpression,
-        delegateCtorHandle EntityHandle
+        delegateCtorHandle EntityHandle,
+        delegateTypeHandle EntityHandle
     ) {
         if this.outer.closures.ClosureInfos.TryGetValue(literal, out var closure) {
             if !this.outer.cache.ClassCtorHandles.TryGetValue(closure.ClassSym, out var closureCtor) {
@@ -446,12 +452,31 @@ internal partial class MethodBodyEmitter {
                 "Function literal '${literal.Function.Name}' captures outer variables; closure emit fell through synthesis."
             )
         }
-        if !this.outer.cache.FunctionHandles.TryGetValue(literal.Function, out _) {
-            throw InvalidOperationException("Function literal '${literal.Function.Name}' has no emitted MethodDef.")
+        let targetFunction = if this.outer.canonicalAdapterFunctions.TryGetValue(literal.Function, out var canonical) {
+            canonical
+        } else {
+            literal.Function
+        }
+        if !this.outer.cache.FunctionHandles.TryGetValue(targetFunction, out _) &&
+            !this.outer.cache.MethodHandles.TryGetValue(targetFunction, out _) {
+            throw InvalidOperationException("Function literal '${targetFunction.Name}' has no emitted MethodDef.")
+        }
+        let ftnToken = this
+            .outer
+            .userTokens
+            .ResolveFunctionLiteralFtnToken(targetFunction, out var staticHostDeclaringHandle)
+        if literal.ClosedFirstArgument is {} closedReceiver {
+            this.EmitClosedStaticMethodGroup(
+                closedReceiver,
+                ftnToken,
+                delegateTypeHandle,
+                declaringTypeHandle: staticHostDeclaringHandle
+            )
+            return
         }
         this.il.OpCode(ILOpCode.Ldnull)
         this.il.OpCode(ILOpCode.Ldftn)
-        this.il.Token(this.outer.userTokens.ResolveLambdaFunctionFtnToken(literal.Function))
+        this.il.Token(ftnToken)
         this.il.OpCode(ILOpCode.Newobj)
         this.il.Token(delegateCtorHandle)
     }
@@ -640,7 +665,8 @@ internal partial class MethodBodyEmitter {
             this.EmitFunctionLiteral(
                 literalHandler,
                 overrideDelegateType: nil,
-                symbolicDelegateCtorRef: this.outer.memberRefs.GetConstructedDelegateCtorRef(symbolicDelegate)
+                symbolicDelegateCtorRef: this.outer.memberRefs.GetConstructedDelegateCtorRef(symbolicDelegate),
+                symbolicDelegateTypeRef: this.outer.memberRefs.GetTypeOfToken(symbolicDelegate)
             )
         } else if node.Handler is BoundFunctionLiteralExpression literalHandlerWithClrType &&
             node.EventType?.ClrType != nil {
@@ -818,7 +844,8 @@ internal partial class MethodBodyEmitter {
     private func EmitFunctionLiteral(
         literal BoundFunctionLiteralExpression,
         overrideDelegateType Type?,
-        symbolicDelegateCtorRef EntityHandle?
+        symbolicDelegateCtorRef EntityHandle?,
+        symbolicDelegateTypeRef EntityHandle? = nil
     ) {
         if this.outer.closures.ClosureInfos.TryGetValue(literal, out var closure) {
             // Capture-bearing literal: instantiate the closure class,
@@ -945,12 +972,44 @@ internal partial class MethodBodyEmitter {
                 "Function literal '${literal.Function.Name}' captures outer variables; closure emit fell through synthesis."
             )
         }
-        if !this.outer.cache.FunctionHandles.TryGetValue(literal.Function, out _) {
-            throw InvalidOperationException("Function literal '${literal.Function.Name}' has no emitted MethodDef.")
+        let targetFunction = if this.outer.canonicalAdapterFunctions.TryGetValue(literal.Function, out var canonical) {
+            canonical
+        } else {
+            literal.Function
+        }
+        if !this.outer.cache.FunctionHandles.TryGetValue(targetFunction, out _) &&
+            !this.outer.cache.MethodHandles.TryGetValue(targetFunction, out _) {
+            throw InvalidOperationException("Function literal '${targetFunction.Name}' has no emitted MethodDef.")
+        }
+        let ftnToken = this
+            .outer
+            .userTokens
+            .ResolveFunctionLiteralFtnToken(targetFunction, out var staticHostDeclaringHandle)
+        if literal.ClosedFirstArgument is {} closedReceiver {
+            let closedDelegateTypeHandle = if symbolicDelegateTypeRef is {} explicitDelegateTypeHandle {
+                explicitDelegateTypeHandle
+            } else if overrideDelegateType == nil &&
+                (
+                literal.FunctionType.ClrType == nil ||
+                    this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(literal.FunctionType)
+            ) {
+                this.outer.memberRefs.GetFunctionDelegateTypeSpec(literal.FunctionType)
+            } else {
+                let delegateType = overrideDelegateType ??
+                    this.outer.signatures.ResolveDelegateClrType(literal.FunctionType)
+                this.outer.memberRefs.GetTypeHandleForMember(delegateType)
+            }
+            this.EmitClosedStaticMethodGroup(
+                closedReceiver,
+                ftnToken,
+                closedDelegateTypeHandle,
+                declaringTypeHandle: staticHostDeclaringHandle
+            )
+            return
         }
         this.il.OpCode(ILOpCode.Ldnull)
         this.il.OpCode(ILOpCode.Ldftn)
-        this.il.Token(this.outer.userTokens.ResolveLambdaFunctionFtnToken(literal.Function))
+        this.il.Token(ftnToken)
         this.il.OpCode(ILOpCode.Newobj)
         // ADR-0087 §3 R6: see capture-bearing branch above — reified
         // ctor MemberRef when the function shape is type-parameter-bearing.
@@ -1125,7 +1184,8 @@ internal partial class MethodBodyEmitter {
         receiver BoundExpression,
         methodHandle EntityHandle,
         delegateTypeHandle EntityHandle,
-        importedMethod MethodInfo? = nil
+        importedMethod MethodInfo? = nil,
+        declaringTypeHandle EntityHandle? = nil
     ) {
         this.il.OpCode(ILOpCode.Ldtoken)
         this.il.Token(delegateTypeHandle)
@@ -1137,6 +1197,14 @@ internal partial class MethodBodyEmitter {
         }
         if importedMethod != nil {
             this.EmitMethodInfoLiteral(importedMethod, methodReference: methodHandle)
+        } else if declaringTypeHandle is {} genericDeclaringHandle {
+            this.il.OpCode(ILOpCode.Ldtoken)
+            this.il.Token(methodHandle)
+            this.il.OpCode(ILOpCode.Ldtoken)
+            this.il.Token(genericDeclaringHandle)
+            this.il.Call(this.outer.wellKnown.GetMethodFromHandleWithDeclaringTypeReference())
+            this.il.OpCode(ILOpCode.Castclass)
+            this.il.Token(this.outer.memberRefs.GetTypeReference(typeof(MethodInfo)))
         } else {
             this.il.OpCode(ILOpCode.Ldtoken)
             this.il.Token(methodHandle)

@@ -8,6 +8,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System.Collections.Immutable
+import System.Linq
 
 /// A bound function literal (Phase 4.7). Holds a synthesized
 /// (cref:FunctionSymbol) together with the bound body. The set of
@@ -96,4 +97,46 @@ class BoundFunctionLiteralExpression : BoundExpression {
     /// (cref:CapturedVariables) widens) does not report it a second
     /// time.
     internal prop EnclosingTypeParameterDiagnosticReported bool
+
+    /// Gets the reference-type receiver expression bound as argument 0 of a
+    /// closed static method-group adapter, or `null` for an ordinary literal.
+    internal prop ClosedFirstArgument BoundExpression? {
+        get;
+        init;
+    }
+
+    /// Gets a deterministic compilation-wide key for deduplicating identical
+    /// zero-capture method-group adapters so repeated conversions of the same
+    /// method preserve delegate equality and event unsubscription.
+    internal prop CanonicalAdapterKey string? {
+        get;
+        init;
+    }
+
+    /// Rebuilds this literal with rewritten body, capture list, or closed
+    /// first argument while preserving all adapter and binder metadata.
+    internal func WithRewritten(
+        body BoundBlockStatement,
+        capturedVariables ImmutableArray[VariableSymbol],
+        closedFirstArgument BoundExpression?
+    ) BoundFunctionLiteralExpression {
+        if object.ReferenceEquals(body, Body) && capturedVariables.SequenceEqual(CapturedVariables) &&
+            object.ReferenceEquals(closedFirstArgument, ClosedFirstArgument) {
+            return this
+        }
+        return BoundFunctionLiteralExpression(Syntax, Function, FunctionType, body, capturedVariables){
+            ClosedFirstArgument = closedFirstArgument,
+            CanonicalAdapterKey = CanonicalAdapterKey,
+            LoweredBody = if object.ReferenceEquals(body, Body) {
+                LoweredBody
+            } else {
+                default(BoundBlockStatement?)
+            },
+            DeferredExpressionTreeReturnValidation = DeferredExpressionTreeReturnValidation,
+            EnclosingTypeParameterOffender = EnclosingTypeParameterOffender,
+            EnclosingTypeParameterOffenderLocation = EnclosingTypeParameterOffenderLocation,
+            RequiresLexicalOwner = RequiresLexicalOwner,
+            EnclosingTypeParameterDiagnosticReported = EnclosingTypeParameterDiagnosticReported
+        }
+    }
 }

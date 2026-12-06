@@ -67,6 +67,9 @@ internal shared class GoCapturedVariableCollector {
             // which solves the identical transitive-capture problem for ordinary
             // (non-go) nested-lambda captures.
             if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument != nil {
+                    this.VisitExpression(literal.ClosedFirstArgument)
+                }
                 for nestedCapture in literal.CapturedVariables {
                     this.CaptureIfFree(nestedCapture)
                 }
