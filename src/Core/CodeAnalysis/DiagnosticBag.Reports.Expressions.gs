@@ -539,33 +539,14 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param expectedType The expected type.
     /// @param actualType The actual type.
     /// @param context The explicit call diagnostic context.
-    /// @param showInnerNullability When `true`, displays inner nullability annotations even when plain names differ.
     internal func ReportWrongArgumentType(
         location TextLocation,
         name string,
         expectedType TypeSymbol,
         actualType TypeSymbol,
-        context CallDiagnosticContext,
-        showInnerNullability bool = false
+        context CallDiagnosticContext
     ) {
-        ReportWrongArgumentTypeWithContext(location, name, expectedType, actualType, context, showInnerNullability)
-    }
-
-    internal func ReportWrongArgumentTypeWithInnerNullability(
-        location TextLocation,
-        name string,
-        expectedType TypeSymbol,
-        actualType TypeSymbol
-    ) {
-        let context = TryGetActiveCallDiagnosticContext(location)
-        ReportWrongArgumentTypeWithContext(
-            location,
-            name,
-            expectedType,
-            actualType,
-            context,
-            showInnerNullability: true
-        )
+        ReportWrongArgumentTypeWithContext(location, name, expectedType, actualType, context)
     }
 
     private func ReportWrongArgumentTypeWithContext(
@@ -573,8 +554,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         name string,
         expectedType TypeSymbol,
         actualType TypeSymbol,
-        context CallDiagnosticContext?,
-        showInnerNullability bool = false
+        context CallDiagnosticContext?
     ) {
         let properties = DiagnosticPayloads.ForArgumentTypeMismatch(
             name,
@@ -582,34 +562,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             actualType: actualType,
             context: context
         )
-        if TryGetInnerNullabilityDisplays(
-            expectedType,
-            actualType,
-            out var expectedDisplay,
-            out var actualDisplay,
-            requireSamePlainDisplay: !showInnerNullability
-        ) {
-            // The structured payload states the same types as the message.
-            ReportCallResolutionWithProperties(
-                location,
-                DiagnosticDescriptors.WrongArgumentType,
-                properties.SetItem(DiagnosticPropertyKeys.ExpectedType, expectedDisplay).SetItem(
-                    DiagnosticPropertyKeys.ActualType,
-                    actualDisplay
-                ),
-                name,
-                expectedDisplay,
-                actualDisplay
-            )
-            return
-        }
         ReportCallResolutionWithProperties(
             location,
             DiagnosticDescriptors.WrongArgumentType,
             properties,
             name,
-            expectedType,
-            actualType
+            SymbolDisplay.FormatTypeWithInnerNullability(expectedType),
+            SymbolDisplay.FormatTypeWithInnerNullability(actualType)
         )
     }
 
@@ -633,7 +592,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             parameterType as NullableTypeSymbol
         }
         let underlying = nullableSide?.UnderlyingType ?? storageType
-        let reason = "$storageType' — '$underlying?' is a Nullable<$underlying>, a different runtime type from '$underlying"
+        let storageDisplay = SymbolDisplay.FormatTypeWithInnerNullability(storageType)
+        let underlyingDisplay = SymbolDisplay.FormatTypeWithInnerNullability(underlying)
+        let reason = "$storageDisplay' — '$underlyingDisplay?' is a Nullable<$underlyingDisplay>, a different runtime type from '$underlyingDisplay"
         let context = TryGetActiveCallDiagnosticContext(location)
         let properties = DiagnosticPayloads.ForArgumentTypeMismatch(
             name,
@@ -646,7 +607,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             DiagnosticDescriptors.WrongArgumentType,
             properties,
             name,
-            parameterType,
+            SymbolDisplay.FormatTypeWithInnerNullability(parameterType),
             reason
         )
     }
@@ -674,7 +635,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             DiagnosticDescriptors.WrongArgumentType,
             properties,
             name,
-            expectedType,
+            SymbolDisplay.FormatTypeWithInnerNullability(expectedType),
             actualDescription
         )
     }
@@ -699,8 +660,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         DiagnosticDescriptors.ByRefArgumentNullabilityMismatch,
         refKind,
         name,
-        storageType,
-        parameterType,
+        SymbolDisplay.FormatTypeWithInnerNullability(storageType),
+        SymbolDisplay.FormatTypeWithInnerNullability(parameterType),
         reason
     )
 
@@ -719,47 +680,14 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// @param location The text location where the error was found.
     /// @param fromType From type.
     /// @param toType To type.
-    func ReportCannotConvert(location TextLocation, fromType TypeSymbol, toType TypeSymbol) {
-        if TryGetInnerNullabilityDisplays(fromType, toType, out var fromDisplay, out var toDisplay) {
-            ReportConversion(location, DiagnosticDescriptors.CannotConvert, fromType, toType, fromDisplay, toDisplay)
-            return
-        }
-        ReportConversion(location, DiagnosticDescriptors.CannotConvert, fromType, toType, fromType, toType)
-    }
-
-    /// Issue #4321: gives displays with inner nullability when two types differ only
-    /// there. The plain display hides a metadata-annotated inner `?`.
-    /// @param left The first type.
-    /// @param right The second type.
-    /// @param leftDisplay The first display, with inner nullability.
-    /// @param rightDisplay The second display, with inner nullability.
-    /// @returns `true` when the plain displays are equal and the inner displays are not.
-    private func TryGetInnerNullabilityDisplays(
-        left TypeSymbol,
-        right TypeSymbol,
-        out leftDisplay string,
-        out rightDisplay string,
-        requireSamePlainDisplay bool = true
-    ) bool {
-        leftDisplay = string.Empty
-        rightDisplay = string.Empty
-        let leftPlain = left.ToString()
-        let rightPlain = right.ToString()
-        if requireSamePlainDisplay && !string.Equals(leftPlain, rightPlain, StringComparison.Ordinal) {
-            return false
-        }
-        leftDisplay = SymbolDisplay.FormatTypeWithInnerNullability(left)
-        rightDisplay = SymbolDisplay.FormatTypeWithInnerNullability(right)
-        return if requireSamePlainDisplay {
-            !string.Equals(leftDisplay, rightDisplay, StringComparison.Ordinal)
-        } else {
-            !string.Equals(leftDisplay, leftPlain, StringComparison.Ordinal) || !string.Equals(
-                rightDisplay,
-                rightPlain,
-                StringComparison.Ordinal
-            )
-        }
-    }
+    func ReportCannotConvert(location TextLocation, fromType TypeSymbol, toType TypeSymbol) -> ReportConversion(
+        location,
+        DiagnosticDescriptors.CannotConvert,
+        fromType,
+        toType,
+        SymbolDisplay.FormatTypeWithInnerNullability(fromType),
+        SymbolDisplay.FormatTypeWithInnerNullability(toType)
+    )
 
     /// Reports why a requested structural projection is unsafe or incomplete.
     /// @param location The projection source location.
@@ -776,8 +704,8 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         DiagnosticDescriptors.StructuralProjectionFailure,
         fromType,
         toType,
-        fromType,
-        toType,
+        SymbolDisplay.FormatTypeWithInnerNullability(fromType),
+        SymbolDisplay.FormatTypeWithInnerNullability(toType),
         reason
     )
 
@@ -789,7 +717,14 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location TextLocation,
         fromType TypeSymbol,
         toType TypeSymbol
-    ) -> ReportConversion(location, DiagnosticDescriptors.CannotConvertImplicitly, fromType, toType, fromType, toType)
+    ) -> ReportConversion(
+        location,
+        DiagnosticDescriptors.CannotConvertImplicitly,
+        fromType,
+        toType,
+        SymbolDisplay.FormatTypeWithInnerNullability(fromType),
+        SymbolDisplay.FormatTypeWithInnerNullability(toType)
+    )
 
     /// Issue #337: reports that a CLR member method group cannot be converted to
     /// the expected target type (it is not a compatible delegate type, or no
@@ -801,7 +736,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         location,
         DiagnosticDescriptors.CannotConvertMethodGroup,
         methodName,
-        toType
+        SymbolDisplay.FormatTypeWithInnerNullability(toType)
     )
 
     /// Reports that a method group escaped a call or delegate-conversion
@@ -1418,7 +1353,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         fromType TypeSymbol,
         toType TypeSymbol,
         explicitHint string
-    ) -> Report(location, DiagnosticDescriptors.CannotConvertViaAs, fromType, toType, explicitHint)
+    ) -> Report(
+        location,
+        DiagnosticDescriptors.CannotConvertViaAs,
+        SymbolDisplay.FormatTypeWithInnerNullability(fromType),
+        SymbolDisplay.FormatTypeWithInnerNullability(toType),
+        explicitHint
+    )
 
     /// Reports that `nil` was supplied as an attribute argument for a
     /// parameter whose type is not nullable. The user should make the

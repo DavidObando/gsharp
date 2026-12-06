@@ -9,9 +9,12 @@ import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.CodeFixes
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Symbols.Display
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import GSharp.Tests
+import Gsharp.Values
+import RoslynMetadataReference = Microsoft.CodeAnalysis.MetadataReference
 import System
 import System.Collections.Immutable
 import System.Globalization
@@ -481,6 +484,322 @@ func Test() int32 {
         Assert.Equal(
             "System.Collections.Generic.List[string?]",
             diagnostic.Properties[DiagnosticPropertyKeys.ActualType]
+        )
+    }
+
+    /// Issue #6307: GS0154 shows inner nullability of a metadata-annotated type
+    /// even when the two sides have different outer types (`List[string?]?` vs `StrictRows?`).
+    @Fact
+    func Gs0154_MetadataAnnotatedExpectedTypeWithDifferentActualType_ShowsInnerNullabilityInMessageAndPayload() {
+        using let fixture = CSharpFixture(`#nullable enable
+using System.Collections.Generic;
+namespace Repro6307 {
+    public sealed class StrictRows : List<string> { }
+    public static class Src {
+        public static List<string?> Items() => new List<string?> { null };
+        public static StrictRows? MaybeStrict() => new StrictRows { "s" };
+    }
+}
+`)
+        let source = `package Demo
+
+import Repro6307
+
+func Pick[T](a T, b T) T -> b
+
+func Check() {
+    let bad = Pick(Src.Items(), Src.MaybeStrict())
+}
+`
+        let text = SourceText.From(source, "test.gs")
+        let tree = SyntaxTree.Parse(text)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let compilation = Compilation(resolver, tree){IsLibrary = true}
+        let diagnostic = Assert.Single(compilation.GetDiagnostics())
+        Assert.Equal("GS0154", diagnostic.Id)
+        Assert.Equal("Src.MaybeStrict()", text.ToString(diagnostic.Location.Span))
+        Assert.Equal(source.IndexOf("Src.MaybeStrict()", StringComparison.Ordinal), diagnostic.Location.Span.Start)
+        Assert.Equal(
+            "Parameter 'b' requires a value of type 'System.Collections.Generic.List[string?]?' but was given a value of type 'Repro6307.StrictRows?'.",
+            diagnostic.Message
+        )
+        Assert.Equal("b", diagnostic.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal(
+            "System.Collections.Generic.List[string?]?",
+            diagnostic.Properties[DiagnosticPropertyKeys.ExpectedType]
+        )
+        Assert.Equal("Repro6307.StrictRows?", diagnostic.Properties[DiagnosticPropertyKeys.ActualType])
+    }
+
+    /// Issue #6307: GS0155, GS0156, and sibling conversion diagnostics keep inner
+    /// nullability on metadata-annotated carriers (`T?` distinct from `T!`) and keep
+    /// plain non-annotated types unchanged.
+    @Fact
+    func Gs0155AndGs0156_MetadataAnnotatedCarriersWithDistinctTypes_ShowInnerNullability() {
+        using let fixture = CSharpFixture(`#nullable enable
+using System.Collections.Generic;
+namespace Conv6307 {
+    public sealed class NullRows : List<string?> { }
+    public static class Src {
+        public static List<string?> Items() => new List<string?> { null };
+        public static NullRows? MaybeRows() => new NullRows { "r" };
+        public static IList<string?> MutableList() => new List<string?> { null };
+        public static string?[] NullableElems() => new string?[] { null };
+        public static string?[]? MaybeNullableElems() => new string?[] { null };
+        public static Dictionary<string, List<string?>?> NestedDict() => new Dictionary<string, List<string?>?>();
+        public static (List<string?>, string?) TupleCarrier() => (new List<string?>(), null);
+        public static List<string> PlainStrings() => new List<string>();
+    }
+}
+#nullable disable
+namespace Conv6307 {
+    public static class Ob {
+        public static System.Collections.Generic.List<string> ObList() => new System.Collections.Generic.List<string>();
+        public static string[] ObArray() => new string[0];
+    }
+}
+`)
+        let source = `package Demo
+
+import Conv6307
+import System.Collections.Generic
+
+func Pick[T](a T, b T) T -> b
+
+func Check(flag bool) {
+    let a IEnumerable[string] = Src.Items()
+    let b Dictionary[string, List[string]] = Src.NestedDict()
+    let c []object = Src.NullableElems()
+    let d []string = Src.MaybeNullableElems()
+    let e (IEnumerable[string], string?) = Src.TupleCarrier()
+    let f IEnumerable[string] = Ob.ObList()
+    let g []object = Ob.ObArray()
+    let h int32 = Src.PlainStrings()
+    let i List[string?] = Pick(Src.Items(), Src.MaybeRows())
+    let j List[string?] = Src.MutableList()
+    let k = switch flag {
+        case true: Src.Items()
+        default: Src.PlainStrings()
+    }
+}
+`
+        let text = SourceText.From(source, "test.gs")
+        let tree = SyntaxTree.Parse(text)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let compilation = Compilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics().OrderBy((d Diagnostic) -> d.Location.Span.Start).ToArray()
+        Assert.Equal(11, diagnostics.Length)
+
+        Assert.Equal("GS0155", diagnostics[0].Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.List[string?]' to 'System.Collections.Generic.IEnumerable[string]'.",
+            diagnostics[0].Message
+        )
+
+        Assert.Equal("GS0155", diagnostics[1].Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string?]?]' to 'System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string]]'.",
+            diagnostics[1].Message
+        )
+
+        Assert.Equal("GS0156", diagnostics[2].Id)
+        Assert.Equal(
+            "Cannot convert type '[]string?' to '[]object'. An explicit conversion exists (are you missing a cast?)",
+            diagnostics[2].Message
+        )
+
+        Assert.Equal("GS0155", diagnostics[3].Id)
+        Assert.Equal("Cannot convert type '[]?string?' to '[]string'.", diagnostics[3].Message)
+
+        Assert.Equal("GS0155", diagnostics[4].Id)
+        Assert.Equal(
+            "Cannot convert type '(System.Collections.Generic.List[string?], string?)' to '(System.Collections.Generic.IEnumerable[string], string?)'.",
+            diagnostics[4].Message
+        )
+
+        Assert.Equal("GS0155", diagnostics[5].Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.List[string!]!' to 'System.Collections.Generic.IEnumerable[string]'.",
+            diagnostics[5].Message
+        )
+
+        Assert.Equal("GS0156", diagnostics[6].Id)
+        Assert.Equal(
+            "Cannot convert type '[]!string!' to '[]object'. An explicit conversion exists (are you missing a cast?)",
+            diagnostics[6].Message
+        )
+
+        Assert.Equal("GS0155", diagnostics[7].Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.List[string]' to 'int32'.",
+            diagnostics[7].Message
+        )
+
+        Assert.Equal("GS0155", diagnostics[8].Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.List[string?]?' to 'System.Collections.Generic.List[string?]'.",
+            diagnostics[8].Message
+        )
+
+        Assert.Equal("GS0156", diagnostics[9].Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.IList[string?]' to 'System.Collections.Generic.List[string?]'. An explicit conversion exists (are you missing a cast?)",
+            diagnostics[9].Message
+        )
+
+        Assert.Equal("GS0179", diagnostics[10].Id)
+        Assert.Equal(
+            "All switch-expression arms must produce the same type; expected 'System.Collections.Generic.List[string?]' but arm produces 'System.Collections.Generic.List[string]'.",
+            diagnostics[10].Message
+        )
+    }
+
+    /// Issue #6307 (R1): oblivious `ManagedRef<string>` and `ReadOnlyManagedRef<string>`
+    /// preserve both outer and inner platform markers (`managed[string!]!`,
+    /// `readonly managed[string!]!`), distinct from annotated nullable forms.
+    @Fact
+    func Gs0155_ObliviousAndNullableManagedReference_PreservesOuterAndInnerNullability() {
+        let valuesPath = typeof(ManagedRef[_]).Assembly.Location
+        using let fixture = CSharpFixture(`#nullable disable
+using Gsharp.Values;
+namespace ObManaged6307 {
+    public static class Ob {
+        public static ManagedRef<string> Handle() => null;
+        public static ReadOnlyManagedRef<string> ReadOnlyHandle() => null;
+    }
+}
+#nullable enable
+namespace ObManaged6307 {
+    public static class Ann {
+        public static ManagedRef<string?>? NullableHandle() => null;
+    }
+}
+`, additionalReferences: []RoslynMetadataReference{RoslynMetadataReference.CreateFromFile(valuesPath)})
+        let source = `package Demo
+
+import ObManaged6307
+
+func Check() {
+    let a int32 = Ob.Handle()
+    let b int32 = Ob.ReadOnlyHandle()
+    let c int32 = Ann.NullableHandle()
+}
+`
+        let text = SourceText.From(source, "test.gs")
+        let tree = SyntaxTree.Parse(text)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath, valuesPath})
+        let compilation = Compilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics().OrderBy((d Diagnostic) -> d.Location.Span.Start).ToArray()
+        Assert.Equal(3, diagnostics.Length)
+
+        Assert.Equal("GS0155", diagnostics[0].Id)
+        Assert.Equal("Cannot convert type 'managed[string!]!' to 'int32'.", diagnostics[0].Message)
+
+        Assert.Equal("GS0155", diagnostics[1].Id)
+        Assert.Equal("Cannot convert type 'readonly managed[string!]!' to 'int32'.", diagnostics[1].Message)
+
+        Assert.Equal("GS0155", diagnostics[2].Id)
+        Assert.Equal("Cannot convert type 'managed[string?]?' to 'int32'.", diagnostics[2].Message)
+    }
+
+    /// Issue #6307 (R1): annotated non-SZ rank-one arrays (`[*]`) preserve `[*]` and
+    /// outer/inner nullability (`[*]string?`, `[*]?string?`, `[*]!string!`) instead of
+    /// conflating with vector arrays (`[]`).
+    @Fact
+    func Gs0155AndGs0154_AnnotatedNonSzRankOneArray_PreservesStarArrayPrefixAndNullability() {
+        let nonSzClr = typeof(string).MakeArrayType(1)
+        let nonNullElemsNullable = ClrNullability.SymbolFromFlagsOffset(
+            nonSzClr,
+            ImmutableArray.Create(uint8(1), uint8(2)),
+            0
+        )
+        let nullableElemsNullable = ClrNullability.SymbolFromFlagsOffset(
+            nonSzClr,
+            ImmutableArray.Create(uint8(2), uint8(2)),
+            0
+        )
+        let obliviousArray = ClrNullability.SymbolFromFlagsOffset(nonSzClr, ImmutableArray[uint8].Empty, 0)
+
+        let bag = DiagnosticBag()
+        let location = TextLocation(SourceText.From("x", "test.gs"), TextSpan(0, 1))
+        bag.ReportCannotConvert(location, nonNullElemsNullable, TypeSymbol.Int32)
+        bag.ReportCannotConvert(location, nullableElemsNullable, TypeSymbol.Int32)
+        bag.ReportWrongArgumentType(location, "a", TypeSymbol.Int32, obliviousArray)
+
+        let diagnostics = bag.ToImmutableArray()
+        Assert.Equal(3, diagnostics.Length)
+        Assert.Equal("Cannot convert type '[*]string?' to 'int32'.", diagnostics[0].Message)
+        Assert.Equal("Cannot convert type '[*]?string?' to 'int32'.", diagnostics[1].Message)
+        Assert.Equal(
+            "Parameter 'a' requires a value of type 'int32' but was given a value of type '[*]!string!'.",
+            diagnostics[2].Message
+        )
+        Assert.Equal("[*]!string!", diagnostics[2].Properties[DiagnosticPropertyKeys.ActualType])
+        Assert.Equal("[*]?string?", SymbolDisplay.ToTypeDisplayString(nullableElemsNullable))
+        Assert.Equal("[*]!string!", SymbolDisplay.ToTypeDisplayString(obliviousArray))
+    }
+
+    /// Issue #6307 (R2): symbolic non-SZ rank-one arrays retain their symbolic
+    /// `ImportedTypeSymbol.TypeArguments[0]` element nullability under platform and
+    /// nullable wrappers (`[*]!string?`, `[*]?string?`) instead of erasing via CLR type.
+    @Fact
+    func Gs0155AndGs0154_SymbolicNonSzRankOneArray_PreservesSymbolicElementNullability() {
+        let nonSzClr = typeof(string).MakeArrayType(1)
+        let symbolicNonSz = ImportedTypeSymbol.GetConstructed(
+            nonSzClr,
+            openDefinition: nil,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String))
+        )
+        let obliviousSymbolic = PlatformTypeSymbol.Get(symbolicNonSz)
+        let nullableSymbolic = NullableTypeSymbol.Get(symbolicNonSz)
+
+        let bag = DiagnosticBag()
+        let location = TextLocation(SourceText.From("x", "test.gs"), TextSpan(0, 1))
+        bag.ReportCannotConvert(location, obliviousSymbolic, TypeSymbol.Int32)
+        bag.ReportWrongArgumentType(location, "a", TypeSymbol.Int32, nullableSymbolic)
+
+        let diagnostics = bag.ToImmutableArray()
+        Assert.Equal(2, diagnostics.Length)
+        Assert.Equal("Cannot convert type '[*]!string?' to 'int32'.", diagnostics[0].Message)
+        Assert.Equal(
+            "Parameter 'a' requires a value of type 'int32' but was given a value of type '[*]?string?'.",
+            diagnostics[1].Message
+        )
+        Assert.Equal("[*]?string?", diagnostics[1].Properties[DiagnosticPropertyKeys.ActualType])
+        Assert.Equal("[*]!string?", SymbolDisplay.ToTypeDisplayString(obliviousSymbolic))
+        Assert.Equal("[*]?string?", SymbolDisplay.ToTypeDisplayString(nullableSymbolic))
+    }
+
+    /// Issue #6307 (R1): GS0474 shows inner nullability on a non-delegate `Expression[T]`
+    /// target type (`Expression[List[string?]]`).
+    @Fact
+    func Gs0474_ExpressionTreeNonDelegateTargetWithAnnotatedType_ShowsInnerNullability() {
+        using let fixture = CSharpFixture(`#nullable enable
+using System.Collections.Generic;
+using System.Linq.Expressions;
+namespace Expr6307 {
+    public static class Sink {
+        public static Expression<List<string?>> Target = null!;
+    }
+}
+`)
+        let source = `package Demo
+
+import Expr6307
+
+func Check() {
+    Sink.Target = () -> 1
+}
+`
+        let text = SourceText.From(source, "test.gs")
+        let tree = SyntaxTree.Parse(text)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let compilation = Compilation(resolver, tree){IsLibrary = true}
+        let diagnostic = Assert.Single(compilation.GetDiagnostics())
+        Assert.Equal("GS0474", diagnostic.Id)
+        Assert.Equal(
+            "Cannot convert a lambda expression to 'System.Linq.Expressions.Expression[System.Collections.Generic.List[string?]]' because expression-tree targets must be 'System.Linq.Expressions.Expression[TDelegate]' where 'TDelegate' is a delegate type.",
+            diagnostic.Message
         )
     }
 

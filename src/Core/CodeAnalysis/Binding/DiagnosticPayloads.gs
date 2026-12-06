@@ -217,10 +217,10 @@ internal shared class DiagnosticPayloads {
             builder[DiagnosticPropertyKeys.ParameterName] = parameterName
         }
         if expectedType != nil && expectedType != TypeSymbol.Error {
-            builder[DiagnosticPropertyKeys.ExpectedType] = FormatTypeDisplay(expectedType)
+            builder[DiagnosticPropertyKeys.ExpectedType] = FormatArgumentTypeDisplay(expectedType)
         }
         if actualType != nil && actualType != TypeSymbol.Error {
-            builder[DiagnosticPropertyKeys.ActualType] = FormatTypeDisplay(actualType)
+            builder[DiagnosticPropertyKeys.ActualType] = FormatArgumentTypeDisplay(actualType)
         } else if !string.IsNullOrEmpty(actualDescription) {
             builder[DiagnosticPropertyKeys.ActualType] = actualDescription
         }
@@ -287,6 +287,12 @@ internal shared class DiagnosticPayloads {
         "nil"
     } else {
         SymbolDisplay.ToTypeDisplayString(type)
+    }
+
+    private func FormatArgumentTypeDisplay(type TypeSymbol) string -> if object.ReferenceEquals(type, TypeSymbol.Null) {
+        "nil"
+    } else {
+        SymbolDisplay.FormatTypeWithInnerNullability(type)
     }
 
     internal func GetTypeId(type TypeSymbol?) string? {

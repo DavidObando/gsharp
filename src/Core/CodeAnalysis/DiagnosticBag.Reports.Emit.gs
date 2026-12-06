@@ -916,7 +916,7 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     func ReportExpressionTreeTargetMustBeDelegate(location TextLocation, targetType TypeSymbol) -> Report(
         location,
         DiagnosticDescriptors.ExpressionTreeTargetMustBeDelegate,
-        targetType
+        SymbolDisplay.FormatTypeWithInnerNullability(targetType)
     )
 
     /// Issue #1336: GS0415 — a `sizeof(T)` expression names a type that is
