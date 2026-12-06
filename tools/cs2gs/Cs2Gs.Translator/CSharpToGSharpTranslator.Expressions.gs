@@ -1122,7 +1122,7 @@ partial class CSharpToGSharpTranslator {
             var resolved GTypeReference? = this.ResolveExpressionType(literal)
             let info = this.context.GetTypeInfo(literal)
             let targetType = info.ConvertedType ?? info.Type
-            if resolved != nil && targetType != nil {
+            if resolved != nil && targetType != nil && !targetType.IsTupleType {
                 let sinkPositions = this.SinkNullablePositions(literal, targetType)
                 if sinkPositions.Count > 0 {
                     resolved = PromoteNestedPositions(resolved, targetType, sinkPositions, "")

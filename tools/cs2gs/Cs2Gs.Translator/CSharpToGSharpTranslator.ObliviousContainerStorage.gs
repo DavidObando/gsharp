@@ -4074,6 +4074,7 @@ partial class CSharpToGSharpTranslator {
             let callReturnsGenericTaskLike = call is InvocationExpressionSyntax taskCall && model.GetOperation(
                 taskCall
             ) is IInvocationOperation taskCallOp &&
+                !taskCallOp.TargetMethod.OriginalDefinition.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
                 IsGenericTaskLike(taskCallOp.TargetMethod.ReturnType)
             for (parameter, lambda) in lambdas {
                 let invoke IMethodSymbol? = GetDelegateInvokeMethod(parameter.OriginalDefinition.Type)
