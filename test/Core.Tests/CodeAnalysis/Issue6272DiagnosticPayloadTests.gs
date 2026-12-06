@@ -484,6 +484,173 @@ func Test() int32 {
         )
     }
 
+    /// Issue #6307: GS0154 shows inner nullability of a metadata-annotated type
+    /// even when the two sides have different outer types (`List[string?]?` vs `StrictRows?`).
+    @Fact
+    func Gs0154_MetadataAnnotatedExpectedTypeWithDifferentActualType_ShowsInnerNullabilityInMessageAndPayload() {
+        using let fixture = CSharpFixture(`#nullable enable
+using System.Collections.Generic;
+namespace Repro6307 {
+    public sealed class StrictRows : List<string> { }
+    public static class Src {
+        public static List<string?> Items() => new List<string?> { null };
+        public static StrictRows? MaybeStrict() => new StrictRows { "s" };
+    }
+}
+`)
+        let source = `package Demo
+
+import Repro6307
+
+func Pick[T](a T, b T) T -> b
+
+func Check() {
+    let bad = Pick(Src.Items(), Src.MaybeStrict())
+}
+`
+        let text = SourceText.From(source, "test.gs")
+        let tree = SyntaxTree.Parse(text)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let compilation = Compilation(resolver, tree){IsLibrary = true}
+        let diagnostic = Assert.Single(compilation.GetDiagnostics())
+        Assert.Equal("GS0154", diagnostic.Id)
+        Assert.Equal("Src.MaybeStrict()", text.ToString(diagnostic.Location.Span))
+        Assert.Equal(source.IndexOf("Src.MaybeStrict()", StringComparison.Ordinal), diagnostic.Location.Span.Start)
+        Assert.Equal(
+            "Parameter 'b' requires a value of type 'System.Collections.Generic.List[string?]?' but was given a value of type 'Repro6307.StrictRows?'.",
+            diagnostic.Message
+        )
+        Assert.Equal("b", diagnostic.Properties[DiagnosticPropertyKeys.ParameterName])
+        Assert.Equal(
+            "System.Collections.Generic.List[string?]?",
+            diagnostic.Properties[DiagnosticPropertyKeys.ExpectedType]
+        )
+        Assert.Equal("Repro6307.StrictRows?", diagnostic.Properties[DiagnosticPropertyKeys.ActualType])
+    }
+
+    /// Issue #6307: GS0155, GS0156, and sibling conversion diagnostics keep inner
+    /// nullability on metadata-annotated carriers (`T?` distinct from `T!`) and keep
+    /// plain non-annotated types unchanged.
+    @Fact
+    func Gs0155AndGs0156_MetadataAnnotatedCarriersWithDistinctTypes_ShowInnerNullability() {
+        using let fixture = CSharpFixture(`#nullable enable
+using System.Collections.Generic;
+namespace Conv6307 {
+    public sealed class NullRows : List<string?> { }
+    public static class Src {
+        public static List<string?> Items() => new List<string?> { null };
+        public static NullRows? MaybeRows() => new NullRows { "r" };
+        public static IList<string?> MutableList() => new List<string?> { null };
+        public static string?[] NullableElems() => new string?[] { null };
+        public static string?[]? MaybeNullableElems() => new string?[] { null };
+        public static Dictionary<string, List<string?>?> NestedDict() => new Dictionary<string, List<string?>?>();
+        public static (List<string?>, string?) TupleCarrier() => (new List<string?>(), null);
+        public static List<string> PlainStrings() => new List<string>();
+    }
+}
+#nullable disable
+namespace Conv6307 {
+    public static class Ob {
+        public static System.Collections.Generic.List<string> ObList() => new System.Collections.Generic.List<string>();
+        public static string[] ObArray() => new string[0];
+    }
+}
+`)
+        let source = `package Demo
+
+import Conv6307
+import System.Collections.Generic
+
+func Pick[T](a T, b T) T -> b
+
+func Check(flag bool) {
+    let a IEnumerable[string] = Src.Items()
+    let b Dictionary[string, List[string]] = Src.NestedDict()
+    let c []object = Src.NullableElems()
+    let d []string = Src.MaybeNullableElems()
+    let e (IEnumerable[string], string?) = Src.TupleCarrier()
+    let f IEnumerable[string] = Ob.ObList()
+    let g []object = Ob.ObArray()
+    let h int32 = Src.PlainStrings()
+    let i List[string?] = Pick(Src.Items(), Src.MaybeRows())
+    let j List[string?] = Src.MutableList()
+    let k = switch flag {
+        case true: Src.Items()
+        default: Src.PlainStrings()
+    }
+}
+`
+        let text = SourceText.From(source, "test.gs")
+        let tree = SyntaxTree.Parse(text)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        let compilation = Compilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics().OrderBy((d Diagnostic) -> d.Location.Span.Start).ToArray()
+        Assert.Equal(11, diagnostics.Length)
+
+        Assert.Equal("GS0155", diagnostics[0].Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.List[string?]' to 'System.Collections.Generic.IEnumerable[string]'.",
+            diagnostics[0].Message
+        )
+
+        Assert.Equal("GS0155", diagnostics[1].Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string?]?]' to 'System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[string]]'.",
+            diagnostics[1].Message
+        )
+
+        Assert.Equal("GS0156", diagnostics[2].Id)
+        Assert.Equal(
+            "Cannot convert type '[]string?' to '[]object'. An explicit conversion exists (are you missing a cast?)",
+            diagnostics[2].Message
+        )
+
+        Assert.Equal("GS0155", diagnostics[3].Id)
+        Assert.Equal("Cannot convert type '[]?string?' to '[]string'.", diagnostics[3].Message)
+
+        Assert.Equal("GS0155", diagnostics[4].Id)
+        Assert.Equal(
+            "Cannot convert type '(System.Collections.Generic.List[string?], string?)' to '(System.Collections.Generic.IEnumerable[string], string?)'.",
+            diagnostics[4].Message
+        )
+
+        Assert.Equal("GS0155", diagnostics[5].Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.List[string!]!' to 'System.Collections.Generic.IEnumerable[string]'.",
+            diagnostics[5].Message
+        )
+
+        Assert.Equal("GS0156", diagnostics[6].Id)
+        Assert.Equal(
+            "Cannot convert type '[]!string!' to '[]object'. An explicit conversion exists (are you missing a cast?)",
+            diagnostics[6].Message
+        )
+
+        Assert.Equal("GS0155", diagnostics[7].Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.List[string]' to 'int32'.",
+            diagnostics[7].Message
+        )
+
+        Assert.Equal("GS0156", diagnostics[8].Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.List[string?]?' to 'System.Collections.Generic.List[string?]'. An explicit conversion exists (are you missing a cast?)",
+            diagnostics[8].Message
+        )
+
+        Assert.Equal("GS0156", diagnostics[9].Id)
+        Assert.Equal(
+            "Cannot convert type 'System.Collections.Generic.IList[string?]' to 'System.Collections.Generic.List[string?]'. An explicit conversion exists (are you missing a cast?)",
+            diagnostics[9].Message
+        )
+
+        Assert.Equal("GS0179", diagnostics[10].Id)
+        Assert.Equal(
+            "All switch-expression arms must produce the same type; expected 'System.Collections.Generic.List[string?]' but arm produces 'System.Collections.Generic.List[string]'.",
+            diagnostics[10].Message
+        )
+    }
+
     @Fact
     func Gs0154_GenericSourceConstructors_KeepOpenSymbolIdAndSingleCandidateOverload() {
         let source = `package Demo
