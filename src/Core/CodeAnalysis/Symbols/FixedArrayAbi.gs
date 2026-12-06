@@ -265,8 +265,16 @@ internal class FixedArrayAbi {
             }
             var value string? = nil
             for attribute in assembly.GetCustomAttributesData() {
-                if attribute.AttributeType.FullName != "System.Reflection.AssemblyMetadataAttribute" ||
-                    attribute.ConstructorArguments.Count != 2 ||
+                if attribute.AttributeType.FullName != "System.Reflection.AssemblyMetadataAttribute" {
+                    continue
+                }
+                let ctorParams = attribute.Constructor.GetParameters()
+                if ctorParams.Length != 2 ||
+                    ctorParams[0].ParameterType.FullName != "System.String" ||
+                    ctorParams[1].ParameterType.FullName != "System.String" {
+                    throw InvalidDataException("malformed fixed-array assembly metadata constructor")
+                }
+                if attribute.ConstructorArguments.Count != 2 ||
                     attribute.ConstructorArguments[0].Value as string != key {
                     continue
                 }
@@ -278,15 +286,35 @@ internal class FixedArrayAbi {
             return value
         }
 
+        private func ValidateCanonicalAssemblyMetadataCtor(reader MetadataReader, sigHandle BlobHandle) {
+            if sigHandle.IsNil {
+                throw InvalidDataException("malformed fixed-array assembly metadata constructor")
+            }
+            var sig = reader.GetBlobReader(sigHandle)
+            if sig.RemainingBytes != 5 || sig.ReadByte() != 0x20 || sig.ReadCompressedInteger() != 2 ||
+                sig.ReadByte() != 0x01 || sig.ReadByte() != 0x0E || sig.ReadByte() != 0x0E || sig.RemainingBytes != 0 {
+                throw InvalidDataException("malformed fixed-array assembly metadata constructor")
+            }
+        }
+
         private func ReadMarkerFromMetadata(metadata ReferenceResolver.AssemblyMetadataImage, key string) string? ->
         metadata.Read(
             (reader MetadataReader) -> {
                 var marker string? = nil
                 for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
                     let attribute = reader.GetCustomAttribute(handle)
-                    if !IsMetadataAttribute(reader, attribute) {
+                    if !TryReadCustomAttributeTypeName(
+                        reader,
+                        attribute.Constructor,
+                        out var attrNs,
+                        out var attrName,
+                        out var sigHandle
+                    ) ||
+                        attrNs != "System.Reflection" ||
+                        attrName != "AssemblyMetadataAttribute" {
                         continue
                     }
+                    ValidateCanonicalAssemblyMetadataCtor(reader, sigHandle)
                     var blob = reader.GetBlobReader(attribute.Value)
                     if blob.ReadUInt16() != 1 {
                         throw InvalidDataException("malformed fixed-array assembly metadata")
@@ -397,11 +425,6 @@ internal class FixedArrayAbi {
             }
             throw BadImageFormatException("TypeSpec attribute parent exceeds depth limit")
         }
-
-        private func IsMetadataAttribute(reader MetadataReader, attribute CustomAttribute) bool ->
-        TryReadCustomAttributeTypeName(reader, attribute.Constructor, out var attrNs, out var attrName, out _) &&
-            attrNs == "System.Reflection" &&
-            attrName == "AssemblyMetadataAttribute"
 
         private func SameElement(left TypeSymbol, right TypeSymbol) bool -> left.ClrType == right.ClrType &&
             NullableFlagsBuilder.Build(left).SequenceEqual(NullableFlagsBuilder.Build(right))

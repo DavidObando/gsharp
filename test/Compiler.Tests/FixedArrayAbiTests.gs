@@ -8447,6 +8447,218 @@ try {
         Assert.True(exitCode == 0, output)
     }
 
+    @Theory
+    @InlineData(true)
+    @InlineData(false)
+    func MarkedAssemblyModuleRefSelfBaseCycleFailsClosedBeforeReflection(sameModule bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = if sameModule {
+            "ModuleRefSelfCycleHost"
+        } else {
+            "ModuleRefOtherModHost"
+        }
+        let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
+        EmitSyntheticModuleRefBaseAssembly(dllPath, asmName, sameModule)
+        let sourcePath = Path.Combine(fixture.Directory, asmName + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, asmName + ".out.dll")
+        File.WriteAllText(sourcePath, "package ModuleRefCycleConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + dllPath, sourcePath}
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        Assert.Contains(asmName, output, StringComparison.Ordinal)
+        if !sameModule {
+            Assert.Contains("unsupported fixed-array module reference target", output, StringComparison.Ordinal)
+        }
+    }
+
+    @Fact
+    func MarkedAssemblyObjectFirstAssemblyMetadataAttributeFailsClosed() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = "ObjectFirstMarkerHost"
+        let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
+        EmitSyntheticObjectFirstAssemblyMetadataAssembly(dllPath, asmName)
+        let sourcePath = Path.Combine(fixture.Directory, asmName + ".gs")
+        let outputPath = Path.Combine(fixture.Directory, asmName + ".out.dll")
+        File.WriteAllText(sourcePath, "package ObjectFirstMarkerConsumer\nfunc Main() { }\n")
+        let (exitCode, output) = RunIsolatedCompilerChild(
+            fixture.Directory,
+            []string{"/out:" + outputPath, "/reference:" + dllPath, sourcePath}
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("error GS0630:", output, StringComparison.Ordinal)
+        Assert.Contains(asmName, output, StringComparison.Ordinal)
+    }
+
+    private func EmitSyntheticModuleRefBaseAssembly(outputPath string, assemblyName string, sameModule bool) {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let asmMetadataAttrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let asmMetadataCtorSig = BlobBuilder()
+        BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let asmMetadataCtorRef = metadata.AddMemberReference(
+            asmMetadataAttrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(asmMetadataCtorSig)
+        )
+        let capabilityBlob = BlobBuilder()
+        capabilityBlob.WriteUInt16(1)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        capabilityBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        capabilityBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtorRef, metadata.GetOrAddBlob(capabilityBlob))
+        let targetModName = if sameModule {
+            assemblyName + ".dll"
+        } else {
+            "OtherModule.netmodule"
+        }
+        let modRef = metadata.AddModuleReference(metadata.GetOrAddString(targetModName))
+        let baseTypeRef = metadata.AddTypeReference(modRef, default(StringHandle), metadata.GetOrAddString("CycleSelf"))
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("CycleSelf"),
+            baseTypeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+    }
+
+    private func EmitSyntheticObjectFirstAssemblyMetadataAssembly(outputPath string, assemblyName string) {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let attributeRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().Object()
+                p.AddParameter().Type().String()
+            }
+        )
+        let ctorHandle = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName |
+            MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(ctorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.NotPublic | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute"),
+            attributeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            ctorHandle
+        )
+        let attrBlob = BlobBuilder()
+        attrBlob.WriteUInt16(1)
+        // First parameter is object (boxed string: 0x0E tag + SerString), second is string.
+        attrBlob.WriteByte(0x0E)
+        attrBlob.WriteSerializedString(FixedArrayAbi.CapabilityKey)
+        attrBlob.WriteSerializedString(FixedArrayAbi.Revision)
+        attrBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, ctorHandle, metadata.GetOrAddBlob(attrBlob))
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+    }
+
     private func EmitSyntheticMarkedLocalApiFieldRefAssembly(
         outputPath string,
         assemblyName string,

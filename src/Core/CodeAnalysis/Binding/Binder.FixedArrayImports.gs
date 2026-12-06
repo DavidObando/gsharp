@@ -2167,6 +2167,33 @@ partial class Binder {
             throw InvalidDataException("fixed-array type-forwarder chain exceeds the metadata complexity limit")
         }
 
+        private func ResolveTypeReferenceScope(
+            reader MetadataReader,
+            resScope EntityHandle,
+            out targetAssembly AssemblyIdentity?
+        ) {
+            targetAssembly = nil
+            if resScope.Kind == HandleKind.AssemblyReference {
+                targetAssembly = AssemblyIdentity.FromReference(
+                    reader.GetAssemblyReference(cast[AssemblyReferenceHandle](resScope))
+                )
+                return
+            }
+            if resScope.Kind == HandleKind.ModuleDefinition || resScope.IsNil {
+                return
+            }
+            if resScope.Kind == HandleKind.ModuleReference {
+                let moduleRef = reader.GetModuleReference(cast[ModuleReferenceHandle](resScope))
+                let refName = reader.GetString(moduleRef.Name)
+                let manifestName = reader.GetString(reader.GetModuleDefinition().Name)
+                if string.Equals(refName, manifestName, StringComparison.OrdinalIgnoreCase) {
+                    return
+                }
+                throw BadImageFormatException("unsupported fixed-array module reference target: " + refName)
+            }
+            throw BadImageFormatException("unsupported fixed-array TypeReference resolution scope")
+        }
+
         private func TryReadTypeHandleTarget(reader MetadataReader, originKey string, handle EntityHandle)(
             OriginKey string,
             TargetAssembly AssemblyIdentity?,
@@ -2200,15 +2227,8 @@ partial class Binder {
                 for var i = parts.Count - 1; i >= 0; i-- {
                     fullName = fullName + "+" + parts[i]
                 }
-                if resScope.Kind == HandleKind.AssemblyReference {
-                    let asmId = AssemblyIdentity.FromReference(
-                        reader.GetAssemblyReference(cast[AssemblyReferenceHandle](resScope))
-                    )
-                    return (originKey, asmId, fullName, topName)
-                }
-                if resScope.Kind == HandleKind.ModuleDefinition || resScope.IsNil {
-                    return (originKey, nil, fullName, topName)
-                }
+                ResolveTypeReferenceScope(reader, resScope, out var targetAsm)
+                return (originKey, targetAsm, fullName, topName)
             }
             return nil
         }
@@ -2490,16 +2510,8 @@ partial class Binder {
                     for var i = parts.Count - 1; i >= 0; i-- {
                         fullName = fullName + "+" + parts[i]
                     }
-                    if resScope.Kind == HandleKind.AssemblyReference {
-                        let asmId = AssemblyIdentity.FromReference(
-                            reader.GetAssemblyReference(cast[AssemblyReferenceHandle](resScope))
-                        )
-                        return (asmId, fullName, topLevelName, genericArgs)
-                    }
-                    if resScope.Kind == HandleKind.ModuleDefinition || resScope.IsNil {
-                        return (nil, fullName, topLevelName, genericArgs)
-                    }
-                    return nil
+                    ResolveTypeReferenceScope(reader, resScope, out var targetAsm)
+                    return (targetAsm, fullName, topLevelName, genericArgs)
                 }
                 if current.Kind == HandleKind.TypeSpecification {
                     var blob = reader.GetBlobReader(
