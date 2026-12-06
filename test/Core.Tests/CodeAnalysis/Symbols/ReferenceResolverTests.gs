@@ -879,6 +879,305 @@ public static class Probe {
         }
     }
 
+    @Fact
+    func Issue6399_SharedReferenceImages_DetectEqualLengthSameTimestampOverwrite_AndPreserveSharing() {
+        let directory = Path.Combine(AppContext.BaseDirectory, "shared-ref-6399", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory)
+        try {
+            let libPath = Path.Combine(directory, "SharedRefLib6399.dll")
+            let v2Path = Path.Combine(directory, "SharedRefLib6399.v2.dll")
+            EmitSimpleAssembly(
+                libPath,
+                "SharedRefLib6399",
+                "namespace SharedRef6399 { public static class Marker { public static int V1() => 1; } }"
+            )
+            EmitSimpleAssembly(
+                v2Path,
+                "SharedRefLib6399",
+                "namespace SharedRef6399 { public static class Marker { public static int V2() => 2; } }"
+            )
+            let v2Bytes = File.ReadAllBytes(v2Path)
+            let originalLength = FileInfo(libPath).Length
+            Assert.Equal(originalLength, int64(v2Bytes.Length))
+            let originalWriteTime = File.GetLastWriteTimeUtc(libPath)
+
+            using let first = ReferenceResolver.WithReferences([]string{libPath})
+            using let second = ReferenceResolver.WithReferences([]string{libPath})
+            Assert.True(first.TryResolveType("SharedRef6399.Marker", out var firstMarker))
+            Assert.True(second.TryResolveType("SharedRef6399.Marker", out var secondMarker))
+            Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(firstMarker.Assembly, out var firstBytes))
+            Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(secondMarker.Assembly, out var secondBytes))
+            Assert.Same(firstBytes, secondBytes)
+
+            // In-place overwrite keeping identical length and UTC mtime tick (#6399).
+            File.WriteAllBytes(libPath, v2Bytes)
+            File.SetLastWriteTimeUtc(libPath, originalWriteTime)
+            Assert.Equal(originalLength, FileInfo(libPath).Length)
+            Assert.Equal(originalWriteTime, File.GetLastWriteTimeUtc(libPath))
+
+            using let updatedFirst = ReferenceResolver.WithReferences([]string{libPath})
+            using let updatedSecond = ReferenceResolver.WithReferences([]string{libPath})
+            Assert.True(updatedFirst.TryResolveType("SharedRef6399.Marker", out var updatedFirstMarker))
+            Assert.True(updatedSecond.TryResolveType("SharedRef6399.Marker", out var updatedSecondMarker))
+            Assert.NotNull(updatedFirstMarker.GetMethod("V2"))
+            Assert.Null(updatedFirstMarker.GetMethod("V1"))
+            Assert.True(
+                ReferenceResolver.TryGetLoadedAssemblyImage(updatedFirstMarker.Assembly, out var updatedFirstBytes)
+            )
+            Assert.True(
+                ReferenceResolver.TryGetLoadedAssemblyImage(updatedSecondMarker.Assembly, out var updatedSecondBytes)
+            )
+            Assert.NotSame(firstBytes, updatedFirstBytes)
+            Assert.Same(updatedFirstBytes, updatedSecondBytes)
+
+            // Verify multi-chunk (> 64 KiB) overwrite where bytes [0..65536) are identical
+            // and only a late byte past the first verification chunk differs.
+            let largePath = Path.Combine(directory, "SharedRefLarge6399.dll")
+            let largePadding = String('A', 70000)
+            EmitSimpleAssembly(
+                largePath,
+                "SharedRefLarge6399",
+                "namespace SharedRef6399 { public static class LargeMarker { public const string Pad = \"" +
+                    largePadding +
+                    "\"; } }"
+            )
+            let largeLength = FileInfo(largePath).Length
+            Assert.True(largeLength > 65536)
+            let largeWriteTime = File.GetLastWriteTimeUtc(largePath)
+
+            using let largeFirst = ReferenceResolver.WithReferences([]string{largePath})
+            using let largeSecond = ReferenceResolver.WithReferences([]string{largePath})
+            Assert.True(largeFirst.TryResolveType("SharedRef6399.LargeMarker", out var largeFirstMarker))
+            Assert.True(largeSecond.TryResolveType("SharedRef6399.LargeMarker", out var largeSecondMarker))
+            Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(largeFirstMarker.Assembly, out var largeFirstBytes))
+            Assert.True(
+                ReferenceResolver.TryGetLoadedAssemblyImage(largeSecondMarker.Assembly, out var largeSecondBytes)
+            )
+            Assert.Same(largeFirstBytes, largeSecondBytes)
+
+            let patchedBytes = largeFirstBytes.ToArray()
+            var patchIndex = -1
+            for var i = patchedBytes.Length - 2; i >= 65536; i-- {
+                if patchedBytes[i] == uint8('A') && patchedBytes[i + 1] == uint8(0) {
+                    patchIndex = i
+                    break
+                }
+            }
+            Assert.True(patchIndex >= 65536)
+            patchedBytes[patchIndex] = uint8('B')
+            Assert.True(patchedBytes.AsSpan(0, 65536).SequenceEqual(largeFirstBytes.AsSpan(0, 65536)))
+
+            File.WriteAllBytes(largePath, patchedBytes)
+            File.SetLastWriteTimeUtc(largePath, largeWriteTime)
+            Assert.Equal(largeLength, FileInfo(largePath).Length)
+            Assert.Equal(largeWriteTime, File.GetLastWriteTimeUtc(largePath))
+
+            using let largeUpdated = ReferenceResolver.WithReferences([]string{largePath})
+            Assert.True(largeUpdated.TryResolveType("SharedRef6399.LargeMarker", out var largeUpdatedMarker))
+            let padField = largeUpdatedMarker.GetField("Pad")
+            Assert.NotNull(padField)
+            let padValue = Assert.IsType[string](padField!!.GetRawConstantValue())
+            Assert.EndsWith("B", padValue, StringComparison.Ordinal)
+            Assert.True(
+                ReferenceResolver.TryGetLoadedAssemblyImage(largeUpdatedMarker.Assembly, out var largeUpdatedBytes)
+            )
+            Assert.NotSame(largeFirstBytes, largeUpdatedBytes)
+            Assert.True(largeUpdatedBytes.AsSpan().SequenceEqual(patchedBytes))
+
+            GC.KeepAlive(first)
+            GC.KeepAlive(second)
+            GC.KeepAlive(updatedFirst)
+            GC.KeepAlive(updatedSecond)
+            GC.KeepAlive(largeFirst)
+            GC.KeepAlive(largeSecond)
+            GC.KeepAlive(largeUpdated)
+        } finally {
+            if Directory.Exists(directory) {
+                Directory.Delete(directory, recursive: true)
+            }
+        }
+    }
+
+    @Fact
+    func Issue6399_SharedReferenceImages_ColdMissTruncatedRead_ThrowsEndOfStream_AndDoesNotCache() {
+        let baseDir = Path.Combine(AppContext.BaseDirectory, "shared-ref-6399-trunc-cold", Guid.NewGuid().ToString("N"))
+        let coldPath = Path.Combine(baseDir, "ColdTruncated.dll")
+        let coldPayload = [1024]uint8
+        for var i = 0; i < coldPayload.Length; i++ {
+            coldPayload[i] = uint8(i & 0xff)
+        }
+        Assert.Throws[EndOfStreamException](
+            func () object? {
+                return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+                    coldPath,
+                    (p string) -> cast[Stream](TruncatingStream(coldPayload, reportedLength: 4096))
+                )
+            }
+        )
+        Assert.False(ReferenceResolver.ContainsSharedReferenceImageEntry(coldPath))
+    }
+
+    @Fact
+    func Issue6399_SharedReferenceImages_CandidateVerifyTruncatedRead_ThrowsEndOfStream_AndPreservesCache() {
+        let baseDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "shared-ref-6399-trunc-verify",
+            Guid.NewGuid().ToString("N")
+        )
+        let verifyPath = Path.Combine(baseDir, "VerifyTruncated.dll")
+        let fullBytes = [4096]uint8
+        for var i = 0; i < fullBytes.Length; i++ {
+            fullBytes[i] = uint8((i * 7) & 0xff)
+        }
+        let cachedFull = ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+            verifyPath,
+            (p string) -> cast[Stream](MemoryStream(fullBytes, writable: false))
+        )
+        Assert.True(ReferenceResolver.ContainsSharedReferenceImageEntry(verifyPath))
+        let matchingPrefix = fullBytes.AsSpan(0, 1024).ToArray()
+        Assert.Throws[EndOfStreamException](
+            func () object? {
+                return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+                    verifyPath,
+                    (p string) -> cast[Stream](
+                        TruncatingStream(matchingPrefix, reportedLength: int64(fullBytes.Length))
+                    )
+                )
+            }
+        )
+        let afterVerifyTruncate = ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+            verifyPath,
+            (p string) -> cast[Stream](MemoryStream(fullBytes, writable: false))
+        )
+        Assert.Same(cachedFull, afterVerifyTruncate)
+        GC.KeepAlive(cachedFull)
+    }
+
+    @Fact
+    func Issue6399_SharedReferenceImages_MismatchTruncatedRead_ThrowsEndOfStream_AndPreservesCache() {
+        let baseDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "shared-ref-6399-trunc-mismatch",
+            Guid.NewGuid().ToString("N")
+        )
+        let mismatchPath = Path.Combine(baseDir, "MismatchTruncated.dll")
+        let largeFull = [70000]uint8
+        for var i = 0; i < largeFull.Length; i++ {
+            largeFull[i] = uint8((i * 13) & 0xff)
+        }
+        let cachedLarge = ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+            mismatchPath,
+            (p string) -> cast[Stream](MemoryStream(largeFull, writable: false))
+        )
+        let mismatchPrefix = [1024]uint8
+        mismatchPrefix[0] = uint8(largeFull[0] ^ 0xff)
+        Assert.Throws[EndOfStreamException](
+            func () object? {
+                return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+                    mismatchPath,
+                    (p string) -> cast[Stream](
+                        TruncatingStream(mismatchPrefix, reportedLength: int64(largeFull.Length))
+                    )
+                )
+            }
+        )
+        let afterMismatchTruncate = ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+            mismatchPath,
+            (p string) -> cast[Stream](MemoryStream(largeFull, writable: false))
+        )
+        Assert.Same(cachedLarge, afterMismatchTruncate)
+        GC.KeepAlive(cachedLarge)
+    }
+
+    @Fact
+    func Issue6399_SharedReferenceImages_LengthDropBeforeRead_ThrowsEndOfStream_AndDoesNotCache() {
+        let baseDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "shared-ref-6399-trunc-len-drop",
+            Guid.NewGuid().ToString("N")
+        )
+        let dropPath = Path.Combine(baseDir, "LengthDropTruncated.dll")
+        let shortPayload = [1024]uint8
+        for var i = 0; i < shortPayload.Length; i++ {
+            shortPayload[i] = uint8((i * 3) & 0xff)
+        }
+        // First Length query reports 4096; any subsequent Length query drops to 1024.
+        Assert.Throws[EndOfStreamException](
+            func () object? {
+                return ReferenceResolver.GetOrReadSharedReferenceBytesForTest(
+                    dropPath,
+                    (p string) -> cast[Stream](
+                        TruncatingStream(
+                            shortPayload,
+                            reportedLength: 4096,
+                            subsequentLength: int64(shortPayload.Length)
+                        )
+                    )
+                )
+            }
+        )
+        Assert.False(ReferenceResolver.ContainsSharedReferenceImageEntry(dropPath))
+    }
+
+    private class TruncatingStream : Stream {
+        private let payload[]uint8
+        private let initialLength int64
+        private let subsequentLength int64
+        private var lengthQueries int32
+        private var position int64
+
+        init(payload[]uint8, reportedLength int64, subsequentLength int64 = -1) {
+            this.payload = payload
+            this.initialLength = reportedLength
+            this.subsequentLength = if subsequentLength >= 0 {
+                subsequentLength
+            } else {
+                reportedLength
+            }
+        }
+
+        override prop CanRead bool -> true
+
+        override prop CanSeek bool -> false
+
+        override prop CanWrite bool -> false
+
+        override prop Length int64 {
+            get {
+                lengthQueries++
+                return if lengthQueries == 1 {
+                    initialLength
+                } else {
+                    subsequentLength
+                }
+            }
+        }
+
+        override prop Position int64 {
+            get -> position
+            set -> throw NotSupportedException()
+        }
+
+        override func Flush() { }
+
+        override func Read(buffer[]uint8, offset int32, count int32) int32 {
+            let remaining = int64(payload.Length) - position
+            if remaining <= 0 {
+                return 0
+            }
+            let toCopy = int32(Math.Min(int64(count), remaining))
+            Buffer.BlockCopy(payload, int32(position), buffer, offset, toCopy)
+            position += int64(toCopy)
+            return toCopy
+        }
+
+        override func Seek(offset int64, origin SeekOrigin) int64 -> throw NotSupportedException()
+
+        override func SetLength(value int64) -> throw NotSupportedException()
+
+        override func Write(buffer[]uint8, offset int32, count int32) -> throw NotSupportedException()
+    }
+
     @MethodImpl(MethodImplOptions.NoInlining)
     private func LoadAndDropSingleReferenceImage(path string) WeakReference {
         using let resolver = ReferenceResolver.WithReferences([]string{path})

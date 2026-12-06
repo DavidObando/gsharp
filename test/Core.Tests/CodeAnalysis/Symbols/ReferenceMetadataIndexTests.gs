@@ -48,6 +48,29 @@ open class ReferenceMetadataIndexTests {
     }
 
     @Fact
+    func SameAssemblyIdentity_DifferentContent_SameLengthAndTimestamp_RejectsWarmIndex() {
+        using let first = CSharpFixture("public class OldSurface {}", assemblyName: "SameIdentity6399")
+        using let second = CSharpFixture("public class NewSurface {}", assemblyName: "SameIdentity6399")
+        let originalLength = FileInfo(first.AssemblyPath).Length
+        Assert.Equal(originalLength, FileInfo(second.AssemblyPath).Length)
+        let originalWriteTime = File.GetLastWriteTimeUtc(first.AssemblyPath)
+        using let producer = ReferenceResolver.WithReferences([]string{first.AssemblyPath})
+        File.Copy(second.AssemblyPath, first.AssemblyPath, overwrite: true)
+        File.SetLastWriteTimeUtc(first.AssemblyPath, originalWriteTime)
+        Assert.Equal(originalLength, FileInfo(first.AssemblyPath).Length)
+        Assert.Equal(originalWriteTime, File.GetLastWriteTimeUtc(first.AssemblyPath))
+        using let consumer = ReferenceResolver.WithReferences([]string{first.AssemblyPath})
+        let index = producer.ExportMetadataIndex()
+        Assert.Equal(
+            producer.Assemblies.Select((assembly Assembly) -> assembly.FullName),
+            consumer.Assemblies.Select((assembly Assembly) -> assembly.FullName)
+        )
+        Assert.False(consumer.TryUseMetadataIndex(index))
+        Assert.True(consumer.TryResolveType("NewSurface", out _))
+        Assert.False(consumer.TryResolveType("OldSurface", out _))
+    }
+
+    @Fact
     func ArityInsensitivePresenceUsesWarmIndexWithoutMaterializingColdTypes() {
         let references = CoreReferenceSet()
         using let producer = ReferenceResolver.WithReferences(references)
