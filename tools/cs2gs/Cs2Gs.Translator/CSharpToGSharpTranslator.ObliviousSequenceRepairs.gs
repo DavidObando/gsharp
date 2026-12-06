@@ -1,0 +1,903 @@
+// <copyright file="CSharpToGSharpTranslator.ObliviousSequenceRepairs.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package Cs2Gs.Translator
+
+import Cs2Gs.CodeModel.Ast
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
+import Microsoft.CodeAnalysis.CSharp.Syntax
+import Microsoft.CodeAnalysis.Operations
+import System
+import System.Collections.Generic
+import System.Linq
+
+partial class CSharpToGSharpTranslator {
+    private partial class DeclarationVisitor : CSharpSyntaxVisitor[GMember] {
+        // Issue #6409: oblivious sequence, selector, and null-checked covariant
+        // parameter repairs for strict inner nullability (#6265).
+
+        private func SeedNullCheckedCovariantSequenceParameters(compilation Compilation, flow ObliviousContainerFlow) {
+            let enumerableType = compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+            if enumerableType == nil {
+                return
+            }
+            for root in TranslationContext.GetEffectiveSyntaxRoots(compilation) {
+                let model = this.context.GetOwnedSemanticModel(root.SyntaxTree, cast[CSharpCompilation](compilation))
+                for invocation in TranslationContext.GetEffectiveNodes(root, compilation)
+                    .OfType[InvocationExpressionSyntax]() {
+                    if invocation.Expression is not MemberAccessExpressionSyntax member || model.GetSymbolInfo(
+                        invocation
+                    )
+                        .Symbol is not IMethodSymbol method {
+                        continue
+                    }
+                    let original = method.ReducedFrom ?? method
+                    if !SymbolEqualityComparer.Default.Equals(original.ContainingType, enumerableType) {
+                        continue
+                    }
+                    if original.Name is not("Any" or "All") {
+                        continue
+                    }
+                    if invocation.ArgumentList.Arguments.Count != 1 ||
+                        invocation
+                        .ArgumentList
+                        .Arguments[0]
+                        .Expression is not AnonymousFunctionExpressionSyntax predicate {
+                        continue
+                    }
+                    let predicateParam ParameterSyntax? = switch predicate {
+                        case simple is SimpleLambdaExpressionSyntax: simple.Parameter
+                        case paren is ParenthesizedLambdaExpressionSyntax when paren
+                            .ParameterList
+                            .Parameters
+                            .Count == 1: paren
+                            .ParameterList
+                            .Parameters[0]
+                        default: default(ParameterSyntax?)
+                    }
+                    if predicateParam == nil || model.GetDeclaredSymbol(
+                        predicateParam
+                    ) is not IParameterSymbol elemParam {
+                        continue
+                    }
+                    if !LambdaBodyIsDirectNullCheckOnParameter(predicate.Body, elemParam, model) {
+                        continue
+                    }
+                    if model.GetSymbolInfo(Unparenthesize(member.Expression)).Symbol is not IParameterSymbol seqParam ||
+                        !IsObliviousContainerStorageCandidate(UnreducedDefinition(seqParam), compilation) ||
+                        !IsCovariantOneArgReferenceSequence(seqParam.Type) {
+                        continue
+                    }
+                    let key ISymbol? = SignatureKey(flow, UnreducedDefinition(seqParam), compilation)
+                    if key != nil {
+                        let seeded = ObliviousPositionSet()
+                        seeded.Nullable.Add("0")
+                        AddDeclaredPositions(flow, key, StorageType(key), seeded)
+                    }
+                }
+            }
+        }
+
+        private func ResolveRawTupleElementType(value ExpressionSyntax?, rootType ITypeSymbol?) ITypeSymbol? {
+            let tupleIndices = List[int32]()
+            let _ = OutermostTransparentNode(value, tupleIndices, stopAtAssignment: true)
+            if tupleIndices.Count == 0 {
+                return nil
+            }
+            var current ITypeSymbol? = rootType
+            for var i = tupleIndices.Count - 1; i >= 0; i-- {
+                if current is INamedTypeSymbol{
+                    OriginalDefinition: {SpecialType: SpecialType.System_Nullable_T},
+                    TypeArguments: {Length: 1}
+                } nullableTuple {
+                    current = nullableTuple.TypeArguments[0]
+                }
+                if current is not INamedTypeSymbol{IsTupleType: true} tupleType {
+                    return nil
+                }
+                let index = tupleIndices[i]
+                if index < 0 || index >= tupleType.TupleElements.Length {
+                    return nil
+                }
+                current = tupleType.TupleElements[index].Type
+            }
+            return current
+        }
+
+        private func IsPromotedRuntimeLambdaResultExpression(expression ExpressionSyntax?) bool {
+            if expression == nil {
+                return false
+            }
+            if this.IsNullablePromotedValue(expression) {
+                return true
+            }
+            switch expression {
+                case paren is ParenthesizedExpressionSyntax {
+                    return this.IsPromotedRuntimeLambdaResultExpression(paren.Expression)
+                }
+                case ternary is ConditionalExpressionSyntax {
+                    return this.IsPromotedRuntimeLambdaResultExpression(ternary.WhenTrue) ||
+                        this.IsPromotedRuntimeLambdaResultExpression(ternary.WhenFalse)
+                }
+                case switchExpr is SwitchExpressionSyntax {
+                    return switchExpr.Arms.Any(
+                        (arm SwitchExpressionArmSyntax) -> this.IsPromotedRuntimeLambdaResultExpression(arm.Expression)
+                    )
+                }
+                default {
+                    return false
+                }
+            }
+        }
+
+        private func MethodGroupNeedsPromotedSelectorReturnBridge(
+            argument ArgumentSyntax,
+            method IMethodSymbol?,
+            effectiveInvoke IMethodSymbol?
+        ) bool {
+            if method == nil || effectiveInvoke == nil || !this.IsObliviousCompilation() ||
+                this.IsWithinExpressionTreeLambda(argument.Expression) ||
+                method.ReturnsVoid ||
+                !method.ReturnType.IsReferenceType ||
+                method.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                effectiveInvoke.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                !this.ShouldPromoteToNullableReference(method) ||
+                argument.Parent?.Parent is not InvocationExpressionSyntax invocation {
+                return false
+            }
+            let selectorParam IParameterSymbol? = this.GetArgumentParameter(argument)
+            if selectorParam?.ContainingSymbol is not IMethodSymbol selectorMethod ||
+                !ReturnsGenericSelectorResult(
+                selectorMethod.OriginalDefinition,
+                selectorParam.Ordinal,
+                isAsync: false
+            ) {
+                return false
+            }
+            if this.LambdaResultFeedsNullFilteringInvocation(invocation, includeNullHelperPredicates: true) {
+                return false
+            }
+            return this.MethodGroupSelectorRequiresNonNullContract(invocation, method.ReturnType)
+        }
+
+        private func MethodGroupSelectorRequiresNonNullContract(
+            invocation InvocationExpressionSyntax,
+            resultType ITypeSymbol
+        ) bool {
+            var current SyntaxNode = invocation
+            var producesScalarElement = false
+            while true {
+                if current.Parent is ParenthesizedExpressionSyntax or CastExpressionSyntax {
+                    current = current.Parent!!
+                    continue
+                }
+                if !producesScalarElement &&
+                    current.Parent is MemberAccessExpressionSyntax member &&
+                    member.Expression == current &&
+                    member.Parent is InvocationExpressionSyntax outerInvocation {
+                    if current is InvocationExpressionSyntax currentInvocation &&
+                        this.LambdaResultFeedsNullFilteringInvocation(
+                        currentInvocation,
+                        includeNullHelperPredicates: true
+                    ) {
+                        return false
+                    }
+                    let outerSymbol = this.context.GetSymbolInfo(outerInvocation).Symbol as IMethodSymbol
+                    let outerOriginal = outerSymbol?.ReducedFrom ?? outerSymbol
+                    let outerName string? = outerOriginal?.Name
+                    let outerContainingType = outerOriginal?.ContainingType
+                    let isLinqOrImmutable = outerContainingType != nil &&
+                        (
+                        SymbolEqualityComparer.Default.Equals(
+                            outerContainingType,
+                            this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+                        ) ||
+                            outerContainingType.ToDisplayString() is (
+                            "System.Collections.Immutable.ImmutableArray" or
+                                "System.Collections.Immutable.ImmutableList"
+                        )
+                    )
+                    if isLinqOrImmutable &&
+                        outerName is (
+                        "ToList" or
+                            "ToArray" or
+                            "ToHashSet" or
+                            "ToImmutableArray" or
+                            "ToImmutableList" or
+                            "Where" or
+                            "Distinct" or
+                            "OrderBy" or
+                            "OrderByDescending" or
+                            "ThenBy" or
+                            "ThenByDescending" or
+                            "Reverse" or
+                            "Skip" or
+                            "Take" or
+                            "SkipWhile" or
+                            "TakeWhile" or
+                            "SkipLast" or
+                            "TakeLast" or
+                            "Concat" or
+                            "Union" or
+                            "Intersect" or
+                            "Except" or
+                            "Append" or
+                            "Prepend" or
+                            "AsEnumerable"
+                    ) {
+                        current = outerInvocation
+                        continue
+                    }
+                    if isLinqOrImmutable &&
+                        outerName is (
+                        "First" or
+                            "FirstOrDefault" or
+                            "Single" or
+                            "SingleOrDefault" or
+                            "Last" or
+                            "LastOrDefault" or
+                            "ElementAt" or
+                            "ElementAtOrDefault"
+                    ) {
+                        current = outerInvocation
+                        producesScalarElement = true
+                        continue
+                    }
+                    return false
+                }
+                break
+            }
+            if current is not ExpressionSyntax expression {
+                return false
+            }
+            if producesScalarElement && IsLeftOperandOfCoalesce(expression) {
+                return false
+            }
+            if this.SinkNullablePositions(expression, this.context.GetTypeInfo(expression).Type).Contains("0") {
+                return false
+            }
+            let sink ISymbol? = this.ResolveValueSink(expression)
+            if sink == nil {
+                return false
+            }
+            if sink is ILocalSymbol localSink && IsImplicitlyTypedLocal(localSink) {
+                return false
+            }
+            if this.ObliviousContainerPositions(sink)?.Contains("0") == true {
+                return false
+            }
+            let sinkType ITypeSymbol? = switch sink {
+                case m is IMethodSymbol: m.ReturnType
+                case p is IPropertySymbol: p.Type
+                case f is IFieldSymbol: f.Type
+                case l is ILocalSymbol: l.Type
+                case param is IParameterSymbol: param.Type
+                default: default(ITypeSymbol?)
+            }
+            if sinkType == nil || !sinkType.IsReferenceType {
+                return false
+            }
+            let strippedResult = resultType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.None)
+            if producesScalarElement {
+                let scalarConv = this
+                    .context
+                    .Compilation
+                    .ClassifyConversion(
+                    strippedResult,
+                    sinkType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.None)
+                )
+                return scalarConv.IsImplicit &&
+                    (scalarConv.IsIdentity || scalarConv.IsReference) &&
+                    this.TargetWillRemainNonNullableReference(sinkType, sink)
+            }
+            if sinkType is INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} sinkCollection {
+                let sinkElem = sinkCollection.TypeArguments[0]
+                if !sinkElem.IsReferenceType ||
+                    sinkElem.TypeKind == TypeKind.TypeParameter ||
+                    sinkElem.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return false
+                }
+                let elemConv = this
+                    .context
+                    .Compilation
+                    .ClassifyConversion(
+                    strippedResult,
+                    sinkElem.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.None)
+                )
+                return elemConv.IsImplicit && (elemConv.IsIdentity || elemConv.IsReference)
+            }
+            if sinkType is IArrayTypeSymbol{Rank: 1} sinkArray {
+                let sinkElem = sinkArray.ElementType
+                if !sinkElem.IsReferenceType ||
+                    sinkElem.TypeKind == TypeKind.TypeParameter ||
+                    sinkArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                    sinkElem.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return false
+                }
+                let elemConv = this
+                    .context
+                    .Compilation
+                    .ClassifyConversion(
+                    strippedResult,
+                    sinkElem.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.None)
+                )
+                return elemConv.IsImplicit && (elemConv.IsIdentity || elemConv.IsReference)
+            }
+            return false
+        }
+
+        private func TryTranslateObliviousSequenceMaterializer(
+            invocation InvocationExpressionSyntax,
+            out translated GExpression?
+        ) bool {
+            translated = nil
+            if !this.IsObliviousCompilation() || this.IsWithinExpressionTreeLambda(invocation) ||
+                invocation.Expression is not MemberAccessExpressionSyntax member ||
+                invocation.ArgumentList.Arguments.Count != 0 ||
+                this.context.GetSymbolInfo(invocation).Symbol is not IMethodSymbol method {
+                return false
+            }
+            let original = method.ReducedFrom ?? method
+            if original.Name != "ToList" || !SymbolEqualityComparer.Default.Equals(
+                original.ContainingType,
+                this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+            ) {
+                return false
+            }
+            let receiverExpr = Unparenthesize(member.Expression)
+            if receiverExpr == nil {
+                return false
+            }
+            let invocationType ITypeSymbol? = this.context.GetTypeInfo(invocation).Type
+            if !this.MaterializerSinkRequiresNonNullElement(invocation, invocationType) {
+                return false
+            }
+            if receiverExpr is InvocationExpressionSyntax whereCall && this.IsNullExcludingWhereOverNullableSequence(
+                whereCall,
+                out var sequenceElementType
+            ) {
+                let nonNullElement = this.typeMapper.Map(
+                    sequenceElementType!!.WithNullableAnnotation(
+                        Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
+                    ),
+                    this.context,
+                    invocation.GetLocation()
+                )
+                if nonNullElement == nil {
+                    return false
+                }
+                this.typeMapper.TrackSubstitutedNamespace("System.Linq")
+                let whereTranslated = this.TranslateReceiverWithNullForgiveness(member.Expression)
+                let ofTypeCall = InvocationExpression(
+                    MemberAccessExpression(whereTranslated, "OfType"),
+                    Array.Empty[GExpression](),
+                    []GTypeReference{nonNullElement}
+                )
+                translated = InvocationExpression(
+                    MemberAccessExpression(ofTypeCall, "ToList"),
+                    Array.Empty[GExpression]()
+                )
+                return true
+            }
+            if this.context.GetTypeInfo(receiverExpr).Type is not IArrayTypeSymbol arrayType ||
+                !arrayType.ElementType.IsReferenceType ||
+                arrayType.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                !this.ExpressionIsObliviousWidenedArray(receiverExpr) {
+                return false
+            }
+            let mappedElement GTypeReference? = this.typeMapper.Map(
+                arrayType.ElementType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
+                this.context,
+                invocation.GetLocation()
+            )
+            if mappedElement == nil {
+                return false
+            }
+            let nullableElement = MakeNullable(mappedElement)!!
+            let receiverTranslated = this.TranslateReceiverWithNullForgiveness(member.Expression)
+            let selectCall = this.BuildNonNullSelectExpression(
+                receiverTranslated,
+                nullableElement,
+                member.Expression,
+                this.ResolveValueSink(invocation),
+                arrayType.ElementType
+            )
+            translated = InvocationExpression(MemberAccessExpression(selectCall, "ToList"), Array.Empty[GExpression]())
+            return true
+        }
+
+        private func MaterializerSinkRequiresNonNullElement(
+            invocation InvocationExpressionSyntax,
+            invocationType ITypeSymbol?
+        ) bool {
+            if this.SinkNullablePositions(invocation, invocationType).Contains("0") {
+                return false
+            }
+            let sink ISymbol? = this.ResolveValueSink(invocation)
+            if sink == nil {
+                return false
+            }
+            if sink is ILocalSymbol localSink && IsImplicitlyTypedLocal(localSink) {
+                return false
+            }
+            if this.ObliviousContainerPositions(sink)?.Contains("0") == true {
+                return false
+            }
+            let sinkType ITypeSymbol? = switch sink {
+                case m is IMethodSymbol: m.ReturnType
+                case p is IPropertySymbol: p.Type
+                case f is IFieldSymbol: f.Type
+                case l is ILocalSymbol: l.Type
+                case param is IParameterSymbol: param.Type
+                default: default(ITypeSymbol?)
+            }
+            if sinkType is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} namedSink {
+                return false
+            }
+            let elem = namedSink.TypeArguments[0]
+            return elem.IsReferenceType &&
+                elem.TypeKind != TypeKind.TypeParameter &&
+                elem.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+        }
+
+        private func TryBridgeObliviousNullableSequenceArgument(
+            argument ArgumentSyntax,
+            targetType ITypeSymbol?,
+            targetParameter IParameterSymbol?,
+            out translated GExpression?
+        ) bool {
+            translated = nil
+            if !this.IsObliviousCompilation() || this.IsWithinExpressionTreeLambda(argument.Expression) ||
+                targetType == nil ||
+                !TryGetNonNullSequenceTargetElementType(targetType, out var targetElementType) {
+                return false
+            }
+            if targetParameter != nil && this.ObliviousContainerPositions(targetParameter)?.Contains("0") == true {
+                return false
+            }
+            if this.SinkNullablePositions(argument.Expression, targetType).Contains("0") {
+                return false
+            }
+            if argument.Parent?.Parent is InvocationExpressionSyntax receiverCall &&
+                receiverCall.Expression is MemberAccessExpressionSyntax receiverMember &&
+                targetParameter != nil &&
+                MentionsTypeParameter(targetParameter.OriginalDefinition.Type) &&
+                this.context.GetSymbolInfo(Unparenthesize(receiverMember.Expression)).Symbol is {} receiverSymbol &&
+                this.StoredValueContractRequiresType(receiverSymbol) {
+                return false
+            }
+            if argument.Parent?.Parent is BaseObjectCreationExpressionSyntax objCreation &&
+                this
+                .EffectiveCreationPositions(objCreation, this.context.GetTypeInfo(objCreation).Type)
+                .Nullable
+                .Contains("0") {
+                return false
+            }
+            let argExpr = Unparenthesize(argument.Expression)
+            if argExpr == nil {
+                return false
+            }
+            // Shape 1: oblivious widened `[]T?` (e.g. `params ...T?` or local widened array)
+            // passed to a non-null `IEnumerable[T]` parameter (`new List<T>(arguments)`).
+            if this.context.GetTypeInfo(argExpr).Type is IArrayTypeSymbol arrayType &&
+                arrayType.ElementType.IsReferenceType &&
+                arrayType.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                this.ExpressionIsObliviousWidenedArray(argExpr) {
+                let mappedElement GTypeReference? = this.typeMapper.Map(
+                    arrayType.ElementType.WithNullableAnnotation(
+                        Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
+                    ),
+                    this.context,
+                    argument.GetLocation()
+                )
+                if mappedElement == nil {
+                    return false
+                }
+                let rawTranslated = this.TranslateReceiverWithNullForgiveness(argument.Expression)
+                translated = this.BuildNonNullSelectExpression(
+                    rawTranslated,
+                    MakeNullable(mappedElement)!!,
+                    argument.Expression,
+                    targetParameter,
+                    targetElementType
+                )
+                return true
+            }
+            // Shape 2: `source.Where(p => <null-excluding predicate>)` over an oblivious
+            // nullable-element sequence passed to a non-null `IEnumerable[T]` parameter.
+            if argExpr is InvocationExpressionSyntax whereCall && this.IsNullExcludingWhereOverNullableSequence(
+                whereCall,
+                out var sequenceElementType
+            ) {
+                let nonNullElement = this.typeMapper.Map(
+                    sequenceElementType!!.WithNullableAnnotation(
+                        Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
+                    ),
+                    this.context,
+                    argument.GetLocation()
+                )
+                if nonNullElement == nil {
+                    return false
+                }
+                this.typeMapper.TrackSubstitutedNamespace("System.Linq")
+                let whereTranslated = this.TranslateExpression(argument.Expression)
+                translated = InvocationExpression(
+                    MemberAccessExpression(whereTranslated, "OfType"),
+                    Array.Empty[GExpression](),
+                    []GTypeReference{nonNullElement}
+                )
+                return true
+            }
+            return false
+        }
+
+        private func ExpressionIsObliviousWidenedArray(expr ExpressionSyntax) bool {
+            let symbol ISymbol? = this.context.GetSymbolInfo(expr).Symbol
+            if symbol == nil {
+                return false
+            }
+            if symbol is IParameterSymbol param &&
+                (
+                this.ObliviousParamsElementIsPromoted(param) || ObliviousNullabilityAnalyzer.IsParamsElementTainted(
+                    this.context.Compilation,
+                    param,
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                )
+            ) {
+                return true
+            }
+            return this.IsWidenedArrayElementStorage(symbol)
+        }
+
+        private func IsNullExcludingWhereOverNullableSequence(
+            whereCall InvocationExpressionSyntax,
+            out elementType ITypeSymbol?
+        ) bool {
+            elementType = nil
+            if whereCall.Expression is not MemberAccessExpressionSyntax member ||
+                whereCall.ArgumentList.Arguments.Count != 1 ||
+                whereCall.ArgumentList.Arguments[0].Expression is not AnonymousFunctionExpressionSyntax predicate ||
+                this.context.GetSymbolInfo(whereCall).Symbol is not IMethodSymbol method {
+                return false
+            }
+            let original = method.ReducedFrom ?? method
+            if original.Name != "Where" || !SymbolEqualityComparer.Default.Equals(
+                original.ContainingType,
+                this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+            ) ||
+                method.TypeArguments.Length != 1 ||
+                !method.TypeArguments[0].IsReferenceType {
+                return false
+            }
+            let predicateParam ParameterSyntax? = switch predicate {
+                case simple is SimpleLambdaExpressionSyntax: simple.Parameter
+                case paren is ParenthesizedLambdaExpressionSyntax when paren
+                    .ParameterList
+                    .Parameters
+                    .Count == 1: paren
+                    .ParameterList
+                    .Parameters[0]
+                default: default(ParameterSyntax?)
+            }
+            if predicateParam == nil || this.context.GetDeclaredSymbol(
+                predicateParam
+            ) is not IParameterSymbol elemParam ||
+                this.IsSymbolReassigned(elemParam, predicate) ||
+                predicate.Body is not ExpressionSyntax predicateBody ||
+                !PredicateExcludesNull(predicateBody, elemParam, this.context.SemanticModel) {
+                return false
+            }
+            let receiverExpr = Unparenthesize(member.Expression)
+            if receiverExpr == nil {
+                return false
+            }
+            if this.SequenceExpressionYieldsNullableElements(receiverExpr) {
+                elementType = method.TypeArguments[0]
+                return true
+            }
+            return false
+        }
+
+        private func SequenceExpressionYieldsNullableElements(expr ExpressionSyntax) bool {
+            if this.ObliviousValuePositions(expr)?.Nullable.Contains("0") == true {
+                return true
+            }
+            if expr is InvocationExpressionSyntax inv &&
+                inv.ArgumentList.Arguments.Count == 1 &&
+                this.context.GetSymbolInfo(inv).Symbol is IMethodSymbol invMethod {
+                let orig = invMethod.ReducedFrom ?? invMethod
+                if orig.Name == "Select" && SymbolEqualityComparer.Default.Equals(
+                    orig.ContainingType,
+                    this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+                ) {
+                    let selectorArg = Unparenthesize(inv.ArgumentList.Arguments[0].Expression)
+                    if selectorArg is AnonymousFunctionExpressionSyntax selectorLambda {
+                        if selectorLambda.Body is ExpressionSyntax selectorBody &&
+                            (
+                            this.IsSyntacticallyNullableResultShape(selectorBody) || this.IsNullableInitializer(
+                                selectorBody
+                            )
+                        ) {
+                            return true
+                        }
+                    } else if selectorArg != nil &&
+                        this.context.GetSymbolInfo(selectorArg).Symbol is IMethodSymbol selectorMethod &&
+                        this.ShouldPromoteToNullableReference(selectorMethod) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        private func BuildNonNullSelectExpression(
+            receiver GExpression?,
+            nullableElementType GTypeReference,
+            sourceSyntax ExpressionSyntax?,
+            targetSymbol ISymbol?,
+            knownSlotType ITypeSymbol?
+        ) GExpression {
+            this.typeMapper.TrackSubstitutedNamespace("System.Linq")
+            let itemId = IdentifierExpression("item")
+            let assertedItem = this.ReportStoreBridge(
+                sourceSyntax,
+                itemId,
+                NonNullAssertionExpression(itemId),
+                targetSymbol,
+                knownSlotType
+            )!!
+            let lambda = LambdaExpression(
+                []Parameter{Parameter("item", nullableElementType)},
+                expressionBody: assertedItem
+            )
+            let enumerableType = this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+            let enumerableReceiver GExpression = if enumerableType != nil {
+                this.StaticQualifierReceiver(enumerableType, sourceSyntax?.GetLocation() ?? Location.None)
+            } else {
+                IdentifierExpression("Enumerable")
+            }
+            return InvocationExpression(
+                MemberAccessExpression(enumerableReceiver, "Select"),
+                []GExpression{receiver!!, lambda}
+            )
+        }
+
+        shared {
+            private func IsLeftOperandOfCoalesce(expression ExpressionSyntax) bool {
+                var node SyntaxNode? = expression
+                while node != nil {
+                    let parent = node.Parent
+                    if parent is ParenthesizedExpressionSyntax or CastExpressionSyntax or CheckedExpressionSyntax {
+                        node = parent
+                        continue
+                    }
+                    if parent is ConditionalExpressionSyntax conditional &&
+                        (conditional.WhenTrue == node || conditional.WhenFalse == node) {
+                        node = conditional
+                        continue
+                    }
+                    if parent is SwitchExpressionArmSyntax arm && arm.Expression == node {
+                        node = arm.Parent
+                        continue
+                    }
+                    if parent is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
+                        if coalesce.Left == node {
+                            return true
+                        }
+                        if coalesce.Right == node {
+                            node = coalesce
+                            continue
+                        }
+                    }
+                    return false
+                }
+                return false
+            }
+
+            private func IsCovariantOneArgReferenceSequence(type ITypeSymbol?) bool {
+                if type is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} named {
+                    return false
+                }
+                let elem = named.TypeArguments[0]
+                if !elem.IsReferenceType ||
+                    elem.TypeKind == TypeKind.TypeParameter ||
+                    elem.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return false
+                }
+                return switch named.OriginalDefinition.SpecialType {
+                    case SpecialType.System_Collections_Generic_IEnumerable_T: true
+                    case SpecialType.System_Collections_Generic_IReadOnlyCollection_T: true
+                    case SpecialType.System_Collections_Generic_IReadOnlyList_T: true
+                    default: false
+                }
+            }
+
+            private func TryGetNonNullSequenceTargetElementType(
+                targetType ITypeSymbol,
+                out elementType ITypeSymbol?
+            ) bool {
+                elementType = nil
+                if targetType is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} named {
+                    return false
+                }
+                if named.OriginalDefinition.SpecialType != SpecialType.System_Collections_Generic_IEnumerable_T {
+                    return false
+                }
+                let elem = named.TypeArguments[0]
+                if !elem.IsReferenceType ||
+                    elem.TypeKind == TypeKind.TypeParameter ||
+                    elem.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return false
+                }
+                elementType = elem
+                return true
+            }
+
+            private func LambdaBodyIsDirectNullCheckOnParameter(
+                body CSharpSyntaxNode,
+                parameter IParameterSymbol,
+                model SemanticModel
+            ) bool {
+                if body is not ExpressionSyntax expr {
+                    return false
+                }
+                let unwrapped = Unparenthesize(expr)
+                if unwrapped is BinaryExpressionSyntax binary &&
+                    (binary.IsKind(SyntaxKind.EqualsExpression) || binary.IsKind(SyntaxKind.NotEqualsExpression)) {
+                    let leftIsParam = SymbolEqualityComparer.Default.Equals(
+                        model.GetSymbolInfo(Unparenthesize(binary.Left)).Symbol,
+                        parameter
+                    )
+                    let rightIsParam = SymbolEqualityComparer.Default.Equals(
+                        model.GetSymbolInfo(Unparenthesize(binary.Right)).Symbol,
+                        parameter
+                    )
+                    return (leftIsParam && IsNullOrDefaultLiteral(binary.Right)) ||
+                        (rightIsParam && IsNullOrDefaultLiteral(binary.Left))
+                }
+                return unwrapped is IsPatternExpressionSyntax isPattern && SymbolEqualityComparer.Default.Equals(
+                    model.GetSymbolInfo(Unparenthesize(isPattern.Expression)).Symbol,
+                    parameter
+                ) &&
+                    PatternExplicitlyTestsNull(isPattern.Pattern)
+            }
+
+            private func PatternExplicitlyTestsNull(pattern PatternSyntax) bool {
+                switch pattern {
+                    case constant is ConstantPatternSyntax {
+                        return IsNullOrDefaultLiteral(constant.Expression)
+                    }
+                    case unary is UnaryPatternSyntax when unary.IsKind(SyntaxKind.NotPattern) {
+                        return PatternExplicitlyTestsNull(unary.Pattern)
+                    }
+                    case RecursivePatternSyntax{
+                        Type: nil,
+                        PositionalPatternClause: nil,
+                        PropertyPatternClause: {Subpatterns: {Count: 0}}
+                    } {
+                        return true
+                    }
+                    default {
+                        return false
+                    }
+                }
+            }
+
+            private func PredicateExcludesNull(
+                expression ExpressionSyntax,
+                parameter IParameterSymbol,
+                model SemanticModel
+            ) bool {
+                let expr = Unparenthesize(expression)
+                if expr == nil {
+                    return false
+                }
+                switch expr {
+                    case binary is BinaryExpressionSyntax when binary.IsKind(SyntaxKind.LogicalOrExpression) {
+                        return PredicateExcludesNull(binary.Left, parameter, model) &&
+                            PredicateExcludesNull(binary.Right, parameter, model)
+                    }
+                    case binary is BinaryExpressionSyntax when binary.IsKind(SyntaxKind.LogicalAndExpression) {
+                        return PredicateExcludesNull(binary.Left, parameter, model) ||
+                            PredicateExcludesNull(binary.Right, parameter, model)
+                    }
+                    case binary is BinaryExpressionSyntax when binary.IsKind(SyntaxKind.NotEqualsExpression) {
+                        if model.GetOperation(binary) is not IBinaryOperation{OperatorMethod: nil} {
+                            return false
+                        }
+                        let leftIsParam = SymbolEqualityComparer.Default.Equals(
+                            model.GetSymbolInfo(Unparenthesize(binary.Left)).Symbol,
+                            parameter
+                        )
+                        let rightIsParam = SymbolEqualityComparer.Default.Equals(
+                            model.GetSymbolInfo(Unparenthesize(binary.Right)).Symbol,
+                            parameter
+                        )
+                        return (leftIsParam && IsNullOrDefaultLiteral(binary.Right)) ||
+                            (rightIsParam && IsNullOrDefaultLiteral(binary.Left))
+                    }
+                    case binary is BinaryExpressionSyntax when binary.IsKind(SyntaxKind.IsExpression) {
+                        if !SymbolEqualityComparer.Default.Equals(
+                            model.GetSymbolInfo(Unparenthesize(binary.Left)).Symbol,
+                            parameter
+                        ) {
+                            return false
+                        }
+                        if model.GetSymbolInfo(binary.Right).Symbol is ITypeSymbol {
+                            return true
+                        }
+                        let constantValue = model.GetConstantValue(binary.Right)
+                        return constantValue.HasValue && constantValue.Value != nil
+                    }
+                    case isPattern is IsPatternExpressionSyntax {
+                        return SymbolEqualityComparer.Default.Equals(
+                            model.GetSymbolInfo(Unparenthesize(isPattern.Expression)).Symbol,
+                            parameter
+                        ) &&
+                            PatternExcludesNull(isPattern.Pattern, model)
+                    }
+                    case prefix is PrefixUnaryExpressionSyntax when prefix.IsKind(SyntaxKind.LogicalNotExpression) &&
+                        Unparenthesize(prefix.Operand) is InvocationExpressionSyntax notInvocation &&
+                        notInvocation.ArgumentList.Arguments.Count == 1 &&
+                        model.GetSymbolInfo(notInvocation).Symbol is IMethodSymbol helper &&
+                        helper.ContainingType?.SpecialType == SpecialType.System_String &&
+                        (helper.Name == "IsNullOrEmpty" || helper.Name == "IsNullOrWhiteSpace") {
+                        return SymbolEqualityComparer.Default.Equals(
+                            model.GetSymbolInfo(Unparenthesize(notInvocation.ArgumentList.Arguments[0].Expression))
+                                .Symbol,
+                            parameter
+                        )
+                    }
+                    default {
+                        return false
+                    }
+                }
+            }
+
+            private func PatternExcludesNull(pattern PatternSyntax, model SemanticModel) bool {
+                switch pattern {
+                    case DeclarationPatternSyntax {
+                        return true
+                    }
+                    case TypePatternSyntax {
+                        return true
+                    }
+                    case RecursivePatternSyntax {
+                        return true
+                    }
+                    case constant is ConstantPatternSyntax {
+                        if IsNullLiteral(constant.Expression) {
+                            return false
+                        }
+                        if model.GetSymbolInfo(constant.Expression).Symbol is ITypeSymbol {
+                            return true
+                        }
+                        let constantValue = model.GetConstantValue(constant.Expression)
+                        return constantValue.HasValue && constantValue.Value != nil
+                    }
+                    case unary is UnaryPatternSyntax when unary.IsKind(SyntaxKind.NotPattern) {
+                        if unary.Pattern is not ConstantPatternSyntax constant {
+                            return false
+                        }
+                        if IsNullLiteral(constant.Expression) {
+                            return true
+                        }
+                        let constantValue = model.GetConstantValue(constant.Expression)
+                        return constantValue.HasValue && constantValue.Value == nil
+                    }
+                    case binary is BinaryPatternSyntax when binary.IsKind(SyntaxKind.OrPattern) {
+                        return PatternExcludesNull(binary.Left, model) && PatternExcludesNull(binary.Right, model)
+                    }
+                    case binary is BinaryPatternSyntax when binary.IsKind(SyntaxKind.AndPattern) {
+                        return PatternExcludesNull(binary.Left, model) || PatternExcludesNull(binary.Right, model)
+                    }
+                    default {
+                        return false
+                    }
+                }
+            }
+        }
+    }
+}

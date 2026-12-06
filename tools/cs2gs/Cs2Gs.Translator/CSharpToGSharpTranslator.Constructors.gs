@@ -696,6 +696,13 @@ partial class CSharpToGSharpTranslator {
                 // base interfaces via the same base-clause path as a class, so
                 // a base interface is added to the interface's base list.
                 var mappedIface GTypeReference? = this.typeMapper.Map(iface, this.context, location)
+                mappedIface = this.typeMapper.PromoteTupleTypeArguments(
+                    mappedIface,
+                    iface,
+                    iface,
+                    this.context,
+                    List[int32]()
+                )
                 if ObliviousNullabilityAnalyzer.GetPromotedImplementedInterfacePositions(
                     this.context.Compilation,
                     symbol,

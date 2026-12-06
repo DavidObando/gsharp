@@ -1218,6 +1218,17 @@ partial class CSharpToGSharpTranslator {
             return MapSinkPositionsThroughHierarchy(valueType, sinkType, sinkPositions)
         }
 
+        private func IsOneDimensionalArrayViewInterface(type INamedTypeSymbol) bool {
+            return switch type.OriginalDefinition.SpecialType {
+                case SpecialType.System_Collections_Generic_IEnumerable_T: true
+                case SpecialType.System_Collections_Generic_ICollection_T: true
+                case SpecialType.System_Collections_Generic_IList_T: true
+                case SpecialType.System_Collections_Generic_IReadOnlyCollection_T: true
+                case SpecialType.System_Collections_Generic_IReadOnlyList_T: true
+                default: false
+            }
+        }
+
         // Issue #4321: a sink that views the value through a generic base or interface
         // (`IEnumerable<string?[]>` receiving a `List<string[]>`) states the value's own
         // positions through that view. Only positions that the view does not reach
@@ -1227,6 +1238,34 @@ partial class CSharpToGSharpTranslator {
             sinkType ITypeSymbol?,
             sinkPositions HashSet[string]
         ) HashSet[string]? {
+            if valueType is IArrayTypeSymbol{Rank: 1} arrayValue &&
+                sinkType is INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} arrayViewSink &&
+                IsOneDimensionalArrayViewInterface(arrayViewSink) {
+                let sinkElementType = arrayViewSink.TypeArguments[0]
+                let valueElementType = arrayValue.ElementType
+                let needed = HashSet[string](System.StringComparer.Ordinal)
+                let elementSubtree = HashSet[string](System.StringComparer.Ordinal)
+                for position in sinkPositions {
+                    if position != "" && !PositionIsStrictlyCovariantToRoot(arrayViewSink, position) {
+                        if position == "0" {
+                            needed.Add("0")
+                        } else if position.StartsWith("0.", System.StringComparison.Ordinal) {
+                            elementSubtree.Add(position.Substring(2))
+                        }
+                    }
+                }
+                if elementSubtree.Count > 0 &&
+                    ProjectElementSinkPositions(valueElementType, sinkElementType, elementSubtree) is {} mappedElement {
+                    for rel in mappedElement {
+                        needed.Add(JoinPosition("0", rel))
+                    }
+                }
+                return if needed.Count > 0 {
+                    needed
+                } else {
+                    nil
+                }
+            }
             if valueType is not INamedTypeSymbol{IsGenericType: true} value ||
                 sinkType is not INamedTypeSymbol{IsGenericType: true} sink {
                 return nil
@@ -1269,6 +1308,78 @@ partial class CSharpToGSharpTranslator {
             } else {
                 nil
             }
+        }
+
+        private func ProjectElementSinkPositions(
+            valueType ITypeSymbol?,
+            sinkType ITypeSymbol?,
+            sinkPositions HashSet[string]
+        ) HashSet[string]? {
+            if valueType == nil || sinkType == nil || sinkPositions.Count == 0 {
+                return nil
+            }
+            if SymbolEqualityComparer.Default.Equals(valueType, sinkType) {
+                return HashSet[string](sinkPositions, System.StringComparer.Ordinal)
+            }
+            if valueType is IArrayTypeSymbol{Rank: 1} valArray && sinkType is IArrayTypeSymbol{Rank: 1} sinkArray {
+                let result = HashSet[string](System.StringComparer.Ordinal)
+                let nested = HashSet[string](System.StringComparer.Ordinal)
+                for position in sinkPositions {
+                    if position == "0" {
+                        result.Add("0")
+                    } else if position.StartsWith("0.", System.StringComparison.Ordinal) {
+                        nested.Add(position.Substring(2))
+                    }
+                }
+                if nested.Count > 0 &&
+                    ProjectElementSinkPositions(
+                    valArray.ElementType,
+                    sinkArray.ElementType,
+                    nested
+                ) is {} mappedNested {
+                    for rel in mappedNested {
+                        result.Add(JoinPosition("0", rel))
+                    }
+                }
+                return if result.Count > 0 {
+                    result
+                } else {
+                    nil
+                }
+            }
+            if valueType is INamedTypeSymbol{IsGenericType: true} valNamed &&
+                sinkType is INamedTypeSymbol{IsGenericType: true} sinkNamed &&
+                SymbolEqualityComparer.Default.Equals(valNamed.OriginalDefinition, sinkNamed.OriginalDefinition) {
+                let valArgs = FlatTypeArguments(valNamed)
+                let sinkArgs = FlatTypeArguments(sinkNamed)
+                if valArgs.Count == sinkArgs.Count {
+                    let result = HashSet[string](System.StringComparer.Ordinal)
+                    for var i = 0; i < valArgs.Count; i++ {
+                        let idxStr = IndexPosition(i)
+                        let idxPrefix = idxStr + "."
+                        let childSubtree = HashSet[string](System.StringComparer.Ordinal)
+                        for position in sinkPositions {
+                            if position == idxStr {
+                                result.Add(idxStr)
+                            } else if position.StartsWith(idxPrefix, System.StringComparison.Ordinal) {
+                                childSubtree.Add(position.Substring(idxPrefix.Length))
+                            }
+                        }
+                        if childSubtree.Count > 0 &&
+                            ProjectElementSinkPositions(valArgs[i], sinkArgs[i], childSubtree) is {} mappedChild {
+                            for rel in mappedChild {
+                                result.Add(JoinPosition(idxStr, rel))
+                            }
+                        }
+                    }
+                    return if result.Count > 0 {
+                        result
+                    } else {
+                        nil
+                    }
+                }
+            }
+            return MapSinkPositionsThroughHierarchy(valueType, sinkType, sinkPositions)
         }
 
         private func DirectValueSink(whole ExpressionSyntax, model SemanticModel? = nil)(Sink ISymbol?, Prefix string) {
@@ -4340,13 +4451,21 @@ partial class CSharpToGSharpTranslator {
                 if edge.Kind == 0 &&
                     edge.Prefix == "" &&
                     edge.Destination is IParameterSymbol arrayParam &&
-                    arrayParam.Type is IArrayTypeSymbol &&
-                    this.RefStorageArrayIsNullable(arrayParam, "0") {
-                    let key ISymbol? = SignatureKey(flow, UnreducedDefinition(arrayParam), compilation)
-                    if key != nil {
-                        let seeded = ObliviousPositionSet()
-                        seeded.Nullable.Add("0")
-                        AddDeclaredPositions(flow, key, StorageType(key), seeded)
+                    arrayParam.Type is IArrayTypeSymbol {
+                    var seedArrayParam = this.RefStorageArrayIsNullable(arrayParam, "0")
+                    if !seedArrayParam &&
+                        ArgumentStorageSymbol(edge.Value, edge.Model) is ILocalSymbol argLocal &&
+                        argLocal.Type is IArrayTypeSymbol {
+                        using let _ = this.context.UseSemanticModelFor(edge.Value.SyntaxTree)
+                        seedArrayParam = this.ElementWrittenMaybeNil(argLocal, "0", checkRefStorage: false)
+                    }
+                    if seedArrayParam {
+                        let key ISymbol? = SignatureKey(flow, UnreducedDefinition(arrayParam), compilation)
+                        if key != nil {
+                            let seeded = ObliviousPositionSet()
+                            seeded.Nullable.Add("0")
+                            AddDeclaredPositions(flow, key, StorageType(key), seeded)
+                        }
                     }
                 }
                 if edge.Kind == 0 && edge.Prefix == "" && edge.Destination != nil {
@@ -4364,6 +4483,13 @@ partial class CSharpToGSharpTranslator {
                         }
                     }
                 }
+            }
+            // Issue #6409: in oblivious compilations, a covariant read-only sequence parameter
+            // (`IEnumerable<T>`, `IReadOnlyCollection<T>`, `IReadOnlyList<T>`) whose elements are
+            // explicitly compared against `null` in a LINQ predicate (`elementNames.Any(n => n != null)`)
+            // accepts nullable elements without breaking non-null callers (`out T` covariance).
+            if this.IsObliviousCompilation() {
+                this.SeedNullCheckedCovariantSequenceParameters(compilation, flow)
             }
             // Seed nested member/parameter signature positions forced by promoted
             // implemented-interface contracts (e.g. `Accept(T[] values)` -> `[]object?`).
@@ -4459,7 +4585,16 @@ partial class CSharpToGSharpTranslator {
                             changed |= this.TypeObliviousLambdaParameters(value, model, flow)
                             continue
                         }
-                        let positions = this.ConvertedObliviousPositionsOf(value, model, flow)
+                        let positions = if destination is IParameterSymbol paramDest &&
+                            this.UserDefinedConversionOperator(value, model) is {} convOp &&
+                            SymbolEqualityComparer.Default.Equals(
+                            UnreducedDefinition(paramDest),
+                            UnreducedDefinition(convOp.Parameters[0])
+                        ) {
+                            this.ObliviousPositionsOf(value, model, flow)
+                        } else {
+                            this.ConvertedObliviousPositionsOf(value, model, flow)
+                        }
                         let valueType ITypeSymbol? = StoredValueType(value, model)
                         let hasPromotedInterface = ObliviousNullabilityAnalyzer.HasPromotedImplementedInterface(
                             csharpCompilation,

@@ -344,6 +344,13 @@ interface INestedList[T] {
 }
 class NestedListMismatch : INestedList[int32] {
     prop Value List[int32] { get; }
+}
+
+interface INestedValueList[T struct] {
+    prop Value List[T?] { get; }
+}
+class NestedValueListMismatch : INestedValueList[int32] {
+    prop Value List[int32] { get; }
 }`
         let directory = CreateWorkDirectory()
         try {
@@ -359,7 +366,17 @@ class NestedListMismatch : INestedList[int32] {
             Assert.NotEqual(0, exitCode)
             Assert.False(File.Exists(outputPath))
             Assert.Equal(5, CountOccurrences(output, "error GS0397:"))
-            Assert.Equal(1, CountOccurrences(output, "error GS0187:"))
+            // Issue #6395: `INestedList[T]` declares `List[T?]` for an unconstrained `T`,
+            // which is GS0641 since #6044. Recovery reads the member as `List[T]`, so
+            // `NestedListMismatch` implements it exactly and reports only the GS0641.
+            // Its former GS0187 came from comparing the closed `List<int>` with the
+            // symbolic `List[int32]` as different runtime types. The `T struct` row
+            // keeps the real invariant mismatch, `List[int32?]` against `List[int32]`,
+            // which reports GS0504.
+            Assert.Equal(2, CountOccurrences(output, "error GS0641:"))
+            Assert.Equal(0, CountOccurrences(output, "error GS0187:"))
+            Assert.Equal(1, CountOccurrences(output, "error GS0504:"))
+            Assert.Contains("error GS0504: Type 'NestedValueListMismatch'", output, StringComparison.Ordinal)
         } finally {
             Directory.Delete(directory, recursive: true)
         }
