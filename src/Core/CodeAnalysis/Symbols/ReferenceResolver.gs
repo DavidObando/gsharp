@@ -449,8 +449,7 @@ class ReferenceResolver : IDisposable {
             return true
         }
         let originContext = AssemblyLoadContext.GetLoadContext(origin)
-        if originContext == nil && !origin.IsDynamic && origin.GetType()
-            .Assembly == typeof(MetadataLoadContext).Assembly {
+        if IsExternalMetadataLoadContextAssembly(origin) {
             missingImage = true
             return false
         }
@@ -4456,11 +4455,13 @@ class ReferenceResolver : IDisposable {
             return lookup
         }
 
-        private func IsExternalMetadataLoadContextAssembly(asm Assembly) bool -> AssemblyLoadContext.GetLoadContext(
+        private let MetadataLoadContextAssembly Assembly = typeof(MetadataLoadContext).Assembly
+
+        internal func IsExternalMetadataLoadContextAssembly(asm Assembly) bool -> AssemblyLoadContext.GetLoadContext(
             asm
         ) == nil &&
             !asm.IsDynamic &&
-            asm.GetType().Assembly == typeof(MetadataLoadContext).Assembly
+            asm.GetType().Assembly == MetadataLoadContextAssembly
 
         private func ReadAssemblyTypeNames(
             asm Assembly,

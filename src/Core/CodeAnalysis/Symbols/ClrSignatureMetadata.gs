@@ -12,7 +12,6 @@ import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
 import System.Runtime.CompilerServices
-import System.Runtime.Loader
 import System.Threading
 
 /// Reads annotations attached to CLR relationship rows, which reflection omits.
@@ -63,9 +62,7 @@ internal shared class ClrSignatureMetadata {
         // AssemblyImages entry and are not runtime assemblies, so TryGetRawMetadata
         // is unavailable; fall back to OpenAssemblyImage strictly for genuine MLC
         // assemblies so runtime assemblies and synthetic custom subclasses never touch disk.
-        if AssemblyLoadContext.GetLoadContext(assembly) == nil && !assembly.IsDynamic && assembly.GetType()
-            .Assembly == typeof(MetadataLoadContext)
-            .Assembly {
+        if ReferenceResolver.IsExternalMetadataLoadContextAssembly(assembly) {
             using let image = ReferenceResolver.OpenAssemblyImage(assembly)
             if image != nil {
                 using let copy = MemoryStream()

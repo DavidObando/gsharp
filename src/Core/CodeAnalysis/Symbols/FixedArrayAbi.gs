@@ -11,7 +11,6 @@ import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Reflection.PortableExecutable
-import System.Runtime.Loader
 
 /// Validates nominal ADR-0210 carriers without changing source array symbols.
 internal class FixedArrayAbi {
@@ -254,9 +253,7 @@ internal class FixedArrayAbi {
             if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var metadata) {
                 return ReadMarkerFromMetadata(metadata, key)
             }
-            if AssemblyLoadContext.GetLoadContext(assembly) == nil && !assembly.IsDynamic && assembly.GetType()
-                .Assembly == typeof(MetadataLoadContext)
-                .Assembly {
+            if ReferenceResolver.IsExternalMetadataLoadContextAssembly(assembly) {
                 if ReferenceResolver.TryGetAssemblyPath(assembly, out var externalPath) {
                     let bytes = File.ReadAllBytes(externalPath)
                     return ReadMarkerFromMetadata(

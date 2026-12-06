@@ -12,7 +12,6 @@ import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.PortableExecutable
 import System.Runtime.CompilerServices
-import System.Runtime.Loader
 import System.Text.Json
 
 internal class NativeProtocolAssemblyContract(
@@ -356,8 +355,7 @@ internal shared class NativeProtocolMetadata {
         (image Assembly) -> {
             using let stream = ReferenceResolver.OpenAssemblyImage(image)
             if stream == nil {
-                if AssemblyLoadContext.GetLoadContext(image) == nil && !image.IsDynamic && image.GetType()
-                    .Assembly == typeof(MetadataLoadContext).Assembly {
+                if ReferenceResolver.IsExternalMetadataLoadContextAssembly(image) {
                     return StrongBox[bool](false)
                 }
                 return StrongBox[bool](true)
