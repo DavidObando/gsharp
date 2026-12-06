@@ -756,6 +756,76 @@ public static class P
 `, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
+    @Fact
+    func FixedNonNullResultSink_HierarchyExpressionTreeInferredOuterAndGenericField_PreservesNonNullContractAndStrictIL() {
+        let source = `
+using System;
+using System.Collections.Generic;
+using System.Linq.Expressions;
+using System.Threading.Tasks;
+
+#nullable enable
+public class BaseBox<T>
+{
+    public readonly T Value;
+    public BaseBox(T value) { Value = value; }
+}
+
+public sealed class DerivedBox<T> : BaseBox<T>
+{
+    public DerivedBox(T value) : base(value) { }
+}
+
+public sealed class TaskHolder<T>
+{
+    public Task<T> Value;
+    public TaskHolder(Task<T> initial) { Value = initial; }
+}
+
+public static class EnabledFixedSinks
+{
+    public static List<string> GetStrings() => new List<string> { "a", "b" };
+
+    public static int Use<T>(Task<T> task, List<T> items)
+        => task.IsCompleted ? items.Count : -1;
+
+    public static bool HasBase(BaseBox<string> box) => box != null;
+
+#pragma warning disable CS8625
+    public static BaseBox<string> MakeDerived()
+        => new DerivedBox<string>(null);
+
+    public static Expression<Func<Task<string>>> MakeExpr()
+        => () => Task.FromResult<string>(null);
+#pragma warning restore CS8625
+}
+
+#nullable disable
+public static class P
+{
+    public static void Main()
+    {
+        var derived = EnabledFixedSinks.MakeDerived();
+        var derivedArg = EnabledFixedSinks.HasBase(new DerivedBox<string>(null));
+        var exprTask = EnabledFixedSinks.MakeExpr().Compile()();
+        var used = EnabledFixedSinks.Use(Task.FromResult<string>(null), EnabledFixedSinks.GetStrings());
+        var holder = new TaskHolder<string>(Task.FromResult("init"));
+        holder.Value = Task.FromResult<string>(null);
+        Console.Write($"{derived.Value == null}|{derivedArg}|{exprTask.IsCompleted}|{used}|{holder.Value.IsCompleted}");
+    }
+}
+`
+        let (printed, diagnostics) = Translate(source)
+        Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+        Assert.DoesNotContain("DerivedBox[string?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("Task.FromResult[string?]", printed, StringComparison.Ordinal)
+        LiteralConstructionRuntimeParity.AssertMatches(
+            source,
+            verifyAssembly: VerifyStrictIL,
+            nullableContextOptions: NullableContextOptions.Disable
+        )
+    }
+
     shared {
         private func Translate(source string)(Printed string, Diagnostics IReadOnlyList[TranslationDiagnostic]) {
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("Source.cs", source)})

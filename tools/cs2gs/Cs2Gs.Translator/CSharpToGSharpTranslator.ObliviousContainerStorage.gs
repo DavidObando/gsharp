@@ -4189,9 +4189,10 @@ partial class CSharpToGSharpTranslator {
             typeParameter ITypeParameterSymbol,
             position string,
             model SemanticModel,
-            flow ObliviousContainerFlow
+            flow ObliviousContainerFlow,
+            depth int32 = 0
         ) bool {
-            if call is not ExpressionSyntax callExpr {
+            if depth > 8 || call is not ExpressionSyntax callExpr {
                 return false
             }
             var openResultType ITypeSymbol? = nil
@@ -4235,13 +4236,71 @@ partial class CSharpToGSharpTranslator {
                 }
                 whole = next
             }
-            let (sinkType, sinkAllowsPromotion) = this.ResolveDirectResultSinkContract(whole, model, flow)
+            // When the result feeds an inferred generic outer call (`Use(Task.FromResult<string>(null), items)`),
+            // map the candidate positions onto the outer type parameters and validate both the outer call's
+            // sibling arguments and its own result sink rather than assuming it is free to widen.
+            if whole.Parent is ArgumentSyntax callArg && callArg.Parent?.Parent is InvocationExpressionSyntax outerInv {
+                let (outerSink, outerPrefix) = this.DirectValueSink(whole, model)
+                if outerPrefix == "" &&
+                    outerSink is IParameterSymbol paramSink &&
+                    MentionsMethodTypeParameter(paramSink.OriginalDefinition.Type) {
+                    let callee ExpressionSyntax = switch outerInv.Expression {
+                        case ma is MemberAccessExpressionSyntax: ma.Name
+                        default: outerInv.Expression
+                    }
+                    if !(callee is GenericNameSyntax) && model.GetOperation(outerInv) is IInvocationOperation outerOp {
+                        let outerArgPositions = ObliviousPositionSet()
+                        for resultPos in substituted.Nullable {
+                            if resultPos == "" {
+                                outerArgPositions.Nullable.Add("")
+                            } else {
+                                for sinkPos in ProjectResultPositionsToSink(
+                                    boundResultType,
+                                    paramSink.Type,
+                                    resultPos
+                                ) {
+                                    outerArgPositions.Nullable.Add(sinkPos)
+                                }
+                            }
+                        }
+                        if !outerArgPositions.IsEmpty {
+                            let outerBindings = TypeParameterMap()
+                            Unify(paramSink.OriginalDefinition.Type, paramSink.Type, outerArgPositions, outerBindings)
+                            for kv in outerBindings {
+                                let outerTp = kv.Key
+                                let outerBoundArg ITypeSymbol? = ResolveCallBoundTypeArgument(outerInv, model, outerTp)
+                                for outerPos in kv.Value.Nullable {
+                                    if outerBoundArg != nil && this.ReturnSinkPromotionInvalidatesArguments(
+                                        outerOp.Arguments,
+                                        outerTp,
+                                        outerPos,
+                                        outerBoundArg,
+                                        callArg
+                                    ) {
+                                        return true
+                                    }
+                                    if this.PromotionViolatesFixedResultSink(
+                                        outerInv,
+                                        outerTp,
+                                        outerPos,
+                                        model,
+                                        flow,
+                                        depth + 1
+                                    ) {
+                                        return true
+                                    }
+                                }
+                            }
+                        }
+                        return false
+                    }
+                }
+            }
+            let (sinkType, openSinkType, sinkAllowsPromotion) = this.ResolveDirectResultSinkContract(whole, model, flow)
             if sinkType == nil {
                 return false
             }
             let sinkPositions = this.SinkNullablePositions(callExpr, boundResultType, model, flow)
-            let sharesPositions = SameContainerShape(boundResultType, sinkType) ||
-                (ElementIsPositionZero(boundResultType) && ElementIsPositionZero(sinkType))
             for resultPos in substituted.Nullable {
                 if resultPos == "" {
                     if sinkType.IsReferenceType &&
@@ -4256,30 +4315,86 @@ partial class CSharpToGSharpTranslator {
                     }
                     continue
                 }
-                if !sharesPositions || sinkPositions.Contains(resultPos) {
+                if sinkPositions.Contains(resultPos) {
                     continue
                 }
-                let mappedPosType ITypeSymbol? = PositionType(sinkType, resultPos)
-                if mappedPosType == nil || !mappedPosType.IsReferenceType {
-                    continue
-                }
-                if mappedPosType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
-                    continue
-                }
-                if mappedPosType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated ||
-                    !sinkAllowsPromotion ||
-                    flow.IsSealed {
-                    return true
+                for sinkPos in ProjectResultPositionsToSink(boundResultType, sinkType, resultPos) {
+                    let mappedPosType ITypeSymbol? = PositionType(sinkType, sinkPos)
+                    if mappedPosType == nil || !mappedPosType.IsReferenceType {
+                        continue
+                    }
+                    if mappedPosType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                        continue
+                    }
+                    let openAllowsPromotion = sinkAllowsPromotion &&
+                        (openSinkType == nil || IsPromotablePosition(openSinkType, sinkPos, includeOblivious: true))
+                    if mappedPosType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated ||
+                        !openAllowsPromotion ||
+                        flow.IsSealed {
+                        return true
+                    }
                 }
             }
             return false
+        }
+
+        private func ProjectResultPositionsToSink(
+            boundResultType ITypeSymbol,
+            sinkType ITypeSymbol,
+            resultPos string
+        ) List[string] {
+            let results = List[string]()
+            if SameContainerShape(boundResultType, sinkType) ||
+                (ElementIsPositionZero(boundResultType) && ElementIsPositionZero(sinkType)) {
+                results.Add(resultPos)
+                return results
+            }
+            if boundResultType is not INamedTypeSymbol{IsGenericType: true} valueNamed ||
+                sinkType is not INamedTypeSymbol{IsGenericType: true} sinkNamed {
+                return results
+            }
+            let definition = valueNamed.OriginalDefinition
+            let views = List[INamedTypeSymbol]()
+            var current INamedTypeSymbol? = definition.BaseType
+            while current != nil {
+                if SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, sinkNamed.OriginalDefinition) {
+                    views.Add(current)
+                }
+                current = current.BaseType
+            }
+            for iface in definition.AllInterfaces {
+                if SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, sinkNamed.OriginalDefinition) {
+                    views.Add(iface)
+                }
+            }
+            if views.Count == 0 {
+                return results
+            }
+            let posSet = ObliviousPositionSet()
+            posSet.Nullable.Add(resultPos)
+            let viewBindings = TypeParameterMap()
+            Unify(definition, boundResultType, posSet, viewBindings)
+            if viewBindings.Count == 0 {
+                return results
+            }
+            let seen = HashSet[string](System.StringComparer.Ordinal)
+            for view in views {
+                let projected = ObliviousPositionSet()
+                Substitute(view, viewBindings, "", projected)
+                for p in projected.Nullable {
+                    if p != "" && seen.Add(p) {
+                        results.Add(p)
+                    }
+                }
+            }
+            return results
         }
 
         private func ResolveDirectResultSinkContract(
             whole ExpressionSyntax,
             model SemanticModel,
             flow ObliviousContainerFlow
-        )(SinkType ITypeSymbol?, SinkAllowsPromotion bool) {
+        )(SinkType ITypeSymbol?, OpenSinkType ITypeSymbol?, SinkAllowsPromotion bool) {
             var enclosingLambda AnonymousFunctionExpressionSyntax? = nil
             if whole.Parent is AnonymousFunctionExpressionSyntax exprLambda && exprLambda.ExpressionBody == whole {
                 enclosingLambda = exprLambda
@@ -4295,46 +4410,51 @@ partial class CSharpToGSharpTranslator {
                 enclosingLambda = cur as AnonymousFunctionExpressionSyntax
             }
             if enclosingLambda != nil {
-                if (
-                    model.GetTypeInfo(enclosingLambda).ConvertedType as INamedTypeSymbol
-                )?.DelegateInvokeMethod is {} invoke {
+                if GetDelegateInvokeMethod(model.GetTypeInfo(enclosingLambda).ConvertedType) is {} invoke {
                     let isAsync = enclosingLambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword)
-                    return (GetEffectiveReturnType(invoke.ReturnType, isAsync), false)
+                    let retType = GetEffectiveReturnType(invoke.ReturnType, isAsync)
+                    return (retType, retType, false)
                 }
-                return (nil, true)
+                return (nil, nil, true)
             }
             let (sink, prefix) = this.DirectValueSink(whole, model)
             if sink == nil {
-                return (nil, true)
+                return (nil, nil, true)
             }
             if sink is ILocalSymbol localSink && IsImplicitlyTypedLocal(localSink) {
-                return (nil, true)
-            }
-            if whole.Parent is ArgumentSyntax callArg &&
-                callArg.Parent?.Parent is InvocationExpressionSyntax outerInv &&
-                sink is IParameterSymbol paramSink &&
-                MentionsMethodTypeParameter(paramSink.OriginalDefinition.Type) {
-                let callee ExpressionSyntax = switch outerInv.Expression {
-                    case ma is MemberAccessExpressionSyntax: ma.Name
-                    default: outerInv.Expression
-                }
-                if !(callee is GenericNameSyntax) {
-                    return (nil, true)
-                }
+                return (nil, nil, true)
             }
             let (_, storageType) = this.SinkStorage(sink, flow, model.Compilation)
-            var sinkType ITypeSymbol? = if sink is IParameterSymbol paramSink {
-                paramSink.Type
-            } else {
-                storageType
+            var sinkType ITypeSymbol? = switch sink {
+                case paramSink is IParameterSymbol: paramSink.Type
+                case fieldSink is IFieldSymbol: fieldSink.Type
+                case propSink is IPropertySymbol: propSink.Type
+                case localSink is ILocalSymbol: localSink.Type
+                default: storageType
             }
-            if whole.Parent is YieldStatementSyntax && sinkType != nil {
-                sinkType = GetCollectionElementTypeSymbol(sinkType)
+            var openSinkType ITypeSymbol? = storageType
+            if whole.Parent is YieldStatementSyntax {
+                if sinkType != nil {
+                    sinkType = GetCollectionElementTypeSymbol(sinkType)
+                }
+                if openSinkType != nil {
+                    openSinkType = GetCollectionElementTypeSymbol(openSinkType)
+                }
             }
-            if prefix == "0" && sinkType is IArrayTypeSymbol arrSink {
-                sinkType = arrSink.ElementType
-            } else if prefix != "" && sinkType != nil {
-                sinkType = PositionType(sinkType, prefix)
+            if prefix == "0" {
+                if sinkType is IArrayTypeSymbol arrSink {
+                    sinkType = arrSink.ElementType
+                }
+                if openSinkType is IArrayTypeSymbol openArrSink {
+                    openSinkType = openArrSink.ElementType
+                }
+            } else if prefix != "" {
+                if sinkType != nil {
+                    sinkType = PositionType(sinkType, prefix)
+                }
+                if openSinkType != nil {
+                    openSinkType = PositionType(openSinkType, prefix)
+                }
             }
             let targetDecl ISymbol? = AccessorStorage(sink)?.OriginalDefinition
             let isSourceOrSibling = targetDecl != nil &&
@@ -4351,7 +4471,7 @@ partial class CSharpToGSharpTranslator {
                     )
                 )
             )
-            return (sinkType, isSourceOrSibling)
+            return (sinkType, openSinkType, isSourceOrSibling)
         }
 
         private func CollectObliviousContainerFlow(compilation Compilation) ObliviousContainerFlow {
