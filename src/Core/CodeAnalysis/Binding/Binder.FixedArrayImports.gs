@@ -2303,21 +2303,13 @@ partial class Binder {
             ]
         ) {
             let mark = ClrNullability.MarkMetadataReadFailures()
-            let (types, missingImage) = CollectExportedAndForwardedTypes(
-                assembly,
-                references,
-                parsedTargets,
-                resolvedClosureTargets
-            )
+            let types = CollectExportedAndForwardedTypes(assembly, references, parsedTargets, resolvedClosureTargets)
             for type in types {
                 let receiver = TypeSymbol.FromClrTypeWithoutNullability(type, NullabilityFreeReason.ResolvedTypeName)
                 ValidateFixedArrayRelationships(receiver, abi)
             }
             if ClrNullability.MetadataReadFailedSince(mark) {
                 throw InvalidDataException("fixed-array annotations could not be read")
-            }
-            if missingImage {
-                throw InvalidDataException("fixed-array contract metadata image is unavailable")
             }
         }
 
@@ -2329,24 +2321,11 @@ partial class Binder {
                 (OriginKey string, Target AssemblyIdentity),
                 ReferenceResolver.ResolvedForwarderTarget?
             ]
-        )(Types[]Type, MissingImage bool) {
-            let collected = HashSet[Type]()
+        )[]Type {
             if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var assemblyMetadata) {
-                try {
-                    for type in assembly.GetExportedTypes() {
-                        collected.Add(type)
-                    }
-                } catch (NotSupportedException) {
-                    throw InvalidDataException("fixed-array contract metadata image is unavailable")
-                }
-                return (
-                    collected
-                        .OrderBy((item Type) -> item.FullName, StringComparer.Ordinal)
-                        .ThenBy((item Type) -> item.Assembly.FullName, StringComparer.Ordinal)
-                        .ToArray(),
-                    true
-                )
+                throw InvalidDataException("fixed-array contract metadata image is unavailable")
             }
+            let collected = HashSet[Type]()
             let validatedForwards = List[(Target ReferenceResolver.ResolvedForwarderTarget, FullName string)]()
             let originKey = references.GetAssemblyIdentityKey(assembly)
             let originMeta = ParseAssemblyMetadata(originKey, assemblyMetadata, parsedTargets)
@@ -2372,13 +2351,10 @@ partial class Binder {
                 }
                 collected.Add(resolved)
             }
-            return (
-                collected
-                    .OrderBy((item Type) -> item.FullName, StringComparer.Ordinal)
-                    .ThenBy((item Type) -> item.Assembly.FullName, StringComparer.Ordinal)
-                    .ToArray(),
-                false
-            )
+            return collected
+                .OrderBy((item Type) -> item.FullName, StringComparer.Ordinal)
+                .ThenBy((item Type) -> item.Assembly.FullName, StringComparer.Ordinal)
+                .ToArray()
         }
 
         private func ValidateDefinedTypeNestingDepth(reader MetadataReader) {

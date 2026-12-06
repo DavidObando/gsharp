@@ -6465,6 +6465,70 @@ return 1;
         }
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func MarkedExternalMlcCyclicNestedClassInHostSnapshotFailsClosedBeforeReflection(loadFromStream bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = if loadFromStream {
+            "ExternalMlcStreamCyclicNestedMarked"
+        } else {
+            "ExternalMlcPathCyclicNestedMarked"
+        }
+        let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
+        EmitCyclicNestedTypeAssembly(dllPath, asmName, true, false)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var _ = typeof(Gsharp.Values.Slice<int>).Assembly;
+var tpaPaths = ReferenceResolver.HostTrustedPlatformAssemblyPaths().ToList();
+tpaPaths.Add(args[0]);
+using var mlc = new MetadataLoadContext(new PathAssemblyResolver(tpaPaths));
+var externalAsm = args[1] == "stream"
+    ? mlc.LoadFromByteArray(File.ReadAllBytes(args[0]))
+    : mlc.LoadFromAssemblyPath(args[0]);
+var snapshot = ReferenceResolver.CaptureHostAssemblies().Append(externalAsm).ToImmutableArray();
+using var resolver = ReferenceResolver.WithRuntimeReferences(null, snapshot);
+var compilation = new Compilation(
+    resolver,
+    SyntaxTree.Parse(SourceText.From("package ExternalMlcCycleConsumer\nfunc Main() { }\n"))
+);
+using var image = new MemoryStream();
+var result = compilation.Emit(image);
+if (result.Success) {
+    Console.WriteLine("UNEXPECTED_SUCCESS");
+    return 0;
+}
+foreach (var diagnostic in result.Diagnostics) {
+    Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Location.Span.Start}:{diagnostic.Message}");
+}
+return 1;
+`, "ExternalMlcCyclicNestedChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{
+                dllPath,
+                if loadFromStream {
+                    "stream"
+                } else {
+                    "path"
+                }
+            }
+        )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
+        Assert.Contains("metadata image is unavailable", output, StringComparison.Ordinal)
+    }
+
     private func EmitCyclicNestedTypeAssembly(
         outputPath string,
         assemblyName string,
@@ -7479,20 +7543,24 @@ using Gsharp.Values.FixedArrays.V1;
             ) + `
 public static class Api { public static Branch<string,Leaf<string?>,Leaf<string?>> Value; }
 `, "UnreadableAnnotations", reference)
-        using let original = ReferenceResolver.WithReferences(
-            []string{
-                if referenceAssembly {
-                    reference
-                } else {
-                    foreign
-                },
-                typeof(Slice[_]).Assembly.Location
-            }
-        )
+        let targetPath = if referenceAssembly {
+            reference
+        } else {
+            foreign
+        }
+        using let original = ReferenceResolver.WithReferences([]string{targetPath, typeof(Slice[_]).Assembly.Location})
         let assembly = original.Assemblies.Single(
             (candidate Assembly) -> candidate.GetName().Name == "UnreadableAnnotations"
         )
         let fault = UnreadableAnnotationAssembly(assembly)
+        let imagesField = typeof(ReferenceResolver).GetField(
+            "AssemblyImages",
+            BindingFlags.Static | BindingFlags.NonPublic
+        )!!
+        let imagesTable = cast[System.Runtime.CompilerServices.ConditionalWeakTable[Assembly, []uint8]](
+            imagesField.GetValue(nil)!!
+        )
+        imagesTable.AddOrUpdate(fault, File.ReadAllBytes(targetPath))
         using let resolver = ReferenceResolver.WithRuntimeReferences(
             nil,
             original

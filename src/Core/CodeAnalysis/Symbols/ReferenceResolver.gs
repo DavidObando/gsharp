@@ -4055,6 +4055,25 @@ class ReferenceResolver : IDisposable {
                     nil
                 )
             }
+            if AssemblyLoadContext.GetLoadContext(asm) == nil && !asm.IsDynamic && asm.GetType()
+                .Assembly == typeof(MetadataLoadContext)
+                .Assembly {
+                if TryGetAssemblyPath(asm, out var externalPath) {
+                    try {
+                        let externalImage = File.ReadAllBytes(externalPath)
+                        if MetadataTypeNameReader.TryReadAllNames(externalImage, defined, forwarded, publicNested) {
+                            return AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, nil)
+                        }
+                    } catch (IOException) { }
+                }
+                return AssemblyTypeNames(
+                    List[string](),
+                    List[KeyValuePair[string, string]](),
+                    List[Type](),
+                    Dictionary[string, List[string]](StringComparer.Ordinal),
+                    nil
+                )
+            }
             return ReadThroughReflection(asm)
         }
 
