@@ -392,10 +392,26 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         } else {
             diagnostics.Where((d Diagnostic) -> !cascadeSuppressed.Contains(d) && !reboundSuppressed.Contains(d))
         }
-        if !diagnostics.Any((d Diagnostic) -> d.Id == DiagnosticDescriptors.UnableToFindFunction.Id) {
-            return unsuppressed
+        // Issue #6396: one pass finds the marked lambda parameter mismatches. A bag
+        // without one (the usual case) or without a GS0159 is returned as is, so
+        // reading it stays linear.
+        var mismatches List[Diagnostic]? = nil
+        var hasUnableToFindFunction = false
+        for diagnostic in unsuppressed {
+            if diagnostic.Id == DiagnosticDescriptors.UnableToFindFunction.Id {
+                hasUnableToFindFunction = true
+            } else if diagnostic.Severity == DiagnosticSeverity.Error && LambdaParameterMismatches.TryGetValue(
+                diagnostic,
+                out _
+            ) {
+                mismatches ??= List[Diagnostic]()
+                mismatches.Add(diagnostic)
+            }
         }
-        return unsuppressed.Where((d Diagnostic) -> !IsArgumentCascade(d)).ToList()
+        if hasUnableToFindFunction && mismatches is {} marked {
+            return unsuppressed.Where((d Diagnostic) -> !IsArgumentCascade(d, marked)).ToList()
+        }
+        return unsuppressed
     }
 
     /// Issue #6396: marks the errors reported since [`startCount`](paramref) as
@@ -436,17 +452,15 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
     /// (cref:Count), (cref:TruncateTo) and (cref:HasErrorSince), and so every
     /// binding decision, are unchanged.
     /// @param candidate The diagnostic to test.
+    /// @param mismatches The visible marked mismatches of the bag.
     /// @returns `true` when the diagnostic is hidden as a cascade.
-    private func IsArgumentCascade(candidate Diagnostic) bool {
+    private func IsArgumentCascade(candidate Diagnostic, mismatches List[Diagnostic]) bool {
         if candidate.Id != DiagnosticDescriptors.UnableToFindFunction.Id {
             return false
         }
         let owner = candidate.Location
-        for other in diagnostics {
-            if object.ReferenceEquals(other, candidate) ||
-                other.Severity != DiagnosticSeverity.Error ||
-                cascadeSuppressed.Contains(other) || reboundSuppressed.Contains(other) ||
-                !LambdaParameterMismatches.TryGetValue(other, out var marked) {
+        for other in mismatches {
+            if !LambdaParameterMismatches.TryGetValue(other, out var marked) {
                 continue
             }
             if marked is TextLocation call && object.ReferenceEquals(other.Location.Text, owner.Text) &&

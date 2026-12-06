@@ -39,9 +39,24 @@ class Issue6396LambdaArgumentCascadeTests {
         Assert.Equal([]string{"GS0159 Fnd(List[string]().Find((s int32) -> true))", "GS0155 int32"}, errors)
     }
 
+    /// The literal's target comes from its context, not from a candidate of the
+    /// missing call, so the missing call keeps its GS0159.
+    @Theory
+    @InlineData("array-element", "\"\".Fnd([]Predicate[string]{(s int32) -> true})")
+    @InlineData("parenthesized-assignment", "\"\".Fnd((p = (s int32) -> true))")
+    @InlineData("object-initializer", "\"\".Fnd(Holder{P: (s int32) -> true})")
+    func MissingCallWithAContextTypedLiteral_KeepsItsGS0159(name string, call string) {
+        let (_, output) = CompileRejected(name, call)
+        let ids = ErrorPattern().Matches(output).Select((m Match) -> m.Groups[5].Value).ToArray()
+        Assert.Contains("GS0159", ids)
+        Assert.Contains("GS0155", ids)
+    }
+
     private func CompileRejected(name string, call string)(string, string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
-        let source = "import System.Collections.Generic\n\nfunc Check() {\n    let found = " + call + "\n}\n"
+        let source = "import System\nimport System.Collections.Generic\n\nfunc Check() {\n    var p Predicate[string] = (s string) -> true\n    let found = " +
+            call +
+            "\n}\n\nclass Holder {\n    var P Predicate[string]? = nil\n}\n"
         let (code, output) = fixture.TryCompile(
             source,
             "Rejected6396_" + name,

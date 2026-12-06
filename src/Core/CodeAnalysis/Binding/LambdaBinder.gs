@@ -1173,20 +1173,38 @@ internal class LambdaBinder {
         return result
     }
 
-    /// Issue #6396: the call whose argument list holds [`syntax`](paramref), or `nil` when the
-    /// literal is not inside a call argument (a statement or another literal comes first).
+    /// Issue #6396: the call that supplies the target of [`syntax`](paramref): the
+    /// call whose argument list holds the literal directly, through parentheses or a
+    /// named argument at most. Anywhere else (an assignment, a collection or object
+    /// initializer, another literal) the target comes from that context and not from
+    /// a candidate of an enclosing call, so there is no owning call.
     /// @param syntax The function literal.
-    /// @returns The location of the owning call syntax.
+    /// @returns The location of the owning call syntax, or `nil`.
     private func GetOwningCallLocation(syntax LambdaExpressionSyntax) TextLocation? {
-        var node SyntaxNode? = syntax.Parent
-        while node != nil {
-            if node is CallExpressionSyntax call {
-                return call.Location
+        var argument SyntaxNode = syntax
+        var parent = syntax.Parent
+        while true {
+            if parent is ParenthesizedExpressionSyntax parenthesized && object.ReferenceEquals(
+                parenthesized.Expression,
+                argument
+            ) {
+                argument = parenthesized
+                parent = parenthesized.Parent
+                continue
             }
-            if node is StatementSyntax || node is LambdaExpressionSyntax {
-                return nil
+            if parent is NamedArgumentExpressionSyntax named && object.ReferenceEquals(named.Expression, argument) {
+                argument = named
+                parent = named.Parent
+                continue
             }
-            node = node.Parent
+            break
+        }
+        if parent is CallExpressionSyntax call {
+            for candidate in call.Arguments {
+                if object.ReferenceEquals(candidate, argument) {
+                    return call.Location
+                }
+            }
         }
         return nil
     }
