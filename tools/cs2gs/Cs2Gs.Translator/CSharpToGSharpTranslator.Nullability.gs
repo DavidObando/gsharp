@@ -1144,14 +1144,32 @@ partial class CSharpToGSharpTranslator {
             }
             using let _ = this.context.UseSemanticModelFor(methodSyntax.SyntaxTree, csharp)
             for invocation in methodSyntax.DescendantNodes().OfType[InvocationExpressionSyntax]() {
-                if !this.BindsToGuardSymbol(invocation.Expression, symbol) {
+                let targetExpr ExpressionSyntax = if invocation.Expression is MemberAccessExpressionSyntax ma &&
+                    ma.Name.Identifier.ValueText == "Invoke" {
+                    ma.Expression
+                } else {
+                    invocation.Expression
+                }
+                if !this.BindsToGuardSymbol(targetExpr, symbol) {
                     continue
                 }
                 let argumentList = invocation.ArgumentList
-                for var i = 0; i < argumentList.Arguments.Count && i < invoke.Parameters.Length; i++ {
-                    let argument = argumentList.Arguments[i].Expression
+                for var i = 0; i < argumentList.Arguments.Count; i++ {
+                    let argSyntax = argumentList.Arguments[i]
+                    let argument = argSyntax.Expression
+                    let ordinal = if this
+                        .context
+                        .SemanticModel
+                        .GetOperation(argSyntax) is IArgumentOperation{Parameter: {} boundParam} {
+                        boundParam.Ordinal
+                    } else {
+                        i
+                    }
+                    if ordinal < 0 || ordinal >= invoke.Parameters.Length {
+                        continue
+                    }
                     if IsNullOrDefaultLiteral(argument) || this.IsNullablePromotedValue(argument) {
-                        nullablePositions.Add(i)
+                        nullablePositions.Add(ordinal)
                     }
                 }
             }

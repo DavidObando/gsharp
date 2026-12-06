@@ -2623,6 +2623,17 @@ partial class CSharpToGSharpTranslator {
                     )
                 )
             }
+            if effectiveInvoke != nil && expression is IdentifierNameSyntax {
+                let targetParam IParameterSymbol? = this.GetArgumentParameter(argument)
+                if this.TryWrapReadOnlyNotNullIfNotNullDelegateLocal(
+                    argument.Expression,
+                    this.TranslateExpression(argument.Expression),
+                    effectiveInvoke.ContainingType,
+                    targetParam
+                ) is {} wrappedLocal {
+                    return wrappedLocal
+                }
+            }
             return nil
         }
 
