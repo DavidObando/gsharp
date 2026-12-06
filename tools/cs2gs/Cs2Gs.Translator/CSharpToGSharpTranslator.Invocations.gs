@@ -2245,14 +2245,23 @@ partial class CSharpToGSharpTranslator {
                 widenedSinkInfersType: this.SinkInfersTypeFromValue(targetParameter, argument.Expression)
             ) {
                 let unbridged GExpression? = this.TranslateExpression(argument.Expression)
+                let reported GExpression? = this.ReportStoreBridge(
+                    argument.Expression,
+                    unbridged,
+                    EnsureNonNullAssertion(unbridged),
+                    targetParameter
+                )
+                if targetType != nil && this.TryWrapReadOnlyNotNullIfNotNullDelegateLocal(
+                    argument.Expression,
+                    reported,
+                    targetType,
+                    targetParameter
+                ) is {} wrappedAssertedDelegate {
+                    return wrappedAssertedDelegate
+                }
                 return this.BridgeWidenedImplicitArrayConsumer(
                     argument.Expression,
-                    this.ReportStoreBridge(
-                        argument.Expression,
-                        unbridged,
-                        EnsureNonNullAssertion(unbridged),
-                        targetParameter
-                    ),
+                    reported,
                     targetType,
                     targetParameter
                 )
@@ -2622,6 +2631,17 @@ partial class CSharpToGSharpTranslator {
                         assertNonNullResult: needsPromotedSelectorReturnBridge
                     )
                 )
+            }
+            if effectiveInvoke != nil && expression is IdentifierNameSyntax {
+                let targetParam IParameterSymbol? = this.GetArgumentParameter(argument)
+                if this.TryWrapReadOnlyNotNullIfNotNullDelegateLocal(
+                    argument.Expression,
+                    this.TranslateExpression(argument.Expression),
+                    effectiveInvoke.ContainingType,
+                    targetParam
+                ) is {} wrappedLocal {
+                    return wrappedLocal
+                }
             }
             return nil
         }
