@@ -1137,46 +1137,16 @@ partial class CSharpToGSharpTranslator {
             if methodSyntax == nil {
                 return nullablePositions
             }
-            if SymbolEqualityComparer.Default.Equals(csharp.Assembly, this.context.Compilation.Assembly) {
-                using let _ = this.context.UseSemanticModelFor(methodSyntax.SyntaxTree)
-                for invocation in methodSyntax.DescendantNodes().OfType[InvocationExpressionSyntax]() {
-                    if !this.BindsToGuardSymbol(invocation.Expression, symbol) {
-                        continue
-                    }
-                    let argumentList = invocation.ArgumentList
-                    for var i = 0; i < argumentList.Arguments.Count && i < invoke.Parameters.Length; i++ {
-                        let argument = argumentList.Arguments[i].Expression
-                        if IsNullOrDefaultLiteral(argument) || this.IsNullablePromotedValue(argument) {
-                            nullablePositions.Add(i)
-                        }
-                    }
+            using let _ = this.context.UseSemanticModelFor(methodSyntax.SyntaxTree, csharp)
+            for invocation in methodSyntax.DescendantNodes().OfType[InvocationExpressionSyntax]() {
+                if !this.BindsToGuardSymbol(invocation.Expression, symbol) {
+                    continue
                 }
-            } else {
-                let methodModel = this.context.GetOwnedSemanticModel(methodSyntax.SyntaxTree, csharp)
-                for invocation in methodSyntax.DescendantNodes().OfType[InvocationExpressionSyntax]() {
-                    if Unparenthesize(invocation.Expression) is not{} targetExpr ||
-                        !SymbolEqualityComparer.Default.Equals(methodModel.GetSymbolInfo(targetExpr).Symbol, symbol) {
-                        continue
-                    }
-                    let argumentList = invocation.ArgumentList
-                    for var i = 0; i < argumentList.Arguments.Count && i < invoke.Parameters.Length; i++ {
-                        let argument = argumentList.Arguments[i].Expression
-                        if IsNullOrDefaultLiteral(argument) ||
-                            methodModel
-                            .GetTypeInfo(argument)
-                            .Nullability
-                            .Annotation == Microsoft
-                            .CodeAnalysis
-                            .NullableAnnotation
-                            .Annotated ||
-                            (
-                            ArgumentStorageSymbol(argument, methodModel) is {} argSym && this.EmittedTopLevelIsNullable(
-                                argSym,
-                                csharp
-                            )
-                        ) {
-                            nullablePositions.Add(i)
-                        }
+                let argumentList = invocation.ArgumentList
+                for var i = 0; i < argumentList.Arguments.Count && i < invoke.Parameters.Length; i++ {
+                    let argument = argumentList.Arguments[i].Expression
+                    if IsNullOrDefaultLiteral(argument) || this.IsNullablePromotedValue(argument) {
+                        nullablePositions.Add(i)
                     }
                 }
             }

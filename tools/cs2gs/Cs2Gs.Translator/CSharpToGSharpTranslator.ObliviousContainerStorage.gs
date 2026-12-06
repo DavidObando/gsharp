@@ -3772,8 +3772,19 @@ partial class CSharpToGSharpTranslator {
                 var destSymbol ISymbol? = nil
                 var whole ExpressionSyntax = value
                 while true {
+                    if whole.Parent is ArgumentSyntax{
+                        Parent: ArgumentListSyntax{Parent: BaseObjectCreationExpressionSyntax delegateCtor}
+                    } &&
+                        delegateCtor.ArgumentList?.Arguments.Count == 1 &&
+                        model.GetOperation(delegateCtor) is IDelegateCreationOperation {
+                        whole = delegateCtor
+                        continue
+                    }
                     let next ExpressionSyntax? = switch whole.Parent {
                         case parenthesized is ParenthesizedExpressionSyntax: parenthesized
+                        case suppress is PostfixUnaryExpressionSyntax when suppress.IsKind(
+                            SyntaxKind.SuppressNullableWarningExpression
+                        ): suppress
                         case castExpression is CastExpressionSyntax: castExpression
                         case checkedExpression is CheckedExpressionSyntax: checkedExpression
                         case conditional is ConditionalExpressionSyntax when conditional.Condition != whole: conditional

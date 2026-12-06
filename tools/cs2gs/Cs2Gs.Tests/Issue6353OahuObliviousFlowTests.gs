@@ -2820,6 +2820,95 @@ namespace MapClrType6409Neg4
             mixedNullabilityDiags,
             (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
         )
+
+        // Soundness negative control 5: explicit delegate construction
+        // `Run(new Func<string, string>(ReferenceResolver.Project))` must still climb
+        // the `IDelegateCreationOperation` wrapper to inspect `Run`'s `cb` parameter.
+        let explicitDelegateCtorSource = `#nullable enable
+using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Neg5
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+    }
+
+    public sealed class Consumer
+    {
+        public static string Run(Func<string, string> cb) => cb(null);
+        public static string Call() => Run(new Func<string, string>(ReferenceResolver.Project));
+    }
+}
+`
+        let explicitDelegateCtorDiags = TranslateDiagnostics(explicitDelegateCtorSource, NullableContextOptions.Disable)
+        Assert.Contains(
+            explicitDelegateCtorDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        // Soundness negative control 6: cross-project nullable-disabled dependency declares
+        // `cb` as `Func<string, string>` under `#nullable enable` and invokes `cb(s?.ToString())`
+        // under `#nullable disable`; downstream `NotNullIfNotNull` method group must still
+        // report `Unsupported`.
+        let upstreamMixedDepLib = `using System;
+
+namespace MapClrType6409MixedDep
+{
+    public sealed class UpstreamRunner
+    {
+#nullable enable
+        public static string Run(Func<string, string> cb, object? s)
+        {
+#nullable disable
+            return cb(s?.ToString());
+#nullable enable
+        }
+#nullable disable
+    }
+}
+`
+        let downstreamMixedCaller = `using System.Diagnostics.CodeAnalysis;
+using MapClrType6409MixedDep;
+
+namespace MapClrType6409MixedCaller
+{
+    public sealed class Caller
+    {
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+
+        public static string Call(object? s) => UpstreamRunner.Run(Project, s);
+    }
+}
+`
+        let upstreamMixedDepProj = LoadProject(
+            upstreamMixedDepLib,
+            "MapClrType6409MixedDep",
+            NullableContextOptions.Disable,
+            nil
+        )
+        let upstreamMixedDepRef = EmitPeReference(upstreamMixedDepProj)
+        let downstreamMixedCallerProj = LoadProject(
+            downstreamMixedCaller,
+            "MapClrType6409MixedCaller",
+            NullableContextOptions.Enable,
+            []MetadataReference{upstreamMixedDepRef}
+        )
+        let downstreamMixedDoc = Assert.Single(downstreamMixedCallerProj.Documents)
+        let downstreamMixedCtx = TranslationContext(
+            downstreamMixedCallerProj.Compilation,
+            downstreamMixedDoc.SemanticModel,
+            downstreamMixedDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{upstreamMixedDepProj.Compilation}
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(downstreamMixedDoc, downstreamMixedCtx)
+        Assert.Contains(
+            downstreamMixedCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
     }
 
     @Fact
