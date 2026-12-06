@@ -1639,14 +1639,20 @@ partial class Binder {
             if resolvedCache.TryGetValue(cacheKey, out var cached) {
                 return cached
             }
-            let foundTarget = references.TryResolveForwarderTarget(
+            let foundTarget = references.TryResolveForwarderTargetChecked(
                 origin,
                 targetIdentity,
                 out var found,
-                out var missingImage
+                out var missingImage,
+                out var identityRejected
             )
             if missingImage {
                 throw InvalidDataException("fixed-array contract metadata image is unavailable")
+            }
+            if identityRejected {
+                throw InvalidDataException(
+                    "unresolved fixed-array assembly reference (incompatible assembly identity): " + targetIdentity.Name
+                )
             }
             let resolved = if foundTarget {
                 found
@@ -2598,22 +2604,25 @@ partial class Binder {
                 }
                 var resolvedTarget ReferenceResolver.ResolvedForwarderTarget? = nil
                 var missingImage = false
+                var identityRejected = false
                 if resolvedClosureTargets.TryGetValue((currentOriginKey, currentTarget), out var cachedTarget) {
                     resolvedTarget = cachedTarget
                     if resolvedTarget == nil {
-                        let _ = references.TryResolveForwarderTarget(
+                        let _ = references.TryResolveForwarderTargetChecked(
                             currentOrigin,
                             currentTarget,
                             out _,
-                            out missingImage
+                            out missingImage,
+                            out identityRejected
                         )
                     }
                 } else {
-                    let _ = references.TryResolveForwarderTarget(
+                    let _ = references.TryResolveForwarderTargetChecked(
                         currentOrigin,
                         currentTarget,
                         out resolvedTarget,
-                        out missingImage
+                        out missingImage,
+                        out identityRejected
                     )
                     resolvedClosureTargets[(currentOriginKey, currentTarget)] = resolvedTarget
                 }
@@ -2621,6 +2630,12 @@ partial class Binder {
                     if missingImage {
                         throw InvalidDataException(
                             "fixed-array forwarded assembly metadata image is unavailable: " + currentTarget.Name
+                        )
+                    }
+                    if identityRejected {
+                        throw InvalidDataException(
+                            "unresolved fixed-array assembly reference (incompatible assembly identity): " +
+                                currentTarget.Name
                         )
                     }
                     throw FileNotFoundException("unresolved fixed-array forwarded assembly: " + currentTarget.Name)

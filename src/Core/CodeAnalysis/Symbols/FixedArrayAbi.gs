@@ -258,19 +258,13 @@ internal class FixedArrayAbi {
                 .Assembly == typeof(MetadataLoadContext)
                 .Assembly {
                 if ReferenceResolver.TryGetAssemblyPath(assembly, out var externalPath) {
-                    try {
-                        let bytes = File.ReadAllBytes(externalPath)
-                        return ReadMarkerFromMetadata(
-                            ReferenceResolver.AssemblyMetadataImage(bytes, isRawMetadata: false),
-                            key
-                        )
-                    } catch (IOException) {
-                        return nil
-                    } catch (UnauthorizedAccessException) {
-                        return nil
-                    }
+                    let bytes = File.ReadAllBytes(externalPath)
+                    return ReadMarkerFromMetadata(
+                        ReferenceResolver.AssemblyMetadataImage(bytes, isRawMetadata: false),
+                        key
+                    )
                 }
-                return nil
+                throw InvalidDataException("fixed-array contract metadata image is unavailable")
             }
             var value string? = nil
             for attribute in assembly.GetCustomAttributesData() {

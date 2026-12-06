@@ -337,9 +337,18 @@ class ReferenceResolver : IDisposable {
         targetIdentity AssemblyIdentity,
         @NotNullWhen(true) out resolved ResolvedForwarderTarget?,
         out missingImage bool
+    ) bool -> TryResolveForwarderTargetChecked(origin, targetIdentity, out resolved, out missingImage, out _)
+
+    internal func TryResolveForwarderTargetChecked(
+        origin Assembly,
+        targetIdentity AssemblyIdentity,
+        @NotNullWhen(true) out resolved ResolvedForwarderTarget?,
+        out missingImage bool,
+        out identityRejected bool
     ) bool {
         resolved = nil
         missingImage = false
+        identityRejected = false
         if AssemblyImageLookups.TryGetValue(origin, out var imageOf) {
             let image = imageOf(targetIdentity.Name)
             if image == nil {
@@ -391,6 +400,10 @@ class ReferenceResolver : IDisposable {
                 )
                 return true
             }
+            if HasSameSimpleNameAssembly(originContext.Assemblies, targetIdentity.Name) {
+                identityRejected = true
+                return false
+            }
             if originContext is DriverReferenceLoadContext driverAlc && driverAlc.TryResolveProbeDecision(
                 targetIdentity.Name,
                 out var probedPath,
@@ -399,6 +412,7 @@ class ReferenceResolver : IDisposable {
                 probedPath != nil {
                 if hostReused != nil {
                     if !IsLoaderCompatibleAssemblyIdentity(hostReused.GetName(), targetIdentity) {
+                        identityRejected = true
                         return false
                     }
                     if !TryCaptureLoadedAssemblyMetadata(hostReused, out var reusedMetadata) {
@@ -424,6 +438,7 @@ class ReferenceResolver : IDisposable {
                     probedIdentity.PublicKeyToken.AsSpan(),
                     targetIdentity
                 ) {
+                    identityRejected = true
                     return false
                 }
                 let key = "probe:" + RuntimeHelpers.GetHashCode(driverAlc).ToString() + ":" + probedPath
@@ -441,8 +456,9 @@ class ReferenceResolver : IDisposable {
                 originContext,
                 AssemblyLoadContext.Default
             ) {
-                let loadedInOrigin = TryLoadFromContext(originContext, targetIdentity)
+                let loadedInOrigin = TryLoadFromContext(originContext, targetIdentity, out var customRejected)
                 if loadedInOrigin == nil {
+                    identityRejected = customRejected
                     return false
                 }
                 if !TryCaptureLoadedAssemblyMetadata(loadedInOrigin, out var customMetadata) {
@@ -464,8 +480,19 @@ class ReferenceResolver : IDisposable {
         var inDefault Assembly? = nil
         if !object.ReferenceEquals(originContext, AssemblyLoadContext.Default) {
             inDefault = SelectLoaderCompatibleAssembly(AssemblyLoadContext.Default.Assemblies, targetIdentity)
+            if inDefault == nil &&
+                HasSameSimpleNameAssembly(AssemblyLoadContext.Default.Assemblies, targetIdentity.Name) {
+                identityRejected = true
+                return false
+            }
         }
-        inDefault ??= TryLoadFromContext(AssemblyLoadContext.Default, targetIdentity)
+        if inDefault == nil {
+            inDefault = TryLoadFromContext(AssemblyLoadContext.Default, targetIdentity, out var defaultRejected)
+            if inDefault == nil && defaultRejected {
+                identityRejected = true
+                return false
+            }
+        }
         if inDefault != nil {
             if !TryCaptureLoadedAssemblyMetadata(inDefault, out var defaultMetadata) {
                 missingImage = true
@@ -484,7 +511,12 @@ class ReferenceResolver : IDisposable {
         return false
     }
 
-    private func TryLoadFromContext(context AssemblyLoadContext, targetIdentity AssemblyIdentity) Assembly? {
+    private func TryLoadFromContext(
+        context AssemblyLoadContext,
+        targetIdentity AssemblyIdentity,
+        out identityRejected bool
+    ) Assembly? {
+        identityRejected = false
         let assemblyName = AssemblyName(targetIdentity.Name)
         assemblyName.Version = targetIdentity.Version
         if targetIdentity.CultureName.Length > 0 {
@@ -498,12 +530,22 @@ class ReferenceResolver : IDisposable {
             if IsLoaderCompatibleAssemblyIdentity(loaded.GetName(), targetIdentity) {
                 return loaded
             }
+            identityRejected = true
             return nil
         } catch (ex Exception) when ex is FileNotFoundException ||
             ex is FileLoadException ||
             ex is BadImageFormatException {
             return nil
         }
+    }
+
+    private func HasSameSimpleNameAssembly(candidates IEnumerable[Assembly], simpleName string) bool {
+        for candidate in candidates {
+            if string.Equals(candidate.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase) {
+                return true
+            }
+        }
+        return false
     }
 
     private func ReadAssemblyIdentityFromBytes(bytes[]uint8) AssemblyIdentity {

@@ -7061,11 +7061,10 @@ foreach (var diagnostic in result.Diagnostics) {
 return 1;
 `, "ExternalMlcCyclicNestedChild")
         let (exitCode, output) = RunIsolatedDotnetExecChild(fixture.Directory, runnerPath, []string{dllPath, mode})
+        Assert.Equal(1, exitCode)
+        Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
         if mode == "unregistered-stream" {
-            Assert.True(exitCode == 0, output)
-        } else {
-            Assert.Equal(1, exitCode)
-            Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
+            Assert.Contains("metadata image is unavailable", output, StringComparison.Ordinal)
         }
     }
 
@@ -7174,7 +7173,7 @@ return 1;
                 }
             }
         )
-        if marked && !loadFromStream {
+        if marked {
             Assert.Equal(1, exitCode)
             Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
             Assert.Contains("metadata image is unavailable", output, StringComparison.Ordinal)
@@ -7242,11 +7241,10 @@ return 1;
                 }
             }
         )
+        Assert.Equal(1, exitCode)
+        Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
         if loadFromStream {
-            Assert.True(exitCode == 0, output)
-        } else {
-            Assert.Equal(1, exitCode)
-            Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
+            Assert.Contains("metadata image is unavailable", output, StringComparison.Ordinal)
         }
     }
 
@@ -7614,11 +7612,187 @@ using System.Runtime.CompilerServices;
         Assert.False(resolver.TryResolveType("CorruptTargetApi", out _))
     }
 
+    @Theory
+    @InlineData(true, false)
+    @InlineData(false, true)
+    func UnregisteredExternalMlcMarkedByteArrayAssemblyFailsClosedWithGS0630(marked bool, registered bool) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = if registered {
+            "ExternalMlcUnmarkedBytesRegistered"
+        } else {
+            "ExternalMlcMarkedBytesUnregistered"
+        }
+        let libSource = if marked {
+            `
+using System.Reflection;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+public static class MarkedExternalBytesApi {
+    public static int Value() => 7;
+}
+`
+        } else {
+            `
+public static class UnmarkedExternalBytesApi {
+    public static int Value() => 7;
+}
+`
+        }
+        let libPath = fixture.CompileCSharp(libSource, asmName)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var _ = typeof(Gsharp.Values.Slice<int>).Assembly;
+var tpaPaths = ReferenceResolver.HostTrustedPlatformAssemblyPaths().ToList();
+using var mlc = new MetadataLoadContext(new PathAssemblyResolver(tpaPaths));
+var bytes = File.ReadAllBytes(args[0]);
+var externalAsm = mlc.LoadFromByteArray(bytes);
+if (args[1] == "registered") {
+    var reg = typeof(ReferenceResolver).GetMethod("RegisterAssemblyImage", BindingFlags.Static | BindingFlags.NonPublic)!;
+    reg.Invoke(null, new object[] { externalAsm, bytes });
+}
+var snapshot = ReferenceResolver.CaptureHostAssemblies().Append(externalAsm).ToImmutableArray();
+using var resolver = ReferenceResolver.WithRuntimeReferences(null, snapshot);
+var compilation = new Compilation(
+    resolver,
+    SyntaxTree.Parse(SourceText.From("package ExternalMlcMarkedBytesConsumer\nfunc Main() { }\n"))
+);
+using var image = new MemoryStream();
+var result = compilation.Emit(image);
+if (result.Success) {
+    Console.WriteLine("SUCCESS");
+    return 0;
+}
+foreach (var diagnostic in result.Diagnostics) {
+    Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Location.Span.Start}:{diagnostic.Message}");
+}
+return 1;
+`, "ExternalMlcMarkedBytesChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{
+                libPath,
+                if registered {
+                    "registered"
+                } else {
+                    "unregistered"
+                }
+            }
+        )
+        if registered {
+            Assert.True(exitCode == 0, output)
+        } else {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
+            Assert.Contains("metadata image is unavailable", output, StringComparison.Ordinal)
+        }
+    }
+
+    @Theory
+    @InlineData("default-loaded")
+    @InlineData("probed-beside")
+    @InlineData("genuinely-missing")
+    func MarkedAssemblyPublicKeyTokenMismatchDependencyFailsClosedBeforeReflection(scenario string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let hostDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "pkt-host-" + scenario)).FullName
+        let depDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "pkt-dep-" + scenario)).FullName
+        let depName = "PktMismatchDep_" + scenario.Replace("-", "_")
+        let depPath = Path.Combine(
+            if scenario == "probed-beside" {
+                hostDir
+            } else {
+                depDir
+            },
+            depName + ".dll"
+        )
+        if scenario != "genuinely-missing" {
+            File.Move(fixture.CompileCSharp(`
+public class PktDepType {
+    public static int Value = 42;
+}
+`, depName), depPath)
+        }
+        let hostName = "PktMismatchHost_" + scenario.Replace("-", "_")
+        let hostPath = Path.Combine(hostDir, hostName + ".dll")
+        EmitSyntheticMarkedLocalApiFieldRefAssembly(
+            hostPath,
+            hostName,
+            depName,
+            "PktDepType",
+            []uint8{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88},
+            scenario != "genuinely-missing"
+        )
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.IO;
+using System.Linq;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var _ = typeof(Gsharp.Values.Slice<int>).Assembly;
+var scenario = args[0];
+var hostPath = args[1];
+var depPath = args[2];
+if (scenario == "default-loaded") {
+    AssemblyLoadContext.Default.LoadFromAssemblyPath(depPath);
+}
+using var resolver = ReferenceResolver.WithRuntimeReferences(
+    new[] { hostPath },
+    ReferenceResolver.CaptureHostAssemblies()
+);
+var compilation = new Compilation(
+    resolver,
+    SyntaxTree.Parse(SourceText.From("package PktMismatchConsumer\nfunc Main() { }\n"))
+);
+using var image = new MemoryStream();
+var result = compilation.Emit(image);
+if (result.Success) {
+    if (scenario != "genuinely-missing") {
+        var hostAsm = resolver.Assemblies.Single(a => a.GetName().Name == Path.GetFileNameWithoutExtension(hostPath));
+        var fieldType = hostAsm.GetType("LocalApi", throwOnError: true)!.GetField("Value")!.FieldType;
+        Console.WriteLine("SUCCESS_BOUND:" + fieldType.Assembly.GetName().Name);
+    } else {
+        Console.WriteLine("SUCCESS");
+    }
+    return 0;
+}
+foreach (var diagnostic in result.Diagnostics) {
+    Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Location.Span.Start}:{diagnostic.Message}");
+}
+return 1;
+`, "PktMismatchChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{scenario, hostPath, depPath}
+        )
+        if scenario == "genuinely-missing" {
+            Assert.True(exitCode == 0, output)
+        } else {
+            Assert.Equal(1, exitCode)
+            Assert.Contains("DIAG:GS0630:0:", output, StringComparison.Ordinal)
+            Assert.Contains("incompatible assembly identity", output, StringComparison.Ordinal)
+        }
+    }
+
     private func EmitSyntheticMarkedLocalApiFieldRefAssembly(
         outputPath string,
         assemblyName string,
         depAssemblyName string,
-        depTypeName string
+        depTypeName string,
+        depPublicKeyToken[]?uint8 = nil,
+        emitField bool = true
     ) {
         let metadata = MetadataBuilder()
         metadata.AddModule(
@@ -7648,7 +7822,11 @@ using System.Runtime.CompilerServices;
             metadata.GetOrAddString(depAssemblyName),
             Version(1, 0, 0, 0),
             default(StringHandle),
-            default(BlobHandle),
+            if depPublicKeyToken != nil {
+                metadata.GetOrAddBlob(depPublicKeyToken)
+            } else {
+                default(BlobHandle)
+            },
             default(AssemblyFlags),
             default(BlobHandle)
         )
@@ -7691,21 +7869,25 @@ using System.Runtime.CompilerServices;
             MetadataTokens.FieldDefinitionHandle(1),
             MetadataTokens.MethodDefinitionHandle(1)
         )
-        let fieldSig = BlobBuilder()
-        fieldSig.WriteByte(0x06)
-        fieldSig.WriteByte(0x12)
-        fieldSig.WriteCompressedInteger((MetadataTokens.GetRowNumber(depTypeRef) << 2) | 1)
-        let fieldHandle = metadata.AddFieldDefinition(
-            FieldAttributes.Public | FieldAttributes.Static,
-            metadata.GetOrAddString("Value"),
-            metadata.GetOrAddBlob(fieldSig)
-        )
+        let fieldList = if emitField {
+            let fieldSig = BlobBuilder()
+            fieldSig.WriteByte(0x06)
+            fieldSig.WriteByte(0x12)
+            fieldSig.WriteCompressedInteger((MetadataTokens.GetRowNumber(depTypeRef) << 2) | 1)
+            metadata.AddFieldDefinition(
+                FieldAttributes.Public | FieldAttributes.Static,
+                metadata.GetOrAddString("Value"),
+                metadata.GetOrAddBlob(fieldSig)
+            )
+        } else {
+            MetadataTokens.FieldDefinitionHandle(1)
+        }
         metadata.AddTypeDefinition(
             TypeAttributes.Public | TypeAttributes.Class,
             default(StringHandle),
             metadata.GetOrAddString("LocalApi"),
             objectRef,
-            fieldHandle,
+            fieldList,
             MetadataTokens.MethodDefinitionHandle(1)
         )
         let peBuilder = ManagedPEBuilder(
