@@ -879,6 +879,125 @@ public static class Probe {
         }
     }
 
+    @Fact
+    func Issue6399_SharedReferenceImages_DetectEqualLengthSameTimestampOverwrite_AndPreserveSharing() {
+        let directory = Path.Combine(AppContext.BaseDirectory, "shared-ref-6399", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(directory)
+        try {
+            let libPath = Path.Combine(directory, "SharedRefLib6399.dll")
+            let v2Path = Path.Combine(directory, "SharedRefLib6399.v2.dll")
+            EmitSimpleAssembly(
+                libPath,
+                "SharedRefLib6399",
+                "namespace SharedRef6399 { public static class Marker { public static int V1() => 1; } }"
+            )
+            EmitSimpleAssembly(
+                v2Path,
+                "SharedRefLib6399",
+                "namespace SharedRef6399 { public static class Marker { public static int V2() => 2; } }"
+            )
+            let v2Bytes = File.ReadAllBytes(v2Path)
+            let originalLength = FileInfo(libPath).Length
+            Assert.Equal(originalLength, int64(v2Bytes.Length))
+            let originalWriteTime = File.GetLastWriteTimeUtc(libPath)
+
+            using let first = ReferenceResolver.WithReferences([]string{libPath})
+            using let second = ReferenceResolver.WithReferences([]string{libPath})
+            Assert.True(first.TryResolveType("SharedRef6399.Marker", out var firstMarker))
+            Assert.True(second.TryResolveType("SharedRef6399.Marker", out var secondMarker))
+            Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(firstMarker.Assembly, out var firstBytes))
+            Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(secondMarker.Assembly, out var secondBytes))
+            Assert.Same(firstBytes, secondBytes)
+
+            // In-place overwrite keeping identical length and UTC mtime tick (#6399).
+            File.WriteAllBytes(libPath, v2Bytes)
+            File.SetLastWriteTimeUtc(libPath, originalWriteTime)
+            Assert.Equal(originalLength, FileInfo(libPath).Length)
+            Assert.Equal(originalWriteTime, File.GetLastWriteTimeUtc(libPath))
+
+            using let updatedFirst = ReferenceResolver.WithReferences([]string{libPath})
+            using let updatedSecond = ReferenceResolver.WithReferences([]string{libPath})
+            Assert.True(updatedFirst.TryResolveType("SharedRef6399.Marker", out var updatedFirstMarker))
+            Assert.True(updatedSecond.TryResolveType("SharedRef6399.Marker", out var updatedSecondMarker))
+            Assert.NotNull(updatedFirstMarker.GetMethod("V2"))
+            Assert.Null(updatedFirstMarker.GetMethod("V1"))
+            Assert.True(
+                ReferenceResolver.TryGetLoadedAssemblyImage(updatedFirstMarker.Assembly, out var updatedFirstBytes)
+            )
+            Assert.True(
+                ReferenceResolver.TryGetLoadedAssemblyImage(updatedSecondMarker.Assembly, out var updatedSecondBytes)
+            )
+            Assert.NotSame(firstBytes, updatedFirstBytes)
+            Assert.Same(updatedFirstBytes, updatedSecondBytes)
+
+            // Verify multi-chunk (> 64 KiB) overwrite where bytes [0..65536) are identical
+            // and only a late byte past the first verification chunk differs.
+            let largePath = Path.Combine(directory, "SharedRefLarge6399.dll")
+            let largePadding = String('A', 70000)
+            EmitSimpleAssembly(
+                largePath,
+                "SharedRefLarge6399",
+                "namespace SharedRef6399 { public static class LargeMarker { public const string Pad = \"" +
+                    largePadding +
+                    "\"; } }"
+            )
+            let largeLength = FileInfo(largePath).Length
+            Assert.True(largeLength > 65536)
+            let largeWriteTime = File.GetLastWriteTimeUtc(largePath)
+
+            using let largeFirst = ReferenceResolver.WithReferences([]string{largePath})
+            using let largeSecond = ReferenceResolver.WithReferences([]string{largePath})
+            Assert.True(largeFirst.TryResolveType("SharedRef6399.LargeMarker", out var largeFirstMarker))
+            Assert.True(largeSecond.TryResolveType("SharedRef6399.LargeMarker", out var largeSecondMarker))
+            Assert.True(ReferenceResolver.TryGetLoadedAssemblyImage(largeFirstMarker.Assembly, out var largeFirstBytes))
+            Assert.True(
+                ReferenceResolver.TryGetLoadedAssemblyImage(largeSecondMarker.Assembly, out var largeSecondBytes)
+            )
+            Assert.Same(largeFirstBytes, largeSecondBytes)
+
+            let patchedBytes = largeFirstBytes.ToArray()
+            var patchIndex = -1
+            for var i = patchedBytes.Length - 2; i >= 65536; i-- {
+                if patchedBytes[i] == uint8('A') && patchedBytes[i + 1] == uint8(0) {
+                    patchIndex = i
+                    break
+                }
+            }
+            Assert.True(patchIndex >= 65536)
+            patchedBytes[patchIndex] = uint8('B')
+            Assert.True(patchedBytes.AsSpan(0, 65536).SequenceEqual(largeFirstBytes.AsSpan(0, 65536)))
+
+            File.WriteAllBytes(largePath, patchedBytes)
+            File.SetLastWriteTimeUtc(largePath, largeWriteTime)
+            Assert.Equal(largeLength, FileInfo(largePath).Length)
+            Assert.Equal(largeWriteTime, File.GetLastWriteTimeUtc(largePath))
+
+            using let largeUpdated = ReferenceResolver.WithReferences([]string{largePath})
+            Assert.True(largeUpdated.TryResolveType("SharedRef6399.LargeMarker", out var largeUpdatedMarker))
+            let padField = largeUpdatedMarker.GetField("Pad")
+            Assert.NotNull(padField)
+            let padValue = Assert.IsType[string](padField!!.GetRawConstantValue())
+            Assert.EndsWith("B", padValue, StringComparison.Ordinal)
+            Assert.True(
+                ReferenceResolver.TryGetLoadedAssemblyImage(largeUpdatedMarker.Assembly, out var largeUpdatedBytes)
+            )
+            Assert.NotSame(largeFirstBytes, largeUpdatedBytes)
+            Assert.True(largeUpdatedBytes.AsSpan().SequenceEqual(patchedBytes))
+
+            GC.KeepAlive(first)
+            GC.KeepAlive(second)
+            GC.KeepAlive(updatedFirst)
+            GC.KeepAlive(updatedSecond)
+            GC.KeepAlive(largeFirst)
+            GC.KeepAlive(largeSecond)
+            GC.KeepAlive(largeUpdated)
+        } finally {
+            if Directory.Exists(directory) {
+                Directory.Delete(directory, recursive: true)
+            }
+        }
+    }
+
     @MethodImpl(MethodImplOptions.NoInlining)
     private func LoadAndDropSingleReferenceImage(path string) WeakReference {
         using let resolver = ReferenceResolver.WithReferences([]string{path})

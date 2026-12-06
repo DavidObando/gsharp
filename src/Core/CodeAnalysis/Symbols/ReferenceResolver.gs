@@ -9,6 +9,7 @@ import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Syntax
 import System
+import System.Buffers
 import System.Collections.Concurrent
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -1590,19 +1591,9 @@ class ReferenceResolver : IDisposable {
         }
 
         private class SharedReferenceImageEntry {
-            init(fileLength int64, lastWriteUtcTicks int64, image WeakReference[[]uint8], lastAccess int64) {
-                FileLength = fileLength
-                LastWriteUtcTicks = lastWriteUtcTicks
+            init(image WeakReference[[]uint8], lastAccess int64) {
                 Image = image
                 LastAccess = lastAccess
-            }
-
-            prop FileLength int64 {
-                get;
-            }
-
-            prop LastWriteUtcTicks int64 {
-                get;
             }
 
             prop Image WeakReference[[]uint8] {
@@ -1615,11 +1606,12 @@ class ReferenceResolver : IDisposable {
         shared {
             private const MaxSharedReferenceImageEntries int32 = 1024
             internal const SharedReferencePruneInterval int32 = 64
+            private const SharedReferenceVerifyBufferSize int32 = 65536
             private let SharedHostAssemblyBytes ConcurrentDictionary[string, []uint8] = ConcurrentDictionary[
                 string,
                 []uint8
             ](StringComparer.Ordinal)
-            // #6323: weak-value, file-fingerprinted cache deduplicating immutable non-host
+            // #6323, #6399: weak-value, content-verified cache deduplicating immutable non-host
             // reference assembly buffers across resolvers without holding file locks (ADR-0209).
             private let SharedReferenceGate object = SystemObject()
             private let SharedReferenceAssemblyBytes Dictionary[string, SharedReferenceImageEntry] = Dictionary[
@@ -1651,46 +1643,40 @@ class ReferenceResolver : IDisposable {
             }
 
             internal func GetOrReadSharedReferenceBytes(fullPath string)[]uint8 {
-                let beforeInfo = FileInfo(fullPath)
-                if !beforeInfo.Exists {
-                    return ReadAssemblyBytes(fullPath)
-                }
-                let expectedLength = beforeInfo.Length
-                let expectedTicks = beforeInfo.LastWriteTimeUtc.Ticks
+                var existingEntry SharedReferenceImageEntry? = nil
+                var candidate([]uint8)? = nil
                 lock SharedReferenceGate {
                     if SharedReferenceAssemblyBytes.TryGetValue(fullPath, out var existing) &&
-                        existing.FileLength == expectedLength &&
-                        existing.LastWriteUtcTicks == expectedTicks &&
                         existing.Image.TryGetTarget(out var cached) {
-                        sharedReferenceAccessCounter++
-                        existing.LastAccess = sharedReferenceAccessCounter
-                        return cached
+                        existingEntry = existing
+                        candidate = cached
                     }
                 }
-                // Read outside the lock so disk I/O never blocks other resolvers and no handle stays open.
-                let bytes = ReadAssemblyBytes(fullPath)
-                let afterInfo = FileInfo(fullPath)
-                let isStable = afterInfo.Exists &&
-                    afterInfo.Length == expectedLength &&
-                    afterInfo.LastWriteTimeUtc.Ticks == expectedTicks &&
-                    int64(bytes.Length) == expectedLength
-                if !isStable {
-                    return bytes
+                // Verify or read outside the lock so disk I/O never blocks other resolvers
+                // and no file handle stays open (ADR-0209). Direct byte comparison prevents
+                // stale reads when an overwrite keeps the same length and mtime (#6399).
+                let loadedBytes = VerifyOrReadReferenceBytes(fullPath, candidate, out var matchedCandidate)
+                if matchedCandidate {
+                    lock SharedReferenceGate {
+                        sharedReferenceAccessCounter++
+                        if existingEntry != nil {
+                            existingEntry.LastAccess = sharedReferenceAccessCounter
+                        }
+                    }
+                    return loadedBytes
                 }
                 lock SharedReferenceGate {
-                    if SharedReferenceAssemblyBytes.TryGetValue(fullPath, out var raced) &&
-                        raced.FileLength == expectedLength &&
-                        raced.LastWriteUtcTicks == expectedTicks &&
-                        raced.Image.TryGetTarget(out var racedBytes) {
+                    if SharedReferenceAssemblyBytes.TryGetValue(fullPath, out var raced) && raced.Image.TryGetTarget(
+                        out var racedBytes
+                    ) &&
+                        racedBytes.AsSpan().SequenceEqual(loadedBytes) {
                         sharedReferenceAccessCounter++
                         raced.LastAccess = sharedReferenceAccessCounter
                         return racedBytes
                     }
                     sharedReferenceAccessCounter++
                     SharedReferenceAssemblyBytes[fullPath] = SharedReferenceImageEntry(
-                        expectedLength,
-                        expectedTicks,
-                        WeakReference[[]uint8](bytes),
+                        WeakReference[[]uint8](loadedBytes),
                         sharedReferenceAccessCounter
                     )
                     sharedReferenceInsertsSincePrune++
@@ -1699,7 +1685,64 @@ class ReferenceResolver : IDisposable {
                         PruneSharedReferenceImages_Locked()
                     }
                 }
-                return bytes
+                return loadedBytes
+            }
+
+            private func VerifyOrReadReferenceBytes(
+                fullPath string,
+                candidate([]uint8)?,
+                out matchedCandidate bool
+            )[]uint8 {
+                matchedCandidate = false
+                using let stream = FileStream(
+                    fullPath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete
+                )
+                if candidate == nil || stream.Length != int64(candidate.Length) {
+                    return ReadStreamBytes(stream)
+                }
+                let bufferSize = if candidate.Length == 0 {
+                    1
+                } else {
+                    Math.Min(candidate.Length, SharedReferenceVerifyBufferSize)
+                }
+                let buffer = ArrayPool[uint8].Shared.Rent(bufferSize)
+                try {
+                    var offset = 0
+                    var mismatchRead = 0
+                    var matched = true
+                    while offset < candidate.Length {
+                        let remaining = candidate.Length - offset
+                        let toRead = Math.Min(buffer.Length, remaining)
+                        let read = stream.Read(buffer, 0, toRead)
+                        if read == 0 {
+                            matched = false
+                            break
+                        }
+                        if !buffer.AsSpan(0, read).SequenceEqual(candidate.AsSpan(offset, read)) {
+                            matched = false
+                            mismatchRead = read
+                            break
+                        }
+                        offset += read
+                    }
+                    if matched {
+                        let extra = stream.Read(buffer, 0, 1)
+                        if extra != 0 {
+                            matched = false
+                            mismatchRead = extra
+                        }
+                    }
+                    if matched {
+                        matchedCandidate = true
+                        return candidate
+                    }
+                    return ReadRemainingAfterMismatch(stream, candidate, offset, buffer, mismatchRead)
+                } finally {
+                    ArrayPool[uint8].Shared.Return(buffer)
+                }
             }
 
             private func PruneSharedReferenceImages_Locked() {
@@ -1733,6 +1776,57 @@ class ReferenceResolver : IDisposable {
                 }
             }
 
+            private func ReadRemainingAfterMismatch(
+                stream FileStream,
+                matchedPrefix[]uint8,
+                matchedLength int32,
+                mismatchChunk[]uint8,
+                mismatchLength int32
+            )[]uint8 {
+                let estimatedCapacity = int32(
+                    Math.Min(
+                        Math.Max(int64(matchedLength) + int64(mismatchLength), stream.Length),
+                        int64(int32.MaxValue)
+                    )
+                )
+                using let ms = MemoryStream(estimatedCapacity)
+                if matchedLength > 0 {
+                    ms.Write(matchedPrefix, 0, matchedLength)
+                }
+                if mismatchLength > 0 {
+                    ms.Write(mismatchChunk, 0, mismatchLength)
+                }
+                stream.CopyTo(ms)
+                return ms.ToArray()
+            }
+
+            private func ReadStreamBytes(stream FileStream)[]uint8 {
+                let initialLength = stream.Length
+                if initialLength > int64(int32.MaxValue) {
+                    throw IOException("Reference assembly image exceeds maximum supported size.")
+                }
+                let expected = int32(initialLength)
+                let bytes = [expected]uint8
+                var offset = 0
+                while offset < expected {
+                    let read = stream.Read(bytes, offset, expected - offset)
+                    if read == 0 {
+                        return bytes.AsSpan(0, offset).ToArray()
+                    }
+                    offset += read
+                }
+                let probe = [1]uint8
+                let extra = stream.Read(probe, 0, 1)
+                if extra == 0 {
+                    return bytes
+                }
+                using let ms = MemoryStream(expected + 4096)
+                ms.Write(bytes, 0, bytes.Length)
+                ms.Write(probe, 0, extra)
+                stream.CopyTo(ms)
+                return ms.ToArray()
+            }
+
             private func ReadAssemblyBytes(path string)[]uint8 {
                 using let stream = FileStream(
                     path,
@@ -1740,9 +1834,7 @@ class ReferenceResolver : IDisposable {
                     FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete
                 )
-                let bytes = [int32(stream.Length)]uint8
-                stream.ReadExactly(bytes)
-                return bytes
+                return ReadStreamBytes(stream)
             }
         }
     }
