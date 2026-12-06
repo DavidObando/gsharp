@@ -7786,6 +7786,249 @@ return 1;
         }
     }
 
+    @Fact
+    func PostSnapshotDefaultLoadedTwoHopForwarderIsIndexedFromRawMetadata() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let besideDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "post-snap-twohop")).FullName
+        let targetPath = Path.Combine(besideDir, "PostSnapTwoHopTarget.dll")
+        File.Move(fixture.CompileCSharp(`
+public static class PostSnapTwoHopApi {
+    public static int Tag() => 19;
+}
+`, "PostSnapTwoHopTarget"), targetPath)
+        let middlePath = Path.Combine(besideDir, "PostSnapTwoHopMiddle.dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Runtime.CompilerServices;
+[assembly: TypeForwardedTo(typeof(PostSnapTwoHopApi))]
+`, "PostSnapTwoHopMiddle", targetPath), middlePath)
+        let outerPath = EmitSyntheticForwarderAssembly(
+            Path.Combine(besideDir, "PostSnapTwoHopOuter.dll"),
+            "PostSnapTwoHopOuter",
+            "PostSnapTwoHopMiddle",
+            string.Empty,
+            "PostSnapTwoHopApi",
+            marked: false
+        )
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.IO;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Symbols;
+
+var snapshot = ReferenceResolver.CaptureHostAssemblies();
+var loadedTarget = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[0]);
+var loadedMiddle = AssemblyLoadContext.Default.LoadFromAssemblyPath(args[1]);
+if (loadedTarget == null || loadedMiddle == null) return 2;
+if (!OperatingSystem.IsWindows()) {
+    foreach (var path in new[] { args[0], args[1] }) {
+        var corruptPath = path + ".corrupt";
+        File.WriteAllBytes(corruptPath, new byte[] { 0x00, 0x01, 0x02, 0x03 });
+        File.Move(corruptPath, path, overwrite: true);
+    }
+}
+using var resolver = ReferenceResolver.WithRuntimeReferences(new[] { args[2] }, snapshot);
+if (!resolver.TryResolveType("PostSnapTwoHopApi", out var resolved) || resolved == null) {
+    Console.WriteLine("MISS");
+    return 3;
+}
+Console.WriteLine("FOUND:" + resolved.FullName);
+return 0;
+`, "PostSnapTwoHopChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{targetPath, middlePath, outerPath}
+        )
+        Assert.True(exitCode == 0, output)
+        Assert.Contains("FOUND:PostSnapTwoHopApi", output, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func LongUnmarkedBesideForwarderChainDoesNotOverflowStack() {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let chainDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "long-chain")).FullName
+        let hops = 2000
+        let tailName = "LongChainTail"
+        let tailPath = Path.Combine(chainDir, tailName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+public static class LongChainApi {
+    public static int Value() => 99;
+}
+`, tailName), tailPath)
+        for var i = hops - 1; i >= 0; i-- {
+            let curName = "LongChainHop" + i.ToString()
+            let nextName = if i == hops - 1 {
+                tailName
+            } else {
+                "LongChainHop" + (i + 1).ToString()
+            }
+            let _ = EmitSyntheticForwarderAssembly(
+                Path.Combine(chainDir, curName + ".dll"),
+                curName,
+                nextName,
+                string.Empty,
+                "LongChainApi",
+                marked: false
+            )
+        }
+        let entryPath = Path.Combine(chainDir, "LongChainHop0.dll")
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Linq;
+using System.Threading;
+using GSharp.Core.CodeAnalysis.Symbols;
+
+int exitCode = 1;
+Exception? failure = null;
+var thread = new Thread(() => {
+    try {
+        using var resolver = ReferenceResolver.WithRuntimeReferences(
+            new[] { args[0] },
+            ReferenceResolver.CaptureHostAssemblies()
+        );
+        if (!resolver.TryResolveType("System.String", out var strType) || strType == null) {
+            Console.WriteLine("NO_STRING");
+            exitCode = 2;
+            return;
+        }
+        var readIndexed = typeof(ReferenceResolver).GetMethod("ReadIndexedTypeNames", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var indexed = (System.Collections.Generic.List<System.Collections.Generic.List<string>>)readIndexed.Invoke(resolver, null)!;
+        var hasLongChainApi = indexed.Any(list => list.Contains("LongChainApi"));
+        if (!hasLongChainApi) {
+            Console.WriteLine("MISS_CHAIN");
+            exitCode = 3;
+            return;
+        }
+        Console.WriteLine("OK_CHAIN");
+        exitCode = 0;
+    } catch (Exception ex) {
+        failure = ex;
+        exitCode = 4;
+    }
+}, 256 * 1024);
+thread.Start();
+thread.Join();
+if (failure != null) {
+    Console.WriteLine("EXCEPTION:" + failure);
+}
+return exitCode;
+`, "LongChainChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(fixture.Directory, runnerPath, []string{entryPath})
+        Assert.True(exitCode == 0, output)
+        Assert.Contains("OK_CHAIN", output, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData("path-backed")
+    @InlineData("registered-path")
+    @InlineData("registered-custom-lookup")
+    func UnmarkedExternalMlcFacadeForwardingCustomTargetResolvesTypes(mode string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let extDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ext-mlc-fwd-" + mode)).FullName
+        let customOnlyDir = Directory.CreateDirectory(Path.Combine(fixture.Directory, "ext-mlc-custom-" + mode))
+            .FullName
+        let targetName = "ExtMlcFwdTarget_" + mode.Replace("-", "_")
+        let targetPath = Path.Combine(
+            if mode == "registered-custom-lookup" {
+                customOnlyDir
+            } else {
+                extDir
+            },
+            targetName + ".dll"
+        )
+        File.Move(fixture.CompileCSharp(`
+public static class ExtMlcForwardedApi {
+    public static class Nested {
+        public static int Value() => 5;
+    }
+}
+`, targetName), targetPath)
+        let facadeName = "ExtMlcFwdFacade_" + mode.Replace("-", "_")
+        let facadePath = Path.Combine(extDir, facadeName + ".dll")
+        File.Move(fixture.CompileCSharp(`
+using System.Runtime.CompilerServices;
+[assembly: TypeForwardedTo(typeof(ExtMlcForwardedApi))]
+`, facadeName, targetPath), facadePath)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using GSharp.Core.CodeAnalysis.Symbols;
+
+var mode = args[0];
+var facadePath = args[1];
+var targetPath = args[2];
+var targetName = args[3];
+var tpaPaths = ReferenceResolver.HostTrustedPlatformAssemblyPaths().ToList();
+tpaPaths.Add(facadePath);
+byte[] targetBytes = File.ReadAllBytes(targetPath);
+MetadataAssemblyResolver mlcResolver;
+if (mode == "registered-custom-lookup") {
+    File.Delete(targetPath);
+    mlcResolver = new BytesMetadataResolver(new PathAssemblyResolver(tpaPaths), targetName, targetBytes);
+} else {
+    tpaPaths.Add(targetPath);
+    mlcResolver = new PathAssemblyResolver(tpaPaths);
+}
+using var mlc = new MetadataLoadContext(mlcResolver);
+var facadeBytes = File.ReadAllBytes(facadePath);
+var facade = mode == "registered-custom-lookup"
+    ? mlc.LoadFromByteArray(facadeBytes)
+    : mlc.LoadFromAssemblyPath(facadePath);
+if (mode == "registered-path" || mode == "registered-custom-lookup") {
+    var regImg = typeof(ReferenceResolver).GetMethod("RegisterAssemblyImage", BindingFlags.Static | BindingFlags.NonPublic)!;
+    regImg.Invoke(null, new object[] { facade, facadeBytes });
+}
+if (mode == "registered-custom-lookup") {
+    var regLookup = typeof(ReferenceResolver).GetMethod("RegisterAssemblyImageLookup", BindingFlags.Static | BindingFlags.NonPublic);
+    if (regLookup == null) {
+        Console.WriteLine("NO_LOOKUP_API");
+        return 2;
+    }
+    Func<string, byte[]?> lookup = name => string.Equals(name, targetName, StringComparison.OrdinalIgnoreCase) ? targetBytes : null;
+    regLookup.Invoke(null, new object[] { facade, lookup });
+}
+var snapshot = ReferenceResolver.CaptureHostAssemblies().Append(facade).ToImmutableArray();
+using var resolver = ReferenceResolver.WithRuntimeReferences(null, snapshot);
+if (!resolver.TryResolveType("ExtMlcForwardedApi", out var api) || api == null) {
+    Console.WriteLine("MISS_API");
+    return 3;
+}
+if (!resolver.TryResolveType("ExtMlcForwardedApi+Nested", out var nested) || nested == null) {
+    Console.WriteLine("MISS_NESTED");
+    return 4;
+}
+Console.WriteLine("OK:" + api.FullName + ":" + nested.FullName);
+return 0;
+
+sealed class BytesMetadataResolver : MetadataAssemblyResolver {
+    private readonly PathAssemblyResolver inner;
+    private readonly string targetName;
+    private readonly byte[] targetBytes;
+    public BytesMetadataResolver(PathAssemblyResolver inner, string targetName, byte[] targetBytes) {
+        this.inner = inner;
+        this.targetName = targetName;
+        this.targetBytes = targetBytes;
+    }
+    public override Assembly? Resolve(MetadataLoadContext context, AssemblyName assemblyName) {
+        if (string.Equals(assemblyName.Name, targetName, StringComparison.OrdinalIgnoreCase)) {
+            return context.LoadFromByteArray(targetBytes);
+        }
+        return inner.Resolve(context, assemblyName);
+    }
+}
+`, "ExtMlcFwdChild")
+        let (exitCode, output) = RunIsolatedDotnetExecChild(
+            fixture.Directory,
+            runnerPath,
+            []string{mode, facadePath, targetPath, targetName}
+        )
+        Assert.True(exitCode == 0, output)
+        Assert.Contains("OK:ExtMlcForwardedApi:ExtMlcForwardedApi+Nested", output, StringComparison.Ordinal)
+    }
+
     private func EmitSyntheticMarkedLocalApiFieldRefAssembly(
         outputPath string,
         assemblyName string,

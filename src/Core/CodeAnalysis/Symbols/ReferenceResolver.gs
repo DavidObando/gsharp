@@ -2649,6 +2649,11 @@ class ReferenceResolver : IDisposable {
             return AssemblyImages.TryAdd(assembly, copy)
         }
 
+        internal func RegisterAssemblyImageLookup(
+            assembly Assembly,
+            imageOf Func[string, ([]uint8)?]
+        ) bool -> AssemblyImageLookups.TryAdd(assembly, imageOf)
+
         internal func TryCaptureLoadedAssemblyMetadata(
             assembly Assembly,
             @NotNullWhen(true) out metadata AssemblyMetadataImage?
@@ -4172,8 +4177,11 @@ class ReferenceResolver : IDisposable {
         // Its Types then hold the Type of each name.
         // Each forwarded name follows the defined names, as reflection reports it.
         private func GetTypeNameScopeKey(asm Assembly, imageOf Func[string, ([]uint8)?]?) string {
+            if AssemblyImageLookups.TryGetValue(asm, out var explicitLookup) {
+                return "mlc:" + RuntimeHelpers.GetHashCode(explicitLookup).ToString()
+            }
             if imageOf != nil {
-                return "mlc:" + RuntimeHelpers.GetHashCode(imageOf).ToString()
+                return "ext:" + RuntimeHelpers.GetHashCode(imageOf).ToString()
             }
             if AssemblyLoadContext.GetLoadContext(asm) is {} alc {
                 return "alc:" + RuntimeHelpers.GetHashCode(alc).ToString()
@@ -4187,13 +4195,18 @@ class ReferenceResolver : IDisposable {
             let result = List[AssemblyTypeNames](assemblies.Length)
             let scopeKeys = List[string](assemblies.Length)
             let scopedKnown = Dictionary[string, AssemblyTypeNames](StringComparer.OrdinalIgnoreCase)
+            let externalDirLookups = Dictionary[string, Func[string, ([]uint8)?]](StringComparer.OrdinalIgnoreCase)
             let defaultScopeKey = "alc:" + RuntimeHelpers.GetHashCode(AssemblyLoadContext.Default).ToString()
             for asm in assemblies {
-                let names = ReadAssemblyTypeNames(asm)
+                let names = ReadAssemblyTypeNames(asm, externalDirLookups)
                 let scopeKey = GetTypeNameScopeKey(asm, names.ImageOf)
                 result.Add(names)
                 scopeKeys.Add(scopeKey)
-                scopedKnown.TryAdd(MakeScopedTypeNameKey(scopeKey, asm.GetName().Name ?? string.Empty), names)
+                let simpleName = asm.GetName().Name ?? string.Empty
+                scopedKnown.TryAdd(MakeScopedTypeNameKey(scopeKey, simpleName), names)
+                if scopeKey.StartsWith("ext:", StringComparison.Ordinal) {
+                    scopedKnown.TryAdd(MakeScopedTypeNameKey("ext", simpleName), names)
+                }
             }
             let visiting = HashSet[string](StringComparer.OrdinalIgnoreCase)
             let added = List[string]()
@@ -4263,12 +4276,57 @@ class ReferenceResolver : IDisposable {
             }
         }
 
-        private func ReadAssemblyTypeNames(asm Assembly) AssemblyTypeNames {
+        private func GetOrCreateExternalDirectoryImageLookup(
+            directory string,
+            cache Dictionary[string, Func[string, ([]uint8)?]]
+        ) Func[string, ([]uint8)?] {
+            let normalized = Path.GetFullPath(directory)
+            if cache.TryGetValue(normalized, out var existing) {
+                return existing
+            }
+            let lookup Func[string, ([]uint8)?] = (simpleName string) -> {
+                if string.IsNullOrEmpty(simpleName) || simpleName.IndexOfAny([]char{'/', '\\', ':'}) >= 0 ||
+                    simpleName.Contains("..", StringComparison.Ordinal) {
+                    return nil
+                }
+                let candidate = Path.Combine(normalized, simpleName + ".dll")
+                if !File.Exists(candidate) {
+                    return nil
+                }
+                try {
+                    return File.ReadAllBytes(candidate)
+                } catch (IOException) {
+                    return nil
+                } catch (UnauthorizedAccessException) {
+                    return nil
+                }
+            }
+            cache[normalized] = lookup
+            return lookup
+        }
+
+        private func IsExternalMetadataLoadContextAssembly(asm Assembly) bool -> AssemblyLoadContext.GetLoadContext(
+            asm
+        ) == nil &&
+            !asm.IsDynamic &&
+            asm.GetType().Assembly == typeof(MetadataLoadContext).Assembly
+
+        private func ReadAssemblyTypeNames(
+            asm Assembly,
+            externalDirLookups Dictionary[string, Func[string, ([]uint8)?]]
+        ) AssemblyTypeNames {
             let defined = List[string]()
             let forwarded = List[KeyValuePair[string, string]]()
             let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+            let isExternalMlc = IsExternalMetadataLoadContextAssembly(asm)
             if AssemblyImages.TryGetValue(asm, out var image) {
                 let _ = AssemblyImageLookups.TryGetValue(asm, out var imageOf)
+                if imageOf == nil && isExternalMlc && TryGetAssemblyPath(asm, out var regPath) && Path.GetDirectoryName(
+                    regPath
+                ) is {} regDir &&
+                    !string.IsNullOrEmpty(regDir) {
+                    imageOf = GetOrCreateExternalDirectoryImageLookup(regDir, externalDirLookups)
+                }
                 if MetadataTypeNameReader.TryReadAllNames(image, defined, forwarded, publicNested) {
                     return AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
                 }
@@ -4280,14 +4338,18 @@ class ReferenceResolver : IDisposable {
                     nil
                 )
             }
-            if AssemblyLoadContext.GetLoadContext(asm) == nil && !asm.IsDynamic && asm.GetType()
-                .Assembly == typeof(MetadataLoadContext)
-                .Assembly {
+            if isExternalMlc {
                 if TryGetAssemblyPath(asm, out var externalPath) {
                     try {
                         let externalImage = File.ReadAllBytes(externalPath)
+                        let _ = AssemblyImageLookups.TryGetValue(asm, out var imageOf)
+                        if imageOf == nil && Path.GetDirectoryName(externalPath) is {} extDir && !string.IsNullOrEmpty(
+                            extDir
+                        ) {
+                            imageOf = GetOrCreateExternalDirectoryImageLookup(extDir, externalDirLookups)
+                        }
                         if MetadataTypeNameReader.TryReadAllNames(externalImage, defined, forwarded, publicNested) {
-                            return AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, nil)
+                            return AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
                         }
                     } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 }
@@ -4328,6 +4390,48 @@ class ReferenceResolver : IDisposable {
             return AssemblyTypeNames(defined, forwarded, types, publicNested, nil)
         }
 
+        private func TryReadLiveDefaultAssemblyTypeNames(
+            simpleName string,
+            defaultScopeKey string,
+            scopedKnown Dictionary[string, AssemblyTypeNames]
+        ) AssemblyTypeNames? {
+            var candidate Assembly? = nil
+            for loaded in AssemblyLoadContext.Default.Assemblies {
+                if string.Equals(loaded.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase) {
+                    candidate = loaded
+                    break
+                }
+            }
+            if candidate == nil || !TryCaptureLoadedAssemblyMetadata(candidate, out var metadata) {
+                return nil
+            }
+            let defined = List[string]()
+            let forwarded = List[KeyValuePair[string, string]]()
+            let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+            var readOk = false
+            try {
+                readOk = metadata.Read(
+                    (reader MetadataReader) -> MetadataTypeNameReader.TryReadAllNames(
+                        reader,
+                        defined,
+                        forwarded,
+                        publicNested
+                    )
+                )
+            } catch (ex Exception) when ex is BadImageFormatException ||
+                ex is InvalidDataException ||
+                ex is IOException ||
+                ex is InvalidOperationException {
+                return nil
+            }
+            if !readOk {
+                return nil
+            }
+            let names = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, nil)
+            scopedKnown[MakeScopedTypeNameKey(defaultScopeKey, simpleName)] = names
+            return names
+        }
+
         // Reflection reports a forwarded type only when it loads.
         // The same load context must supply the target assembly.
         // The target must declare the type, or forward it to an assembly that does.
@@ -4346,77 +4450,103 @@ class ReferenceResolver : IDisposable {
             out unverifiable bool
         ) AssemblyTypeNames? {
             unverifiable = false
-            var targetScopeKey = scopeKey
-            var nextDriverAlc = driverAlc
-            let lookupKey = MakeScopedTypeNameKey(scopeKey, target)
-            if !scopedKnown.TryGetValue(lookupKey, out var targetNames) {
-                let defined = List[string]()
-                let forwarded = List[KeyValuePair[string, string]]()
-                let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
-                if imageOf?.Invoke(target) is {} image {
-                    if !MetadataTypeNameReader.TryReadAllNames(image, defined, forwarded, publicNested) {
-                        return nil
-                    }
-                    targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
-                    scopedKnown[lookupKey] = targetNames
-                } else if driverAlc?.TryReadProbedTargetMetadata(target, out var reusedFromHost) is {} probedMeta {
-                    var readOk = false
-                    try {
-                        readOk = probedMeta.Read(
-                            (reader MetadataReader) -> MetadataTypeNameReader.TryReadAllNames(
-                                reader,
-                                defined,
-                                forwarded,
-                                publicNested
-                            )
-                        )
-                    } catch (ex Exception) when ex is BadImageFormatException ||
-                        ex is InvalidDataException ||
-                        ex is IOException ||
-                        ex is InvalidOperationException {
-                        return nil
-                    }
-                    if !readOk {
-                        return nil
-                    }
-                    targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, nil)
-                    if reusedFromHost {
-                        targetScopeKey = defaultScopeKey
+            let work = Stack[
+                (
+                    Target string,
+                    ScopeKey string,
+                    ImageOf Func[string, ([]uint8)?]?,
+                    DriverAlc DriverReferenceLoadContext?
+                )
+            ]()
+            work.Push((target, scopeKey, imageOf, driverAlc))
+            while work.Count > 0 {
+                let (curTarget, curScopeKey, curImageOf, curDriverAlc) = work.Pop()
+                var targetScopeKey = curScopeKey
+                var nextDriverAlc = curDriverAlc
+                let lookupKey = MakeScopedTypeNameKey(curScopeKey, curTarget)
+                if !scopedKnown.TryGetValue(lookupKey, out var targetNames) {
+                    let defined = List[string]()
+                    let forwarded = List[KeyValuePair[string, string]]()
+                    let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+                    if curImageOf?.Invoke(curTarget) is {} image {
+                        if !MetadataTypeNameReader.TryReadAllNames(image, defined, forwarded, publicNested) {
+                            continue
+                        }
+                        targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, curImageOf)
+                        scopedKnown[lookupKey] = targetNames
+                    } else if curScopeKey.StartsWith("ext:", StringComparison.Ordinal) && scopedKnown.TryGetValue(
+                        MakeScopedTypeNameKey("ext", curTarget),
+                        out var extTargetNames
+                    ) {
+                        targetNames = extTargetNames
+                        targetScopeKey = if extTargetNames.ImageOf != nil {
+                            "ext:" + RuntimeHelpers.GetHashCode(extTargetNames.ImageOf).ToString()
+                        } else {
+                            "ext"
+                        }
                         nextDriverAlc = nil
+                    } else if curDriverAlc?.TryReadProbedTargetMetadata(
+                        curTarget,
+                        out var reusedFromHost
+                    ) is {} probedMeta {
+                        var readOk = false
+                        try {
+                            readOk = probedMeta.Read(
+                                (reader MetadataReader) -> MetadataTypeNameReader.TryReadAllNames(
+                                    reader,
+                                    defined,
+                                    forwarded,
+                                    publicNested
+                                )
+                            )
+                        } catch (ex Exception) when ex is BadImageFormatException ||
+                            ex is InvalidDataException ||
+                            ex is IOException ||
+                            ex is InvalidOperationException {
+                            continue
+                        }
+                        if !readOk {
+                            continue
+                        }
+                        targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, nil)
+                        if reusedFromHost {
+                            targetScopeKey = defaultScopeKey
+                            nextDriverAlc = nil
+                        }
+                        scopedKnown[MakeScopedTypeNameKey(targetScopeKey, curTarget)] = targetNames
+                    } else if curImageOf == nil && curScopeKey.StartsWith("alc:", StringComparison.Ordinal) {
+                        if curScopeKey != defaultScopeKey && scopedKnown.TryGetValue(
+                            MakeScopedTypeNameKey(defaultScopeKey, curTarget),
+                            out var defaultTargetNames
+                        ) {
+                            targetNames = defaultTargetNames
+                            targetScopeKey = defaultScopeKey
+                            nextDriverAlc = nil
+                        } else if TryReadLiveDefaultAssemblyTypeNames(
+                            curTarget,
+                            defaultScopeKey,
+                            scopedKnown
+                        ) is {} liveDefaultNames {
+                            targetNames = liveDefaultNames
+                            targetScopeKey = defaultScopeKey
+                            nextDriverAlc = nil
+                        } else {
+                            continue
+                        }
+                    } else {
+                        continue
                     }
-                    scopedKnown[MakeScopedTypeNameKey(targetScopeKey, target)] = targetNames
-                } else if imageOf == nil && scopeKey != defaultScopeKey && scopedKnown.TryGetValue(
-                    MakeScopedTypeNameKey(defaultScopeKey, target),
-                    out var defaultTargetNames
-                ) {
-                    targetNames = defaultTargetNames
-                    targetScopeKey = defaultScopeKey
-                    nextDriverAlc = nil
-                } else {
-                    return nil
                 }
-            }
-            if targetNames.Declares(name) {
-                return targetNames
-            }
-            if !visiting.Add(MakeScopedTypeNameKey(targetScopeKey, target)) {
-                return nil
-            }
-            for forward in targetNames.Forwarded {
-                if string.Equals(forward.Key, name, StringComparison.Ordinal) {
-                    let declaring = FindDeclaringAssembly(
-                        name,
-                        forward.Value,
-                        targetScopeKey,
-                        targetNames.ImageOf,
-                        nextDriverAlc,
-                        scopedKnown,
-                        defaultScopeKey,
-                        visiting,
-                        out unverifiable
-                    )
-                    if declaring != nil || unverifiable {
-                        return declaring
+                if targetNames.Declares(name) {
+                    return targetNames
+                }
+                if !visiting.Add(MakeScopedTypeNameKey(targetScopeKey, curTarget)) {
+                    continue
+                }
+                for var idx = targetNames.Forwarded.Count - 1; idx >= 0; idx-- {
+                    let forward = targetNames.Forwarded[idx]
+                    if string.Equals(forward.Key, name, StringComparison.Ordinal) {
+                        work.Push((forward.Value, targetScopeKey, targetNames.ImageOf, nextDriverAlc))
                     }
                 }
             }
