@@ -2348,6 +2348,23 @@ partial class CSharpToGSharpTranslator {
                     }
                     storage = parameter
                     slotType = NestedTupleElementType(parameter.OriginalDefinition.Type, indices)
+                    if slotType == nil &&
+                        parameter
+                        .OriginalDefinition
+                        .Type is ITypeParameterSymbol{TypeParameterKind: TypeParameterKind.Type} &&
+                        argument.Parent?.Parent is ExpressionSyntax call &&
+                        this.ReceiverBoundMember(call) != nil &&
+                        NestedTupleElementType(parameter.Type, indices) is {} boundElementType {
+                        if boundElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                            this
+                            .CallSlotPositions(call, parameter.OriginalDefinition.Type)
+                            ?.Nullable
+                            .Contains(position) == true {
+                            return false
+                        }
+                        return boundElementType is not ITypeParameterSymbol boundTp ||
+                            NullableTypeArgumentViolatesTranslatedConstraints(boundTp)
+                    }
                 }
                 default {
                     return false
@@ -3750,6 +3767,10 @@ partial class CSharpToGSharpTranslator {
             if this.EmittedTopLevelIsNullable(method, model.Compilation) {
                 returnPositions.Nullable.Add("")
             }
+            if returnPositions.Nullable.Contains("") &&
+                MethodGroupNotNullIfNotNullSatisfied(value, method, targetDelegate, model) {
+                returnPositions.Nullable.Remove("")
+            }
             if returnPositions.IsEmpty {
                 return nil
             }
@@ -4187,6 +4208,9 @@ partial class CSharpToGSharpTranslator {
                             SyntaxKind.SubtractAssignmentExpression
                         ) {
                             let destination ISymbol? = model.GetSymbolInfo(assignment.Left).Symbol
+                            if destination is ILocalSymbol {
+                                assignedLocals.Add(destination)
+                            }
                             if destination is IEventSymbol ||
                                 (
                                 destination != nil && StorageType(
@@ -4196,6 +4220,8 @@ partial class CSharpToGSharpTranslator {
                                 edges.Add((destination, assignment.Right, model, "", 0))
                                 delegateEdges.Add((destination!!, assignment.Right, model))
                             }
+                        } else if model.GetSymbolInfo(assignment.Left).Symbol is ILocalSymbol compoundLocal {
+                            assignedLocals.Add(compoundLocal)
                         }
                     } else if node is VariableDeclaratorSyntax{Initializer: {} declaratorInitializer} declarator {
                         let declared ISymbol? = model.GetDeclaredSymbol(declarator)
@@ -4904,7 +4930,7 @@ partial class CSharpToGSharpTranslator {
                     flow.AnonymousShapePositions[entry.Key] = perProperty
                 }
             }
-            this.RecordUnsupportedDelegateDiagnostics(flow, delegateEdges, frozenDelegates, compilation)
+            this.RecordUnsupportedDelegateDiagnostics(flow, delegateEdges, assignedLocals, frozenDelegates, compilation)
             this.RecordUnsupportedNestedDelegateContainerDiagnostics(
                 flow,
                 nestedDelegateLiterals,
@@ -6308,6 +6334,7 @@ partial class CSharpToGSharpTranslator {
         private func RecordUnsupportedDelegateDiagnostics(
             flow ObliviousContainerFlow,
             delegateEdges List[(Destination ISymbol, Value ExpressionSyntax, Model SemanticModel)],
+            assignedLocals HashSet[ISymbol],
             frozen Dictionary[ISymbol, Dictionary[string, string]],
             compilation Compilation
         ) {
@@ -6355,6 +6382,17 @@ partial class CSharpToGSharpTranslator {
                         destIsNullable: false,
                         isMethodGroup: false
                     ) {
+                        if DelegateReturnPositionIsDirectCovariant(destType, pos) &&
+                            destType is INamedTypeSymbol namedDest &&
+                            this.ReadOnlyMethodGroupLocalSatisfiesNotNullIfNotNull(
+                            value,
+                            model,
+                            namedDest,
+                            assignedLocals,
+                            compilation
+                        ) {
+                            continue
+                        }
                         uncoveredPos = pos
                         break
                     }
@@ -6415,6 +6453,48 @@ partial class CSharpToGSharpTranslator {
                     flow.UnsupportedDiagnostics.Add((tree, location, message))
                 }
             }
+        }
+
+        // Whether [`value`](paramref) reads a never-reassigned local initialized from a
+        // method group whose `[return: NotNullIfNotNull]` contract guarantees a non-null
+        // return when invoked through [`targetDelegate`](paramref).
+        private func ReadOnlyMethodGroupLocalSatisfiesNotNullIfNotNull(
+            value ExpressionSyntax,
+            model SemanticModel,
+            targetDelegate INamedTypeSymbol,
+            assignedLocals HashSet[ISymbol],
+            compilation Compilation
+        ) bool {
+            if Unparenthesize(value) is not IdentifierNameSyntax identifier || model.GetSymbolInfo(identifier)
+                .Symbol is not ILocalSymbol local ||
+                assignedLocals.Contains(local) ||
+                local.DeclaringSyntaxReferences.Length != 1 ||
+                local.DeclaringSyntaxReferences[0].GetSyntax() is not VariableDeclaratorSyntax declarator ||
+                declarator.Initializer?.Value is not{} initValue {
+                return false
+            }
+            let initUnwrapped ExpressionSyntax? = Unparenthesize(initValue)
+            if initUnwrapped == nil ||
+                initUnwrapped is InvocationExpressionSyntax ||
+                initUnwrapped is BaseObjectCreationExpressionSyntax {
+                return false
+            }
+            if compilation is not CSharpCompilation csharpCompilation {
+                return false
+            }
+            let initModel = this.context.GetOwnedSemanticModel(initUnwrapped.SyntaxTree, csharpCompilation)
+            let initSym ISymbol? = ArgumentStorageSymbol(initUnwrapped, initModel)
+            let method IMethodSymbol? = if initSym is IMethodSymbol m {
+                m
+            } else if initModel.GetOperation(initUnwrapped) is IMethodReferenceOperation methodRef {
+                methodRef.Method
+            } else {
+                default(IMethodSymbol?)
+            }
+            if method == nil {
+                return false
+            }
+            return MethodGroupNotNullIfNotNullSatisfied(initUnwrapped, method, targetDelegate, initModel)
         }
 
         // Whether a construction or a call with stated type arguments spells a nullable
@@ -8356,6 +8436,84 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
                 return true
+            }
+
+            // Whether `[return: NotNullIfNotNull(name)]` on [`method`](paramref) guarantees
+            // a non-null return when invoked through [`targetDelegate`](paramref).
+            private func MethodGroupNotNullIfNotNullSatisfied(
+                value ExpressionSyntax,
+                method IMethodSymbol,
+                targetDelegate INamedTypeSymbol,
+                model SemanticModel
+            ) bool {
+                let names = ConditionalNotNullPostcondition.NamedParameters(method)
+                if names.Count == 0 || targetDelegate.DelegateInvokeMethod is not{} invoke {
+                    return false
+                }
+                let definition = (method.ReducedFrom ?? method).OriginalDefinition
+                for name in names {
+                    var paramIndex = -1
+                    for var i = 0; i < definition.Parameters.Length; i++ {
+                        if string.Equals(definition.Parameters[i].Name, name, System.StringComparison.Ordinal) {
+                            paramIndex = i
+                            break
+                        }
+                    }
+                    if paramIndex < 0 {
+                        continue
+                    }
+                    if method.ReducedFrom != nil && paramIndex == 0 {
+                        if Unparenthesize(value) is MemberAccessExpressionSyntax memberAccess {
+                            let receiverInfo = model.GetTypeInfo(memberAccess.Expression)
+                            if receiverInfo.Type is {} receiverType &&
+                                (
+                                (
+                                    receiverType.IsValueType &&
+                                        receiverType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T
+                                ) ||
+                                    (
+                                    receiverType.IsReferenceType &&
+                                        receiverType.NullableAnnotation == Microsoft
+                                        .CodeAnalysis
+                                        .NullableAnnotation
+                                        .NotAnnotated &&
+                                        receiverInfo
+                                        .Nullability
+                                        .FlowState == Microsoft
+                                        .CodeAnalysis
+                                        .NullableFlowState
+                                        .NotNull
+                                )
+                            ) {
+                                return true
+                            }
+                        }
+                        continue
+                    }
+                    let invokeIndex = if method.ReducedFrom != nil {
+                        paramIndex - 1
+                    } else {
+                        paramIndex
+                    }
+                    if invokeIndex < 0 || invokeIndex >= invoke.Parameters.Length {
+                        continue
+                    }
+                    let invokeParamType = invoke.Parameters[invokeIndex].Type
+                    if (
+                        invokeParamType.IsValueType &&
+                            invokeParamType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T
+                    ) ||
+                        (
+                        invokeParamType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated &&
+                            (
+                            invokeParamType.IsReferenceType ||
+                                (invokeParamType is ITypeParameterSymbol tp && tp.HasNotNullConstraint)
+                        )
+                    ) {
+                        return true
+                    }
+                }
+                return false
             }
 
             // Variance-aware compatibility for one nested position when passing a

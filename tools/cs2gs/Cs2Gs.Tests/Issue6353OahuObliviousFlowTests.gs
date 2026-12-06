@@ -2626,6 +2626,361 @@ namespace Corpus.Issue6353PartialMergeDiags
         )
     }
 
+    @Fact
+    func NotNullIfNotNullMethodGroup_PassedToNonNullDelegateParameter_TranslatesAndBindsWithoutUnsupported() {
+        let positiveSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(hostType))]
+        public Type? MapClrTypeToReferences(Type? hostType) => hostType;
+
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? ProjectText(string? input) => input;
+    }
+
+    public sealed class Binder
+    {
+        private readonly ReferenceResolver? resolver;
+
+        public Binder(ReferenceResolver? resolver)
+        {
+            this.resolver = resolver;
+        }
+
+        private Func<Type, Type>? MapClrType => resolver == null ? null : resolver.MapClrTypeToReferences;
+
+        public static Type SubstituteType(Type type, Func<Type, Type>? mapClrType) =>
+            mapClrType != null ? mapClrType(type) : type;
+
+        public static string Project(string value, Func<string, string> projector) => projector(value);
+
+        public Type Run(ReferenceResolver r)
+        {
+            var mapped = SubstituteType(typeof(string), r.MapClrTypeToReferences);
+            var text = Project("ok", ReferenceResolver.ProjectText);
+            return text.Length > 0 && MapClrType != null ? MapClrType(mapped) : mapped;
+        }
+    }
+}
+`
+        let rendered = Render(positiveSource, NullableContextOptions.Enable)
+        AssertBinds(rendered)
+
+        // Soundness negative control 1: delegate parameter is `Type?`, so
+        // `[return: NotNullIfNotNull(nameof(hostType))]` does not guarantee a non-null return.
+        let nullableInputDelegateSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Neg1
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(hostType))]
+        public Type? MapClrTypeToReferences(Type? hostType) => hostType;
+    }
+
+    public sealed class Consumer
+    {
+        public static Type Run(Func<Type?, Type> mapClrType) => mapClrType(null);
+        public static Type Call(ReferenceResolver r) => Run(r.MapClrTypeToReferences);
+    }
+}
+`
+        let nullableInputDiags = TranslateDiagnostics(nullableInputDelegateSource, NullableContextOptions.Enable)
+        Assert.Contains(nullableInputDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // Soundness negative control 2: method without `[return: NotNullIfNotNull]`
+        // returning `Type?` still triggers Unsupported when passed to non-null `Func<Type, Type>`.
+        let unattributedSource = `using System;
+
+namespace MapClrType6409Neg2
+{
+    public sealed class ReferenceResolver
+    {
+        public Type? MapClrTypeToReferences(Type? hostType) => null;
+    }
+
+    public sealed class Consumer
+    {
+        public static Type Run(Func<Type, Type> mapClrType) => mapClrType(typeof(int));
+        public static Type Call(ReferenceResolver r) => Run(r.MapClrTypeToReferences);
+    }
+}
+`
+        let unattributedDiags = TranslateDiagnostics(unattributedSource, NullableContextOptions.Enable)
+        Assert.Contains(unattributedDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+    }
+
+    @Fact
+    func ReadOnlyNotNullIfNotNullMethodGroupLocal_PassedToUpstreamNonNullDelegateParameter_TranslatesWithoutUnsupported() {
+        let coreSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace Core6415
+{
+    public sealed class ReferenceResolver
+    {
+        [return: NotNullIfNotNull(nameof(hostType))]
+        public Type? MapClrTypeToReferences(Type? hostType) => hostType;
+
+        public Type? NullableProjector(Type? hostType) => null;
+    }
+
+    public sealed class InterfaceSymbol
+    {
+        public static Type Construct(Type input, Func<Type, Type>? mapClrType = null) =>
+            mapClrType != null ? mapClrType(input) : input;
+
+        public static Type ConstructNullableInput(Type? input, Func<Type?, Type> mapClrType) =>
+            mapClrType(input);
+    }
+}
+`
+        let testSource = `using System;
+using Core6415;
+
+namespace CoreTests6415
+{
+    public sealed class SubstitutionTests
+    {
+        public Type Run(ReferenceResolver resolver)
+        {
+            var mapClrType = resolver.MapClrTypeToReferences;
+            return InterfaceSymbol.Construct(typeof(int), mapClrType);
+        }
+    }
+}
+`
+        let coreProject = LoadProject(coreSource, "Core6415", NullableContextOptions.Enable, nil)
+        let coreRef = EmitPeReference(coreProject)
+        let testProject = LoadProject(
+            testSource,
+            "CoreTests6415",
+            NullableContextOptions.Disable,
+            []MetadataReference{coreRef}
+        )
+        let testDoc = Assert.Single(testProject.Documents)
+        let testCtx = TranslationContext(
+            testProject.Compilation,
+            testDoc.SemanticModel,
+            testDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{coreProject.Compilation}
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(testDoc, testCtx)
+        Assert.DoesNotContain(
+            testCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        // Negative control 1: reassigned local cannot rely on its initial method group.
+        let reassignedSource = `using System;
+using Core6415;
+
+namespace CoreTests6415Neg1
+{
+    public sealed class SubstitutionTests
+    {
+        public Type Run(ReferenceResolver resolver, bool flag)
+        {
+            var mapClrType = resolver.MapClrTypeToReferences;
+            if (flag)
+            {
+                mapClrType = resolver.NullableProjector;
+            }
+            return InterfaceSymbol.Construct(typeof(int), mapClrType);
+        }
+    }
+}
+`
+        let reassignedProject = LoadProject(
+            reassignedSource,
+            "CoreTests6415Neg1",
+            NullableContextOptions.Disable,
+            []MetadataReference{coreRef}
+        )
+        let reassignedDoc = Assert.Single(reassignedProject.Documents)
+        let reassignedCtx = TranslationContext(
+            reassignedProject.Compilation,
+            reassignedDoc.SemanticModel,
+            reassignedDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{coreProject.Compilation}
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(reassignedDoc, reassignedCtx)
+        Assert.Contains(
+            reassignedCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        // Negative control 2: upstream delegate parameter takes `Type?`, so
+        // `[return: NotNullIfNotNull]` is NOT satisfied.
+        let nullableInputSource = `using System;
+using Core6415;
+
+namespace CoreTests6415Neg2
+{
+    public sealed class SubstitutionTests
+    {
+        public Type Run(ReferenceResolver resolver)
+        {
+            var mapClrType = resolver.MapClrTypeToReferences;
+            return InterfaceSymbol.ConstructNullableInput(null, mapClrType);
+        }
+    }
+}
+`
+        let nullableInputProject = LoadProject(
+            nullableInputSource,
+            "CoreTests6415Neg2",
+            NullableContextOptions.Disable,
+            []MetadataReference{coreRef}
+        )
+        let nullableInputDoc = Assert.Single(nullableInputProject.Documents)
+        let nullableInputCtx = TranslationContext(
+            nullableInputProject.Compilation,
+            nullableInputDoc.SemanticModel,
+            nullableInputDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{coreProject.Compilation}
+        )
+        let _ = CSharpToGSharpTranslator().TranslateDocument(nullableInputDoc, nullableInputCtx)
+        Assert.Contains(
+            nullableInputCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+    }
+
+    @Fact
+    func YieldBreakNullGuard_NarrowsObliviousEfPropertyAcrossClosureInImplicitArray() {
+        let dataSource = `using System.Collections.Generic;
+using System.Linq;
+
+namespace Microsoft.EntityFrameworkCore
+{
+    public abstract class DbContext { }
+    public abstract class DbSet<TEntity> : IQueryable<TEntity> where TEntity : class
+    {
+        public abstract System.Type ElementType { get; }
+        public abstract System.Linq.Expressions.Expression Expression { get; }
+        public abstract IQueryProvider Provider { get; }
+        public abstract IEnumerator<TEntity> GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+}
+
+namespace OahuData6410
+{
+    using Microsoft.EntityFrameworkCore;
+
+    public class Conversion
+    {
+        public string DownloadFileName { get; set; }
+    }
+
+    public class Book
+    {
+        public Conversion Conversion { get; set; }
+    }
+
+    public class BooksDbContext : DbContext
+    {
+        public DbSet<Book> Books { get; set; }
+        public DbSet<Conversion> Conversions { get; set; }
+    }
+}
+`
+        let cliSource = `#nullable enable
+using System;
+using System.Collections.Generic;
+using OahuData6410;
+
+namespace OahuCliApp6410
+{
+    public sealed class AudibleJobExecutor
+    {
+        private static int Consume(IEnumerable<Conversion> selectedConversions)
+        {
+            int count = 0;
+            foreach (var c in selectedConversions)
+            {
+                if (c != null)
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        public IEnumerable<int> Execute(Book book)
+        {
+            var conversion = book.Conversion;
+            if (conversion is null)
+            {
+                yield return -1;
+                yield break;
+            }
+
+            Func<int> run = () => Consume(new[] { conversion });
+            yield return run();
+        }
+    }
+}
+`
+        let dataProject = LoadProject(dataSource, "OahuData6410", NullableContextOptions.Disable, nil)
+        let dataRef = EmitPeReference(dataProject)
+        let cliProject = LoadProject(
+            cliSource,
+            "OahuCliApp6410",
+            NullableContextOptions.Enable,
+            []MetadataReference{dataRef}
+        )
+        let cliDoc = Assert.Single(cliProject.Documents)
+        let cliCtx = TranslationContext(
+            cliProject.Compilation,
+            cliDoc.SemanticModel,
+            cliDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{dataProject.Compilation}
+        )
+        let cliUnit = CSharpToGSharpTranslator().TranslateDocument(cliDoc, cliCtx)
+        Assert.DoesNotContain(
+            cliCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        let printed = GSharpPrinter.Print(cliUnit)
+        Assert.DoesNotContain("[]Conversion?", printed, StringComparison.Ordinal)
+        Assert.Contains("[]Conversion{", printed.Replace(" ", ""), StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ReceiverBoundGenericTupleElementSlot_ProvesNonNullForNullableDelegateResult() {
+        let source = `using System;
+using System.Collections.Generic;
+
+namespace TupleReceiverSlot6415
+{
+    public sealed class Binder
+    {
+        public static int Resolve(Func<int, Type?> projectType)
+        {
+            var matches = new List<(int Id, (Type[] Parameters, Type Return) Signature)>();
+            var returnType = projectType(0);
+            if (returnType == null)
+            {
+                return 0;
+            }
+            var parameters = new Type[0];
+            matches.Add((1, (parameters, returnType)));
+            return matches.Count;
+        }
+    }
+}
+`
+        let rendered = Render(source, NullableContextOptions.Enable)
+        AssertBinds(rendered)
+    }
+
     shared {
         private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
             let peStream = MemoryStream()
