@@ -1174,34 +1174,22 @@ internal class LambdaBinder {
     }
 
     /// Issue #6396: the call that supplies the target of [`syntax`](paramref): the
-    /// call whose argument list holds the literal directly, through parentheses or a
-    /// named argument at most. Anywhere else (an assignment, a collection or object
-    /// initializer, another literal) the target comes from that context and not from
-    /// a candidate of an enclosing call, so there is no owning call.
+    /// nearest enclosing call with an argument that is the literal under the value
+    /// wrappers overload resolution looks through
+    /// (cref:OverloadResolver.GetLambdaArgumentSyntax). Only such an argument takes
+    /// its target from a candidate of the call. Anywhere else (an assignment, a
+    /// collection or object initializer, another literal) the target comes from that
+    /// context, so there is no owning call.
     /// @param syntax The function literal.
     /// @returns The location of the owning call syntax, or `nil`.
     private func GetOwningCallLocation(syntax LambdaExpressionSyntax) TextLocation? {
-        var argument SyntaxNode = syntax
-        var parent = syntax.Parent
-        while true {
-            if parent is ParenthesizedExpressionSyntax parenthesized && object.ReferenceEquals(
-                parenthesized.Expression,
-                argument
-            ) {
-                argument = parenthesized
-                parent = parenthesized.Parent
-                continue
-            }
-            if parent is NamedArgumentExpressionSyntax named && object.ReferenceEquals(named.Expression, argument) {
-                argument = named
-                parent = named.Parent
-                continue
-            }
-            break
+        var node = syntax.Parent
+        while node != nil && !(node is CallExpressionSyntax) && !(node is StatementSyntax) {
+            node = node.Parent
         }
-        if parent is CallExpressionSyntax call {
-            for candidate in call.Arguments {
-                if object.ReferenceEquals(candidate, argument) {
+        if node is CallExpressionSyntax call {
+            for argument in call.Arguments {
+                if object.ReferenceEquals(OverloadResolver.GetLambdaArgumentSyntax(argument), syntax) {
                     return call.Location
                 }
             }

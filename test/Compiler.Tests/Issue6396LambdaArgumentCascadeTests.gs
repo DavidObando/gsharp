@@ -20,6 +20,8 @@ class Issue6396LambdaArgumentCascadeTests {
         "GS0155",
         "(int32, int32)"
     )
+    @InlineData("checked-wrapper", "List[string]().Find(checked((s int32) -> true))", "GS0155", "int32")
+    @InlineData("unchecked-wrapper", "List[string]().Find(unchecked((s int32) -> true))", "GS0155", "int32")
     @InlineData("misspelled-function", "List[string]().Fnd((s string) -> true)", "GS0159", "Fnd((s string) -> true)")
     @InlineData("non-lambda-argument", "List[string]().Find(1)", "GS0159", "Find(1)")
     func CallWithOneArgumentError_ReportsOneDiagnostic(name string, call string, id string, snippet string) {
