@@ -177,6 +177,13 @@ partial class CSharpToGSharpTranslator {
                     current.Parent is MemberAccessExpressionSyntax member &&
                     member.Expression == current &&
                     member.Parent is InvocationExpressionSyntax outerInvocation {
+                    if current is InvocationExpressionSyntax currentInvocation &&
+                        this.LambdaResultFeedsNullFilteringInvocation(
+                        currentInvocation,
+                        includeNullHelperPredicates: true
+                    ) {
+                        return false
+                    }
                     let outerSymbol = this.context.GetSymbolInfo(outerInvocation).Symbol as IMethodSymbol
                     let outerOriginal = outerSymbol?.ReducedFrom ?? outerSymbol
                     let outerName string? = outerOriginal?.Name
@@ -243,6 +250,9 @@ partial class CSharpToGSharpTranslator {
                 break
             }
             if current is not ExpressionSyntax expression {
+                return false
+            }
+            if producesScalarElement && IsLeftOperandOfCoalesce(expression) {
                 return false
             }
             if this.SinkNullablePositions(expression, this.context.GetTypeInfo(expression).Type).Contains("0") {
@@ -655,6 +665,37 @@ partial class CSharpToGSharpTranslator {
         }
 
         shared {
+            private func IsLeftOperandOfCoalesce(expression ExpressionSyntax) bool {
+                var node SyntaxNode? = expression
+                while node != nil {
+                    let parent = node.Parent
+                    if parent is ParenthesizedExpressionSyntax or CastExpressionSyntax or CheckedExpressionSyntax {
+                        node = parent
+                        continue
+                    }
+                    if parent is ConditionalExpressionSyntax conditional &&
+                        (conditional.WhenTrue == node || conditional.WhenFalse == node) {
+                        node = conditional
+                        continue
+                    }
+                    if parent is SwitchExpressionArmSyntax arm && arm.Expression == node {
+                        node = arm.Parent
+                        continue
+                    }
+                    if parent is BinaryExpressionSyntax coalesce && coalesce.IsKind(SyntaxKind.CoalesceExpression) {
+                        if coalesce.Left == node {
+                            return true
+                        }
+                        if coalesce.Right == node {
+                            node = coalesce
+                            continue
+                        }
+                    }
+                    return false
+                }
+                return false
+            }
+
             private func IsCovariantOneArgReferenceSequence(type ITypeSymbol?) bool {
                 if type is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} named {
                     return false

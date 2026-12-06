@@ -1005,6 +1005,90 @@ public static class P
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
+    @Fact
+    func ReviewRound5_UserDefinedCollectionWithImplicitArrayConversion_PreservesNonNullArrayContract() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections;
+using System.Collections.Generic;
+
+#nullable enable
+public sealed class Bag<T> : IEnumerable<T>
+{
+    public int Count { get; }
+    public Bag(int count) => Count = count;
+    public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)Array.Empty<T>()).GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => Array.Empty<T>().GetEnumerator();
+    public static implicit operator Bag<T>(string[] items) => new Bag<T>(items.Length);
+}
+
+public static class P
+{
+    public static void Main()
+    {
+        Bag<string?> b = Array.Empty<string>();
+        Console.Write(b.Count);
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "Array.Empty[string?]()",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Enable)
+    }
+
+    @Fact
+    func ReviewRound5_ChainedNullFilterAndPredicateFirst_PreserveNullFromPromotedSelector() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public static class P
+{
+    static string Maybe(string s) => s == "drop" ? null : s;
+
+#nullable enable annotations
+    static List<string> Filtered(string[] xs) => xs.Select(Maybe).Reverse().Where(x => x != null).ToList();
+    static string FirstNonNull(string[] xs) => xs.Select(Maybe).First(x => x != null);
+#nullable disable
+
+    public static void Main()
+    {
+        var input = new[] { "drop", "keep" };
+        var list = Filtered(input);
+        Console.Write($"{list.Count}:{FirstNonNull(input)}");
+    }
+}
+`, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ReviewRound5_MethodGroupSelectFirstWithCoalesceFallback_PreservesNullForFallback() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Linq;
+
+public static class P
+{
+    static string Maybe(string s) => s == "drop" ? null : s;
+
+#nullable enable annotations
+    static string Read(string[] xs) => xs.Select(Maybe).First() ?? "fallback";
+#nullable disable
+
+    public static void Main()
+    {
+        Console.Write(Read(new[] { "drop" }));
+    }
+}
+`, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
     shared {
         private func VerifyStrictIL(assembly string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}

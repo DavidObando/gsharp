@@ -1218,6 +1218,17 @@ partial class CSharpToGSharpTranslator {
             return MapSinkPositionsThroughHierarchy(valueType, sinkType, sinkPositions)
         }
 
+        private func IsOneDimensionalArrayViewInterface(type INamedTypeSymbol) bool {
+            return switch type.OriginalDefinition.SpecialType {
+                case SpecialType.System_Collections_Generic_IEnumerable_T: true
+                case SpecialType.System_Collections_Generic_ICollection_T: true
+                case SpecialType.System_Collections_Generic_IList_T: true
+                case SpecialType.System_Collections_Generic_IReadOnlyCollection_T: true
+                case SpecialType.System_Collections_Generic_IReadOnlyList_T: true
+                default: false
+            }
+        }
+
         // Issue #4321: a sink that views the value through a generic base or interface
         // (`IEnumerable<string?[]>` receiving a `List<string[]>`) states the value's own
         // positions through that view. Only positions that the view does not reach
@@ -1229,7 +1240,7 @@ partial class CSharpToGSharpTranslator {
         ) HashSet[string]? {
             if valueType is IArrayTypeSymbol{Rank: 1} arrayValue &&
                 sinkType is INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} arrayViewSink &&
-                ElementIsPositionZero(arrayViewSink) {
+                IsOneDimensionalArrayViewInterface(arrayViewSink) {
                 let sinkElementType = arrayViewSink.TypeArguments[0]
                 let valueElementType = arrayValue.ElementType
                 let needed = HashSet[string](System.StringComparer.Ordinal)
@@ -4574,7 +4585,16 @@ partial class CSharpToGSharpTranslator {
                             changed |= this.TypeObliviousLambdaParameters(value, model, flow)
                             continue
                         }
-                        let positions = this.ConvertedObliviousPositionsOf(value, model, flow)
+                        let positions = if destination is IParameterSymbol paramDest &&
+                            this.UserDefinedConversionOperator(value, model) is {} convOp &&
+                            SymbolEqualityComparer.Default.Equals(
+                            UnreducedDefinition(paramDest),
+                            UnreducedDefinition(convOp.Parameters[0])
+                        ) {
+                            this.ObliviousPositionsOf(value, model, flow)
+                        } else {
+                            this.ConvertedObliviousPositionsOf(value, model, flow)
+                        }
                         let valueType ITypeSymbol? = StoredValueType(value, model)
                         let hasPromotedInterface = ObliviousNullabilityAnalyzer.HasPromotedImplementedInterface(
                             csharpCompilation,

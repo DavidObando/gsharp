@@ -11212,7 +11212,21 @@ partial class CSharpToGSharpTranslator {
             }
             // A terminal quantifier can observe nil through a type pattern just
             // as a filter can. Asserting the preceding selector loses that input.
-            if method.Name is not("Where" or "FirstOrDefault" or "Any" or "All" or "Count" or "LongCount") ||
+            if method.Name is not(
+                "Where" or
+                    "First" or
+                    "FirstOrDefault" or
+                    "Single" or
+                    "SingleOrDefault" or
+                    "Last" or
+                    "LastOrDefault" or
+                    "SkipWhile" or
+                    "TakeWhile" or
+                    "Any" or
+                    "All" or
+                    "Count" or
+                    "LongCount"
+            ) ||
                 filteringInvocation
                 .ArgumentList
                 .Arguments
