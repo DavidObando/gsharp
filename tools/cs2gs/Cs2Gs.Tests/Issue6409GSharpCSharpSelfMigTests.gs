@@ -826,6 +826,85 @@ public static class P
         )
     }
 
+    @Fact
+    func FixedNonNullResultSink_FailClosedEdgeShapes_PreserveNonNullContractAndStrictIL() {
+        let source = `
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+#nullable enable
+public class BasePair<TFirst, TSecond>
+{
+    public readonly TFirst First;
+    public readonly TSecond Second;
+    public BasePair(TFirst first, TSecond second) { First = first; Second = second; }
+}
+
+public sealed class DerivedPair<TA, TB> : BasePair<TB, TA>
+{
+    public DerivedPair(TA a, TB b) : base(b, a) { }
+}
+
+public sealed class PairBox<T>
+{
+    public readonly int Count;
+    public PairBox(Task<T> task, List<T> items) { Count = task.IsCompleted ? items.Count : -1; }
+}
+
+public static class EdgeSinks
+{
+    public static List<string> GetStrings() => new List<string> { "x", "y" };
+
+    public static int Use<T>(Task<T> task, List<T> items)
+        => task.IsCompleted ? items.Count : -1;
+
+    public static int UseTuple((Task<string> Task, int Code) value)
+        => value.Task.IsCompleted ? value.Code : -1;
+
+    public static IEnumerable<DerivedPair<T, int>> CreateSwapped<T>(T value)
+        => new[] { new DerivedPair<T, int>(value, 7) };
+
+#pragma warning disable CS8625
+    public static Task<string> MakeSuppressed()
+        => Task.FromResult<string>(null)!;
+
+    public static IEnumerable<BasePair<int, string>> MakeSwapped()
+        => CreateSwapped<string>(null);
+#pragma warning restore CS8625
+}
+
+#nullable disable
+public static class P
+{
+    public static void Main()
+    {
+        var sup = EdgeSinks.MakeSuppressed().IsCompleted;
+        var explicitOuter = EdgeSinks.Use<string>(Task.FromResult<string>(null), EdgeSinks.GetStrings());
+        var ctorOuter = new PairBox<string>(Task.FromResult<string>(null), EdgeSinks.GetStrings()).Count;
+        var swappedCount = 0;
+        foreach (var item in EdgeSinks.MakeSwapped())
+        {
+            swappedCount += item.First;
+        }
+        var tupleArg = EdgeSinks.UseTuple((Task.FromResult<string>(null), 4));
+        (Task<string>, int) pair = (Task.FromResult("seed"), 1);
+        pair.Item1 = Task.FromResult<string>(null);
+        Console.Write($"{sup}|{explicitOuter}|{ctorOuter}|{swappedCount}|{tupleArg}|{pair.Item1.IsCompleted}");
+    }
+}
+`
+        let (printed, diagnostics) = Translate(source)
+        Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+        Assert.DoesNotContain("Task.FromResult[string?]", printed, StringComparison.Ordinal)
+        Assert.DoesNotContain("CreateSwapped[string?]", printed, StringComparison.Ordinal)
+        LiteralConstructionRuntimeParity.AssertMatches(
+            source,
+            verifyAssembly: VerifyStrictIL,
+            nullableContextOptions: NullableContextOptions.Disable
+        )
+    }
+
     shared {
         private func Translate(source string)(Printed string, Diagnostics IReadOnlyList[TranslationDiagnostic]) {
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("Source.cs", source)})

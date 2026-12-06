@@ -792,14 +792,10 @@ partial class CSharpToGSharpTranslator {
             arguments System.Collections.Immutable.ImmutableArray[IArgumentOperation],
             tp ITypeParameterSymbol,
             promotedPos string,
-            boundTypeArg ITypeSymbol,
-            ignoredArgument ArgumentSyntax? = nil
+            boundTypeArg ITypeSymbol
         ) bool {
             for argument in arguments {
                 if argument.Parameter == nil || argument.ArgumentKind == ArgumentKind.DefaultValue {
-                    continue
-                }
-                if ignoredArgument != nil && argument.Syntax == ignoredArgument {
                     continue
                 }
                 let param = argument.Parameter!!
@@ -815,9 +811,6 @@ partial class CSharpToGSharpTranslator {
                         argument.Value is IArrayCreationOperation{Initializer: {} paramInit} {
                         for elem in paramInit.ElementValues {
                             let elemSyntax = ArgumentValueSyntax(elem)
-                            if ignoredArgument != nil && elemSyntax == ignoredArgument.Expression {
-                                continue
-                            }
                             if elemSyntax != nil && this.ArgumentAdaptsToReturnSinkPromotion(
                                 elemSyntax,
                                 paramArray.ElementType,
