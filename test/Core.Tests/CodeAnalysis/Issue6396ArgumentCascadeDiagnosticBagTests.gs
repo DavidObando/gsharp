@@ -66,7 +66,12 @@ class Issue6396ArgumentCascadeDiagnosticBagTests {
         let bag = DiagnosticBag()
         ReportMismatch(bag, source, TextLocation(source, TextSpan(3, SourceLine.Length - 3)))
         let other = SourceText.From(text)
-        ReportMismatch(bag, other, TextLocation(other, TextSpan(SourceLine.Length + 4, SourceLine.Length - 3)))
+        ReportMismatch(
+            bag,
+            other,
+            TextLocation(other, TextSpan(SourceLine.Length + 4, SourceLine.Length - 3)),
+            SourceLine.Length + 1
+        )
         bag.ReportUnableToFindFunction(call, "Find")
         let ids = bag.ToImmutableArray().Select((d Diagnostic) -> d.Id).ToArray()
         Assert.Equal([]string{"GS0155", "GS0155", "GS0159"}, ids)
