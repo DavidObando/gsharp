@@ -261,7 +261,11 @@ partial class Binder {
             current = current.Parent
         }
         if $scope.References is {} references {
+            let rejectedFixedArrayAssemblies = $scope.GetStructuralAdapterRegistry().RejectedFixedArrayAssemblies
             for assembly in references.Assemblies {
+                if rejectedFixedArrayAssemblies.Contains(assembly) {
+                    continue
+                }
                 for imported in NativeProtocolMetadata.Read(assembly).Protocols {
                     if imported.IsVisible {
                         candidates.Add(

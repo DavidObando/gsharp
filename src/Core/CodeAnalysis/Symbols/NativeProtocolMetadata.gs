@@ -265,17 +265,10 @@ internal shared class NativeProtocolMetadata {
         var found = false
         var featureCount = 0
         var manifest = default(JsonElement)
-        for attribute in assembly.GetCustomAttributesData() {
-            if !IsAttributeType(attribute, typeof(AssemblyMetadataAttribute)) ||
-                attribute.ConstructorArguments.Count != 2 ||
-                attribute.ConstructorArguments[0].Value is not string key {
-                continue
-            }
+        for (key, value) in ReadAssemblyMetadataEntries(assembly) {
             if key == FeatureKey {
                 featureCount++
-                if featureCount > 1 ||
-                    attribute.ConstructorArguments[1].Value is not string feature ||
-                    feature != Schema {
+                if featureCount > 1 || value is not string feature || feature != Schema {
                     return NativeProtocolAssemblyContract(
                         ImmutableArray[Type].Empty,
                         "unsupported or duplicate native protocol feature contract"
@@ -290,7 +283,7 @@ internal shared class NativeProtocolMetadata {
                 return NativeProtocolAssemblyContract(ImmutableArray[Type].Empty, "duplicate native protocol manifests")
             }
             found = true
-            if attribute.ConstructorArguments[1].Value is not string payload {
+            if value is not string payload {
                 return NativeProtocolAssemblyContract(ImmutableArray[Type].Empty, "malformed native protocol manifest")
             }
             try {
@@ -350,9 +343,77 @@ internal shared class NativeProtocolMetadata {
         return NativeProtocolAssemblyContract(protocols.ToImmutable(), nil, manifest)
     }
 
+    private func ReadAssemblyMetadataEntries(assembly Assembly) List[(Key string, Value string?)] {
+        if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var metadata) {
+            return metadata.Read[List[(Key string, Value string?)]](
+                (reader MetadataReader) -> ReadAssemblyMetadataEntriesFromReader(reader)
+            )
+        }
+        using let stream = ReferenceResolver.OpenAssemblyImage(assembly)
+        if stream != nil {
+            using let pe = PEReader(stream)
+            return ReadAssemblyMetadataEntriesFromReader(pe.GetMetadataReader())
+        }
+        let entries = List[(Key string, Value string?)]()
+        for attribute in assembly.GetCustomAttributesData() {
+            if !IsAttributeType(attribute, typeof(AssemblyMetadataAttribute)) ||
+                attribute.ConstructorArguments.Count != 2 ||
+                attribute.ConstructorArguments[0].Value is not string key {
+                continue
+            }
+            entries.Add((key, attribute.ConstructorArguments[1].Value as string))
+        }
+        return entries
+    }
+
+    private func ReadAssemblyMetadataEntriesFromReader(reader MetadataReader) List[(Key string, Value string?)] {
+        let entries = List[(Key string, Value string?)]()
+        for handle in reader.CustomAttributes {
+            let attribute = reader.GetCustomAttribute(handle)
+            if attribute.Parent.Kind != HandleKind.AssemblyDefinition || attribute.Value.IsNil {
+                continue
+            }
+            if attribute.Constructor.Kind != HandleKind.MemberReference {
+                continue
+            }
+            let constructor = reader.GetMemberReference(cast[MemberReferenceHandle](attribute.Constructor))
+            if constructor.Parent.Kind != HandleKind.TypeReference {
+                continue
+            }
+            let typeRef = reader.GetTypeReference(cast[TypeReferenceHandle](constructor.Parent))
+            if typeRef.ResolutionScope.Kind != HandleKind.AssemblyReference {
+                continue
+            }
+            if reader.GetString(typeRef.Namespace) != "System.Reflection" || reader.GetString(
+                typeRef.Name
+            ) != "AssemblyMetadataAttribute" {
+                continue
+            }
+            var sig = reader.GetBlobReader(constructor.Signature)
+            if sig.RemainingBytes != 5 || sig.ReadByte() != 0x20 || sig.ReadCompressedInteger() != 2 ||
+                sig.ReadByte() != 0x01 || sig.ReadByte() != 0x0E || sig.ReadByte() != 0x0E || sig.RemainingBytes != 0 {
+                continue
+            }
+            var blob = reader.GetBlobReader(attribute.Value)
+            if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
+                throw BadImageFormatException("invalid AssemblyMetadataAttribute prolog")
+            }
+            let key = blob.ReadSerializedString()
+            if key == nil {
+                continue
+            }
+            let value = blob.ReadSerializedString()
+            entries.Add((key, value))
+        }
+        return entries
+    }
+
     private func HasNativeImage(assembly Assembly) bool -> nativeImages.GetValue(
         assembly,
         (image Assembly) -> {
+            if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(image, out var metadata) {
+                return StrongBox[bool](HasNativeMarkerInMetadata(metadata))
+            }
             using let stream = ReferenceResolver.OpenAssemblyImage(image)
             if stream == nil {
                 if ReferenceResolver.IsExternalMetadataLoadContextAssembly(image) {
@@ -361,39 +422,69 @@ internal shared class NativeProtocolMetadata {
                 return StrongBox[bool](true)
             }
             using let pe = PEReader(stream)
-            let reader = pe.GetMetadataReader()
-            for handle in reader.CustomAttributes {
-                let attribute = reader.GetCustomAttribute(handle)
-                if attribute.Constructor.Kind != HandleKind.MemberReference {
-                    continue
-                }
-                let constructor = reader.GetMemberReference(cast[MemberReferenceHandle](attribute.Constructor))
-                if constructor.Parent.Kind != HandleKind.TypeReference {
-                    continue
-                }
-                let type = reader.GetTypeReference(cast[TypeReferenceHandle](constructor.Parent))
-                let name = reader.GetString(type.Name)
-                let ns = reader.GetString(type.Namespace)
-                if !(ns == "System.Reflection" && name == "AssemblyMetadataAttribute") &&
-                    !(ns == "System.Runtime.CompilerServices" && name == "CompilerFeatureRequiredAttribute") {
-                    continue
-                }
-                var blob = reader.GetBlobReader(attribute.Value)
-                if blob.ReadUInt16() != 1 {
-                    continue
-                }
+            return StrongBox[bool](HasNativeMarkerInReader(pe.GetMetadataReader()))
+        }
+    )
+        .Value
+
+    private func HasNativeMarkerInMetadata(metadata ReferenceResolver.AssemblyMetadataImage) bool ->
+    metadata.Read[bool]((reader MetadataReader) -> HasNativeMarkerInReader(reader))
+
+    private func HasNativeMarkerInReader(reader MetadataReader) bool {
+        for handle in reader.CustomAttributes {
+            let attribute = reader.GetCustomAttribute(handle)
+            if attribute.Value.IsNil {
+                continue
+            }
+            if !FixedArrayAbi.TryReadCustomAttributeTypeName(
+                reader,
+                attribute.Constructor,
+                out var ns,
+                out var name,
+                out var sigHandle
+            ) {
+                continue
+            }
+            if !(ns == "System.Reflection" && name == "AssemblyMetadataAttribute") &&
+                !(ns == "System.Runtime.CompilerServices" && name == "CompilerFeatureRequiredAttribute") {
+                continue
+            }
+            if !HasStringFirstParam(reader, sigHandle) {
+                continue
+            }
+            var blob = reader.GetBlobReader(attribute.Value)
+            if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
+                continue
+            }
+            try {
                 let value = blob.ReadSerializedString()
                 if value == Key || value == FeatureKey || value?.StartsWith(
                     "GSharp.NativeProtocols.",
                     StringComparison.Ordinal
                 ) == true {
-                    return StrongBox[bool](true)
+                    return true
                 }
+            } catch (BadImageFormatException) {
+                continue
             }
-            return StrongBox[bool](false)
         }
-    )
-        .Value
+        return false
+    }
+
+    private func HasStringFirstParam(reader MetadataReader, sigHandle BlobHandle) bool {
+        if sigHandle.IsNil {
+            return false
+        }
+        var sig = reader.GetBlobReader(sigHandle)
+        if sig.RemainingBytes < 4 || sig.ReadByte() != 0x20 {
+            return false
+        }
+        let paramCount = sig.ReadCompressedInteger()
+        if paramCount < 1 || sig.RemainingBytes < 2 {
+            return false
+        }
+        return sig.ReadByte() == 0x01 && sig.ReadByte() == 0x0E
+    }
 
     private func IsAttributeType(attribute CustomAttributeData, expected Type) bool ->
     ClrTypeUtilities.AreSame(attribute.AttributeType, expected) &&

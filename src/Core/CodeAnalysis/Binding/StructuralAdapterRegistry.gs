@@ -7,6 +7,7 @@ package GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Symbols
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Reflection
 
 internal class StructuralAdapterRegistry {
     init() {
@@ -16,6 +17,7 @@ internal class StructuralAdapterRegistry {
         ProtocolOperations = Dictionary[TypeSymbol, NativeProtocolOperations]()
         ImportedProtocolEntries = List[ImportedNativeProtocolEntry]()
         ProtocolQueries = List[NativeProtocolQuery]()
+        RejectedFixedArrayAssemblies = HashSet[Assembly]()
     }
 
     internal prop Counter int32
@@ -23,6 +25,10 @@ internal class StructuralAdapterRegistry {
     internal prop CollectedProtocolCoverage ImmutableDictionary[string, bool]?
     internal prop ProtocolCoverageFailed bool
     internal prop HasNativeProtocolDeclarations bool
+
+    internal prop RejectedFixedArrayAssemblies HashSet[Assembly] {
+        get;
+    }
 
     internal prop Types List[StructSymbol] {
         get;

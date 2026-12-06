@@ -8623,6 +8623,237 @@ public static class CrossAsmApi {
         Assert.Contains("cyclic fixed-array type forwarder", output, StringComparison.Ordinal)
     }
 
+    @Theory
+    @InlineData(false)
+    @InlineData(true)
+    func UnregisteredStreamLoadedMarkedAssemblyWithDeepNestedAssemblyAttributeFailsClosedWithoutOverflow(
+        alsoClaimNativeProtocol bool
+    ) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let asmName = if alsoClaimNativeProtocol {
+            "StreamDeepAsmAttrWithNative"
+        } else {
+            "StreamDeepAsmAttrPlain"
+        }
+        let dllPath = Path.Combine(fixture.Directory, asmName + ".dll")
+        EmitSyntheticDeepNestedAssemblyAttributeAssembly(dllPath, asmName, alsoClaimNativeProtocol)
+        let runnerPath = fixture.CompileCSharpExecutable(`
+using System;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Runtime.Loader;
+using GSharp.Core.CodeAnalysis.Compilation;
+using GSharp.Core.CodeAnalysis.Symbols;
+using GSharp.Core.CodeAnalysis.Syntax;
+using GSharp.Core.CodeAnalysis.Text;
+
+var _ = typeof(Gsharp.Values.Slice<int>).Assembly;
+var markedBytes = File.ReadAllBytes(args[0]);
+File.Delete(args[0]);
+
+var customAlc = new AssemblyLoadContext("StreamDeepAttrAlc_" + Guid.NewGuid().ToString("N"), isCollectible: true);
+try {
+    var markedAsm = customAlc.LoadFromStream(new MemoryStream(markedBytes, writable: false));
+    var snapshot = ReferenceResolver.CaptureHostAssemblies()
+        .Append(markedAsm)
+        .ToImmutableArray();
+    using var resolver = ReferenceResolver.WithRuntimeReferences(null, snapshot);
+    var compilation = new Compilation(
+        resolver,
+        SyntaxTree.Parse(SourceText.From("package StreamDeepAttrConsumer\nfunc Main() { }\n"))
+    );
+    int threadExit = 0;
+    Exception? threadError = null;
+    var worker = new System.Threading.Thread(() => {
+        try {
+            using var image = new MemoryStream();
+            var result = compilation.Emit(image);
+            if (result.Success) {
+                Console.WriteLine("UNEXPECTED_SUCCESS");
+                threadExit = 0;
+                return;
+            }
+            foreach (var diagnostic in result.Diagnostics) {
+                Console.WriteLine($"DIAG:{diagnostic.Id}:{diagnostic.Message}");
+            }
+            threadExit = 1;
+        } catch (Exception ex) {
+            threadError = ex;
+            threadExit = 2;
+        }
+    }, 1024 * 1024);
+    worker.Start();
+    worker.Join();
+    if (threadError != null) {
+        Console.WriteLine("EXCEPTION:" + threadError);
+    }
+    return threadExit;
+} finally {
+    customAlc.Unload();
+}
+`, "StreamDeepAttrChild_" + asmName)
+        let (exitCode, output) = RunIsolatedDotnetExecChild(fixture.Directory, runnerPath, []string{dllPath})
+        Assert.True(exitCode == 1, "exit=" + exitCode.ToString() + "\n" + output)
+        Assert.Contains("DIAG:GS0630:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("DIAG:GS0629:", output, StringComparison.Ordinal)
+        Assert.Contains(asmName, output, StringComparison.Ordinal)
+    }
+
+    @Theory
+    @InlineData("unused-struct")
+    @InlineData("unused-class")
+    func MarkedLibraryWithGenericAttributeUnusedStructAndClassTypeArgsCompilesCleanly(scenario string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let usage = if scenario == "unused-struct" {
+            "[Tag<Guid, int>(42)]"
+        } else {
+            "[Tag<List<int>, string>(\"ok\")]"
+        }
+        let libPath = fixture.CompileCSharp(`
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+[assembly: AssemblyMetadata("GSharp.FixedArrays", "1")]
+public class TagAttribute<T, U> : Attribute {
+    public TagAttribute(U value) { }
+}
+` + usage + `
+public static class TaggedApi {
+    public static int Ping() => 7;
+}
+`, "GenericAttrUnusedArgLib")
+        let (code, diagnostics) = fixture.TryCompile(
+            "package GenericAttrUnusedArgConsumer\nfunc Main() { }\n",
+            "generic-attr-unused-arg",
+            true,
+            "/reference:" + libPath
+        )
+        Assert.True(code == 0, diagnostics)
+    }
+
+    private func EmitSyntheticDeepNestedAssemblyAttributeAssembly(
+        outputPath string,
+        assemblyName string,
+        alsoClaimNativeProtocol bool
+    ) {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        let asmHandle = metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let attrRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        let asmMetadataAttrType = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let asmMetadataCtorSig = BlobBuilder()
+        BlobEncoder(asmMetadataCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            2,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> {
+                p.AddParameter().Type().String()
+                p.AddParameter().Type().String()
+            }
+        )
+        let asmMetadataCtor = metadata.AddMemberReference(
+            asmMetadataAttrType,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(asmMetadataCtorSig)
+        )
+        let markerBlob = BlobBuilder()
+        markerBlob.WriteUInt16(1)
+        markerBlob.WriteSerializedString("GSharp.FixedArrays")
+        markerBlob.WriteSerializedString("1")
+        markerBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, asmMetadataCtor, metadata.GetOrAddBlob(markerBlob))
+
+        if alsoClaimNativeProtocol {
+            let nativeBlob = BlobBuilder()
+            nativeBlob.WriteUInt16(1)
+            nativeBlob.WriteSerializedString("GSharp.NativeProtocols")
+            nativeBlob.WriteSerializedString("{}")
+            nativeBlob.WriteUInt16(0)
+            metadata.AddCustomAttribute(asmHandle, asmMetadataCtor, metadata.GetOrAddBlob(nativeBlob))
+        }
+
+        let _ = metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let deepAttrCtorSig = BlobBuilder()
+        BlobEncoder(deepAttrCtorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            1,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (p ParametersEncoder) -> p.AddParameter().Type().Object()
+        )
+        let deepAttrCtor = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob(deepAttrCtorSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let _ = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("DeepPayloadAttribute"),
+            attrRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            deepAttrCtor
+        )
+        let nestedBlob = BlobBuilder()
+        nestedBlob.WriteUInt16(1)
+        for var i = 0; i < 50000; i++ {
+            nestedBlob.WriteByte(0x1D)
+            nestedBlob.WriteByte(0x51)
+            nestedBlob.WriteInt32(1)
+        }
+        nestedBlob.WriteByte(0x08)
+        nestedBlob.WriteInt32(0)
+        nestedBlob.WriteUInt16(0)
+        metadata.AddCustomAttribute(asmHandle, deepAttrCtor, metadata.GetOrAddBlob(nestedBlob))
+
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        using let stream = File.Create(outputPath)
+        peBlob.WriteContentTo(stream)
+    }
+
     private func EmitSyntheticTypeSpecAliasedGenericEnumAssembly(outputPath string, assemblyName string) {
         let metadata = MetadataBuilder()
         metadata.AddModule(

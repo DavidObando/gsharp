@@ -20,6 +20,7 @@ partial class Binder {
         if $scope.References is not{} references {
             return
         }
+        let rejectedAssemblies = $scope.GetStructuralAdapterRegistry().RejectedFixedArrayAssemblies
         let parsedTargets = Dictionary[string, ParsedForwarderTargetMetadata](StringComparer.OrdinalIgnoreCase)
         let validatedClosureKeys = HashSet[string](StringComparer.OrdinalIgnoreCase)
         let resolvedClosureTargets = Dictionary[
@@ -69,6 +70,7 @@ partial class Binder {
                 error is BadImageFormatException ||
                 error is CustomAttributeFormatException ||
                 error is ArgumentException {
+                rejectedAssemblies.Add(assembly)
                 Diagnostics.ReportFixedArrayContract(location, assembly.FullName + ": " + error.Message)
             }
         }
@@ -982,13 +984,13 @@ partial class Binder {
             }
         }
 
-        private func TryReadGenericParentTypeArgs(parentHandle EntityHandle, out unresolvable bool) List[
-            (Kind uint8, ElemKind uint8)
+        private func TryReadGenericParentTypeArgs(parentHandle EntityHandle) List[
+            (Valid bool, Unresolvable bool, Kind uint8, ElemKind uint8)
         ]? {
-            unresolvable = false
             if parentHandle.Kind != HandleKind.TypeSpecification {
                 return nil
             }
+            let _ = sigValidator.ValidateEntityHandle(parentHandle, 0)
             var blob = reader.GetBlobReader(
                 reader.GetTypeSpecification(cast[TypeSpecificationHandle](parentHandle)).Signature
             )
@@ -1014,18 +1016,30 @@ partial class Binder {
             let _ = blob.ReadByte()
             let _ = blob.ReadTypeHandle()
             let argCount = blob.ReadCompressedInteger()
-            if argCount <= 0 || argCount > MaxFixedArraySignatureNodes {
+            if argCount <= 0 || argCount > blob.RemainingBytes || argCount > MaxFixedArraySignatureNodes {
                 throw BadImageFormatException("invalid generic custom attribute argument count")
             }
-            let args = List[(Kind uint8, ElemKind uint8)](argCount)
+            let args = List[(Valid bool, Unresolvable bool, Kind uint8, ElemKind uint8)](argCount)
+            var totalNodes = 1
             for var i = 0; i < argCount; i++ {
-                if !TryReadParamKind(ref blob, true, nil, out var kind, out var elemKind, out var argUnresolvable) {
-                    if argUnresolvable {
-                        unresolvable = true
-                    }
-                    return nil
+                let startOffset = blob.Offset
+                let metrics = sigValidator.ValidateType(ref blob, 1)
+                totalNodes += metrics.Nodes
+                if totalNodes > MaxFixedArraySignatureNodes {
+                    throw BadImageFormatException("generic custom attribute parent signature exceeds complexity limit")
                 }
-                args.Add((kind, elemKind))
+                let endOffset = blob.Offset
+                var argBlob = blob
+                argBlob.Offset = startOffset
+                if TryReadParamKind(ref argBlob, true, nil, out var kind, out var elemKind, out var argUnresolvable) &&
+                    argBlob.Offset == endOffset {
+                    args.Add((true, false, kind, elemKind))
+                } else {
+                    args.Add((false, argUnresolvable, uint8(0), uint8(0)))
+                }
+            }
+            if blob.RemainingBytes != 0 {
+                throw BadImageFormatException("trailing bytes in generic custom attribute parent signature")
             }
             return args
         }
@@ -1228,7 +1242,7 @@ partial class Binder {
         private func TryReadParamKind(
             ref sigBlob BlobReader,
             allowArray bool,
-            genericTypeArgs List[(Kind uint8, ElemKind uint8)]?,
+            genericTypeArgs List[(Valid bool, Unresolvable bool, Kind uint8, ElemKind uint8)]?,
             out paramKind uint8,
             out elemKind uint8,
             out unresolvable bool
@@ -1320,6 +1334,12 @@ partial class Binder {
                 let varIndex = sigBlob.ReadCompressedInteger()
                 if genericTypeArgs != nil && varIndex >= 0 && varIndex < genericTypeArgs.Count {
                     let arg = genericTypeArgs[varIndex]
+                    if !arg.Valid {
+                        if arg.Unresolvable {
+                            unresolvable = true
+                        }
+                        return false
+                    }
                     if !allowArray && arg.Kind == 0x1D {
                         return false
                     }
@@ -1365,10 +1385,7 @@ partial class Binder {
             if sigBlob.RemainingBytes <= 0 || sigBlob.ReadByte() != 0x01 {
                 throw BadImageFormatException("invalid custom attribute constructor return type")
             }
-            let genericTypeArgs = TryReadGenericParentTypeArgs(parentHandle, out var genericArgsUnresolvable)
-            if genericArgsUnresolvable {
-                return
-            }
+            let genericTypeArgs = TryReadGenericParentTypeArgs(parentHandle)
             let paramKinds = List[(Kind uint8, ElemKind uint8)](paramCount)
             for var i = 0; i < paramCount; i++ {
                 if !TryReadParamKind(

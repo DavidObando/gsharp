@@ -7757,8 +7757,9 @@ partial class Binder {
             binder.binderCtx.IsLibrary = isLibrary
             binder.binderCtx.SourceNullableConstraintDepth++
             binder.$scope.GetStructuralAdapterRegistry().ProtocolCoverage = nativeCoverage
-            binder.ImportNativeProtocols(syntaxTrees.FirstOrDefault()?.Root.Location ?? default(TextLocation))
-            binder.ValidateFixedArrayImports(syntaxTrees.FirstOrDefault()?.Root.Location ?? default(TextLocation))
+            let importLocation = syntaxTrees.FirstOrDefault()?.Root.Location ?? default(TextLocation)
+            binder.ValidateFixedArrayImports(importLocation)
+            binder.ImportNativeProtocols(importLocation)
             // Issues #4089/#4090: the declaration phase binds type clauses before
             // every same-compilation declaration's type-parameter constraints are
             // resolved, so the G#-declared generic constraint checks are queued
@@ -9242,6 +9243,9 @@ partial class Binder {
                 adapters.ProtocolEntries.AddRange(globalScope.StructuralAdapters.ProtocolEntries)
                 adapters.ImportedProtocolEntries.AddRange(globalScope.StructuralAdapters.ImportedProtocolEntries)
                 adapters.ProtocolQueries.AddRange(globalScope.StructuralAdapters.ProtocolQueries)
+                adapters.RejectedFixedArrayAssemblies.UnionWith(
+                    globalScope.StructuralAdapters.RejectedFixedArrayAssemblies
+                )
                 for operation in globalScope.StructuralAdapters.ProtocolOperations {
                     adapters.ProtocolOperations[operation.Key] = operation.Value
                 }
@@ -9259,10 +9263,15 @@ partial class Binder {
                 NativeProtocolOperations.GetOrCreate(parentScope, protocol)
             }
             if parentScope.References is {} nativeReferences {
+                let rejectedFixedArrayAssemblies = parentScope.GetStructuralAdapterRegistry()
+                    .RejectedFixedArrayAssemblies
                 for assembly in nativeReferences.Assemblies.OrderBy(
                     (item Assembly) -> item.FullName,
                     StringComparer.Ordinal
                 ) {
+                    if rejectedFixedArrayAssemblies.Contains(assembly) {
+                        continue
+                    }
                     for protocol in NativeProtocolMetadata
                         .Read(assembly)
                         .Protocols
