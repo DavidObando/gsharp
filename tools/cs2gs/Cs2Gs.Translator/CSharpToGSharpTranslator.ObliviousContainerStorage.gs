@@ -4091,7 +4091,11 @@ partial class CSharpToGSharpTranslator {
                 for result in LambdaResults(lambda) {
                     let resultPositions = this.ConvertedObliviousPositionsOf(result, model, flow)
                     let addTopLevelFromCall = callReturnsGenericTaskLike && !model.GetNullableContext(result.SpanStart)
-                        .HasFlag(NullableContext.AnnotationsEnabled) &&
+                        .HasFlag(NullableContext.AnnotationsEnabled) && this.UserDefinedConversionOperator(
+                        result,
+                        model
+                    ) == nil &&
+                        !model.GetConversion(result).IsUserDefined &&
                         ArgumentStorageSymbol(result, model) is IMethodSymbol resultMethod &&
                         !ObliviousNullabilityAnalyzer.IsReferenceReturnEnvelope(resultMethod) &&
                         !this.IsPromotedSourceIteratorMethod(resultMethod) && {

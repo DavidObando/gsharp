@@ -25465,7 +25465,8 @@ partial class CSharpToGSharpTranslator {
                 effectiveReturn
             }
             if resolvedReturn is not{IsReferenceType: true} returnType ||
-                returnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                returnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                this.GetUserDefinedConversionInputOperator(use, resolvedReturn, out _) != nil {
                 return false
             }
             let returnDeclaredInThisCompilation = invoke.DeclaringSyntaxReferences.Any(

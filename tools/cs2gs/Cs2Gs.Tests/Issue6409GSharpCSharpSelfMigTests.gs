@@ -618,6 +618,64 @@ public static class P
 `, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
+    @Fact
+    func TaskWrapperLambda_UserDefinedConversionReturningNonNull_PreservesNonNullTaskContractAndStrictIL() {
+        let source = `
+using System;
+using System.Threading.Tasks;
+
+#nullable enable
+public sealed class Source
+{
+    public readonly string Text;
+    public Source(string text) { Text = text; }
+}
+
+public sealed class Target
+{
+    public readonly string Value;
+    public Target(string value) { Value = value; }
+    public static implicit operator Target(Source? s) => new Target(s?.Text ?? "fallback");
+}
+
+public static class SourceProvider
+{
+    public static Source? GetSource(bool present) => present ? new Source("ok") : null;
+}
+
+public static class TargetConsumer
+{
+    public static async Task<string> Read(Task<Target> task) => (await task).Value;
+}
+
+#nullable disable
+public static class P
+{
+    private static async Task<T> Wrap<T>(Func<T> factory)
+    {
+        await Task.Yield();
+        return factory();
+    }
+
+    public static void Main()
+    {
+        var present = TargetConsumer.Read(Wrap<Target>(() => SourceProvider.GetSource(true))).GetAwaiter().GetResult();
+        var missing = TargetConsumer.Read(Wrap<Target>(() => SourceProvider.GetSource(false))).GetAwaiter().GetResult();
+        Console.Write($"{present}|{missing}");
+    }
+}
+`
+        let (printed, diagnostics) = Translate(source)
+        Assert.DoesNotContain(diagnostics, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+        Assert.DoesNotContain("Wrap[Target?]", printed, StringComparison.Ordinal)
+        Assert.Contains("Wrap[Target](", printed, StringComparison.Ordinal)
+        LiteralConstructionRuntimeParity.AssertMatches(
+            source,
+            verifyAssembly: VerifyStrictIL,
+            nullableContextOptions: NullableContextOptions.Disable
+        )
+    }
+
     shared {
         private func Translate(source string)(Printed string, Diagnostics IReadOnlyList[TranslationDiagnostic]) {
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("Source.cs", source)})
