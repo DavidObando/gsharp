@@ -4997,13 +4997,15 @@ internal class MemberLookup {
             let variadicBuilder = ImmutableArray.CreateBuilder[bool](parameters.Length)
             var anyVariadic = false
             for parameter in parameters {
-                parameterTypes.Add(
-                    if parameter.ParameterType.ContainsGenericParameters {
-                        TypeSymbol.Object
-                    } else {
-                        ClrNullability.GetParameterTypeSymbol(parameter)
-                    }
-                )
+                var paramType = if parameter.ParameterType.ContainsGenericParameters {
+                    TypeSymbol.Object
+                } else {
+                    ClrNullability.GetParameterTypeSymbol(parameter)
+                }
+                if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
+                    paramType = NullabilityImportRule.ApplyAllowNullInput(paramType)
+                }
+                parameterTypes.Add(paramType)
                 // ADR-0102 follow-up / issue #818: a delegate whose CLR Invoke
                 // parameter carries [ParamArrayAttribute] is variadic from the
                 // G# perspective too — the call-site pack / pass-through rules
@@ -6685,7 +6687,7 @@ internal class MemberLookup {
                 }
                 effectiveMethodTypeArguments = merged.MoveToImmutable()
             }
-            return GetClrOpenParameterPointeeTypeSymbol(
+            return GetClrOpenParameterConversionTargetTypeSymbol(
                 openParameter,
                 openDefinition,
                 declaringTypeArguments,
@@ -6957,13 +6959,20 @@ internal class MemberLookup {
             typeArguments ImmutableArray[TypeSymbol],
             openMethod MethodInfo? = nil,
             methodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
-        ) TypeSymbol -> GetClrOpenParameterPointeeTypeSymbol(
-            openParameter,
-            openDefinition,
-            typeArguments,
-            openMethod,
-            methodTypeArguments
-        )
+        ) TypeSymbol {
+            let target = GetClrOpenParameterPointeeTypeSymbol(
+                openParameter,
+                openDefinition,
+                typeArguments,
+                openMethod,
+                methodTypeArguments
+            )
+            return if !openParameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(openParameter) {
+                NullabilityImportRule.ApplyAllowNullInput(target)
+            } else {
+                target
+            }
+        }
 
         internal func GetImportedMethodForEmission(
             method MethodInfo
@@ -8379,13 +8388,16 @@ internal class MemberLookup {
                 // This projected the Invoke signature raw, so a delegate declared
                 // `string? F<T>(T x)` read as returning `string` here while the
                 // closed path read `string?`.
-                let mappedParam TypeSymbol? = GetClrOpenParameterPointeeTypeSymbol(
+                var mappedParam TypeSymbol? = GetClrOpenParameterPointeeTypeSymbol(
                     parameter,
                     openDefinition,
                     typeArguments
                 )
                 if mappedParam == nil || mappedParam == TypeSymbol.Error {
                     return false
+                }
+                if !parameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameter) {
+                    mappedParam = NullabilityImportRule.ApplyAllowNullInput(mappedParam)
                 }
                 parameterTypes.Add(mappedParam)
                 // ADR-0102 follow-up / issue #818: mirror TryGetDelegateFunctionType's

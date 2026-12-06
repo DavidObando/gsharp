@@ -8,6 +8,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System.Collections.Immutable
+import System.Linq
 
 /// A bound function literal (Phase 4.7). Holds a synthesized
 /// (cref:FunctionSymbol) together with the bound body. The set of
@@ -110,5 +111,32 @@ class BoundFunctionLiteralExpression : BoundExpression {
     internal prop CanonicalAdapterKey string? {
         get;
         init;
+    }
+
+    /// Rebuilds this literal with rewritten body, capture list, or closed
+    /// first argument while preserving all adapter and binder metadata.
+    internal func WithRewritten(
+        body BoundBlockStatement,
+        capturedVariables ImmutableArray[VariableSymbol],
+        closedFirstArgument BoundExpression?
+    ) BoundFunctionLiteralExpression {
+        if object.ReferenceEquals(body, Body) && capturedVariables.SequenceEqual(CapturedVariables) &&
+            object.ReferenceEquals(closedFirstArgument, ClosedFirstArgument) {
+            return this
+        }
+        return BoundFunctionLiteralExpression(Syntax, Function, FunctionType, body, capturedVariables){
+            ClosedFirstArgument = closedFirstArgument,
+            CanonicalAdapterKey = CanonicalAdapterKey,
+            LoweredBody = if object.ReferenceEquals(body, Body) {
+                LoweredBody
+            } else {
+                default(BoundBlockStatement?)
+            },
+            DeferredExpressionTreeReturnValidation = DeferredExpressionTreeReturnValidation,
+            EnclosingTypeParameterOffender = EnclosingTypeParameterOffender,
+            EnclosingTypeParameterOffenderLocation = EnclosingTypeParameterOffenderLocation,
+            RequiresLexicalOwner = RequiresLexicalOwner,
+            EnclosingTypeParameterDiagnosticReported = EnclosingTypeParameterDiagnosticReported
+        }
     }
 }

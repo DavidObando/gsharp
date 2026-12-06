@@ -2978,8 +2978,7 @@ internal class ReflectionMetadataEmitter {
                 // and its body is already registered against the synthesized
                 // Invoke method, so it must NOT also be hosted as a top-level
                 // <Program> static method.
-                if this.closures.ClosureInfos.ContainsKey(literal) ||
-                    literal.Function is {LocalDeclaration: not nil, StaticOwnerType: not nil} {
+                if this.closures.ClosureInfos.ContainsKey(literal) || literal.Function.StaticOwnerType != nil {
                     continue
                 }
                 hostBucket.Add(literal.Function)

@@ -135,6 +135,9 @@ shared class AsyncCaptureWalker {
         /// so a lambda's own locals are still never hoisted even if a future
         /// binder change stops fully flattening the capture list.
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
+            if node.ClosedFirstArgument != nil {
+                RewriteExpression(node.ClosedFirstArgument)
+            }
             for captured in LambdaCaptureCollector.Collect(node) {
                 Record(captured)
             }
@@ -167,6 +170,9 @@ shared class AsyncCaptureWalker {
         }
 
         private func VisitLiteral(node BoundFunctionLiteralExpression) {
+            if node.ClosedFirstArgument != nil {
+                RewriteExpression(node.ClosedFirstArgument)
+            }
             for captured in node.CapturedVariables {
                 sink.Add(captured)
             }

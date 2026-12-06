@@ -201,7 +201,11 @@ internal class ClosureEmitter {
     // NotSupportedException for that case.
     func SynthesizeClosures(literals List[BoundFunctionLiteralExpression], hostPackage PackageSymbol) {
         for literal in literals {
-            if literal.Function.LocalDeclaration != nil &&
+            if (
+                literal.Function.LocalDeclaration != nil ||
+                    literal.ClosedFirstArgument != nil ||
+                    literal.CanonicalAdapterKey != nil
+            ) &&
                 literal.CapturedVariables.IsEmpty &&
                 literal.Function.HasNonGenericLexicalOwner &&
                 literal.Function.LexicalEnclosingType is {} localEnclosing {

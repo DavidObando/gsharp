@@ -2391,25 +2391,7 @@ abstract class BoundTreeRewriter {
             return node
         }
         let closedArg = RewriteExpression(node.ClosedFirstArgument)
-        if object.ReferenceEquals(closedArg, node.ClosedFirstArgument) {
-            return node
-        }
-        return BoundFunctionLiteralExpression(
-            node.Syntax,
-            node.Function,
-            node.FunctionType,
-            node.Body,
-            node.CapturedVariables
-        ){
-            ClosedFirstArgument = closedArg,
-            CanonicalAdapterKey = node.CanonicalAdapterKey,
-            LoweredBody = node.LoweredBody,
-            DeferredExpressionTreeReturnValidation = node.DeferredExpressionTreeReturnValidation,
-            EnclosingTypeParameterOffender = node.EnclosingTypeParameterOffender,
-            EnclosingTypeParameterOffenderLocation = node.EnclosingTypeParameterOffenderLocation,
-            RequiresLexicalOwner = node.RequiresLexicalOwner,
-            EnclosingTypeParameterDiagnosticReported = node.EnclosingTypeParameterDiagnosticReported
-        }
+        return node.WithRewritten(node.Body, node.CapturedVariables, closedArg)
     }
 
     /// Rewrites a method-group expression (issue #324).

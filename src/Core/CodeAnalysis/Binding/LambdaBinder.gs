@@ -2380,6 +2380,12 @@ internal class LambdaBinder {
                 cast[BoundExpression](BoundConversionExpression(nil, targetType, value))
             }
         }
+        let needsLexicalOwner = method.IsFamily || method.IsFamilyOrAssembly || method.IsFamilyAndAssembly
+        let adapterLexicalOwner TypeSymbol? = if needsLexicalOwner {
+            ResolveLexicalEnclosingType(getCurrentFunction())
+        } else {
+            default(TypeSymbol?)
+        }
         let adapterParameters = ImmutableArray.CreateBuilder[ParameterSymbol](
             targetFunctionType.ParameterTypes.Length + 1
         )
@@ -2391,17 +2397,44 @@ internal class LambdaBinder {
         var closedFirstArgument BoundExpression? = nil
         var closedReceiverParamType TypeSymbol? = nil
         if group.Receiver is {} groupReceiver {
-            let capturedReceiverType = if closesStaticReceiver {
+            let capturedReceiverType TypeSymbol = if closesStaticReceiver {
                 GetAdaptedParameterType(0, methodParameters[0])
+            } else if needsLexicalOwner && adapterLexicalOwner != nil && !ReflectionMetadataEmitter.IsValueTypeSymbol(
+                adapterLexicalOwner
+            ) &&
+                Conversion.Classify(groupReceiver.Type, adapterLexicalOwner).IsImplicit {
+                adapterLexicalOwner
+            } else if !needsLexicalOwner && method.DeclaringType is {} declaringClrType {
+                let canonicalDeclaring = MemberLookup.GetClrAncestorTypeSymbol(groupReceiver.Type, declaringClrType)
+                if !ReflectionMetadataEmitter.IsValueTypeSymbol(canonicalDeclaring) &&
+                    !ReflectionMetadataEmitter.IsValueTypeSymbol(groupReceiver.Type) && Conversion.Classify(
+                    groupReceiver.Type,
+                    canonicalDeclaring
+                )
+                    .IsImplicit {
+                    canonicalDeclaring
+                } else {
+                    groupReceiver.Type
+                }
             } else {
                 groupReceiver.Type
             }
             if closesStaticReceiver {
                 receiverInitializer = ConvertAdaptedSlot(groupReceiver, capturedReceiverType)
+            } else if !object.ReferenceEquals(groupReceiver.Type, capturedReceiverType) {
+                receiverInitializer = BoundConversionExpression(nil, capturedReceiverType, groupReceiver)
             }
-            let canUseClosedFirstArg = !hasHiddenContext && !ReflectionMetadataEmitter.IsValueTypeSymbol(
-                capturedReceiverType
-            ) &&
+            let lexicalOwnerSupportsStaticHost = !needsLexicalOwner ||
+                (
+                adapterLexicalOwner != nil && !TypeSymbol.ContainsTypeParameter(adapterLexicalOwner) &&
+                    (
+                    adapterLexicalOwner is StructSymbol{TypeParameters: {IsDefaultOrEmpty: true}} ||
+                        adapterLexicalOwner is InterfaceSymbol{TypeParameters: {IsDefaultOrEmpty: true}}
+                )
+            )
+            let canUseClosedFirstArg = !hasHiddenContext &&
+                lexicalOwnerSupportsStaticHost &&
+                !ReflectionMetadataEmitter.IsValueTypeSymbol(capturedReceiverType) &&
                 !(capturedReceiverType is TypeParameterSymbol) &&
                 !(closesStaticReceiver && methodRefKinds.Length > 0 && methodRefKinds[0] != RefKind.None)
             if canUseClosedFirstArg {
@@ -2512,12 +2545,6 @@ internal class LambdaBinder {
             cast[BoundStatement](BoundReturnStatement(nil, ConvertAdaptedSlot(call, targetFunctionType.ReturnType)))
         }
         let body = statement as BoundBlockStatement ?? BoundBlockStatement(nil, ImmutableArray.Create(statement))
-        let needsLexicalOwner = method.IsFamily || method.IsFamilyOrAssembly || method.IsFamilyAndAssembly
-        let adapterLexicalOwner TypeSymbol? = if needsLexicalOwner {
-            getCurrentFunction()?.LexicalEnclosingType
-        } else {
-            default(TypeSymbol?)
-        }
         let builtAdapterParams = adapterParameters.ToImmutable()
         let function = FunctionSymbol(
             "<method_group_adapter${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>",
@@ -2527,7 +2554,8 @@ internal class LambdaBinder {
         ){LexicalEnclosingType = adapterLexicalOwner, ReturnRefKind = returnRefKind}
         let captured = CollectCapturedVariables(body, function)
         var canonicalAdapterKey string? = nil
-        if !hasHiddenContext && captured.IsEmpty && adapterLexicalOwner == nil && !TypeSymbol.ContainsTypeParameter(
+        let canCanonicalizeOwner = adapterLexicalOwner == nil || function.HasNonGenericLexicalOwner
+        if !hasHiddenContext && captured.IsEmpty && canCanonicalizeOwner && !TypeSymbol.ContainsTypeParameter(
             targetFunctionType
         ) &&
             !TypeSymbol.ContainsTypeParameter(methodReturnType) &&
@@ -2548,9 +2576,15 @@ internal class LambdaBinder {
                 }
             }
             if !hasOpenParamType {
+                let FormatClrTypeKey = func (clrType Type?) string {
+                    if clrType == nil {
+                        return ""
+                    }
+                    return "${clrType.Assembly.FullName ?? ""}::${clrType.FullName ?? clrType.Name}#${clrType.MetadataToken}"
+                }
                 let keyParts = List[string]()
-                keyParts.Add(method.DeclaringType?.AssemblyQualifiedName ?? method.DeclaringType?.FullName ?? "")
-                keyParts.Add(method.Name)
+                keyParts.Add(FormatClrTypeKey(method.DeclaringType))
+                keyParts.Add("${method.Name}#${method.MetadataToken}")
                 keyParts.Add(
                     if method.IsStatic {
                         "S"
@@ -2566,21 +2600,28 @@ internal class LambdaBinder {
                     }
                 )
                 keyParts.Add(
+                    if adapterLexicalOwner != nil {
+                        FormatCanonicalTypeKey(adapterLexicalOwner)
+                    } else {
+                        ""
+                    }
+                )
+                keyParts.Add(
                     if closedReceiverParamType != nil {
-                        SymbolDisplay.FormatTypeWithInnerNullability(closedReceiverParamType)
+                        FormatCanonicalTypeKey(closedReceiverParamType)
                     } else {
                         ""
                     }
                 )
                 for rawParam in method.GetParameters() {
-                    keyParts.Add(rawParam.ParameterType.AssemblyQualifiedName ?? rawParam.ParameterType.FullName ?? "")
+                    keyParts.Add(FormatClrTypeKey(rawParam.ParameterType))
                 }
                 keyParts.Add("->")
-                keyParts.Add(method.ReturnType.AssemblyQualifiedName ?? method.ReturnType.FullName ?? "")
+                keyParts.Add(FormatClrTypeKey(method.ReturnType))
                 if method.IsGenericMethod {
                     keyParts.Add("G")
                     for ga in method.GetGenericArguments() {
-                        keyParts.Add(ga.AssemblyQualifiedName ?? ga.FullName ?? "")
+                        keyParts.Add(FormatClrTypeKey(ga))
                     }
                 }
                 if !group.SymbolicMethodTypeArguments.IsDefaultOrEmpty {
@@ -2588,7 +2629,7 @@ internal class LambdaBinder {
                     for symArg in group.SymbolicMethodTypeArguments {
                         keyParts.Add(
                             if symArg != nil {
-                                SymbolDisplay.FormatTypeWithInnerNullability(symArg)
+                                FormatCanonicalTypeKey(symArg)
                             } else {
                                 ""
                             }
@@ -2598,21 +2639,19 @@ internal class LambdaBinder {
                 keyParts.Add("AP")
                 for var i = 0; i < builtAdapterParams.Length; i++ {
                     keyParts.Add(
-                        "${builtAdapterParams[i].RefKind}:${SymbolDisplay.FormatTypeWithInnerNullability(builtAdapterParams[i].Type)}"
+                        "${builtAdapterParams[i].RefKind}:${FormatCanonicalTypeKey(builtAdapterParams[i].Type)}"
                     )
                 }
                 keyParts.Add("MP")
                 for var i = 0; i < methodParameters.Length; i++ {
                     keyParts.Add(
-                        "${methodRefKinds[i]}:${SymbolDisplay.FormatTypeWithInnerNullability(GetAdaptedParameterType(i, methodParameters[i]))}"
+                        "${methodRefKinds[i]}:${FormatCanonicalTypeKey(GetAdaptedParameterType(i, methodParameters[i]))}"
                     )
                 }
                 keyParts.Add("MR")
-                keyParts.Add("$returnRefKind:${SymbolDisplay.FormatTypeWithInnerNullability(methodReturnType)}")
+                keyParts.Add("$returnRefKind:${FormatCanonicalTypeKey(methodReturnType)}")
                 keyParts.Add("TR")
-                keyParts.Add(
-                    "$returnRefKind:${SymbolDisplay.FormatTypeWithInnerNullability(targetFunctionType.ReturnType)}"
-                )
+                keyParts.Add("$returnRefKind:${FormatCanonicalTypeKey(targetFunctionType.ReturnType)}")
                 canonicalAdapterKey = string.Join("|", keyParts)
             }
         }
@@ -4151,6 +4190,9 @@ internal class LambdaBinder {
         /// <inheritdoc />
         /// ```
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
+            if node.ClosedFirstArgument != nil {
+                this.RewriteExpression(node.ClosedFirstArgument)
+            }
             for captured in node.CapturedVariables {
                 this.sink.Add(captured)
             }
@@ -4186,6 +4228,9 @@ internal class LambdaBinder {
 
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
             this.sink.Add(node)
+            if node.ClosedFirstArgument != nil {
+                this.RewriteExpression(node.ClosedFirstArgument)
+            }
             this.RewriteStatement(node.Body)
             return node
         }
@@ -4213,6 +4258,11 @@ internal class LambdaBinder {
         /// ```
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
             let body = cast[BoundBlockStatement](this.RewriteStatement(node.Body))
+            let closedArg BoundExpression? = if node.ClosedFirstArgument != nil {
+                this.RewriteExpression(node.ClosedFirstArgument)
+            } else {
+                default(BoundExpression?)
+            }
             let captured = node.CapturedVariables
             var builder ImmutableArray[VariableSymbol].Builder? = nil
             for var i = 0; i < captured.Length; i++ {
@@ -4228,16 +4278,7 @@ internal class LambdaBinder {
                 }
                 builder.Add(replacement)
             }
-            if builder == nil && object.ReferenceEquals(body, node.Body) {
-                return node
-            }
-            return BoundFunctionLiteralExpression(
-                node.Syntax,
-                node.Function,
-                node.FunctionType,
-                body,
-                builder?.ToImmutable() ?? captured
-            )
+            return node.WithRewritten(body, builder?.ToImmutable() ?? captured, closedArg)
         }
 
         /// ```xmldoc
@@ -5278,6 +5319,130 @@ internal class LambdaBinder {
         ) TypeSymbol? -> outerFunction?.ReceiverType ??
             outerFunction?.StaticOwnerType ??
             outerFunction?.LexicalEnclosingType
+
+        private func FormatCanonicalTypeKey(type TypeSymbol) string {
+            switch type {
+                case platform is PlatformTypeSymbol {
+                    return "P(${FormatCanonicalTypeKey(platform.UnderlyingType)})"
+                }
+                case nullable is NullableTypeSymbol {
+                    return "N(${FormatCanonicalTypeKey(nullable.UnderlyingType)})"
+                }
+                case annotated is NullabilityAnnotatedTypeSymbol {
+                    let flags = string.Join(",", annotated.NullableFlags)
+                    return "A(${FormatCanonicalTypeKey(annotated.BaseType)};$flags)"
+                }
+                case byRef is ByRefTypeSymbol {
+                    return "R(${FormatCanonicalTypeKey(byRef.PointeeType)})"
+                }
+                case pointer is PointerTypeSymbol {
+                    return "*(${FormatCanonicalTypeKey(pointer.PointeeType)})"
+                }
+                case slice is SliceTypeSymbol {
+                    return "[](${FormatCanonicalTypeKey(slice.ElementType)})"
+                }
+                case array is ArrayTypeSymbol {
+                    return "[${array.Length}](${FormatCanonicalTypeKey(array.ElementType)})"
+                }
+                case rect is RectangularArrayTypeSymbol {
+                    return "[R${rect.Rank}](${FormatCanonicalTypeKey(rect.ElementType)})"
+                }
+                case map_ is MapTypeSymbol {
+                    return "M(${FormatCanonicalTypeKey(map_.KeyType)},${FormatCanonicalTypeKey(map_.ValueType)})"
+                }
+                case ch is ChannelTypeSymbol {
+                    return "CH(${ch.Direction},${FormatCanonicalTypeKey(ch.ElementType)})"
+                }
+                case seq is SequenceTypeSymbol {
+                    return "SEQ(${FormatCanonicalTypeKey(seq.ElementType)})"
+                }
+                case aseq is AsyncSequenceTypeSymbol {
+                    return "ASEQ(${FormatCanonicalTypeKey(aseq.ElementType)})"
+                }
+                case tuple is TupleTypeSymbol {
+                    let elems = string.Join(",", tuple.ElementTypes.Select(FormatCanonicalTypeKey))
+                    return "TUP($elems)"
+                }
+                case fn is FunctionTypeSymbol {
+                    let ps = string.Join(",", fn.ParameterTypes.Select(FormatCanonicalTypeKey))
+                    return "FN($ps->${FormatCanonicalTypeKey(fn.ReturnType)})"
+                }
+                case structSym is StructSymbol {
+                    let owner = if structSym.ContainingType is {} ownerType {
+                        FormatCanonicalTypeKey(ownerType)
+                    } else {
+                        ""
+                    }
+                    let args = if !structSym.TypeArguments.IsDefaultOrEmpty {
+                        string.Join(",", structSym.TypeArguments.Select(FormatCanonicalTypeKey))
+                    } else {
+                        ""
+                    }
+                    return "S(${structSym.PackageName}|$owner|${structSym.Name}`${structSym.TypeArguments.Length}<$args>)"
+                }
+                case ifaceSym is InterfaceSymbol {
+                    let owner = if ifaceSym.ContainingType is {} ownerType {
+                        FormatCanonicalTypeKey(ownerType)
+                    } else {
+                        ""
+                    }
+                    let args = if !ifaceSym.TypeArguments.IsDefaultOrEmpty {
+                        string.Join(",", ifaceSym.TypeArguments.Select(FormatCanonicalTypeKey))
+                    } else {
+                        ""
+                    }
+                    return "I(${ifaceSym.PackageName}|$owner|${ifaceSym.Name}`${ifaceSym.TypeArguments.Length}<$args>)"
+                }
+                case enumSym is EnumSymbol {
+                    let owner = if enumSym.ContainingType is {} ownerType {
+                        FormatCanonicalTypeKey(ownerType)
+                    } else {
+                        ""
+                    }
+                    return "E(${enumSym.PackageName}|$owner|${enumSym.Name})"
+                }
+                case delSym is DelegateTypeSymbol {
+                    let owner = if delSym.ContainingType is {} ownerType {
+                        FormatCanonicalTypeKey(ownerType)
+                    } else {
+                        ""
+                    }
+                    let args = if !delSym.TypeArguments.IsDefaultOrEmpty {
+                        string.Join(",", delSym.TypeArguments.Select(FormatCanonicalTypeKey))
+                    } else {
+                        ""
+                    }
+                    return "D(${delSym.PackageName}|$owner|${delSym.Name}`${delSym.TypeArguments.Length}<$args>)"
+                }
+                case imported is ImportedTypeSymbol {
+                    let clr = imported.ClrType
+                    let clrKey = if clr != nil {
+                        "${clr.Assembly.FullName ?? ""}::${clr.FullName ?? clr.Name}#${clr.MetadataToken}"
+                    } else {
+                        imported.Name
+                    }
+                    let openKey = if imported.OpenDefinition is {} openDef {
+                        "${openDef.Assembly.FullName ?? ""}::${openDef.FullName ?? openDef.Name}#${openDef.MetadataToken}"
+                    } else {
+                        ""
+                    }
+                    let args = if !imported.TypeArguments.IsDefaultOrEmpty {
+                        string.Join(",", imported.TypeArguments.Select(FormatCanonicalTypeKey))
+                    } else {
+                        ""
+                    }
+                    return "IMP($clrKey|$openKey|<$args>)"
+                }
+                default {
+                    let clr = type.ClrType
+                    return if clr != nil {
+                        "C(${clr.Assembly.FullName ?? ""}::${clr.FullName ?? clr.Name}#${clr.MetadataToken})"
+                    } else {
+                        "U(${type.GetType().Name}:${type.Name})"
+                    }
+                }
+            }
+        }
 
         /// ADR-0102 follow-up / issue #818: collects per-parameter variadic
         /// flags from a lambda's bound parameter list into the array shape

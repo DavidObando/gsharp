@@ -1673,6 +1673,11 @@ partial class Binder {
 
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
             let body = cast[BoundBlockStatement](RewriteStatement(node.Body))
+            let closedArg BoundExpression? = if node.ClosedFirstArgument != nil {
+                RewriteExpression(node.ClosedFirstArgument)
+            } else {
+                default(BoundExpression?)
+            }
             let captures = node
                 .CapturedVariables
                 .Select(
@@ -1683,11 +1688,7 @@ partial class Binder {
                 }
             )
                 .ToImmutableArray()
-            return if body == node.Body && captures.SequenceEqual(node.CapturedVariables) {
-                node
-            } else {
-                BoundFunctionLiteralExpression(node.Syntax, node.Function, node.FunctionType, body, captures)
-            }
+            return node.WithRewritten(body, captures, closedArg)
         }
     }
 
@@ -3921,6 +3922,11 @@ partial class Binder {
 
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
             let body = cast[BoundBlockStatement](RewriteStatement(node.Body))
+            let closedArg BoundExpression? = if node.ClosedFirstArgument != nil {
+                RewriteExpression(node.ClosedFirstArgument)
+            } else {
+                default(BoundExpression?)
+            }
             let captured = node
                 .CapturedVariables
                 .Where((variable VariableSymbol) -> !captures.ContainsKey(variable))
@@ -3931,17 +3937,7 @@ partial class Binder {
                 !captured.Contains(method.ThisParameter) {
                 captured.Add(method.ThisParameter)
             }
-            return if body == node.Body && captured.SequenceEqual(node.CapturedVariables) {
-                node
-            } else {
-                BoundFunctionLiteralExpression(
-                    node.Syntax,
-                    node.Function,
-                    node.FunctionType,
-                    body,
-                    captured.ToImmutable()
-                )
-            }
+            return node.WithRewritten(body, captured.ToImmutable(), closedArg)
         }
 
         private func ReadCapture(capture RichAnonymousCapture) BoundExpression {

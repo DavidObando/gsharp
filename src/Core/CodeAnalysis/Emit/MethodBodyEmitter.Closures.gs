@@ -457,7 +457,8 @@ internal partial class MethodBodyEmitter {
         } else {
             literal.Function
         }
-        if !this.outer.cache.FunctionHandles.TryGetValue(targetFunction, out _) {
+        if !this.outer.cache.FunctionHandles.TryGetValue(targetFunction, out _) &&
+            !this.outer.cache.MethodHandles.TryGetValue(targetFunction, out _) {
             throw InvalidOperationException("Function literal '${targetFunction.Name}' has no emitted MethodDef.")
         }
         let ftnToken = this.outer.userTokens.ResolveLambdaFunctionFtnToken(targetFunction)
@@ -968,7 +969,8 @@ internal partial class MethodBodyEmitter {
         } else {
             literal.Function
         }
-        if !this.outer.cache.FunctionHandles.TryGetValue(targetFunction, out _) {
+        if !this.outer.cache.FunctionHandles.TryGetValue(targetFunction, out _) &&
+            !this.outer.cache.MethodHandles.TryGetValue(targetFunction, out _) {
             throw InvalidOperationException("Function literal '${targetFunction.Name}' has no emitted MethodDef.")
         }
         let ftnToken = this.outer.userTokens.ResolveLambdaFunctionFtnToken(targetFunction)
