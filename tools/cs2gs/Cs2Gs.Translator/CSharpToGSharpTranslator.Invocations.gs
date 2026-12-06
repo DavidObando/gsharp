@@ -2245,10 +2245,15 @@ partial class CSharpToGSharpTranslator {
                 widenedSinkInfersType: this.SinkInfersTypeFromValue(targetParameter, argument.Expression)
             ) {
                 let unbridged GExpression? = this.TranslateExpression(argument.Expression)
-                let asserted GExpression? = EnsureNonNullAssertion(unbridged)
+                let reported GExpression? = this.ReportStoreBridge(
+                    argument.Expression,
+                    unbridged,
+                    EnsureNonNullAssertion(unbridged),
+                    targetParameter
+                )
                 if targetType != nil && this.TryWrapReadOnlyNotNullIfNotNullDelegateLocal(
                     argument.Expression,
-                    asserted,
+                    reported,
                     targetType,
                     targetParameter
                 ) is {} wrappedAssertedDelegate {
@@ -2256,7 +2261,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 return this.BridgeWidenedImplicitArrayConsumer(
                     argument.Expression,
-                    this.ReportStoreBridge(argument.Expression, unbridged, asserted, targetParameter),
+                    reported,
                     targetType,
                     targetParameter
                 )
