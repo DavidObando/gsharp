@@ -71,13 +71,107 @@ internal class SynthesizedRefDelegateCache {
     func GetOrCreate(
         parameters ImmutableArray[ParameterSymbol],
         returnType TypeSymbol,
-        packageName string?
+        packageName string?,
+        preferGenericShape bool = false
     ) DelegateTypeSymbol {
         WasQueried = true
         QueryCount++
-        let key = BuildKey(parameters, returnType)
+        let key = if preferGenericShape {
+            "CG:" + BuildKey(parameters, returnType)
+        } else {
+            BuildKey(parameters, returnType)
+        }
         if byShape.TryGetValue(key, out var existing) {
             return existing
+        }
+        if preferGenericShape && CanUseCanonicalGenericShape(parameters, returnType) {
+            let isVoid = returnType == TypeSymbol.Void
+            let shapeKeyBuilder = StringBuilder()
+            shapeKeyBuilder
+                .Append("CG:")
+                .Append(
+                if isVoid {
+                    'V'
+                } else {
+                    'R'
+                }
+            )
+                .Append(':')
+            for var i = 0; i < parameters.Length; i++ {
+                if i > 0 {
+                    shapeKeyBuilder.Append(',')
+                }
+                shapeKeyBuilder.Append(int32(parameters[i].RefKind))
+            }
+            let openKey = shapeKeyBuilder.ToString()
+            if !openDefByShape.TryGetValue(openKey, out var openDef) {
+                let tpCount = parameters.Length +
+                    (
+                    if isVoid {
+                        0
+                    } else {
+                        1
+                    }
+                )
+                let tps = ImmutableArray.CreateBuilder[TypeParameterSymbol](tpCount)
+                for var i = 0; i < parameters.Length; i++ {
+                    tps.Add(TypeParameterSymbol("T$i", i, TypeParameterConstraint.Any, TypeParameterVariance.None))
+                }
+                if !isVoid {
+                    tps.Add(
+                        TypeParameterSymbol(
+                            "TResult",
+                            parameters.Length,
+                            TypeParameterConstraint.Any,
+                            TypeParameterVariance.None
+                        )
+                    )
+                }
+                let builtTps = tps.MoveToImmutable()
+                let openParameters = ImmutableArray.CreateBuilder[ParameterSymbol](parameters.Length)
+                for var i = 0; i < parameters.Length; i++ {
+                    let parameter = parameters[i]
+                    openParameters.Add(
+                        ParameterSymbol(parameter, builtTps[i], parameter.DeclaringSyntax, name: "arg${i}")
+                    )
+                }
+                let openReturnType TypeSymbol = if isVoid {
+                    TypeSymbol.Void
+                } else {
+                    builtTps[parameters.Length]
+                }
+                openDef = DelegateTypeSymbol(
+                    "<>RefFunc${counter++}",
+                    packageName ?? string.Empty,
+                    Accessibility.Internal,
+                    ImmutableArray[ParameterSymbol].Empty,
+                    TypeSymbol.Void,
+                    declaration: nil
+                )
+                openDef.SetTypeParameters(builtTps)
+                openDef.SetSignature(openParameters.MoveToImmutable(), openReturnType)
+                openDefByShape[openKey] = openDef
+                symbols.Add(openDef)
+            }
+            let argBuilder = ImmutableArray.CreateBuilder[TypeSymbol](
+                parameters.Length +
+                    (
+                    if isVoid {
+                        0
+                    } else {
+                        1
+                    }
+                )
+            )
+            for parameter in parameters {
+                argBuilder.Add(parameter.Type)
+            }
+            if !isVoid {
+                argBuilder.Add(returnType)
+            }
+            let constructed = DelegateTypeSymbol.Construct(openDef, argBuilder.MoveToImmutable())!!
+            byShape[key] = constructed
+            return constructed
         }
         let freeTypeParams = List[TypeParameterSymbol]()
         for parameter in parameters {
@@ -162,6 +256,25 @@ internal class SynthesizedRefDelegateCache {
     }
 
     shared {
+        private func CanUseCanonicalGenericShape(
+            parameters ImmutableArray[ParameterSymbol],
+            returnType TypeSymbol
+        ) bool {
+            let IsValidGenericSlot = func (t TypeSymbol) bool {
+                return !TypeSymbol.IsByRefLike(t) &&
+                    !(t is PointerTypeSymbol or FunctionPointerTypeSymbol or ByRefTypeSymbol)
+            }
+            if returnType != TypeSymbol.Void && !IsValidGenericSlot(returnType) {
+                return false
+            }
+            for parameter in parameters {
+                if parameter.HasExplicitDefaultValue || parameter.IsVariadic || !IsValidGenericSlot(parameter.Type) {
+                    return false
+                }
+            }
+            return parameters.Length > 0 || returnType != TypeSymbol.Void
+        }
+
         private func BuildKey(parameters ImmutableArray[ParameterSymbol], returnType TypeSymbol) string {
             let sb = StringBuilder()
             AppendSignatureKey(sb, parameters, returnType, tpSlots: nil)

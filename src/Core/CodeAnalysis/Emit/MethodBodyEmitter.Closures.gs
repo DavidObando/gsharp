@@ -1052,6 +1052,19 @@ internal partial class MethodBodyEmitter {
 
     private func EmitInternAdaptedIfNeeded(literal BoundFunctionLiteralExpression, delegateTypeHandle EntityHandle) {
         if literal.RuntimeInternContractKey is {} contractKey {
+            if literal.RuntimeInternStaticMethod is {} staticMethod {
+                let staticMethodRef = this
+                    .outer
+                    .memberRefs
+                    .GetMethodEntityHandle(
+                    staticMethod,
+                    literal.RuntimeInternStaticMethodTypeArguments,
+                    literal.RuntimeInternStaticOwner
+                )
+                this.EmitMethodInfoLiteral(staticMethod, literal.RuntimeInternStaticOwner, staticMethodRef)
+            } else {
+                this.il.OpCode(ILOpCode.Ldnull)
+            }
             this.il.LoadString(this.outer.emitCtx.Metadata.GetOrAddUserString(contractKey))
             this.il.Call(this.outer.GetDelegateInternAdaptedMethodHandle())
             this.il.OpCode(ILOpCode.Castclass)

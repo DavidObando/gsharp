@@ -2064,6 +2064,7 @@ internal class LambdaBinder {
                     original.Type
                 )
             ) ||
+                Conversion.Classify(adapterParameterType, original.Type).RequiresPlatformNilCheck ||
                 conversions.HasUserDefinedImplicitConversion(adapterParameterType, original.Type) ||
                 (original.RefKind == RefKind.None && nestedCaptures.Contains(original))
             if bindConvertedLocal {
@@ -2227,7 +2228,34 @@ internal class LambdaBinder {
             }
         }
         var erasedRuntimeInternKey string? = nil
+        var erasedRuntimeStaticMethod MethodInfo? = nil
+        var erasedRuntimeStaticOwner TypeSymbol? = nil
+        var erasedRuntimeStaticMethodArgs = default(ImmutableArray[TypeSymbol?])
         if literal.RuntimeInternContractKey is {} baseRuntimeKey && literal.CapturedVariables.IsEmpty {
+            let IsRuntimeTransparentSlot = func (fromType TypeSymbol, toType TypeSymbol) bool {
+                if conversions.HasUserDefinedImplicitConversion(fromType, toType) {
+                    return false
+                }
+                if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(fromType, toType) {
+                    return true
+                }
+                let fromBare = fromType.StripToBareShape()
+                let toBare = toType.StripToBareShape()
+                if ReflectionMetadataEmitter.IsValueTypeSymbol(fromBare) || ReflectionMetadataEmitter.IsValueTypeSymbol(
+                    toBare
+                ) ||
+                    fromBare is TypeParameterSymbol ||
+                    toBare is TypeParameterSymbol ||
+                    fromBare is FunctionTypeSymbol or
+                    DelegateTypeSymbol ||
+                    toBare is FunctionTypeSymbol or
+                    DelegateTypeSymbol {
+                    return false
+                }
+                let conv = Conversion.ClassifyNonStructural(fromType, toType)
+                return conv.IsIdentity || (conv.IsImplicit && !conv.IsStructuralProjection)
+            }
+            var allTransparent = true
             var anyExtraNilCheck = false
             let extraFlags = List[string]()
             let hiddenParamCount = if literal.ClosedFirstArgument != nil {
@@ -2239,6 +2267,10 @@ internal class LambdaBinder {
                 i +
                 hiddenParamCount < literal.Function.Parameters.Length; i++ {
                 let srcParamType = literal.Function.Parameters[i + hiddenParamCount].Type
+                if !IsRuntimeTransparentSlot(builtObservableParams[i].Type, srcParamType) {
+                    allTransparent = false
+                    break
+                }
                 let extra = Conversion.Classify(builtObservableParams[i].Type, srcParamType).RequiresPlatformNilCheck
                 anyExtraNilCheck |= extra
                 extraFlags.Add(
@@ -2249,14 +2281,24 @@ internal class LambdaBinder {
                     }
                 )
             }
-            let extraRet = adapterResultType != TypeSymbol.Void &&
-                literal.Function.Type != TypeSymbol.Void &&
+            let extraRet = if adapterResultType != TypeSymbol.Void && literal.Function.Type != TypeSymbol.Void {
+                if !IsRuntimeTransparentSlot(literal.Function.Type, adapterResultType) {
+                    allTransparent = false
+                }
                 Conversion.Classify(literal.Function.Type, adapterResultType).RequiresPlatformNilCheck
-            anyExtraNilCheck |= extraRet
-            erasedRuntimeInternKey = if anyExtraNilCheck {
-                "${baseRuntimeKey}|E:${if extraRet { "1" } else { "0" }}:${string.Join(",", extraFlags)}"
             } else {
-                baseRuntimeKey
+                false
+            }
+            anyExtraNilCheck |= extraRet
+            if allTransparent {
+                erasedRuntimeInternKey = if anyExtraNilCheck {
+                    "${baseRuntimeKey}|E:${if extraRet { "1" } else { "0" }}:${string.Join(",", extraFlags)}"
+                } else {
+                    baseRuntimeKey
+                }
+                erasedRuntimeStaticMethod = literal.RuntimeInternStaticMethod
+                erasedRuntimeStaticOwner = literal.RuntimeInternStaticOwner
+                erasedRuntimeStaticMethodArgs = literal.RuntimeInternStaticMethodTypeArguments
             }
         }
         return BoundFunctionLiteralExpression(
@@ -2270,7 +2312,10 @@ internal class LambdaBinder {
             InternClosedFirstArgument = literal.InternClosedFirstArgument,
             CanonicalAdapterKey = erasedCanonicalKey,
             CanonicalAdapterMethodTypeArguments = erasedMethodTypeArgs,
-            RuntimeInternContractKey = erasedRuntimeInternKey
+            RuntimeInternContractKey = erasedRuntimeInternKey,
+            RuntimeInternStaticMethod = erasedRuntimeStaticMethod,
+            RuntimeInternStaticOwner = erasedRuntimeStaticOwner,
+            RuntimeInternStaticMethodTypeArguments = erasedRuntimeStaticMethodArgs
         }
     }
 
@@ -2571,7 +2616,8 @@ internal class LambdaBinder {
                             .GetOrCreate(
                             refParams.MoveToImmutable(),
                             methodReturnType,
-                            getCurrentFunction()?.Package?.Name
+                            getCurrentFunction()?.Package?.Name,
+                            preferGenericShape: true
                         )
                     )
                 } else {
@@ -2762,6 +2808,9 @@ internal class LambdaBinder {
         var canonicalAdapterKey string? = nil
         var canonicalMethodTypeArgs = default(ImmutableArray[TypeParameterSymbol])
         var runtimeInternContractKey string? = nil
+        var runtimeInternStaticMethod MethodInfo? = nil
+        var runtimeInternStaticOwner TypeSymbol? = nil
+        var runtimeInternStaticMethodArgs = default(ImmutableArray[TypeSymbol?])
         let canCanonicalizeOwner = adapterLexicalOwner == nil ||
             adapterLexicalOwner is StructSymbol ||
             adapterLexicalOwner is InterfaceSymbol
@@ -2904,15 +2953,13 @@ internal class LambdaBinder {
             let contractSlots = "R:$returnRefKind:$retNilCheck|P:${string.Join(",", paramNilChecks)}"
             if innerParam != nil && innerDelegateType != nil {
                 runtimeInternContractKey = "I|$contractSlots"
-            } else if method.IsStatic {
-                let staticOwnerHasOpenTp = staticContainerOwner != nil && TypeSymbol.ContainsTypeParameter(
-                    staticContainerOwner
-                )
-                let methodArgsHaveOpenTp = !group.SymbolicMethodTypeArguments.IsDefaultOrEmpty &&
-                    group.SymbolicMethodTypeArguments.Any(
-                    (a TypeSymbol?) -> a != nil && TypeSymbol.ContainsTypeParameter(a)
-                )
-                if !staticOwnerHasOpenTp && !methodArgsHaveOpenTp && !method.IsGenericMethodDefinition {
+            } else if method.IsStatic && !method.IsGenericMethodDefinition {
+                if staticContainerOwner != nil || method.IsGenericMethod {
+                    runtimeInternStaticMethod = method
+                    runtimeInternStaticOwner = staticContainerOwner
+                    runtimeInternStaticMethodArgs = group.SymbolicMethodTypeArguments
+                    runtimeInternContractKey = "SM|${if closesStaticReceiver { "CS1" } else { "CS0" }}|$contractSlots"
+                } else {
                     let staticParts = List[string]{
                         "S",
                         FormatClrTypeKey(method.DeclaringType),
@@ -2921,30 +2968,9 @@ internal class LambdaBinder {
                             "CS1"
                         } else {
                             "CS0"
-                        }
+                        },
+                        contractSlots
                     }
-                    if staticContainerOwner != nil {
-                        staticParts.Add("SO:${FormatCanonicalTypeKey(staticContainerOwner)}")
-                    }
-                    if method.IsGenericMethod {
-                        staticParts.Add("G")
-                        for ga in method.GetGenericArguments() {
-                            staticParts.Add(FormatClrTypeKey(ga))
-                        }
-                    }
-                    if !group.SymbolicMethodTypeArguments.IsDefaultOrEmpty {
-                        staticParts.Add("SG")
-                        for symArg in group.SymbolicMethodTypeArguments {
-                            staticParts.Add(
-                                if symArg != nil {
-                                    FormatCanonicalTypeKey(symArg)
-                                } else {
-                                    ""
-                                }
-                            )
-                        }
-                    }
-                    staticParts.Add(contractSlots)
                     runtimeInternContractKey = string.Join("|", staticParts)
                 }
             }
@@ -2960,7 +2986,10 @@ internal class LambdaBinder {
             InternClosedFirstArgument = internClosedFirstArgument,
             CanonicalAdapterKey = canonicalAdapterKey,
             CanonicalAdapterMethodTypeArguments = canonicalMethodTypeArgs,
-            RuntimeInternContractKey = runtimeInternContractKey
+            RuntimeInternContractKey = runtimeInternContractKey,
+            RuntimeInternStaticMethod = runtimeInternStaticMethod,
+            RuntimeInternStaticOwner = runtimeInternStaticOwner,
+            RuntimeInternStaticMethodTypeArguments = runtimeInternStaticMethodArgs
         }
         return if receiverTemp == nil {
             adapter

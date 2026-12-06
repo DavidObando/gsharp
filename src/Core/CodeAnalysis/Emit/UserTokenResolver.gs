@@ -286,7 +286,11 @@ internal class UserTokenResolver {
             origTPs = referenced.ToImmutableArray()
         }
         let ownCount = ownTypeParameters.Length
-        let clones = SynthesizedClosureReifier.CloneWithRemappedConstraints(origTPs, ordinalOffset: ownCount)
+        let clones = SynthesizedClosureReifier.CloneWithRemappedConstraints(
+            origTPs,
+            ordinalOffset: ownCount,
+            preserveVariance: false
+        )
         // Setting TypeParameters flips each clone's IsMethodTypeParameter flag,
         // so the emitter encodes body/signature references as MVar(idx). Own
         // type parameters (if any) keep their existing 0..ownCount-1 ordinals

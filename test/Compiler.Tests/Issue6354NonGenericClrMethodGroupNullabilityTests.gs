@@ -2134,6 +2134,183 @@ Console.WriteLine("compiled:" + (fa != nil && fb != nil).ToString())
         }
     }
 
+    @Fact
+    func ReAdaptedCastToObliviousDelegate_EnforcesInputPlatformNilCheck() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_readapt_nil_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "ReAdaptedInputNilCheck.dll")
+            let log = Compile(tempDir, "ReAdaptedInputNilCheck.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+let h = LegacyHolder()
+let d LegacyEchoDelegate = cast[(string) -> string](h.EchoObj)
+Console.WriteLine("ok:" + d("hi"))
+var threw = false
+try {
+    let _ = d(nil)
+} catch (NullReferenceException) {
+    threw = true
+}
+Console.WriteLine("nil-threw:" + threw.ToString())
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "ReAdaptedInputNilCheck must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "ReAdaptedInputNilCheck must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"ok:inst-obj:hi", "nil-threw:True"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func RuntimeAffectingErasedConversions_DistinctBoxedReturnTypes_DoNotCollideInEitherOrder() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_boxorder_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "ErasedBoxedReturnOrder.dll")
+            let log = Compile(tempDir, "ErasedBoxedReturnOrder.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+let h1 = LegacyHolder()
+let a1 (string) -> object = cast[(string) -> int32](h1.ReadInt)
+let b1 (string) -> object = cast[(string) -> int64](cast[(string) -> int32](h1.ReadInt))
+Console.WriteLine("o1:" + a1("x").GetType().Name + ":" + b1("x").GetType().Name + ":" + a1.Equals(b1).ToString())
+
+let h2 = LegacyHolder()
+let b2 (string) -> object = cast[(string) -> int64](cast[(string) -> int32](h2.ReadInt))
+let a2 (string) -> object = cast[(string) -> int32](h2.ReadInt)
+Console.WriteLine("o2:" + b2("x").GetType().Name + ":" + a2("x").GetType().Name + ":" + b2.Equals(a2).ToString())
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "ErasedBoxedReturnOrder must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "ErasedBoxedReturnOrder must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"o1:Int32:Int64:False", "o2:Int64:Int32:False"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func StaticGenericClrOwner_GenericVsConcrete_EqualAndUnsubscribe() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_statowner_eq_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "StaticGenericOwnerEq.dll")
+            let log = Compile(tempDir, "StaticGenericOwnerEq.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func Make[T]() Func[string] {
+    return LegacyStaticBox[T].Get
+}
+
+let ev = LegacyFuncEvent()
+let dGen = Make[int32]()
+let dCon Func[string] = LegacyStaticBox[int32].Get
+let dStr = Make[string]()
+Console.WriteLine("int-eq:" + dGen.Equals(dCon).ToString())
+Console.WriteLine("diff-eq:" + dGen.Equals(dStr).ToString())
+ev.OnGet += dGen
+Console.WriteLine("before:" + (ev.Raise() ?? "none"))
+ev.OnGet -= dCon
+Console.WriteLine("after:" + (ev.Raise() ?? "none"))
+Console.WriteLine("str:" + dStr())
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "StaticGenericOwnerEq must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "StaticGenericOwnerEq must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{"int-eq:True", "diff-eq:False", "before:Int32", "after:none", "str:String"},
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func GenericByRefMethodGroup_GenericSubscribeAndConcreteRemove_Unsubscribes() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_genref_con_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "GenericByRefConcreteRemove.dll")
+            let log = Compile(tempDir, "GenericByRefConcreteRemove.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func Add[T](ev LegacyGenericRefEvent[T], h LegacyGenericHolder[T]) {
+    ev.OnRef += h.Read
+}
+
+func Remove[U](ev LegacyGenericRefEvent[U], h LegacyGenericHolder[U]) {
+    ev.OnRef -= h.Read
+}
+
+let ev = LegacyGenericRefEvent[int32]()
+let h = LegacyGenericHolder[int32](0)
+Add[int32](ev, h)
+var n int32 = 7
+Console.WriteLine("b1:" + (ev.Raise(ref n) ?? "none"))
+ev.OnRef -= h.Read
+Console.WriteLine("a1:" + (ev.Raise(ref n) ?? "none"))
+ev.OnRef += h.Read
+Console.WriteLine("b2:" + (ev.Raise(ref n) ?? "none"))
+Remove[int32](ev, h)
+Console.WriteLine("a2:" + (ev.Raise(ref n) ?? "none"))
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "GenericByRefConcreteRemove must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "GenericByRefConcreteRemove must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"b1:gref:7", "a1:none", "b2:gref:7", "a2:none"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func VariantInterfaceDefaultMethod_PromotedMethodGroupAdapter_StripsVarianceAndVerifies() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_variface_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "VariantIfaceAdapter.dll")
+            let log = Compile(tempDir, "VariantIfaceAdapter.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+interface Owner[out T class] {
+    func Make() Func[T] {
+        return LegacyStaticBox[T].GetValue
+    }
+}
+
+class StringOwner : Owner[string] {}
+
+let o Owner[string] = StringOwner()
+let f = o.Make()
+Console.WriteLine("val:" + f())
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "VariantIfaceAdapter must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "VariantIfaceAdapter must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"val:variant-ok"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -2519,6 +2696,8 @@ public sealed class LegacyHolder
         return value > 0 ? "ref:" + value : null;
     }
 
+    public int ReadInt(object x) => x == null ? 0 : 7;
+
     public string M1() => "1";
     public string M2() => "2";
     public string M3() => "3";
@@ -2547,6 +2726,15 @@ public sealed class LegacyGenericHolder<T>
 public static class LegacyStaticBox<T>
 {
     public static string Get() => typeof(T).Name;
+
+    public static T GetValue() => (T)(object)"variant-ok";
+}
+
+public sealed class LegacyFuncEvent
+{
+    public event System.Func<string> OnGet;
+
+    public string Raise() => OnGet != null ? OnGet() : null;
 }
 
 public delegate string GenericRefHandler<T>(ref T value);

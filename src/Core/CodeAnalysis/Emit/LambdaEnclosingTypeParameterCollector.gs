@@ -83,6 +83,10 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                         this.sink.Add(tp)
                     }
                 }
+                if literal.RuntimeInternStaticOwner is {} internStaticOwner {
+                    TypeSymbol.CollectReferencedTypeParameters(internStaticOwner, this.sink)
+                }
+                this.CheckNullableTypeArguments(literal.RuntimeInternStaticMethodTypeArguments)
                 if literal.Function?.IsGeneric != true {
                     this.VisitStatement(literal.Body)
                 }

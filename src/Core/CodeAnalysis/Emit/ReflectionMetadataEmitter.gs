@@ -4045,7 +4045,8 @@ internal class ReflectionMetadataEmitter {
         let weakRefDelType = weakRefDef.MakeGenericType([]Type{delegateType})
         let listWeakRefType = listDef.MakeGenericType([]Type{weakRefDelType})
         let cwtType = cwtDef.MakeGenericType([]Type{objectType, listWeakRefType})
-        let kvpType = kvpDef.MakeGenericType([]Type{weakRefDelType, stringType})
+        let metaKvpType = kvpDef.MakeGenericType([]Type{objectType, stringType})
+        let kvpType = kvpDef.MakeGenericType([]Type{weakRefDelType, metaKvpType})
         let listKvpType = listDef.MakeGenericType([]Type{kvpType})
         let cwtAdaptedType = cwtDef.MakeGenericType([]Type{objectType, listKvpType})
 
@@ -4286,7 +4287,7 @@ internal class ReflectionMetadataEmitter {
                 .MethodBodyStream
                 .AddMethodBody(il, maxStack: 8, localVariablesSignature: localsSig)
 
-            // Emit InternAdapted(Delegate adapted, string contractKey) -> Delegate
+            // Emit InternAdapted(Delegate adapted, object? runtimeIdentity, string contractKey) -> Delegate
             let delegateTypeRef = this.memberRefs.GetTypeHandleForMember(delegateType)
             let getOrCreateAdaptedRef = this.memberRefs.GetMethodReference(
                 cwtAdaptedType.GetMethod("GetOrCreateValue", []Type{objectType})!!
@@ -4305,18 +4306,26 @@ internal class ReflectionMetadataEmitter {
                 listKvpType.GetMethod("RemoveAt", []Type{int32Type})!!
             )
             let listKvpAddRef = this.memberRefs.GetMethodReference(listKvpType.GetMethod("Add", []Type{kvpType})!!)
+            let metaKvpCtorRef = this.memberRefs.GetCtorReference(
+                metaKvpType.GetConstructor([]Type{objectType, stringType})!!
+            )
+            let metaKvpGetKeyRef = this.memberRefs.GetMethodReference(metaKvpType.GetProperty("Key")!!.GetMethod!!)
+            let metaKvpGetValueRef = this.memberRefs.GetMethodReference(metaKvpType.GetProperty("Value")!!.GetMethod!!)
             let kvpCtorRef = this.memberRefs.GetCtorReference(
-                kvpType.GetConstructor([]Type{weakRefDelType, stringType})!!
+                kvpType.GetConstructor([]Type{weakRefDelType, metaKvpType})!!
             )
             let kvpGetKeyRef = this.memberRefs.GetMethodReference(kvpType.GetProperty("Key")!!.GetMethod!!)
             let kvpGetValueRef = this.memberRefs.GetMethodReference(kvpType.GetProperty("Value")!!.GetMethod!!)
             let objGetTypeRef = this.memberRefs.GetMethodReference(objectType.GetMethod("GetType", Type.EmptyTypes)!!)
+            let objStaticEqualsRef = this.memberRefs.GetMethodReference(
+                objectType.GetMethod("Equals", []Type{objectType, objectType})!!
+            )
             let strEqualsRef = this.memberRefs.GetMethodReference(
                 stringType.GetMethod("Equals", []Type{stringType, stringType})!!
             )
 
             let aLocalsBlob = BlobBuilder()
-            let aLocalsEncoder = BlobEncoder(aLocalsBlob).LocalVariableSignature(8)
+            let aLocalsEncoder = BlobEncoder(aLocalsBlob).LocalVariableSignature(9)
             aLocalsEncoder.AddVariable().Type().Object() // 0: target (adapted.Target)
             aLocalsEncoder.AddVariable().Type().Object() // 1: key
             this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), listKvpType) // 2: list
@@ -4325,6 +4334,7 @@ internal class ReflectionMetadataEmitter {
             this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), kvpType) // 5: entry
             this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), delegateType) // 6: existing
             this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), delegateType) // 7: result
+            this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), metaKvpType) // 8: meta
             let aLocalsSig = metadata.AddStandaloneSignature(metadata.GetOrAddBlob(aLocalsBlob))
 
             let aControlFlow = ControlFlowBuilder()
@@ -4425,7 +4435,15 @@ internal class ReflectionMetadataEmitter {
             ail.Branch(ILOpCode.Bne_un, aLoopStep)
             ail.LoadLocalAddress(5)
             ail.Call(kvpGetValueRef)
+            ail.StoreLocal(8)
+            ail.LoadLocalAddress(8)
+            ail.Call(metaKvpGetKeyRef)
             ail.LoadArgument(1)
+            ail.Call(objStaticEqualsRef)
+            ail.Branch(ILOpCode.Brfalse, aLoopStep)
+            ail.LoadLocalAddress(8)
+            ail.Call(metaKvpGetValueRef)
+            ail.LoadArgument(2)
             ail.Call(strEqualsRef)
             ail.Branch(ILOpCode.Brfalse, aLoopStep)
             ail.LoadLocal(6)
@@ -4468,6 +4486,9 @@ internal class ReflectionMetadataEmitter {
             ail.OpCode(ILOpCode.Newobj)
             ail.Token(weakRefCtorRef)
             ail.LoadArgument(1)
+            ail.LoadArgument(2)
+            ail.OpCode(ILOpCode.Newobj)
+            ail.Token(metaKvpCtorRef)
             ail.OpCode(ILOpCode.Newobj)
             ail.Token(kvpCtorRef)
             ail.OpCode(ILOpCode.Callvirt)
@@ -4528,10 +4549,11 @@ internal class ReflectionMetadataEmitter {
         )
         let internAdaptedSig = BlobBuilder()
         BlobEncoder(internAdaptedSig).MethodSignature(isInstanceMethod: false).Parameters(
-            2,
+            3,
             (r ReturnTypeEncoder) -> this.signatures.EncodeClrType(r.Type(), delegateType),
             (ps ParametersEncoder) -> {
                 this.signatures.EncodeClrType(ps.AddParameter().Type(), delegateType)
+                ps.AddParameter().Type().Object()
                 ps.AddParameter().Type().String()
             }
         )

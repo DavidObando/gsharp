@@ -139,6 +139,28 @@ class BoundFunctionLiteralExpression : BoundExpression {
         init;
     }
 
+    /// Gets the resolved static CLR method whose runtime `MethodInfo` supplies
+    /// the identity key for `<GSharp_DelegateInterner>::InternAdapted` when a
+    /// static method-group adapter has a generic owner or generic method args.
+    internal prop RuntimeInternStaticMethod System.Reflection.MethodInfo? {
+        get;
+        init;
+    }
+
+    /// Gets the symbolic declaring owner associated with
+    /// (cref:RuntimeInternStaticMethod), or `null` when non-generic.
+    internal prop RuntimeInternStaticOwner TypeSymbol? {
+        get;
+        init;
+    }
+
+    /// Gets the symbolic method type arguments associated with
+    /// (cref:RuntimeInternStaticMethod).
+    internal prop RuntimeInternStaticMethodTypeArguments ImmutableArray[TypeSymbol?] {
+        get;
+        init;
+    }
+
     /// Rebuilds this literal with rewritten body, capture list, or closed
     /// first argument while preserving all adapter and binder metadata.
     internal func WithRewritten(
@@ -156,6 +178,9 @@ class BoundFunctionLiteralExpression : BoundExpression {
             CanonicalAdapterKey = CanonicalAdapterKey,
             CanonicalAdapterMethodTypeArguments = CanonicalAdapterMethodTypeArguments,
             RuntimeInternContractKey = RuntimeInternContractKey,
+            RuntimeInternStaticMethod = RuntimeInternStaticMethod,
+            RuntimeInternStaticOwner = RuntimeInternStaticOwner,
+            RuntimeInternStaticMethodTypeArguments = RuntimeInternStaticMethodTypeArguments,
             LoweredBody = if object.ReferenceEquals(body, Body) {
                 LoweredBody
             } else {
