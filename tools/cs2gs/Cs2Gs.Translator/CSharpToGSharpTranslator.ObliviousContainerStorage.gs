@@ -6870,12 +6870,27 @@ partial class CSharpToGSharpTranslator {
                 compilation
             ) {
                 if !this.DelegateTypeAllowsUnsafeAsBridge(localNamed, targetDelegate, compilation) ||
-                    compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") == nil {
+                    this.IsWithinExpressionTreeLambda(value, model) || compilation.GetTypeByMetadataName(
+                    "System.Runtime.CompilerServices.Unsafe"
+                ) == nil {
                     return false
                 }
             }
             return true
         }
+
+        private func IsWithinExpressionTreeLambda(node SyntaxNode, model SemanticModel) bool -> node
+            .AncestorsAndSelf()
+            .OfType[AnonymousFunctionExpressionSyntax]()
+            .Any(
+            (lambda AnonymousFunctionExpressionSyntax) -> model.GetTypeInfo(lambda)
+                .ConvertedType is INamedTypeSymbol converted &&
+                converted.IsGenericType &&
+                converted.OriginalDefinition.MetadataName == "Expression`1" &&
+                converted.ContainingNamespace?.ToDisplayString() == "System.Linq.Expressions" &&
+                converted.TypeArguments.Length == 1 &&
+                converted.TypeArguments[0].TypeKind == TypeKind.Delegate
+        )
 
         private func IsPlainLocalDelegateExpression(expr GExpression?) bool {
             var current = expr
@@ -7080,6 +7095,20 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return nil
             }
+            if this.IsWithinExpressionTreeLambda(value, this.context.SemanticModel) {
+                let loc = value.GetLocation()
+                let alreadyReported = flow.UnsupportedDiagnostics.Any(
+                    (entry(Tree SyntaxTree, Location Location, Message string)) -> entry.Tree == value.SyntaxTree &&
+                        entry.Location.SourceSpan == loc.SourceSpan
+                )
+                if !alreadyReported {
+                    this.context.ReportUnsupported(
+                        value,
+                        "Cannot narrow nullable delegate return for '${local.Name}' inside an expression tree."
+                    )
+                }
+                return nil
+            }
             let unsafeType INamedTypeSymbol? = this
                 .context
                 .Compilation
@@ -7177,10 +7206,43 @@ partial class CSharpToGSharpTranslator {
             this.CollectDelegateValueLeaves(value, model, leaves)
             for leaf in leaves {
                 let unwrapped ExpressionSyntax? = Unparenthesize(leaf)
-                if unwrapped == nil ||
-                    unwrapped is AnonymousFunctionExpressionSyntax ||
-                    unwrapped is InvocationExpressionSyntax ||
-                    unwrapped is BaseObjectCreationExpressionSyntax {
+                if unwrapped == nil || unwrapped is AnonymousFunctionExpressionSyntax {
+                    continue
+                }
+                if unwrapped is BaseObjectCreationExpressionSyntax delegateCtor {
+                    if let argList = delegateCtor.ArgumentList && argList.Arguments.Count == 1 && model.GetOperation(
+                        delegateCtor
+                    ) is IDelegateCreationOperation {
+                        this.CollectReachingNotNullIfNotNullMethodGroups(
+                            argList.Arguments[0].Expression,
+                            model,
+                            delegateEdgesByDest,
+                            compilation,
+                            visitedSymbols,
+                            results
+                        )
+                    }
+                    continue
+                }
+                if unwrapped is InvocationExpressionSyntax invocation {
+                    if model.GetSymbolInfo(invocation).Symbol is IMethodSymbol invokedMethod {
+                        let unreducedInvoked = UnreducedDefinition(invokedMethod)
+                        if visitedSymbols.Add(unreducedInvoked) && delegateEdgesByDest.TryGetValue(
+                            unreducedInvoked,
+                            out var invokedEdges
+                        ) {
+                            for (edgeValue, edgeModel) in invokedEdges {
+                                this.CollectReachingNotNullIfNotNullMethodGroups(
+                                    edgeValue,
+                                    edgeModel,
+                                    delegateEdgesByDest,
+                                    compilation,
+                                    visitedSymbols,
+                                    results
+                                )
+                            }
+                        }
+                    }
                     continue
                 }
                 let sym ISymbol? = ArgumentStorageSymbol(unwrapped, model)

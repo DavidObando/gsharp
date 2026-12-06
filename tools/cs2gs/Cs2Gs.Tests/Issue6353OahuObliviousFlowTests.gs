@@ -3313,6 +3313,109 @@ namespace NoUnsafe6415
     }
 
     @Fact
+    func NotNullIfNotNullDelegateLocal_ExpressionTreeAndFactoryCall_ReportUnsupported() {
+        // Negative control 1 (PRRT_kwDOCzQNb87AWm0c): rewriting a captured
+        // `NotNullIfNotNull` local via `Unsafe.As` inside an expression tree
+        // changes the observable expression-tree structure and must report
+        // `Unsupported` instead of emitting `Unsafe.As`.
+        let exprTreeSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq.Expressions;
+
+namespace MapClrType6409ExprTree
+{
+    public sealed class Helpers
+    {
+#nullable enable
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+
+        public static string Use(Func<string, string> cb) => cb("ok");
+
+        public static Expression<Func<string>> Build()
+        {
+            var cb = Project;
+            return () => Use(cb);
+        }
+#nullable disable
+    }
+}
+`
+        for nullableMode in[]NullableContextOptions{NullableContextOptions.Disable, NullableContextOptions.Enable} {
+            let exprProject = LoadProject(exprTreeSource, "ExprTree6409", nullableMode, nil)
+            let exprDoc = Assert.Single(exprProject.Documents)
+            let exprCtx = TranslationContext(exprProject.Compilation, exprDoc.SemanticModel, exprDoc.FilePath)
+            let exprUnit = CSharpToGSharpTranslator().TranslateDocument(exprDoc, exprCtx)
+            Assert.Contains(
+                exprCtx.Diagnostics,
+                (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+            )
+            let exprRendered = GSharpPrinter.Print(exprUnit)
+            Assert.DoesNotContain("Unsafe.As", exprRendered, StringComparison.Ordinal)
+        }
+
+        // Negative control 2 (PRRT_kwDOCzQNb87AWm0v): a delegate-returning factory
+        // method `Make() => Project` passed to `Run(Make())` where `Run` invokes
+        // `cb(null)` must retain nullable-return evidence and report `Unsupported`.
+        let factoryCallSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409Factory
+{
+    public sealed class ReferenceResolver
+    {
+#nullable enable
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+#nullable disable
+    }
+
+    public sealed class Consumer
+    {
+#nullable enable
+        public static Func<string, string> Make() => ReferenceResolver.Project;
+        public static string Run(Func<string, string> cb) => cb(null);
+        public static string Call() => Run(Make());
+#nullable disable
+    }
+}
+`
+        let factoryDiags = TranslateDiagnostics(factoryCallSource, NullableContextOptions.Disable)
+        Assert.Contains(factoryDiags, (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported)
+
+        // Also cover an oblivious factory returning the attributed method group to
+        // a `#nullable enable` callee that invokes its callback with `null`.
+        let obliviousFactoryCallSource = `using System;
+using System.Diagnostics.CodeAnalysis;
+
+namespace MapClrType6409ObliviousFactory
+{
+    public sealed class ReferenceResolver
+    {
+#nullable enable
+        [return: NotNullIfNotNull(nameof(input))]
+        public static string? Project(string? input) => input;
+#nullable disable
+    }
+
+    public sealed class Consumer
+    {
+        public static Func<string, string> Make() => ReferenceResolver.Project;
+#nullable enable
+        public static string Run(Func<string, string> cb) => cb(null);
+#nullable disable
+        public static string Call() => Run(Make());
+    }
+}
+`
+        let obliviousFactoryDiags = TranslateDiagnostics(obliviousFactoryCallSource, NullableContextOptions.Disable)
+        Assert.Contains(
+            obliviousFactoryDiags,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+    }
+
+    @Fact
     func ReadOnlyNotNullIfNotNullMethodGroupLocal_PassedToUpstreamNonNullDelegateParameter_TranslatesWithoutUnsupported() {
         let coreSource = `using System;
 using System.Diagnostics.CodeAnalysis;
