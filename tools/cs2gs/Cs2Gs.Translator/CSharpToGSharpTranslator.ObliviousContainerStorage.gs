@@ -1227,13 +1227,35 @@ partial class CSharpToGSharpTranslator {
             sinkType ITypeSymbol?,
             sinkPositions HashSet[string]
         ) HashSet[string]? {
-            if valueType is IArrayTypeSymbol{Rank: 1} &&
+            if valueType is IArrayTypeSymbol{Rank: 1} arrayValue &&
                 sinkType is INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} arrayViewSink &&
                 ElementIsPositionZero(arrayViewSink) {
+                let sinkElementType = arrayViewSink.TypeArguments[0]
+                let valueElementType = arrayValue.ElementType
                 let needed = HashSet[string](System.StringComparer.Ordinal)
+                let elementSubtree = HashSet[string](System.StringComparer.Ordinal)
                 for position in sinkPositions {
                     if position != "" && !PositionIsStrictlyCovariantToRoot(arrayViewSink, position) {
-                        needed.Add(position)
+                        if position == "0" {
+                            needed.Add("0")
+                        } else if position.StartsWith("0.", System.StringComparison.Ordinal) {
+                            elementSubtree.Add(position.Substring(2))
+                        }
+                    }
+                }
+                if elementSubtree.Count > 0 {
+                    if SameContainerShape(valueElementType, sinkElementType) {
+                        for rel in elementSubtree {
+                            needed.Add(JoinPosition("0", rel))
+                        }
+                    } else if MapSinkPositionsThroughHierarchy(
+                        valueElementType,
+                        sinkElementType,
+                        elementSubtree
+                    ) is {} mappedElement {
+                        for rel in mappedElement {
+                            needed.Add(JoinPosition("0", rel))
+                        }
                     }
                 }
                 return if needed.Count > 0 {

@@ -159,13 +159,10 @@ partial class CSharpToGSharpTranslator {
             if this.LambdaResultFeedsNullFilteringInvocation(invocation, includeNullHelperPredicates: true) {
                 return false
             }
-            if this.MethodGroupSelectorFlowsToNullableSink(invocation, method.ReturnType) {
-                return false
-            }
-            return true
+            return this.MethodGroupSelectorRequiresNonNullContract(invocation, method.ReturnType)
         }
 
-        private func MethodGroupSelectorFlowsToNullableSink(
+        private func MethodGroupSelectorRequiresNonNullContract(
             invocation InvocationExpressionSyntax,
             resultType ITypeSymbol
         ) bool {
@@ -187,9 +184,18 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if this.SinkNullablePositions(expression, this.context.GetTypeInfo(expression).Type).Contains("0") {
-                return true
+                return false
             }
             let sink ISymbol? = this.ResolveValueSink(expression)
+            if sink == nil {
+                return false
+            }
+            if sink is ILocalSymbol localSink && IsImplicitlyTypedLocal(localSink) {
+                return false
+            }
+            if this.ObliviousContainerPositions(sink)?.Contains("0") == true {
+                return false
+            }
             let sinkType ITypeSymbol? = switch sink {
                 case m is IMethodSymbol: m.ReturnType
                 case p is IPropertySymbol: p.Type
@@ -201,24 +207,49 @@ partial class CSharpToGSharpTranslator {
             if sinkType == nil || !sinkType.IsReferenceType {
                 return false
             }
-            if SymbolEqualityComparer.Default.Equals(resultType, sinkType) {
-                return !this.TargetWillRemainNonNullableReference(sinkType, sink)
+            let strippedResult = resultType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.None)
+            let scalarConv = this
+                .context
+                .Compilation
+                .ClassifyConversion(
+                strippedResult,
+                sinkType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.None)
+            )
+            if scalarConv.IsImplicit && (scalarConv.IsIdentity || scalarConv.IsReference) {
+                return this.TargetWillRemainNonNullableReference(sinkType, sink)
             }
-            if this.ObliviousContainerPositions(sink)?.Contains("0") == true {
-                return true
-            }
-            if sinkType is INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} sinkCollection &&
-                sinkCollection
-                .TypeArguments[0]
-                .NullableAnnotation == Microsoft
-                .CodeAnalysis
-                .NullableAnnotation
-                .Annotated {
-                let sinkElem = sinkCollection.TypeArguments[0].WithNullableAnnotation(
-                    Microsoft.CodeAnalysis.NullableAnnotation.None
+            if sinkType is INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} sinkCollection {
+                let sinkElem = sinkCollection.TypeArguments[0]
+                if !sinkElem.IsReferenceType ||
+                    sinkElem.TypeKind == TypeKind.TypeParameter ||
+                    sinkElem.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return false
+                }
+                let elemConv = this
+                    .context
+                    .Compilation
+                    .ClassifyConversion(
+                    strippedResult,
+                    sinkElem.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.None)
                 )
-                let conv = this.context.Compilation.ClassifyConversion(resultType, sinkElem)
-                return conv.IsImplicit && (conv.IsReference || conv.IsIdentity)
+                return elemConv.IsImplicit && (elemConv.IsIdentity || elemConv.IsReference)
+            }
+            if sinkType is IArrayTypeSymbol{Rank: 1} sinkArray {
+                let sinkElem = sinkArray.ElementType
+                if !sinkElem.IsReferenceType ||
+                    sinkElem.TypeKind == TypeKind.TypeParameter ||
+                    sinkArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                    sinkElem.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return false
+                }
+                let elemConv = this
+                    .context
+                    .Compilation
+                    .ClassifyConversion(
+                    strippedResult,
+                    sinkElem.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.None)
+                )
+                return elemConv.IsImplicit && (elemConv.IsIdentity || elemConv.IsReference)
             }
             return false
         }
@@ -732,7 +763,7 @@ partial class CSharpToGSharpTranslator {
                         return true
                     }
                     case constant is ConstantPatternSyntax {
-                        if IsNullOrDefaultLiteral(constant.Expression) {
+                        if IsNullLiteral(constant.Expression) {
                             return false
                         }
                         if model.GetSymbolInfo(constant.Expression).Symbol is ITypeSymbol {
@@ -745,7 +776,7 @@ partial class CSharpToGSharpTranslator {
                         if unary.Pattern is not ConstantPatternSyntax constant {
                             return false
                         }
-                        if IsNullOrDefaultLiteral(constant.Expression) {
+                        if IsNullLiteral(constant.Expression) {
                             return true
                         }
                         let constantValue = model.GetConstantValue(constant.Expression)

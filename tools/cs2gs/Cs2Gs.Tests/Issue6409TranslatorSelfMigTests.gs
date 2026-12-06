@@ -725,6 +725,135 @@ public static class P
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
+    @Fact
+    func ReviewRound3_ArrayOfSwappedGenericInterface_ProjectsNestedSinkPositionThroughHierarchy() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+#nullable enable
+using System;
+using System.Collections.Generic;
+
+public interface IPair<T1, T2>
+{
+    T1 First { get; set; }
+    T2 Second { get; set; }
+}
+
+public sealed class Swap<A, B> : IPair<B, A>
+{
+    public B First { get; set; }
+    public A Second { get; set; }
+
+    public Swap(A second, B first)
+    {
+        Second = second;
+        First = first;
+    }
+}
+
+public static class P
+{
+    public static void Main()
+    {
+        IReadOnlyList<IPair<string?, string>> empty = Array.Empty<Swap<string, string>>();
+        Console.Write(empty.Count);
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.Contains(
+                    "Array.Empty[Swap[string, string?]]()",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Enable)
+    }
+
+    @Fact
+    func ReviewRound3_MethodGroupSelectToListCountNull_PreservesNullsAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Linq;
+
+public static class P
+{
+    static string Maybe(string s) => s == "nil" ? null : s;
+
+    static int CountNulls(string[] inputs) =>
+        inputs.Select(Maybe).ToList().Count(x => x is null);
+
+    public static void Main()
+    {
+        Console.Write(CountNulls(new[] { "nil", "a", "nil" }));
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "Maybe(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ReviewRound3_AnnotatedNullableBaseScalarReturn_PreservesMethodGroupNullAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Linq;
+
+public static class P
+{
+    static string Maybe(string s) => s == "nil" ? null : s;
+
+#nullable enable annotations
+    static object? Read(string[] xs) => xs.Select(Maybe).First();
+#nullable disable
+
+    public static void Main()
+    {
+        Console.Write(Read(new[] { "nil", "a" }) == null ? "nil" : "set");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "Maybe(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ReviewRound3_WhereIsNotDefaultInt_DoesNotMisclassifyAsNullExcluding() {
+        let source = `
+using System.Collections.Generic;
+using System.Linq;
+
+public static class P
+{
+    static object MaybeObj(object x) => x == null ? null : x;
+
+    public static void Copy(object[] raw)
+    {
+        var dst = new List<object>();
+        dst.AddRange(raw.Select(MaybeObj).Where(x => x is not default(int)));
+    }
+}
+`
+        let project = CSharpProjectLoader.LoadInMemory([](string, string){("Source.cs", source)})
+        Assert.True(project.BoundWithoutErrors, string.Join(Environment.NewLine, project.ErrorDiagnostics))
+        let document = Assert.Single(project.Documents)
+        let context = TranslationContext(project.Compilation, document.SemanticModel, document.FilePath)
+        let unit = CSharpToGSharpTranslator().TranslateDocument(document, context)
+        let printed = GSharpPrinter.Print(unit)
+        Assert.DoesNotContain(".OfType[", printed, StringComparison.Ordinal)
+    }
+
     shared {
         private func VerifyStrictIL(assembly string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
