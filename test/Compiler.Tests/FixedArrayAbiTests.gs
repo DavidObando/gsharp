@@ -4066,7 +4066,9 @@ if (!string.Equals(Path.GetFullPath(loaded.Location), Path.GetFullPath(ownerPath
     Console.WriteLine("WRONG_LOCATION:" + loaded.Location);
     return 3;
 }
-File.Copy(ownerBPath, ownerPath, overwrite: true);
+string stagedPath = ownerPath + ".staged";
+File.Copy(ownerBPath, stagedPath, overwrite: true);
+File.Move(stagedPath, ownerPath, overwrite: true);
 var snapshot = ReferenceResolver.CaptureHostAssemblies();
 try {
     using var resolver = ReferenceResolver.WithRuntimeReferences(new[] { ownerPath, ownerBPath }, snapshot);
@@ -4105,7 +4107,7 @@ try {
             Assert.Fail("OwnerHostMismatchChild timed out")
         }
         let output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult()
-        Assert.True(process.ExitCode == 0, output)
+        Assert.True(process.ExitCode == 0, "exit=" + process.ExitCode.ToString() + "\n" + output)
         Assert.Contains("REJECTED:", output, StringComparison.Ordinal)
     }
 
