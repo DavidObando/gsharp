@@ -905,6 +905,56 @@ public static class P
         )
     }
 
+    @Fact
+    func InferredLocalForwarding_ToExternalTaskSinkAndGenericField_PreservesNonNullContractAndStrictIL() {
+        let librarySource = `
+#nullable enable
+using System.Threading.Tasks;
+
+namespace Library
+{
+    public static class ExternalSink
+    {
+        public static bool Use(Task<string> task) => task.IsCompleted;
+    }
+}
+`
+        let source = `
+using System;
+using System.Threading.Tasks;
+using Library;
+
+#nullable enable
+public sealed class GenericTaskHolder<T>
+{
+    public Task<T> Value;
+    public GenericTaskHolder(Task<T> initial) { Value = initial; }
+}
+
+#nullable disable
+public static class P
+{
+    public static void Main()
+    {
+        var pending = Task.FromResult<string>(null);
+        var usedExternal = ExternalSink.Use(pending);
+        var holder = new GenericTaskHolder<string>(Task.FromResult("seed"));
+        holder.Value = pending;
+        Console.Write($"{usedExternal}|{holder.Value.IsCompleted}");
+    }
+}
+`
+        LiteralConstructionRuntimeParity.AssertMatches(
+            source,
+            verifyTranslation: (printed string) -> {
+                Assert.DoesNotContain("Task.FromResult[string?]", printed, StringComparison.Ordinal)
+            },
+            librarySource: librarySource,
+            verifyAssembly: VerifyStrictIL,
+            nullableContextOptions: NullableContextOptions.Disable
+        )
+    }
+
     shared {
         private func Translate(source string)(Printed string, Diagnostics IReadOnlyList[TranslationDiagnostic]) {
             let project = CSharpProjectLoader.LoadInMemory([](string, string){("Source.cs", source)})
@@ -929,6 +979,18 @@ public static class P
             ) {
                 arguments.Add("-r")
                 arguments.Add(reference)
+            }
+            if Path.GetDirectoryName(assembly) is {} assemblyDir {
+                for sibling in Directory.EnumerateFiles(assemblyDir, "*.dll") {
+                    if !string.Equals(
+                        Path.GetFullPath(sibling),
+                        Path.GetFullPath(assembly),
+                        StringComparison.OrdinalIgnoreCase
+                    ) {
+                        arguments.Add("-r")
+                        arguments.Add(sibling)
+                    }
+                }
             }
             let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
             Assert.False(result.TimedOut, result.Output)

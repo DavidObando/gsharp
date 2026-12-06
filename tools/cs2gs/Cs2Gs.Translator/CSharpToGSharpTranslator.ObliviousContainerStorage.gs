@@ -4277,18 +4277,16 @@ partial class CSharpToGSharpTranslator {
             var sinkType ITypeSymbol? = nil
             var openSinkType ITypeSymbol? = nil
             var sealedDeclared HashSet[string]? = nil
+            var requireAnnotatedSink = false
             if parent is EqualsValueClauseSyntax{Parent: VariableDeclaratorSyntax declarator} {
-                if model.GetDeclaredSymbol(declarator) is not ILocalSymbol localSink {
+                if model.GetDeclaredSymbol(declarator) is not ILocalSymbol localSink ||
+                    IsImplicitlyTypedLocal(localSink) {
                     return false
                 }
-                if IsImplicitlyTypedLocal(localSink) {
-                    return true
-                }
-                let (declaredPositions, _) = this.SinkStorage(localSink, flow, model.Compilation)
                 sink = localSink
                 sinkType = localSink.Type
                 openSinkType = localSink.Type
-                sealedDeclared = declaredPositions
+                requireAnnotatedSink = true
             } else if parent is ReturnStatementSyntax || parent is ArrowExpressionClauseSyntax {
                 let anchor = if parent is ArrowExpressionClauseSyntax arrow {
                     arrow.Expression.SpanStart
@@ -4324,7 +4322,8 @@ partial class CSharpToGSharpTranslator {
                     if sinkType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
                         continue
                     }
-                    if !flow.IsSealed &&
+                    if !requireAnnotatedSink &&
+                        !flow.IsSealed &&
                         isSameCompilationSource &&
                         sinkType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None {
                         continue
@@ -4338,7 +4337,8 @@ partial class CSharpToGSharpTranslator {
                 if mappedPosType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
                     continue
                 }
-                if mappedPosType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.None {
+                if requireAnnotatedSink ||
+                    mappedPosType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.None {
                     return false
                 }
                 if flow.IsSealed {
