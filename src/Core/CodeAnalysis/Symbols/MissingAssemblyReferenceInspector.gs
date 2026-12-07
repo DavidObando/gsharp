@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Symbols
 
+import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -57,10 +58,17 @@ internal shared class MissingAssemblyReferenceInspector {
         if type == nil || string.IsNullOrEmpty(memberName) {
             return false
         }
+        let isConstructor = string.Equals(memberName, ".ctor", StringComparison.Ordinal)
+        let effectiveMaxLevel = if isConstructor {
+            type
+        } else {
+            maxLevel
+        }
         let includeInterfaces = !isStatic &&
-            (maxLevel == nil || (type.IsInterface && !ClrTypeUtilities.AreSame(type, maxLevel)))
+            !isConstructor &&
+            (effectiveMaxLevel == nil || (type.IsInterface && !ClrTypeUtilities.AreSame(type, effectiveMaxLevel)))
         let fastSkip = maxLevel != nil || !checkHierarchy
-        for level in CollectHierarchyLevels(type, includeInterfaces, maxLevel) {
+        for level in CollectHierarchyLevels(type, includeInterfaces, effectiveMaxLevel) {
             let allowInternal = canAccessInternalsOf?(level) ?? false
             if TryFindMissingDeclaredMemberReference(
                 level,
@@ -148,6 +156,7 @@ internal shared class MissingAssemblyReferenceInspector {
     internal func TryFindMissingExtensionMethodReference(
         holderType Type?,
         methodName string,
+        receiverClrType Type?,
         callArgCount int32,
         explicitTypeArgCount int32,
         allowInternal bool,
@@ -161,11 +170,13 @@ internal shared class MissingAssemblyReferenceInspector {
         if !HasCachedUnavailableCallable(holderType, methodName, isStatic: true, allowInternal) {
             return false
         }
-        if !TryOpenTypeDefinition(UnwrapDefinition(holderType), out var peReader, out var reader, out var typeDef) {
+        let def = UnwrapDefinition(holderType)
+        if !TryOpenTypeDefinition(def, out var peReader, out var reader, out var typeDef) {
             return false
         }
         using let owned = peReader
         let scanner = MissingTypeSignatureScanner(references)
+        let receiverResolver = ConcreteReceiverTypeResolver(def.Assembly, references)
         try {
             for methodHandle in typeDef.GetMethods() {
                 let methodDef = reader.GetMethodDefinition(methodHandle)
@@ -180,7 +191,7 @@ internal shared class MissingAssemblyReferenceInspector {
                 ) {
                     continue
                 }
-                if TryInspectMethodMissingAndArity(
+                if !TryInspectMethodMissingAndArity(
                     reader,
                     methodDef,
                     scanner,
@@ -188,13 +199,47 @@ internal shared class MissingAssemblyReferenceInspector {
                     callArgCount,
                     explicitTypeArgCount,
                     parameterOffset: 1,
-                    out info
+                    out var candidateInfo
                 ) {
-                    return true
+                    continue
                 }
+                if receiverClrType != nil &&
+                    IsExtensionReceiverProvablyIncompatible(methodDef, receiverResolver, receiverClrType, references) {
+                    continue
+                }
+                info = candidateInfo
+                return true
             }
         } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException { }
         return false
+    }
+
+    private func IsExtensionReceiverProvablyIncompatible(
+        methodDef MethodDefinition,
+        receiverResolver ConcreteReceiverTypeResolver,
+        receiverClrType Type,
+        references ReferenceResolver?
+    ) bool {
+        if receiverClrType.ContainsGenericParameters || ClrTypeUtilities.AreSame(receiverClrType, typeof(object)) {
+            return false
+        }
+        try {
+            let sig = methodDef.DecodeSignature[Type?, int32](receiverResolver, 0)
+            if sig.ParameterTypes.Length == 0 {
+                return false
+            }
+            let param0 = sig.ParameterTypes[0]
+            if param0 == nil || param0.ContainsGenericParameters || param0.IsGenericParameter || param0.IsInterface {
+                return false
+            }
+            if ClrOverloadResolution.ClassifyImplicit(param0, receiverClrType) !=
+            ClrOverloadResolution.ImplicitConversionKind.None {
+                return false
+            }
+            return !TryFindMissingHierarchyReference(receiverClrType, references, out _)
+        } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+            return false
+        }
     }
 
     /// Checks whether any generic parameter constraint on [`openDefinition`](paramref) requires a type
@@ -1273,5 +1318,90 @@ internal shared class MissingAssemblyReferenceInspector {
             rawTypeKind uint8
         ) MissingAssemblyReferenceInfo? ->
         reader.GetTypeSpecification(handle).DecodeSignature[MissingAssemblyReferenceInfo?, int32](this, genericContext)
+    }
+
+    /// Minimal non-generic receiver type resolver used only to skip extension methods whose
+    /// `this` parameter is a concrete, resolved type provably incompatible with the receiver (#6425).
+    private class ConcreteReceiverTypeResolver : ISignatureTypeProvider[Type?, int32] {
+        private let owningAssembly Assembly
+        private let references ReferenceResolver?
+
+        init(owningAssembly Assembly, references ReferenceResolver?) {
+            this.owningAssembly = owningAssembly
+            this.references = references
+        }
+
+        func GetArrayType(elementType Type?, shape ArrayShape) Type? -> nil
+
+        func GetByReferenceType(elementType Type?) Type? -> elementType
+
+        func GetFunctionPointerType(signature MethodSignature[Type?]) Type? -> nil
+
+        func GetGenericInstantiation(genericType Type?, typeArguments ImmutableArray[Type?]) Type? -> nil
+
+        func GetGenericMethodParameter(genericContext int32, index int32) Type? -> nil
+
+        func GetGenericTypeParameter(genericContext int32, index int32) Type? -> nil
+
+        func GetModifiedType(modifier Type?, unmodifiedType Type?, isRequired bool) Type? -> unmodifiedType
+
+        func GetPinnedType(elementType Type?) Type? -> elementType
+
+        func GetPointerType(elementType Type?) Type? -> nil
+
+        func GetPrimitiveType(typeCode PrimitiveTypeCode) Type? -> switch typeCode {
+            case PrimitiveTypeCode.Boolean: typeof(bool)
+            case PrimitiveTypeCode.Byte: typeof(uint8)
+            case PrimitiveTypeCode.SByte: typeof(int8)
+            case PrimitiveTypeCode.Char: typeof(char)
+            case PrimitiveTypeCode.Int16: typeof(int16)
+            case PrimitiveTypeCode.UInt16: typeof(uint16)
+            case PrimitiveTypeCode.Int32: typeof(int32)
+            case PrimitiveTypeCode.UInt32: typeof(uint32)
+            case PrimitiveTypeCode.Int64: typeof(int64)
+            case PrimitiveTypeCode.UInt64: typeof(uint64)
+            case PrimitiveTypeCode.Single: typeof(float32)
+            case PrimitiveTypeCode.Double: typeof(float64)
+            case PrimitiveTypeCode.String: typeof(string)
+            case PrimitiveTypeCode.Object: typeof(object)
+            case PrimitiveTypeCode.IntPtr: typeof(int)
+            case PrimitiveTypeCode.UIntPtr: typeof(uint)
+            default: default(Type?)
+        }
+
+        func GetSZArrayType(elementType Type?) Type? -> nil
+
+        func GetTypeFromDefinition(reader MetadataReader, handle TypeDefinitionHandle, rawTypeKind uint8) Type? ->
+        if MissingAssemblyReferenceInspector.TryResolveEntityHandleToType(
+            reader,
+            handle,
+            owningAssembly,
+            references,
+            out var resolved
+        ) {
+            resolved
+        } else {
+            default(Type?)
+        }
+
+        func GetTypeFromReference(reader MetadataReader, handle TypeReferenceHandle, rawTypeKind uint8) Type? ->
+        if MissingAssemblyReferenceInspector.TryResolveEntityHandleToType(
+            reader,
+            handle,
+            owningAssembly,
+            references,
+            out var resolved
+        ) {
+            resolved
+        } else {
+            default(Type?)
+        }
+
+        func GetTypeFromSpecification(
+            reader MetadataReader,
+            genericContext int32,
+            handle TypeSpecificationHandle,
+            rawTypeKind uint8
+        ) Type? -> nil
     }
 }

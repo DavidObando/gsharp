@@ -387,6 +387,47 @@ public shared class P {
         Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 15)
     }
 
+    @Fact
+    func IncompatibleExtensionReceiver_StaticBaseOverload_AndNonInheritedBaseCtor_PreserveHealthyBehavior() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+
+import DirectRef
+
+public shared class P {
+    public func HealthyIntExt(n int32) int32 -> n.Healthy()
+    public func MissingStringExt() object -> "hi".Healthy()
+    public func StaticUnshadowedBaseOverload() int32 -> StaticOverloadDerived.M(5)
+    public func StaticShadowedZeroArg() object -> StaticOverloadDerived.M()
+    public func DerivedCtorWrongArity() object -> CtorDerived(1, 2)
+    public func DerivedCtorHealthy() CtorDerived -> CtorDerived()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round1.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        // Healthy calls must produce ZERO errors (0-based lines 5, 7, 10).
+        for healthyLine in[]int32{5, 7, 10} {
+            Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == healthyLine)
+        }
+        // Truly broken calls report GS0647 (0-based lines 6, 8).
+        for missingLine in[]int32{6, 8} {
+            Assert.Contains(
+                errors,
+                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == missingLine && d.Message.Contains(
+                    "MissingDep6425",
+                    StringComparison.Ordinal
+                )
+            )
+        }
+        // Derived(1, 2) must NOT report GS0647 for non-inherited Base(int, SyntaxToken); it must report an ordinary overload error (line 9).
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == 9)
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 9 && d.Id != "GS0647")
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -482,9 +523,24 @@ namespace DirectRef {
     public static class HolderExtensions {
         public static SyntaxToken ReadMissing(this Holder h) => default;
         public static int HealthyExt(this Holder h) => 9;
+        public static int Healthy(this int x) => x + 1;
+        public static SyntaxToken Healthy(this string s) => default;
         public static int Read(this InstanceVsExtHost h) => 1;
         public static int Read(this InstanceVsExtHost h, int x) => x;
         public static int ConstrainedExt<T>(this Holder h) where T : IBaseContract => 4;
+    }
+    public class StaticOverloadBase {
+        public static int M(int x) => x;
+    }
+    public sealed class StaticOverloadDerived : StaticOverloadBase {
+        public static SyntaxToken M() => default;
+    }
+    public class CtorBase {
+        public CtorBase() { }
+        public CtorBase(int x, SyntaxToken token) { }
+    }
+    public sealed class CtorDerived : CtorBase {
+        public CtorDerived() { }
     }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;

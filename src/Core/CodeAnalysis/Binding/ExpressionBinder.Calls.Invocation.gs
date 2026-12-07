@@ -4758,6 +4758,7 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(nil)
         }
         if this.memberLookup.TryFindMissingImportedExtensionMethod(
+            clrType,
             methodName,
             arguments.Length,
             explicitTypeArgs?.Length ?? 0,

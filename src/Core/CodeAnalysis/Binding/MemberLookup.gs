@@ -489,6 +489,7 @@ internal class MemberLookup {
     /// accessible unloadable `[Extension]` method named [`methodName`](paramref) whose
     /// arity accepts [`callArgCount`](paramref) non-receiver arguments.
     internal func TryFindMissingImportedExtensionMethod(
+        receiverClrType Type?,
         methodName string,
         callArgCount int32,
         explicitTypeArgCount int32,
@@ -503,6 +504,7 @@ internal class MemberLookup {
             if MissingAssemblyReferenceInspector.TryFindMissingExtensionMethodReference(
                 holderType,
                 methodName,
+                receiverClrType,
                 callArgCount,
                 explicitTypeArgCount,
                 allowInternal,

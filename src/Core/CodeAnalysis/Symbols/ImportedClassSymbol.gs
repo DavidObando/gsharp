@@ -367,7 +367,11 @@ class ImportedClassSymbol : Symbol {
         missingArgumentHierarchyType = nil
         missingConstraintMethod = nil
         let nameMatches = List[MethodInfo]()
-        for method in FindNearestNamedMemberLevel(text).Methods {
+        for method in FindNearestNamedMemberLevel(
+            text,
+            callArgCount: arguments.Length,
+            explicitTypeArgCount: explicitTypeArgs?.Length ?? 0
+        ).Methods {
             if method.IsStatic && IsVisibleToCurrentCompilation(method) {
                 nameMatches.Add(method)
             }
@@ -819,7 +823,11 @@ class ImportedClassSymbol : Symbol {
         return false
     }
 
-    private func FindNearestNamedMemberLevel(name string) NamedMemberLevel {
+    private func FindNearestNamedMemberLevel(
+        name string,
+        callArgCount int32 = -1,
+        explicitTypeArgCount int32 = 0
+    ) NamedMemberLevel {
         const Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly
         for var current Type? = ClassType; current != nil; current = GetBaseTypeSafe(current!!) {
             let methodBuilder = ImmutableArray.CreateBuilder[MethodInfo]()
@@ -857,16 +865,47 @@ class ImportedClassSymbol : Symbol {
                 !fields.IsEmpty ||
                 declaresEvent ||
                 DeclaresVisibleNestedType(current, name) ||
-                DeclaresUnavailableVisibleMember(current, name, Flags) {
+                DeclaresUnavailableVisibleMember(current, name, Flags, callArgCount, explicitTypeArgCount) {
                 return NamedMemberLevel(methods, properties, fields)
             }
         }
         return NamedMemberLevel.Empty
     }
 
-    private func DeclaresUnavailableVisibleMember(type Type, name string, flags BindingFlags) bool {
+    private func DeclaresUnavailableVisibleMember(
+        type Type,
+        name string,
+        flags BindingFlags,
+        callArgCount int32,
+        explicitTypeArgCount int32
+    ) bool {
+        var hasUnavailableMethod = false
         for method in ClrTypeUtilities.GetUnavailableDeclaredMethods(type, flags) {
             if string.Equals(method.Name, name, StringComparison.Ordinal) && IsVisibleToCurrentCompilation(method) {
+                hasUnavailableMethod = true
+                break
+            }
+        }
+        if hasUnavailableMethod {
+            if callArgCount < 0 {
+                return true
+            }
+            let canAccessInternals = (t Type?) -> t != nil && References?.CanAccessInternalMembers(
+                t.Assembly,
+                EffectiveConsumerAssemblyName
+            ) == true
+            if MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                type,
+                name,
+                isStatic: true,
+                References,
+                out _,
+                canAccessInternalsOf: canAccessInternals,
+                callArgCount: callArgCount,
+                explicitTypeArgCount: explicitTypeArgCount,
+                checkHierarchy: false,
+                maxLevel: type
+            ) {
                 return true
             }
         }
