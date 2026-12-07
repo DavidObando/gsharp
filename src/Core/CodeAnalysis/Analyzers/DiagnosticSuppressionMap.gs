@@ -10,6 +10,7 @@ import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Runtime.CompilerServices
 
 /// ADR-0175 (issues #3820 / #3824): the source-level, scoped analyzer
 /// suppressions declared by `@SuppressDiagnostic("ID", …)` annotations in
@@ -112,7 +113,22 @@ class DiagnosticSuppressionMap {
         }
     }
 
+    private sealed class TreeScopesBox {
+        internal init(scopes ImmutableArray[DiagnosticSuppressionMap.Scope]) {
+            Scopes = scopes
+        }
+
+        internal prop Scopes ImmutableArray[DiagnosticSuppressionMap.Scope] {
+            get;
+        }
+    }
+
     shared {
+        private let PerTreeCache ConditionalWeakTable[SyntaxTree, TreeScopesBox] = ConditionalWeakTable[
+            SyntaxTree,
+            TreeScopesBox
+        ]()
+
         /// An empty map that suppresses nothing.
         let Empty DiagnosticSuppressionMap = DiagnosticSuppressionMap(
             ImmutableArray[DiagnosticSuppressionMap.Scope].Empty
@@ -122,15 +138,31 @@ class DiagnosticSuppressionMap {
         /// @param syntaxTrees The trees to scan.
         /// @returns The map; (cref:Empty) when no suppression is declared.
         func Build(syntaxTrees IEnumerable[SyntaxTree]) DiagnosticSuppressionMap {
-            let builder = ImmutableArray.CreateBuilder[DiagnosticSuppressionMap.Scope]()
+            var builder ImmutableArray[DiagnosticSuppressionMap.Scope].Builder? = nil
             for tree in syntaxTrees {
-                Collect(tree.Root, tree.Text, builder)
+                let treeScopes = GetTreeScopes(tree)
+                if !treeScopes.IsDefaultOrEmpty {
+                    builder ??= ImmutableArray.CreateBuilder[DiagnosticSuppressionMap.Scope]()
+                    builder.AddRange(treeScopes)
+                }
             }
-            return if builder.Count == 0 {
+            return if builder == nil || builder.Count == 0 {
                 Empty
             } else {
                 DiagnosticSuppressionMap(builder.ToImmutable())
             }
+        }
+
+        private func GetTreeScopes(tree SyntaxTree) ImmutableArray[DiagnosticSuppressionMap.Scope] {
+            let box = PerTreeCache.GetValue(
+                tree,
+                (st SyntaxTree) -> {
+                    let perTree = ImmutableArray.CreateBuilder[DiagnosticSuppressionMap.Scope]()
+                    Collect(st.Root, st.Text, perTree)
+                    return TreeScopesBox(perTree.ToImmutable())
+                }
+            )
+            return box.Scopes
         }
 
         /// Gets a value indicating whether [`annotation`](paramref) is the

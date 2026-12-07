@@ -115,6 +115,14 @@ internal class SymbolMemberOverlay {
     private let originalByMaterialized ConcurrentDictionary[Symbol, Symbol] = ConcurrentDictionary[Symbol, Symbol](
         ReferenceEqualityComparer.Instance
     )
+    private let needsTypeMemo Dictionary[TypeSymbol, bool] = Dictionary[TypeSymbol, bool](
+        ReferenceEqualityComparer.Instance
+    )
+    private let repointedTrees ImmutableArray[(OldTree SyntaxTree, NewTree SyntaxTree)]
+    private let overlayImportIndices ConcurrentDictionary[BoundScope, VisibleImportIndex] = ConcurrentDictionary[
+        BoundScope,
+        VisibleImportIndex
+    ](ReferenceEqualityComparer.Instance)
 
     private sealed class StateMachineBox {
         internal init(value object?) {
@@ -133,7 +141,10 @@ internal class SymbolMemberOverlay {
             EventSymbol,
             (Add BlockStatementSyntax?, Remove BlockStatementSyntax?, Raise BlockStatementSyntax?)
         ],
-        structMethods Dictionary[StructSymbol, StructMethodOverlay]
+        structMethods Dictionary[StructSymbol, StructMethodOverlay],
+        repointedTrees ImmutableArray[(OldTree SyntaxTree, NewTree SyntaxTree)] = default(
+            ImmutableArray[(OldTree SyntaxTree, NewTree SyntaxTree)]
+        )
     ) {
         this.syntaxMap = syntaxMap
         this.propertyAccessors = propertyAccessors
@@ -142,6 +153,36 @@ internal class SymbolMemberOverlay {
             structMethods,
             ReferenceEqualityComparer.Instance
         )
+        this.repointedTrees = repointedTrees
+    }
+
+    internal func GetOrCreateImportIndex(
+        boundScope BoundScope,
+        parentIndex VisibleImportIndex?,
+        ownCount int32,
+        baseCachedIndex VisibleImportIndex?,
+        buildFull() -> VisibleImportIndex
+    ) VisibleImportIndex {
+        if overlayImportIndices.TryGetValue(boundScope, out var existing) &&
+            existing.OwnCount == ownCount &&
+            object.ReferenceEquals(existing.Parent, parentIndex) {
+            return existing
+        }
+        let built = if baseCachedIndex != nil && baseCachedIndex.OwnCount == ownCount && object.ReferenceEquals(
+            baseCachedIndex.Parent,
+            parentIndex
+        ) &&
+            !repointedTrees.IsDefaultOrEmpty {
+            var current = baseCachedIndex
+            for pair in repointedTrees {
+                current = current.WithRepointedTree(pair.OldTree, pair.NewTree)
+            }
+            current
+        } else {
+            buildFull()
+        }
+        overlayImportIndices[boundScope] = built
+        return built
     }
 
     internal func HasMappedSyntax(node SyntaxNode?) bool -> node != nil && syntaxMap.Count > 0 && syntaxMap.ContainsKey(
@@ -202,6 +243,12 @@ internal class SymbolMemberOverlay {
         return nil
     }
 
+    private func ClearNeedsTypeMemo() {
+        lock materializeGate {
+            needsTypeMemo.Clear()
+        }
+    }
+
     internal func SetStructInstanceMethods(
         structSymbol StructSymbol,
         updatedInstanceMethods ImmutableArray[FunctionSymbol],
@@ -214,6 +261,7 @@ internal class SymbolMemberOverlay {
             fallbackStaticMethods
         }
         structMethods[target] = StructMethodOverlay(updatedInstanceMethods, staticMethods)
+        ClearNeedsTypeMemo()
     }
 
     internal func SetStructStaticMethods(
@@ -228,6 +276,7 @@ internal class SymbolMemberOverlay {
             fallbackInstanceMethods
         }
         structMethods[target] = StructMethodOverlay(instanceMethods, updatedStaticMethods)
+        ClearNeedsTypeMemo()
     }
 
     internal func TryGetStaticInitializerStatements(structSymbol StructSymbol)(
@@ -246,6 +295,7 @@ internal class SymbolMemberOverlay {
         } else {
             statements
         }
+        ClearNeedsTypeMemo()
     }
 
     internal func TryGetStructStaticFieldInitializers(structSymbol StructSymbol)(
@@ -263,6 +313,7 @@ internal class SymbolMemberOverlay {
         initializers ImmutableDictionary[FieldSymbol, BoundExpression]
     ) {
         structStaticFieldInitializers[structSymbol] = initializers
+        ClearNeedsTypeMemo()
     }
 
     internal func TryGetStructInstanceFieldInitializers(structSymbol StructSymbol)(
@@ -280,6 +331,7 @@ internal class SymbolMemberOverlay {
         initializers ImmutableDictionary[FieldSymbol, BoundExpression]
     ) {
         structInstanceFieldInitializers[structSymbol] = initializers
+        ClearNeedsTypeMemo()
     }
 
     internal func TryGetInterfaceStaticFieldInitializers(ifaceSymbol InterfaceSymbol)(
@@ -297,6 +349,7 @@ internal class SymbolMemberOverlay {
         initializers ImmutableDictionary[FieldSymbol, BoundExpression]
     ) {
         interfaceStaticFieldInitializers[ifaceSymbol] = initializers
+        ClearNeedsTypeMemo()
     }
 
     internal func TryGetStateMachineType(function FunctionSymbol)(HasValue bool, Value object?) {
@@ -308,6 +361,7 @@ internal class SymbolMemberOverlay {
 
     internal func SetStateMachineType(function FunctionSymbol, value object?) {
         stateMachineTypes[function] = StateMachineBox(value)
+        ClearNeedsTypeMemo()
     }
 
     internal func TryGetRuntimeAsyncEmitted(function FunctionSymbol)(HasValue bool, Value bool) {
@@ -319,6 +373,40 @@ internal class SymbolMemberOverlay {
 
     internal func SetRuntimeAsyncEmitted(function FunctionSymbol, value bool) {
         runtimeAsyncFlags[function] = value
+        ClearNeedsTypeMemo()
+    }
+
+    /// Copies bound-pass initializer and async-lowering state from a preceding fork's overlay when
+    /// a chained fork reuses that fork's (cref:BoundProgram) (#6426).
+    internal func CopyBoundStateFrom(source SymbolMemberOverlay) {
+        var copied = false
+        for pair in source.staticInitializers {
+            staticInitializers[pair.Key] = pair.Value
+            copied = true
+        }
+        for pair in source.structStaticFieldInitializers {
+            structStaticFieldInitializers[pair.Key] = pair.Value
+            copied = true
+        }
+        for pair in source.structInstanceFieldInitializers {
+            structInstanceFieldInitializers[pair.Key] = pair.Value
+            copied = true
+        }
+        for pair in source.interfaceStaticFieldInitializers {
+            interfaceStaticFieldInitializers[pair.Key] = pair.Value
+            copied = true
+        }
+        for pair in source.stateMachineTypes {
+            stateMachineTypes[pair.Key] = pair.Value
+            copied = true
+        }
+        for pair in source.runtimeAsyncFlags {
+            runtimeAsyncFlags[pair.Key] = pair.Value
+            copied = true
+        }
+        if copied {
+            ClearNeedsTypeMemo()
+        }
     }
 
     internal func UnwrapSymbol(symbol Symbol?) Symbol? {
@@ -995,7 +1083,32 @@ internal class SymbolMemberOverlay {
         if type == nil {
             return false
         }
-        let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+        if needsTypeMemo.TryGetValue(type, out var cached) {
+            return cached
+        }
+        if visited == nil {
+            let seen = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+            let result = NeedsTypeMaterializationCore(type, seen)
+            if result {
+                needsTypeMemo[type] = true
+            } else {
+                for visitedType in seen {
+                    needsTypeMemo[visitedType] = false
+                }
+            }
+            return result
+        }
+        let result = NeedsTypeMaterializationCore(type, visited)
+        if result {
+            needsTypeMemo[type] = true
+        }
+        return result
+    }
+
+    private func NeedsTypeMaterializationCore(type TypeSymbol, seen HashSet[TypeSymbol]) bool {
+        if needsTypeMemo.TryGetValue(type, out var cached) {
+            return cached
+        }
         if !seen.Add(type) {
             return false
         }

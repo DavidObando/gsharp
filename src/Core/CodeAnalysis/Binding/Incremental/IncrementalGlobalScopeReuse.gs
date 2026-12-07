@@ -93,7 +93,12 @@ internal shared class IncrementalGlobalScopeReuse {
     /// @param previousTree The file's syntax tree before the edit.
     /// @param updatedTree The file's freshly parsed syntax tree after the edit.
     /// @returns `true` when the edit was a supported body-only change and reuse was applied.
-    func TryRepointBodyOnlyEdit($scope BoundGlobalScope?, previousTree SyntaxTree?, updatedTree SyntaxTree?) bool {
+    func TryRepointBodyOnlyEdit(
+        $scope BoundGlobalScope?,
+        previousTree SyntaxTree?,
+        updatedTree SyntaxTree?,
+        allowPartialTypes bool = false
+    ) bool {
         if $scope == nil || previousTree == nil || updatedTree == nil {
             return false
         }
@@ -102,8 +107,12 @@ internal shared class IncrementalGlobalScopeReuse {
         if $scope.Previous != nil || $scope.HasNativeProtocols {
             return false
         }
+        let previousScan = SyntaxTreeDeclarationScan.Get(previousTree)
+        let updatedScan = SyntaxTreeDeclarationScan.Get(updatedTree)
+        previousScan.EnsureBodyFacts()
+        updatedScan.EnsureBodyFacts()
         // Inclusion can change declaration-time iterator classification inside an otherwise body-only edit.
-        if HasConditionalInclusion(previousTree) || HasConditionalInclusion(updatedTree) {
+        if previousScan.HasConditionalInclusion || updatedScan.HasConditionalInclusion {
             return false
         }
         let previousText SourceText? = previousTree.Text
@@ -117,10 +126,11 @@ internal shared class IncrementalGlobalScopeReuse {
         // #6178: top-level statements are supported only when both trees share their text, which successive
         // cuts of one prefix chain do (ADR-0225 D6.6). The bound global statements then keep valid spans
         // and the same text, and the skeleton check below proves that the statements did not change.
-        let sharesText = object.ReferenceEquals(previousText, updatedText) &&
+        let hasTopLevel = previousScan.HasTopLevelStatements || updatedScan.HasTopLevelStatements
+        let sharesText = hasTopLevel && object.ReferenceEquals(previousText, updatedText) &&
             ReusableGlobalStatements($scope, previousTree, updatedTree)
-        if ContainsUnsupportedConstruct(previousTree, allowTopLevelStatements: sharesText) ||
-            ContainsUnsupportedConstruct(updatedTree, allowTopLevelStatements: sharesText) {
+        if (hasTopLevel && !sharesText) ||
+            (!allowPartialTypes && (previousScan.HasPartialTypes || updatedScan.HasPartialTypes)) {
             return false
         }
         // Blank out every body-bearing member body and require everything else —
@@ -128,8 +138,8 @@ internal shared class IncrementalGlobalScopeReuse {
         // enum members, delegate signatures, struct/interface headers — to be
         // byte-identical. A signature edit, added/removed member, or any
         // non-body change makes the skeletons differ.
-        let previousSkeleton string? = BuildSkeleton(previousText, CollectBodySpans(previousTree))
-        let updatedSkeleton string? = BuildSkeleton(updatedText, CollectBodySpans(updatedTree))
+        let previousSkeleton string? = BuildSkeleton(previousText, previousScan.BodySpans)
+        let updatedSkeleton string? = BuildSkeleton(updatedText, updatedScan.BodySpans)
         if previousSkeleton == nil || updatedSkeleton == nil {
             return false
         }
@@ -148,18 +158,42 @@ internal shared class IncrementalGlobalScopeReuse {
         // Skeleton equality guarantees identical structure, hence identical
         // per-kind declaration counts and ordering. Build a positional map for
         // each declaration kind; defensively assert matching counts.
-        if !TryBuildPositionalMap[ImportSyntax](previousTree, updatedTree, out var importMap) ||
-            !TryBuildPositionalMap[FunctionDeclarationSyntax](previousTree, updatedTree, out var functionMap) ||
-            !TryBuildPositionalMap[StructDeclarationSyntax](previousTree, updatedTree, out var structMap) ||
-            !TryBuildPositionalMap[InterfaceDeclarationSyntax](previousTree, updatedTree, out var interfaceMap) ||
-            !TryBuildPositionalMap[ConstructorDeclarationSyntax](previousTree, updatedTree, out var constructorMap) ||
-            !TryBuildPositionalMap[DeinitDeclarationSyntax](previousTree, updatedTree, out var deinitMap) ||
-            !TryBuildPositionalMap[FieldDeclarationSyntax](previousTree, updatedTree, out var fieldMap) ||
-            !TryBuildPositionalMap[PropertyDeclarationSyntax](previousTree, updatedTree, out var propertyMap) ||
-            !TryBuildPositionalMap[EventDeclarationSyntax](previousTree, updatedTree, out var eventMap) ||
-            !TryBuildPositionalMap[EnumDeclarationSyntax](previousTree, updatedTree, out var enumMap) ||
-            !TryBuildPositionalMap[DelegateDeclarationSyntax](previousTree, updatedTree, out var delegateMap) ||
-            !TryBuildPositionalMap[TypeAliasDeclarationSyntax](previousTree, updatedTree, out var typeAliasMap) {
+        if !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Imports, updatedScan.Imports, out var importMap) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(
+            previousScan.Functions,
+            updatedScan.Functions,
+            out var functionMap
+        ) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Structs, updatedScan.Structs, out var structMap) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(
+            previousScan.Interfaces,
+            updatedScan.Interfaces,
+            out var interfaceMap
+        ) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(
+            previousScan.Constructors,
+            updatedScan.Constructors,
+            out var constructorMap
+        ) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Deinits, updatedScan.Deinits, out var deinitMap) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Fields, updatedScan.Fields, out var fieldMap) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(
+            previousScan.Properties,
+            updatedScan.Properties,
+            out var propertyMap
+        ) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Events, updatedScan.Events, out var eventMap) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(previousScan.Enums, updatedScan.Enums, out var enumMap) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(
+            previousScan.Delegates,
+            updatedScan.Delegates,
+            out var delegateMap
+        ) ||
+            !SyntaxTreeDeclarationScan.TryBuildMap(
+            previousScan.TypeAliases,
+            updatedScan.TypeAliases,
+            out var typeAliasMap
+        ) {
             return false
         }
         // Reusing the prior scope keeps the prior (signature-level) diagnostics
@@ -182,8 +216,10 @@ internal shared class IncrementalGlobalScopeReuse {
         // ---- Phase 1: gather every reused member whose backing syntax belongs
         // to the edited file, validating that each maps to a positional
         // counterpart. Nothing is mutated yet; on any unmapped member we bail.
+        let treeIndex = $scope.GetOrBuildTreeIndex()
+        let treeMembers = treeIndex.GetMembers(previousTree)
         let importsToRepoint = List[(Symbol ImportSymbol, Updated ImportSyntax)]()
-        for import_ in $scope.Imports {
+        for import_ in treeMembers.Imports {
             let declaration = import_.Declaration
             if declaration == nil || declaration.SyntaxTree != previousTree {
                 continue
@@ -194,7 +230,7 @@ internal shared class IncrementalGlobalScopeReuse {
             importsToRepoint.Add((import_, updated))
         }
         let functionsToRepoint = List[(Symbol FunctionSymbol, Updated FunctionDeclarationSyntax)]()
-        for function in EnumerateFunctionSymbols($scope) {
+        for function in treeMembers.Functions {
             let declaration FunctionDeclarationSyntax? = function.Declaration
             if declaration == nil || declaration.SyntaxTree != previousTree {
                 continue
@@ -205,29 +241,80 @@ internal shared class IncrementalGlobalScopeReuse {
             functionsToRepoint.Add((function, updated))
         }
         let structsToRepoint = List[(Symbol StructSymbol, Updated StructDeclarationSyntax)]()
-        for structSymbol in $scope.Structs {
-            let declaration StructDeclarationSyntax? = structSymbol.Declaration
-            if declaration == nil || declaration.SyntaxTree != previousTree {
-                continue
+        let partialStructsToRepoint = Dictionary[
+            StructSymbol,
+            List[(OldPart StructDeclarationSyntax, NewPart StructDeclarationSyntax)]
+        ](ReferenceEqualityComparer.Instance)
+        let partialInterfacesToRepoint = Dictionary[
+            InterfaceSymbol,
+            List[(OldPart InterfaceDeclarationSyntax, NewPart InterfaceDeclarationSyntax)]
+        ](ReferenceEqualityComparer.Instance)
+        if allowPartialTypes {
+            for pair in structMap {
+                let oldPart = pair.Key
+                let newPart = pair.Value
+                if !treeIndex.TryGetStructForPart(oldPart, out var structSym) || structSym == nil {
+                    continue
+                }
+                if structSym.Declaration is {} baseDecl {
+                    if baseDecl.PartialPartLocations.Length > 1 {
+                        if !partialStructsToRepoint.TryGetValue(structSym, out var partList) {
+                            partList = List[(StructDeclarationSyntax, StructDeclarationSyntax)]()
+                            partialStructsToRepoint.Add(structSym, partList)
+                        }
+                        partList.Add((oldPart, newPart))
+                    } else if object.ReferenceEquals(baseDecl.SyntaxTree, previousTree) {
+                        if !TryMapStruct(baseDecl, structMap, out var updated) {
+                            return false
+                        }
+                        structsToRepoint.Add((structSym, updated))
+                    }
+                }
             }
-            if !TryMapStruct(declaration, structMap, out var updated) {
-                return false
+        } else {
+            for structSymbol in treeMembers.Structs {
+                let declaration StructDeclarationSyntax? = structSymbol.Declaration
+                if declaration == nil || declaration.SyntaxTree != previousTree {
+                    continue
+                }
+                if !TryMapStruct(declaration, structMap, out var updated) {
+                    return false
+                }
+                structsToRepoint.Add((structSymbol, updated))
             }
-            structsToRepoint.Add((structSymbol, updated))
         }
         let interfacesToRepoint = List[(Symbol InterfaceSymbol, Updated InterfaceDeclarationSyntax)]()
-        for interfaceSymbol in $scope.Interfaces {
-            let declaration InterfaceDeclarationSyntax? = interfaceSymbol.Declaration
-            if declaration == nil || declaration.SyntaxTree != previousTree {
-                continue
+        if allowPartialTypes {
+            for pair in interfaceMap {
+                let oldPart = pair.Key
+                let newPart = pair.Value
+                if !treeIndex.TryGetInterfaceForPart(oldPart, out var ifaceSym) || ifaceSym == nil {
+                    continue
+                }
+                if ifaceSym.Declaration.PartialPartLocations.Length > 1 {
+                    if !partialInterfacesToRepoint.TryGetValue(ifaceSym, out var partList) {
+                        partList = List[(InterfaceDeclarationSyntax, InterfaceDeclarationSyntax)]()
+                        partialInterfacesToRepoint.Add(ifaceSym, partList)
+                    }
+                    partList.Add((oldPart, newPart))
+                } else if object.ReferenceEquals(ifaceSym.Declaration.SyntaxTree, previousTree) {
+                    interfacesToRepoint.Add((ifaceSym, newPart))
+                }
             }
-            if !interfaceMap.TryGetValue(declaration, out var updated) {
-                return false
+        } else {
+            for interfaceSymbol in treeMembers.Interfaces {
+                let declaration InterfaceDeclarationSyntax? = interfaceSymbol.Declaration
+                if declaration == nil || declaration.SyntaxTree != previousTree {
+                    continue
+                }
+                if !interfaceMap.TryGetValue(declaration, out var updated) {
+                    return false
+                }
+                interfacesToRepoint.Add((interfaceSymbol, updated))
             }
-            interfacesToRepoint.Add((interfaceSymbol, updated))
         }
         let enumsToRepoint = List[(Symbol EnumSymbol, Updated EnumDeclarationSyntax)]()
-        for enumSymbol in $scope.Enums {
+        for enumSymbol in treeMembers.Enums {
             let declaration EnumDeclarationSyntax? = enumSymbol.Declaration
             if declaration == nil || declaration.SyntaxTree != previousTree {
                 continue
@@ -238,7 +325,7 @@ internal shared class IncrementalGlobalScopeReuse {
             enumsToRepoint.Add((enumSymbol, updated))
         }
         let delegatesToRepoint = List[(Symbol DelegateTypeSymbol, Updated DelegateDeclarationSyntax)]()
-        for delegateSymbol in $scope.Delegates {
+        for delegateSymbol in treeMembers.Delegates {
             let declaration DelegateDeclarationSyntax? = delegateSymbol.Declaration
             if declaration == nil || declaration.SyntaxTree != previousTree {
                 continue
@@ -249,7 +336,7 @@ internal shared class IncrementalGlobalScopeReuse {
             delegatesToRepoint.Add((delegateSymbol, updated))
         }
         let typeAliasesToRepoint = List[(Symbol TypeAliasSymbol, Updated TypeAliasDeclarationSyntax)]()
-        for aliasSymbol in $scope.DeclaredTypeAliases {
+        for aliasSymbol in treeMembers.TypeAliases {
             let declaration TypeAliasDeclarationSyntax? = aliasSymbol.Declaration
             if declaration == nil || declaration.SyntaxTree != previousTree {
                 continue
@@ -279,7 +366,7 @@ internal shared class IncrementalGlobalScopeReuse {
                 }
                 globalMap[before] = after
             }
-            for variable in $scope.Variables {
+            for variable in treeMembers.Variables {
                 if variable.DeclaringSyntax is not{} declaration || declaration.SyntaxTree != previousTree {
                     continue
                 }
@@ -309,7 +396,7 @@ internal shared class IncrementalGlobalScopeReuse {
                 Raise BlockStatementSyntax?
             )
         ]()
-        for structSymbol in $scope.Structs {
+        for structSymbol in treeMembers.MemberBearingStructs {
             for field in structSymbol.Fields.Concat(structSymbol.StaticFields).Concat(structSymbol.ConstFields) {
                 let declaration SyntaxNode? = field.Declaration
                 if declaration == nil || declaration.SyntaxTree != previousTree {
@@ -394,7 +481,7 @@ internal shared class IncrementalGlobalScopeReuse {
                 eventsToRepoint.Add((ev, updated, newAdd, newRemove, newRaise))
             }
         }
-        for interfaceSymbol in $scope.Interfaces {
+        for interfaceSymbol in treeMembers.MemberBearingInterfaces {
             for field in interfaceSymbol.StaticFields.Concat(interfaceSymbol.ConstFields) {
                 let declaration SyntaxNode? = field.Declaration
                 if declaration == nil || declaration.SyntaxTree != previousTree {
@@ -489,11 +576,42 @@ internal shared class IncrementalGlobalScopeReuse {
             symbol.RaiseBodySyntax = raise
         }
         for (symbol, updated) in structsToRepoint {
+            let oldDecl = symbol.Declaration
             symbol.RepointDeclaration(updated)
+            if oldDecl != nil {
+                treeIndex.UpdateStructDeclarationMapping(oldDecl, updated, symbol, oldDecl, updated)
+            }
         }
         for (symbol, updated) in interfacesToRepoint {
+            let oldDecl = symbol.Declaration
             symbol.RepointDeclaration(updated)
+            treeIndex.UpdateInterfaceDeclarationMapping(oldDecl, updated, symbol, oldDecl, updated)
         }
+        for kv in partialStructsToRepoint {
+            let structSym = kv.Key
+            let parts = kv.Value
+            if structSym.Declaration is {} oldMerged && parts.Count > 0 {
+                let updatedMerged = IncrementalForkPlanner.BuildUpdatedPartialStructDeclaration(oldMerged, parts)
+                structSym.RepointDeclaration(updatedMerged)
+                for (oldPart, newPart) in parts {
+                    treeIndex.UpdateStructDeclarationMapping(oldMerged, updatedMerged, structSym, oldPart, newPart)
+                }
+            }
+        }
+        for kv in partialInterfacesToRepoint {
+            let ifaceSym = kv.Key
+            let parts = kv.Value
+            if parts.Count > 0 {
+                let oldMerged = ifaceSym.Declaration
+                let updatedMerged = IncrementalForkPlanner.BuildUpdatedPartialInterfaceDeclaration(oldMerged, parts)
+                ifaceSym.RepointDeclaration(updatedMerged)
+                for (oldPart, newPart) in parts {
+                    treeIndex.UpdateInterfaceDeclarationMapping(oldMerged, updatedMerged, ifaceSym, oldPart, newPart)
+                }
+            }
+        }
+        treeIndex.RepointTree(previousTree, updatedTree)
+        $scope.RepointCachedParentScopeImports(previousTree, updatedTree)
         return true
     }
 
@@ -655,7 +773,11 @@ internal shared class IncrementalGlobalScopeReuse {
         return false
     }
 
-    private func ContainsUnsupportedConstruct(tree SyntaxTree, allowTopLevelStatements bool) bool {
+    private func ContainsUnsupportedConstruct(
+        tree SyntaxTree,
+        allowTopLevelStatements bool,
+        allowPartialTypes bool = false
+    ) bool {
         for node in Descendants(tree.Root) {
             // Top-level statements feed the synthesized <Main>$ entry-point body,
             // which is bound from BoundGlobalScope.Statements rather than from a
@@ -668,13 +790,10 @@ internal shared class IncrementalGlobalScopeReuse {
 
             // ADR-0144: a `partial` type's symbol is bound from ONE synthetic
             // declaration that PartialTypeMerger builds by merging every part
-            // (across files) during the full bind. The body-only positional
-            // re-point maps this file's raw declarations onto reused symbols, so
-            // a raw partial part cannot be re-pointed onto the merged symbol
-            // soundly (and the sibling parts in other files are not represented
-            // here). Fall back to a full rebuild for any file containing a
-            // partial part.
-            if (
+            // (across files) during the full bind. Unless [`allowPartialTypes`](paramref)
+            // is set (prefix-bind chains, #6426), fall back to a full rebuild or fork.
+            if !allowPartialTypes &&
+                (
                 node is StructDeclarationSyntax and
                     {IsPartial: true} or
                     InterfaceDeclarationSyntax and
