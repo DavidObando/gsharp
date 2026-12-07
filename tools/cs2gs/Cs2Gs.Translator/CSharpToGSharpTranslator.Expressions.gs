@@ -11224,9 +11224,29 @@ partial class CSharpToGSharpTranslator {
             ) {
                 node = node!!.Parent
             }
-            if !(node!!.Parent is MemberAccessExpressionSyntax{Expression: var receiver} member) ||
-                receiver != node ||
-                member.Parent is not InvocationExpressionSyntax filteringInvocation ||
+            var filteringInvocation InvocationExpressionSyntax? = nil
+            var isStaticCall = false
+            if node!!.Parent is MemberAccessExpressionSyntax{Expression: var receiver} member &&
+                receiver == node &&
+                member.Parent is InvocationExpressionSyntax fluentCall {
+                filteringInvocation = fluentCall
+            } else if node!!.Parent is ArgumentSyntax sourceArg &&
+                sourceArg.Expression == node &&
+                sourceArg.Parent is ArgumentListSyntax{Parent: InvocationExpressionSyntax staticCall} {
+                let isFirstSourceArg = if this
+                    .context
+                    .SemanticModel
+                    .GetOperation(sourceArg) is IArgumentOperation{Parameter: {} sourceParam} {
+                    sourceParam.Ordinal == 0
+                } else {
+                    sourceArg.NameColon == nil && staticCall.ArgumentList.Arguments.IndexOf(sourceArg) == 0
+                }
+                if isFirstSourceArg {
+                    filteringInvocation = staticCall
+                    isStaticCall = true
+                }
+            }
+            if filteringInvocation == nil ||
                 this.context.GetSymbolInfo(filteringInvocation).Symbol is not IMethodSymbol method {
                 return false
             }
@@ -11245,6 +11265,26 @@ partial class CSharpToGSharpTranslator {
             if method.Name == "OfType" {
                 return true
             }
+            let predicateArg ArgumentSyntax? = if isStaticCall {
+                filteringInvocation
+                    .ArgumentList
+                    .Arguments
+                    .FirstOrDefault(
+                    (arg ArgumentSyntax) -> this
+                        .context
+                        .SemanticModel
+                        .GetOperation(arg) is IArgumentOperation{Parameter: {Ordinal: 1}}
+                ) ??
+                    (
+                    if filteringInvocation.ArgumentList.Arguments.Count >= 2 {
+                        filteringInvocation.ArgumentList.Arguments[1]
+                    } else {
+                        default(ArgumentSyntax?)
+                    }
+                )
+            } else {
+                filteringInvocation.ArgumentList.Arguments.FirstOrDefault()
+            }
             // A terminal quantifier can observe nil through a type pattern just
             // as a filter can. Asserting the preceding selector loses that input.
             if method.Name is not(
@@ -11262,11 +11302,7 @@ partial class CSharpToGSharpTranslator {
                     "Count" or
                     "LongCount"
             ) ||
-                filteringInvocation
-                .ArgumentList
-                .Arguments
-                .FirstOrDefault()
-                ?.Expression is not AnonymousFunctionExpressionSyntax predicate {
+                Unparenthesize(predicateArg?.Expression) is not AnonymousFunctionExpressionSyntax predicate {
                 return false
             }
             let parameter Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax? = switch predicate {
@@ -25611,7 +25647,27 @@ partial class CSharpToGSharpTranslator {
             if current!!.Parent is not ArgumentSyntax argument ||
                 argument.Expression != current ||
                 argument.Parent?.Parent is not InvocationExpressionSyntax invocation ||
-                !this.IsGenericSelectorResultArgument(argument, lambda) {
+                !this.TryResolveGenericSelectorParameter(argument, lambda, out var selectorParam) {
+                return false
+            }
+            let openSelectorParam = selectorParam!!.OriginalDefinition
+            let selectorDelegateType ITypeSymbol = if openSelectorParam.IsParams {
+                GetParamsElementType(openSelectorParam) ?? openSelectorParam.Type
+            } else {
+                openSelectorParam.Type
+            }
+            if GetDelegateInvokeMethod(selectorDelegateType) is {} selectorInvoke &&
+                GetEffectiveReturnType(
+                selectorInvoke.ReturnType,
+                lambda.AsyncKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsyncKeyword)
+            ) is ITypeParameterSymbol selectorReturnTp &&
+                this.ResultSinkRejectsPromotion(
+                invocation,
+                selectorReturnTp,
+                "",
+                this.context.SemanticModel,
+                this.ObliviousContainerFlowState()
+            ) {
                 return false
             }
             current = invocation
@@ -25839,7 +25895,14 @@ partial class CSharpToGSharpTranslator {
         private func IsGenericSelectorResultArgument(
             argument ArgumentSyntax,
             lambda AnonymousFunctionExpressionSyntax
+        ) bool -> this.TryResolveGenericSelectorParameter(argument, lambda, out _)
+
+        private func TryResolveGenericSelectorParameter(
+            argument ArgumentSyntax,
+            lambda AnonymousFunctionExpressionSyntax,
+            out resolvedParameter IParameterSymbol?
         ) bool {
+            resolvedParameter = nil
             var parameter IParameterSymbol? = (
                 this.context.SemanticModel.GetOperation(argument) as IArgumentOperation
             )?.Parameter
@@ -25860,12 +25923,16 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return false
             }
-            return parameter?.ContainingSymbol is IMethodSymbol method &&
-                ReturnsGenericSelectorResult(
+            if parameter?.ContainingSymbol is not IMethodSymbol method ||
+                !ReturnsGenericSelectorResult(
                 method.OriginalDefinition,
                 parameter.Ordinal,
                 lambda.AsyncKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsyncKeyword)
-            )
+            ) {
+                return false
+            }
+            resolvedParameter = parameter
+            return true
         }
 
         private func FindResultLambda(
