@@ -1,0 +1,381 @@
+// <copyright file="Issue6422OahuNightlyTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package Cs2Gs.Tests
+
+import Cs2Gs.CodeModel.Printing
+import Cs2Gs.Pipeline
+import Cs2Gs.Translator
+import Cs2Gs.Translator.Loading
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
+import System
+import System.Collections.Generic
+import System.IO
+import System.Linq
+import System.Text
+import Xunit
+
+/// Issue #6422: regression coverage for oblivious EF entity selector lambdas
+/// flowing into fixed non-null dependency sinks (`Oahu.Data` -> `Oahu.Foundation`)
+/// while preserving nullable inference for promotable, null-filtered, and
+/// nullable-annotated sinks.
+open class Issue6422OahuNightlyTests {
+    @Fact
+    func EfEntitySelector_FlowingToFixedNonNullDependencySinks_CompilesVerifiesAndRuns() {
+        let foundationSource = `using System.Collections.Generic;
+using System.Linq;
+
+namespace Foundation6422
+{
+    public static class ExString
+    {
+        public static string FirstEtAl(this IEnumerable<string> values, string separator = "; ")
+        {
+            if (values is null) return null;
+            var list = values.ToList();
+            if (list.Count == 0) return null;
+            return list.Count > 1 ? $"{list[0]}{separator}..." : list[0];
+        }
+
+        public static string Combine(this IEnumerable<string> values, string separator = "; ")
+        {
+            if (values is null) return null;
+            return string.Join(separator, values);
+        }
+
+        public static string TakeList(List<string> items) => string.Join("|", items);
+    }
+}
+`
+        let dataSource = `using System;
+using System.Collections.Generic;
+using System.Linq;
+using Foundation6422;
+
+namespace Microsoft.EntityFrameworkCore
+{
+    public abstract class DbContext { }
+    public abstract class DbSet<TEntity> : IQueryable<TEntity> where TEntity : class
+    {
+        public abstract Type ElementType { get; }
+        public abstract System.Linq.Expressions.Expression Expression { get; }
+        public abstract IQueryProvider Provider { get; }
+        public abstract IEnumerator<TEntity> GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+}
+
+namespace Data6422
+{
+    using Microsoft.EntityFrameworkCore;
+
+    public class Author
+    {
+        public string Name { get; set; }
+    }
+
+    public class Genre
+    {
+        public string Name { get; set; }
+    }
+
+    public class Rung
+    {
+        public Genre Genre { get; set; }
+    }
+
+    public class Book
+    {
+        public ICollection<Author> Authors { get; } = new List<Author>();
+        public ICollection<Rung> Rungs { get; } = new List<Rung>();
+
+        public string Author => Authors?.Select(a => a.Name).FirstEtAl();
+        public string MultiAuthors => Authors?.Select(a => a.Name).Combine();
+        public string LadderText => Rungs.Select(r => r.Genre.Name).Combine(" - ");
+        public string StaticArg => ExString.FirstEtAl(Authors.Select(a => a.Name));
+        public string DistinctChain => Authors.Select(a => a.Name).Distinct().FirstEtAl();
+        public string ListChain => ExString.TakeList(Authors.Select(a => a.Name).ToList());
+        public string CtorChain => ExString.TakeList(new List<string>(Authors.Select(a => a.Name)));
+        public string CondChain => Authors.Select(a => a.Name)?.FirstEtAl();
+    }
+
+    public class BooksDbContext : DbContext
+    {
+        public DbSet<Author> Authors { get; set; }
+        public DbSet<Genre> Genres { get; set; }
+        public DbSet<Rung> Rungs { get; set; }
+        public DbSet<Book> Books { get; set; }
+    }
+
+    public static class Runner
+    {
+        public static string Run()
+        {
+            var book = new Book();
+            book.Authors.Add(new Author { Name = "Ada" });
+            book.Authors.Add(new Author { Name = "Grace" });
+            book.Rungs.Add(new Rung { Genre = new Genre { Name = "SciFi" } });
+            book.Rungs.Add(new Rung { Genre = new Genre { Name = "Classic" } });
+            return string.Join(
+                "/",
+                book.Author,
+                book.MultiAuthors,
+                book.LadderText,
+                book.StaticArg,
+                book.DistinctChain,
+                book.ListChain,
+                book.CtorChain,
+                book.CondChain
+            );
+        }
+    }
+}
+`
+        let foundationProject = LoadProject(foundationSource, "Foundation6422", NullableContextOptions.Disable, nil)
+        let foundationDoc = Assert.Single(foundationProject.Documents)
+        let foundationCtx = TranslationContext(
+            foundationProject.Compilation,
+            foundationDoc.SemanticModel,
+            foundationDoc.FilePath
+        )
+        let foundationPrinted = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(foundationDoc, foundationCtx)
+        )
+        Assert.DoesNotContain(
+            foundationCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        let foundationRef = EmitPeReference(foundationProject)
+        let dataProject = LoadProject(
+            dataSource,
+            "Data6422",
+            NullableContextOptions.Disable,
+            []MetadataReference{foundationRef}
+        )
+        let dataDoc = Assert.Single(dataProject.Documents)
+        let dataCtx = TranslationContext(
+            dataProject.Compilation,
+            dataDoc.SemanticModel,
+            dataDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{foundationProject.Compilation}
+        )
+        let dataPrinted = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(dataDoc, dataCtx))
+        Assert.DoesNotContain(
+            dataCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.Contains("a.Name!!", dataPrinted, StringComparison.Ordinal)
+        Assert.Contains("r.Genre!!.Name!!", dataPrinted, StringComparison.Ordinal)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6422-e2e", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let foundationGs = Path.Combine(workDir, "Foundation6422.gs")
+            let foundationDll = Path.Combine(workDir, "Foundation6422.dll")
+            let dataGs = Path.Combine(workDir, "Data6422.gs")
+            let dataDll = Path.Combine(workDir, "Data6422.dll")
+            File.WriteAllText(foundationGs, foundationPrinted)
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Foundation6422",
+                    "/out:" + foundationDll,
+                    foundationGs
+                },
+                foundationPrinted
+            )
+            let foundationVerified = IlVerifyRunner().Verify(foundationDll)
+            Assert.True(foundationVerified.Status == IlVerifyStatus.Passed, foundationVerified.Output)
+            Assert.Empty(foundationVerified.Errors)
+
+            let appSource = dataPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            File.WriteAllText(dataGs, appSource)
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Data6422",
+                    "/reference:" + foundationDll,
+                    "/out:" + dataDll,
+                    dataGs
+                },
+                appSource
+            )
+            let dataVerified = IlVerifyRunner().Verify(dataDll)
+            Assert.True(dataVerified.Status == IlVerifyStatus.Passed, dataVerified.Output)
+            Assert.Empty(dataVerified.Errors)
+
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{dataDll}, appSource))
+                .Trim()
+            Assert.Equal("Ada; .../Ada; Grace/SciFi - Classic/Ada; .../Ada; .../Ada|Grace/Ada|Grace/Ada; ...", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func EfEntitySelector_PromotableNullFilteredAndAnnotatedSinks_StayUnassertedAndPreserveNull() {
+        let source = `using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Microsoft.EntityFrameworkCore
+{
+    public abstract class DbContext { }
+    public abstract class DbSet<TEntity> : IQueryable<TEntity> where TEntity : class
+    {
+        public abstract Type ElementType { get; }
+        public abstract System.Linq.Expressions.Expression Expression { get; }
+        public abstract IQueryProvider Provider { get; }
+        public abstract IEnumerator<TEntity> GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+}
+
+namespace Data6422Positive
+{
+    using Microsoft.EntityFrameworkCore;
+
+    public class Author
+    {
+        public string Name { get; set; }
+    }
+
+    public class Book
+    {
+        public ICollection<Author> Authors { get; } = new List<Author>();
+
+        public List<string> ReadNames() => Authors.Select(a => a.Name).ToList();
+
+        public string[] FilteredNames() =>
+            Authors?.Select(a => a.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToArray() ?? Array.Empty<string>();
+
+        public string JoinedNames() => string.Join(",", Authors.Select(a => a.Name));
+    }
+
+    public class BooksDbContext : DbContext
+    {
+        public DbSet<Author> Authors { get; set; }
+        public DbSet<Book> Books { get; set; }
+    }
+
+    public static class Runner
+    {
+        public static string Run()
+        {
+            var book = new Book();
+            book.Authors.Add(new Author { Name = null });
+            book.Authors.Add(new Author { Name = "Ada" });
+            var names = book.ReadNames();
+            var filtered = book.FilteredNames();
+            var joined = book.JoinedNames();
+            return $"{names.Count}:{(names[0] == null ? "nil" : names[0])}|{filtered.Length}:{filtered[0]}|{joined}";
+        }
+    }
+}
+`
+        let project = LoadProject(source, "Data6422Positive", NullableContextOptions.Disable, nil)
+        let doc = Assert.Single(project.Documents)
+        let ctx = TranslationContext(project.Compilation, doc.SemanticModel, doc.FilePath)
+        let printed = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(doc, ctx))
+        Assert.DoesNotContain(
+            ctx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.DoesNotContain("a.Name!!", printed, StringComparison.Ordinal)
+        Assert.Contains("func ReadNames() List[string?]", printed, StringComparison.Ordinal)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6422-pos", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let gsPath = Path.Combine(workDir, "Data6422Positive.gs")
+            let dllPath = Path.Combine(workDir, "Data6422Positive.dll")
+            let appSource = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            File.WriteAllText(gsPath, appSource)
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Data6422Positive",
+                    "/out:" + dllPath,
+                    gsPath
+                },
+                appSource
+            )
+            let verified = IlVerifyRunner().Verify(dllPath)
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{dllPath}, appSource))
+                .Trim()
+            Assert.Equal("2:nil|1:Ada|,Ada", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    shared {
+        private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
+            let peStream = MemoryStream()
+            let emitResult = project.Compilation.Emit(peStream)
+            Assert.True(
+                emitResult.Success,
+                "PE emit must succeed: " + string.Join(Environment.NewLine, emitResult.Diagnostics)
+            )
+            return MetadataReference.CreateFromImage(peStream.ToArray())
+        }
+
+        private func LoadProject(
+            source string,
+            assemblyName string,
+            nullable NullableContextOptions,
+            extraReferences IReadOnlyList[MetadataReference]?
+        ) LoadedCSharpProject {
+            let references IReadOnlyList[MetadataReference] = if extraReferences == nil {
+                CSharpProjectLoader.RuntimeReferences()
+            } else {
+                cast[IReadOnlyList[MetadataReference]](
+                    CSharpProjectLoader.RuntimeReferences().Concat(extraReferences).ToList()
+                )
+            }
+            let baseProject = CSharpProjectLoader.LoadInMemory(
+                [](string, source string){(assemblyName + ".cs", source)},
+                references,
+                assemblyName
+            )
+            let project = if nullable == NullableContextOptions.Disable {
+                baseProject
+            } else {
+                let enabledComp = baseProject.Compilation.WithOptions(
+                    baseProject.Compilation.Options.WithNullableContextOptions(nullable)
+                )
+                let doc = Assert.Single(baseProject.Documents)
+                let tree = doc.SyntaxTree
+                LoadedCSharpProject(
+                    enabledComp,
+                    []LoadedDocument{LoadedDocument(doc.FilePath, tree, enabledComp.GetSemanticModel(tree))},
+                    enabledComp.GetDiagnostics()
+                )
+            }
+            Assert.True(
+                project.BoundWithoutErrors,
+                "$assemblyName should bind with no C# errors: " + string.Join(
+                    Environment.NewLine,
+                    project.ErrorDiagnostics
+                )
+            )
+            return project
+        }
+    }
+}

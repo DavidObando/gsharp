@@ -25614,6 +25614,18 @@ partial class CSharpToGSharpTranslator {
                 !this.IsGenericSelectorResultArgument(argument, lambda) {
                 return false
             }
+            if this.context.SemanticModel.GetOperation(argument) is IArgumentOperation{Parameter: {} selectorParam} &&
+                GetDelegateInvokeMethod(selectorParam.OriginalDefinition.Type) is {} selectorInvoke &&
+                selectorInvoke.ReturnType is ITypeParameterSymbol selectorReturnTp &&
+                this.ResultSinkRejectsPromotion(
+                invocation,
+                selectorReturnTp,
+                "",
+                this.context.SemanticModel,
+                this.ObliviousContainerFlowState()
+            ) {
+                return false
+            }
             current = invocation
             while true {
                 if (
