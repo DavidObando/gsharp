@@ -873,6 +873,68 @@ public shared class P {
         }
     }
 
+    @Fact
+    func Round9Regressions_AllThreeReviewFindings() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let extIndexerPath = CompileCSharp15Fixture(scratchDir, "ExtMultiIndexerRound9", `namespace DirectRef {
+    public static class MultiExtShadowExt {
+        extension(MultiExtShadowHost h) {
+            public int this[int a, int b] { get => 9; set { } }
+        }
+    }
+}`, []string{refPath})
+        let source = `package Probe
+
+import DirectRef
+
+public func (x IConstrainedHost) Work(n int32) int32 -> 1
+
+public shared class P {
+    public func AnnotatedRead() int32 -> AnnotatedIndexerApi.Get()[0]
+    public func AnnotatedWrite() {
+        AnnotatedIndexerApi.Get()[0] = 1
+    }
+    public func MultiShadowWrite(d MultiShadowDerived) {
+        d[0, 0] = 1
+    }
+    public func MultiShadowCompound(d MultiShadowDerived) {
+        d[0, 0] += 1
+    }
+    public func MultiExtBlockedWrite(h MultiExtShadowHost) {
+        h[0, 0] = 1
+    }
+    public func ConstrainedCall[T IConstrainedHost](x T) int32 -> x.Work(1)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath, extIndexerPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round9.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        let dump = string.Join(
+            Environment.NewLine,
+            errors.Select((d GSharpDiagnostic) -> d.Id + " L" + d.Location.StartLine.ToString() + ": " + d.Message)
+        )
+        // Broken lines MUST report GS0647:
+        // 7: AnnotatedIndexerApi.Get()[0] read on NullabilityAnnotatedTypeSymbol receiver
+        // 9: AnnotatedIndexerApi.Get()[0] = 1 write on NullabilityAnnotatedTypeSymbol receiver
+        // 12: d[0, 0] = 1 shadowed multi-index assignment
+        // 15: d[0, 0] += 1 shadowed multi-index compound assignment
+        // 18: h[0, 0] = 1 unavailable multi-index setter blocking competing extension indexer
+        // 20: x.Work(1) constrained type-parameter call with missing generic constraint
+        for expectedLine in[]int32{7, 9, 12, 15, 18, 20} {
+            Assert.True(
+                errors.Any(
+                    (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                        d.Location.StartLine == expectedLine &&
+                        d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+                ),
+                "Missing GS0647 on line " + expectedLine.ToString() + ":\n" + dump
+            )
+        }
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -1115,6 +1177,29 @@ namespace DirectRef {
     public sealed class IdxArgHost {
         public int this[System.IDisposable d] { get => 1; set { } }
         public int this[System.IDisposable d, int k] { get => 1; set { } }
+    }
+    public class AnnotShadowBase<T> {
+        public int this[int i] { get => 1; set { } }
+    }
+    public sealed class AnnotShadowDerived<T> : AnnotShadowBase<T> {
+        public new SyntaxToken this[int i] { get => default; set { } }
+    }
+    public static class AnnotatedIndexerApi {
+#nullable enable
+        public static AnnotShadowDerived<string?> Get() => new AnnotShadowDerived<string?>();
+#nullable disable
+    }
+    public class MultiShadowBase {
+        public int this[int a, int b] { get => 1; set { } }
+    }
+    public sealed class MultiShadowDerived : MultiShadowBase {
+        public new SyntaxToken this[int a, int b] { get => default; set { } }
+    }
+    public sealed class MultiExtShadowHost {
+        public SyntaxToken this[int a, int b] { get => default; set { } }
+    }
+    public interface IConstrainedHost {
+        int Work<U>(U value) where U : IBaseContract;
     }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;

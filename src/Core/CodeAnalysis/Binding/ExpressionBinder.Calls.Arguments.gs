@@ -5240,6 +5240,18 @@ internal partial class ExpressionBinder {
         }
         let candidates = List[MethodInfo](MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(clrType, methodName))
         if candidates.Count == 0 {
+            if TryReportMissingAssemblyReferenceForMember(
+                ce.Location,
+                clrType,
+                methodName,
+                isStatic: false,
+                callArgCount: arguments.Length,
+                explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                includeDataMembers: true
+            ) {
+                result = BoundErrorExpression(ce)
+                return true
+            }
             return false
         }
         CallCandidateRecorder.RecordMethods(candidates, constraintType)
@@ -5346,10 +5358,72 @@ internal partial class ExpressionBinder {
             return true
         }
         if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved {
+            if resolution.MissingAssemblyReference is {} constrainedMissingRef {
+                Diagnostics.ReportMissingAssemblyReference(
+                    ce.Location,
+                    constrainedMissingRef.TypeName,
+                    constrainedMissingRef.AssemblyName
+                )
+                result = BoundErrorExpression(ce)
+                return true
+            }
+            if resolution.MissingConstraintMethod != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                resolution.MissingConstraintMethod,
+                $scope.References,
+                out var constrainedMissingConstraint
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    ce.Location,
+                    constrainedMissingConstraint.TypeName,
+                    constrainedMissingConstraint.AssemblyName
+                )
+                result = BoundErrorExpression(ce)
+                return true
+            }
+            if resolution.MissingArgumentHierarchyType != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                resolution.MissingArgumentHierarchyType,
+                $scope.References,
+                out var constrainedMissingArgHierarchy
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    ce.Location,
+                    constrainedMissingArgHierarchy.TypeName,
+                    constrainedMissingArgHierarchy.AssemblyName
+                )
+                result = BoundErrorExpression(ce)
+                return true
+            }
+            if TryReportMissingAssemblyReferenceForMember(
+                ce.Location,
+                clrType,
+                methodName,
+                isStatic: false,
+                callArgCount: arguments.Length,
+                explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                includeDataMembers: true
+            ) {
+                result = BoundErrorExpression(ce)
+                return true
+            }
             return false
         }
         if resolution.Best is not{} method {
             return false
+        }
+        if TryReportMissingAssemblyReferenceForMember(
+            ce.Location,
+            clrType,
+            methodName,
+            isStatic: false,
+            callArgCount: arguments.Length,
+            explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+            checkHierarchy: false,
+            maxLevel: method.DeclaringType
+        ) {
+            result = BoundErrorExpression(ce)
+            return true
         }
         let parameters = method.GetParameters()
         let symbolicMethodTypeArgs = recoverTypeArgSymbols(method, resolution.IsExpanded)

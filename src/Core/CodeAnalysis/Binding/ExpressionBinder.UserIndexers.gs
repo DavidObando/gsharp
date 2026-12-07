@@ -1153,6 +1153,12 @@ internal partial class ExpressionBinder {
                 bindValueForRecovery(protElementType)
                 return BoundErrorExpression(nil)
             }
+            if outcome != ClrIndexerResolutionOutcome.Ambiguous &&
+                outcome != ClrIndexerResolutionOutcome.MissingAssemblyReference &&
+                TryReportMissingApplicableInstanceIndexer(location, target, clrTarget, boundArgs.Length) {
+                bindValueForRecovery(TypeSymbol.Error)
+                return BoundErrorExpression(nil)
+            }
             if deferNoneApplicable && outcome == ClrIndexerResolutionOutcome.NoneApplicable {
                 deferredOutcome = outcome
                 deferredBoundArguments = boundArgs
@@ -1162,6 +1168,16 @@ internal partial class ExpressionBinder {
                 deferredBoundArguments = boundArgs
                 return default(BoundErrorExpression?)
             }
+            return BoundErrorExpression(nil)
+        }
+        if TryReportMissingApplicableInstanceIndexer(
+            location,
+            target,
+            clrTarget,
+            boundArgs.Length,
+            maxLevel: indexer.DeclaringType
+        ) {
+            bindValueForRecovery(TypeSymbol.Error)
             return BoundErrorExpression(nil)
         }
         var elementType = if target.Type is ImportedTypeSymbol importedTarget {

@@ -2999,6 +2999,15 @@ internal partial class ExpressionBinder {
                     out var resolvedIdxArgs
                 )
                 if outcome == ClrIndexerResolutionOutcome.Resolved {
+                    if TryReportMissingApplicableInstanceIndexer(
+                        indexSyntax.Location,
+                        target,
+                        clrConstraintType,
+                        1,
+                        maxLevel: idxProp!!.DeclaringType
+                    ) {
+                        return BoundErrorExpression.WithFailedOperands(target, cachedBoundIndexArg)
+                    }
                     if ClrMemberVisibility.GetVisibleGetter(
                         idxProp!!,
                         CanAccessInternalsOf(idxProp!!.DeclaringType)
@@ -3042,6 +3051,15 @@ internal partial class ExpressionBinder {
                 out var resolvedIdxArgsAnnot
             )
             if outcome == ClrIndexerResolutionOutcome.Resolved {
+                if TryReportMissingApplicableInstanceIndexer(
+                    indexSyntax.Location,
+                    target,
+                    clrAnnotIdx,
+                    1,
+                    maxLevel: idxPropAnnot!!.DeclaringType
+                ) {
+                    return BoundErrorExpression.WithFailedOperands(target, cachedBoundIndexArg)
+                }
                 // A successful CLR indexer resolution establishes a non-null property.
                 if ClrMemberVisibility.GetVisibleGetter(
                     idxPropAnnot!!,
@@ -4306,6 +4324,18 @@ internal partial class ExpressionBinder {
                     out var resolvedIdxArgs
                 )
                 if outcome == ClrIndexerResolutionOutcome.Resolved {
+                    if TryReportMissingApplicableInstanceIndexer(
+                        indexSyntax.Location,
+                        target,
+                        clrConstraintType,
+                        1,
+                        maxLevel: idxProp!!.DeclaringType
+                    ) {
+                        if valueSyntax != nil {
+                            let _ = BindExpression(valueSyntax)
+                        }
+                        return BoundErrorExpression(nil)
+                    }
                     if ClrMemberVisibility.GetVisibleSetter(
                         idxProp!!,
                         CanAccessInternalsOf(idxProp!!.DeclaringType)
@@ -4347,6 +4377,18 @@ internal partial class ExpressionBinder {
                 out var resolvedIdxArgsAnnotWr
             )
             if outcome == ClrIndexerResolutionOutcome.Resolved {
+                if TryReportMissingApplicableInstanceIndexer(
+                    indexSyntax.Location,
+                    target,
+                    clrAnnotWr,
+                    1,
+                    maxLevel: idxPropAnnotWr!!.DeclaringType
+                ) {
+                    if valueSyntax != nil {
+                        let _ = BindExpression(valueSyntax)
+                    }
+                    return BoundErrorExpression(nil)
+                }
                 // A successful CLR indexer resolution establishes a non-null property.
                 if ClrMemberVisibility.GetVisibleSetter(
                     idxPropAnnotWr!!,
