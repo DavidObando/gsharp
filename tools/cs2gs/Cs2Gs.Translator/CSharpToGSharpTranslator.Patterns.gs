@@ -5402,8 +5402,13 @@ partial class CSharpToGSharpTranslator {
             // literal `[]T{ … }` only models arrays/spans; a `Dictionary`'s element
             // type is `KeyValuePair<,>`, whose generic `[...]` would otherwise be
             // emitted into a malformed `[]KeyValuePair[…]{}` literal (ADR-0115 §B).
+            let collectionOperation ICollectionExpressionOperation? = this
+                .context
+                .SemanticModel
+                .GetOperation(collection) as ICollectionExpressionOperation
             var target ITypeSymbol? = this.context.GetTypeInfo(collection).ConvertedType ??
-                this.context.GetTypeInfo(collection).Type
+                this.context.GetTypeInfo(collection).Type ??
+                collectionOperation?.Type
             let originalElementType ITypeSymbol? = if target is INamedTypeSymbol originalNamedTarget &&
                 this.GetCollectionProjectionElementType(collection, originalNamedTarget) is {} originalOpenElement {
                 this.SubstituteProjectedContainingTypeParameter(originalNamedTarget, originalOpenElement)
@@ -5429,10 +5434,6 @@ partial class CSharpToGSharpTranslator {
             } else {
                 default(NamedTypeReference?)
             }
-            let collectionOperation ICollectionExpressionOperation? = this
-                .context
-                .SemanticModel
-                .GetOperation(collection) as ICollectionExpressionOperation
             if collection.Elements.Count == 0 && isConstructibleClassTarget {
                 return BuildConstruction(targetRef, List[GExpression]())
             }
@@ -5961,6 +5962,7 @@ partial class CSharpToGSharpTranslator {
                 return target
             }
             let replacements = Dictionary[ITypeParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default)
+            var widenedFromManagedReference = false
             for collectionElement in collection.Elements {
                 // A spread contributes its projected enumerable element type
                 // exactly as a plain element contributes its own projected type.
@@ -5979,18 +5981,62 @@ partial class CSharpToGSharpTranslator {
                         i < currentType.TypeArguments.Length; i++ {
                         let parameter = currentType.OriginalDefinition.TypeParameters[i]
                         let targetArgument = GetEffectiveTypeArgument(currentType, i)
-                        if !TryGetProjectedTypeArgument(
+                        let candidates = List[ITypeSymbol]()
+                        this.CollectProjectedTypeArguments(
                             originalElementType,
                             projectedElement,
                             parameter,
                             this.context.Compilation,
-                            out var replacement,
-                            out var conflictingProjection
-                        ) {
+                            candidates
+                        )
+                        if candidates.Count == 0 {
                             continue
                         }
-                        if !SymbolEqualityComparer.Default.Equals(replacement, targetArgument) {
+                        var replacement ITypeSymbol? = nil
+                        var replacementWidened = false
+                        var conflictingProjection = false
+                        for candidate in candidates {
+                            var normalized ITypeSymbol? = nil
+                            if SymbolEqualityComparer.Default.Equals(candidate, targetArgument) {
+                                normalized = candidate
+                            } else if candidate.NullableAnnotation == Microsoft
+                                .CodeAnalysis
+                                .NullableAnnotation
+                                .Annotated &&
+                                targetArgument.IsReferenceType &&
+                                targetArgument.NullableAnnotation != Microsoft
+                                .CodeAnalysis
+                                .NullableAnnotation
+                                .Annotated {
+                                let conversion = this.context.Compilation.ClassifyConversion(candidate, targetArgument)
+                                if conversion.IsImplicit && conversion.IsReference && !conversion.IsUserDefined {
+                                    normalized = targetArgument.WithNullableAnnotation(
+                                        Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                                    )
+                                    replacementWidened = true
+                                }
+                            }
+                            if normalized == nil {
+                                continue
+                            }
+                            if replacement == nil {
+                                replacement = normalized
+                            } else if !SymbolEqualityComparer.IncludeNullability.Equals(replacement, normalized) {
+                                conflictingProjection = true
+                                break
+                            }
+                        }
+                        if replacement == nil {
                             continue
+                        }
+                        if replacement.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                            targetArgument.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                            NullableTypeArgumentViolatesTranslatedConstraints(parameter, currentType) {
+                            this.context.ReportUnsupported(
+                                collection,
+                                "collection expression managed-reference projection requires nullable type parameter '${parameter.Name}', but its translated constraints do not admit nullable type arguments; no exact G# translation exists."
+                            )
+                            return target
                         }
                         if conflictingProjection ||
                             (
@@ -6013,7 +6059,8 @@ partial class CSharpToGSharpTranslator {
                             }
                             return target
                         }
-                        replacements[parameter] = replacement!!
+                        widenedFromManagedReference |= replacementWidened
+                        replacements[parameter] = replacement
                     }
                 }
             }
@@ -6024,17 +6071,73 @@ partial class CSharpToGSharpTranslator {
             if SymbolEqualityComparer.IncludeNullability.Equals(projected, target) {
                 return target
             }
-            if this.ProjectedResultMatchesDestination(collection, projected, out _) {
-                return projected
+            var destinationValue Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax = collection
+            var castBoundaryBlocked = false
+            while true {
+                if destinationValue.Parent is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ParenthesizedExpressionSyntax parenthesized {
+                    destinationValue = parenthesized
+                    continue
+                }
+                if destinationValue.Parent is CastExpressionSyntax castExpression {
+                    let castTarget ITypeSymbol? = this.context.GetTypeInfo(castExpression.Type).Type
+                    if castTarget == nil || !this.ProjectionTypeFitsResultDestination(projected, castTarget) {
+                        castBoundaryBlocked = true
+                        break
+                    }
+                    destinationValue = castExpression
+                    continue
+                }
+                if destinationValue.Parent is PostfixUnaryExpressionSyntax suppress && suppress.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                ) {
+                    destinationValue = suppress
+                    continue
+                }
+                if destinationValue.Parent is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ConditionalExpressionSyntax conditional &&
+                    (conditional.WhenTrue == destinationValue || conditional.WhenFalse == destinationValue) {
+                    destinationValue = conditional
+                    continue
+                }
+                if destinationValue.Parent is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .SwitchExpressionArmSyntax switchArm &&
+                    switchArm.Expression == destinationValue &&
+                    switchArm.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switchExpression {
+                    destinationValue = switchExpression
+                    continue
+                }
+                if destinationValue.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax coalesce &&
+                    coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) &&
+                    (coalesce.Left == destinationValue || coalesce.Right == destinationValue) {
+                    destinationValue = coalesce
+                    continue
+                }
+                break
             }
-            if this.ResolveValueSink(collection) is ILocalSymbol local && this.IsLocalDeclarationInitializer(
-                collection,
-                local
-            ) &&
-                this.InferredLocalAssignmentsMatch(local, collection, projected) {
-                return projected
+            if !castBoundaryBlocked {
+                if this.ResolveValueSink(destinationValue) is ILocalSymbol local && this.IsLocalDeclarationInitializer(
+                    destinationValue,
+                    local
+                ) {
+                    if this.InferredLocalAssignmentsMatch(local, collection, projected) {
+                        return projected
+                    }
+                } else if this.ProjectedResultMatchesDestination(destinationValue, projected, out _) {
+                    return projected
+                }
             }
-            if this.IsRejectableManagedReferenceProjection(collection, projected, target) {
+            if this.IsRejectableManagedReferenceProjection(collection, projected, target) ||
+                (widenedFromManagedReference && !this.ProjectionTypeFitsResultDestination(projected, target)) {
                 this.context.ReportUnsupported(
                     collection,
                     "collection expression managed-reference projection cannot change fixed destination storage; no exact G# translation exists."

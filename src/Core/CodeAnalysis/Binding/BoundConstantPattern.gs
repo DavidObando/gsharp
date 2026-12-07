@@ -106,8 +106,13 @@ class BoundConstantPattern : BoundPattern {
             valueType TypeSymbol,
             value BoundExpression
         ) BoundExpression -> if value is BoundConversionExpression conversion &&
-            conversion.Type == valueType &&
-            conversion.IsPatternInputConversion {
+            conversion.IsPatternInputConversion &&
+            (
+            conversion.Type == valueType || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                conversion.Type,
+                valueType
+            )
+        ) {
             conversion.Expression
         } else {
             value

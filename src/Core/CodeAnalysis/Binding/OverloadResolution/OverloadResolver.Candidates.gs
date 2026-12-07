@@ -3579,18 +3579,10 @@ internal partial class OverloadResolver {
             return underlyingConversion.Exists && (underlyingConversion.IsImplicit || underlyingConversion.IsIdentity)
         }
 
-        /// Issue #1552: a parameter is null-tolerant when it accepts a null
-        /// reference: the top type `object`/`object?` or any nullable
-        /// target (`T?`).
-        private func IsNullTolerantParameter(paramType TypeSymbol) bool {
-            if paramType is NullableTypeSymbol {
-                return true
-            }
-            if paramType == TypeSymbol.Object {
-                return true
-            }
-            return paramType?.ClrType?.IsSameAs(typeof(object)) == true
-        }
+        /// A parameter is null-tolerant when its declared type accepts nil:
+        /// a nullable target (`T?`) or an oblivious platform target (`T!`, #6419).
+        private func IsNullTolerantParameter(paramType TypeSymbol) bool -> paramType.ReferenceNullability is
+        ReferenceNullabilityKind.Nullable or ReferenceNullabilityKind.Platform
 
         /// Issue #1552: the reference-like notion used by the null-safety gate.
         /// Issue #3988: this WAS a hand-copied mirror of

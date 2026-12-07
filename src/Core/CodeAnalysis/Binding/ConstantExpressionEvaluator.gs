@@ -789,7 +789,7 @@ internal shared class ConstantExpressionEvaluator {
         return true
     }
 
-    private func GetIntegralMinimum(typeCode TypeCode) object -> switch typeCode {
+    private func GetIntegralMinimum(typeCode TypeCode) object? -> switch typeCode {
         case TypeCode.SByte: int8.MinValue
         case TypeCode.Int16: int16.MinValue
         case TypeCode.Int32: int32.MinValue

@@ -6634,12 +6634,47 @@ partial class CSharpToGSharpTranslator {
                 .CodeAnalysis
                 .CSharp
                 .Syntax
-                .ExpressionSyntax? = Unparenthesize(projectedValue)
+                .ExpressionSyntax? = UnwrapParenthesesAndSuppressions(projectedValue)
             let ValueMatches = func (candidate Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?) bool {
                 var candidate = candidate
                 candidate = Unparenthesize(candidate)
                 if candidate == normalizedProjectedValue {
                     return true
+                }
+                if candidate is PostfixUnaryExpressionSyntax suppression && suppression.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                ) {
+                    if UnwrapParenthesesAndSuppressions(suppression.Operand) == normalizedProjectedValue {
+                        return true
+                    }
+                    let unwrappedOperand Microsoft
+                        .CodeAnalysis
+                        .CSharp
+                        .Syntax
+                        .ExpressionSyntax? = Unparenthesize(suppression.Operand)
+                    if unwrappedOperand is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax or
+                        Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax ||
+                        (
+                        unwrappedOperand is PostfixUnaryExpressionSyntax nestedSuppression && nestedSuppression.IsKind(
+                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                        )
+                    ) {
+                        return ValueMatches(unwrappedOperand)
+                    }
+                    let suppressedType ITypeSymbol? = this.GetManagedReferenceArrayProjectedArgumentType(candidate)
+                    if suppressedType == nil {
+                        return false
+                    }
+                    let effectiveSuppressedType ITypeSymbol = if suppressedType.NullableAnnotation == Microsoft
+                        .CodeAnalysis
+                        .NullableAnnotation
+                        .NotAnnotated &&
+                        projectedType!!.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                        suppressedType.WithNullableAnnotation(projectedType!!.NullableAnnotation)
+                    } else {
+                        suppressedType
+                    }
+                    return SymbolEqualityComparer.IncludeNullability.Equals(effectiveSuppressedType, projectedType)
                 }
                 if candidate is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax conditional {
                     return ValueMatches(conditional.WhenTrue) && ValueMatches(conditional.WhenFalse)
