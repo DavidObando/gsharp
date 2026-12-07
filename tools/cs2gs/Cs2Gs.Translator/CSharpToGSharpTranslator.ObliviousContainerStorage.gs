@@ -4913,6 +4913,23 @@ partial class CSharpToGSharpTranslator {
             if declared != nil && declared.Contains(pos) {
                 return false
             }
+            if pos == "0" {
+                if !(sink is IMethodSymbol asyncSink && asyncSink.IsAsync) && this.StoredValueContractRequiresType(
+                    sink
+                ) {
+                    return false
+                }
+                if flow.IsSealed && model == this.context.SemanticModel {
+                    if sink is IMethodSymbol methodSink && this.ArrayReturnElementAcceptsNullableSelectorResult(
+                        methodSink
+                    ) {
+                        return false
+                    }
+                    if sink is ILocalSymbol localSink && this.IsFreshLocalArrayPromotedToNullableElement(localSink) {
+                        return false
+                    }
+                }
+            }
             if flow.IsSealed {
                 return true
             }
