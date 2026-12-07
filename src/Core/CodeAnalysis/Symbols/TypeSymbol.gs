@@ -595,6 +595,51 @@ open partial class TypeSymbol : Symbol {
             }
         )
 
+        /// Returns `true` when [`type`](paramref) contains an unresolved CLR
+        /// generic parameter from an uninferred CLR generic type/method
+        /// definition, distinct from an already-known in-scope G#
+        /// (cref:TypeParameterSymbol).
+        internal func ContainsUnresolvedClrGenericParameter(type TypeSymbol?) bool {
+            if type == nil {
+                return false
+            }
+            let bare = type.StripToBareShape()
+            if bare == nil || bare is TypeParameterSymbol {
+                return false
+            }
+            if bare is ByRefTypeSymbol byRef {
+                return ContainsUnresolvedClrGenericParameter(byRef.PointeeType)
+            }
+            if bare is PointerTypeSymbol ptr {
+                return ContainsUnresolvedClrGenericParameter(ptr.PointeeType)
+            }
+            if bare.ClrType is {ContainsGenericParameters: true} {
+                return true
+            }
+            for elem in bare.GetElementPositions() {
+                if ContainsUnresolvedClrGenericParameter(elem) {
+                    return true
+                }
+            }
+            if bare is FunctionTypeSymbol fn {
+                for p in fn.ParameterTypes {
+                    if ContainsUnresolvedClrGenericParameter(p) {
+                        return true
+                    }
+                }
+                return ContainsUnresolvedClrGenericParameter(fn.ReturnType)
+            }
+            if bare is FunctionPointerTypeSymbol fp {
+                for p in fp.ParameterTypes {
+                    if ContainsUnresolvedClrGenericParameter(p) {
+                        return true
+                    }
+                }
+                return ContainsUnresolvedClrGenericParameter(fp.ReturnType)
+            }
+            return false
+        }
+
         /// Issue #4095: returns `true` when [`type`](paramref)
         /// denotes a CLR unbound generic definition rather than a construction
         /// whose identity depends on an in-scope type parameter.

@@ -6408,7 +6408,7 @@ internal class ConversionClassifier {
             }
             let delegateParam = targetParameterTypes[delegateIndex]
             if delegateParam == TypeSymbol.Error ||
-                (deferUnresolvedInferenceTypes && TypeSymbol.ContainsTypeParameter(delegateParam)) {
+                (deferUnresolvedInferenceTypes && TypeSymbol.ContainsUnresolvedClrGenericParameter(delegateParam)) {
                 return true
             }
             if !targetParameterRefKinds.IsDefault &&

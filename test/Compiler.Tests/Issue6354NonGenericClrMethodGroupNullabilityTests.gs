@@ -4274,6 +4274,56 @@ Console.WriteLine("ok:" + res.StartsWith("Pair", StringComparison.Ordinal).ToStr
         }
     }
 
+    @Fact
+    func GenericHelper_SelectGenericClrMethodGroup_PreservesInScopeTypeParameterAndNullability() {
+        let tempDir = Path.Combine(
+            Path.GetTempPath(),
+            "gsharp-issue6354-inscope-tp-select-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "InScopeTpSelectGood.dll")
+            let goodLog = Compile(tempDir, "InScopeTpSelectGood.gs", `package InScopeTpSelectGood
+import System
+import System.Collections.Generic
+import System.Linq
+import NonGenericNullabilityControl
+
+func Wrap[T](xs IEnumerable[T]) IEnumerable[List[T]] -> xs.Select(Api.WrapList)
+
+func WrapNullable[T class](xs IEnumerable[T?]) IEnumerable[List[T?]] -> xs.Select(Api.WrapList)
+
+let wrapped1 = Wrap([]string{"a", "b"}).ToList()
+let wrapped2 = WrapNullable[string]([]string?{"c", nil}).ToList()
+Console.WriteLine(
+    wrapped1.Count.ToString() + ":" + wrapped1[0][0] + "|" +
+        wrapped2.Count.ToString() + ":" + (wrapped2[1][0] == nil).ToString()
+)
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "InScopeTpSelectGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "InScopeTpSelectGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"2:a|2:True"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "InScopeTpSelectBad.dll")
+            let badLog = Compile(tempDir, "InScopeTpSelectBad.gs", `package InScopeTpSelectBad
+import System
+import System.Collections.Generic
+import System.Linq
+import NonGenericNullabilityControl
+
+func BadWrap[T class](xs IEnumerable[T?]) IEnumerable[List[T]] -> xs.Select(Api.WrapList)
+`, badPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS", badLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(badPath), "InScopeTpSelectBad must fail compilation. Log:\n$badLog")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 

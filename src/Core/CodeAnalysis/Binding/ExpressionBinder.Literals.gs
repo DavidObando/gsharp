@@ -1191,6 +1191,32 @@ internal partial class ExpressionBinder {
         } else {
             default(TypeSymbol?)
         }
+        let BuildSymbolicMethodGroupInputs = func () ImmutableArray[TypeSymbol] {
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol](delegateParameters.Length + offset)
+            if closesExtensionReceiver {
+                builder.Add(group.Receiver!!.Type)
+            }
+            for var i = 0; i < delegateParameters.Length; i++ {
+                let targetParam TypeSymbol? = if !targetParameterTypes.IsDefault && i < targetParameterTypes.Length {
+                    targetParameterTypes[i]
+                } else {
+                    default(TypeSymbol?)
+                }
+                builder.Add(
+                    if targetParam != nil &&
+                        targetParam != TypeSymbol.Error &&
+                        !TypeSymbol.ContainsUnresolvedClrGenericParameter(targetParam) {
+                        targetParam
+                    } else {
+                        TypeSymbol.FromClrTypeWithoutNullability(
+                            delegateParameters[i],
+                            NullabilityFreeReason.TypeStructure
+                        )
+                    }
+                )
+            }
+            return builder.MoveToImmutable()
+        }
         var selected MethodInfo? = nil
         if !delegateParameters.Any((t Type) -> t.ContainsGenericParameters) {
             let resolutionArguments = [delegateParameters.Length + offset]Type
@@ -1212,30 +1238,7 @@ internal partial class ExpressionBinder {
                 resolutionArguments[i + offset] = binderCtx.References?.MapClrTypeToReferences(delegateParameters[i]) ??
                     delegateParameters[i]
             }
-            let symArgsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](delegateParameters.Length + offset)
-            if closesExtensionReceiver {
-                symArgsBuilder.Add(group.Receiver!!.Type)
-            }
-            for var i = 0; i < delegateParameters.Length; i++ {
-                let targetParam TypeSymbol? = if !targetParameterTypes.IsDefault && i < targetParameterTypes.Length {
-                    targetParameterTypes[i]
-                } else {
-                    default(TypeSymbol?)
-                }
-                symArgsBuilder.Add(
-                    if targetParam != nil && targetParam != TypeSymbol.Error && !TypeSymbol.ContainsTypeParameter(
-                        targetParam
-                    ) {
-                        targetParam
-                    } else {
-                        TypeSymbol.FromClrTypeWithoutNullability(
-                            delegateParameters[i],
-                            NullabilityFreeReason.TypeStructure
-                        )
-                    }
-                )
-            }
-            let symbolicMethodGroupArgs = symArgsBuilder.MoveToImmutable()
+            let symbolicMethodGroupArgs = BuildSymbolicMethodGroupInputs()
             let hasSymbolicFilter = closesExtensionReceiver ||
                 (!targetParameterTypes.IsDefault && !targetParameterTypes.IsEmpty)
             using let _ = CallCandidateRecorder.Enter(false)
@@ -1337,33 +1340,10 @@ internal partial class ExpressionBinder {
             default(MethodInfo?)
         }
         if openMethod != nil {
-            let symInputs = ImmutableArray.CreateBuilder[TypeSymbol](delegateParameters.Length + offset)
-            if closesExtensionReceiver {
-                symInputs.Add(group.Receiver!!.Type)
-            }
-            for var i = 0; i < delegateParameters.Length; i++ {
-                let targetParam TypeSymbol? = if !targetParameterTypes.IsDefault && i < targetParameterTypes.Length {
-                    targetParameterTypes[i]
-                } else {
-                    default(TypeSymbol?)
-                }
-                symInputs.Add(
-                    if targetParam != nil && targetParam != TypeSymbol.Error && !TypeSymbol.ContainsTypeParameter(
-                        targetParam
-                    ) {
-                        targetParam
-                    } else {
-                        TypeSymbol.FromClrTypeWithoutNullability(
-                            delegateParameters[i],
-                            NullabilityFreeReason.TypeStructure
-                        )
-                    }
-                )
-            }
             let recoveredArgs = MemberLookup.BuildSymbolicMethodTypeArgs(
                 selected,
                 ImmutableArray[TypeSymbol].Empty,
-                symInputs.MoveToImmutable(),
+                BuildSymbolicMethodGroupInputs(),
                 isExpanded: false
             )
             let closedArgs = selected.GetGenericArguments()
@@ -1425,9 +1405,9 @@ internal partial class ExpressionBinder {
                 default(TypeSymbol?)
             }
             narrowingInputs.Add(
-                if targetParam != nil && targetParam != TypeSymbol.Error && !TypeSymbol.ContainsTypeParameter(
-                    targetParam
-                ) {
+                if targetParam != nil &&
+                    targetParam != TypeSymbol.Error &&
+                    !TypeSymbol.ContainsUnresolvedClrGenericParameter(targetParam) {
                     targetParam
                 } else {
                     paramType

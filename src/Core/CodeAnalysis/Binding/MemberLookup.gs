@@ -2815,7 +2815,10 @@ internal class MemberLookup {
                     ClrNullability.ContainsFunctionPointer(openClr) ||
                     (
                     openElement?.ContainsGenericParameters == true &&
-                        mappedElement.ClrType?.ContainsGenericParameters == false
+                        (
+                        mappedElement.ClrType?.ContainsGenericParameters == false ||
+                            mappedElement is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}}
+                    )
                 ) {
                     return SliceTypeSymbol.Get(mappedElement)
                 }
@@ -2842,7 +2845,10 @@ internal class MemberLookup {
                     ClrNullability.ContainsFunctionPointer(openClr) ||
                     (
                     openPointee?.ContainsGenericParameters == true &&
-                        mappedPointee.ClrType?.ContainsGenericParameters == false
+                        (
+                        mappedPointee.ClrType?.ContainsGenericParameters == false ||
+                            mappedPointee is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}}
+                    )
                 ) {
                     return ByRefTypeSymbol.Get(mappedPointee)
                 }

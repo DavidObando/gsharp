@@ -47,7 +47,11 @@ func LeakRef(safe readonly span[byte], scoped other readonly span[byte], obj obj
     return s
 }`
         let diagnostics = Bind(source).Where((d Diagnostic) -> d.Id == "GS0219").ToImmutableArray()
+        let firstReturnStart = source.IndexOf("return s", StringComparison.Ordinal) + "return ".Length
+        let secondReturnStart = source.LastIndexOf("return s", StringComparison.Ordinal) + "return ".Length
         Assert.Equal(2, diagnostics.Length)
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Location.Span.Start == firstReturnStart)
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Location.Span.Start == secondReturnStart)
     }
 
     @Fact
