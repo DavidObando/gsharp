@@ -2229,6 +2229,83 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         )
     }
 
+    /// Guard (#6426 review round 11): after successive reused prefix cuts, a field referenced only by
+    /// an unchanged reused sibling method keeps its declaration-symbol entry in `SemanticModel` so
+    /// `GetDeclaredSymbol` and `GetSymbolInfo` on the field identifier resolve identically to a fresh bind.
+    @Fact
+    func SemanticModel_FieldsReferencedOnlyByReusedSiblingMethod_ResolveIdentifiers() {
+        let src = "package FieldSymP\n\n" +
+            "public interface IHaveConst {\n" +
+            "    shared {\n" +
+            "        const Tag int32 = 7\n" +
+            "    }\n" +
+            "}\n\n" +
+            "public class Target {\n" +
+            "    var OnlyInSibling int32 = 10\n\n" +
+            "    shared {\n" +
+            "        var SharedOnlyInSibling int32 = 20\n" +
+            "    }\n\n" +
+            "    func Sibling() int32 {\n" +
+            "        return OnlyInSibling + SharedOnlyInSibling + IHaveConst.Tag\n" +
+            "    }\n\n" +
+            "    func Edited(x int32) int32 {\n" +
+            "        let a = x + 1\n" +
+            "        let b = a + 2\n" +
+            "        let c = b + 3\n" +
+            "        return c\n" +
+            "    }\n" +
+            "}\n"
+        let baseTree = SyntaxTree.Parse(SourceText.From(src, "fieldsym.gs"))
+        let comp = Compilation(baseTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = comp.GetDiagnostics()
+
+        let editedBody = baseTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Edited")
+            .Body!!
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        var prev PrefixBindResult? = nil
+        var lastReused PrefixBindResult? = nil
+        var lastFresh PrefixBindResult? = nil
+        for stmt in editedBody.Statements {
+            let cut = stmt.Span.End
+            let tree = SyntaxTree.Parse(SourceText.From(src, "fieldsym.gs"))
+            let fork = comp.Fork(baseTree, tree)
+            lastFresh = fork.BindPrefix(tree, cut, options)
+            let reused = if prev != nil {
+                fork.BindPrefix(tree, cut, options, prev, CancellationToken.None)
+            } else {
+                fork.BindPrefix(tree, cut, options)
+            }
+            prev = reused
+            lastReused = reused
+        }
+
+        let reusedModel = lastReused!!.Compilation.GetSemanticModel(lastReused!!.SyntaxTree)
+        let freshModel = lastFresh!!.Compilation.GetSemanticModel(lastFresh!!.SyntaxTree)
+        let reusedFields = lastReused!!.SyntaxTree.Root.DescendantNodes().OfType[FieldDeclarationSyntax]().ToList()
+        let freshFields = lastFresh!!.SyntaxTree.Root.DescendantNodes().OfType[FieldDeclarationSyntax]().ToList()
+        Assert.Equal(3, reusedFields.Count)
+        Assert.Equal(3, freshFields.Count)
+        for var i = 0; i < reusedFields.Count; i++ {
+            let reusedId = reusedFields[i].Identifier
+            let freshId = freshFields[i].Identifier
+            let reusedDeclSym = reusedModel.GetDeclaredSymbol(reusedId)
+            let freshDeclSym = freshModel.GetDeclaredSymbol(freshId)
+            Assert.NotNull(freshDeclSym)
+            Assert.NotNull(reusedDeclSym)
+            Assert.Equal(freshDeclSym!!.Name, reusedDeclSym!!.Name)
+
+            let reusedInfoSym = reusedModel.GetSymbolInfo(reusedId).Symbol
+            let freshInfoSym = freshModel.GetSymbolInfo(freshId).Symbol
+            Assert.NotNull(freshInfoSym)
+            Assert.NotNull(reusedInfoSym)
+            Assert.Equal(freshInfoSym!!.Name, reusedInfoSym!!.Name)
+        }
+    }
+
     private func DescribeResult(result PrefixBindResult) string {
         let sb = StringBuilder()
         sb.Append("D=").Append(result.Diagnostics.Length).Append('\n')

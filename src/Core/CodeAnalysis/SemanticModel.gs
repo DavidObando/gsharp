@@ -1375,6 +1375,9 @@ partial class SemanticModel {
                     for ev in ifaceSym.Events {
                         recordSymbol(ev)
                     }
+                    for field in ifaceSym.StaticFields.Concat(ifaceSym.ConstFields) {
+                        recordSymbol(field)
+                    }
                     if ifaceSym.Declaration is {} ifaceDecl && object.ReferenceEquals(
                         ifaceDecl.Identifier.SyntaxTree,
                         tree
@@ -1399,6 +1402,9 @@ partial class SemanticModel {
                     }
                     for ev in structSym.Events.Concat(structSym.StaticEvents) {
                         recordSymbol(ev)
+                    }
+                    for field in structSym.Fields.Concat(structSym.StaticFields).Concat(structSym.ConstFields) {
+                        recordSymbol(field)
                     }
                     if structSym.Declaration is {} structDecl {
                         if object.ReferenceEquals(structDecl.Identifier.SyntaxTree, tree) {
