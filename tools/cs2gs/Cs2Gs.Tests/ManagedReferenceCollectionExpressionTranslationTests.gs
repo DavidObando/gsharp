@@ -1651,7 +1651,7 @@ public class Probe {
         )
         Assert.True(text.Contains("Bag[managed[int32]?]", StringComparison.Ordinal), text)
         Assert.True(text.Contains("TaggedBag[managed[int32]?, object]", StringComparison.Ordinal), text)
-        Assert.True(text.Contains("TaggedBag[object, object]", StringComparison.Ordinal), text)
+        Assert.True(text.Contains("TaggedBag[object?, object]", StringComparison.Ordinal), text)
         Assert.True(text.Contains("BucketBuilder.Create[int32]([]int32{...intValues})", StringComparison.Ordinal), text)
         let result = EmittedOracle.Evaluate(
             text + "\nProbe.Run()",

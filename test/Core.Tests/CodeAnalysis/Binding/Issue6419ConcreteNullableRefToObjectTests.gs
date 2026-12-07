@@ -392,6 +392,7 @@ class Outer6419[T] {
 func TakeObject(o object) int32 -> 1
 func TakeNullableObject(o object?) int32 -> 1
 
+// Nominal Func[T]? upcasts explicitly via IsNominalReferenceShape; non-nominal (() -> T)? stays rejected (#3843).
 func LiftBounded[T List[string]](f Func[T]?) Func[IEnumerable[string]] -> cast[Func[IEnumerable[string]]](f)
 
 func Valid(

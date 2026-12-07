@@ -5990,7 +5990,20 @@ partial class CSharpToGSharpTranslator {
                             continue
                         }
                         if !SymbolEqualityComparer.Default.Equals(replacement, targetArgument) {
-                            continue
+                            if replacement != nil &&
+                                replacement.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                                targetArgument.IsReferenceType &&
+                                targetArgument.NullableAnnotation != Microsoft
+                                .CodeAnalysis
+                                .NullableAnnotation
+                                .Annotated &&
+                                this.context.Compilation.ClassifyConversion(replacement, targetArgument).IsImplicit {
+                                replacement = targetArgument.WithNullableAnnotation(
+                                    Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                                )
+                            } else {
+                                continue
+                            }
                         }
                         if conflictingProjection ||
                             (
