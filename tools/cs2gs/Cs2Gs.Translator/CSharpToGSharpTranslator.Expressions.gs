@@ -25611,12 +25611,20 @@ partial class CSharpToGSharpTranslator {
             if current!!.Parent is not ArgumentSyntax argument ||
                 argument.Expression != current ||
                 argument.Parent?.Parent is not InvocationExpressionSyntax invocation ||
-                !this.IsGenericSelectorResultArgument(argument, lambda) {
+                !this.TryResolveGenericSelectorParameter(argument, lambda, out var selectorParam) {
                 return false
             }
-            if this.context.SemanticModel.GetOperation(argument) is IArgumentOperation{Parameter: {} selectorParam} &&
-                GetDelegateInvokeMethod(selectorParam.OriginalDefinition.Type) is {} selectorInvoke &&
-                selectorInvoke.ReturnType is ITypeParameterSymbol selectorReturnTp &&
+            let openSelectorParam = selectorParam!!.OriginalDefinition
+            let selectorDelegateType ITypeSymbol = if openSelectorParam.IsParams {
+                GetParamsElementType(openSelectorParam) ?? openSelectorParam.Type
+            } else {
+                openSelectorParam.Type
+            }
+            if GetDelegateInvokeMethod(selectorDelegateType) is {} selectorInvoke &&
+                GetEffectiveReturnType(
+                selectorInvoke.ReturnType,
+                lambda.AsyncKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsyncKeyword)
+            ) is ITypeParameterSymbol selectorReturnTp &&
                 this.ResultSinkRejectsPromotion(
                 invocation,
                 selectorReturnTp,
@@ -25851,7 +25859,14 @@ partial class CSharpToGSharpTranslator {
         private func IsGenericSelectorResultArgument(
             argument ArgumentSyntax,
             lambda AnonymousFunctionExpressionSyntax
+        ) bool -> this.TryResolveGenericSelectorParameter(argument, lambda, out _)
+
+        private func TryResolveGenericSelectorParameter(
+            argument ArgumentSyntax,
+            lambda AnonymousFunctionExpressionSyntax,
+            out resolvedParameter IParameterSymbol?
         ) bool {
+            resolvedParameter = nil
             var parameter IParameterSymbol? = (
                 this.context.SemanticModel.GetOperation(argument) as IArgumentOperation
             )?.Parameter
@@ -25872,12 +25887,16 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return false
             }
-            return parameter?.ContainingSymbol is IMethodSymbol method &&
-                ReturnsGenericSelectorResult(
+            if parameter?.ContainingSymbol is not IMethodSymbol method ||
+                !ReturnsGenericSelectorResult(
                 method.OriginalDefinition,
                 parameter.Ordinal,
                 lambda.AsyncKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsyncKeyword)
-            )
+            ) {
+                return false
+            }
+            resolvedParameter = parameter
+            return true
         }
 
         private func FindResultLambda(

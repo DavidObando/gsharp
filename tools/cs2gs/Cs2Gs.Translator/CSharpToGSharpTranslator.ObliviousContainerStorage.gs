@@ -2990,15 +2990,35 @@ partial class CSharpToGSharpTranslator {
             while argumentNode is ParenthesizedExpressionSyntax {
                 argumentNode = argumentNode.Parent
             }
-            if argumentNode is not ArgumentSyntax argument ||
-                argument.Parent?.Parent is not ExpressionSyntax call ||
-                this.context.SemanticModel.GetOperation(argument) is not IArgumentOperation operation ||
-                operation.Parameter == nil {
+            if argumentNode is not ArgumentSyntax argument || argument.Parent?.Parent is not ExpressionSyntax call {
                 return false
             }
-            let invoke IMethodSymbol? = (
-                operation.Parameter!!.OriginalDefinition.Type as INamedTypeSymbol
-            )?.DelegateInvokeMethod
+            var parameter IParameterSymbol? = (
+                this.context.SemanticModel.GetOperation(argument) as IArgumentOperation
+            )?.Parameter
+            if parameter == nil &&
+                call is InvocationExpressionSyntax invocation &&
+                this.context.SemanticModel.GetOperation(invocation) is IInvocationOperation invOp {
+                parameter = invOp
+                    .Arguments
+                    .FirstOrDefault((candidate IArgumentOperation) -> argument.Span.Contains(candidate.Syntax.Span))
+                    ?.Parameter
+            }
+            if parameter == nil && !this.TryGetExpandedParamsElementTarget(
+                argument,
+                this.GetArgumentParameter(argument),
+                out _,
+                out parameter
+            ) {
+                return false
+            }
+            let openParam = parameter!!.OriginalDefinition
+            let delegateType ITypeSymbol = if openParam.IsParams {
+                GetParamsElementType(openParam) ?? openParam.Type
+            } else {
+                openParam.Type
+            }
+            let invoke IMethodSymbol? = (delegateType as INamedTypeSymbol)?.DelegateInvokeMethod
             // An `async` lambda returns its task's result, position `0` of the result.
             return invoke != nil && !invoke.ReturnsVoid && this.CallSlotIsNullable(
                 call,
@@ -4060,7 +4080,7 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
-            let lambdas = List[(Parameter IParameterSymbol, Lambda AnonymousFunctionExpressionSyntax)]()
+            let lambdas = List[(DelegateType ITypeSymbol, Lambda AnonymousFunctionExpressionSyntax)]()
             for argument in arguments {
                 let argumentParameter IParameterSymbol? = argument.Parameter
                 if argumentParameter == nil || argument.ArgumentKind == ArgumentKind.DefaultValue {
@@ -4075,11 +4095,14 @@ partial class CSharpToGSharpTranslator {
                         argument.Value is IArrayCreationOperation{Initializer: {} initializer} {
                         for element in initializer.ElementValues {
                             let elementValue ExpressionSyntax? = ArgumentValueSyntax(element)
-                            let elementPositions = if IsWrittenIn(call, elementValue) {
-                                this.ConvertedObliviousPositionsOf(elementValue, model, flow)
-                            } else {
-                                nil
+                            if !IsWrittenIn(call, elementValue) {
+                                continue
                             }
+                            if Unparenthesize(elementValue) is AnonymousFunctionExpressionSyntax paramLambda {
+                                lambdas.Add((arrayParameter.ElementType, paramLambda))
+                                continue
+                            }
+                            let elementPositions = this.ConvertedObliviousPositionsOf(elementValue, model, flow)
                             if elementPositions != nil {
                                 Unify(
                                     arrayParameter.ElementType,
@@ -4092,14 +4115,38 @@ partial class CSharpToGSharpTranslator {
                     }
                     continue
                 }
+                if argument.ArgumentKind == ArgumentKind.ParamCollection &&
+                    argument.Value is ICollectionExpressionOperation collectionOp &&
+                    GetParamsElementType(argumentParameter.OriginalDefinition) is {} paramCollectionElementType {
+                    for element in collectionOp.Elements {
+                        let elementValue ExpressionSyntax? = ArgumentValueSyntax(element)
+                        if !IsWrittenIn(call, elementValue) {
+                            continue
+                        }
+                        if Unparenthesize(elementValue) is AnonymousFunctionExpressionSyntax paramLambda {
+                            lambdas.Add((paramCollectionElementType, paramLambda))
+                            continue
+                        }
+                        let elementPositions = this.ConvertedObliviousPositionsOf(elementValue, model, flow)
+                        if elementPositions != nil {
+                            Unify(
+                                paramCollectionElementType,
+                                StoredValueType(elementValue!!, model),
+                                elementPositions,
+                                found
+                            )
+                        }
+                    }
+                    continue
+                }
                 let argumentValue ExpressionSyntax? = ArgumentValueSyntax(argument.Value)
                 // An implicit argument, such as a `params` collection, can stand
                 // for the call itself.
                 if !IsWrittenIn(call, argumentValue) {
                     continue
                 }
-                if argumentValue is AnonymousFunctionExpressionSyntax lambda {
-                    lambdas.Add((argumentParameter, lambda))
+                if Unparenthesize(argumentValue) is AnonymousFunctionExpressionSyntax lambda {
+                    lambdas.Add((parameterType, lambda))
                     continue
                 }
                 if argumentValue != nil && !model.GetNullableContext(argumentValue.SpanStart).HasFlag(
@@ -4191,8 +4238,8 @@ partial class CSharpToGSharpTranslator {
             ) is IInvocationOperation taskCallOp &&
                 !taskCallOp.TargetMethod.OriginalDefinition.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
                 IsGenericTaskLike(taskCallOp.TargetMethod.ReturnType)
-            for (parameter, lambda) in lambdas {
-                let invoke IMethodSymbol? = GetDelegateInvokeMethod(parameter.OriginalDefinition.Type)
+            for (delegateType, lambda) in lambdas {
+                let invoke IMethodSymbol? = GetDelegateInvokeMethod(delegateType)
                 if invoke == nil || invoke.ReturnsVoid {
                     continue
                 }
@@ -4595,11 +4642,28 @@ partial class CSharpToGSharpTranslator {
                         Prefixed(incomingSet, paramPrefix)
                     }
                     let genericPassthrough = ObliviousPositionSet()
+                    let outerOp = model.GetOperation(outerCall)
+                    let outerBoundOwner INamedTypeSymbol? = switch outerOp {
+                        case ctorOp is IObjectCreationOperation: ctorOp.Type as INamedTypeSymbol
+                        case invOp is IInvocationOperation: invOp.TargetMethod.ContainingType
+                        default: default(INamedTypeSymbol?)
+                    }
                     for pos in projected.Nullable {
                         if pos.Length == 0 {
                             continue
                         }
-                        if PositionType(openParamType, pos) is ITypeParameterSymbol {
+                        let (enclosingTp, tpSuffix) = FindEnclosingTypeParameterAtPosition(openParamType, pos)
+                        if enclosingTp != nil {
+                            if tpSuffix.Length == 0 {
+                                let constraintOwner INamedTypeSymbol? = if enclosingTp.TypeParameterKind == TypeParameterKind.Type {
+                                    outerBoundOwner
+                                } else {
+                                    nil
+                                }
+                                if NullableTypeArgumentViolatesTranslatedConstraints(enclosingTp, constraintOwner) {
+                                    return true
+                                }
+                            }
                             let boundAtPos = PositionType(boundParamType, pos)
                             if boundAtPos?.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
                                 genericPassthrough.Nullable.Add(pos)
@@ -4615,7 +4679,6 @@ partial class CSharpToGSharpTranslator {
                     }
                     var outerOpenReturn ITypeSymbol? = nil
                     var outerBoundReturn ITypeSymbol? = nil
-                    let outerOp = model.GetOperation(outerCall)
                     if outerOp is IInvocationOperation outerInvOp && outerInvOp.TargetMethod.IsGenericMethod {
                         outerOpenReturn = outerInvOp.TargetMethod.OriginalDefinition.ReturnType
                         outerBoundReturn = outerInvOp.TargetMethod.ReturnType
@@ -10039,6 +10102,40 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
                 return current
+            }
+
+            // Returns the open type parameter at or above [`position`](paramref) in
+            // [`type`](paramref), together with any remaining dotted suffix beneath it.
+            private func FindEnclosingTypeParameterAtPosition(type ITypeSymbol?, position string)(
+                TypeParam ITypeParameterSymbol?,
+                Suffix string
+            ) {
+                var current ITypeSymbol? = type
+                if current is ITypeParameterSymbol rootTp {
+                    return (rootTp, position)
+                }
+                let parts = position.Split('.')
+                for var i = 0; i < parts.Length; i++ {
+                    let index = int32.Parse(parts[i], System.Globalization.CultureInfo.InvariantCulture)
+                    let arguments = PositionArguments(current)
+                    current = if arguments != nil && index < arguments.Count {
+                        arguments[index]
+                    } else {
+                        nil
+                    }
+                    if current == nil {
+                        return (nil, "")
+                    }
+                    if current is ITypeParameterSymbol tp {
+                        let suffix = if i + 1 < parts.Length {
+                            string.Join(".", parts, i + 1, parts.Length - i - 1)
+                        } else {
+                            ""
+                        }
+                        return (tp, suffix)
+                    }
+                }
+                return (nil, "")
             }
 
             // Returns true when the destination gains a position.

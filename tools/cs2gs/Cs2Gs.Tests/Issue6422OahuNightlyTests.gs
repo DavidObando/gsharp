@@ -24,7 +24,8 @@ import Xunit
 open class Issue6422OahuNightlyTests {
     @Fact
     func EfEntitySelector_FlowingToFixedNonNullDependencySinks_CompilesVerifiesAndRuns() {
-        let foundationSource = `using System.Collections.Generic;
+        let foundationSource = `using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace Foundation6422
@@ -46,6 +47,18 @@ namespace Foundation6422
         }
 
         public static string TakeList(List<string> items) => string.Join("|", items);
+
+        public static IEnumerable<T> Build<T>(params Func<T>[] selectors)
+        {
+            foreach (var selector in selectors)
+            {
+                yield return selector();
+            }
+        }
+
+        public static T Identity<T>(T value) => value;
+
+        public static IEnumerable<T> Strict<T>(IEnumerable<T> values) where T : notnull => values;
     }
 }
 `
@@ -99,6 +112,9 @@ namespace Data6422
         public string ListChain => ExString.TakeList(Authors.Select(a => a.Name).ToList());
         public string CtorChain => ExString.TakeList(new List<string>(Authors.Select(a => a.Name)));
         public string CondChain => Authors.Select(a => a.Name)?.FirstEtAl();
+        public string ParenthesizedSelector => Authors.Select((a => a.Name)).FirstEtAl();
+        public string ExpandedParamsSelector => ExString.Build(() => Authors.First().Name).FirstEtAl();
+        public string StrictConstrainedChain => string.Join(",", ExString.Strict(Authors.Select(a => a.Name)));
     }
 
     public class BooksDbContext : DbContext
@@ -127,7 +143,10 @@ namespace Data6422
                 book.DistinctChain,
                 book.ListChain,
                 book.CtorChain,
-                book.CondChain
+                book.CondChain,
+                book.ParenthesizedSelector,
+                book.ExpandedParamsSelector,
+                book.StrictConstrainedChain
             );
         }
     }
@@ -215,7 +234,10 @@ namespace Data6422
                 .UTF8
                 .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{dataDll}, appSource))
                 .Trim()
-            Assert.Equal("Ada; .../Ada; Grace/SciFi - Classic/Ada; .../Ada; .../Ada|Grace/Ada|Grace/Ada; ...", output)
+            Assert.Equal(
+                "Ada; .../Ada; Grace/SciFi - Classic/Ada; .../Ada; .../Ada|Grace/Ada|Grace/Ada; .../Ada; .../Ada/Ada,Grace",
+                output
+            )
         } finally {
             Directory.Delete(workDir, recursive: true)
         }
@@ -259,6 +281,16 @@ namespace Data6422Positive
             Authors?.Select(a => a.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToArray() ?? Array.Empty<string>();
 
         public string JoinedNames() => string.Join(",", Authors.Select(a => a.Name));
+
+        public static T Identity<T>(T value) => value;
+
+        public string IdentityJoinedNames() => string.Join(",", Identity(Authors.Select(a => a.Name)));
+
+        public string IdentityLocalJoinedNames()
+        {
+            var seq = Identity(Authors.Select(a => a.Name));
+            return string.Join(",", seq);
+        }
     }
 
     public class BooksDbContext : DbContext
@@ -277,7 +309,9 @@ namespace Data6422Positive
             var names = book.ReadNames();
             var filtered = book.FilteredNames();
             var joined = book.JoinedNames();
-            return $"{names.Count}:{(names[0] == null ? "nil" : names[0])}|{filtered.Length}:{filtered[0]}|{joined}";
+            var identityJoined = book.IdentityJoinedNames();
+            var identityLocalJoined = book.IdentityLocalJoinedNames();
+            return $"{names.Count}:{(names[0] == null ? "nil" : names[0])}|{filtered.Length}:{filtered[0]}|{joined}|{identityJoined}|{identityLocalJoined}";
         }
     }
 }
@@ -319,7 +353,7 @@ namespace Data6422Positive
                 .UTF8
                 .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{dllPath}, appSource))
                 .Trim()
-            Assert.Equal("2:nil|1:Ada|,Ada", output)
+            Assert.Equal("2:nil|1:Ada|,Ada|,Ada|,Ada", output)
         } finally {
             Directory.Delete(workDir, recursive: true)
         }
