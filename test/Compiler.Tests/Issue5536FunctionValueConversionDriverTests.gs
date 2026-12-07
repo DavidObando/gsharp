@@ -2492,7 +2492,7 @@ class Program {
 
     /// Issue #5603 (review of 9910e997): the natural result of a speculative literal also checks the narrowing
     /// uses of its original `return` values, which the lambda body records where they bind, whatever target
-    /// conversion runs. With `Po(Func<object>, int)` and `Po(object, long)`, the target `object` reads the declared
+    /// conversion runs. With `Po(Func<object?>, int)` and `Po(object, long)`, the target `object?` reads the declared
     /// `Pet` and takes the nullable `return`, so the delegate is selected and returns the replacement `int32`, as in
     /// C#.
     @Fact
@@ -4242,7 +4242,7 @@ namespace FunctionControl {
         public static bool IsNilParams<T>(params T?[] xs) where T : class => xs[0] == null;
         public static T IdentityDefault<T>(T value = default!) => value;
         public static T First<T>(params T[] xs) => xs[0];
-        public static string Po(System.Func<object> f, int x) => "F" + f();
+        public static string Po(System.Func<object?> f, int x) => "F" + f();
         public static string Po(object o, long x) => "O" + ((System.Delegate)o).DynamicInvoke();
         public static string Pz(object o, long x) => "O" + ((System.Delegate)o).DynamicInvoke();
         public static string Pa(System.Func<long> f, int x) => "F";

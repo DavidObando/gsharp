@@ -904,7 +904,11 @@ class Conversion {
             // shapes are excluded — they do not implement IEnumerable.
             if SequenceTypeSymbol.TryGetEnumerableInterfaceShape(from, out var fromEnumerableDefinition, out _) &&
                 fromEnumerableDefinition?.FullName == "System.Collections.Generic.IEnumerable`1" &&
-                to.ClrType?.FullName == "System.Collections.IEnumerable" {
+                to.ClrType?.FullName == "System.Collections.IEnumerable" &&
+                (
+                from.ReferenceNullability != ReferenceNullabilityKind.Nullable ||
+                    to.ReferenceNullability != ReferenceNullabilityKind.NotNull
+            ) {
                 return Conversion.Implicit
             }
             // Issue #2290: a referenced (cross-assembly) type can be independently
@@ -1676,7 +1680,9 @@ class Conversion {
             // instance) and a named/generic CLR delegate value such as
             // `Func[string]`. At the IL level this is a plain reference upcast,
             // so EMIT needs no conversion opcode.
-            if to?.ClrType != nil && IsSystemDelegateBaseType(to.ClrType) {
+            if to?.ClrType != nil &&
+                IsSystemDelegateBaseType(to.ClrType) &&
+                from.ReferenceNullability != ReferenceNullabilityKind.Nullable {
                 if from is FunctionTypeSymbol {
                     return Conversion.Implicit
                 }
@@ -1728,13 +1734,17 @@ class Conversion {
                 }
             }
             // ADR-0045: every value-type primitive (and every user struct)
-            // boxes implicitly to `object`. Reference types convert to
-            // `object` as a plain reference widening.
-            if to?.ClrType.IsSameAs(typeof(object)) == true && from?.ClrType != nil {
+            // boxes implicitly to `object`. Non-nullable reference types
+            // convert to `object` as a plain reference widening (#6419).
+            if from.ReferenceNullability != ReferenceNullabilityKind.Nullable && to?.ClrType.IsSameAs(
+                typeof(object)
+            ) == true &&
+                from?.ClrType != nil {
                 return Conversion.Implicit
             }
-            // Symbolic elements do not change the reference representation of reference-like types (#5529).
-            if IsReferenceLikeTarget(from) &&
+            // Symbolic elements do not change the reference representation of reference-like types (#5529, #6419).
+            if from.ReferenceNullability != ReferenceNullabilityKind.Nullable &&
+                IsReferenceLikeTarget(from) &&
                 (to == TypeSymbol.Object || to?.ClrType.IsSameAs(typeof(object)) == true) {
                 return Conversion.Implicit
             }
@@ -3277,16 +3287,18 @@ class Conversion {
             if IsCovariantArrayUpcast(from, to) {
                 return true
             }
-            // Issue #3843: the UPCAST direction of the same checked reference
+            // Issue #3843 / #6419: the UPCAST direction of the same checked reference
             // conversion, reached only when the source is reference-nullable and
-            // the target is not — `cast[Node](blockOrNil)`, the G# rendering of
-            // C# `(Node)node.Body`. Preserve inner nullability contracts on the
+            // the target is not — `cast[Node](blockOrNil)`, `cast[object](xs)`,
+            // `cast[Delegate](f)`. Preserve inner nullability contracts on the
             // probe so nullable-container upcasts cannot narrow inner arguments.
             if removesReferenceNullability &&
-                IsNominalReferenceShape(from) &&
-                IsNominalReferenceShape(to) &&
                 contractFrom != nil &&
                 contractTo != nil &&
+                (
+                (IsNominalReferenceShape(from) && IsNominalReferenceShape(to)) ||
+                    (ProvesNominalReference(from, to) && !IsDelegateToDelegatePair(contractFrom, contractTo))
+            ) &&
                 ClassifyCore(
                 contractFrom,
                 contractTo,
@@ -3331,6 +3343,20 @@ class Conversion {
                 return !IsSealedReferenceType(from)
             }
             return false
+        }
+
+        private func IsDelegateToDelegatePair(contractFrom TypeSymbol, contractTo TypeSymbol) bool {
+            let bareFrom = contractFrom.StripToBareShape()
+            let bareTo = contractTo.StripToBareShape()
+            let sourceIsDelegate = bareFrom is FunctionTypeSymbol || MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
+                bareFrom,
+                out _
+            )
+            let targetIsDelegate = bareTo is FunctionTypeSymbol || MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
+                bareTo,
+                out _
+            )
+            return sourceIsDelegate && targetIsDelegate
         }
 
         internal func HasIncompatibleCheckedReferenceContract(contractFrom TypeSymbol?, contractTo TypeSymbol?) bool {

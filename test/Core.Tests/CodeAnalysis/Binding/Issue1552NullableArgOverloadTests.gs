@@ -33,14 +33,14 @@ import Xunit
 /// tests.
 open class Issue1552NullableArgOverloadTests {
     @Fact
-    func AOverload_NullableImportedType_SelectsObjectOverload_NoDiagnostics() {
-        // Repro (a): imported base/derived (object / System.Type). A nullable
-        // `Type?` argument must cleanly select F(object) — object is null-
+    func AOverload_NullableImportedType_SelectsNullableObjectOverload_NoDiagnostics() {
+        // Repro (a): imported base/derived (object? / System.Type). A nullable
+        // `Type?` argument must cleanly select F(object?) — object? is null-
         // tolerant — with NO GS0266 and no error.
         const source = `
 package p
 import System
-func Issue1552AF(caller object) int32 -> 1
+func Issue1552AF(caller object?) int32 -> 1
 func Issue1552AF(caller Type) int32 -> 2
 func Issue1552AUseNull(t Type?) int32 -> Issue1552AF(t)
 `
@@ -50,7 +50,26 @@ func Issue1552AUseNull(t Type?) int32 -> Issue1552AF(t)
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1552AF")
         Assert.NotNull(selected)
-        Assert.Equal(TypeSymbol.Object, selected!!.Parameters[0].Type)
+        Assert.Equal(NullableTypeSymbol.Get(TypeSymbol.Object), selected!!.Parameters[0].Type)
+    }
+
+    @Fact
+    func AOverload_NullableImportedType_NonNullableObjectOverload_ReportsGS0154() {
+        // #6419: bare `object` is non-nullable, so `Type?` against `(object)` / `(Type)`
+        // must report GS0154 instead of silently widening `Type?` to non-null `object`.
+        const source = `
+package p
+import System
+func Issue1552AFNonNull(caller object) int32 -> 1
+func Issue1552AFNonNull(caller Type) int32 -> 2
+func Issue1552AUseNullNonNull(t Type?) int32 -> Issue1552AFNonNull(t)
+`
+        let compilation = Compile(source)
+        let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        let gs0154 = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0154")
+        Assert.Contains("object", gs0154.Message)
+        Assert.Contains("System.Type?", gs0154.Message)
     }
 
     @Fact
@@ -235,16 +254,15 @@ func Issue1552DUse(d Issue1552DDerived?) int32 -> Issue1552DG(d)
     }
 
     @Fact
-    func DeeperChain_NullableDerived_ToObject_SelectsObject() {
-        // Generality: with a null-tolerant object overload present, a deep-chain
-        // nullable IMPORTED argument (ArgumentException : ... : Exception)
-        // selects object cleanly (imported reference types have a live ClrType,
-        // so S? -> object is a genuine implicit box/upcast). The non-object
-        // Exception overload is dropped by the null-safety gate.
+    func DeeperChain_NullableDerived_ToNullableObject_SelectsNullableObject() {
+        // Generality: with a null-tolerant `object?` overload present, a deep-chain
+        // nullable imported argument (ArgumentException : ... : Exception)
+        // selects `object?` cleanly. The non-null Exception overload is dropped
+        // by the null-safety gate.
         const source = `
 package p
 import System
-func Issue1552OG(a object) int32 -> 1
+func Issue1552OG(a object?) int32 -> 1
 func Issue1552OG(b Exception) int32 -> 2
 func Issue1552OUse(d ArgumentException?) int32 -> Issue1552OG(d)
 `
@@ -254,7 +272,26 @@ func Issue1552OUse(d ArgumentException?) int32 -> Issue1552OG(d)
         Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.IsError)
         let selected FunctionSymbol? = FindCall(compilation, "Issue1552OG")
         Assert.NotNull(selected)
-        Assert.Equal(TypeSymbol.Object, selected!!.Parameters[0].Type)
+        Assert.Equal(NullableTypeSymbol.Get(TypeSymbol.Object), selected!!.Parameters[0].Type)
+    }
+
+    @Fact
+    func DeeperChain_NullableDerived_NonNullableObject_ReportsGS0154() {
+        // #6419: bare `object` is non-nullable, so `ArgumentException?` against
+        // `(object)` / `(Exception)` reports GS0154 rather than dropping `?`.
+        const source = `
+package p
+import System
+func Issue1552OGNonNull(a object) int32 -> 1
+func Issue1552OGNonNull(b Exception) int32 -> 2
+func Issue1552OUseNonNull(d ArgumentException?) int32 -> Issue1552OGNonNull(d)
+`
+        let compilation = Compile(source)
+        let diagnostics = EmittedOracle.CompileDiagnostics(compilation)
+        Assert.DoesNotContain(diagnostics, (d Diagnostic) -> d.Id == "GS0266")
+        let gs0154 = Assert.Single(diagnostics, (d Diagnostic) -> d.Id == "GS0154")
+        Assert.Contains("object", gs0154.Message)
+        Assert.Contains("System.ArgumentException?", gs0154.Message)
     }
 
     private class CallCollector : BoundTreeWalker {

@@ -422,7 +422,13 @@ internal class PatternBinder {
         if isNilLiteral(expression) && IsNonNullableReferencePatternInput(discriminantType) {
             return BoundConstantPattern(syntax, discriminantType, expression)
         }
-        let conversion = Conversion.Classify(expression.Type, discriminantType)
+        let conversionTarget = if expression.Type.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
+            IsNonNullableReferencePatternInput(discriminantType) {
+            NullableTypeSymbol.Get(discriminantType)
+        } else {
+            discriminantType
+        }
+        let conversion = Conversion.Classify(expression.Type, conversionTarget)
         if !conversion.Exists || conversion.IsExplicit {
             if expression.Type != TypeSymbol.Error && discriminantType != TypeSymbol.Error {
                 Diagnostics.ReportSwitchCaseTypeMismatch(syntax.Expression.Location, expression.Type, discriminantType)
@@ -443,7 +449,7 @@ internal class PatternBinder {
         let value = if conversion.IsIdentity {
             expression
         } else {
-            conversions.BindConversion(syntax.Expression.Location, expression, discriminantType)
+            conversions.BindConversion(syntax.Expression.Location, expression, conversionTarget)
         }
         if value is BoundConversionExpression inputConversion && !object.ReferenceEquals(value, expression) {
             inputConversion.IsPatternInputConversion = true
