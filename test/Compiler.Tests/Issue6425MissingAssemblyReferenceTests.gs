@@ -935,6 +935,84 @@ public shared class P {
         }
     }
 
+    @Fact
+    func Round10Regressions_AllFourReviewFindings() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+
+import System.Collections.Generic
+import DirectRef
+
+public shared class P {
+    public func OneArgCtor(x IDerivedDisposableArg) CtorArgHost -> CtorArgHost(x)
+    public func MultiArgCtor(x IDerivedDisposableArg) CtorArgHost -> CtorArgHost(x, 1)
+    public func StaticGenericExt() int32 -> StaticGenBox[int32].M(1)
+    public func CovariantSeq(seq IEnumerable[DerivedOptions]) int32 -> CovariantHost.PickSeq(seq)
+    public func CovariantArr(arr []DerivedOptions) int32 -> CovariantHost.PickSeq(arr)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round10.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        let dump = string.Join(
+            Environment.NewLine,
+            errors.Select((d GSharpDiagnostic) -> d.Id + " L" + d.Location.StartLine.ToString() + ": " + d.Message)
+        )
+        // Broken lines MUST report GS0647:
+        // 6: CtorArgHost(x) 1-arg ctor does not fall through to checked cast
+        // 7: CtorArgHost(x, 1) multi-arg ctor reports GS0647 instead of ordinary overload error
+        // 8: StaticGenBox[int32].M(1) generic static extension constraint failure beats M(object)
+        // 9: CovariantHost.PickSeq(seq) recurses into IEnumerable[DerivedOptions] generic arg
+        // 10: CovariantHost.PickSeq(arr) recurses into []DerivedOptions element type
+        for expectedLine in[]int32{6, 7, 8, 9, 10} {
+            Assert.True(
+                errors.Any(
+                    (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                        d.Location.StartLine == expectedLine &&
+                        d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+                ),
+                "Missing GS0647 on line " + expectedLine.ToString() + ":\n" + dump
+            )
+        }
+        // Finding #2: unprojectable inferred type arg on Echo<T>(T) must NOT silently fall back to Echo(object).
+        Assert.True(resolver.TryResolveType("DirectRef.EchoHost", out var echoHostType))
+        let echoMethods = echoHostType
+            .GetMethods()
+            .Where((m System.Reflection.MethodInfo) -> m.Name == "Echo")
+            .ToArray()
+        let echoResolution = GSharp
+            .Core
+            .CodeAnalysis
+            .Binding
+            .OverloadResolution
+            .ClrOverloadResolution
+            .Resolve(
+            echoMethods,
+            []Type? {typeof(string)},
+            projectTypeArgument: (t Type) -> {
+                let ex = InvalidOperationException("Missing")
+                ex.Data["GSharp.UnprojectableTypeName"] = "MissingDep.SyntaxToken"
+                ex.Data[
+                    "GSharp.UnprojectableAssemblyName"
+                ] = "MissingDep6425, Version=2.3.4.0, Culture=neutral, PublicKeyToken=null"
+                throw ex
+            }
+        )
+        Assert.Equal(
+            GSharp.Core.CodeAnalysis.Binding.OverloadResolution.ClrOverloadResolution.ResolutionOutcome.NoneApplicable,
+            echoResolution.Outcome
+        )
+        Assert.True(
+            echoResolution.MissingAssemblyReference is {} missingEchoRef && missingEchoRef.AssemblyName.Contains(
+                "MissingDep6425",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -967,6 +1045,7 @@ namespace MissingDep {
     public interface IBaseContract {
         int ContractMethod();
     }
+    public interface IBaseDisposableContract : System.IDisposable { }
     public struct SyntaxToken {
         public int RawKind;
     }
@@ -1200,6 +1279,28 @@ namespace DirectRef {
     }
     public interface IConstrainedHost {
         int Work<U>(U value) where U : IBaseContract;
+    }
+    public interface IDerivedDisposableArg : IBaseDisposableContract { }
+    public class CtorArgHost {
+        public CtorArgHost(System.IDisposable d) { }
+        public CtorArgHost(object o) { }
+        public CtorArgHost(System.IDisposable d, int n) { }
+        public CtorArgHost(object o, int n) { }
+    }
+    public sealed class StaticGenBox<T> { }
+    public static class StaticGenBoxExt {
+        extension<T>(StaticGenBox<T>) {
+            public static int M<U>(U value) where U : IBaseContract => 1;
+            public static int M(object value) => 2;
+        }
+    }
+    public static class CovariantHost {
+        public static int PickSeq(System.Collections.Generic.IEnumerable<System.IDisposable> xs) => 1;
+        public static int PickSeq(object o) => 2;
+    }
+    public static class EchoHost {
+        public static int Echo<T>(T value) => 1;
+        public static int Echo(object value) => 2;
     }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;

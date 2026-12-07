@@ -67,7 +67,9 @@ internal shared class ClrOverloadResolution {
         TaskShaped
     }
 
-    private class MissingArgHierarchyBox {
+    internal class MissingArgHierarchyBox {
+        internal init() { }
+
         internal var First Type? = nil
         internal var MissingConstraintMethod MethodInfo? = nil
 
@@ -884,7 +886,15 @@ internal shared class ClrOverloadResolution {
                     missingArgHierarchy
                 )
             } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(ex, out var unprojectableInfo) {
-                firstMissingRef ??= unprojectableInfo
+                if firstMissingRef == nil &&
+                    ShouldRecordUnprojectableMissingRef(
+                    rawCandidate,
+                    argTypes,
+                    trailingParameterCountToIgnore?(rawCandidate) ?? 0,
+                    expanded: false
+                ) {
+                    firstMissingRef = unprojectableInfo
+                }
                 continue
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                 RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, missingArgHierarchy)
@@ -931,7 +941,15 @@ internal shared class ClrOverloadResolution {
                     ex,
                     out var expandedUnprojectableInfo
                 ) {
-                    firstMissingRef ??= expandedUnprojectableInfo
+                    if firstMissingRef == nil &&
+                        ShouldRecordUnprojectableMissingRef(
+                        rawCandidate,
+                        argTypes,
+                        trailingParameterCountToIgnore?(rawCandidate) ?? 0,
+                        expanded: true
+                    ) {
+                        firstMissingRef = expandedUnprojectableInfo
+                    }
                     continue
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                     RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, missingArgHierarchy)
@@ -940,6 +958,7 @@ internal shared class ClrOverloadResolution {
             }
         }
         if applicable.Count == 0 ||
+            firstMissingRef != nil ||
             missingArgHierarchy.MissingConstraintMethod != nil ||
             missingArgHierarchy.First != nil {
             return Result[T].NoneApplicable(
@@ -8993,6 +9012,30 @@ internal shared class ClrOverloadResolution {
         }
     }
 
+    private func ShouldRecordUnprojectableMissingRef[T MethodBase](
+        rawCandidate T,
+        argTypes IReadOnlyList[Type?],
+        trailingParameterCountToIgnore int32,
+        expanded bool
+    ) bool {
+        try {
+            let rawParameters = rawCandidate.GetParameters()
+            if rawCandidate is MethodInfo mi {
+                return SelectMissingConstraintBox(
+                    mi,
+                    rawParameters,
+                    trailingParameterCountToIgnore,
+                    argTypes,
+                    expanded,
+                    MissingArgHierarchyBox()
+                ) != nil
+            }
+            return CandidateArityAcceptsCall(rawParameters, trailingParameterCountToIgnore, argTypes.Count, expanded)
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
+    }
+
     private func HasHierarchyLoadFailure(type Type) bool {
         if type.IsGenericParameter || ClrTypeUtilities.IsUnfinishedEmitType(type) ||
             ClrTypeUtilities.IsTypeBuilderInstantiation(type) {
@@ -9001,19 +9044,7 @@ internal shared class ClrOverloadResolution {
         if HierarchyLoadFailureCache.TryGetValue(type, out var cached) {
             return object.ReferenceEquals(cached, HierarchyLoadFailedSentinel)
         }
-        var failed = false
-        try {
-            var cur Type? = type
-            while cur != nil && !ClrTypeUtilities.IsUnfinishedEmitType(cur) &&
-                !ClrTypeUtilities.IsTypeBuilderInstantiation(cur) {
-                cur = cur.BaseType
-            }
-            let _ = type.GetInterfaces()
-        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-            failed = true
-        } catch (_ NotSupportedException) {
-            failed = false
-        }
+        let failed = HasHierarchyLoadFailureCore(type, HashSet[Type](ReferenceEqualityComparer.Instance), depth: 0)
         HierarchyLoadFailureCache.TryAdd(
             type,
             if failed {
@@ -9023,6 +9054,43 @@ internal shared class ClrOverloadResolution {
             }
         )
         return failed
+    }
+
+    private func HasHierarchyLoadFailureCore(type Type, visited HashSet[Type], depth int32) bool {
+        if depth >= 32 || type.IsGenericParameter || ClrTypeUtilities.IsUnfinishedEmitType(type) ||
+            ClrTypeUtilities.IsTypeBuilderInstantiation(type) || !visited.Add(type) {
+            return false
+        }
+        if HierarchyLoadFailureCache.TryGetValue(type, out var cached) {
+            return object.ReferenceEquals(cached, HierarchyLoadFailedSentinel)
+        }
+        if type.HasElementType {
+            return type.GetElementType() is {} elem && HasHierarchyLoadFailureCore(elem, visited, depth + 1)
+        }
+        if type.IsConstructedGenericType {
+            try {
+                for genericArg in type.GetGenericArguments() {
+                    if HasHierarchyLoadFailureCore(genericArg, visited, depth + 1) {
+                        return true
+                    }
+                }
+            } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                return true
+            } catch (_ NotSupportedException) { }
+        }
+        try {
+            var cur Type? = type
+            while cur != nil && !ClrTypeUtilities.IsUnfinishedEmitType(cur) &&
+                !ClrTypeUtilities.IsTypeBuilderInstantiation(cur) {
+                cur = cur.BaseType
+            }
+            let _ = type.GetInterfaces()
+            return false
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        } catch (_ NotSupportedException) {
+            return false
+        }
     }
 
     private func GetDeclaredGenericParameterNullability(param Type) ReferenceNullabilityKind {

@@ -2174,7 +2174,48 @@ internal partial class ExpressionBinder {
                     result = BoundErrorExpression(syntax)
                     return true
                 }
-                default { }
+                default {
+                    if resolution.MissingAssemblyReference is {} missingCtorRef {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            syntax.Identifier.Location,
+                            missingCtorRef.TypeName,
+                            missingCtorRef.AssemblyName
+                        )
+                        DeclareInvalidClrConstructorInlineOutLocals(syntax, inlineOutArguments)
+                        result = BoundErrorExpression(syntax)
+                        return true
+                    }
+                    if resolution.MissingConstraintMethod != nil &&
+                        MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                        resolution.MissingConstraintMethod,
+                        $scope.References,
+                        out var missingCtorConstraint
+                    ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            syntax.Identifier.Location,
+                            missingCtorConstraint.TypeName,
+                            missingCtorConstraint.AssemblyName
+                        )
+                        DeclareInvalidClrConstructorInlineOutLocals(syntax, inlineOutArguments)
+                        result = BoundErrorExpression(syntax)
+                        return true
+                    }
+                    if resolution.MissingArgumentHierarchyType != nil &&
+                        MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                        resolution.MissingArgumentHierarchyType,
+                        $scope.References,
+                        out var missingCtorArgHierarchy
+                    ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            syntax.Identifier.Location,
+                            missingCtorArgHierarchy.TypeName,
+                            missingCtorArgHierarchy.AssemblyName
+                        )
+                        DeclareInvalidClrConstructorInlineOutLocals(syntax, inlineOutArguments)
+                        result = BoundErrorExpression(syntax)
+                        return true
+                    }
+                }
             }
         }
         if bestCtor == nil {
