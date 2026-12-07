@@ -4324,6 +4324,37 @@ func BadWrap[T class](xs IEnumerable[T?]) IEnumerable[List[T]] -> xs.Select(Api.
         }
     }
 
+    @Fact
+    func GenericHelper_AllowNullExtensionOnUnconstrainedTypeParameter_Int32AndString_VerifiesAndRuns() {
+        let tempDir = Path.Combine(
+            Path.GetTempPath(),
+            "gsharp-issue6354-allownull-ext-tp-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "AllowNullExtTpApp.dll")
+            let log = Compile(tempDir, "AllowNullExtTpApp.gs", `package AllowNullExtTpApp
+import System
+import NonGenericNullabilityControl
+
+func MakeDescriber[T](value T) Func[string] -> value.Describe
+
+let fInt = MakeDescriber(42)
+let fStr = MakeDescriber("hi")
+Console.WriteLine(fInt() + "|" + fStr())
+`, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "AllowNullExtTpApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "AllowNullExtTpApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"val:42|val:hi"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -4543,6 +4574,8 @@ public static class Api
 
 public static class StringExtensions
 {
+    public static string Describe<T>([AllowNull] this T value) => value == null ? "nil" : "val:" + value;
+
     public static string? MaybeSuffix(this string value) => null;
 
     [return: NotNullIfNotNull(nameof(self))]

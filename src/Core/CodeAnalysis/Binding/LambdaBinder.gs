@@ -2495,7 +2495,10 @@ internal class LambdaBinder {
         let directClosedStaticSupportsReceiver = if closesStaticReceiver && methodParameters.Length > 0 {
             let firstParamType = GetAdaptedParameterType(0, methodParameters[0])
             !ReflectionMetadataEmitter.IsValueTypeSymbol(firstParamType) &&
-                !(firstParamType is TypeParameterSymbol firstTp && !Binder.IsReferenceTypeForConstraint(firstTp))
+                !(
+                firstParamType.StripToBareShape() is TypeParameterSymbol firstTp &&
+                    !Binder.IsReferenceTypeForConstraint(firstTp)
+            )
         } else {
             true
         }
@@ -2598,7 +2601,7 @@ internal class LambdaBinder {
             returnRefKind == RefKind.None &&
             group.Receiver is {} instRecv &&
             !ReflectionMetadataEmitter.IsValueTypeSymbol(instRecv.Type) &&
-            !(instRecv.Type is TypeParameterSymbol) &&
+            !(instRecv.Type.StripToBareShape() is TypeParameterSymbol) &&
             method.DeclaringType is {} instDeclClr &&
             !instDeclClr.IsValueType
         if canTryInnerDelegate && group.Receiver is {} groupReceiver {
@@ -2697,7 +2700,7 @@ internal class LambdaBinder {
             let canUseClosedFirstArg = !hasHiddenContext &&
                 lexicalOwnerSupportsStaticHost &&
                 !ReflectionMetadataEmitter.IsValueTypeSymbol(capturedReceiverType) &&
-                !(capturedReceiverType is TypeParameterSymbol) &&
+                !(capturedReceiverType.StripToBareShape() is TypeParameterSymbol) &&
                 !(closesStaticReceiver && methodRefKinds.Length > 0 && methodRefKinds[0] != RefKind.None)
             if canUseClosedFirstArg {
                 let recvParam = ParameterSymbol("recv", capturedReceiverType, declaringSyntax: group.Syntax)
@@ -3047,7 +3050,10 @@ internal class LambdaBinder {
             receiver != nil &&
             (
             ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) ||
-                (receiver.Type is TypeParameterSymbol receiverTp && !IsKnownReferenceTypeParameter(receiverTp))
+                (
+                receiver.Type.StripToBareShape() is TypeParameterSymbol receiverTp &&
+                    !IsKnownReferenceTypeParameter(receiverTp)
+            )
         )
         if function.HiddenContextParameter == nil &&
             function.SuspendingKind != SuspendingKind.Inferred &&

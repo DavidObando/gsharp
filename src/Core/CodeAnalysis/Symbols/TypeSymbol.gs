@@ -601,12 +601,14 @@ open partial class TypeSymbol : Symbol {
         /// (cref:TypeParameterSymbol).
         internal func ContainsUnresolvedClrGenericParameter(type TypeSymbol?) bool {
             var visited HashSet[TypeSymbol]? = nil
-            return ContainsUnresolvedClrGenericParameterCore(type, ref visited)
+            var visitedClr HashSet[Type]? = nil
+            return ContainsUnresolvedClrGenericParameterCore(type, ref visited, ref visitedClr)
         }
 
         private func ContainsUnresolvedClrGenericParameterCore(
             type TypeSymbol?,
-            ref visited HashSet[TypeSymbol]?
+            ref visited HashSet[TypeSymbol]?,
+            ref visitedClr HashSet[Type]?
         ) bool {
             if type == nil {
                 return false
@@ -615,14 +617,20 @@ open partial class TypeSymbol : Symbol {
             if bare == nil || bare is TypeParameterSymbol {
                 return false
             }
+            if bare is NullableTypeSymbol nullable {
+                return ContainsUnresolvedClrGenericParameterCore(nullable.UnderlyingType, ref visited, ref visitedClr)
+            }
             if bare is ByRefTypeSymbol byRef {
-                return ContainsUnresolvedClrGenericParameterCore(byRef.PointeeType, ref visited)
+                return ContainsUnresolvedClrGenericParameterCore(byRef.PointeeType, ref visited, ref visitedClr)
             }
             if bare is PointerTypeSymbol ptr {
-                return ContainsUnresolvedClrGenericParameterCore(ptr.PointeeType, ref visited)
+                return ContainsUnresolvedClrGenericParameterCore(ptr.PointeeType, ref visited, ref visitedClr)
             }
-            if bare.ClrType is {ContainsGenericParameters: true} {
+            if bare.ClrType is {} clrType && ClrTypeContainsGenericParameter(clrType, ref visitedClr) {
                 return true
+            }
+            if bare is ImportedTypeSymbol imported && imported.TypeArguments.IsDefaultOrEmpty {
+                return false
             }
             if bare is FunctionPointerTypeSymbol fp {
                 let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
@@ -631,11 +639,11 @@ open partial class TypeSymbol : Symbol {
                     return false
                 }
                 for p in fp.ParameterTypes {
-                    if ContainsUnresolvedClrGenericParameterCore(p, ref visited) {
+                    if ContainsUnresolvedClrGenericParameterCore(p, ref visited, ref visitedClr) {
                         return true
                     }
                 }
-                return ContainsUnresolvedClrGenericParameterCore(fp.ReturnType, ref visited)
+                return ContainsUnresolvedClrGenericParameterCore(fp.ReturnType, ref visited, ref visitedClr)
             }
             let elements = bare.GetElementPositions()
             if elements.IsDefaultOrEmpty {
@@ -647,8 +655,44 @@ open partial class TypeSymbol : Symbol {
                 return false
             }
             for elem in elements {
-                if ContainsUnresolvedClrGenericParameterCore(elem, ref visited) {
+                if ContainsUnresolvedClrGenericParameterCore(elem, ref visited, ref visitedClr) {
                     return true
+                }
+            }
+            return false
+        }
+
+        private func ClrTypeContainsGenericParameter(clrType Type?, ref visitedClr HashSet[Type]?) bool {
+            if clrType == nil {
+                return false
+            }
+            if clrType.IsGenericParameter || clrType.IsGenericTypeDefinition {
+                return true
+            }
+            if !clrType.HasElementType && !clrType.IsGenericType && !clrType.IsFunctionPointer {
+                return false
+            }
+            let seen = visitedClr ?? HashSet[Type](ReferenceEqualityComparer.Instance)
+            visitedClr = seen
+            if !seen.Add(clrType) {
+                return false
+            }
+            if clrType.HasElementType {
+                return ClrTypeContainsGenericParameter(clrType.GetElementType(), ref visitedClr)
+            }
+            if clrType.IsFunctionPointer {
+                for p in clrType.GetFunctionPointerParameterTypes() {
+                    if ClrTypeContainsGenericParameter(p, ref visitedClr) {
+                        return true
+                    }
+                }
+                return ClrTypeContainsGenericParameter(clrType.GetFunctionPointerReturnType(), ref visitedClr)
+            }
+            if clrType.IsGenericType {
+                for arg in clrType.GetGenericArguments() {
+                    if ClrTypeContainsGenericParameter(arg, ref visitedClr) {
+                        return true
+                    }
                 }
             }
             return false

@@ -45,9 +45,37 @@ open class ClrMethodGroupConversionTests {
             System.Collections.Immutable.ImmutableArray.Create[TypeSymbol](inScopeTp),
             inScopeTp
         )
+        let asmBuilder = System
+            .Reflection
+            .Emit
+            .AssemblyBuilder
+            .DefineDynamicAssembly(
+            System.Reflection.AssemblyName("TypeBuilderDagTest"),
+            System.Reflection.Emit.AssemblyBuilderAccess.Run
+        )
+        let modBuilder = asmBuilder.DefineDynamicModule("TypeBuilderDagTest")
+        let pairBuilder = modBuilder.DefineType("Pair`2")
+        let _ = pairBuilder.DefineGenericParameters("A", "B")
+        var tbClosed Type = typeof(int32)
+        for var i = 0; i < 28; i++ {
+            tbClosed = pairBuilder.MakeGenericType(tbClosed, tbClosed)
+        }
+        let tbClosedSym = ImportedTypeSymbol.GetConstructed(
+            tbClosed,
+            pairBuilder,
+            System.Collections.Immutable.ImmutableArray[TypeSymbol].Empty
+        )
+        let tbOpenRight = pairBuilder.MakeGenericType(tbClosed, openClrArg)
+        let tbOpenSym = ImportedTypeSymbol.GetConstructed(
+            tbOpenRight,
+            pairBuilder,
+            System.Collections.Immutable.ImmutableArray[TypeSymbol].Empty
+        )
         let sw = System.Diagnostics.Stopwatch.StartNew()
         Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(nested))
         Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(dag))
+        Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(tbClosedSym))
+        Assert.True(TypeSymbol.ContainsUnresolvedClrGenericParameter(tbOpenSym))
         Assert.True(TypeSymbol.ContainsUnresolvedClrGenericParameter(nestedOpenFn))
         Assert.True(TypeSymbol.ContainsUnresolvedClrGenericParameter(nestedOpenFnPtr))
         Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(inScopeFn))
