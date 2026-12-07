@@ -8,10 +8,14 @@ import GSharp.Core.CodeAnalysis.Symbols
 import Microsoft.CodeAnalysis
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.IO
 import System.Linq
 import System.Reflection
 import System.Reflection.Emit
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
 import Xunit
 
 /// Issue #5124: the reference type-name index is read from the metadata tables
@@ -54,6 +58,263 @@ open class Issue5124TypeNameIndexTests {
         }
         Assert.True(resolver.Assemblies.Length > 50, "expected the BCL closure")
         Assert.True(checkedForwarders > 0, "the closure must include type forwarders")
+    }
+
+    @Fact
+    func CyclicNestedTypeDefinitionThrowsBadImageFormatInMetadataReaders() {
+        let cyclicBytes = EmitNestedMetadataAssembly("CyclicNested5236", cyclic: true)
+        using let pe = PEReader(MemoryStream(cyclicBytes, writable: false))
+        let reader = pe.GetMetadataReader()
+        let defined = List[string]()
+        let handles = List[TypeDefinitionHandle]()
+        let forwarded = List[KeyValuePair[string, string]]()
+        let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+        Assert.Throws[BadImageFormatException](
+            () -> MetadataTypeNameReader.ReadAllNames(reader, defined, forwarded, publicNested, handles)
+        )
+        Assert.Empty(defined)
+        Assert.Empty(handles)
+        Assert.Empty(forwarded)
+        Assert.Empty(publicNested)
+
+        let tryDefined = List[string]()
+        let tryForwarded = List[KeyValuePair[string, string]]()
+        let tryNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+        Assert.False(
+            MetadataTypeNameReader.TryReadNames(cyclicBytes, tryDefined, tryForwarded, tryNested, out var malformed)
+        )
+        Assert.True(malformed)
+        Assert.Empty(tryDefined)
+        Assert.Empty(tryForwarded)
+        Assert.Empty(tryNested)
+
+        let imageSet = ReferenceImageSet(ImmutableArray.Create(ReferenceImage(cyclicBytes, nil, true)))
+        Assert.Throws[BadImageFormatException](() -> imageSet.TryResolveName("BeforeCycle"))
+
+        // ReferenceResolver.WithReferences must not fall back to unbounded reflection or publish a partial index.
+        let tempDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "cyclic-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let cyclicPath = Path.Combine(tempDir, "CyclicNested5236.dll")
+            File.WriteAllBytes(cyclicPath, cyclicBytes)
+            using let cyclicResolver = ReferenceResolver.WithReferences([]string{cyclicPath})
+            Assert.False(cyclicResolver.TryResolveType("BeforeCycle", out _))
+            Assert.False(cyclicResolver.TryResolveType("AfterCycle", out _))
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch (IOException) { }
+        }
+
+        // Valid acyclic control reads every definition before and after the nested pair plus forwarders.
+        let acyclicBytes = EmitNestedMetadataAssembly("AcyclicNested5236", cyclic: false)
+        let okDefined = List[string]()
+        let okForwarded = List[KeyValuePair[string, string]]()
+        let okNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+        Assert.True(
+            MetadataTypeNameReader.TryReadNames(acyclicBytes, okDefined, okForwarded, okNested, out var okMalformed)
+        )
+        Assert.False(okMalformed)
+        Assert.Equal([]string{"BeforeCycle", "NodeA", "NodeA+NodeB", "AfterCycle"}, okDefined)
+        Assert.Single(okForwarded)
+        Assert.Equal("ForwardedAfterCycle", okForwarded[0].Key)
+        let okSet = ReferenceImageSet(ImmutableArray.Create(ReferenceImage(acyclicBytes, nil, true)))
+        Assert.NotNull(okSet.TryResolveName("BeforeCycle"))
+        Assert.NotNull(okSet.TryResolveName("NodeA+NodeB"))
+        Assert.NotNull(okSet.TryResolveName("AfterCycle"))
+    }
+
+    @Fact
+    func EscapedNameBeforeCyclicNestedTypeIsMarkedMalformedAndNeverFallsBackToReflection() {
+        let escapedCyclicBytes = EmitNestedMetadataAssembly(
+            "EscapedCyclicNested5236",
+            cyclic: true,
+            escapedBeforeCycle: true
+        )
+        let tryDefined = List[string]()
+        let tryForwarded = List[KeyValuePair[string, string]]()
+        let tryNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+        Assert.False(
+            MetadataTypeNameReader.TryReadNames(
+                escapedCyclicBytes,
+                tryDefined,
+                tryForwarded,
+                tryNested,
+                out var malformed
+            )
+        )
+        Assert.True(malformed)
+        Assert.Empty(tryDefined)
+        Assert.Empty(tryForwarded)
+        Assert.Empty(tryNested)
+
+        using let pe = PEReader(MemoryStream(escapedCyclicBytes, writable: false))
+        let reader = pe.GetMetadataReader()
+        let allDefined = List[string]()
+        let allHandles = List[TypeDefinitionHandle]()
+        let allForwarded = List[KeyValuePair[string, string]]()
+        let allNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+        Assert.Throws[BadImageFormatException](
+            () -> MetadataTypeNameReader.ReadAllNames(reader, allDefined, allForwarded, allNested, allHandles)
+        )
+        Assert.Empty(allDefined)
+        Assert.Empty(allHandles)
+        Assert.Empty(allForwarded)
+        Assert.Empty(allNested)
+
+        let tempDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "escaped-cyclic-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let cyclicPath = Path.Combine(tempDir, "EscapedCyclicNested5236.dll")
+            File.WriteAllBytes(cyclicPath, escapedCyclicBytes)
+            using let cyclicResolver = ReferenceResolver.WithReferences([]string{cyclicPath})
+            Assert.False(cyclicResolver.TryResolveType("Odd\\[Name", out _))
+            Assert.False(cyclicResolver.TryResolveType("AfterCycle", out _))
+
+            // Valid control: escaped name with acyclic NestedClass still falls back to reflection cleanly.
+            let escapedAcyclicBytes = EmitNestedMetadataAssembly(
+                "EscapedAcyclicNested5236",
+                cyclic: false,
+                escapedBeforeCycle: true
+            )
+            let okDefined = List[string]()
+            let okForwarded = List[KeyValuePair[string, string]]()
+            let okNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+            Assert.False(
+                MetadataTypeNameReader.TryReadNames(
+                    escapedAcyclicBytes,
+                    okDefined,
+                    okForwarded,
+                    okNested,
+                    out var okMalformed
+                )
+            )
+            Assert.False(okMalformed)
+            Assert.Empty(okDefined)
+            let acyclicPath = Path.Combine(tempDir, "EscapedAcyclicNested5236.dll")
+            File.WriteAllBytes(acyclicPath, escapedAcyclicBytes)
+            using let acyclicResolver = ReferenceResolver.WithReferences([]string{acyclicPath})
+            Assert.True(acyclicResolver.TryResolveType("Odd\\[Name", out _))
+            Assert.True(acyclicResolver.TryResolveType("NodeA+NodeB", out _))
+            Assert.True(acyclicResolver.TryResolveType("AfterCycle", out _))
+        } finally {
+            try {
+                Directory.Delete(tempDir, recursive: true)
+            } catch (IOException) { }
+        }
+    }
+
+    private func EmitNestedMetadataAssembly(assemblyName string, cyclic bool, escapedBeforeCycle bool = false)[]uint8 {
+        let metadata = System.Reflection.Metadata.Ecma335.MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            default(AssemblyFlags),
+            AssemblyHashAlgorithm.Sha1
+        )
+        let runtimeRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            default(AssemblyFlags),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            runtimeRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        metadata.AddTypeDefinition(
+            default(TypeAttributes),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString(
+                if escapedBeforeCycle {
+                    "Odd[Name"
+                } else {
+                    "BeforeCycle"
+                }
+            ),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let nodeA = metadata.AddTypeDefinition(
+            (
+                if cyclic {
+                    TypeAttributes.NestedPublic
+                } else {
+                    TypeAttributes.Public
+                }
+            ) | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("NodeA"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let nodeB = metadata.AddTypeDefinition(
+            TypeAttributes.NestedPublic | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("NodeB"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default(StringHandle),
+            metadata.GetOrAddString("AfterCycle"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        if cyclic {
+            metadata.AddNestedType(nodeA, nodeB)
+            metadata.AddNestedType(nodeB, nodeA)
+        } else {
+            metadata.AddNestedType(nodeB, nodeA)
+        }
+        metadata.AddExportedType(
+            TypeAttributes.Public | cast[TypeAttributes](0x00200000),
+            default(StringHandle),
+            metadata.GetOrAddString("ForwardedAfterCycle"),
+            runtimeRef,
+            0
+        )
+        let peBuilder = ManagedPEBuilder(
+            PEHeaderBuilder.CreateLibraryHeader(),
+            MetadataRootBuilder(metadata),
+            BlobBuilder()
+        )
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        return peBlob.ToArray()
     }
 
     @Fact
@@ -133,7 +394,11 @@ open class Issue5124TypeNameIndexTests {
         let defined = List[string]()
         let forwarded = List[KeyValuePair[string, string]]()
         let publicNested = Dictionary[string, List[string]]()
-        Assert.False(MetadataTypeNameReader.TryReadNames(stream.ToArray(), defined, forwarded, publicNested))
+        Assert.False(
+            MetadataTypeNameReader.TryReadNames(stream.ToArray(), defined, forwarded, publicNested, out var malformed)
+        )
+        Assert.False(malformed)
+        Assert.Empty(defined)
     }
 
     @Fact

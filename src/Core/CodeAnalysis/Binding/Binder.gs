@@ -7757,8 +7757,25 @@ partial class Binder {
             binder.binderCtx.IsLibrary = isLibrary
             binder.binderCtx.SourceNullableConstraintDepth++
             binder.$scope.GetStructuralAdapterRegistry().ProtocolCoverage = nativeCoverage
-            binder.ImportNativeProtocols(syntaxTrees.FirstOrDefault()?.Root.Location ?? default(TextLocation))
-            binder.ValidateFixedArrayImports(syntaxTrees.FirstOrDefault()?.Root.Location ?? default(TextLocation))
+            let importLocation = syntaxTrees.FirstOrDefault()?.Root.Location ?? default(TextLocation)
+            binder.ValidateFixedArrayImports(importLocation)
+            if binder.$scope.GetStructuralAdapterRegistry().HasFixedArrayValidationFailure {
+                // Stop declaration and body binding once fixed-array preflight fails so untrusted
+                // or malformed referenced assemblies cannot reach recursive reflection later.
+                let failedPackage = PackageSymbol(GetDefaultPackageName(binder.$scope), nil)
+                return BoundGlobalScope(
+                    nil,
+                    failedPackage,
+                    ImmutableArray.Create[PackageSymbol](failedPackage),
+                    binder.Diagnostics.ToImmutableArray(),
+                    ImmutableArray[ImportSymbol].Empty,
+                    ImmutableArray[FunctionSymbol].Empty,
+                    ImmutableArray[VariableSymbol].Empty,
+                    nil,
+                    ImmutableArray[BoundStatement].Empty
+                ){StructuralAdapters = binder.$scope.GetStructuralAdapterRegistry()}
+            }
+            binder.ImportNativeProtocols(importLocation)
             // Issues #4089/#4090: the declaration phase binds type clauses before
             // every same-compilation declaration's type-parameter constraints are
             // resolved, so the G#-declared generic constraint checks are queued
@@ -8487,6 +8504,21 @@ partial class Binder {
             bodyOptions BodyBindingOptions,
             workBudget CompilationWorkBudget? = nil
         ) BoundProgram {
+            if globalScope.StructuralAdapters.HasFixedArrayValidationFailure {
+                return BoundProgram(
+                    globalScope.Package,
+                    globalScope.Packages,
+                    ImmutableArray[Diagnostic].Empty,
+                    ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Empty,
+                    nil,
+                    BoundBlockStatement(nil, ImmutableArray[BoundStatement].Empty),
+                    ImmutableArray[StructSymbol].Empty,
+                    ImmutableArray[InterfaceSymbol].Empty,
+                    ImmutableArray[EnumSymbol].Empty,
+                    ImmutableArray[GlobalVariableSymbol].Empty,
+                    ImmutableArray[DelegateTypeSymbol].Empty
+                )
+            }
             // ADR-0227 D4 (issue #6128): the diagnostics of each member body, for the body-local
             // check of the diagnostic-delta gate.
             let recordedBodyDiagnostics = ConcurrentDictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
@@ -9242,6 +9274,7 @@ partial class Binder {
                 adapters.ProtocolEntries.AddRange(globalScope.StructuralAdapters.ProtocolEntries)
                 adapters.ImportedProtocolEntries.AddRange(globalScope.StructuralAdapters.ImportedProtocolEntries)
                 adapters.ProtocolQueries.AddRange(globalScope.StructuralAdapters.ProtocolQueries)
+                adapters.HasFixedArrayValidationFailure = globalScope.StructuralAdapters.HasFixedArrayValidationFailure
                 for operation in globalScope.StructuralAdapters.ProtocolOperations {
                     adapters.ProtocolOperations[operation.Key] = operation.Value
                 }
@@ -9258,7 +9291,8 @@ partial class Binder {
             for protocol in globalScope.Interfaces.Where((item InterfaceSymbol) -> item.IsProtocol) {
                 NativeProtocolOperations.GetOrCreate(parentScope, protocol)
             }
-            if parentScope.References is {} nativeReferences {
+            if parentScope.References is {} nativeReferences && !parentScope.GetStructuralAdapterRegistry()
+                .HasFixedArrayValidationFailure {
                 for assembly in nativeReferences.Assemblies.OrderBy(
                     (item Assembly) -> item.FullName,
                     StringComparer.Ordinal

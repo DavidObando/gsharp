@@ -61,6 +61,7 @@ class ReferenceResolver : IDisposable {
     private let missingTransitiveReferences ImmutableArray[string]
     private let hostFallbackAssemblyNames ImmutableHashSet[string]
     private let explicitReferenceAssemblies ImmutableHashSet[Assembly]
+    private let conflictingExplicitReferenceNames ImmutableHashSet[string]
     private let resolveCache ConcurrentDictionary[string, Type] = ConcurrentDictionary[string, Type](
         StringComparer.Ordinal
     )
@@ -154,6 +155,590 @@ class ReferenceResolver : IDisposable {
         return prior
     }
 
+    internal func HasConflictingExplicitReference(simpleName string) bool ->
+    conflictingExplicitReferenceNames.Contains(simpleName)
+
+    /// Immutable metadata snapshot tied either to an exact PE image captured at load/probe time
+    /// or directly to the live in-memory CLR metadata blob of a loaded assembly (never re-reading
+    /// `Assembly.Location` from disk after load).
+    internal class AssemblyMetadataImage {
+        internal init(bytes[]uint8, isRawMetadata bool) {
+            Bytes = bytes
+            IsRawMetadata = isRawMetadata
+        }
+
+        internal prop Bytes[]uint8
+        internal prop IsRawMetadata bool
+
+        internal func Read[T](read(MetadataReader) -> T) T {
+            if IsRawMetadata {
+                using let provider = MetadataReaderProvider.FromMetadataImage(
+                    ImmutableCollectionsMarshal.AsImmutableArray(Bytes)
+                )
+                return read(provider.GetMetadataReader())
+            }
+            using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(Bytes))
+            if !pe.HasMetadata {
+                throw BadImageFormatException("Assembly image has no CLR metadata.")
+            }
+            return read(pe.GetMetadataReader())
+        }
+
+        internal func ExtractRawMetadataBytes()[]uint8 {
+            if IsRawMetadata {
+                return Bytes
+            }
+            using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(Bytes))
+            if !pe.HasMetadata {
+                throw BadImageFormatException("Assembly image has no CLR metadata.")
+            }
+            return pe.GetMetadata().GetContent().ToArray()
+        }
+    }
+
+    /// Resolved forwarder target carrying exact load-context provenance and immutable metadata
+    /// so bounded preflight and final type lookup always operate on the same assembly instance.
+    internal class ResolvedForwarderTarget {
+        private let origin Assembly
+        private let loadedAssembly Assembly?
+        private let probedPath string?
+        private let probeContext DriverReferenceLoadContext?
+        private var manifestIdentity AssemblyIdentity?
+
+        internal init(
+            identityKey string,
+            metadata AssemblyMetadataImage,
+            origin Assembly,
+            loadedAssembly Assembly?,
+            probedPath string?,
+            probeContext DriverReferenceLoadContext?
+        ) {
+            IdentityKey = identityKey
+            Metadata = metadata
+            this.origin = origin
+            this.loadedAssembly = loadedAssembly
+            this.probedPath = probedPath
+            this.probeContext = probeContext
+        }
+
+        internal prop IdentityKey string
+        internal prop Metadata AssemblyMetadataImage
+        internal prop LoadedAssembly Assembly? -> loadedAssembly
+
+        internal prop ManifestIdentity AssemblyIdentity {
+            get {
+                if manifestIdentity is {} existing {
+                    return existing
+                }
+                let read = Metadata.Read((reader MetadataReader) -> AssemblyIdentity.FromDefinition(reader))
+                manifestIdentity = read
+                return read
+            }
+        }
+
+        internal func ResolveType(fullName string) Type? {
+            if loadedAssembly is {} loaded {
+                return loaded.GetType(fullName, throwOnError: true)
+            }
+            if probedPath is {} path && probeContext is {} context {
+                let loaded = context.LoadOrGetLoadedReference(path, Metadata.Bytes)
+                return loaded.GetType(fullName, throwOnError: true)
+            }
+            return origin.GetType(fullName, throwOnError: true)
+        }
+    }
+
+    internal func GetAssemblyIdentityKey(assembly Assembly) string {
+        if AssemblyImageLookups.TryGetValue(assembly, out var imageOf) {
+            return "mlc:" + RuntimeHelpers.GetHashCode(imageOf).ToString() +
+                ":" +
+                (assembly.GetName().Name ?? string.Empty).ToUpperInvariant()
+        }
+        let context = AssemblyLoadContext.GetLoadContext(assembly)
+        let contextId = if context != nil {
+            RuntimeHelpers.GetHashCode(context).ToString()
+        } else {
+            "0"
+        }
+        return "alc:" + contextId + ":" + (assembly.GetName().FullName ?? string.Empty).ToUpperInvariant()
+    }
+
+    internal func GetPrimitiveDefiningAssemblyIdentityKey(fullName string) string? {
+        let coreAsm Assembly? = if metadataContext is {} mlc {
+            mlc.CoreAssembly
+        } else {
+            typeof(SystemObject).Assembly
+        }
+        if coreAsm == nil {
+            return nil
+        }
+        if !TryCaptureLoadedAssemblyMetadata(coreAsm, out var initialMetadata) || initialMetadata == nil {
+            return nil
+        }
+        var curMetadata AssemblyMetadataImage = initialMetadata
+        var curOrigin = coreAsm
+        var curKey = GetAssemblyIdentityKey(coreAsm)
+        let visited = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        visited.Add(curKey)
+        for var hop = 0; hop <= 32; hop++ {
+            let (definedHere, forwardTarget) = curMetadata.Read(
+                (reader MetadataReader) -> {
+                    for handle in reader.TypeDefinitions {
+                        let td = reader.GetTypeDefinition(handle)
+                        if !td.GetDeclaringType().IsNil {
+                            continue
+                        }
+                        if string.Equals(
+                            MetadataTypeNameReader.QualifyEscaped(
+                                reader.GetString(td.Namespace),
+                                reader.GetString(td.Name)
+                            ),
+                            fullName,
+                            StringComparison.Ordinal
+                        ) {
+                            return (true, default(AssemblyIdentity?))
+                        }
+                    }
+                    for handle in reader.ExportedTypes {
+                        let exported = reader.GetExportedType(handle)
+                        if !exported.IsForwarder || exported.Implementation.Kind != HandleKind.AssemblyReference {
+                            continue
+                        }
+                        if string.Equals(
+                            MetadataTypeNameReader.QualifyEscaped(
+                                reader.GetString(exported.Namespace),
+                                reader.GetString(exported.Name)
+                            ),
+                            fullName,
+                            StringComparison.Ordinal
+                        ) {
+                            return (
+                                false,
+                                AssemblyIdentity.FromReference(
+                                    reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
+                                )
+                            )
+                        }
+                    }
+                    return (false, default(AssemblyIdentity?))
+                }
+            )
+            if definedHere {
+                return curKey
+            }
+            if forwardTarget is not{} nextTarget {
+                return nil
+            }
+            if !TryResolveForwarderTarget(curOrigin, nextTarget, out var resolved, out _) || resolved == nil {
+                return nil
+            }
+            if !visited.Add(resolved.IdentityKey) {
+                return nil
+            }
+            curKey = resolved.IdentityKey
+            curMetadata = resolved.Metadata
+            if resolved.LoadedAssembly is {} nextOrigin {
+                curOrigin = nextOrigin
+            }
+        }
+        return nil
+    }
+
+    internal func TryResolveForwarderTarget(
+        origin Assembly,
+        targetIdentity AssemblyIdentity,
+        @NotNullWhen(true) out resolved ResolvedForwarderTarget?,
+        out missingImage bool
+    ) bool -> TryResolveForwarderTargetChecked(origin, targetIdentity, out resolved, out missingImage, out _)
+
+    internal func TryResolveForwarderTargetChecked(
+        origin Assembly,
+        targetIdentity AssemblyIdentity,
+        @NotNullWhen(true) out resolved ResolvedForwarderTarget?,
+        out missingImage bool,
+        out identityRejected bool
+    ) bool -> TryResolveForwarderTargetCore(
+        origin,
+        targetIdentity,
+        matchCulture: true,
+        matchPublicKeyToken: true,
+        out resolved,
+        out missingImage,
+        out identityRejected
+    )
+
+    internal func TryResolveSerializedAssemblyTarget(
+        origin Assembly,
+        asmInfo System.Reflection.Metadata.AssemblyNameInfo,
+        @NotNullWhen(true) out resolved ResolvedForwarderTarget?,
+        out resolvedFullIdentity AssemblyIdentity?,
+        out missingImage bool,
+        out identityRejected bool
+    ) bool {
+        resolved = nil
+        resolvedFullIdentity = nil
+        missingImage = false
+        identityRejected = false
+        let simpleName = asmInfo.Name
+        if string.IsNullOrEmpty(simpleName) {
+            return false
+        }
+        let matchCulture = asmInfo.CultureName != nil
+        let matchPublicKeyToken = !asmInfo.PublicKeyOrToken.IsDefault
+        var resolvedPkt = ImmutableArray[uint8].Empty
+        if matchPublicKeyToken {
+            var parsedAsm AssemblyName? = nil
+            try {
+                parsedAsm = asmInfo.ToAssemblyName()
+            } catch (Exception) {
+                throw BadImageFormatException("invalid serialized assembly name in custom attribute")
+            }
+            if parsedAsm?.GetPublicKeyToken() is {} tokenBytes && tokenBytes.Length > 0 {
+                resolvedPkt = ImmutableArray.Create(tokenBytes)
+            }
+        }
+        let targetIdentity = AssemblyIdentity(
+            simpleName,
+            asmInfo.Version ?? Version(0, 0, 0, 0),
+            asmInfo.CultureName ?? string.Empty,
+            resolvedPkt
+        )
+        if !TryResolveForwarderTargetCore(
+            origin,
+            targetIdentity,
+            matchCulture,
+            matchPublicKeyToken,
+            out var found,
+            out missingImage,
+            out identityRejected
+        ) ||
+            found == nil {
+            return false
+        }
+        resolved = found
+        resolvedFullIdentity = found.ManifestIdentity
+        return true
+    }
+
+    private func TryResolveForwarderTargetCore(
+        origin Assembly,
+        targetIdentity AssemblyIdentity,
+        matchCulture bool,
+        matchPublicKeyToken bool,
+        @NotNullWhen(true) out resolved ResolvedForwarderTarget?,
+        out missingImage bool,
+        out identityRejected bool
+    ) bool {
+        resolved = nil
+        missingImage = false
+        identityRejected = false
+        if AssemblyImageLookups.TryGetValue(origin, out var imageOf) {
+            let image = imageOf(targetIdentity.Name)
+            if image == nil {
+                return false
+            }
+            var loadedMlc Assembly? = nil
+            for candidate in assemblies {
+                if AssemblyImageLookups.TryGetValue(candidate, out var candLookup) && object.ReferenceEquals(
+                    candLookup,
+                    imageOf
+                ) &&
+                    string.Equals(candidate.GetName().Name, targetIdentity.Name, StringComparison.OrdinalIgnoreCase) {
+                    loadedMlc = candidate
+                    break
+                }
+            }
+            let manifestName = loadedMlc?.GetName().Name ?? ReadAssemblyIdentityFromBytes(image).Name
+            let key = "mlc:" + RuntimeHelpers.GetHashCode(imageOf).ToString() + ":" + manifestName.ToUpperInvariant()
+            resolved = ResolvedForwarderTarget(
+                key,
+                AssemblyMetadataImage(image, isRawMetadata: false),
+                origin,
+                loadedMlc,
+                nil,
+                nil
+            )
+            return true
+        }
+        let originContext = AssemblyLoadContext.GetLoadContext(origin)
+        if IsExternalMetadataLoadContextAssembly(origin) {
+            missingImage = true
+            return false
+        }
+        if originContext != nil {
+            let inOrigin = SelectLoaderCompatibleAssembly(
+                originContext.Assemblies,
+                targetIdentity,
+                matchCulture,
+                matchPublicKeyToken
+            )
+            if inOrigin != nil {
+                if !TryCaptureLoadedAssemblyMetadata(inOrigin, out var originMetadata) {
+                    missingImage = true
+                    return false
+                }
+                resolved = ResolvedForwarderTarget(
+                    GetAssemblyIdentityKey(inOrigin),
+                    originMetadata,
+                    origin,
+                    inOrigin,
+                    nil,
+                    nil
+                )
+                return true
+            }
+            if HasSameSimpleNameAssembly(originContext.Assemblies, targetIdentity.Name) {
+                identityRejected = true
+                return false
+            }
+            if originContext is DriverReferenceLoadContext driverAlc && driverAlc.TryResolveProbeDecision(
+                targetIdentity.Name,
+                out var probedPath,
+                out var hostReused
+            ) &&
+                probedPath != nil {
+                if hostReused != nil {
+                    if !IsLoaderCompatibleAssemblyIdentity(
+                        hostReused.GetName(),
+                        targetIdentity,
+                        matchCulture,
+                        matchPublicKeyToken
+                    ) {
+                        identityRejected = true
+                        return false
+                    }
+                    if !TryCaptureLoadedAssemblyMetadata(hostReused, out var reusedMetadata) {
+                        missingImage = true
+                        return false
+                    }
+                    resolved = ResolvedForwarderTarget(
+                        GetAssemblyIdentityKey(hostReused),
+                        reusedMetadata,
+                        origin,
+                        hostReused,
+                        nil,
+                        nil
+                    )
+                    return true
+                }
+                let bytes = driverAlc.GetOrCaptureProbeBytes(probedPath)
+                let probedIdentity = ReadAssemblyIdentityFromBytes(bytes)
+                if !IsLoaderCompatibleIdentity(
+                    probedIdentity.Name,
+                    probedIdentity.Version,
+                    probedIdentity.CultureName,
+                    probedIdentity.PublicKeyToken.AsSpan(),
+                    targetIdentity,
+                    matchCulture,
+                    matchPublicKeyToken
+                ) {
+                    identityRejected = true
+                    return false
+                }
+                let key = "probe:" + RuntimeHelpers.GetHashCode(driverAlc).ToString() + ":" + probedPath
+                resolved = ResolvedForwarderTarget(
+                    key,
+                    AssemblyMetadataImage(bytes, isRawMetadata: false),
+                    origin,
+                    nil,
+                    probedPath,
+                    driverAlc
+                )
+                return true
+            }
+            if !(originContext is DriverReferenceLoadContext) && !object.ReferenceEquals(
+                originContext,
+                AssemblyLoadContext.Default
+            ) {
+                let loadedInOrigin = TryLoadFromContext(
+                    originContext,
+                    targetIdentity,
+                    matchCulture,
+                    matchPublicKeyToken,
+                    out var customRejected
+                )
+                if loadedInOrigin == nil {
+                    identityRejected = customRejected
+                    return false
+                }
+                if !TryCaptureLoadedAssemblyMetadata(loadedInOrigin, out var customMetadata) {
+                    missingImage = true
+                    return false
+                }
+                resolved = ResolvedForwarderTarget(
+                    GetAssemblyIdentityKey(loadedInOrigin),
+                    customMetadata,
+                    origin,
+                    loadedInOrigin,
+                    nil,
+                    nil
+                )
+                return true
+            }
+        }
+        // CoreCLR falls back to AssemblyLoadContext.Default when a custom context does not supply the assembly.
+        var inDefault Assembly? = nil
+        if !object.ReferenceEquals(originContext, AssemblyLoadContext.Default) {
+            inDefault = SelectLoaderCompatibleAssembly(
+                AssemblyLoadContext.Default.Assemblies,
+                targetIdentity,
+                matchCulture,
+                matchPublicKeyToken
+            )
+            if inDefault == nil &&
+                HasSameSimpleNameAssembly(AssemblyLoadContext.Default.Assemblies, targetIdentity.Name) {
+                identityRejected = true
+                return false
+            }
+        }
+        if inDefault == nil {
+            inDefault = TryLoadFromContext(
+                AssemblyLoadContext.Default,
+                targetIdentity,
+                matchCulture,
+                matchPublicKeyToken,
+                out var defaultRejected
+            )
+            if inDefault == nil && defaultRejected {
+                identityRejected = true
+                return false
+            }
+        }
+        if inDefault != nil {
+            if !TryCaptureLoadedAssemblyMetadata(inDefault, out var defaultMetadata) {
+                missingImage = true
+                return false
+            }
+            resolved = ResolvedForwarderTarget(
+                GetAssemblyIdentityKey(inDefault),
+                defaultMetadata,
+                origin,
+                inDefault,
+                nil,
+                nil
+            )
+            return true
+        }
+        return false
+    }
+
+    private func TryLoadFromContext(
+        context AssemblyLoadContext,
+        targetIdentity AssemblyIdentity,
+        matchCulture bool,
+        matchPublicKeyToken bool,
+        out identityRejected bool
+    ) Assembly? {
+        identityRejected = false
+        let assemblyName = AssemblyName(targetIdentity.Name)
+        if targetIdentity.Version != Version(0, 0, 0, 0) {
+            assemblyName.Version = targetIdentity.Version
+        }
+        if matchCulture {
+            assemblyName.CultureName = targetIdentity.CultureName
+        }
+        if matchPublicKeyToken && !targetIdentity.PublicKeyToken.IsEmpty {
+            assemblyName.SetPublicKeyToken(targetIdentity.PublicKeyToken.ToArray())
+        }
+        try {
+            let loaded = context.LoadFromAssemblyName(assemblyName)
+            if IsLoaderCompatibleAssemblyIdentity(loaded.GetName(), targetIdentity, matchCulture, matchPublicKeyToken) {
+                return loaded
+            }
+            identityRejected = true
+            return nil
+        } catch (ex Exception) when ex is FileNotFoundException ||
+            ex is FileLoadException ||
+            ex is BadImageFormatException {
+            return nil
+        }
+    }
+
+    private func HasSameSimpleNameAssembly(candidates IEnumerable[Assembly], simpleName string) bool {
+        for candidate in candidates {
+            if string.Equals(candidate.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func ReadAssemblyIdentityFromBytes(bytes[]uint8) AssemblyIdentity {
+        using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes))
+        if !pe.HasMetadata {
+            throw BadImageFormatException("Forwarded assembly image has no CLR metadata.")
+        }
+        let reader = pe.GetMetadataReader()
+        if !reader.IsAssembly {
+            throw BadImageFormatException("Forwarded assembly image has no assembly manifest.")
+        }
+        return AssemblyIdentity.FromDefinition(reader)
+    }
+
+    private func SelectLoaderCompatibleAssembly(
+        candidates IEnumerable[Assembly],
+        targetIdentity AssemblyIdentity,
+        matchCulture bool = true,
+        matchPublicKeyToken bool = true
+    ) Assembly? {
+        var compatible Assembly? = nil
+        for candidate in candidates {
+            let candidateName = candidate.GetName()
+            if !IsLoaderCompatibleAssemblyIdentity(candidateName, targetIdentity, matchCulture, matchPublicKeyToken) {
+                continue
+            }
+            let actualVersion = candidateName.Version ?? Version(0, 0, 0, 0)
+            if actualVersion == targetIdentity.Version {
+                return candidate
+            }
+            compatible ??= candidate
+        }
+        return compatible
+    }
+
+    private func IsLoaderCompatibleAssemblyIdentity(
+        actual AssemblyName,
+        expected AssemblyIdentity,
+        matchCulture bool = true,
+        matchPublicKeyToken bool = true
+    ) bool -> IsLoaderCompatibleIdentity(
+        actual.Name,
+        actual.Version,
+        actual.CultureName,
+        (actual.GetPublicKeyToken() ?? Array.Empty[uint8]()).AsSpan(),
+        expected,
+        matchCulture,
+        matchPublicKeyToken
+    )
+
+    private func IsLoaderCompatibleIdentity(
+        actualName string?,
+        actualVersion Version?,
+        actualCulture string?,
+        actualPublicKeyToken ReadOnlySpan[uint8],
+        expected AssemblyIdentity,
+        matchCulture bool = true,
+        matchPublicKeyToken bool = true
+    ) bool {
+        if !string.Equals(actualName, expected.Name, StringComparison.OrdinalIgnoreCase) {
+            return false
+        }
+        let version = actualVersion ?? Version(0, 0, 0, 0)
+        if version < expected.Version {
+            return false
+        }
+        if matchCulture {
+            let culture = actualCulture ?? string.Empty
+            if !string.Equals(culture, expected.CultureName, StringComparison.OrdinalIgnoreCase) {
+                return false
+            }
+        }
+        if matchPublicKeyToken && !actualPublicKeyToken.SequenceEqual(expected.PublicKeyToken.AsSpan()) {
+            return false
+        }
+        return true
+    }
+
     /// Gets or sets the simple name of the assembly currently being compiled.
     /// When populated, imported-member lookup may honor
     /// `InternalsVisibleTo` friendship on referenced assemblies.
@@ -191,7 +776,8 @@ class ReferenceResolver : IDisposable {
         runtimeContext AssemblyLoadContext? = nil,
         typeNameIndex Lazy[ReferenceTypeNameIndex]? = nil,
         hostFallbackAssemblyNames ImmutableHashSet[string]? = nil,
-        explicitReferenceAssemblies ImmutableHashSet[Assembly]? = nil
+        explicitReferenceAssemblies ImmutableHashSet[Assembly]? = nil,
+        conflictingExplicitReferenceNames ImmutableHashSet[string]? = nil
     ) {
         this.assemblies = assemblies
         this.ownAssemblies = ImmutableHashSet.CreateRange[Assembly](ReferenceEqualityComparer.Instance, assemblies)
@@ -203,6 +789,9 @@ class ReferenceResolver : IDisposable {
         )
         this.explicitReferenceAssemblies = explicitReferenceAssemblies ?? ImmutableHashSet.Create[Assembly](
             ReferenceEqualityComparer.Instance
+        )
+        this.conflictingExplicitReferenceNames = conflictingExplicitReferenceNames ?? ImmutableHashSet.Create[string](
+            StringComparer.OrdinalIgnoreCase
         )
         this.typeNameIndex = typeNameIndex ?? CreateTypeNameIndex(assemblies)
         this.namespaceIndex = Lazy[ImmutableHashSet[string]](
@@ -329,6 +918,14 @@ class ReferenceResolver : IDisposable {
 
     private class DriverReferenceLoadContext : AssemblyLoadContext {
         private let directories HashSet[string] = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        private let capturedProbeImages Dictionary[string, []uint8] = Dictionary[string, []uint8](
+            StringComparer.OrdinalIgnoreCase
+        )
+        private let frozenHostReuse Dictionary[string, Assembly?] = Dictionary[string, Assembly?](
+            StringComparer.OrdinalIgnoreCase
+        )
+        private let probeGate object = SystemObject()
+        private let loadGate object = SystemObject()
 
         init() : base(true) { }
 
@@ -337,19 +934,172 @@ class ReferenceResolver : IDisposable {
             return LoadFromBytes(path)
         }
 
+        internal func LoadReference(path string, capturedBytes[]?uint8) Assembly {
+            AddProbeDirectory(path)
+            if capturedBytes != nil {
+                return LoadFromCapturedBytes(Path.GetFullPath(path), capturedBytes)
+            }
+            return LoadFromBytes(path)
+        }
+
         // Issue #3818: a reference reused from the host context (rather than
         // loaded here) still contributes its directory, so a private
         // dependency sitting beside it stays resolvable from this context.
         func AddProbeDirectory(path string) -> directories.Add(Path.GetDirectoryName(path) ?? string.Empty)
 
-        protected override func Load(assemblyName AssemblyName) Assembly? {
-            for directory in directories {
-                let path = Path.Combine(directory, assemblyName.Name + ".dll")
-                if File.Exists(path) {
-                    return LoadFromBytes(path)
+        private func ResolveOrFreezeHostReuse(fullPath string) Assembly? {
+            lock probeGate {
+                if frozenHostReuse.TryGetValue(fullPath, out var frozen) {
+                    return frozen
                 }
             }
+            let current = ReferenceResolver.TryReuseHostLoadedAssembly(fullPath)
+            lock probeGate {
+                if frozenHostReuse.TryGetValue(fullPath, out var raced) {
+                    return raced
+                }
+                frozenHostReuse[fullPath] = current
+                return current
+            }
+        }
+
+        internal func TryResolveProbeDecision(
+            simpleName string,
+            @NotNullWhen(true) out probedPath string?,
+            out hostReused Assembly?
+        ) bool {
+            for directory in directories {
+                let fullPath = Path.GetFullPath(Path.Combine(directory, simpleName + ".dll"))
+                if HasCapturedProbeBytes(fullPath) || File.Exists(fullPath) {
+                    probedPath = fullPath
+                    hostReused = ResolveOrFreezeHostReuse(fullPath)
+                    return true
+                }
+            }
+            probedPath = nil
+            hostReused = nil
+            return false
+        }
+
+        private func HasCapturedProbeBytes(fullPath string) bool {
+            lock probeGate {
+                return capturedProbeImages.ContainsKey(fullPath)
+            }
+        }
+
+        internal func GetOrCaptureProbeBytes(path string)[]uint8 {
+            let fullPath = Path.GetFullPath(path)
+            lock probeGate {
+                if capturedProbeImages.TryGetValue(fullPath, out var existing) {
+                    return existing
+                }
+            }
+            let bytes = FallbackMetadataAssemblyResolver.GetOrReadSharedReferenceBytes(fullPath)
+            lock probeGate {
+                if capturedProbeImages.TryGetValue(fullPath, out var raced) {
+                    return raced
+                }
+                capturedProbeImages[fullPath] = bytes
+                return bytes
+            }
+        }
+
+        internal func LoadOrGetLoadedReference(path string, expectedPeBytes[]uint8) Assembly {
+            let fullPath = Path.GetFullPath(path)
+            if ResolveOrFreezeHostReuse(fullPath) is {} reused {
+                if !MatchesExpectedPeImage(reused, expectedPeBytes) {
+                    throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
+                }
+                AddProbeDirectory(fullPath)
+                return reused
+            }
+            for loaded in Assemblies {
+                if ReferenceResolver.TryGetAssemblyPath(loaded, out var existingPath) && string.Equals(
+                    Path.GetFullPath(existingPath),
+                    fullPath,
+                    StringComparison.OrdinalIgnoreCase
+                ) {
+                    if !HasExactRegisteredImage(loaded, expectedPeBytes) {
+                        throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
+                    }
+                    return loaded
+                }
+            }
+            if ReferenceResolver.TryReuseHostLoadedAssembly(fullPath) != nil {
+                throw InvalidDataException("fixed-array forwarded assembly binding context changed after preflight")
+            }
+            AddProbeDirectory(fullPath)
+            return LoadFromCapturedBytes(fullPath, expectedPeBytes)
+        }
+
+        protected override func Load(assemblyName AssemblyName) Assembly? {
+            if assemblyName.Name is {} simpleName && TryResolveProbeDecision(simpleName, out var path, out var reused) {
+                var captured([]uint8)? = nil
+                lock probeGate {
+                    capturedProbeImages.TryGetValue(path, out captured)
+                }
+                if reused != nil {
+                    if captured != nil && !MatchesExpectedPeImage(reused, captured) {
+                        throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
+                    }
+                    return reused
+                }
+                if ReferenceResolver.TryReuseHostLoadedAssembly(path) != nil {
+                    throw InvalidDataException("fixed-array forwarded assembly binding context changed after preflight")
+                }
+                if captured != nil {
+                    return LoadFromCapturedBytes(path, captured)
+                }
+                return LoadFromBytes(path)
+            }
             return nil
+        }
+
+        internal func TryReadProbedTargetMetadata(
+            simpleName string,
+            out reusedFromHost bool
+        ) ReferenceResolver.AssemblyMetadataImage? {
+            reusedFromHost = false
+            if !TryResolveProbeDecision(simpleName, out var candidatePath, out var reused) {
+                return nil
+            }
+            if reused != nil {
+                reusedFromHost = true
+                return if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(reused, out var reusedMeta) {
+                    reusedMeta
+                } else {
+                    nil
+                }
+            }
+            try {
+                return ReferenceResolver.AssemblyMetadataImage(
+                    GetOrCaptureProbeBytes(candidatePath),
+                    isRawMetadata: false
+                )
+            } catch (IOException) {
+                return nil
+            } catch (UnauthorizedAccessException) {
+                return nil
+            }
+        }
+
+        private func HasExactRegisteredImage(assembly Assembly, expectedPeBytes[]uint8) bool ->
+        ReferenceResolver.AssemblyImages.TryGetValue(assembly, out var existing) && existing.AsSpan().SequenceEqual(
+            expectedPeBytes
+        )
+
+        private func MatchesExpectedPeImage(assembly Assembly, expectedPeBytes[]uint8) bool {
+            if !ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var actual) {
+                return false
+            }
+            if !actual.IsRawMetadata {
+                return actual.Bytes.AsSpan().SequenceEqual(expectedPeBytes)
+            }
+            let expectedMetadata = AssemblyMetadataImage(
+                expectedPeBytes,
+                isRawMetadata: false
+            ).ExtractRawMetadataBytes()
+            return actual.ExtractRawMetadataBytes().AsSpan().SequenceEqual(expectedMetadata)
         }
 
         // Issue #4635: load from bytes so Windows does not hold a file lock on
@@ -359,15 +1109,44 @@ class ReferenceResolver : IDisposable {
             if !File.Exists(fullPath) {
                 throw FileNotFoundException("Could not load file or assembly '$fullPath'.", fullPath)
             }
-            let bytes = FallbackMetadataAssemblyResolver.GetOrReadSharedReferenceBytes(fullPath)
-            let assembly = LoadFromStream(MemoryStream(bytes, writable: false))
-            ReferenceResolver.RegisterAssemblyOriginalPath(assembly, fullPath)
-            ReferenceResolver.AssemblyImages.AddOrUpdate(assembly, bytes)
-            ReferenceResolver.RuntimeEffectFingerprints.GetValue(
-                assembly,
-                (key Assembly) -> Lazy[string](() -> Convert.ToHexString(SHA256.HashData(bytes)))
+            return LoadFromCapturedBytes(
+                fullPath,
+                FallbackMetadataAssemblyResolver.GetOrReadSharedReferenceBytes(fullPath)
             )
-            return assembly
+        }
+
+        private func LoadFromCapturedBytes(fullPath string, bytes[]uint8) Assembly {
+            lock loadGate {
+                let alreadyLoaded = HashSet[Assembly](Assemblies, ReferenceEqualityComparer.Instance)
+                let callerThreadId = Environment.CurrentManagedThreadId
+                let freshOnCallerThread = HashSet[Assembly](ReferenceEqualityComparer.Instance)
+                let handler AssemblyLoadEventHandler = (sender object?, args AssemblyLoadEventArgs) -> {
+                    if Environment.CurrentManagedThreadId == callerThreadId {
+                        freshOnCallerThread.Add(args.LoadedAssembly)
+                    }
+                }
+                AppDomain.CurrentDomain.AssemblyLoad += handler
+                var assembly Assembly
+                try {
+                    assembly = LoadFromStream(MemoryStream(bytes, writable: false))
+                } finally {
+                    AppDomain.CurrentDomain.AssemblyLoad -= handler
+                }
+                let wasFreshLoad = !alreadyLoaded.Contains(assembly) && freshOnCallerThread.Contains(assembly)
+                if !wasFreshLoad {
+                    if !HasExactRegisteredImage(assembly, bytes) {
+                        throw InvalidDataException("fixed-array forwarded assembly image changed after preflight")
+                    }
+                    return assembly
+                }
+                ReferenceResolver.RegisterAssemblyOriginalPath(assembly, fullPath)
+                ReferenceResolver.AssemblyImages.AddOrUpdate(assembly, bytes)
+                ReferenceResolver.RuntimeEffectFingerprints.GetValue(
+                    assembly,
+                    (key Assembly) -> Lazy[string](() -> Convert.ToHexString(SHA256.HashData(bytes)))
+                )
+                return assembly
+            }
         }
     }
 
@@ -1435,52 +2214,71 @@ class ReferenceResolver : IDisposable {
             StringComparer.OrdinalIgnoreCase
         )
         private let assemblyNamesByPath Dictionary[string, string] = Dictionary[string, string](StringComparer.Ordinal)
+        private let conflictingExplicitNames HashSet[string] = HashSet[string](StringComparer.OrdinalIgnoreCase)
         private let unresolved HashSet[string] = HashSet[string](StringComparer.OrdinalIgnoreCase)
         private let gate object = SystemObject()
         private let targetingPack TargetingPackEffectImages?
+        private let imageLookup Func[string, ([]uint8)?]
 
         init(
-            paths IEnumerable[string],
-            sharedPaths IEnumerable[string],
+            explicitPaths IEnumerable[string],
+            hostPaths IEnumerable[string],
             targetingPack TargetingPackEffectImages? = nil
         ) {
             this.targetingPack = targetingPack
-            let shared = sharedPaths.Select(Path.GetFullPath).ToHashSet(StringComparer.Ordinal)
+            this.imageLookup = GetImage
+            let shared = hostPaths.Select(Path.GetFullPath).ToHashSet(StringComparer.Ordinal)
             // Read each assembly into memory so no file handles are held open.
             // This prevents MSBuild CopyRefAssembly from being blocked (#853).
-            for path in paths {
-                let fullPath = Path.GetFullPath(path)
-                if !assemblyNamesByPath.ContainsKey(fullPath) {
-                    try {
-                        let bytes = if shared.Contains(fullPath) {
-                            SharedHostAssemblyBytes.GetOrAdd(fullPath, ReadAssemblyBytes)
-                        } else {
-                            GetOrReadSharedReferenceBytes(fullPath)
-                        }
-                        using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes))
-                        if !pe.HasMetadata {
-                            continue
-                        }
-                        let reader = pe.GetMetadataReader()
-                        if !reader.IsAssembly {
-                            continue
-                        }
-                        let simpleName = reader.GetString(reader.GetAssemblyDefinition().Name)
-                        assemblyNamesByPath[fullPath] = simpleName
-                        // Keep the first supplied image for each name, before host fallback images.
-                        if !assemblyBytes.ContainsKey(simpleName) {
-                            assemblyBytes[simpleName] = bytes
-                            assemblyPaths[simpleName] = fullPath
-                        }
-                    } catch (ex Exception) when ex is IOException ||
-                        ex is UnauthorizedAccessException ||
-                        ex is BadImageFormatException {
-                        // Skip files that can't be read.
-
-                    }
-                }
+            for path in explicitPaths {
+                RegisterPath(path, shared, isExplicit: true)
+            }
+            for path in hostPaths {
+                RegisterPath(path, shared, isExplicit: false)
             }
         }
+
+        private func RegisterPath(path string, shared HashSet[string], isExplicit bool) {
+            let fullPath = Path.GetFullPath(path)
+            if assemblyNamesByPath.ContainsKey(fullPath) {
+                return
+            }
+            try {
+                let bytes = if shared.Contains(fullPath) {
+                    SharedHostAssemblyBytes.GetOrAdd(fullPath, ReadAssemblyBytes)
+                } else {
+                    GetOrReadSharedReferenceBytes(fullPath)
+                }
+                using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(bytes))
+                if !pe.HasMetadata {
+                    return
+                }
+                let reader = pe.GetMetadataReader()
+                if !reader.IsAssembly {
+                    return
+                }
+                let simpleName = reader.GetString(reader.GetAssemblyDefinition().Name)
+                assemblyNamesByPath[fullPath] = simpleName
+                // Keep the first supplied image for each name, before host fallback images.
+                if assemblyBytes.TryGetValue(simpleName, out var existing) {
+                    if isExplicit && !existing.AsSpan().SequenceEqual(bytes) {
+                        conflictingExplicitNames.Add(simpleName)
+                    }
+                } else {
+                    assemblyBytes[simpleName] = bytes
+                    assemblyPaths[simpleName] = fullPath
+                }
+            } catch (ex Exception) when ex is IOException ||
+                ex is UnauthorizedAccessException ||
+                ex is BadImageFormatException {
+                // Skip files that can't be read.
+
+            }
+        }
+
+        prop ConflictingExplicitNames ImmutableHashSet[string] -> conflictingExplicitNames.ToImmutableHashSet(
+            StringComparer.OrdinalIgnoreCase
+        )
 
         func TryGetOriginalPath(simpleName string, @NotNullWhen(true) out path string?) bool {
             if !string.IsNullOrEmpty(simpleName) {
@@ -1506,13 +2304,13 @@ class ReferenceResolver : IDisposable {
             let bytes = GetImageFromPath(path)
             if bytes != nil {
                 asm = context.LoadFromByteArray(bytes)
-                ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, GetImage, targetingPack)
+                ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, imageLookup, targetingPack)
                 originalPath = assemblyPaths[assemblyNamesByPath[Path.GetFullPath(path)]]
             } else {
                 // Fallback: read from disk without holding file locks (#853, #6323).
                 let buffer = GetOrReadSharedReferenceBytes(Path.GetFullPath(path))
                 asm = context.LoadFromByteArray(buffer)
-                ReferenceResolver.RegisterAssemblyContentFingerprint(asm, buffer, GetImage, targetingPack)
+                ReferenceResolver.RegisterAssemblyContentFingerprint(asm, buffer, imageLookup, targetingPack)
             }
             ReferenceResolver.RegisterAssemblyOriginalPath(asm, originalPath)
             return asm
@@ -1566,7 +2364,7 @@ class ReferenceResolver : IDisposable {
             if !string.IsNullOrEmpty(simpleName) && assemblyBytes.TryGetValue(simpleName, out var bytes) {
                 try {
                     let asm = context.LoadFromByteArray(bytes)
-                    ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, GetImage, targetingPack)
+                    ReferenceResolver.RegisterAssemblyContentFingerprint(asm, bytes, imageLookup, targetingPack)
                     if assemblyPaths.TryGetValue(simpleName, out var originalPath) {
                         ReferenceResolver.RegisterAssemblyOriginalPath(asm, originalPath)
                     }
@@ -1885,6 +2683,10 @@ class ReferenceResolver : IDisposable {
         // They give the type names from the metadata tables.
         // The fingerprint above already keeps the same array alive.
         private let AssemblyImages ConditionalWeakTable[Assembly, []uint8] = ConditionalWeakTable[Assembly, []uint8]()
+        private let RawMetadataImages ConditionalWeakTable[Assembly, []uint8] = ConditionalWeakTable[
+            Assembly,
+            []uint8
+        ]()
         private let RuntimeEffectFingerprints ConditionalWeakTable[Assembly, Lazy[string]] =
         ConditionalWeakTable[Assembly, Lazy[string]]()
 
@@ -1971,6 +2773,56 @@ class ReferenceResolver : IDisposable {
         internal func TryGetLoadedAssemblyImage(assembly Assembly, @NotNullWhen(true) out bytes[]?uint8) bool ->
         AssemblyImages.TryGetValue(assembly, out bytes)
 
+        internal func RegisterAssemblyImage(assembly Assembly, imageBytes[]uint8) bool {
+            let copy = [imageBytes.Length]uint8
+            Buffer.BlockCopy(imageBytes, 0, copy, 0, imageBytes.Length)
+            return AssemblyImages.TryAdd(assembly, copy)
+        }
+
+        internal func RegisterAssemblyImageLookup(
+            assembly Assembly,
+            imageOf Func[string, ([]uint8)?]
+        ) bool -> AssemblyImageLookups.TryAdd(assembly, imageOf)
+
+        internal func TryCaptureLoadedAssemblyMetadata(
+            assembly Assembly,
+            @NotNullWhen(true) out metadata AssemblyMetadataImage?
+        ) bool {
+            if AssemblyImages.TryGetValue(assembly, out var image) {
+                metadata = AssemblyMetadataImage(image, isRawMetadata: false)
+                return true
+            }
+            if RawMetadataImages.TryGetValue(assembly, out var cachedRaw) {
+                metadata = AssemblyMetadataImage(cachedRaw, isRawMetadata: true)
+                return true
+            }
+            if TryCopyRawMetadataBytes(assembly, out var rawBytes) && rawBytes is {} captured {
+                let stored = RawMetadataImages.GetValue(assembly, (_ Assembly) -> captured)
+                metadata = AssemblyMetadataImage(stored, isRawMetadata: true)
+                return true
+            }
+            metadata = nil
+            return false
+        }
+
+        private func TryCopyRawMetadataBytes(assembly Assembly, @NotNullWhen(true) out bytes[]?uint8) bool {
+            unsafe {
+                var blob *uint8 = cast[*uint8](0)
+                var length int32 = 0
+                if !System.Reflection.Metadata.AssemblyExtensions.TryGetRawMetadata(assembly, out blob, out length) ||
+                    blob == cast[*uint8](0) ||
+                    length <= 0 {
+                    bytes = nil
+                    return false
+                }
+                let copy = [length]uint8
+                Marshal.Copy(IntPtr(cast[*void](blob)), copy, 0, length)
+                GC.KeepAlive(assembly)
+                bytes = copy
+                return true
+            }
+        }
+
         internal prop SharedReferenceSweepInterval int32 -> FallbackMetadataAssemblyResolver.SharedReferencePruneInterval
 
         internal func ContainsSharedReferenceImageEntry(path string) bool ->
@@ -1992,29 +2844,133 @@ class ReferenceResolver : IDisposable {
                     return nil
                 } catch (error DirectoryNotFoundException) {
                     return nil
+                } catch (error UnauthorizedAccessException) {
+                    return nil
                 }
             }
             return nil
         }
 
-        internal func OpenReferencedAssemblyImage(origin Assembly, simpleName string) Stream? {
+        internal func TryCaptureReferencedAssemblyMetadata(
+            origin Assembly,
+            simpleName string,
+            @NotNullWhen(true) out metadata AssemblyMetadataImage?,
+            out resolvedOrigin Assembly?
+        ) bool {
+            resolvedOrigin = nil
             if AssemblyImageLookups.TryGetValue(origin, out var imageOf) {
                 let image = imageOf(simpleName)
-                return if image != nil {
-                    MemoryStream(image, writable: false)
-                } else {
-                    nil
+                if image != nil {
+                    metadata = AssemblyMetadataImage(image, isRawMetadata: false)
+                    resolvedOrigin = origin
+                    return true
+                }
+                metadata = nil
+                return false
+            }
+            if AssemblyLoadContext.GetLoadContext(origin) is {} originContext {
+                let inOrigin = originContext.Assemblies.FirstOrDefault(
+                    (candidate Assembly) -> string.Equals(
+                        candidate.GetName().Name,
+                        simpleName,
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                )
+                if inOrigin != nil && TryCaptureLoadedAssemblyMetadata(inOrigin, out metadata) {
+                    resolvedOrigin = inOrigin
+                    return true
+                }
+                if originContext is DriverReferenceLoadContext driverAlc && driverAlc.TryResolveProbeDecision(
+                    simpleName,
+                    out var probedPath,
+                    out var hostReused
+                ) &&
+                    probedPath != nil {
+                    if hostReused != nil {
+                        if TryCaptureLoadedAssemblyMetadata(hostReused, out metadata) {
+                            resolvedOrigin = hostReused
+                            return true
+                        }
+                        metadata = nil
+                        return false
+                    }
+                    try {
+                        metadata = AssemblyMetadataImage(
+                            driverAlc.GetOrCaptureProbeBytes(probedPath),
+                            isRawMetadata: false
+                        )
+                        resolvedOrigin = origin
+                        return true
+                    } catch (IOException) {
+                        metadata = nil
+                        return false
+                    } catch (UnauthorizedAccessException) {
+                        metadata = nil
+                        return false
+                    }
+                }
+                if !object.ReferenceEquals(originContext, AssemblyLoadContext.Default) {
+                    let inDefault = AssemblyLoadContext
+                        .Default
+                        .Assemblies
+                        .FirstOrDefault(
+                        (candidate Assembly) -> string.Equals(
+                            candidate.GetName().Name,
+                            simpleName,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    )
+                    if inDefault != nil && TryCaptureLoadedAssemblyMetadata(inDefault, out metadata) {
+                        resolvedOrigin = inDefault
+                        return true
+                    }
+                }
+            } else if IsExternalMetadataLoadContextAssembly(origin) && TryGetAssemblyPath(origin, out var originPath) {
+                if !string.IsNullOrEmpty(simpleName) && simpleName.IndexOfAny([]char{'/', '\\', ':'}) < 0 &&
+                    !simpleName.Contains("..", StringComparison.Ordinal) {
+                    let originDir = Path.GetDirectoryName(originPath)
+                    if !string.IsNullOrEmpty(originDir) {
+                        let beside = Path.Combine(originDir, simpleName + ".dll")
+                        if File.Exists(beside) {
+                            try {
+                                metadata = AssemblyMetadataImage(File.ReadAllBytes(beside), isRawMetadata: false)
+                                resolvedOrigin = origin
+                                return true
+                            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                        }
+                    }
+                    let inDefault = AssemblyLoadContext
+                        .Default
+                        .Assemblies
+                        .FirstOrDefault(
+                        (candidate Assembly) -> string.Equals(
+                            candidate.GetName().Name,
+                            simpleName,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    )
+                    if inDefault != nil && TryCaptureLoadedAssemblyMetadata(inDefault, out metadata) {
+                        resolvedOrigin = inDefault
+                        return true
+                    }
+                    let runtimeDir = RuntimeEnvironment.GetRuntimeDirectory()
+                    if !string.IsNullOrEmpty(runtimeDir) {
+                        let runtimeCandidate = Path.Combine(runtimeDir, simpleName + ".dll")
+                        if File.Exists(runtimeCandidate) {
+                            try {
+                                metadata = AssemblyMetadataImage(
+                                    File.ReadAllBytes(runtimeCandidate),
+                                    isRawMetadata: false
+                                )
+                                resolvedOrigin = origin
+                                return true
+                            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                        }
+                    }
                 }
             }
-            let assembly = AssemblyLoadContext
-                .GetLoadContext(origin)
-                ?.Assemblies
-                .FirstOrDefault((candidate Assembly) -> candidate.GetName().Name == simpleName)
-            return if assembly != nil {
-                OpenAssemblyImage(assembly)
-            } else {
-                nil
-            }
+            metadata = nil
+            return false
         }
 
         /// Gets a resolver that searches the runtime's currently loaded
@@ -2198,12 +3154,37 @@ class ReferenceResolver : IDisposable {
         ) ReferenceResolver {
             let runtimeContext = DriverReferenceLoadContext()
             let runtimeAssemblies = List[Assembly]()
+            let seenCanonicalPaths = HashSet[string](StringComparer.Ordinal)
+            let explicitBytesByName = Dictionary[string, []uint8](StringComparer.OrdinalIgnoreCase)
+            let conflictingExplicitNames = HashSet[string](StringComparer.OrdinalIgnoreCase)
             if referencePaths != nil {
                 for path in referencePaths {
                     if string.IsNullOrWhiteSpace(path) {
                         continue
                     }
                     let fullPath = Path.GetFullPath(path)
+                    var explicitName string? = nil
+                    var explicitBytes[]?uint8 = nil
+                    let isCanonicalValuesOwner = TryReadAssemblySimpleName(
+                        fullPath,
+                        out explicitName,
+                        out explicitBytes
+                    ) &&
+                        explicitName != nil &&
+                        explicitBytes != nil &&
+                        string.Equals(explicitName, NativeSliceTypes.AssemblyName, StringComparison.OrdinalIgnoreCase)
+                    if isCanonicalValuesOwner {
+                        if !seenCanonicalPaths.Add(fullPath) {
+                            continue
+                        }
+                        if explicitBytesByName.TryGetValue(explicitName!!, out var existingBytes) {
+                            if !existingBytes.AsSpan().SequenceEqual(explicitBytes!!) {
+                                conflictingExplicitNames.Add(explicitName!!)
+                            }
+                            runtimeContext.AddProbeDirectory(fullPath)
+                            continue
+                        }
+                    }
                     // Issue #3818: a reference the host has ALREADY loaded from
                     // this exact path must resolve to the host's instance, not to
                     // a second private copy. Loading it again into the driver
@@ -2217,13 +3198,20 @@ class ReferenceResolver : IDisposable {
                     // rival copy. Same file plus same identity means reuse is
                     // always safe; a genuinely different assembly does not match by
                     // path and is still loaded privately.
-                    let reused Assembly? = TryReuseHostLoadedAssembly(fullPath)
-                    if reused != nil {
-                        runtimeContext.AddProbeDirectory(fullPath)
+                    let assembly = if isCanonicalValuesOwner {
+                        runtimeContext.LoadOrGetLoadedReference(fullPath, explicitBytes!!)
+                    } else {
+                        let reused Assembly? = TryReuseHostLoadedAssembly(fullPath)
+                        if reused != nil {
+                            runtimeContext.AddProbeDirectory(fullPath)
+                        }
+                        reused ?? runtimeContext.LoadReference(fullPath, explicitBytes)
                     }
-                    let assembly = reused ?? runtimeContext.LoadReference(fullPath)
                     RegisterAssemblyOriginalPath(assembly, fullPath)
                     runtimeAssemblies.Add(assembly)
+                    if isCanonicalValuesOwner {
+                        explicitBytesByName[explicitName!!] = explicitBytes!!
+                    }
                 }
             }
             let runtimeNames = HashSet[string?](StringComparer.OrdinalIgnoreCase)
@@ -2249,8 +3237,37 @@ class ReferenceResolver : IDisposable {
                 explicitReferenceAssemblies: ImmutableHashSet.CreateRange[Assembly](
                     ReferenceEqualityComparer.Instance,
                     runtimeAssemblies
+                ),
+                conflictingExplicitReferenceNames: conflictingExplicitNames.ToImmutableHashSet(
+                    StringComparer.OrdinalIgnoreCase
                 )
             )
+        }
+
+        private func TryReadAssemblySimpleName(fullPath string, out simpleName string?, out bytes[]?uint8) bool {
+            simpleName = nil
+            bytes = nil
+            if !File.Exists(fullPath) {
+                return false
+            }
+            try {
+                let image = FallbackMetadataAssemblyResolver.GetOrReadSharedReferenceBytes(fullPath)
+                using let pe = PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image))
+                if !pe.HasMetadata {
+                    return false
+                }
+                let reader = pe.GetMetadataReader()
+                if !reader.IsAssembly {
+                    return false
+                }
+                simpleName = reader.GetString(reader.GetAssemblyDefinition().Name)
+                bytes = image
+                return true
+            } catch (ex Exception) when ex is IOException ||
+                ex is UnauthorizedAccessException ||
+                ex is BadImageFormatException {
+                return false
+            }
         }
 
         /// Issue #2215: the gsc host's trusted-platform (BCL) assembly paths, exposed
@@ -2799,7 +3816,7 @@ class ReferenceResolver : IDisposable {
             resolverPaths.AddRange(hostPaths)
             let packs = targetingPacks?.ToArray() ?? Array.Empty[string]()
             let resolver = FallbackMetadataAssemblyResolver(
-                resolverPaths,
+                paths,
                 hostPaths,
                 if packs.Length > 0 {
                     TargetingPackEffectImages(packs)
@@ -2883,7 +3900,8 @@ class ReferenceResolver : IDisposable {
                 hostFallbackAssemblyNames: fallbackHostPaths
                     .Select(resolver.GetAssemblyNameFromPath)
                     .OfType[string]()
-                    .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase)
+                    .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase),
+                conflictingExplicitReferenceNames: resolver.ConflictingExplicitNames
             )
             AttachImageSet(created, resolver, resolverPaths)
             return created
@@ -3390,18 +4408,44 @@ class ReferenceResolver : IDisposable {
         // Any other assembly (a host runtime assembly) is read through reflection.
         // Its Types then hold the Type of each name.
         // Each forwarded name follows the defined names, as reflection reports it.
+        private func GetTypeNameScopeKey(asm Assembly, imageOf Func[string, ([]uint8)?]?) string {
+            if AssemblyImageLookups.TryGetValue(asm, out var explicitLookup) {
+                return "mlc:" + RuntimeHelpers.GetHashCode(explicitLookup).ToString()
+            }
+            if imageOf != nil {
+                return "ext:" + RuntimeHelpers.GetHashCode(imageOf).ToString()
+            }
+            if AssemblyLoadContext.GetLoadContext(asm) is {} alc {
+                return "alc:" + RuntimeHelpers.GetHashCode(alc).ToString()
+            }
+            return "ext"
+        }
+
+        private func MakeScopedTypeNameKey(scopeKey string, simpleName string) string -> scopeKey + "\0" + simpleName
+
         private func ReadTypeNames(assemblies ImmutableArray[Assembly]) List[AssemblyTypeNames] {
             let result = List[AssemblyTypeNames](assemblies.Length)
-            let bySimpleName = Dictionary[string, AssemblyTypeNames](StringComparer.OrdinalIgnoreCase)
+            let scopeKeys = List[string](assemblies.Length)
+            let scopedKnown = Dictionary[string, AssemblyTypeNames](StringComparer.OrdinalIgnoreCase)
+            let externalDirLookups = Dictionary[string, Func[string, ([]uint8)?]](StringComparer.OrdinalIgnoreCase)
+            let defaultScopeKey = "alc:" + RuntimeHelpers.GetHashCode(AssemblyLoadContext.Default).ToString()
             for asm in assemblies {
-                let names = ReadAssemblyTypeNames(asm)
+                let names = ReadAssemblyTypeNames(asm, externalDirLookups)
+                let scopeKey = GetTypeNameScopeKey(asm, names.ImageOf)
                 result.Add(names)
-                bySimpleName.TryAdd(asm.GetName().Name ?? string.Empty, names)
+                scopeKeys.Add(scopeKey)
+                let simpleName = asm.GetName().Name ?? string.Empty
+                scopedKnown.TryAdd(MakeScopedTypeNameKey(scopeKey, simpleName), names)
+                if scopeKey.StartsWith("ext:", StringComparison.Ordinal) {
+                    scopedKnown.TryAdd(MakeScopedTypeNameKey("ext", simpleName), names)
+                }
             }
-            let visiting = HashSet[string](StringComparer.Ordinal)
+            let visiting = HashSet[string](StringComparer.OrdinalIgnoreCase)
             let added = List[string]()
             for var i = 0; i < result.Count; i++ {
                 let names = result[i]
+                let scopeKey = scopeKeys[i]
+                let driverAlc = AssemblyLoadContext.GetLoadContext(assemblies[i]) as DriverReferenceLoadContext
                 added.Clear()
                 var exact = true
                 for forward in names.Forwarded {
@@ -3409,8 +4453,11 @@ class ReferenceResolver : IDisposable {
                     let declaring = FindDeclaringAssembly(
                         forward.Key,
                         forward.Value,
+                        scopeKey,
                         names.ImageOf,
-                        bySimpleName,
+                        driverAlc,
+                        scopedKnown,
+                        defaultScopeKey,
                         visiting,
                         out var unverifiable
                     )
@@ -3431,9 +4478,12 @@ class ReferenceResolver : IDisposable {
                     // partial answer: read the whole assembly through reflection.
                     let reflected = ReadThroughReflection(assemblies[i])
                     result[i] = reflected
-                    if bySimpleName.TryGetValue(assemblies[i].GetName().Name ?? string.Empty, out var current) &&
-                        object.ReferenceEquals(current, names) {
-                        bySimpleName[assemblies[i].GetName().Name ?? string.Empty] = reflected
+                    let scopedEntryKey = MakeScopedTypeNameKey(scopeKey, assemblies[i].GetName().Name ?? string.Empty)
+                    if scopedKnown.TryGetValue(scopedEntryKey, out var current) && object.ReferenceEquals(
+                        current,
+                        names
+                    ) {
+                        scopedKnown[scopedEntryKey] = reflected
                     }
                 }
             }
@@ -3441,24 +4491,109 @@ class ReferenceResolver : IDisposable {
         }
 
         private func AddWithPublicNestedTypes(declaring AssemblyTypeNames, name string, destination List[string]) {
-            destination.Add(name)
-            if declaring.PublicNested.TryGetValue(name, out var children) {
-                for child in children {
-                    AddWithPublicNestedTypes(declaring, child, destination)
+            let stack = Stack[string]()
+            let seen = HashSet[string](StringComparer.Ordinal)
+            stack.Push(name)
+            while stack.Count > 0 {
+                let current = stack.Pop()
+                if !seen.Add(current) {
+                    continue
+                }
+                destination.Add(current)
+                if declaring.PublicNested.TryGetValue(current, out var children) {
+                    for var i = children.Count - 1; i >= 0; i-- {
+                        stack.Push(children[i])
+                    }
                 }
             }
         }
 
-        private func ReadAssemblyTypeNames(asm Assembly) AssemblyTypeNames {
+        private func GetOrCreateExternalDirectoryImageLookup(
+            directory string,
+            cache Dictionary[string, Func[string, ([]uint8)?]]
+        ) Func[string, ([]uint8)?] {
+            let normalized = Path.GetFullPath(directory)
+            if cache.TryGetValue(normalized, out var existing) {
+                return existing
+            }
+            let lookup Func[string, ([]uint8)?] = (simpleName string) -> {
+                if string.IsNullOrEmpty(simpleName) || simpleName.IndexOfAny([]char{'/', '\\', ':'}) >= 0 ||
+                    simpleName.Contains("..", StringComparison.Ordinal) {
+                    return nil
+                }
+                let candidate = Path.Combine(normalized, simpleName + ".dll")
+                if !File.Exists(candidate) {
+                    return nil
+                }
+                try {
+                    return File.ReadAllBytes(candidate)
+                } catch (IOException) {
+                    return nil
+                } catch (UnauthorizedAccessException) {
+                    return nil
+                }
+            }
+            cache[normalized] = lookup
+            return lookup
+        }
+
+        private let MetadataLoadContextAssembly Assembly = typeof(MetadataLoadContext).Assembly
+
+        internal func IsExternalMetadataLoadContextAssembly(asm Assembly) bool -> AssemblyLoadContext.GetLoadContext(
+            asm
+        ) == nil &&
+            !asm.IsDynamic &&
+            asm.GetType().Assembly == MetadataLoadContextAssembly
+
+        private func ReadAssemblyTypeNames(
+            asm Assembly,
+            externalDirLookups Dictionary[string, Func[string, ([]uint8)?]]
+        ) AssemblyTypeNames {
             let defined = List[string]()
             let forwarded = List[KeyValuePair[string, string]]()
             let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
-            if AssemblyImages.TryGetValue(asm, out var image) && AssemblyImageLookups.TryGetValue(
-                asm,
-                out var imageOf
-            ) &&
-                MetadataTypeNameReader.TryReadNames(image, defined, forwarded, publicNested) {
-                return AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
+            let isExternalMlc = IsExternalMetadataLoadContextAssembly(asm)
+            if AssemblyImages.TryGetValue(asm, out var image) {
+                let _ = AssemblyImageLookups.TryGetValue(asm, out var imageOf)
+                if imageOf == nil && isExternalMlc && TryGetAssemblyPath(asm, out var regPath) && Path.GetDirectoryName(
+                    regPath
+                ) is {} regDir &&
+                    !string.IsNullOrEmpty(regDir) {
+                    imageOf = GetOrCreateExternalDirectoryImageLookup(regDir, externalDirLookups)
+                }
+                if MetadataTypeNameReader.TryReadAllNames(image, defined, forwarded, publicNested) {
+                    return AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
+                }
+                return AssemblyTypeNames(
+                    List[string](),
+                    List[KeyValuePair[string, string]](),
+                    List[Type](),
+                    Dictionary[string, List[string]](StringComparer.Ordinal),
+                    nil
+                )
+            }
+            if isExternalMlc {
+                if TryGetAssemblyPath(asm, out var externalPath) {
+                    try {
+                        let externalImage = File.ReadAllBytes(externalPath)
+                        let _ = AssemblyImageLookups.TryGetValue(asm, out var imageOf)
+                        if imageOf == nil && Path.GetDirectoryName(externalPath) is {} extDir && !string.IsNullOrEmpty(
+                            extDir
+                        ) {
+                            imageOf = GetOrCreateExternalDirectoryImageLookup(extDir, externalDirLookups)
+                        }
+                        if MetadataTypeNameReader.TryReadAllNames(externalImage, defined, forwarded, publicNested) {
+                            return AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
+                        }
+                    } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                }
+                return AssemblyTypeNames(
+                    List[string](),
+                    List[KeyValuePair[string, string]](),
+                    List[Type](),
+                    Dictionary[string, List[string]](StringComparer.Ordinal),
+                    nil
+                )
             }
             return ReadThroughReflection(asm)
         }
@@ -3489,6 +4624,48 @@ class ReferenceResolver : IDisposable {
             return AssemblyTypeNames(defined, forwarded, types, publicNested, nil)
         }
 
+        private func TryReadLiveDefaultAssemblyTypeNames(
+            simpleName string,
+            defaultScopeKey string,
+            scopedKnown Dictionary[string, AssemblyTypeNames]
+        ) AssemblyTypeNames? {
+            var candidate Assembly? = nil
+            for loaded in AssemblyLoadContext.Default.Assemblies {
+                if string.Equals(loaded.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase) {
+                    candidate = loaded
+                    break
+                }
+            }
+            if candidate == nil || !TryCaptureLoadedAssemblyMetadata(candidate, out var metadata) {
+                return nil
+            }
+            let defined = List[string]()
+            let forwarded = List[KeyValuePair[string, string]]()
+            let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+            var readOk = false
+            try {
+                readOk = metadata.Read(
+                    (reader MetadataReader) -> MetadataTypeNameReader.TryReadAllNames(
+                        reader,
+                        defined,
+                        forwarded,
+                        publicNested
+                    )
+                )
+            } catch (ex Exception) when ex is BadImageFormatException ||
+                ex is InvalidDataException ||
+                ex is IOException ||
+                ex is InvalidOperationException {
+                return nil
+            }
+            if !readOk {
+                return nil
+            }
+            let names = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, nil)
+            scopedKnown[MakeScopedTypeNameKey(defaultScopeKey, simpleName)] = names
+            return names
+        }
+
         // Reflection reports a forwarded type only when it loads.
         // The same load context must supply the target assembly.
         // The target must declare the type, or forward it to an assembly that does.
@@ -3498,45 +4675,112 @@ class ReferenceResolver : IDisposable {
         private func FindDeclaringAssembly(
             name string,
             target string,
+            scopeKey string,
             imageOf Func[string, ([]uint8)?]?,
-            known Dictionary[string, AssemblyTypeNames],
+            driverAlc DriverReferenceLoadContext?,
+            scopedKnown Dictionary[string, AssemblyTypeNames],
+            defaultScopeKey string,
             visiting HashSet[string],
             out unverifiable bool
         ) AssemblyTypeNames? {
             unverifiable = false
-            if !known.TryGetValue(target, out var targetNames) {
-                let image = imageOf?.Invoke(target)
-                if image == nil {
-                    return nil
+            let work = Stack[
+                (
+                    Target string,
+                    ScopeKey string,
+                    ImageOf Func[string, ([]uint8)?]?,
+                    DriverAlc DriverReferenceLoadContext?
+                )
+            ]()
+            work.Push((target, scopeKey, imageOf, driverAlc))
+            while work.Count > 0 {
+                let (curTarget, curScopeKey, curImageOf, curDriverAlc) = work.Pop()
+                var targetScopeKey = curScopeKey
+                var nextDriverAlc = curDriverAlc
+                let lookupKey = MakeScopedTypeNameKey(curScopeKey, curTarget)
+                if !scopedKnown.TryGetValue(lookupKey, out var targetNames) {
+                    let defined = List[string]()
+                    let forwarded = List[KeyValuePair[string, string]]()
+                    let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
+                    if curImageOf?.Invoke(curTarget) is {} image {
+                        if !MetadataTypeNameReader.TryReadAllNames(image, defined, forwarded, publicNested) {
+                            continue
+                        }
+                        targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, curImageOf)
+                        scopedKnown[lookupKey] = targetNames
+                    } else if curScopeKey.StartsWith("ext:", StringComparison.Ordinal) && scopedKnown.TryGetValue(
+                        MakeScopedTypeNameKey("ext", curTarget),
+                        out var extTargetNames
+                    ) {
+                        targetNames = extTargetNames
+                        targetScopeKey = if extTargetNames.ImageOf != nil {
+                            "ext:" + RuntimeHelpers.GetHashCode(extTargetNames.ImageOf).ToString()
+                        } else {
+                            "ext"
+                        }
+                        nextDriverAlc = nil
+                    } else if curDriverAlc?.TryReadProbedTargetMetadata(
+                        curTarget,
+                        out var reusedFromHost
+                    ) is {} probedMeta {
+                        var readOk = false
+                        try {
+                            readOk = probedMeta.Read(
+                                (reader MetadataReader) -> MetadataTypeNameReader.TryReadAllNames(
+                                    reader,
+                                    defined,
+                                    forwarded,
+                                    publicNested
+                                )
+                            )
+                        } catch (ex Exception) when ex is BadImageFormatException ||
+                            ex is InvalidDataException ||
+                            ex is IOException ||
+                            ex is InvalidOperationException {
+                            continue
+                        }
+                        if !readOk {
+                            continue
+                        }
+                        targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, nil)
+                        if reusedFromHost {
+                            targetScopeKey = defaultScopeKey
+                            nextDriverAlc = nil
+                        }
+                        scopedKnown[MakeScopedTypeNameKey(targetScopeKey, curTarget)] = targetNames
+                    } else if curImageOf == nil && curScopeKey.StartsWith("alc:", StringComparison.Ordinal) {
+                        if curScopeKey != defaultScopeKey && scopedKnown.TryGetValue(
+                            MakeScopedTypeNameKey(defaultScopeKey, curTarget),
+                            out var defaultTargetNames
+                        ) {
+                            targetNames = defaultTargetNames
+                            targetScopeKey = defaultScopeKey
+                            nextDriverAlc = nil
+                        } else if TryReadLiveDefaultAssemblyTypeNames(
+                            curTarget,
+                            defaultScopeKey,
+                            scopedKnown
+                        ) is {} liveDefaultNames {
+                            targetNames = liveDefaultNames
+                            targetScopeKey = defaultScopeKey
+                            nextDriverAlc = nil
+                        } else {
+                            continue
+                        }
+                    } else {
+                        continue
+                    }
                 }
-                let defined = List[string]()
-                let forwarded = List[KeyValuePair[string, string]]()
-                let publicNested = Dictionary[string, List[string]](StringComparer.Ordinal)
-                if !MetadataTypeNameReader.TryReadNames(image, defined, forwarded, publicNested) {
-                    unverifiable = true
-                    return nil
+                if targetNames.Declares(name) {
+                    return targetNames
                 }
-                targetNames = AssemblyTypeNames(defined, forwarded, List[Type](), publicNested, imageOf)
-                known[target] = targetNames
-            }
-            if targetNames.Declares(name) {
-                return targetNames
-            }
-            if !visiting.Add(target) {
-                return nil
-            }
-            for forward in targetNames.Forwarded {
-                if string.Equals(forward.Key, name, StringComparison.Ordinal) {
-                    let declaring = FindDeclaringAssembly(
-                        name,
-                        forward.Value,
-                        targetNames.ImageOf,
-                        known,
-                        visiting,
-                        out unverifiable
-                    )
-                    if declaring != nil || unverifiable {
-                        return declaring
+                if !visiting.Add(MakeScopedTypeNameKey(targetScopeKey, curTarget)) {
+                    continue
+                }
+                for var idx = targetNames.Forwarded.Count - 1; idx >= 0; idx-- {
+                    let forward = targetNames.Forwarded[idx]
+                    if string.Equals(forward.Key, name, StringComparison.Ordinal) {
+                        work.Push((forward.Value, targetScopeKey, targetNames.ImageOf, nextDriverAlc))
                     }
                 }
             }

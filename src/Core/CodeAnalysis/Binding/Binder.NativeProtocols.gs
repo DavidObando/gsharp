@@ -260,7 +260,7 @@ partial class Binder {
             candidates.AddRange(current.GetDeclaredInterfaces().Where((item InterfaceSymbol) -> item.IsProtocol))
             current = current.Parent
         }
-        if $scope.References is {} references {
+        if !$scope.GetStructuralAdapterRegistry().HasFixedArrayValidationFailure && $scope.References is {} references {
             for assembly in references.Assemblies {
                 for imported in NativeProtocolMetadata.Read(assembly).Protocols {
                     if imported.IsVisible {
