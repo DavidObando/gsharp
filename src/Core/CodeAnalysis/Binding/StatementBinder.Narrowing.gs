@@ -2090,7 +2090,12 @@ internal partial class StatementBinder {
         if function?.Declaration?.Body == nil {
             return false
         }
-        return BodyReturnsDefinitelyNonNull(function, function.Declaration!!.Body!!)
+        let result = BodyReturnsDefinitelyNonNull(function, function.Declaration!!.Body!!)
+        let services = binderCtx.Services
+        if services.CallEffectQueryRecorder is {} recorder && services.CurrentCallEffectConsumer is {} consumer {
+            recorder.RecordNonNullReturnQuery(function, result, consumer)
+        }
+        return result
     }
 
     /// Returns a value that tells whether the narrowing of a caller proves that [`function`](paramref)

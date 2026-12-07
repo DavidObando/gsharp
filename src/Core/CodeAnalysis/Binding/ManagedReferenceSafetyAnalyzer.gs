@@ -998,24 +998,98 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             interfaces ImmutableArray[InterfaceSymbol],
             diagnostics DiagnosticBag
         ) {
+            Analyze(
+                functions,
+                BoundProgramOrder.SortFunctions(functions.ToImmutable()),
+                types,
+                interfaces,
+                diagnostics,
+                perBodyDiagnostics: nil,
+                nonBodyDiagnostics: nil,
+                hasRequiredConstructorPathCheck: out _
+            )
+        }
+
+        internal func Analyze(
+            functions ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder,
+            orderedFunctions ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
+            types ImmutableArray[StructSymbol],
+            interfaces ImmutableArray[InterfaceSymbol],
+            diagnostics DiagnosticBag,
+            perBodyDiagnostics Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?,
+            nonBodyDiagnostics List[Diagnostic]?,
+            out hasRequiredConstructorPathCheck bool
+        ) {
+            hasRequiredConstructorPathCheck = false
             NativeProtocolSafety.BeginMemo()
             try {
-                AnalyzeCore(functions, types, interfaces, diagnostics)
+                AnalyzeCore(
+                    functions,
+                    orderedFunctions,
+                    types,
+                    interfaces,
+                    diagnostics,
+                    perBodyDiagnostics,
+                    nonBodyDiagnostics,
+                    &hasRequiredConstructorPathCheck
+                )
             } finally {
                 NativeProtocolSafety.EndMemo()
             }
         }
 
+        internal func AnalyzeDeltaBodies(
+            reboundBodies List[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
+            perBodyDiagnostics Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]
+        ) {
+            NativeProtocolSafety.BeginMemo()
+            try {
+                let bag = DiagnosticBag()
+                let analyzer = ManagedReferenceSafetyAnalyzer(bag)
+                for (function, body) in reboundBodies {
+                    let before = bag.Count
+                    analyzer.AnalyzeFunction(function, body)
+                    if bag.Count > before {
+                        perBodyDiagnostics[function] = SliceDiagnostics(bag, before)
+                    }
+                }
+            } finally {
+                NativeProtocolSafety.EndMemo()
+            }
+        }
+
+        private func SliceDiagnostics(bag DiagnosticBag, startIndex int32) ImmutableArray[Diagnostic] {
+            let count = bag.Count - startIndex
+            let builder = ImmutableArray.CreateBuilder[Diagnostic](count)
+            var index = 0
+            for diagnostic in bag {
+                if index >= startIndex {
+                    builder.Add(diagnostic)
+                }
+                index++
+            }
+            return builder.MoveToImmutable()
+        }
+
         private func AnalyzeCore(
             functions ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder,
+            orderedFunctions ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
             types ImmutableArray[StructSymbol],
             interfaces ImmutableArray[InterfaceSymbol],
-            diagnostics DiagnosticBag
+            diagnostics DiagnosticBag,
+            perBodyDiagnostics Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?,
+            nonBodyDiagnostics List[Diagnostic]?,
+            ref hasRequiredConstructorPathCheck bool
         ) {
             let analyzer = ManagedReferenceSafetyAnalyzer(diagnostics)
-            for (function, body) in functions {
+            for (function, body) in orderedFunctions {
+                let before = diagnostics.Count
                 analyzer.AnalyzeFunction(function, body)
+                if perBodyDiagnostics != nil && diagnostics.Count > before {
+                    perBodyDiagnostics[function] = SliceDiagnostics(diagnostics, before)
+                }
             }
+            let nonBodyStart = diagnostics.Count
             for type in types {
                 ValidateDeclaredSignatures(
                     type.Methods.Concat(type.StaticMethods),
@@ -1088,6 +1162,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                     .Where((f FieldSymbol) -> analyzer.RequiredHandle(f.Type) != nil)
                     .ToImmutableArray()
                 if !instanceFields.IsDefaultOrEmpty {
+                    hasRequiredConstructorPathCheck = true
                     analyzer.CheckRequiredConstructorPaths(type, instanceFields, functions)
                 }
             }
@@ -1130,6 +1205,15 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
                             )
                         }
                     }
+                }
+            }
+            if nonBodyDiagnostics != nil && diagnostics.Count > nonBodyStart {
+                var idx = 0
+                for d in diagnostics {
+                    if idx >= nonBodyStart {
+                        nonBodyDiagnostics.Add(d)
+                    }
+                    idx++
                 }
             }
         }

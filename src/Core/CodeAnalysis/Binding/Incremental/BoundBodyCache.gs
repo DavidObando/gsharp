@@ -227,6 +227,13 @@ internal class BoundBodyCache {
         }
     }
 
+    /// Accounts for unchanged bodies served directly from a prior bound program (#6426).
+    internal func RecordExternalHits(count int64) {
+        if count > 0 {
+            Interlocked.Add(&hits, count)
+        }
+    }
+
     private class Entry {
         init(
             member FunctionSymbol,
