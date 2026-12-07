@@ -582,6 +582,152 @@ public shared class Probe {
         Assert.Contains("System.FakeThirdParty6425", missing.Message, StringComparison.Ordinal)
     }
 
+    @Fact
+    func LibraryHost_GenericMethodsWithMissingConstraints_ReportLocatedGS0647() {
+        let source = `package Repro
+
+import DirectRef
+
+public shared class Probe {
+    public func StaticCall() int32 -> Holder.ConstrainedStatic[string]()
+
+    public func InstanceCall() int32 {
+        let h = Holder()
+        return h.ConstrainedInstance[string]()
+    }
+
+    public func ExtCall() int32 {
+        let h = Holder()
+        return h.ConstrainedExt[string]()
+    }
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "MethodMissingConstraint.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let gs0647 = diagnostics.Where((d GSharpDiagnostic) -> d.Id == "GS0647").ToArray()
+        Assert.Equal(3, gs0647.Length)
+        Assert.Contains(gs0647, (d GSharpDiagnostic) -> d.Location.StartLine == 5)
+        Assert.Contains(gs0647, (d GSharpDiagnostic) -> d.Location.StartLine == 9)
+        Assert.Contains(gs0647, (d GSharpDiagnostic) -> d.Location.StartLine == 14)
+        Assert.All(
+            gs0647,
+            (d GSharpDiagnostic) -> {
+                Assert.Contains("BaseOptions", d.Message, StringComparison.Ordinal)
+                Assert.Contains("MissingDep6425", d.Message, StringComparison.Ordinal)
+            }
+        )
+    }
+
+    @Fact
+    func LibraryHost_ClassConstrainedGenericOverTypeWithMissingBase_ReportsLocatedGS0647() {
+        let source = `package Repro
+
+import System
+import DirectRef
+
+public shared class Probe {
+    public func Use(w WeakReference[DerivedOptions]?) int32 -> 0
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "WeakRefDerived.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let missing = Assert.Single(diagnostics, (d GSharpDiagnostic) -> d.Id == "GS0647")
+        Assert.Equal(6, missing.Location.StartLine)
+        Assert.Contains("BaseOptions", missing.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", missing.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func LibraryHost_ConstructorWithMissingOptionalParameter_ReportsGS0647_AndPreservesStructZeroInit() {
+        let source = `package Repro
+
+import DirectRef
+
+public shared class Probe {
+    public func BadCtor() object -> OptionalMissingCtor(1)
+
+    public func StructZeroInit() StructWithMissingCtor -> StructWithMissingCtor()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "CtorMissing.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let missing = Assert.Single(errors)
+        Assert.Equal("GS0647", missing.Id)
+        Assert.Equal(5, missing.Location.StartLine)
+        Assert.Contains("BaseOptions", missing.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", missing.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func LibraryHost_GenericExtensionReceiverConstraints_GenericArgs_AndArrays_MatchAccurately() {
+        let source = `package Repro
+
+import System
+import System.Collections.Generic
+import DirectRef
+
+public shared class Probe {
+    public func StructExtOnString(s string) object -> s.ReadStruct()
+
+    public func StructExtOnInt(n int32) object -> n.ReadStruct()
+
+    public func DictExtMismatch(d Dictionary[string, int32]) object -> d.ReadDict()
+
+    public func DictExtMatch(d Dictionary[int32, string]) object -> d.ReadDict()
+
+    public func ArrayExtMatch(a[]int32) object -> a.ReadArray()
+
+    public func MultiDimArrayExtMatch(g[,]int32) object -> g.ReadGrid()
+
+    public func ArrayExtMismatch(s string) object -> s.ReadArray()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ExtReceiverShapes.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(7, errors.Length)
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 7 && d.Id == "GS0159")
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 9 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 11 && d.Id == "GS0159")
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 13 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 15 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 17 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 19 && d.Id == "GS0159")
+    }
+
     shared {
         private func BuildTwoAssemblyFixture(directory string)(DepPath string, RefPath string) {
             let bclReferences = ReferenceResolver
@@ -654,6 +800,14 @@ namespace DirectRef {
     }
     public sealed class Holder {
         public Holder() { }
+        public static int ConstrainedStatic<T>() where T : BaseOptions => 1;
+        public int ConstrainedInstance<T>() where T : BaseOptions => 2;
+    }
+    public sealed class OptionalMissingCtor {
+        public OptionalMissingCtor(int n, BaseOptions? opt = null) { }
+    }
+    public struct StructWithMissingCtor {
+        public StructWithMissingCtor(BaseOptions opt) { }
     }
     public class Container {
         public BaseOptions Options => null!;
@@ -670,6 +824,11 @@ namespace DirectRef {
         public static int OwnExt(this DerivedOptions opts) => 4;
         public static SyntaxToken Read(this Holder h) => default;
         public static int Read(this Holder h, int x) => x;
+        public static int ConstrainedExt<T>(this Holder h) where T : BaseOptions => 3;
+        public static SyntaxToken ReadStruct<T>(this T x) where T : struct => default;
+        public static SyntaxToken ReadDict<T>(this System.Collections.Generic.Dictionary<int, T> d) => default;
+        public static SyntaxToken ReadArray<T>(this T[] values) => default;
+        public static SyntaxToken ReadGrid<T>(this T[,] grid) => default;
         public static T Echo<T>(this T value) => value;
     }
     public class GenericWithMissingConstraint<T> where T : BaseOptions { }

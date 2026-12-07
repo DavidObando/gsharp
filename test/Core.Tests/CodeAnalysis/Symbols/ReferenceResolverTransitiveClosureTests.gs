@@ -165,6 +165,53 @@ public shared class Probe {
         )
         Assert.False(ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(thirdPartyPath, runtimeDir))
         Assert.True(ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(typeof(Console).Assembly.Location, runtimeDir))
+        // Self-contained host (runtime directory coincides with app directory, outside shared/packs):
+        // genuine framework-signed BCL assemblies remain allowed while unsigned third-party System.* DLLs stay excluded.
+        let selfContainedDir = Path.Combine(scratchDir, "self-contained-host")
+        Directory.CreateDirectory(selfContainedDir)
+        let selfContainedPrefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(selfContainedDir)) +
+            Path.DirectorySeparatorChar
+        let coreLibCopy = Path.Combine(selfContainedDir, "System.Private.CoreLib.dll")
+        let consoleCopy = Path.Combine(selfContainedDir, "System.Console.dll")
+        File.Copy(typeof(object).Assembly.Location, coreLibCopy)
+        File.Copy(typeof(Console).Assembly.Location, consoleCopy)
+        let thirdPartySysCopy = Path.Combine(selfContainedDir, "System.Reactive.dll")
+        let thirdPartyComp = CSharpCompilation.Create(
+            "System.Reactive",
+            []Microsoft
+                .CodeAnalysis
+                .SyntaxTree{CSharpSyntaxTree.ParseText("namespace System.Reactive { public class Dummy {} }")},
+            ReferenceResolver.HostTrustedPlatformAssemblyPaths().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            ),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let stream = File.Create(thirdPartySysCopy)
+            let emitted = thirdPartyComp.Emit(stream)
+            Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+        }
+        Assert.True(
+            ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(
+                coreLibCopy,
+                selfContainedPrefix,
+                runtimeIsSeparateFromApp: false
+            )
+        )
+        Assert.True(
+            ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(
+                consoleCopy,
+                selfContainedPrefix,
+                runtimeIsSeparateFromApp: false
+            )
+        )
+        Assert.False(
+            ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(
+                thirdPartySysCopy,
+                selfContainedPrefix,
+                runtimeIsSeparateFromApp: false
+            )
+        )
     }
 
     /// Synthesizes two assemblies on disk: `DepAsmB` defining

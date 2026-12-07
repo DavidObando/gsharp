@@ -1575,6 +1575,17 @@ internal partial class ExpressionBinder {
                 return true
             }
         }
+        if noApplicableOverload &&
+            conversionTarget?.ClrType is {} failedCtorClr &&
+            TryReportMissingAssemblyReferenceForMember(
+            syntax.Identifier.Location,
+            failedCtorClr,
+            ".ctor",
+            isStatic: false
+        ) {
+            result = BoundErrorExpression(syntax)
+            return true
+        }
         if syntax.TypeArgumentList == nil {
             result = nil
             return false

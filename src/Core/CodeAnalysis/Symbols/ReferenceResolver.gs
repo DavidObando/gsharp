@@ -5177,31 +5177,48 @@ class ReferenceResolver : IDisposable {
             return paths
         }
 
+        // Standard .NET runtime/BCL public key tokens for self-contained host fallback provenance (#6425).
+        private let FrameworkPublicKeyTokens ImmutableHashSet[string] = ImmutableHashSet.Create[string](
+            StringComparer.OrdinalIgnoreCase,
+            "7cec85d7bea7798e",
+            "b03f5f7f11d50a3a",
+            "cc7b13ffcd2ddd51",
+            "b77a5c561934e089",
+            "31bf3856ad364e35"
+        )
+
         // Restrict the implicit host fallback to runtime/framework assemblies so third-party
         // host assemblies — including packages named `System.*` (e.g. System.Reactive) or
         // `Microsoft.*` (e.g. Roslyn in cs2gs or test runners) — do not leak into a
-        // compilation that omitted them (#6425).
+        // compilation that omitted them, while keeping bundled runtime/BCL assemblies
+        // available on self-contained hosts where runtimeDir == AppContext.BaseDirectory (#6425).
         private func GetHostBclTrustedPlatformAssemblies() IReadOnlyList[string] {
             let runtimeDir = NormalizeDirectoryPrefix(Path.GetDirectoryName(typeof(object).Assembly.Location))
             let appBaseDir = NormalizeDirectoryPrefix(AppContext.BaseDirectory)
+            let comparison = if OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() {
+                StringComparison.OrdinalIgnoreCase
+            } else {
+                StringComparison.Ordinal
+            }
             let runtimeIsSeparateFromApp = !string.IsNullOrEmpty(runtimeDir) && !string.Equals(
                 runtimeDir,
                 appBaseDir,
-                if OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() {
-                    StringComparison.OrdinalIgnoreCase
-                } else {
-                    StringComparison.Ordinal
-                }
+                comparison
             )
+            let selfContainedRuntimeNames HashSet[string]? = if !runtimeIsSeparateFromApp && !string.IsNullOrEmpty(
+                runtimeDir
+            ) {
+                TryReadSelfContainedRuntimeAssemblyNames(runtimeDir)
+            } else {
+                default(HashSet[string]?)
+            }
             let paths = List[string]()
             for path in GetHostTrustedPlatformAssemblies() {
                 if IsHostRuntimeFrameworkAssemblyPath(
                     path,
-                    if runtimeIsSeparateFromApp {
-                        runtimeDir
-                    } else {
-                        default(string?)
-                    }
+                    runtimeDir,
+                    runtimeIsSeparateFromApp,
+                    selfContainedRuntimeNames
                 ) {
                     paths.Add(path)
                 }
@@ -5209,7 +5226,12 @@ class ReferenceResolver : IDisposable {
             return paths
         }
 
-        internal func IsHostRuntimeFrameworkAssemblyPath(assemblyPath string, runtimeDirectoryPrefix string?) bool {
+        internal func IsHostRuntimeFrameworkAssemblyPath(
+            assemblyPath string,
+            runtimeDirectoryPrefix string?,
+            runtimeIsSeparateFromApp bool = true,
+            selfContainedRuntimeNames IReadOnlySet[string]? = nil
+        ) bool {
             if !IsBclOrRuntimeAssemblyPath(assemblyPath) {
                 return false
             }
@@ -5221,18 +5243,93 @@ class ReferenceResolver : IDisposable {
                 ex is PathTooLongException {
                 return false
             }
+            if IsUnderSharedFrameworkOrReferencePackDirectory(fullPath) {
+                return true
+            }
             let comparison = if OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() {
                 StringComparison.OrdinalIgnoreCase
             } else {
                 StringComparison.Ordinal
             }
-            if !string.IsNullOrEmpty(runtimeDirectoryPrefix) && fullPath.StartsWith(
+            if string.IsNullOrEmpty(runtimeDirectoryPrefix) || !fullPath.StartsWith(
                 runtimeDirectoryPrefix,
                 comparison
             ) {
+                return false
+            }
+            if runtimeIsSeparateFromApp {
                 return true
             }
-            return IsUnderSharedFrameworkOrReferencePackDirectory(fullPath)
+            // Self-contained host: runtime and app assemblies share one folder.
+            // Prefer the runtime-pack manifest from deps.json when present; otherwise
+            // verify a standard .NET framework strong-name public key token.
+            let simpleName = Path.GetFileNameWithoutExtension(fullPath)
+            if selfContainedRuntimeNames != nil {
+                return selfContainedRuntimeNames.Contains(simpleName)
+            }
+            try {
+                let token = AssemblyName.GetAssemblyName(fullPath).GetPublicKeyToken()
+                if token != nil && token.Length > 0 {
+                    return FrameworkPublicKeyTokens.Contains(Convert.ToHexString(token))
+                }
+            } catch (ex Exception) when ex is IOException ||
+                ex is BadImageFormatException ||
+                ex is UnauthorizedAccessException { }
+            return false
+        }
+
+        private func TryReadSelfContainedRuntimeAssemblyNames(runtimeDir string) HashSet[string]? {
+            let names = HashSet[string](StringComparer.OrdinalIgnoreCase)
+            let runtimeManifest = Path.Combine(runtimeDir, "Microsoft.NETCore.App.deps.json")
+            if File.Exists(runtimeManifest) && TryAddRuntimeEffectManifest(runtimeManifest, names) && names.Count > 0 {
+                return names
+            }
+            try {
+                for depsFile in Directory.EnumerateFiles(runtimeDir, "*.deps.json") {
+                    if TryAddSelfContainedRuntimePackAssemblies(depsFile, names) && names.Count > 0 {
+                        return names
+                    }
+                }
+            } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException { }
+            return nil
+        }
+
+        private func TryAddSelfContainedRuntimePackAssemblies(depsPath string, supported HashSet[string]) bool {
+            try {
+                using let document = JsonDocument.Parse(File.ReadAllText(depsPath))
+                let root = document.RootElement
+                if root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("targets", out var targets) ||
+                    targets.ValueKind != JsonValueKind.Object {
+                    return false
+                }
+                for target in targets.EnumerateObject() {
+                    if target.Value.ValueKind != JsonValueKind.Object {
+                        continue
+                    }
+                    for library in target.Value.EnumerateObject() {
+                        if !library.Name.StartsWith(
+                            "runtimepack.Microsoft.NETCore.App",
+                            StringComparison.OrdinalIgnoreCase
+                        ) &&
+                            !library.Name.StartsWith("Microsoft.NETCore.App/", StringComparison.OrdinalIgnoreCase) {
+                            continue
+                        }
+                        if library.Value.ValueKind != JsonValueKind.Object || !library.Value.TryGetProperty(
+                            "runtime",
+                            out var assets
+                        ) ||
+                            assets.ValueKind != JsonValueKind.Object {
+                            continue
+                        }
+                        for asset in assets.EnumerateObject() {
+                            supported.Add(Path.GetFileNameWithoutExtension(asset.Name))
+                        }
+                    }
+                }
+                return supported.Count > 0
+            } catch (ex Exception) when ex is JsonException || ex is IOException || ex is UnauthorizedAccessException {
+                return false
+            }
         }
 
         private func NormalizeDirectoryPrefix(directory string?) string? {

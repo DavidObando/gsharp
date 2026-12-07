@@ -8369,10 +8369,26 @@ internal shared class ClrOverloadResolution {
                 unwrappedArgSymbol.IsClass == true &&
                 unwrappedArgSymbol.ClrType == nil
             let parameterNullability = GetDeclaredGenericParameterNullability(param)
+            var argIsValueType = false
+            var argValueTypeLoadFailed = false
+            if (
+                special & (
+                    GenericParameterAttributes.ReferenceTypeConstraint |
+                    GenericParameterAttributes.NotNullableValueTypeConstraint |
+                    GenericParameterAttributes.DefaultConstructorConstraint
+                )
+            ) != 0 &&
+                !argIsUserValueType {
+                try {
+                    argIsValueType = arg.IsValueType
+                } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                    argValueTypeLoadFailed = true
+                }
+            }
             if (special & GenericParameterAttributes.ReferenceTypeConstraint) != 0 {
                 // `where T : class` — arg must be a reference type (not a
                 // value type, not Nullable<T>).
-                if arg.IsValueType || argIsUserValueType {
+                if argValueTypeLoadFailed || argIsValueType || argIsUserValueType {
                     return false
                 }
                 if parameterNullability == ReferenceNullabilityKind.NotNull &&
@@ -8394,7 +8410,8 @@ internal shared class ClrOverloadResolution {
                 // `where T : struct` — arg must be a non-nullable value type.
                 // A user struct/enum (erased to `object`) satisfies this even
                 // though `arg.IsValueType` is false for the placeholder.
-                if !argIsUserValueType && (!arg.IsValueType || NullableLifting.IsValueTypeNullableClr(arg)) {
+                if !argIsUserValueType &&
+                    (argValueTypeLoadFailed || !argIsValueType || NullableLifting.IsValueTypeNullableClr(arg)) {
                     return false
                 }
             }
@@ -8403,7 +8420,10 @@ internal shared class ClrOverloadResolution {
                 // `where T : new()` — arg must have a public parameterless
                 // constructor. Value types always satisfy this implicitly;
                 // reference types require an actual ctor.
-                if arg.IsValueType && !argIsUserValueType {
+                if argValueTypeLoadFailed {
+                    return false
+                }
+                if argIsValueType && !argIsUserValueType {
                     try {
                         let ctor ConstructorInfo? = arg.GetConstructor(Type.EmptyTypes)
                         if ctor != nil &&
@@ -8416,7 +8436,7 @@ internal shared class ClrOverloadResolution {
                             return false
                         }
                     } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
-                } else if !arg.IsValueType && !argIsUserValueType {
+                } else if !argIsValueType && !argIsUserValueType {
                     let unwrappedArgSymbol = if argSymbol is NullableTypeSymbol nullableArg &&
                         !NullableLifting.IsAnyValueTypeNullable(nullableArg) {
                         nullableArg.UnderlyingType
@@ -8463,7 +8483,8 @@ internal shared class ClrOverloadResolution {
             try {
                 typeConstraints = param.GetGenericParameterConstraints()
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                continue
+                // A missing constraint assembly prevents proving the bound (#6425).
+                return false
             }
             for var c = 0; c < typeConstraints.Length; c++ {
                 var constraint Type? = typeConstraints[c]

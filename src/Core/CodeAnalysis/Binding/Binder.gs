@@ -13639,6 +13639,32 @@ partial class Binder {
                 failedIndex >= symbolicArgs.Length {
                 return false
             }
+            if MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                clrArgs[failedIndex],
+                effectiveReferences,
+                out var missingArgRef
+            ) {
+                let missingArgMessage = string.Format(
+                    CultureInfo.CurrentCulture,
+                    DiagnosticDescriptors.MissingAssemblyReference.MessageFormat,
+                    missingArgRef.TypeName,
+                    missingArgRef.AssemblyName
+                )
+                let argLocation = typeArgumentLocation?.Invoke(failedIndex) ?? location
+                if !AlreadyReportedHere(
+                    diagnostics,
+                    DiagnosticDescriptors.MissingAssemblyReference.Id,
+                    missingArgMessage,
+                    argLocation
+                ) {
+                    diagnostics.ReportMissingAssemblyReference(
+                        argLocation,
+                        missingArgRef.TypeName,
+                        missingArgRef.AssemblyName
+                    )
+                }
+                return true
+            }
             var failedParameter Type
             try {
                 let typeParameters = openDefinition.GetGenericArguments()
