@@ -33,6 +33,11 @@ func AssignArrowDelegate(f ((int32) -> int32)?) Delegate { let d Delegate = f re
 func EraseFuncReturn(f (() -> string?)?) Func[object] -> cast[Func[object]](f)
 func EraseActionParam(a ((object) -> void)?) Action[string?] -> cast[Action[string?]](a)
 func EraseMixedFuncReturn(f ((object) -> string?)?) Func[string, string] -> cast[Func[string, string]](f)
+func EraseNestedFuncReturn(f ((object) -> Func[string?])?) Func[string, Func[string]] -> cast[Func[string, Func[string]]](f)
+func EraseNestedMixedReturn(f (() -> Func[object, string?])?) Func[Func[string, string]] -> cast[Func[Func[string, string]]](f)
+func EraseNestedContra(a ((Func[string]) -> void)?) Action[Func[string?]] -> cast[Action[Func[string?]]](a)
+func EraseNestedEnum(f (() -> IEnumerable[string?])?) Func[IEnumerable[string]] -> cast[Func[IEnumerable[string]]](f)
+func EraseNestedList(f (() -> List[string?])?) Func[List[string]] -> cast[Func[List[string]]](f)
 `
         let (exitCode, output) = TryCompileLibrary(source)
         Assert.NotEqual(0, exitCode)
@@ -46,6 +51,11 @@ func EraseMixedFuncReturn(f ((object) -> string?)?) Func[string, string] -> cast
         Assert.Contains("(14,77,14,78): error GS0155:", output)
         Assert.Contains("(15,87,15,88): error GS0155:", output)
         Assert.Contains("(16,104,16,105): error GS0155:", output)
+        Assert.Contains("(17,123,17,124): error GS0155:", output)
+        Assert.Contains("(18,126,18,127): error GS0155:", output)
+        Assert.Contains("(19,106,19,107): error GS0155:", output)
+        Assert.Contains("(20,116,20,117): error GS0155:", output)
+        Assert.Contains("(21,95,21,96): error GS0155:", output)
     }
 
     @Fact
@@ -74,6 +84,9 @@ func CastArrowDelegate(f ((int32) -> int32)?) Delegate -> cast[Delegate](f)
 func CastArrowMulticast(f ((int32) -> int32)?) MulticastDelegate -> cast[MulticastDelegate](f)
 func CastNullableReturnFunc(f (() -> string?)?) Func[object?] -> cast[Func[object?]](f)
 func CastMixedReturnFunc(f ((object) -> string?)?) Func[string, string?] -> cast[Func[string, string?]](f)
+func CastNestedReturnFunc(f ((object) -> Func[string?])?) Func[string, Func[string?]] -> cast[Func[string, Func[string?]]](f)
+func CastNestedMixedFunc(f (() -> Func[object, string?])?) Func[Func[string, string?]] -> cast[Func[Func[string, string?]]](f)
+func CastNestedContraAction(a ((Func[string?]) -> void)?) Action[Func[string]] -> cast[Action[Func[string]]](a)
 func CastArrowCloneable(f ((int32) -> int32)?) ICloneable -> cast[ICloneable](f)
 func CastSeq(seq (sequence[int32])?) IEnumerable -> cast[IEnumerable](seq)
 func WidenAction(a Action?) Delegate? -> a
@@ -97,6 +110,9 @@ func Main() {
     let nilNullRetFn (() -> string?)? = nil
     let someMixedFn ((object) -> string?)? = (o object) -> o.ToString()
     let nilMixedFn ((object) -> string?)? = nil
+    let someNestedRetFn ((object) -> Func[string?])? = (o object) -> () -> o.ToString()
+    let someNestedMixedFn (() -> Func[object, string?])? = () -> (o object) -> o.ToString()
+    let someNestedContra ((Func[string?]) -> void)? = (g Func[string?]) -> { Console.WriteLine(g() ?? "none") }
     let someSeq (sequence[int32])? = []int32{9}
     let nilSeqAlias (sequence[int32])? = nil
 
@@ -116,6 +132,9 @@ func Main() {
     Console.WriteLine(CastNullableReturnFunc(nilNullRetFn) == nil)
     Console.WriteLine(CastMixedReturnFunc(someMixedFn)("ok") ?? "none")
     Console.WriteLine(CastMixedReturnFunc(nilMixedFn) == nil)
+    Console.WriteLine(CastNestedReturnFunc(someNestedRetFn)("nr")() ?? "none")
+    Console.WriteLine(CastNestedMixedFunc(someNestedMixedFn)()("nm") ?? "none")
+    CastNestedContraAction(someNestedContra)(() -> "nc")
     Console.WriteLine(CastArrowCloneable(someFn).Clone() is Delegate)
     Console.WriteLine(CastArrowCloneable(nilFn) == nil)
     Console.WriteLine(CastSeq(someSeq) != nil)
@@ -153,6 +172,9 @@ func Main() {
                 "True",
                 "ok",
                 "True",
+                "nr",
+                "nm",
+                "nc",
                 "True",
                 "True",
                 "True",

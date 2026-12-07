@@ -59,6 +59,87 @@ open class Issue6419ConcreteNullableRefToObjectTests {
             typeof(Func[_, _]),
             ImmutableArray.Create[TypeSymbol](TypeSymbol.String, nullableString)
         )
+        let funcOfString = TypeSymbol.FromClrType(typeof(Func[string]))
+        let funcOfNullableString = ImportedTypeSymbol.GetConstructed(
+            typeof(Func[string]),
+            typeof(Func[_]),
+            ImmutableArray.Create[TypeSymbol](nullableString)
+        )
+        let funcObjectToNullableString = ImportedTypeSymbol.GetConstructed(
+            typeof(Func[object, string]),
+            typeof(Func[_, _]),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Object, nullableString)
+        )
+        let nullableNestedReturnFn = NullableTypeSymbol.Get(
+            FunctionTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.Object), funcOfNullableString)
+        )
+        let funcStringToFuncString = ImportedTypeSymbol.GetConstructed(
+            typeof(Func[string, Func[string]]),
+            typeof(Func[_, _]),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String, funcOfString)
+        )
+        let funcStringToFuncNullableString = ImportedTypeSymbol.GetConstructed(
+            typeof(Func[string, Func[string]]),
+            typeof(Func[_, _]),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String, funcOfNullableString)
+        )
+        let nullableNestedMixedFn = NullableTypeSymbol.Get(
+            FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, funcObjectToNullableString)
+        )
+        let funcOfFuncStringToString = ImportedTypeSymbol.GetConstructed(
+            typeof(Func[Func[string, string]]),
+            typeof(Func[_]),
+            ImmutableArray.Create[TypeSymbol](funcStringToString)
+        )
+        let funcOfFuncStringToNullableString = ImportedTypeSymbol.GetConstructed(
+            typeof(Func[Func[string, string]]),
+            typeof(Func[_]),
+            ImmutableArray.Create[TypeSymbol](funcStringToNullableString)
+        )
+        let nullableTakingFuncString = NullableTypeSymbol.Get(
+            FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](funcOfString), TypeSymbol.Void)
+        )
+        let nullableTakingFuncNullableString = NullableTypeSymbol.Get(
+            FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](funcOfNullableString), TypeSymbol.Void)
+        )
+        let actionOfFuncNullableString = ImportedTypeSymbol.GetConstructed(
+            typeof(Action[Func[string]]),
+            typeof(Action[_]),
+            ImmutableArray.Create[TypeSymbol](funcOfNullableString)
+        )
+        let actionOfFuncString = ImportedTypeSymbol.GetConstructed(
+            typeof(Action[Func[string]]),
+            typeof(Action[_]),
+            ImmutableArray.Create[TypeSymbol](funcOfString)
+        )
+        let enumOfNullableString = ImportedTypeSymbol.GetConstructed(
+            typeof(IEnumerable[string]),
+            typeof(IEnumerable[_]),
+            ImmutableArray.Create[TypeSymbol](nullableString)
+        )
+        let enumOfString = TypeSymbol.FromClrType(typeof(IEnumerable[string]))
+        let nullableReturningEnumNullableString = NullableTypeSymbol.Get(
+            FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, enumOfNullableString)
+        )
+        let funcOfEnumString = ImportedTypeSymbol.GetConstructed(
+            typeof(Func[IEnumerable[string]]),
+            typeof(Func[_]),
+            ImmutableArray.Create[TypeSymbol](enumOfString)
+        )
+        let listOfNullableString = ImportedTypeSymbol.GetConstructed(
+            typeof(List[string]),
+            typeof(List[_]),
+            ImmutableArray.Create[TypeSymbol](nullableString)
+        )
+        let listOfString = TypeSymbol.FromClrType(typeof(List[string]))
+        let nullableReturningListNullableString = NullableTypeSymbol.Get(
+            FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, listOfNullableString)
+        )
+        let funcOfListString = ImportedTypeSymbol.GetConstructed(
+            typeof(Func[List[string]]),
+            typeof(Func[_]),
+            ImmutableArray.Create[TypeSymbol](listOfString)
+        )
         let cloneableType = TypeSymbol.FromClrType(typeof(ICloneable))
         let nullableAction = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(Action)))
         let delegateType = TypeSymbol.FromClrType(typeof(Delegate))
@@ -128,6 +209,24 @@ open class Issue6419ConcreteNullableRefToObjectTests {
         let mixedPreservingReturn = Conversion.Classify(nullableMixedFn, funcStringToNullableString)
         Assert.False(mixedPreservingReturn.IsImplicit)
         Assert.True(mixedPreservingReturn.IsExplicit)
+
+        Assert.False(Conversion.Classify(nullableNestedReturnFn, funcStringToFuncString).Exists)
+        let nestedReturnPreserving = Conversion.Classify(nullableNestedReturnFn, funcStringToFuncNullableString)
+        Assert.False(nestedReturnPreserving.IsImplicit)
+        Assert.True(nestedReturnPreserving.IsExplicit)
+
+        Assert.False(Conversion.Classify(nullableNestedMixedFn, funcOfFuncStringToString).Exists)
+        let nestedMixedPreserving = Conversion.Classify(nullableNestedMixedFn, funcOfFuncStringToNullableString)
+        Assert.False(nestedMixedPreserving.IsImplicit)
+        Assert.True(nestedMixedPreserving.IsExplicit)
+
+        Assert.False(Conversion.Classify(nullableTakingFuncString, actionOfFuncNullableString).Exists)
+        Assert.False(Conversion.HasCheckedReferenceConversion(nullableTakingFuncString, actionOfFuncNullableString))
+        Assert.False(Conversion.Classify(nullableTakingFuncNullableString, actionOfFuncString).IsImplicit)
+        Assert.True(Conversion.HasCheckedReferenceConversion(nullableTakingFuncNullableString, actionOfFuncString))
+
+        Assert.False(Conversion.Classify(nullableReturningEnumNullableString, funcOfEnumString).Exists)
+        Assert.False(Conversion.Classify(nullableReturningListNullableString, funcOfListString).Exists)
 
         let arrowToCloneable = Conversion.Classify(nullableArrowFn, cloneableType)
         Assert.False(arrowToCloneable.IsImplicit)
@@ -252,6 +351,38 @@ import System
 func Use(f ((object) -> string?)?) Func[string, string] -> cast[Func[string, string]](f)
 `
         AssertSingleError(mixedErasingCastSource, "GS0155", "f", mixedErasingCastSource.LastIndexOf("(f)") + 1)
+
+        let nestedReturnErasingSource = `package p
+import System
+func Use(f ((object) -> Func[string?])?) Func[string, Func[string]] -> cast[Func[string, Func[string]]](f)
+`
+        AssertSingleError(nestedReturnErasingSource, "GS0155", "f", nestedReturnErasingSource.LastIndexOf("(f)") + 1)
+
+        let nestedMixedErasingSource = `package p
+import System
+func Use(f (() -> Func[object, string?])?) Func[Func[string, string]] -> cast[Func[Func[string, string]]](f)
+`
+        AssertSingleError(nestedMixedErasingSource, "GS0155", "f", nestedMixedErasingSource.LastIndexOf("(f)") + 1)
+
+        let nestedContraErasingSource = `package p
+import System
+func Use(a ((Func[string]) -> void)?) Action[Func[string?]] -> cast[Action[Func[string?]]](a)
+`
+        AssertSingleError(nestedContraErasingSource, "GS0155", "a", nestedContraErasingSource.LastIndexOf("(a)") + 1)
+
+        let nestedEnumErasingSource = `package p
+import System
+import System.Collections.Generic
+func Use(f (() -> IEnumerable[string?])?) Func[IEnumerable[string]] -> cast[Func[IEnumerable[string]]](f)
+`
+        AssertSingleError(nestedEnumErasingSource, "GS0155", "f", nestedEnumErasingSource.LastIndexOf("(f)") + 1)
+
+        let nestedListErasingSource = `package p
+import System
+import System.Collections.Generic
+func Use(f (() -> List[string?])?) Func[List[string]] -> cast[Func[List[string]]](f)
+`
+        AssertSingleError(nestedListErasingSource, "GS0155", "f", nestedListErasingSource.LastIndexOf("(f)") + 1)
     }
 
     @Fact

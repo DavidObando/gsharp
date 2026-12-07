@@ -3279,7 +3279,13 @@ class Conversion {
                 }
                 return contractFrom != nil &&
                     contractTo != nil &&
-                    HaveIdenticalTypeArgumentContracts(contractFrom, contractTo)
+                    (
+                    HaveIdenticalTypeArgumentContracts(contractFrom, contractTo) ||
+                        (
+                        IsDelegateToDelegatePair(contractFrom, contractTo) &&
+                            HasCompatibleCheckedDelegateUpcast(contractFrom, contractTo)
+                    )
+                )
             }
             // Slice covariance must be explicitly spelled, including when either
             // array reference is nullable. Reuse the same element relationship as
@@ -3343,48 +3349,238 @@ class Conversion {
             return false
         }
 
-        private func HasCompatibleCheckedDelegateUpcast(contractFrom TypeSymbol, contractTo TypeSymbol) bool {
+        private func IsDelegateToDelegatePair(contractFrom TypeSymbol, contractTo TypeSymbol) bool {
             let bareFrom = contractFrom.StripToBareShape()
             let bareTo = contractTo.StripToBareShape()
-            let targetIsDelegateTarget = bareTo is FunctionTypeSymbol ||
-                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareTo, out _)
-            if !targetIsDelegateTarget ||
-                !(
-                bareFrom is FunctionTypeSymbol || MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareFrom, out _)
-            ) {
+            let sourceIsDelegate = bareFrom is FunctionTypeSymbol || MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
+                bareFrom,
+                out _
+            )
+            let targetIsDelegate = bareTo is FunctionTypeSymbol || MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
+                bareTo,
+                out _
+            )
+            return sourceIsDelegate && targetIsDelegate
+        }
+
+        private func HasCompatibleCheckedDelegateUpcast(contractFrom TypeSymbol, contractTo TypeSymbol) bool {
+            if !IsDelegateToDelegatePair(contractFrom, contractTo) {
                 return true
             }
+            let bareFrom = contractFrom.StripToBareShape()
+            let bareTo = contractTo.StripToBareShape()
             if bareFrom is DelegateTypeSymbol || bareTo is DelegateTypeSymbol {
                 return true
             }
-            if !TryGetNaturalDelegateShape(contractFrom, out var sourceDelegate, out var sourceDelegateArguments) ||
-                !TryGetNaturalDelegateShape(contractTo, out var targetDelegate, out var targetDelegateArguments) ||
-                !ClrTypeUtilities.AreSame(sourceDelegate, targetDelegate) ||
-                sourceDelegateArguments.Length != targetDelegateArguments.Length {
+            return HasCompatibleCheckedSlotContract(contractFrom, contractTo, HashSet[(TypeSymbol, TypeSymbol)]())
+        }
+
+        private func HasCompatibleCheckedSlotContract(
+            source TypeSymbol,
+            target TypeSymbol,
+            visited HashSet[(TypeSymbol, TypeSymbol)]
+        ) bool {
+            let pair = (source, target)
+            if !visited.Add(pair) {
+                return true
+            }
+            try {
+                if source.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
+                    target.ReferenceNullability == ReferenceNullabilityKind.NotNull {
+                    return false
+                }
+                let contractSource = source.StripTopLevelReferenceNullability()
+                let contractTarget = target.StripTopLevelReferenceNullability()
+                if HaveIdenticalTypeArgumentContracts(contractSource, contractTarget) {
+                    return true
+                }
+                let bareSource = contractSource.StripToBareShape()
+                let bareTarget = contractTarget.StripToBareShape()
+                if IsDelegateToDelegatePair(contractSource, contractTarget) {
+                    if bareSource is DelegateTypeSymbol || bareTarget is DelegateTypeSymbol {
+                        return false
+                    }
+                    if !TryGetNaturalDelegateShape(
+                        contractSource,
+                        out var sourceDelegate,
+                        out var sourceDelegateArguments
+                    ) ||
+                        !TryGetNaturalDelegateShape(
+                        contractTarget,
+                        out var targetDelegate,
+                        out var targetDelegateArguments
+                    ) ||
+                        !ClrTypeUtilities.AreSame(sourceDelegate, targetDelegate) ||
+                        sourceDelegateArguments.Length != targetDelegateArguments.Length {
+                        return false
+                    }
+                    let genericParameters = targetDelegate.GetGenericArguments()
+                    if genericParameters.Length != sourceDelegateArguments.Length {
+                        return false
+                    }
+                    return AreCheckedGenericArgumentsCompatible(
+                        sourceDelegateArguments,
+                        targetDelegateArguments,
+                        genericParameters,
+                        visited
+                    )
+                }
+                if !IsReferenceTypeArgument(source) || !IsReferenceTypeArgument(target) {
+                    return false
+                }
+                let targetClr Type? = if bareTarget is ImportedTypeSymbol{OpenDefinition: {} importedOpen} {
+                    importedOpen
+                } else if bareTarget is SequenceTypeSymbol {
+                    typeof(IEnumerable[_])
+                } else if bareTarget is AsyncSequenceTypeSymbol {
+                    typeof(IAsyncEnumerable[_])
+                } else if bareTarget is MapTypeSymbol {
+                    typeof(Dictionary[_, _])
+                } else {
+                    bareTarget.ClrType
+                }
+                if TryProjectTypeArgumentsToSupertype(
+                    contractSource,
+                    contractTarget,
+                    out var projectedArguments,
+                    out var targetArguments,
+                    includeAllPositions: true,
+                    acceptProjection: (candidate ImmutableArray[TypeSymbol]) -> HasCompatibleCheckedProjectedArguments(
+                        candidate,
+                        bareTarget,
+                        targetClr,
+                        contractTarget,
+                        visited
+                    )
+                ) &&
+                    projectedArguments.Length == targetArguments.Length {
+                    return true
+                }
+                if (
+                    bareTarget is InterfaceSymbol targetIface && !GetEffectiveInterfaceTypeArguments(
+                        targetIface
+                    ).IsDefaultOrEmpty
+                ) ||
+                    (
+                    bareTarget is StructSymbol targetClass && !GetEffectiveStructTypeArguments(
+                        targetClass
+                    ).IsDefaultOrEmpty
+                ) ||
+                    (targetClr != nil && targetClr.IsGenericType) {
+                    return false
+                }
+                if OneDimensionalArrayElement(bareSource) is {} srcElem &&
+                    OneDimensionalArrayElement(bareTarget) is {} dstElem {
+                    if IsRejectedFixedArrayShapeMismatch(bareSource, bareTarget) {
+                        return false
+                    }
+                    return bareTarget is SliceTypeSymbol && HaveIdenticalTypeArgumentContracts(srcElem, dstElem)
+                }
+                if bareSource is RectangularArrayTypeSymbol srcRect &&
+                    bareTarget is RectangularArrayTypeSymbol dstRect &&
+                    srcRect.Rank == dstRect.Rank {
+                    return HasCompatibleCheckedSlotContract(srcRect.ElementType, dstRect.ElementType, visited)
+                }
+                return IsVarianceArgumentCompatible(source, target, allowPlatformNilCheck: true)
+            } finally {
+                visited.Remove(pair)
+            }
+        }
+
+        private func HasCompatibleCheckedProjectedArguments(
+            projectedArguments ImmutableArray[TypeSymbol],
+            bareTarget TypeSymbol,
+            targetClr Type?,
+            contractTarget TypeSymbol,
+            visited HashSet[(TypeSymbol, TypeSymbol)]
+        ) bool {
+            if bareTarget is InterfaceSymbol targetSourceInterface {
+                let typeParameters = (targetSourceInterface.Definition ?? targetSourceInterface).TypeParameters
+                let targetArguments = GetEffectiveInterfaceTypeArguments(targetSourceInterface)
+                if typeParameters.Length != targetArguments.Length ||
+                    projectedArguments.Length != targetArguments.Length {
+                    return false
+                }
+                for var i = 0; i < targetArguments.Length; i++ {
+                    let compatible = switch typeParameters[i].Variance {
+                        case TypeParameterVariance.Out: HasCompatibleCheckedSlotContract(
+                            projectedArguments[i],
+                            targetArguments[i],
+                            visited
+                        )
+                        case TypeParameterVariance.In: HasCompatibleCheckedSlotContract(
+                            targetArguments[i],
+                            projectedArguments[i],
+                            visited
+                        )
+                        default: HaveIdenticalTypeArgumentContracts(projectedArguments[i], targetArguments[i])
+                    }
+                    if !compatible {
+                        return false
+                    }
+                }
+                return true
+            }
+            if bareTarget is StructSymbol targetClass {
+                let targetArguments = GetEffectiveStructTypeArguments(targetClass)
+                if projectedArguments.Length != targetArguments.Length {
+                    return false
+                }
+                for var i = 0; i < targetArguments.Length; i++ {
+                    if !HaveIdenticalTypeArgumentContracts(projectedArguments[i], targetArguments[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
+            if targetClr == nil || !targetClr.IsGenericType {
                 return false
             }
-            let genericParameters = targetDelegate.GetGenericArguments()
-            if genericParameters.Length != sourceDelegateArguments.Length {
+            if !TryGetConstructedGenericArguments(contractTarget, out var genericTargetArguments, out _) ||
+                projectedArguments.Length != genericTargetArguments.Length {
                 return false
             }
-            for var i = 0; i < sourceDelegateArguments.Length; i++ {
-                let sourceArgument = sourceDelegateArguments[i]
-                let targetArgument = targetDelegateArguments[i]
+            let targetDefinition = if targetClr.IsGenericTypeDefinition {
+                targetClr
+            } else {
+                targetClr.GetGenericTypeDefinition()
+            }
+            let genericParameters = targetDefinition.GetGenericArguments()
+            if genericParameters.Length != genericTargetArguments.Length {
+                return false
+            }
+            return AreCheckedGenericArgumentsCompatible(
+                projectedArguments,
+                genericTargetArguments,
+                genericParameters,
+                visited
+            )
+        }
+
+        private func AreCheckedGenericArgumentsCompatible(
+            sourceArguments ImmutableArray[TypeSymbol],
+            targetArguments ImmutableArray[TypeSymbol],
+            genericParameters[]Type,
+            visited HashSet[(TypeSymbol, TypeSymbol)]
+        ) bool {
+            for var i = 0; i < sourceArguments.Length; i++ {
+                let sourceArgument = sourceArguments[i]
+                let targetArgument = targetArguments[i]
                 if IsRejectedFixedArrayShapeMismatch(sourceArgument, targetArgument) {
                     return false
                 }
                 let variance = genericParameters[i].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
                 let compatible = switch variance {
-                    case GenericParameterAttributes.Covariant: HaveIdenticalTypeArgumentContracts(
+                    case GenericParameterAttributes.Covariant: HasCompatibleCheckedSlotContract(
                         sourceArgument,
-                        targetArgument
-                    ) ||
-                        IsVarianceArgumentCompatible(sourceArgument, targetArgument, allowPlatformNilCheck: true)
-                    case GenericParameterAttributes.Contravariant: HaveIdenticalTypeArgumentContracts(
                         targetArgument,
-                        sourceArgument
-                    ) ||
-                        IsVarianceArgumentCompatible(targetArgument, sourceArgument, allowPlatformNilCheck: true)
+                        visited
+                    )
+                    case GenericParameterAttributes.Contravariant: HasCompatibleCheckedSlotContract(
+                        targetArgument,
+                        sourceArgument,
+                        visited
+                    )
                     default: HaveIdenticalTypeArgumentContracts(sourceArgument, targetArgument)
                 }
                 if !compatible {
