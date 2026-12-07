@@ -1729,6 +1729,76 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         Assert.Equal("<>AnonymousType1", reusedInitType!!.Name)
     }
 
+    /// Guard (#6426 review round 5): after successive prefix cuts in a partial class, `SemanticModel.GetSymbolInfo`
+    /// on current-tree instance and `shared` field type-clause tokens resolves the field's declared type symbol.
+    @Fact
+    func PartialClass_SuccessiveCuts_FieldTypeClauseTokensResolveViaGetSymbolInfo() {
+        let helperSrc = "package PartialFieldTok\n\npublic class CustomType {\n    var Value int32 = 1\n}\n"
+        let part1Src = "package PartialFieldTok\n\npublic partial class PartialHost {\n    func Part1Method() int32 {\n        return 1\n    }\n}\n"
+        let part2Src = "package PartialFieldTok\n\npublic partial class PartialHost {\n" +
+            "    var InstanceField CustomType = CustomType()\n\n" +
+            "    shared {\n" +
+            "        var SharedField CustomType = CustomType()\n" +
+            "    }\n\n" +
+            "    func Edited(x int32) int32 {\n" +
+            "        let a = x + 1\n" +
+            "        let b = a + 2\n" +
+            "        let c = b + 3\n" +
+            "        return c\n" +
+            "    }\n" +
+            "}\n"
+        let helperTree = SyntaxTree.Parse(SourceText.From(helperSrc, "helper.gs"))
+        let part1Tree = SyntaxTree.Parse(SourceText.From(part1Src, "host.part1.gs"))
+        let part2Base = SyntaxTree.Parse(SourceText.From(part2Src, "host.part2.gs"))
+        let compilation = Compilation(helperTree, part1Tree, part2Base){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = compilation.GetDiagnostics()
+
+        let editedBody = part2Base
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Edited")
+            .Body!!
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        var prev PrefixBindResult? = nil
+        var lastReused PrefixBindResult? = nil
+        var lastFresh PrefixBindResult? = nil
+        for stmt in editedBody.Statements {
+            let cut = stmt.Span.End
+            let tree = SyntaxTree.Parse(SourceText.From(part2Src, "host.part2.gs"))
+            let fork = compilation.Fork(part2Base, tree)
+            lastFresh = fork.BindPrefix(tree, cut, options)
+            let reused = if prev != nil {
+                fork.BindPrefix(tree, cut, options, prev, CancellationToken.None)
+            } else {
+                fork.BindPrefix(tree, cut, options)
+            }
+            prev = reused
+            lastReused = reused
+        }
+
+        let reusedModel = lastReused!!.Compilation.GetSemanticModel(lastReused!!.SyntaxTree)
+        let freshModel = lastFresh!!.Compilation.GetSemanticModel(lastFresh!!.SyntaxTree)
+        let reusedFields = lastReused!!.SyntaxTree.Root.DescendantNodes().OfType[FieldDeclarationSyntax]().ToList()
+        let freshFields = lastFresh!!.SyntaxTree.Root.DescendantNodes().OfType[FieldDeclarationSyntax]().ToList()
+        Assert.Equal(2, reusedFields.Count)
+        Assert.Equal(2, freshFields.Count)
+        for var i = 0; i < reusedFields.Count; i++ {
+            let reusedTok = reusedFields[i].Type!!.DescendantTokens().First(
+                (t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "CustomType"
+            )
+            let freshTok = freshFields[i].Type!!.DescendantTokens().First(
+                (t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "CustomType"
+            )
+            let reusedSym = reusedModel.GetSymbolInfo(reusedTok).Symbol
+            let freshSym = freshModel.GetSymbolInfo(freshTok).Symbol
+            Assert.NotNull(freshSym)
+            Assert.NotNull(reusedSym)
+            Assert.Equal("CustomType", reusedSym!!.Name)
+            Assert.Equal(freshSym!!.Name, reusedSym!!.Name)
+        }
+    }
+
     private func DescribeResult(result PrefixBindResult) string {
         let sb = StringBuilder()
         sb.Append("D=").Append(result.Diagnostics.Length).Append('\n')

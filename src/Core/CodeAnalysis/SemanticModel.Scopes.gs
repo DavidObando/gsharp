@@ -1370,10 +1370,12 @@ partial class SemanticModel {
                 }
             }
             for declaredInterface in members.MemberBearingInterfaces {
-                if declaredInterface.Declaration is {} interfaceDeclaration {
-                    let interfaceFields = declaredInterface.StaticFields.Concat(declaredInterface.ConstFields).ToArray()
-                    for staticField in interfaceDeclaration.StaticFields {
-                        RecordFieldTypeClause(staticField, interfaceFields, filtered)
+                for fieldSymbol in declaredInterface.StaticFields.Concat(declaredInterface.ConstFields) {
+                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl && object.ReferenceEquals(
+                        fieldDecl.SyntaxTree,
+                        tree
+                    ) {
+                        RecordTypeClause(fieldDecl.Type, fieldSymbol.Type, filtered)
                     }
                 }
             }
@@ -1389,17 +1391,12 @@ partial class SemanticModel {
                         filtered
                     )
                 }
-                let fieldSymbols = aggregate
-                    .Fields
-                    .Concat(aggregate.StaticFields)
-                    .Concat(aggregate.ConstFields)
-                    .ToArray()
-                for field in declaration.Fields {
-                    RecordFieldTypeClause(field, fieldSymbols, filtered)
-                }
-                if declaration.SharedBlock is {} sharedBlock {
-                    for field in sharedBlock.Fields {
-                        RecordFieldTypeClause(field, fieldSymbols, filtered)
+                for fieldSymbol in aggregate.Fields.Concat(aggregate.StaticFields).Concat(aggregate.ConstFields) {
+                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl && object.ReferenceEquals(
+                        fieldDecl.SyntaxTree,
+                        tree
+                    ) {
+                        RecordTypeClause(fieldDecl.Type, fieldSymbol.Type, filtered)
                     }
                 }
                 for constructor in aggregate.ExplicitConstructors {
@@ -1447,10 +1444,9 @@ partial class SemanticModel {
                     RecordFunctionTypeClauses(method, record)
                 }
                 // The `shared` fields and constants of an interface (#5340).
-                if declaredInterface.Declaration is {} interfaceDeclaration {
-                    let interfaceFields = declaredInterface.StaticFields.Concat(declaredInterface.ConstFields).ToArray()
-                    for staticField in interfaceDeclaration.StaticFields {
-                        RecordFieldTypeClause(staticField, interfaceFields, record)
+                for fieldSymbol in declaredInterface.StaticFields.Concat(declaredInterface.ConstFields) {
+                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl {
+                        RecordTypeClause(fieldDecl.Type, fieldSymbol.Type, record)
                     }
                 }
             }
@@ -1458,8 +1454,6 @@ partial class SemanticModel {
                 if aggregate.Declaration is not{} declaration {
                     continue
                 }
-                // A field is matched to its symbol by the identifier that declares it: the symbol array also
-                // holds primary-constructor fields and leaves constants out, so the two do not line up.
                 if declaration.PrimaryConstructorParameters is {} primaryParameters {
                     RecordParameterTypeClauses(
                         primaryParameters.ToArray(),
@@ -1467,17 +1461,9 @@ partial class SemanticModel {
                         record
                     )
                 }
-                let fieldSymbols = aggregate
-                    .Fields
-                    .Concat(aggregate.StaticFields)
-                    .Concat(aggregate.ConstFields)
-                    .ToArray()
-                for field in declaration.Fields {
-                    RecordFieldTypeClause(field, fieldSymbols, record)
-                }
-                if declaration.SharedBlock is {} sharedBlock {
-                    for field in sharedBlock.Fields {
-                        RecordFieldTypeClause(field, fieldSymbols, record)
+                for fieldSymbol in aggregate.Fields.Concat(aggregate.StaticFields).Concat(aggregate.ConstFields) {
+                    if fieldSymbol.Declaration is FieldDeclarationSyntax fieldDecl {
+                        RecordTypeClause(fieldDecl.Type, fieldSymbol.Type, record)
                     }
                 }
                 for method in aggregate.Methods.Concat(aggregate.StaticMethods) {
@@ -1491,22 +1477,6 @@ partial class SemanticModel {
                             record
                         )
                     }
-                }
-            }
-        }
-
-        private func RecordFieldTypeClause(
-            field FieldDeclarationSyntax,
-            fieldSymbols[]FieldSymbol,
-            record(SyntaxToken, TypeSymbol) -> void
-        ) {
-            if field.Identifier is not{} fieldIdentifier {
-                return
-            }
-            for fieldSymbol in fieldSymbols {
-                if string.Equals(fieldSymbol.Name, fieldIdentifier.ValueText, StringComparison.Ordinal) {
-                    RecordTypeClause(field.Type, fieldSymbol.Type, record)
-                    return
                 }
             }
         }
