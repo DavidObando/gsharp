@@ -497,6 +497,12 @@ internal shared class MetadataModelComparison {
             type.DeclaringType?.FullName ?? ""
         )
         try {
+            // Walk the full base chain directly so a missing grandparent normalizes to
+            // `base-missing` identically to `MetadataTypeSymbol.IsBaseChainComplete` (#5144, #6425).
+            var ancestor Type? = type.BaseType
+            while ancestor != nil {
+                ancestor = ancestor.BaseType
+            }
             // The raw properties answer false across reflection contexts (#3764); the safe forms answer from the base name.
             let valueType = type.IsValueTypeSafe()
             let isEnum = type.BaseType?.FullName == "System.Enum" && type.FullName != "System.Enum"

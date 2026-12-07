@@ -5318,11 +5318,22 @@ class ReferenceResolver : IDisposable {
                     runtimeDir,
                     runtimeIsSeparateFromApp,
                     selfContainedRuntimeNames
-                ) {
+                ) ||
+                    IsBundledGsharpRuntimeAssemblyPath(path) {
                     paths.Add(path)
                 }
             }
             return paths
+        }
+
+        private func IsBundledGsharpRuntimeAssemblyPath(assemblyPath string) bool {
+            if string.IsNullOrEmpty(assemblyPath) {
+                return false
+            }
+            let simpleName = Path.GetFileNameWithoutExtension(assemblyPath)
+            return string.Equals(simpleName, "Gsharp.Runtime.Values", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(simpleName, "Gsharp.Runtime.Channels", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(simpleName, "Gsharp.Extensions", StringComparison.OrdinalIgnoreCase)
         }
 
         internal func IsHostRuntimeFrameworkAssemblyPath(

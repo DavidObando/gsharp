@@ -912,7 +912,9 @@ func Main() {
         Assert.DoesNotContain("GS9998", diagnostics)
         if unavailable {
             let error = Assert.Single(Regex.Matches(diagnostics, `(?m)^.*\berror GS\d+:[^\r\n]*`))
-            Assert.Equal("$source(2,10,2,21): error GS0159: Cannot find function Accept.", error.Value)
+            Assert.StartsWith("$source(2,10,2,21): error GS0647:", error.Value, StringComparison.Ordinal)
+            Assert.Contains("MissingMarker", error.Value, StringComparison.Ordinal)
+            Assert.Contains("Missing5493", error.Value, StringComparison.Ordinal)
             Assert.Equal(1, exit)
             Assert.False(File.Exists(image))
         } else {
