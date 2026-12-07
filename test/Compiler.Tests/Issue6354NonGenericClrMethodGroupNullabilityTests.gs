@@ -3412,6 +3412,126 @@ let bad string = RunRef(&n, alpha.ReadRefExt)
         }
     }
 
+    @Fact
+    func UserGenericInference_UnboundByRefInputParameter_PeelsByRefAndInfersPointeeType() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-unbound-byref-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "UnboundByRefApp.dll")
+            let log = Compile(tempDir, "UnboundByRefApp.gs", `package UnboundByRefApp
+import System
+import NonGenericNullabilityControl
+
+delegate RefReader[T](ref value T) string?;
+
+func AcceptRef[T](f RefReader[T]) RefReader[T] -> f
+
+let h = PlainHolder()
+let fInt = AcceptRef(h.ReadRefMaybe)
+var n = 5
+let r1 = fInt(&n) ?? "<nil>"
+let fStr = AcceptRef(h.ReadRefNullableString)
+var s string? = "hi"
+let r2 = fStr(&s) ?? "<nil>"
+var nilStr string? = nil
+let r3 = fStr(&nilStr) ?? "<nil>"
+Console.WriteLine(r1 + "|" + n.ToString() + "|" + r2 + "|" + r3)
+`, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "UnboundByRefApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "UnboundByRefApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"ref:15|15|hi|<nil>"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func VoidByRefDelegateTarget_OverloadResolution_FiltersByRefKindWithoutFalseAmbiguity() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-void-byref-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "VoidByRefApp.dll")
+            let log = Compile(tempDir, "VoidByRefApp.gs", `package VoidByRefApp
+import System
+import NonGenericNullabilityControl
+
+delegate VoidRefPair(ref n int32, text string);
+
+func Dispatch(f VoidRefPair, ref n int32) {
+    f(&n, "abcd")
+}
+
+func Dispatch(x int32, ref n int32) {
+    n += x
+}
+
+let ov = VoidByRefOverloads()
+var n = 5
+Dispatch(ov.Apply, &n)
+Console.WriteLine("n:" + n.ToString())
+`, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "VoidByRefApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "VoidByRefApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"n:9"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ClonedAdaptedDelegate_SurvivesOriginalGC_AndUnsubscribesViaConcreteMethodGroup() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-clone-gc-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "CloneGcApp.dll")
+            let log = Compile(tempDir, "CloneGcApp.gs", `package CloneGcApp
+import System
+import System.Runtime.CompilerServices
+import ObliviousNonGenericControl
+
+func MakeGeneric[T](h LegacyHolder) Func[T, string] -> h.EchoObj
+
+@MethodImpl(MethodImplOptions.NoInlining)
+func SubscribeCloned(ev LegacyGenericEvent[string], h LegacyHolder) WeakReference {
+    let orig = MakeGeneric[string](h)
+    let cloned = cast[Func[string, string]](orig.Clone())
+    ev.OnVal += cloned
+    return WeakReference(orig)
+}
+
+let ev = LegacyGenericEvent[string]()
+let holder = LegacyHolder()
+let origRef = SubscribeCloned(ev, holder)
+GC.Collect()
+GC.WaitForPendingFinalizers()
+GC.Collect()
+
+let before = ev.Raise("hi") ?? "none"
+let concrete Func[string, string] = holder.EchoObj
+ev.OnVal -= concrete
+let after = ev.Raise("hi") ?? "none"
+Console.WriteLine("origAlive:" + origRef.IsAlive.ToString() + "|before:" + before + "|after:" + after)
+`, appPath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "CloneGcApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "CloneGcApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"origAlive:False|before:inst-obj:hi|after:none"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -3641,6 +3761,8 @@ public sealed class PlainHolder
         return value > 10 ? "ref:" + value : null;
     }
 
+    public string? ReadRefNullableString(ref string? value) => value;
+
     public string? PickByRef(ref int value, string text)
     {
         value += 1;
@@ -3695,6 +3817,15 @@ public sealed class InterfaceHandler : IHandler
 public sealed class AlphaReceiver { }
 
 public sealed class BetaReceiver { }
+
+public sealed class VoidByRefOverloads
+{
+    public void Apply(ref int value, object obj) => value += obj.ToString()!.Length;
+
+    public void Apply(int value, System.IComparable comparable) { }
+
+    public void Apply(int value, System.ICloneable cloneable) { }
+}
 
 public static class ByRefReceiverExtensions
 {

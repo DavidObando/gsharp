@@ -129,6 +129,9 @@ internal partial class OverloadResolver {
                 } else {
                     ClrNullability.GetParameterTypeSymbol(methodParameters[paramIndex])
                 }
+                if paramType is ByRefTypeSymbol byRefParam {
+                    paramType = byRefParam.PointeeType
+                }
                 if !methodParameters[paramIndex].ParameterType.IsByRef && ClrNullability.HasAllowNull(
                     methodParameters[paramIndex]
                 ) {
@@ -136,12 +139,15 @@ internal partial class OverloadResolver {
                 }
                 parameters!![i] = paramType
             }
-            let declaredReturn = if method.ReturnType.IsSameAs(typeof(Void)) {
+            var declaredReturn = if method.ReturnType.IsSameAs(typeof(Void)) {
                 TypeSymbol.Void
             } else if declaringOwnerType != nil {
                 MemberLookup.GetClrMethodReturnTypeSymbol(declaringOwnerType, method)
             } else {
                 ClrNullability.GetReturnTypeSymbol(method)
+            }
+            if declaredReturn is ByRefTypeSymbol byRefRet {
+                declaredReturn = byRefRet.PointeeType
             }
             returnType = if declaredReturn != TypeSymbol.Void && !method.ReturnType.IsByRef {
                 ConditionalReturnNarrowing.ApplyForParameterTypes(
@@ -219,7 +225,8 @@ internal partial class OverloadResolver {
     private func ResolveClrMethodGroupReturn(
         group BoundClrMethodGroupExpression,
         closedInputs[]TypeSymbol,
-        targetParameterRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind])
+        targetParameterRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind]),
+        allowVoid bool = false
     ) TypeSymbol? {
         if group.Candidates.IsDefaultOrEmpty {
             return nil
@@ -294,7 +301,7 @@ internal partial class OverloadResolver {
         if hasByRefSlot {
             let matching = List[MethodInfo]()
             for candidate in group.Candidates {
-                if candidate.IsGenericMethodDefinition || candidate.ReturnType.IsSameAs(typeof(Void)) {
+                if candidate.IsGenericMethodDefinition || (!allowVoid && candidate.ReturnType.IsSameAs(typeof(Void))) {
                     continue
                 }
                 let candidateParams = ImportedFunctionSymbol.GetLogicalParameters(candidate, out _)
@@ -452,12 +459,15 @@ internal partial class OverloadResolver {
             if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved &&
                 resolution.Best is {} resolvedBest &&
                 !resolvedBest.IsGenericMethodDefinition &&
-                !resolvedBest.ReturnType.IsSameAs(typeof(Void)) {
+                (allowVoid || !resolvedBest.ReturnType.IsSameAs(typeof(Void))) {
                 best = resolvedBest
             }
         }
         if best == nil {
             return nil
+        }
+        if best.ReturnType.IsSameAs(typeof(Void)) {
+            return TypeSymbol.Void
         }
         let declaredReturn = if declaringOwnerType != nil {
             MemberLookup.GetClrMethodReturnTypeSymbol(declaringOwnerType, best)

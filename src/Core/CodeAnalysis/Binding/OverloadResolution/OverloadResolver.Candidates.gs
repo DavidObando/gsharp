@@ -1070,44 +1070,14 @@ internal partial class OverloadResolver {
                 closedInputs.Length,
                 out _
             )
-            if ResolveClrMethodGroupReturn(clrGroup, closedInputs, targetParameterRefKinds) is {} selectedReturn {
+            if ResolveClrMethodGroupReturn(
+                clrGroup,
+                closedInputs,
+                targetParameterRefKinds,
+                allowVoid: target.ReturnType == TypeSymbol.Void
+            ) is {} selectedReturn {
                 return target.ReturnType == TypeSymbol.Void || TypeSymbol.ContainsTypeParameter(target.ReturnType) ||
                     Conversion.Classify(selectedReturn, target.ReturnType).IsImplicit
-            }
-            if target.ReturnType == TypeSymbol.Void && !clrGroup.Candidates.IsDefaultOrEmpty {
-                var closesExtensionReceiver = clrGroup.Receiver != nil
-                for candidate in clrGroup.Candidates {
-                    closesExtensionReceiver &= candidate.IsStatic
-                }
-                let offset = if closesExtensionReceiver {
-                    1
-                } else {
-                    0
-                }
-                let fullArgs = [closedInputs.Length + offset]Type
-                if closesExtensionReceiver {
-                    if clrGroup.Receiver?.Type?.ClrType is not{} recvClr {
-                        return false
-                    }
-                    fullArgs[0] = binderCtx.References.MapClrTypeToReferences(recvClr)!!
-                }
-                for var i = 0; i < closedInputs.Length; i++ {
-                    if closedInputs[i].ClrType is not{} inputClr {
-                        return false
-                    }
-                    fullArgs[i + offset] = binderCtx.References.MapClrTypeToReferences(inputClr)!!
-                }
-                let res = ClrOverloadResolution.Resolve(
-                    clrGroup.Candidates,
-                    fullArgs,
-                    trailingParameterCountToIgnore: (candidate MethodBase) -> if candidate is MethodInfo method &&
-                        ImportedFunctionSymbol.HasHiddenContextParameter(method) {
-                        1
-                    } else {
-                        0
-                    }
-                )
-                return res.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved
             }
             return false
         }
