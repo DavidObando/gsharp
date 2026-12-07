@@ -2553,6 +2553,43 @@ internal partial class ExpressionBinder {
                 return true
             }
             default {
+                if resolution.MissingAssemblyReference is {} inheritedMissingRef {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        inheritedMissingRef.TypeName,
+                        inheritedMissingRef.AssemblyName
+                    )
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
+                if resolution.MissingConstraintMethod != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                    resolution.MissingConstraintMethod,
+                    $scope.References,
+                    out var inheritedMissingConstraint
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        inheritedMissingConstraint.TypeName,
+                        inheritedMissingConstraint.AssemblyName
+                    )
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
+                if resolution.MissingArgumentHierarchyType != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                    resolution.MissingArgumentHierarchyType,
+                    $scope.References,
+                    out var inheritedMissingArgHierarchy
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        inheritedMissingArgHierarchy.TypeName,
+                        inheritedMissingArgHierarchy.AssemblyName
+                    )
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
                 // Issue #343: if the failure is plausibly due to an unknown
                 // named-argument target, surface that as the diagnostic.
                 if importedBaseClr != nil && !argumentNames.IsDefault && overloads.TryReportUnknownNamedArgumentForClr(

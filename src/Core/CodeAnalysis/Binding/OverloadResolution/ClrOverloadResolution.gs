@@ -6149,9 +6149,29 @@ internal shared class ClrOverloadResolution {
                     ignoredTrailingParameters
                 ) &&
                     !TryRecoverErasedTypeArguments(mi, symbolicTypeArgs, projectTypeArgument, out typeArgs) {
+                    if SelectMissingConstraintBox(
+                        mi,
+                        rawParameters,
+                        ignoredTrailingParameters,
+                        argTypes,
+                        expanded: false,
+                        missingArgHierarchy
+                    ) is {} failedNormalInferBox {
+                        RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, failedNormalInferBox)
+                    }
                     return
                 }
                 if typeArgs == nil {
+                    if SelectMissingConstraintBox(
+                        mi,
+                        rawParameters,
+                        ignoredTrailingParameters,
+                        argTypes,
+                        expanded: false,
+                        missingArgHierarchy
+                    ) is {} nullNormalInferBox {
+                        RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, nullNormalInferBox)
+                    }
                     return
                 }
                 // Issue #321: inferred type arguments are live host-runtime types
@@ -6732,9 +6752,41 @@ internal shared class ClrOverloadResolution {
                 trailingParameterCountToIgnore: trailingParameterCountToIgnore?(mi) ?? 0
             ) &&
                 !TryRecoverErasedTypeArguments(mi, symbolicTypeArgs, projectTypeArgument, out typeArgs) {
+                let rawFailedExpandedParams = rawCandidate.GetParameters()
+                let rawFailedExpandedIgnored = Math.Clamp(
+                    trailingParameterCountToIgnore?(rawCandidate) ?? 0,
+                    0,
+                    rawFailedExpandedParams.Length
+                )
+                if SelectMissingConstraintBox(
+                    mi,
+                    rawFailedExpandedParams,
+                    rawFailedExpandedIgnored,
+                    argTypes,
+                    expanded: true,
+                    missingArgHierarchy
+                ) is {} failedExpandedInferBox {
+                    RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, failedExpandedInferBox)
+                }
                 return
             }
             if typeArgs == nil {
+                let rawNullExpandedParams = rawCandidate.GetParameters()
+                let rawNullExpandedIgnored = Math.Clamp(
+                    trailingParameterCountToIgnore?(rawCandidate) ?? 0,
+                    0,
+                    rawNullExpandedParams.Length
+                )
+                if SelectMissingConstraintBox(
+                    mi,
+                    rawNullExpandedParams,
+                    rawNullExpandedIgnored,
+                    argTypes,
+                    expanded: true,
+                    missingArgHierarchy
+                ) is {} nullExpandedInferBox {
+                    RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, nullExpandedInferBox)
+                }
                 return
             }
             if projectTypeArgument != nil {
@@ -8960,7 +9012,7 @@ internal shared class ClrOverloadResolution {
         return missingArgHierarchy
     }
 
-    private func CandidateArityAcceptsCall(
+    internal func CandidateArityAcceptsCall(
         parameters[]ParameterInfo,
         ignoredTrailing int32,
         argCount int32,

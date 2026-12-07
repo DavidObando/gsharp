@@ -953,14 +953,8 @@ shared class ClrTypeUtilities {
                 return fieldMatch
             }
             for unavailable in GetUnavailableDeclaredProperties(declaringType, flags) {
-                if !EmittedMemberNameMatches(unavailable, name) {
-                    continue
-                }
-                var isIndexer = false
-                try {
-                    isIndexer = unavailable.GetIndexParameters().Length != 0
-                } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
-                if isIndexer {
+                if !EmittedMemberNameMatches(unavailable, name) ||
+                    MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(unavailable) {
                     continue
                 }
                 if ClrMemberVisibility.GetDerivedVisibleGetter(unavailable, allowInternal) != nil ||

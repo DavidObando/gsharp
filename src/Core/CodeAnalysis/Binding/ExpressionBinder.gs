@@ -2899,7 +2899,8 @@ internal partial class ExpressionBinder {
                 }
             }
             for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(current, propLevelFlags) {
-                if ClrTypeUtilities.EmittedMemberNameMatches(up, name) && ClrMemberVisibility.IsVisible(
+                if ClrTypeUtilities.EmittedMemberNameMatches(up, name) &&
+                    !MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(up) && ClrMemberVisibility.IsVisible(
                     up,
                     allowInternal
                 ) {
@@ -2923,7 +2924,8 @@ internal partial class ExpressionBinder {
                 }
             }
             for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(iface, ifacePropFlags) {
-                if ClrTypeUtilities.EmittedMemberNameMatches(up, name) && ClrMemberVisibility.IsVisible(
+                if ClrTypeUtilities.EmittedMemberNameMatches(up, name) &&
+                    !MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(up) && ClrMemberVisibility.IsVisible(
                     up,
                     allowInternal
                 ) {

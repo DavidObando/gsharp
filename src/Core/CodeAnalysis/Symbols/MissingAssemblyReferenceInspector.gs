@@ -23,6 +23,35 @@ internal data struct MissingAssemblyReferenceInfo(TypeName string, AssemblyName 
 internal shared class MissingAssemblyReferenceInspector {
     private const MaxHierarchyTraversalDepth int32 = 64
 
+    /// Inspects raw PE metadata to determine whether [`property`](paramref) is an indexed
+    /// property (parameter count > 0) without resolving parameter or return types (#6425).
+    internal func IsIndexedPropertyInMetadata(property PropertyInfo?) bool {
+        if property == nil || property.DeclaringType is not{} declaringType {
+            return false
+        }
+        try {
+            let token = property.MetadataToken
+            if (token & 0xFF000000) != 0x17000000 {
+                return false
+            }
+            if !TryOpenTypeDefinition(UnwrapDefinition(declaringType), out var peReader, out var reader, out _) {
+                return false
+            }
+            using let _ = peReader
+            let row = token & 0x00FFFFFF
+            if row <= 0 || row > reader.GetTableRowCount(TableIndex.Property) {
+                return false
+            }
+            let propDef = reader.GetPropertyDefinition(MetadataTokens.PropertyDefinitionHandle(row))
+            let sig = propDef.DecodeSignature[string?, int32](SuspensionContextTypeNameProvider.Instance, 0)
+            return sig.ParameterTypes.Length > 0
+        } catch (ex Exception) when ex is BadImageFormatException ||
+            ex is InvalidOperationException ||
+            ex is NotSupportedException {
+            return false
+        }
+    }
+
     /// Finds a missing assembly reference along [`type`](paramref)'s base-class chain,
     /// implemented interfaces, or generic arguments (memoized per resolver and type).
     internal func TryFindMissingHierarchyReference(

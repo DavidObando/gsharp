@@ -1013,6 +1013,60 @@ public shared class P {
         )
     }
 
+    @Fact
+    func Round11Regressions_AllFiveReviewFindings() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+
+import DirectRef
+
+public class InheritedGenericSub : InheritedGenericBase {
+    public func TriggerInherited() int32 -> this.CallMissing(1)
+}
+
+public shared class P {
+    public func HealthyArityStaticExt() int32 -> StaticArityBox[int32].M[string]()
+    public func MatchingArityStaticExt() int32 -> StaticArityBox[int32].M[string](1)
+    public func SingleBlockStaticExtMissing(d DerivedOptions) int32 -> SingleBlockStaticHost.Pick(d)
+    public func CrossBlockStaticExtMissing(d DerivedOptions) int32 -> CrossBlockDerived.Pick(d)
+    public func HealthyBaseItemNotBlockedByIndexer(d ItemIndexerDerived) int32 -> d.Item
+    public func InferenceFailureMissingHierarchy(s DerivedSeqOptions) int32 -> SeqInferHost.Pick(s)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round11.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        let dump = string.Join(
+            Environment.NewLine,
+            errors.Select((d GSharpDiagnostic) -> d.Id + " L" + d.Location.StartLine.ToString() + ": " + d.Message)
+        )
+        // Healthy lines MUST have ZERO errors:
+        // 9: StaticArityBox[int32].M[string]() (wrong-arity M<U>(int) must not trigger GS0647)
+        // 13: d.Item (unavailable Derived.this[int] indexer must not block Base.Item property)
+        for healthyLine in[]int32{9, 13} {
+            Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == healthyLine)
+        }
+        // Broken lines MUST report GS0647:
+        // 5: this.CallMissing(1) on source subclass of InheritedGenericBase
+        // 10: StaticArityBox[int32].M[string](1) (matching-arity M<U>(int) where U : IBaseContract)
+        // 11: SingleBlockStaticHost.Pick(d) (single-block static extension preserves missing arg hierarchy)
+        // 12: CrossBlockDerived.Pick(d) (cross-block static extension preserves missing arg hierarchy)
+        // 14: SeqInferHost.Pick(s) (inference failure on MissingBase : IEnumerable<int> beats Pick(object))
+        for expectedLine in[]int32{5, 10, 11, 12, 14} {
+            Assert.True(
+                errors.Any(
+                    (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                        d.Location.StartLine == expectedLine &&
+                        d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+                ),
+                "Missing GS0647 on line " + expectedLine.ToString() + ":\n" + dump
+            )
+        }
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -1046,6 +1100,10 @@ namespace MissingDep {
         int ContractMethod();
     }
     public interface IBaseDisposableContract : System.IDisposable { }
+    public abstract class BaseSeqOptions : System.Collections.Generic.IEnumerable<int> {
+        public System.Collections.Generic.IEnumerator<int> GetEnumerator() => null;
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => null;
+    }
     public struct SyntaxToken {
         public int RawKind;
     }
@@ -1301,6 +1359,46 @@ namespace DirectRef {
     public static class EchoHost {
         public static int Echo<T>(T value) => 1;
         public static int Echo(object value) => 2;
+    }
+    public sealed class StaticArityBox<T> { }
+    public static class StaticArityBoxExt {
+        extension<T>(StaticArityBox<T>) {
+            public static int M<U>() => 1;
+            public static int M<U>(int required) where U : IBaseContract => 2;
+        }
+    }
+    public sealed class SingleBlockStaticHost { }
+    public class CrossBlockBase { }
+    public sealed class CrossBlockDerived : CrossBlockBase { }
+    public static class StaticResolutionExt1 {
+        extension(SingleBlockStaticHost) {
+            public static int Pick(System.IDisposable d) => 1;
+            public static int Pick(object o) => 2;
+        }
+    }
+    public static class StaticResolutionExt2 {
+        extension(CrossBlockBase) {
+            public static int Pick(object o) => 2;
+        }
+    }
+    public static class StaticResolutionExt3 {
+        extension(CrossBlockDerived) {
+            public static int Pick(System.IDisposable d) => 1;
+        }
+    }
+    public class ItemPropBase {
+        public int Item => 7;
+    }
+    public sealed class ItemIndexerDerived : ItemPropBase {
+        public SyntaxToken this[int i] => default;
+    }
+    public class InheritedGenericBase {
+        public int CallMissing<U>(U value) where U : IBaseContract => 1;
+    }
+    public sealed class DerivedSeqOptions : BaseSeqOptions { }
+    public static class SeqInferHost {
+        public static int Pick<T>(System.Collections.Generic.IEnumerable<T> xs) => 1;
+        public static int Pick(object o) => 2;
     }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;
