@@ -50,6 +50,16 @@ open class Issue6419ConcreteNullableRefToObjectTests {
             ImmutableArray.Create[TypeSymbol](nullableString)
         )
         let actionOfString = TypeSymbol.FromClrType(typeof(Action[string]))
+        let nullableMixedFn = NullableTypeSymbol.Get(
+            FunctionTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.Object), nullableString)
+        )
+        let funcStringToString = TypeSymbol.FromClrType(typeof(Func[string, string]))
+        let funcStringToNullableString = ImportedTypeSymbol.GetConstructed(
+            typeof(Func[string, string]),
+            typeof(Func[_, _]),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String, nullableString)
+        )
+        let cloneableType = TypeSymbol.FromClrType(typeof(ICloneable))
         let nullableAction = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(Action)))
         let delegateType = TypeSymbol.FromClrType(typeof(Delegate))
         let multicastType = TypeSymbol.FromClrType(typeof(MulticastDelegate))
@@ -111,6 +121,17 @@ open class Issue6419ConcreteNullableRefToObjectTests {
         let preservingParamToActionString = Conversion.Classify(nullableTakingNullableObject, actionOfString)
         Assert.False(preservingParamToActionString.IsImplicit)
         Assert.True(preservingParamToActionString.IsExplicit)
+
+        let mixedErasingReturn = Conversion.Classify(nullableMixedFn, funcStringToString)
+        Assert.False(mixedErasingReturn.Exists)
+
+        let mixedPreservingReturn = Conversion.Classify(nullableMixedFn, funcStringToNullableString)
+        Assert.False(mixedPreservingReturn.IsImplicit)
+        Assert.True(mixedPreservingReturn.IsExplicit)
+
+        let arrowToCloneable = Conversion.Classify(nullableArrowFn, cloneableType)
+        Assert.False(arrowToCloneable.IsImplicit)
+        Assert.True(arrowToCloneable.IsExplicit)
 
         let actionToDelegate = Conversion.Classify(nullableAction, delegateType)
         Assert.False(actionToDelegate.IsImplicit)
@@ -225,6 +246,12 @@ import System
 func Use(a ((object) -> void)?) Action[string?] -> cast[Action[string?]](a)
 `
         AssertSingleError(erasingParamCastSource, "GS0155", "a", erasingParamCastSource.LastIndexOf("(a)") + 1)
+
+        let mixedErasingCastSource = `package p
+import System
+func Use(f ((object) -> string?)?) Func[string, string] -> cast[Func[string, string]](f)
+`
+        AssertSingleError(mixedErasingCastSource, "GS0155", "f", mixedErasingCastSource.LastIndexOf("(f)") + 1)
     }
 
     @Fact
@@ -237,7 +264,7 @@ import System.Collections.Generic
 func TakeObject(o object) int32 -> 1
 func TakeNullableObject(o object?) int32 -> 1
 
-func Valid(s string?, x object?, n int32?, a Action?, xs IEnumerable[int32]?, strs []?string, nums []?int32, f ((int32) -> int32)?, seq (sequence[int32])?, fnStr (() -> string?)?) int32 {
+func Valid(s string?, x object?, n int32?, a Action?, xs IEnumerable[int32]?, strs []?string, nums []?int32, f ((int32) -> int32)?, seq (sequence[int32])?, fnStr (() -> string?)?, fnMixed ((object) -> string?)?) int32 {
     let o1 object? = s
     let o2 object = s!!
     let o3 object = cast[object](s)
@@ -250,6 +277,8 @@ func Valid(s string?, x object?, n int32?, a Action?, xs IEnumerable[int32]?, st
     let d2 Delegate = cast[Delegate](f)
     let d3 MulticastDelegate = cast[MulticastDelegate](f)
     let d4 Func[object?] = cast[Func[object?]](fnStr)
+    let d5 Func[string, string?] = cast[Func[string, string?]](fnMixed)
+    let c1 ICloneable = cast[ICloneable](f)
     let e1 IEnumerable? = xs
     let e2 IEnumerable = cast[IEnumerable](seq)
     const NullText string? = nil
@@ -258,7 +287,7 @@ func Valid(s string?, x object?, n int32?, a Action?, xs IEnumerable[int32]?, st
     let matchedConst = target is (NullText)
     let a1 = TakeObject(s!!)
     let a2 = TakeNullableObject(s)
-    return a1 + a2 + (if matchedNull || matchedConst || o1 == nil || o2 == nil || o3 == nil || o4 == nil || o5 == nil || o6 == nil || o7 == nil || o8 == nil || d1 == nil || d2 == nil || d3 == nil || d4 == nil || e1 == nil || e2 == nil { 0 } else { 1 })
+    return a1 + a2 + (if matchedNull || matchedConst || o1 == nil || o2 == nil || o3 == nil || o4 == nil || o5 == nil || o6 == nil || o7 == nil || o8 == nil || d1 == nil || d2 == nil || d3 == nil || d4 == nil || d5 == nil || c1 == nil || e1 == nil || e2 == nil { 0 } else { 1 })
 }
 `
         Assert.Empty(EmittedOracle.Evaluate([]string{source}, EmittedOracleOptions{IsLibrary: true}).Diagnostics)

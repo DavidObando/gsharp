@@ -3295,10 +3295,8 @@ class Conversion {
             if removesReferenceNullability &&
                 contractFrom != nil &&
                 contractTo != nil &&
-                (
-                (IsNominalReferenceShape(from) && IsNominalReferenceShape(to)) ||
-                    (ProvesNominalReference(from, to) && HasCompatibleCheckedDelegateUpcast(contractFrom, contractTo))
-            ) &&
+                ((IsNominalReferenceShape(from) && IsNominalReferenceShape(to)) || ProvesNominalReference(from, to)) &&
+                HasCompatibleCheckedDelegateUpcast(contractFrom, contractTo) &&
                 ClassifyCore(
                 contractFrom,
                 contractTo,
@@ -3348,23 +3346,52 @@ class Conversion {
         private func HasCompatibleCheckedDelegateUpcast(contractFrom TypeSymbol, contractTo TypeSymbol) bool {
             let bareFrom = contractFrom.StripToBareShape()
             let bareTo = contractTo.StripToBareShape()
-            if !(bareFrom is FunctionTypeSymbol || bareTo is FunctionTypeSymbol) {
+            let targetIsDelegateTarget = bareTo is FunctionTypeSymbol ||
+                MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareTo, out _)
+            if !targetIsDelegateTarget ||
+                !(
+                bareFrom is FunctionTypeSymbol || MemberLookup.TryGetDelegateFunctionTypeFromSymbol(bareFrom, out _)
+            ) {
                 return true
             }
-            if bareTo == TypeSymbol.Object || bareTo.ClrType?.IsSameAs(typeof(object)) == true ||
-                (bareTo.ClrType is {} delegateBase && IsSystemDelegateBaseType(delegateBase)) {
+            if bareFrom is DelegateTypeSymbol || bareTo is DelegateTypeSymbol {
                 return true
             }
-            return TryGetNaturalDelegateShape(contractFrom, out var sourceDelegate, out var sourceDelegateArguments) &&
-                TryGetNaturalDelegateShape(contractTo, out var targetDelegate, out var targetDelegateArguments) &&
-                ClrTypeUtilities.AreSame(sourceDelegate, targetDelegate) &&
-                AreConstructedReferenceArgumentsCompatible(
-                sourceDelegateArguments,
-                targetDelegateArguments,
-                targetDelegate,
-                clrArgumentBoundary: false,
-                nominalOnly: false
-            )
+            if !TryGetNaturalDelegateShape(contractFrom, out var sourceDelegate, out var sourceDelegateArguments) ||
+                !TryGetNaturalDelegateShape(contractTo, out var targetDelegate, out var targetDelegateArguments) ||
+                !ClrTypeUtilities.AreSame(sourceDelegate, targetDelegate) ||
+                sourceDelegateArguments.Length != targetDelegateArguments.Length {
+                return false
+            }
+            let genericParameters = targetDelegate.GetGenericArguments()
+            if genericParameters.Length != sourceDelegateArguments.Length {
+                return false
+            }
+            for var i = 0; i < sourceDelegateArguments.Length; i++ {
+                let sourceArgument = sourceDelegateArguments[i]
+                let targetArgument = targetDelegateArguments[i]
+                if IsRejectedFixedArrayShapeMismatch(sourceArgument, targetArgument) {
+                    return false
+                }
+                let variance = genericParameters[i].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                let compatible = switch variance {
+                    case GenericParameterAttributes.Covariant: HaveIdenticalTypeArgumentContracts(
+                        sourceArgument,
+                        targetArgument
+                    ) ||
+                        IsVarianceArgumentCompatible(sourceArgument, targetArgument, allowPlatformNilCheck: true)
+                    case GenericParameterAttributes.Contravariant: HaveIdenticalTypeArgumentContracts(
+                        targetArgument,
+                        sourceArgument
+                    ) ||
+                        IsVarianceArgumentCompatible(targetArgument, sourceArgument, allowPlatformNilCheck: true)
+                    default: HaveIdenticalTypeArgumentContracts(sourceArgument, targetArgument)
+                }
+                if !compatible {
+                    return false
+                }
+            }
+            return true
         }
 
         internal func HasIncompatibleCheckedReferenceContract(contractFrom TypeSymbol?, contractTo TypeSymbol?) bool {

@@ -32,6 +32,7 @@ func AssignSlice(xs []?string) object { let o object = xs return o }
 func AssignArrowDelegate(f ((int32) -> int32)?) Delegate { let d Delegate = f return d }
 func EraseFuncReturn(f (() -> string?)?) Func[object] -> cast[Func[object]](f)
 func EraseActionParam(a ((object) -> void)?) Action[string?] -> cast[Action[string?]](a)
+func EraseMixedFuncReturn(f ((object) -> string?)?) Func[string, string] -> cast[Func[string, string]](f)
 `
         let (exitCode, output) = TryCompileLibrary(source)
         Assert.NotEqual(0, exitCode)
@@ -44,6 +45,7 @@ func EraseActionParam(a ((object) -> void)?) Action[string?] -> cast[Action[stri
         Assert.Contains("(13,77,13,78): error GS0156:", output)
         Assert.Contains("(14,77,14,78): error GS0155:", output)
         Assert.Contains("(15,87,15,88): error GS0155:", output)
+        Assert.Contains("(16,104,16,105): error GS0155:", output)
     }
 
     @Fact
@@ -71,6 +73,8 @@ func CastSliceInt(xs []?int32) object -> cast[object](xs)
 func CastArrowDelegate(f ((int32) -> int32)?) Delegate -> cast[Delegate](f)
 func CastArrowMulticast(f ((int32) -> int32)?) MulticastDelegate -> cast[MulticastDelegate](f)
 func CastNullableReturnFunc(f (() -> string?)?) Func[object?] -> cast[Func[object?]](f)
+func CastMixedReturnFunc(f ((object) -> string?)?) Func[string, string?] -> cast[Func[string, string?]](f)
+func CastArrowCloneable(f ((int32) -> int32)?) ICloneable -> cast[ICloneable](f)
 func CastSeq(seq (sequence[int32])?) IEnumerable -> cast[IEnumerable](seq)
 func WidenAction(a Action?) Delegate? -> a
 func WidenEnum(xs IEnumerable[int32]?) IEnumerable? -> xs
@@ -91,6 +95,8 @@ func Main() {
     let nilFn ((int32) -> int32)? = nil
     let someNullRetFn (() -> string?)? = () -> cast[string?](nil)
     let nilNullRetFn (() -> string?)? = nil
+    let someMixedFn ((object) -> string?)? = (o object) -> o.ToString()
+    let nilMixedFn ((object) -> string?)? = nil
     let someSeq (sequence[int32])? = []int32{9}
     let nilSeqAlias (sequence[int32])? = nil
 
@@ -108,6 +114,10 @@ func Main() {
     Console.WriteLine(CastArrowMulticast(nilFn) == nil)
     Console.WriteLine(CastNullableReturnFunc(someNullRetFn)() == nil)
     Console.WriteLine(CastNullableReturnFunc(nilNullRetFn) == nil)
+    Console.WriteLine(CastMixedReturnFunc(someMixedFn)("ok") ?? "none")
+    Console.WriteLine(CastMixedReturnFunc(nilMixedFn) == nil)
+    Console.WriteLine(CastArrowCloneable(someFn).Clone() is Delegate)
+    Console.WriteLine(CastArrowCloneable(nilFn) == nil)
     Console.WriteLine(CastSeq(someSeq) != nil)
     Console.WriteLine(CastSeq(nilSeqAlias) == nil)
     Console.WriteLine(BoxNullableInt(someInt))
@@ -138,6 +148,10 @@ func Main() {
                 "42",
                 "True",
                 "5",
+                "True",
+                "True",
+                "True",
+                "ok",
                 "True",
                 "True",
                 "True",
