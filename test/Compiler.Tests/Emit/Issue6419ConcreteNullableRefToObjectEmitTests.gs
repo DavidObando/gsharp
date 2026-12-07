@@ -1,0 +1,201 @@
+// <copyright file="Issue6419ConcreteNullableRefToObjectEmitTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Compiler.Tests.Emit
+
+import GSharp.Compiler
+import GSharp.Compiler.Tests
+import System
+import System.Diagnostics
+import System.IO
+import Xunit
+
+/// Issue #6419: driver, ILVerify, and runtime verification for concrete
+/// nullable reference rejections into non-null `object`/`Delegate`/`IEnumerable`
+/// and their valid remedies (`object?`, `!!`, `cast[object]`, `T!`, `int32?`).
+open class Issue6419ConcreteNullableRefToObjectEmitTests {
+    @Fact
+    func Driver_RejectsConcreteNullableReferenceToNonNullObjectDelegateAndEnumerable() {
+        let source = `package Probe6419Reject
+import System
+import System.Collections
+import System.Collections.Generic
+
+func Take(o object) {}
+func ReturnString(s string?) object -> s
+func ReturnObj(x object?) object -> x
+func ReturnDel(a Action?) Delegate -> a
+func ReturnEnum(xs IEnumerable[int32]?) IEnumerable -> xs
+func CallArg(s string?) { Take(s) }
+`
+        let (exitCode, output) = TryCompileLibrary(source)
+        Assert.NotEqual(0, exitCode)
+        Assert.Contains("(7,40,7,41): error GS0156:", output)
+        Assert.Contains("(8,37,8,38): error GS0155:", output)
+        Assert.Contains("(9,39,9,40): error GS0156:", output)
+        Assert.Contains("(10,56,10,58): error GS0156:", output)
+        Assert.Contains("(11,32,11,33): error GS0154:", output)
+    }
+
+    @Fact
+    func Driver_CompilesVerifiesAndRunsRemediesValueBoxingAndPlatformCheck() {
+        const csSource = `#nullable disable
+namespace Oblivious6419 {
+    public static class Api {
+        public static string Get(bool present) => present ? "ok" : null;
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "Oblivious6419", deterministic: true)
+        let gsSource = `package Probe6419Run
+import System
+import System.Collections
+import System.Collections.Generic
+import Oblivious6419
+
+func BoxNullableInt(n int32?) object -> n
+func WidenToNullableObject(s string?) object? -> s
+func AssertToObject(s string?) object -> s!!
+func CastToObject(s string?) object -> cast[object](s)
+func WidenAction(a Action?) Delegate? -> a
+func WidenEnum(xs IEnumerable[int32]?) IEnumerable? -> xs
+func CoercePlatform(present bool) object -> Api.Get(present)
+
+func Main() {
+    let someStr string? = "hi"
+    let nilStr string? = nil
+    let someInt int32? = 42
+    let nilInt int32? = nil
+    let nilAct Action? = nil
+    let nilSeq IEnumerable[int32]? = nil
+
+    Console.WriteLine(WidenToNullableObject(someStr) ?? "none")
+    Console.WriteLine(WidenToNullableObject(nilStr) ?? "none")
+    Console.WriteLine(AssertToObject(someStr))
+    Console.WriteLine(CastToObject(nilStr) == nil)
+    Console.WriteLine(BoxNullableInt(someInt))
+    Console.WriteLine(BoxNullableInt(nilInt) == nil)
+    Console.WriteLine(WidenAction(nilAct) == nil)
+    Console.WriteLine(WidenEnum(nilSeq) == nil)
+    Console.WriteLine(CoercePlatform(true))
+    try {
+        let _ = CoercePlatform(false)
+        Console.WriteLine("no-throw")
+    } catch (ex NullReferenceException) {
+        Console.WriteLine("platform-nre")
+    }
+}
+`
+        let output = CompileVerifyAndRun(gsSource, fixture.AssemblyPath)
+        Assert.Equal(
+            string.Join(
+                Environment.NewLine,
+                "hi",
+                "none",
+                "hi",
+                "True",
+                "42",
+                "True",
+                "True",
+                "True",
+                "ok",
+                "platform-nre"
+            ) +
+                Environment.NewLine,
+            output
+        )
+    }
+
+    shared {
+        private func TryCompileLibrary(source string)(ExitCode int32, Output string) {
+            let tempDir = Directory.CreateTempSubdirectory("gs_6419_neg_").FullName
+            try {
+                let srcPath = Path.Combine(tempDir, "test.gs")
+                let dllPath = Path.Combine(tempDir, "test.dll")
+                File.WriteAllText(srcPath, source)
+                let args = []string{"/out:" + dllPath, "/target:library", "/targetframework:net10.0", srcPath}
+                using let stdoutWriter = StringWriter()
+                using let stderrWriter = StringWriter()
+                let prevOut = Console.Out
+                let prevErr = Console.Error
+                Console.SetOut(stdoutWriter)
+                Console.SetError(stderrWriter)
+                var compileExit int32
+                try {
+                    compileExit = Program.Main(args)
+                } finally {
+                    Console.SetOut(prevOut)
+                    Console.SetError(prevErr)
+                }
+                return (compileExit, stdoutWriter.ToString() + stderrWriter.ToString())
+            } finally {
+                try {
+                    Directory.Delete(tempDir, recursive: true)
+                } catch { }
+            }
+        }
+
+        private func CompileVerifyAndRun(source string, referencePath string) string {
+            let tempDir = Directory.CreateTempSubdirectory("gs_6419_run_").FullName
+            try {
+                let srcPath = Path.Combine(tempDir, "test.gs")
+                let dllPath = Path.Combine(tempDir, "test.dll")
+                let copiedRef = Path.Combine(tempDir, Path.GetFileName(referencePath))
+                File.Copy(referencePath, copiedRef, overwrite: true)
+                File.WriteAllText(srcPath, source)
+                let args = []string{
+                    "/out:" + dllPath,
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/reference:" + copiedRef,
+                    srcPath
+                }
+                using let stdoutWriter = StringWriter()
+                using let stderrWriter = StringWriter()
+                let prevOut = Console.Out
+                let prevErr = Console.Error
+                Console.SetOut(stdoutWriter)
+                Console.SetError(stderrWriter)
+                var compileExit int32
+                try {
+                    compileExit = Program.Main(args)
+                } finally {
+                    Console.SetOut(prevOut)
+                    Console.SetError(prevErr)
+                }
+                Assert.True(compileExit == 0, "gsc failed:\nstdout:\n$stdoutWriter\nstderr:\n$stderrWriter")
+                IlVerifier.Verify(dllPath, []string{copiedRef})
+                let rtConfig = Path.ChangeExtension(dllPath, ".runtimeconfig.json")
+                if !File.Exists(rtConfig) {
+                    File.WriteAllText(rtConfig, `{
+  "runtimeOptions": {
+    "tfm": "net10.0",
+    "framework": { "name": "Microsoft.NETCore.App", "version": "10.0.0" }
+  }
+}`)
+                }
+                let psi = ProcessStartInfo("dotnet"){
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    WorkingDirectory = tempDir
+                }
+                psi.ArgumentList.Add("exec")
+                psi.ArgumentList.Add("--runtimeconfig")
+                psi.ArgumentList.Add(rtConfig)
+                psi.ArgumentList.Add(dllPath)
+                using let proc = Process.Start(psi) ?? throw InvalidOperationException("Failed to start dotnet exec")
+                let stdout = proc.StandardOutput.ReadToEnd()
+                let stderr = proc.StandardError.ReadToEnd()
+                Assert.True(proc.WaitForExit(30_000), "dotnet exec timed out")
+                Assert.True(proc.ExitCode == 0, "exited ${proc.ExitCode}\nstdout:\n$stdout\nstderr:\n$stderr")
+                return stdout.ReplaceLineEndings(Environment.NewLine)
+            } finally {
+                try {
+                    Directory.Delete(tempDir, recursive: true)
+                } catch { }
+            }
+        }
+    }
+}

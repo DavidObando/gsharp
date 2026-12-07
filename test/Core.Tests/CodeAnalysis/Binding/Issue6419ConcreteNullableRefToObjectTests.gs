@@ -1,0 +1,177 @@
+// <copyright file="Issue6419ConcreteNullableRefToObjectTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.Binding
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Tests
+import System
+import System.Collections
+import System.Collections.Generic
+import System.Collections.Immutable
+import Xunit
+
+/// Issue #6419: concrete nullable reference types (`string?`, `object?`,
+/// `Exception?`, `Action?`, `IEnumerable[int32]?`, `[]?string`) must not
+/// implicitly convert to non-nullable `object`, `Delegate`, or `IEnumerable`.
+open class Issue6419ConcreteNullableRefToObjectTests {
+    @Fact
+    func Classify_ConcreteNullableReferences_AreNotImplicitToNonNullReferenceTargets() {
+        let nullableString = NullableTypeSymbol.Get(TypeSymbol.String)
+        let nullableObject = NullableTypeSymbol.Get(TypeSymbol.Object)
+        let nullableException = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(Exception)))
+        let nullableList = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(List[string])))
+        let nullableSlice = NullableTypeSymbol.Get(SliceTypeSymbol.Get(TypeSymbol.String))
+        let nullableAction = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(Action)))
+        let delegateType = TypeSymbol.FromClrType(typeof(Delegate))
+        let multicastType = TypeSymbol.FromClrType(typeof(MulticastDelegate))
+        let nullableSeq = NullableTypeSymbol.Get(SequenceTypeSymbol.Get(TypeSymbol.Int32))
+        let nullableGenericEnum = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(IEnumerable[int32])))
+        let nonGenericEnum = TypeSymbol.FromClrType(typeof(IEnumerable))
+
+        let stringToObject = Conversion.Classify(nullableString, TypeSymbol.Object)
+        Assert.False(stringToObject.IsImplicit)
+        Assert.True(stringToObject.IsExplicit)
+        Assert.False(Conversion.ClassifyCore(nullableString, TypeSymbol.Object, false, false).Exists)
+
+        let objectToObject = Conversion.Classify(nullableObject, TypeSymbol.Object)
+        Assert.False(objectToObject.Exists)
+
+        let exToObject = Conversion.Classify(nullableException, TypeSymbol.Object)
+        Assert.False(exToObject.IsImplicit)
+        Assert.True(exToObject.IsExplicit)
+
+        let listToObject = Conversion.Classify(nullableList, TypeSymbol.Object)
+        Assert.False(listToObject.IsImplicit)
+        Assert.True(listToObject.IsExplicit)
+
+        Assert.False(Conversion.Classify(nullableSlice, TypeSymbol.Object).IsImplicit)
+
+        let actionToDelegate = Conversion.Classify(nullableAction, delegateType)
+        Assert.False(actionToDelegate.IsImplicit)
+        Assert.True(actionToDelegate.IsExplicit)
+
+        let actionToMulticast = Conversion.Classify(nullableAction, multicastType)
+        Assert.False(actionToMulticast.IsImplicit)
+        Assert.True(actionToMulticast.IsExplicit)
+
+        let seqToNonGeneric = Conversion.Classify(nullableSeq, nonGenericEnum)
+        Assert.False(seqToNonGeneric.IsImplicit)
+
+        let genericEnumToNonGeneric = Conversion.Classify(nullableGenericEnum, nonGenericEnum)
+        Assert.False(genericEnumToNonGeneric.IsImplicit)
+        Assert.True(genericEnumToNonGeneric.IsExplicit)
+    }
+
+    @Fact
+    func Classify_NullableTargetsPlatformTypesAndValueTypeBoxing_RemainImplicit() {
+        let nullableString = NullableTypeSymbol.Get(TypeSymbol.String)
+        let nullableObject = NullableTypeSymbol.Get(TypeSymbol.Object)
+        let platformString = PlatformTypeSymbol.Get(TypeSymbol.String)
+        let platformObject = PlatformTypeSymbol.Get(TypeSymbol.Object)
+        let nullableInt = NullableTypeSymbol.Get(TypeSymbol.Int32)
+        let sliceOfNullable = SliceTypeSymbol.Get(nullableString)
+        let tupleWithNullable = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, nullableString))
+        let nullableAction = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(Action)))
+        let nullableDelegate = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(Delegate)))
+        let nullableGenericEnum = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(IEnumerable[int32])))
+        let nullableNonGenericEnum = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(IEnumerable)))
+
+        Assert.True(Conversion.Classify(nullableString, nullableObject).IsImplicit)
+        Assert.True(Conversion.Classify(nullableObject, nullableObject).IsIdentity)
+        Assert.True(Conversion.Classify(TypeSymbol.String, TypeSymbol.Object).IsImplicit)
+
+        let platformToObject = Conversion.Classify(platformString, TypeSymbol.Object)
+        Assert.True(platformToObject.IsImplicit)
+        Assert.True(platformToObject.RequiresPlatformNilCheck)
+
+        let nullableToPlatformObject = Conversion.Classify(nullableString, platformObject)
+        Assert.True(nullableToPlatformObject.IsImplicit)
+        Assert.False(nullableToPlatformObject.RequiresPlatformNilCheck)
+
+        Assert.True(Conversion.Classify(nullableInt, TypeSymbol.Object).IsImplicit)
+        Assert.True(Conversion.Classify(nullableInt, nullableObject).IsImplicit)
+        Assert.True(Conversion.Classify(sliceOfNullable, TypeSymbol.Object).IsImplicit)
+        Assert.True(Conversion.Classify(tupleWithNullable, TypeSymbol.Object).IsImplicit)
+        Assert.True(Conversion.Classify(nullableAction, nullableDelegate).IsImplicit)
+        Assert.True(Conversion.Classify(nullableGenericEnum, nullableNonGenericEnum).IsImplicit)
+    }
+
+    @Fact
+    func Binding_RejectsConcreteNullableReferenceToNonNullObjectDelegateAndEnumerable() {
+        let assignSource = `package p
+func Use(s string?) object {
+    let o object = s
+    return o
+}
+`
+        AssertSingleError(assignSource, "GS0156", "s", assignSource.LastIndexOf("= s") + 2)
+
+        let objSource = `package p
+func Use(x object?) object -> x
+`
+        AssertSingleError(objSource, "GS0155", "x", objSource.LastIndexOf("-> x") + 3)
+
+        let argSource = `package p
+func Take(o object) int32 -> 1
+func Use(s string?) int32 -> Take(s)
+`
+        AssertSingleError(argSource, "GS0154", "s", argSource.LastIndexOf("Take(s)") + 5)
+
+        let delegateSource = `package p
+import System
+func Use(a Action?) Delegate -> a
+`
+        AssertSingleError(delegateSource, "GS0156", "a", delegateSource.LastIndexOf("-> a") + 3)
+
+        let enumSource = `package p
+import System.Collections
+import System.Collections.Generic
+func Use(xs IEnumerable[int32]?) IEnumerable -> xs
+`
+        AssertSingleError(enumSource, "GS0156", "xs", enumSource.LastIndexOf("-> xs") + 3)
+    }
+
+    @Fact
+    func Binding_AcceptsExplicitRemediesNullableTargetsAndConstantPatterns() {
+        let source = `package p
+import System
+import System.Collections
+import System.Collections.Generic
+
+func TakeObject(o object) int32 -> 1
+func TakeNullableObject(o object?) int32 -> 1
+
+func Valid(s string?, x object?, n int32?, a Action?, xs IEnumerable[int32]?) int32 {
+    let o1 object? = s
+    let o2 object = s!!
+    let o3 object = cast[object](s)
+    let o4 object = x!!
+    let o5 object = n
+    let d1 Delegate? = a
+    let e1 IEnumerable? = xs
+    const NullText string? = nil
+    let target object = "hi"
+    let matchedNull = target is (cast[object?](nil))
+    let matchedConst = target is (NullText)
+    let a1 = TakeObject(s!!)
+    let a2 = TakeNullableObject(s)
+    return a1 + a2 + (if matchedNull || matchedConst || o1 == nil || o2 == nil || o3 == nil || o4 == nil || o5 == nil || d1 == nil || e1 == nil { 0 } else { 1 })
+}
+`
+        Assert.Empty(EmittedOracle.Evaluate([]string{source}, EmittedOracleOptions{IsLibrary: true}).Diagnostics)
+    }
+
+    shared {
+        private func AssertSingleError(source string, expectedId string, expectedToken string, expectedStart int32) {
+            let result = EmittedOracle.Evaluate([]string{source}, EmittedOracleOptions{IsLibrary: true})
+            let diagnostic = Assert.Single(result.Diagnostics)
+            Assert.Equal(expectedId, diagnostic.Id)
+            Assert.Equal(expectedStart, diagnostic.Location.Span.Start)
+            Assert.Equal(expectedToken, diagnostic.Location.Text!!.ToString(diagnostic.Location.Span))
+        }
+    }
+}
