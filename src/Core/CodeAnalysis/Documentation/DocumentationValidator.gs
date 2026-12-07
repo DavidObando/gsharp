@@ -105,7 +105,14 @@ shared class DocumentationValidator {
                 entries[i] = cached
                 continue
             }
-            let computed = ComputeTreeDocCacheEntry(tree, globalScope, program, warnOnMissingDocs, activeCode)
+            let computed = ComputeTreeDocCacheEntry(
+                tree,
+                treeIndex,
+                globalScope,
+                program,
+                warnOnMissingDocs,
+                activeCode
+            )
             treeIndex.StoreTreeDocCache(tree, warnOnMissingDocs, computed)
             entries[i] = computed
         }
@@ -113,7 +120,9 @@ shared class DocumentationValidator {
         // 1) per-tree block diagnostics (floating comments & unknown tags),
         // 2) all parameter/type-parameter mismatch diagnostics (GS0229),
         // 3) missing-documentation diagnostics on functions (GS0228),
-        // 4) missing-documentation diagnostics on types & properties (GS0228).
+        // 4) missing-documentation diagnostics on types & properties (GS0228), ordered by
+        //    (structOrdinal, memberSubRank) so partial-class properties across multiple files
+        //    match ValidateActive's `program.Structs` traversal identically.
         for var i = 0; i < entries.Length; i++ {
             if !entries[i].BlockDiags.IsDefaultOrEmpty {
                 diagnostics.AddRange(entries[i].BlockDiags)
@@ -130,16 +139,50 @@ shared class DocumentationValidator {
                     diagnostics.AddRange(entries[i].MissingDocFuncDiags)
                 }
             }
+            var totalStructDiags = 0
             for var i = 0; i < entries.Length; i++ {
                 if !entries[i].MissingDocStructDiags.IsDefaultOrEmpty {
-                    diagnostics.AddRange(entries[i].MissingDocStructDiags)
+                    totalStructDiags += entries[i].MissingDocStructDiags.Length
                 }
+            }
+            if totalStructDiags == 1 {
+                for var i = 0; i < entries.Length; i++ {
+                    if !entries[i].MissingDocStructDiags.IsDefaultOrEmpty {
+                        diagnostics.AddRange(ImmutableArray.Create(entries[i].MissingDocStructDiags[0].Diagnostic))
+                        break
+                    }
+                }
+            } else if totalStructDiags > 1 {
+                let ranked = List[RankedDocDiagnostic](totalStructDiags)
+                for var i = 0; i < entries.Length; i++ {
+                    if !entries[i].MissingDocStructDiags.IsDefaultOrEmpty {
+                        for item in entries[i].MissingDocStructDiags {
+                            ranked.Add(item)
+                        }
+                    }
+                }
+                ranked.Sort(
+                    (a RankedDocDiagnostic, b RankedDocDiagnostic) -> {
+                        let cmp = a.StructRank.CompareTo(b.StructRank)
+                        return if cmp != 0 {
+                            cmp
+                        } else {
+                            a.SubRank.CompareTo(b.SubRank)
+                        }
+                    }
+                )
+                let ordered = ImmutableArray.CreateBuilder[Diagnostic](ranked.Count)
+                for item in ranked {
+                    ordered.Add(item.Diagnostic)
+                }
+                diagnostics.AddRange(ordered.MoveToImmutable())
             }
         }
     }
 
     private func ComputeTreeDocCacheEntry(
         tree SyntaxTree,
+        treeIndex GlobalScopeTreeIndex,
         globalScope BoundGlobalScope,
         program BoundProgram,
         warnOnMissingDocs bool,
@@ -153,7 +196,7 @@ shared class DocumentationValidator {
         let members = globalScope.GetTreeMembers(tree)
         let paramBag = DiagnosticBag()
         let missingFuncBag = DiagnosticBag()
-        let missingStructBag = DiagnosticBag()
+        let missingStructRanked = ImmutableArray.CreateBuilder[RankedDocDiagnostic]()
 
         // Match ValidateActive's symbol set: only functions present in program.Functions (excluding abstract
         // interface/class methods absent from program.Functions) whose declaration lives in `tree`.
@@ -180,13 +223,30 @@ shared class DocumentationValidator {
                 if !seenStructs.Add(type) {
                     continue
                 }
+                let structRank = treeIndex.GetStructOrdinal(type)
                 if type.Declaration is {} decl && object.ReferenceEquals(decl.SyntaxTree, tree) &&
                     type.Accessibility == Accessibility.Public &&
                     type.GetDocumentation() == nil {
-                    missingStructBag.ReportMissingDocumentation(decl.Location, type.Name)
+                    let bag = DiagnosticBag()
+                    bag.ReportMissingDocumentation(decl.Location, type.Name)
+                    for d in bag.ToImmutableArray() {
+                        missingStructRanked.Add(RankedDocDiagnostic(structRank, 0, d))
+                    }
                 }
-                ValidateMissingPropertyDocsForTree(type.Properties, tree, missingStructBag)
-                ValidateMissingPropertyDocsForTree(type.StaticProperties, tree, missingStructBag)
+                ValidateMissingPropertyDocsForTree(
+                    type.Properties,
+                    tree,
+                    structRank,
+                    baseSubRank: 1,
+                    missingStructRanked
+                )
+                ValidateMissingPropertyDocsForTree(
+                    type.StaticProperties,
+                    tree,
+                    structRank,
+                    baseSubRank: 1 + type.Properties.Length,
+                    missingStructRanked
+                )
             }
         }
 
@@ -194,23 +254,30 @@ shared class DocumentationValidator {
             blockBag.ToImmutableArray(),
             paramBag.ToImmutableArray(),
             missingFuncBag.ToImmutableArray(),
-            missingStructBag.ToImmutableArray()
+            missingStructRanked.ToImmutable()
         )
     }
 
     private func ValidateMissingPropertyDocsForTree(
         properties ImmutableArray[PropertySymbol],
         tree SyntaxTree,
-        diagnostics DiagnosticBag
+        structRank int32,
+        baseSubRank int32,
+        ranked ImmutableArray[RankedDocDiagnostic].Builder
     ) {
         if properties.IsDefaultOrEmpty {
             return
         }
-        for property in properties {
+        for var i = 0; i < properties.Length; i++ {
+            let property = properties[i]
             if property.Declaration is {} decl && object.ReferenceEquals(decl.SyntaxTree, tree) &&
                 property.Accessibility == Accessibility.Public &&
                 property.GetDocumentation() == nil {
-                diagnostics.ReportMissingDocumentation(decl.Location, property.Name)
+                let bag = DiagnosticBag()
+                bag.ReportMissingDocumentation(decl.Location, property.Name)
+                for d in bag.ToImmutableArray() {
+                    ranked.Add(RankedDocDiagnostic(structRank, baseSubRank + i, d))
+                }
             }
         }
     }

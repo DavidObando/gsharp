@@ -7,6 +7,7 @@ package GSharp.Core.Tests.CodeAnalysis
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Documentation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -2142,6 +2143,90 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         overlay.SetStateMachineType(runMethod, fakeStateMachine)
         let materialized = Assert.IsType[StructSymbol](overlay.MaterializeSymbol(runnerStruct))
         Assert.NotSame(runnerStruct, materialized)
+    }
+
+    /// Guard (#6426 review round 10): `ValidateActiveIncremental` orders partial-class type and property
+    /// `GS0228` diagnostics identically to `ValidateActive` (used by member-level forks): for partial `C`
+    /// in `a.gs` with property `Q` in `b.gs`, followed by `D` with property `P` in `a.gs`, both paths
+    /// must emit `C, Q, D, P` (never `C, D, P, Q`).
+    @Fact
+    func DocumentationValidator_PartialClassCrossFileOrder_MatchesValidateActiveExactly() {
+        let aSrc1 = "package DocOrd\n\n" +
+            "public partial class C {\n" +
+            "    /// Doc for M.\n" +
+            "    public func M() int32 {\n        return 1\n    }\n" +
+            "}\n\n" +
+            "public class D {\n" +
+            "    public prop P int32 { get { return 1 } }\n" +
+            "}\n"
+        let bSrc = "package DocOrd\n\n" +
+            "public partial class C {\n" +
+            "    public prop Q int32 { get { return 2 } }\n" +
+            "}\n"
+        let a1 = SyntaxTree.Parse(SourceText.From(aSrc1, "a.gs"))
+        let b1 = SyntaxTree.Parse(SourceText.From(bSrc, "b.gs"))
+        let baseComp = Compilation(a1, b1){IsLibrary = true, WarnOnMissingDocumentation = true}
+        let baseDiags = baseComp.GetDiagnostics()
+
+        // Reference order directly from ValidateActive (the path member-level forks use).
+        let activeBag = DiagnosticBag()
+        let baseProgram = baseComp.BoundProgram
+        DocumentationValidator.ValidateActive(
+            baseComp.SyntaxTrees,
+            baseProgram.Functions.Keys.ToImmutableArray(),
+            baseProgram.Structs,
+            activeBag,
+            warnOnMissingDocs: true,
+            baseComp.ConditionalCompilation
+        )
+        let expectedOrder = activeBag
+            .ToImmutableArray()
+            .Where((d Diagnostic) -> d.Id == "GS0228")
+            .Select((d Diagnostic) -> d.Message)
+            .ToArray()
+        Assert.Equal(4, expectedOrder.Length)
+        Assert.Contains("'C'", expectedOrder[0])
+        Assert.Contains("'Q'", expectedOrder[1])
+        Assert.Contains("'D'", expectedOrder[2])
+        Assert.Contains("'P'", expectedOrder[3])
+
+        // Base ValidateActiveIncremental must match ValidateActive order (`C, Q, D, P`).
+        let baseOrder = baseDiags
+            .Where((d Diagnostic) -> d.Id == "GS0228")
+            .Select((d Diagnostic) -> d.Message)
+            .ToArray()
+        Assert.Equal(expectedOrder, baseOrder)
+
+        // Body-only fork editing `a.gs` must also match `C, Q, D, P`.
+        let a2 = SyntaxTree.Parse(SourceText.From(aSrc1.Replace("return 1", "return 10"), "a.gs"))
+        let bodyFork = baseComp.Fork(a1, a2)
+        let bodyForkOrder = bodyFork
+            .GetDiagnostics()
+            .Where((d Diagnostic) -> d.Id == "GS0228")
+            .Select((d Diagnostic) -> d.Message)
+            .ToArray()
+        Assert.Equal(expectedOrder, bodyForkOrder)
+
+        // Member-level fork adding a documented method to `D` (uses ValidateActive) must match fresh exactly.
+        let aMemberSrc = aSrc1.Replace(
+            "public prop P int32 { get { return 1 } }",
+            "public prop P int32 { get { return 1 } }\n    /// Doc for Extra.\n    public func Extra() int32 { return 3 }"
+        )
+        let aMember = SyntaxTree.Parse(SourceText.From(aMemberSrc, "a.gs"))
+        let memberFork = baseComp.Fork(a1, aMember)
+        let memberFresh = Compilation(aMember, b1){IsLibrary = true, WarnOnMissingDocumentation = true}
+        Assert.Equal(
+            memberFresh
+                .GetDiagnostics()
+                .Where((d Diagnostic) -> d.Id == "GS0228")
+                .Select((d Diagnostic) -> d.Message)
+                .ToArray(),
+            memberFork
+                .GetDiagnostics()
+                .Where((d Diagnostic) -> d.Id == "GS0228")
+                .Select((d Diagnostic) -> d.Message)
+                .ToArray()
+        )
     }
 
     private func DescribeResult(result PrefixBindResult) string {

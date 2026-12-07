@@ -110,13 +110,17 @@ internal sealed class GlobalScopeTreeMembers {
     }
 }
 
+/// A cached missing-documentation diagnostic tagged with its (structRank, subRank) order key
+/// matching (cref:DocumentationValidator.ValidateActive)'s `program.Structs` traversal (#6426).
+internal data struct RankedDocDiagnostic(StructRank int32, SubRank int32, Diagnostic Diagnostic)
+
 /// Cached per-tree documentation diagnostics partitioned by validation phase (#6426).
 internal sealed class TreeDocCacheEntry {
     internal init(
         blockDiags ImmutableArray[Diagnostic],
         paramMatchDiags ImmutableArray[Diagnostic],
         missingDocFuncDiags ImmutableArray[Diagnostic],
-        missingDocStructDiags ImmutableArray[Diagnostic]
+        missingDocStructDiags ImmutableArray[RankedDocDiagnostic]
     ) {
         BlockDiags = blockDiags
         ParamMatchDiags = paramMatchDiags
@@ -136,7 +140,7 @@ internal sealed class TreeDocCacheEntry {
         get;
     }
 
-    internal prop MissingDocStructDiags ImmutableArray[Diagnostic] {
+    internal prop MissingDocStructDiags ImmutableArray[RankedDocDiagnostic] {
         get;
     }
 }
@@ -146,6 +150,7 @@ internal sealed class GlobalScopeTreeIndex {
     private let gate object = SystemObject()
     private let byTree Dictionary[SyntaxTree, GlobalScopeTreeMembers]
     private let structByDecl Dictionary[StructDeclarationSyntax, StructSymbol]
+    private let structOrdinals Dictionary[StructSymbol, int32]
     private let partialStructsByPartKey Dictionary[(string, int32), StructSymbol]
     private let interfaceByDecl Dictionary[InterfaceDeclarationSyntax, InterfaceSymbol]
     private let partialInterfacesByPartKey Dictionary[(string, int32), InterfaceSymbol]
@@ -163,6 +168,7 @@ internal sealed class GlobalScopeTreeIndex {
     private init(
         byTree Dictionary[SyntaxTree, GlobalScopeTreeMembers],
         structByDecl Dictionary[StructDeclarationSyntax, StructSymbol],
+        structOrdinals Dictionary[StructSymbol, int32],
         partialStructsByPartKey Dictionary[(string, int32), StructSymbol],
         interfaceByDecl Dictionary[InterfaceDeclarationSyntax, InterfaceSymbol],
         partialInterfacesByPartKey Dictionary[(string, int32), InterfaceSymbol],
@@ -172,12 +178,22 @@ internal sealed class GlobalScopeTreeIndex {
     ) {
         this.byTree = byTree
         this.structByDecl = structByDecl
+        this.structOrdinals = structOrdinals
         this.partialStructsByPartKey = partialStructsByPartKey
         this.interfaceByDecl = interfaceByDecl
         this.partialInterfacesByPartKey = partialInterfacesByPartKey
         this.partialStructs = partialStructs
         this.partialInterfaces = partialInterfaces
         HasAnySuspendingFunction = hasAnySuspendingFunction
+    }
+
+    internal func GetStructOrdinal(structSym StructSymbol) int32 -> if structOrdinals.TryGetValue(
+        structSym,
+        out var ordinal
+    ) {
+        ordinal
+    } else {
+        int32.MaxValue
     }
 
     internal prop HasAnySuspendingFunction bool {
@@ -426,7 +442,14 @@ internal sealed class GlobalScopeTreeIndex {
                 }
             }
 
+            let structOrdinals = Dictionary[StructSymbol, int32](
+                globalScope.Structs.Length,
+                ReferenceEqualityComparer.Instance
+            )
+            var nextStructOrdinal = 0
             for structSym in globalScope.Structs {
+                structOrdinals[structSym] = nextStructOrdinal
+                nextStructOrdinal++
                 if structSym.Declaration is {} decl {
                     structByDecl[decl] = structSym
                     if decl.DocumentationSource is {} docSource {
@@ -683,6 +706,7 @@ internal sealed class GlobalScopeTreeIndex {
             return GlobalScopeTreeIndex(
                 byTree,
                 structByDecl,
+                structOrdinals,
                 partialStructsByPartKey,
                 interfaceByDecl,
                 partialInterfacesByPartKey,
