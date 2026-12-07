@@ -1129,6 +1129,8 @@ namespace ExtReadOnly6427
     {
         public static int CountReadOnlyList(IReadOnlyList<string> items) => items.Count;
         public static int CountReadOnlyCollection(IReadOnlyCollection<string> items) => items.Count;
+        public static bool SameListIdentity(IReadOnlyList<string> items, object original) => ReferenceEquals(items, original);
+        public static bool SameCollectionIdentity(IReadOnlyCollection<string> items, object original) => ReferenceEquals(items, original);
     }
 }
 `
@@ -1159,9 +1161,23 @@ namespace ParamsExtReadOnly6427
             return External.CountReadOnlyCollection(xs);
         }
 
-        public static string Run() =>
-            CountList(MaybeNull(false), "x") + "|" + CountList("a", "b", "c") + "|" +
-            CountCollection(MaybeNull(false), "x") + "|" + CountCollection("a", "b", "c");
+        private static string CheckIdentity(params string[] xs)
+        {
+            return External.SameListIdentity(xs, xs) + ":" + External.SameCollectionIdentity(xs, xs);
+        }
+
+        public static string Run()
+        {
+            var original = new[] { "a", "b" };
+            return CountList(MaybeNull(false), "x") + "|" +
+                CountList("a", MaybeNull(false)) + "|" +
+                CountList("a", "b", "c") + "|" +
+                CountCollection(MaybeNull(false), "x") + "|" +
+                CountCollection("a", MaybeNull(false)) + "|" +
+                CountCollection("a", "b", "c") + "|" +
+                CheckIdentity(original) + "|" +
+                CheckIdentity(MaybeNull(false), "x");
+        }
     }
 }
 `
@@ -1191,7 +1207,67 @@ namespace ParamsExtReadOnly6427
                 .UTF8
                 .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
                 .Trim()
-            Assert.Equal("2|3|2|3", output)
+            Assert.Equal("2|2|3|2|2|3|True:True|True:True", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func CollectionExpressionConditionalArmWithNullableElementAndSpread_PreservesNullWithoutThrowing() {
+        const source = `using System;
+
+namespace CondCollExpr6427
+{
+    public static class Runner
+    {
+        private static string Missing() => null;
+
+        private static string PickElement(bool flag)
+        {
+            string[] xs = flag ? Environment.GetCommandLineArgs() : [Missing()];
+            return xs[0] == null ? "nil" : "non-nil";
+        }
+
+        private static string PickSpread(bool flag)
+        {
+            var nullableArr = new string[] { null };
+            string[] xs = flag ? Environment.GetCommandLineArgs() : [..nullableArr];
+            return xs[0] == null ? "nil" : "non-nil";
+        }
+
+        private static string PickAnnotatedSpread(bool flag)
+        {
+#nullable enable annotations
+            string?[] nullableArr = new string?[] { null };
+#nullable disable
+            string[] xs = flag ? Environment.GetCommandLineArgs() : [..nullableArr];
+            return xs[0] == null ? "nil" : "non-nil";
+        }
+
+        public static string Run() =>
+            PickElement(false) + "|" + PickElement(true) + "|" +
+            PickSpread(false) + "|" + PickSpread(true) + "|" +
+            PickAnnotatedSpread(false) + "|" + PickAnnotatedSpread(true);
+    }
+}
+`
+        let project = LoadProject(source, "CondCollExpr6427", NullableContextOptions.Disable, nil)
+        let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-cond-collexpr", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CondCollExpr6427", fullApp, Array.Empty[string]())
+            let verified = IlVerifyRunner().Verify(appDll, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("nil|non-nil|nil|non-nil|nil|non-nil", output)
         } finally {
             Directory.Delete(workDir, recursive: true)
         }

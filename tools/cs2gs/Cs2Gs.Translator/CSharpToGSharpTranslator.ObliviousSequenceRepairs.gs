@@ -584,6 +584,27 @@ partial class CSharpToGSharpTranslator {
                 if mappedElement == nil {
                     return false
                 }
+                if needsMaterializedArray {
+                    if arrayType.Rank != 1 ||
+                        this
+                        .context
+                        .Compilation
+                        .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is not{} unsafeType {
+                        return false
+                    }
+                    // CLR erases reference-type element nullability on 1D arrays, so
+                    // `Unsafe.As[[]T]` bridges `[]T?` to external `IReadOnlyList[T]` /
+                    // `IReadOnlyCollection[T]` zero-copy, preserving both reference
+                    // identity and any null elements without eager `!!` evaluation.
+                    let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.Expression.GetLocation())
+                    let rawExpr = this.TranslateExpression(argument.Expression)
+                    translated = InvocationExpression(
+                        MemberAccessExpression(unsafeReceiver, "As"),
+                        []GExpression{rawExpr!!},
+                        []GTypeReference{ArrayTypeReference(mappedElement, 1)}
+                    )
+                    return true
+                }
                 let rawTranslated = this.TranslateReceiverWithNullForgiveness(argument.Expression)
                 translated = this.BuildNonNullSelectExpression(
                     rawTranslated,
@@ -592,18 +613,6 @@ partial class CSharpToGSharpTranslator {
                     targetParameter,
                     targetElementType
                 )
-                if needsMaterializedArray {
-                    let enumerableType = this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
-                    let enumerableReceiver GExpression = if enumerableType != nil {
-                        this.StaticQualifierReceiver(enumerableType, argument.Expression.GetLocation())
-                    } else {
-                        IdentifierExpression("Enumerable")
-                    }
-                    translated = InvocationExpression(
-                        MemberAccessExpression(enumerableReceiver, "ToArray"),
-                        []GExpression{translated!!}
-                    )
-                }
                 return true
             }
             // Shape 2: `source.Where(p => <null-excluding predicate>)` over an oblivious

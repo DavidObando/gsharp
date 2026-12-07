@@ -2157,11 +2157,33 @@ partial class CSharpToGSharpTranslator {
                 this.ObliviousPositionsOf(siblingArm, activeModel, activeFlow)?.Nullable.Contains("0") != true
         }
 
+        private func ElementExpressionIsOwnNullable(
+            el ExpressionSyntax,
+            model SemanticModel,
+            activeFlow ObliviousContainerFlow
+        ) bool {
+            let unwrapped = Unparenthesize(el)
+            let elSym ISymbol? = if unwrapped != nil {
+                model.GetSymbolInfo(unwrapped).Symbol
+            } else {
+                default(ISymbol?)
+            }
+            return this.IsNullPreservingElementExpression(el, model) || this.IsNullDataRowRead(el, model) ||
+                model.GetTypeInfo(el).Type?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                this.ObliviousPositionsOf(el, model, activeFlow)?.Nullable.Contains("") == true ||
+                (elSym != nil && this.ShouldPromoteToNullableReference(elSym)) ||
+                (
+                model.SyntaxTree == this.context.SemanticModel.SyntaxTree &&
+                    this.InitializerLambdaReturnsNilableBeyondItsCSharpType(el, nil)
+            )
+        }
+
         private func ElementLiteralHasOwnNullableElement(
             literal ExpressionSyntax,
             model SemanticModel,
             flow ObliviousContainerFlow? = nil
         ) bool {
+            let activeFlow = flow ?? this.ObliviousContainerFlowState()
             let initSyntax InitializerExpressionSyntax? = switch literal {
                 case explicitArr is ArrayCreationExpressionSyntax: explicitArr.Initializer
                 case implicitArr is ImplicitArrayCreationExpressionSyntax: implicitArr.Initializer
@@ -2169,29 +2191,53 @@ partial class CSharpToGSharpTranslator {
                 default: default(InitializerExpressionSyntax?)
             }
             if initSyntax != nil {
-                let activeFlow = flow ?? this.ObliviousContainerFlowState()
                 for el in initSyntax.Expressions {
-                    let unwrapped = Unparenthesize(el)
-                    let elSym ISymbol? = if unwrapped != nil {
-                        model.GetSymbolInfo(unwrapped).Symbol
-                    } else {
-                        default(ISymbol?)
-                    }
-                    if this.IsNullPreservingElementExpression(el, model) || this.IsNullDataRowRead(el, model) ||
-                        model
-                        .GetTypeInfo(el)
-                        .Type
-                        ?.NullableAnnotation == Microsoft
-                        .CodeAnalysis
-                        .NullableAnnotation
-                        .Annotated ||
-                        this.ObliviousPositionsOf(el, model, activeFlow)?.Nullable.Contains("") == true ||
-                        (elSym != nil && this.ShouldPromoteToNullableReference(elSym)) ||
-                        (
-                        model.SyntaxTree == this.context.SemanticModel.SyntaxTree &&
-                            this.InitializerLambdaReturnsNilableBeyondItsCSharpType(el, nil)
-                    ) {
+                    if this.ElementExpressionIsOwnNullable(el, model, activeFlow) {
                         return true
+                    }
+                }
+            }
+            if literal is CollectionExpressionSyntax collection {
+                for element in collection.Elements {
+                    if element is ExpressionElementSyntax expressionElement {
+                        if this.ElementExpressionIsOwnNullable(expressionElement.Expression, model, activeFlow) {
+                            return true
+                        }
+                    } else if element is SpreadElementSyntax spread {
+                        let spreadExpr = Unparenthesize(spread.Expression)
+                        if spreadExpr != nil {
+                            if this
+                                .ObliviousPositionsOf(spreadExpr, model, activeFlow)
+                                ?.Nullable
+                                .Contains("0") == true {
+                                return true
+                            }
+                            let spreadType ITypeSymbol? = model.GetTypeInfo(spreadExpr).Type
+                            if spreadType is IArrayTypeSymbol{ElementType: {IsReferenceType: true}} spreadArr &&
+                                (
+                                spreadArr.ElementNullableAnnotation == Microsoft
+                                    .CodeAnalysis
+                                    .NullableAnnotation
+                                    .Annotated ||
+                                    spreadArr
+                                    .ElementType
+                                    .NullableAnnotation == Microsoft
+                                    .CodeAnalysis
+                                    .NullableAnnotation
+                                    .Annotated
+                            ) {
+                                return true
+                            }
+                            if PositionType(spreadType, "0") is {} spreadElem &&
+                                spreadElem.IsReferenceType &&
+                                spreadElem.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                                return true
+                            }
+                            if (IsElementLiteral(spreadExpr) || spreadExpr is ArrayCreationExpressionSyntax) &&
+                                this.ElementLiteralHasOwnNullableElement(spreadExpr, model, activeFlow) {
+                                return true
+                            }
+                        }
                     }
                 }
             }
@@ -8841,14 +8887,6 @@ partial class CSharpToGSharpTranslator {
                     this.AddLiteralElementPositions(element, false, model, flow, positions)
                 }
             }
-            if seedNullElement && !positions.Nullable.Contains("0") && this.IsConditionalArmWithNonNullArraySibling(
-                literal,
-                model,
-                flow
-            ) &&
-                this.ElementLiteralHasOwnNullableElement(literal, model, flow) {
-                positions.Nullable.Add("0")
-            }
             if literal is CollectionExpressionSyntax collection {
                 for element in collection.Elements {
                     if element is ExpressionElementSyntax expressionElement {
@@ -8863,6 +8901,14 @@ partial class CSharpToGSharpTranslator {
                         this.AddLiteralElementPositions(spread.Expression, true, model, flow, positions)
                     }
                 }
+            }
+            if seedNullElement && !positions.Nullable.Contains("0") && this.IsConditionalArmWithNonNullArraySibling(
+                literal,
+                model,
+                flow
+            ) &&
+                this.ElementLiteralHasOwnNullableElement(literal, model, flow) {
+                positions.Nullable.Add("0")
             }
             return Filtered(literalType, positions)
         }
