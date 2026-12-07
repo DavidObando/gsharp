@@ -3234,6 +3234,7 @@ internal class ConversionClassifier {
         }
         let hasByRefTarget = targetParameterRefKinds.Any((kind RefKind) -> kind != RefKind.None)
         let applicable = List[MethodInfo]()
+        var missingCandidateArgRef MissingAssemblyReferenceInfo? = nil
         for candidate in group.Candidates {
             let candidateParameters = ImportedFunctionSymbol.GetLogicalParameters(candidate, out var hasHiddenContext)
             if candidateParameters.Length != argTypes.Length {
@@ -3291,6 +3292,15 @@ internal class ConversionClassifier {
                         .ImplicitConversionKind
                         .None
                 } {
+                    if targetParameterRefKinds[i] == RefKind.None &&
+                        missingCandidateArgRef == nil &&
+                        MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                        invokeParameterTypes[i],
+                        binderCtx.References,
+                        out var failedCandidateArgMissing
+                    ) {
+                        missingCandidateArgRef = failedCandidateArgMissing
+                    }
                     parameterTypesMatch = false
                     break
                 }
@@ -3299,6 +3309,14 @@ internal class ConversionClassifier {
                 continue
             }
             applicable.Add(candidate)
+        }
+        if missingCandidateArgRef is {} missingArgFromFilter {
+            Diagnostics.ReportMissingAssemblyReference(
+                diagnosticLocation,
+                missingArgFromFilter.TypeName,
+                missingArgFromFilter.AssemblyName
+            )
+            return BoundErrorExpression(nil)
         }
         if applicable.Count > 0 {
             // Issue #1812: no interpolatedStringArgs flag applies here — this
@@ -3437,12 +3455,13 @@ internal class ConversionClassifier {
                 let paramConversion = Conversion.Classify(delegateParam, substitutedParam)
                 return paramConversion.IsImplicit && !paramConversion.RequiresPlatformNilCheck
             }
+            var groupResolution ClrOverloadResolution.Result[MethodInfo]? = nil
             var resolvedMethod MethodInfo? = if hasByRefTarget &&
                 applicable.Count == 1 &&
                 !applicable[0].IsGenericMethodDefinition {
                 applicable[0]
             } else {
-                ClrOverloadResolution.Resolve(
+                let resolvedResult = ClrOverloadResolution.Resolve(
                     applicable,
                     argTypes,
                     projectTypeArgument: binderCtx.References?.MapClrTypeToReferences,
@@ -3494,7 +3513,8 @@ internal class ConversionClassifier {
                         0
                     }
                 )
-                    .Best
+                groupResolution = resolvedResult
+                resolvedResult.Best
             }
             if resolvedMethod != nil && !IsMethodGroupReturnCompatible(resolvedMethod.ReturnType, invokeReturnType) {
                 resolvedMethod = nil
@@ -3626,7 +3646,8 @@ internal class ConversionClassifier {
                         canAccessProtectedOf: canAccessProtected,
                         callArgCount: invokeParameterTypes.Length,
                         checkHierarchy: false,
-                        maxLevel: resolvedMethod.DeclaringType
+                        maxLevel: resolvedMethod.DeclaringType,
+                        exactArityOnly: true
                     ) {
                         Diagnostics.ReportMissingAssemblyReference(
                             diagnosticLocation,
@@ -3645,7 +3666,9 @@ internal class ConversionClassifier {
                         canAccessInternalsOf: canAccessInternals,
                         canAccessProtectedOf: canAccessProtected,
                         callArgCount: invokeParameterTypes.Length,
-                        checkHierarchy: true
+                        checkHierarchy: true,
+                        exactArityOnly: true,
+                        includeDataMembers: true
                     ) {
                         Diagnostics.ReportMissingAssemblyReference(
                             diagnosticLocation,
@@ -3659,7 +3682,8 @@ internal class ConversionClassifier {
                         group.MethodName,
                         invokeParameterTypes.Length,
                         explicitTypeArgCount: 0,
-                        out var missingExtGroupRef
+                        out var missingExtGroupRef,
+                        exactArityOnly: true
                     ) {
                         Diagnostics.ReportMissingAssemblyReference(
                             diagnosticLocation,
@@ -3697,6 +3721,42 @@ internal class ConversionClassifier {
                 }
                 return resolved
             }
+            if groupResolution is {} failedRes {
+                if failedRes.MissingAssemblyReference is {} failedMissingAsm {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        diagnosticLocation,
+                        failedMissingAsm.TypeName,
+                        failedMissingAsm.AssemblyName
+                    )
+                    return BoundErrorExpression(nil)
+                }
+                if failedRes.MissingConstraintMethod != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                    failedRes.MissingConstraintMethod,
+                    binderCtx.References,
+                    out var failedConstraintMissing
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        diagnosticLocation,
+                        failedConstraintMissing.TypeName,
+                        failedConstraintMissing.AssemblyName
+                    )
+                    return BoundErrorExpression(nil)
+                }
+                if failedRes.MissingArgumentHierarchyType != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                    failedRes.MissingArgumentHierarchyType,
+                    binderCtx.References,
+                    out var failedArgMissing
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        diagnosticLocation,
+                        failedArgMissing.TypeName,
+                        failedArgMissing.AssemblyName
+                    )
+                    return BoundErrorExpression(nil)
+                }
+            }
             let failedGroupOwnerClr Type? = group.DeclaringType ?? methodGroupReceiverClr
             if failedGroupOwnerClr != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
                 failedGroupOwnerClr,
@@ -3707,7 +3767,8 @@ internal class ConversionClassifier {
                 canAccessInternalsOf: canAccessInternals,
                 canAccessProtectedOf: canAccessProtected,
                 callArgCount: invokeParameterTypes.Length,
-                checkHierarchy: true
+                checkHierarchy: true,
+                exactArityOnly: true
             ) {
                 Diagnostics.ReportMissingAssemblyReference(
                     diagnosticLocation,
@@ -3721,7 +3782,8 @@ internal class ConversionClassifier {
                 group.MethodName,
                 invokeParameterTypes.Length,
                 explicitTypeArgCount: 0,
-                out var missingFailedExtGroupRef
+                out var missingFailedExtGroupRef,
+                exactArityOnly: true
             ) {
                 Diagnostics.ReportMissingAssemblyReference(
                     diagnosticLocation,
@@ -3904,6 +3966,31 @@ internal class ConversionClassifier {
         }
         if MethodGroupDiagnostics.ReportUnsupportedLocalRefReturn(Diagnostics, pick, diagnosticLocation) {
             return BoundErrorExpression(group.Syntax)
+        }
+        if group.Receiver != nil &&
+            group.Receiver.Type?.ClrType is {} userExtRecvClr &&
+            MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+            userExtRecvClr,
+            groupName,
+            isStatic: false,
+            binderCtx.References,
+            out var missingUserExtRef,
+            canAccessInternalsOf: (t Type?) -> t != nil && binderCtx.CanAccessInternalMembers(t.Assembly),
+            canAccessProtectedOf: (t Type?) -> t != nil && isFamilyAccessibleClrMember?.Invoke(
+                t,
+                group.Receiver
+            ) == true,
+            callArgCount: targetParameterTypes.Length,
+            checkHierarchy: true,
+            exactArityOnly: true,
+            includeDataMembers: true
+        ) {
+            Diagnostics.ReportMissingAssemblyReference(
+                diagnosticLocation,
+                missingUserExtRef.TypeName,
+                missingUserExtRef.AssemblyName
+            )
+            return BoundErrorExpression(nil)
         }
         if pick.LocalDeclaration != nil && !pick.IsGeneric {
             binderCtx.RootScope.GetLocalFunctionValue(

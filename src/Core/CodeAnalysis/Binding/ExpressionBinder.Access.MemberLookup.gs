@@ -1662,6 +1662,19 @@ internal partial class ExpressionBinder {
                 if userCandidates.Length == 1 &&
                     userCandidates[0] is {IsExtension: true, TypeParameters: {IsDefaultOrEmpty: true}} single &&
                     single.Parameters.Length > 0 {
+                    if receiver.Type?.ClrType is {} srcExtRecvClr &&
+                        TryReportMissingAssemblyReferenceForMember(
+                        name.IdentifierToken.Location,
+                        srcExtRecvClr,
+                        name.IdentifierToken.ValueText,
+                        isStatic: false,
+                        callArgCount: single.Parameters.Length - 1,
+                        exactArityOnly: true,
+                        includeDataMembers: true,
+                        canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, receiver)
+                    ) {
+                        return BoundErrorExpression(nil)
+                    }
                     let parameterTypes = ImmutableArray.CreateBuilder[TypeSymbol](single.Parameters.Length - 1)
                     for var i = 1; i < single.Parameters.Length; i++ {
                         parameterTypes.Add(single.Parameters[i].Type)
@@ -1768,7 +1781,9 @@ internal partial class ExpressionBinder {
         explicitTypeArgCount int32 = 0,
         checkHierarchy bool = true,
         maxLevel Type? = nil,
-        canAccessProtectedOf((Type?) -> bool)? = nil
+        canAccessProtectedOf((Type?) -> bool)? = nil,
+        exactArityOnly bool = false,
+        includeDataMembers bool = false
     ) bool {
         if type != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
             type,
@@ -1781,7 +1796,9 @@ internal partial class ExpressionBinder {
             callArgCount: callArgCount,
             explicitTypeArgCount: explicitTypeArgCount,
             checkHierarchy: checkHierarchy,
-            maxLevel: maxLevel
+            maxLevel: maxLevel,
+            exactArityOnly: exactArityOnly,
+            includeDataMembers: includeDataMembers
         ) {
             Diagnostics.ReportMissingAssemblyReference(location, missing.TypeName, missing.AssemblyName)
             return true

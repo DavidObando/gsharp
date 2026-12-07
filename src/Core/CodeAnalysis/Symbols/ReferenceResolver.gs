@@ -70,6 +70,10 @@ class ReferenceResolver : IDisposable {
         ScopedResolveKey,
         Type
     ]()
+    internal let MissingHierarchyCache ConcurrentDictionary[Type, MissingAssemblyReferenceInfo?] = ConcurrentDictionary[
+        Type,
+        MissingAssemblyReferenceInfo?
+    ](ReferenceEqualityComparer.Instance)
 
     private data struct SemanticAggregateKey(Type Type, ConsumerAssemblyName string) : IEquatable[
         SemanticAggregateKey

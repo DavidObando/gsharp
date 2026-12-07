@@ -3036,6 +3036,56 @@ internal partial class ExpressionBinder {
                     !(argument is BoundDefaultExpression) &&
                     !IsDeferredBranchyArgumentPlaceholder(argument, out _)
             )
+            // Check missing ordinary static members, hierarchy, and recorded constraint failures
+            // before falling back to imported static extensions (including retargeted retries) (#6425).
+            if !hasUnresolvedTypeArguments {
+                if TryReportMissingAssemblyReferenceForMember(
+                    ce.Location,
+                    classSymbol.ClassType,
+                    methodName,
+                    isStatic: true,
+                    callArgCount: arguments.Length,
+                    explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                    canAccessProtectedOf: classSymbol.IsFamilyAccessible,
+                    includeDataMembers: true
+                ) {
+                    return BoundErrorExpression(nil)
+                }
+                if staticMissingAssemblyRef is {} staticMissingBeforeExt {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        staticMissingBeforeExt.TypeName,
+                        staticMissingBeforeExt.AssemblyName
+                    )
+                    return BoundErrorExpression(nil)
+                }
+                if staticMissingConstraintMethod != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                    staticMissingConstraintMethod,
+                    $scope.References,
+                    out var staticConstraintMissingBeforeExt
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        staticConstraintMissingBeforeExt.TypeName,
+                        staticConstraintMissingBeforeExt.AssemblyName
+                    )
+                    return BoundErrorExpression(nil)
+                }
+                if staticMissingArgHierarchyType != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                    staticMissingArgHierarchyType,
+                    $scope.References,
+                    out var staticArgMissingBeforeExt
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        staticArgMissingBeforeExt.TypeName,
+                        staticArgMissingBeforeExt.AssemblyName
+                    )
+                    return BoundErrorExpression(nil)
+                }
+            }
             // Try imported static extension methods before terminal type-argument or named-argument diagnostics
             // on the receiver type while preserving precedence for resolved ordinary static members (#6335).
             if !hasUnresolvedTypeArguments {
@@ -3169,49 +3219,17 @@ internal partial class ExpressionBinder {
             ) {
                 return BoundErrorExpression(nil)
             }
-            if TryReportMissingAssemblyReferenceForMember(
+            if hasUnresolvedTypeArguments &&
+                TryReportMissingAssemblyReferenceForMember(
                 ce.Location,
                 classSymbol.ClassType,
                 methodName,
                 isStatic: true,
                 callArgCount: arguments.Length,
                 explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
-                canAccessProtectedOf: classSymbol.IsFamilyAccessible
+                canAccessProtectedOf: classSymbol.IsFamilyAccessible,
+                includeDataMembers: true
             ) {
-                return BoundErrorExpression(nil)
-            }
-            if staticMissingAssemblyRef is {} staticMissing {
-                Diagnostics.ReportMissingAssemblyReference(
-                    ce.Location,
-                    staticMissing.TypeName,
-                    staticMissing.AssemblyName
-                )
-                return BoundErrorExpression(nil)
-            }
-            if staticMissingConstraintMethod != nil &&
-                MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
-                staticMissingConstraintMethod,
-                $scope.References,
-                out var staticConstraintMissing
-            ) {
-                Diagnostics.ReportMissingAssemblyReference(
-                    ce.Location,
-                    staticConstraintMissing.TypeName,
-                    staticConstraintMissing.AssemblyName
-                )
-                return BoundErrorExpression(nil)
-            }
-            if staticMissingArgHierarchyType != nil &&
-                MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
-                staticMissingArgHierarchyType,
-                $scope.References,
-                out var staticArgMissing
-            ) {
-                Diagnostics.ReportMissingAssemblyReference(
-                    ce.Location,
-                    staticArgMissing.TypeName,
-                    staticArgMissing.AssemblyName
-                )
                 return BoundErrorExpression(nil)
             }
             let staticReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
@@ -4564,7 +4582,8 @@ internal partial class ExpressionBinder {
                 callArgCount: arguments.Length,
                 explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
                 checkHierarchy: true,
-                canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, receiver!!)
+                canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, receiver!!),
+                includeDataMembers: true
             ) {
                 return BoundErrorExpression(ce)
             }

@@ -689,6 +689,85 @@ public shared class P {
         Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 23)
     }
 
+    @Fact
+    func Round7Regressions_AllNineReviewFindings() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+
+import System
+import DirectRef
+
+public func (h SrcExtHost) Read() int32 -> 1
+
+public class SubNonFriend : InternalMidHost {
+    public func ReadInherited() int32 -> this.P + this.F
+}
+
+public shared class P {
+    public func NonGenericArgHierarchy(d DerivedOptions) int32 -> ArgConvHost.Pick(d)
+    public func ExactArityMethodGroup() Func[int32] -> MethodGroupOptHost.M
+    public func CallUsesOptionalOverload() object -> MethodGroupOptHost.M()
+    public func StaticMethodBeatsStaticExt() object -> StaticExtMethodHost.M()
+    public func DelegateFieldBeatsExt(h DelegateMemberHost) {
+        h.RunField()
+    }
+    public func DelegatePropBeatsExt(h DelegateMemberHost) {
+        h.RunProp()
+    }
+    public func MethodGroupPreservesArgHierarchy(h Holder) Func[DerivedOptions, int32] -> h.TakeClassExt
+    public func MethodGroupPreservesNonGenericArgHierarchy() Func[DerivedOptions, int32] -> ArgConvHost.Pick
+    public func SourceExtGroupBlockedNaturally(h SrcExtHost) object {
+        let f = h.Read
+        return f
+    }
+    public func SourceExtGroupBlockedTargeted(h SrcExtHost) Func[int32] -> h.Read
+    public func CrossKindEventShadowField(d EventFieldShadowDerived) {
+        d.E += () -> { }
+    }
+    public func CrossKindEventShadowProp(d EventPropShadowDerived) {
+        d.E += () -> { }
+    }
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round7.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        // Healthy lines MUST have ZERO errors:
+        // 8: SubNonFriend.ReadInherited() (non-friend internal Mid.P/Mid.F do not hide public Root.P/Root.F)
+        // 13: MethodGroupOptHost.M -> Func[int32] (exact arity excludes M(int x = 0))
+        for healthyLine in[]int32{8, 13} {
+            Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == healthyLine)
+        }
+        // Broken lines MUST report GS0647:
+        // 12: ArgConvHost.Pick(d) (non-generic argument conversion with missing base implementing IDisposable)
+        // 14: MethodGroupOptHost.M() (call uses optional parameter expansion)
+        // 15: StaticExtMethodHost.M() (ordinary static method beats static extension)
+        // 17: h.RunField() (delegate field beats extension)
+        // 20: h.RunProp() (delegate property beats extension)
+        // 22: Holder.TakeClassArg -> Func[DerivedOptions, int32] (method-group retains MissingArgumentHierarchyType)
+        // 24: let f = h.Read (naturally typed single-candidate source extension group)
+        // 27: h.Read -> Func[int32] (targeted source extension group)
+        // 29: d.E += () -> { } (field shadows Base.E event)
+        // 32: d.E += () -> { } (property shadows Base.E event)
+        let dump = string.Join(
+            Environment.NewLine,
+            errors.Select((d GSharpDiagnostic) -> d.Id + " L" + d.Location.StartLine.ToString() + ": " + d.Message)
+        )
+        for expectedLine in[]int32{12, 14, 15, 17, 20, 22, 23, 25, 28, 30, 33} {
+            Assert.True(
+                errors.Any(
+                    (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                        d.Location.StartLine == expectedLine &&
+                        d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+                ),
+                "Missing GS0647 on line " + expectedLine.ToString() + ":\n" + dump
+            )
+        }
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -713,9 +792,10 @@ public shared class P {
         let bclReferences = BclMetadataReferences()
         let depPath = EmitCSharp("MissingDep6425", `[assembly: System.Reflection.AssemblyVersion("2.3.4.0")]
 namespace MissingDep {
-    public abstract class BaseOptions {
+    public abstract class BaseOptions : System.IDisposable {
         public int BaseProp => 42;
         public int BaseMethod() => 7;
+        public void Dispose() { }
     }
     public interface IBaseContract {
         int ContractMethod();
@@ -782,6 +862,7 @@ namespace DirectRef {
         public static int ConstrainedStatic<T>() where T : IBaseContract => 1;
         public int ConstrainedInstance<T>() where T : IBaseContract => 2;
         public static int TakeClass<T>() where T : class => 3;
+        public static int TakeClassArg<T>(T value) where T : class => 4;
     }
     public static class HolderExtensions {
         public static SyntaxToken ReadMissing(this Holder h) => default;
@@ -879,6 +960,44 @@ namespace DirectRef {
             public int BaseProp { get => 1; set { } }
             public static int StaticBaseProp { get => 1; set { } }
         }
+        extension(StaticExtMethodHost) {
+            public static int M() => 1;
+        }
+        public static void RunField(this DelegateMemberHost h) { }
+        public static void RunProp(this DelegateMemberHost h) { }
+        public static int TakeClassExt<T>(this Holder h, T value) where T : class => 5;
+    }
+    public static class ArgConvHost {
+        public static int Pick(System.IDisposable d) => 1;
+        public static int Pick(object o) => 2;
+    }
+    public static class MethodGroupOptHost {
+        public static int M() => 1;
+        public static SyntaxToken M(int x = 0) => default;
+    }
+    public sealed class StaticExtMethodHost {
+        public static SyntaxToken M() => default;
+    }
+    public sealed class DelegateMemberHost {
+        public MissingHandler RunField;
+        public MissingHandler RunProp => null;
+    }
+    public sealed class SrcExtHost {
+        public SyntaxToken Read() => default;
+    }
+    public sealed class EventFieldShadowDerived : EventShadowBase {
+        public new MissingHandler E;
+    }
+    public sealed class EventPropShadowDerived : EventShadowBase {
+        public new MissingHandler E { get; set; }
+    }
+    public class InternalRootHost {
+        public int P => 1;
+        public int F = 2;
+    }
+    public class InternalMidHost : InternalRootHost {
+        internal new SyntaxToken P => default;
+        internal new SyntaxToken F;
     }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;

@@ -24,15 +24,24 @@ internal shared class MissingAssemblyReferenceInspector {
     private const MaxHierarchyTraversalDepth int32 = 64
 
     /// Finds a missing assembly reference along [`type`](paramref)'s base-class chain,
-    /// implemented interfaces, or generic arguments.
+    /// implemented interfaces, or generic arguments (memoized per resolver and type).
     internal func TryFindMissingHierarchyReference(
         type Type?,
         references ReferenceResolver?,
         out info MissingAssemblyReferenceInfo
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
-        return type != nil &&
-            TryFindMissingHierarchyReferenceCore(
+        if type == nil {
+            return false
+        }
+        if references != nil && references.MissingHierarchyCache.TryGetValue(type, out var cached) {
+            if cached is {} foundCached {
+                info = foundCached
+                return true
+            }
+            return false
+        }
+        let found = TryFindMissingHierarchyReferenceCore(
             type,
             references,
             HashSet[Type](ReferenceEqualityComparer.Instance),
@@ -40,11 +49,23 @@ internal shared class MissingAssemblyReferenceInspector {
             depth: 0,
             out info
         )
+        if references != nil {
+            references.MissingHierarchyCache.TryAdd(
+                type,
+                if found {
+                    info
+                } else {
+                    default(MissingAssemblyReferenceInfo?)
+                }
+            )
+        }
+        return found
     }
 
     /// Finds a missing assembly reference for [`memberName`](paramref) on [`type`](paramref).
     /// When [`callArgCount`](paramref) is non-negative, inspects accessible unloadable methods
-    /// (or `.ctor`) whose arity accepts the call; otherwise inspects accessible properties,
+    /// (or `.ctor`) whose arity accepts the call (plus fields/properties when
+    /// [`includeDataMembers`](paramref) is true); otherwise inspects accessible properties,
     /// fields, methods, and events. When [`maxLevel`](paramref) is non-null, stops after that level.
     internal func TryFindMissingMemberReference(
         type Type?,
@@ -57,7 +78,9 @@ internal shared class MissingAssemblyReferenceInspector {
         callArgCount int32 = -1,
         explicitTypeArgCount int32 = 0,
         checkHierarchy bool = true,
-        maxLevel Type? = nil
+        maxLevel Type? = nil,
+        exactArityOnly bool = false,
+        includeDataMembers bool = false
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
         if type == nil || string.IsNullOrEmpty(memberName) {
@@ -72,7 +95,6 @@ internal shared class MissingAssemblyReferenceInspector {
         let includeInterfaces = !isStatic &&
             !isConstructor &&
             (effectiveMaxLevel == nil || (type.IsInterface && !ClrTypeUtilities.AreSame(type, effectiveMaxLevel)))
-        let fastSkip = maxLevel != nil || !checkHierarchy
         for level in CollectHierarchyLevels(type, includeInterfaces, effectiveMaxLevel) {
             let allowInternal = canAccessInternalsOf?(level) ?? false
             let allowProtected = canAccessProtectedOf?(level) ?? false
@@ -85,7 +107,8 @@ internal shared class MissingAssemblyReferenceInspector {
                 references,
                 callArgCount,
                 explicitTypeArgCount,
-                fastSkip,
+                exactArityOnly,
+                includeDataMembers,
                 out info
             ) {
                 return true
@@ -168,7 +191,8 @@ internal shared class MissingAssemblyReferenceInspector {
         explicitTypeArgCount int32,
         allowInternal bool,
         references ReferenceResolver?,
-        out info MissingAssemblyReferenceInfo
+        out info MissingAssemblyReferenceInfo,
+        exactArityOnly bool = false
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
         if holderType == nil || string.IsNullOrEmpty(methodName) {
@@ -206,6 +230,7 @@ internal shared class MissingAssemblyReferenceInspector {
                     callArgCount,
                     explicitTypeArgCount,
                     parameterOffset: 1,
+                    exactArityOnly,
                     out var candidateInfo
                 ) {
                     continue
@@ -480,6 +505,69 @@ internal shared class MissingAssemblyReferenceInspector {
         return false
     }
 
+    private func HasCachedUnavailableMember(
+        type Type,
+        memberName string,
+        isStatic bool,
+        allowInternal bool,
+        allowProtected bool,
+        callArgCount int32,
+        includeDataMembers bool
+    ) bool {
+        if HasCachedUnavailableCallable(type, memberName, isStatic, allowInternal, allowProtected) {
+            return true
+        }
+        if callArgCount >= 0 && !includeDataMembers {
+            return false
+        }
+        let flags = ClrMemberVisibility.Widen(
+            BindingFlags.Public | (
+                if isStatic {
+                    BindingFlags.Static
+                } else {
+                    BindingFlags.Instance
+                }
+            ),
+            allowInternal || allowProtected
+        )
+        for p in ClrTypeUtilities.GetUnavailableDeclaredProperties(type, flags) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(p, memberName) &&
+                (
+                ClrMemberVisibility.IsVisible(p, allowInternal) ||
+                    (
+                    allowProtected &&
+                        (
+                        ClrMemberVisibility.GetDerivedVisibleGetter(p, allowInternal) != nil ||
+                            ClrMemberVisibility.GetDerivedVisibleSetter(p, allowInternal) != nil
+                    )
+                )
+            ) {
+                return true
+            }
+        }
+        for f in ClrTypeUtilities.GetUnavailableDeclaredFields(type, flags) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(f, memberName) &&
+                (
+                ClrMemberVisibility.IsVisible(f, allowInternal) ||
+                    (allowProtected && ClrMemberVisibility.IsVisibleFromDerived(f, allowInternal))
+            ) {
+                return true
+            }
+        }
+        if callArgCount < 0 {
+            for e in ClrTypeUtilities.GetUnavailableDeclaredEvents(type, flags) {
+                if ClrTypeUtilities.EmittedMemberNameMatches(e, memberName) &&
+                    (
+                    ClrMemberVisibility.IsVisible(e, allowInternal) ||
+                        (allowProtected && ClrMemberVisibility.IsVisibleFromDerived(e, allowInternal))
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private func TryFindMissingDeclaredMemberReference(
         level Type,
         memberName string,
@@ -489,13 +577,20 @@ internal shared class MissingAssemblyReferenceInspector {
         references ReferenceResolver?,
         callArgCount int32,
         explicitTypeArgCount int32,
-        fastSkipByCache bool,
+        exactArityOnly bool,
+        includeDataMembers bool,
         out info MissingAssemblyReferenceInfo
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
-        if fastSkipByCache &&
-            callArgCount >= 0 &&
-            !HasCachedUnavailableCallable(level, memberName, isStatic, allowInternal, allowProtected) {
+        if !HasCachedUnavailableMember(
+            level,
+            memberName,
+            isStatic,
+            allowInternal,
+            allowProtected,
+            callArgCount,
+            includeDataMembers
+        ) {
             return false
         }
         if !TryOpenTypeDefinition(UnwrapDefinition(level), out var peReader, out var reader, out var typeDef) {
@@ -504,7 +599,7 @@ internal shared class MissingAssemblyReferenceInspector {
         using let owned = peReader
         let scanner = MissingTypeSignatureScanner(references)
         try {
-            if callArgCount < 0 {
+            if callArgCount < 0 || includeDataMembers {
                 for propHandle in typeDef.GetProperties() {
                     let propDef = reader.GetPropertyDefinition(propHandle)
                     let accessors = propDef.GetAccessors()
@@ -521,7 +616,7 @@ internal shared class MissingAssemblyReferenceInspector {
                     }
                     try {
                         let sig = propDef.DecodeSignature[MissingAssemblyReferenceInfo?, int32](scanner, 0)
-                        if TryFirstMissing(sig, out info) {
+                        if (callArgCount < 0 || sig.ParameterTypes.Length == 0) && TryFirstMissing(sig, out info) {
                             return true
                         }
                     } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException { }
@@ -559,6 +654,7 @@ internal shared class MissingAssemblyReferenceInspector {
                     callArgCount,
                     explicitTypeArgCount,
                     parameterOffset: 0,
+                    exactArityOnly,
                     out info
                 ) {
                     return true
@@ -596,6 +692,7 @@ internal shared class MissingAssemblyReferenceInspector {
         callArgCount int32,
         explicitTypeArgCount int32,
         parameterOffset int32,
+        exactArityOnly bool,
         out info MissingAssemblyReferenceInfo
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
@@ -627,7 +724,8 @@ internal shared class MissingAssemblyReferenceInspector {
             totalParamCount,
             callArgCount,
             explicitTypeArgCount,
-            parameterOffset
+            parameterOffset,
+            exactArityOnly: exactArityOnly
         ) {
             return false
         }
@@ -695,7 +793,8 @@ internal shared class MissingAssemblyReferenceInspector {
         callArgCount int32,
         explicitTypeArgCount int32,
         parameterOffset int32 = 0,
-        trailingIgnore int32 = 0
+        trailingIgnore int32 = 0,
+        exactArityOnly bool = false
     ) bool {
         if explicitTypeArgCount > 0 && methodDef.GetGenericParameters().Count != explicitTypeArgCount {
             return false
@@ -703,6 +802,9 @@ internal shared class MissingAssemblyReferenceInspector {
         let effectiveCount = totalParamCount - parameterOffset - trailingIgnore
         if effectiveCount < 0 {
             return false
+        }
+        if exactArityOnly {
+            return callArgCount == effectiveCount
         }
         var optionalCount = 0
         var hasParams = false

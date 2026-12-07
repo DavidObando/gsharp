@@ -493,7 +493,8 @@ internal class MemberLookup {
         methodName string,
         callArgCount int32,
         explicitTypeArgCount int32,
-        out info MissingAssemblyReferenceInfo
+        out info MissingAssemblyReferenceInfo,
+        exactArityOnly bool = false
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
         if string.IsNullOrEmpty(methodName) {
@@ -509,7 +510,8 @@ internal class MemberLookup {
                 explicitTypeArgCount,
                 allowInternal,
                 binderCtx.References,
-                out info
+                out info,
+                exactArityOnly: exactArityOnly
             ) {
                 return true
             }
@@ -1852,6 +1854,35 @@ internal class MemberLookup {
                         return nil
                     }
                 }
+                for unavailableField in ClrTypeUtilities.GetUnavailableDeclaredFields(current, declaredFlags) {
+                    if !ClrTypeUtilities.EmittedMemberNameMatches(unavailableField, name) {
+                        continue
+                    }
+                    let fieldVisible = if levelFromDerived {
+                        ClrMemberVisibility.IsVisibleFromDerived(unavailableField, levelIncludeInternal)
+                    } else {
+                        ClrMemberVisibility.IsVisible(unavailableField, levelIncludeInternal)
+                    }
+                    if fieldVisible {
+                        blockedByUnavailable = true
+                        return nil
+                    }
+                }
+                for unavailableProp in ClrTypeUtilities.GetUnavailableDeclaredProperties(current, declaredFlags) {
+                    if !ClrTypeUtilities.EmittedMemberNameMatches(unavailableProp, name) {
+                        continue
+                    }
+                    let propVisible = if levelFromDerived {
+                        ClrMemberVisibility.GetDerivedVisibleGetter(unavailableProp, levelIncludeInternal) != nil ||
+                            ClrMemberVisibility.GetDerivedVisibleSetter(unavailableProp, levelIncludeInternal) != nil
+                    } else {
+                        ClrMemberVisibility.IsVisible(unavailableProp, levelIncludeInternal)
+                    }
+                    if propVisible {
+                        blockedByUnavailable = true
+                        return nil
+                    }
+                }
             }
             let interfaceFlags = ClrMemberVisibility.Widen(
                 BindingFlags.Public | BindingFlags.Instance,
@@ -1870,6 +1901,20 @@ internal class MemberLookup {
                 for unavailableEvent in ClrTypeUtilities.GetUnavailableDeclaredEvents(iface, interfaceFlags) {
                     if ClrTypeUtilities.EmittedMemberNameMatches(unavailableEvent, name) &&
                         ClrMemberVisibility.IsVisible(unavailableEvent, ifaceIncludeInternal) {
+                        blockedByUnavailable = true
+                        return nil
+                    }
+                }
+                for unavailableProp in ClrTypeUtilities.GetUnavailableDeclaredProperties(iface, interfaceFlags) {
+                    if ClrTypeUtilities.EmittedMemberNameMatches(unavailableProp, name) &&
+                        ClrMemberVisibility.IsVisible(unavailableProp, ifaceIncludeInternal) {
+                        blockedByUnavailable = true
+                        return nil
+                    }
+                }
+                for unavailableField in ClrTypeUtilities.GetUnavailableDeclaredFields(iface, interfaceFlags) {
+                    if ClrTypeUtilities.EmittedMemberNameMatches(unavailableField, name) &&
+                        ClrMemberVisibility.IsVisible(unavailableField, ifaceIncludeInternal) {
                         blockedByUnavailable = true
                         return nil
                     }

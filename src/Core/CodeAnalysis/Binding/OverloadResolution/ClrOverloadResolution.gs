@@ -10,6 +10,7 @@ import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
 import System.Linq
 import System.Reflection
+import System.Runtime.CompilerServices
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis
@@ -886,6 +887,7 @@ internal shared class ClrOverloadResolution {
                 firstMissingRef ??= unprojectableInfo
                 continue
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, missingArgHierarchy)
                 continue
             }
         }
@@ -932,6 +934,7 @@ internal shared class ClrOverloadResolution {
                     firstMissingRef ??= expandedUnprojectableInfo
                     continue
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                    RecordMissingArgHierarchyFromTypes(argTypes, explicitTypeArgs, missingArgHierarchy)
                     continue
                 }
             }
@@ -6437,6 +6440,11 @@ internal shared class ClrOverloadResolution {
                         IsLambdaBodyConvertibleToDelegate(paramTypes[i], argTypes[i]!!, supplementaryInterfaceCheck) {
                         conv = ImplicitConversionKind.DelegateReturnCovariance
                     } else {
+                        if missingArgHierarchy != nil &&
+                            argTypes[i] is {} failedArgType &&
+                            HasHierarchyLoadFailure(failedArgType) {
+                            missingArgHierarchy.Record(failedArgType)
+                        }
                         ok = false
                         break
                     }
@@ -6926,6 +6934,11 @@ internal shared class ClrOverloadResolution {
                     IsErasedGenericParameterSlot(rawCandidate, slot, explicitTypeArgIsGenuine) {
                     conv = ImplicitConversionKind.StructuralProjection
                 } else {
+                    if missingArgHierarchy != nil &&
+                        argTypes[i] is {} failedExpandedArgType &&
+                        HasHierarchyLoadFailure(failedExpandedArgType) {
+                        missingArgHierarchy.Record(failedExpandedArgType)
+                    }
                     return
                 }
             }
@@ -8949,17 +8962,64 @@ internal shared class ClrOverloadResolution {
         return !expanded && argCount >= required && argCount <= effectiveCount
     }
 
+    private let HierarchyLoadFailureCache ConditionalWeakTable[Type, string] = ConditionalWeakTable[Type, string]()
+    private const HierarchyLoadFailedSentinel string = "F"
+    private const HierarchyLoadHealthySentinel string = "H"
+
+    private func RecordMissingArgHierarchyFromTypes(
+        argTypes IReadOnlyList[Type?],
+        explicitTypeArgs IReadOnlyList[Type]?,
+        missingArgHierarchy MissingArgHierarchyBox
+    ) {
+        if missingArgHierarchy.First != nil {
+            return
+        }
+        for argType in argTypes {
+            if argType != nil && HasHierarchyLoadFailure(argType) {
+                missingArgHierarchy.Record(argType)
+                return
+            }
+        }
+        if explicitTypeArgs != nil {
+            for typeArg in explicitTypeArgs {
+                if HasHierarchyLoadFailure(typeArg) {
+                    missingArgHierarchy.Record(typeArg)
+                    return
+                }
+            }
+        }
+    }
+
     private func HasHierarchyLoadFailure(type Type) bool {
+        if type.IsGenericParameter || ClrTypeUtilities.IsUnfinishedEmitType(type) ||
+            ClrTypeUtilities.IsTypeBuilderInstantiation(type) {
+            return false
+        }
+        if HierarchyLoadFailureCache.TryGetValue(type, out var cached) {
+            return object.ReferenceEquals(cached, HierarchyLoadFailedSentinel)
+        }
+        var failed = false
         try {
             var cur Type? = type
-            while cur != nil {
+            while cur != nil && !ClrTypeUtilities.IsUnfinishedEmitType(cur) &&
+                !ClrTypeUtilities.IsTypeBuilderInstantiation(cur) {
                 cur = cur.BaseType
             }
             let _ = type.GetInterfaces()
-            return false
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-            return true
+            failed = true
+        } catch (_ NotSupportedException) {
+            failed = false
         }
+        HierarchyLoadFailureCache.TryAdd(
+            type,
+            if failed {
+                HierarchyLoadFailedSentinel
+            } else {
+                HierarchyLoadHealthySentinel
+            }
+        )
+        return failed
     }
 
     private func GetDeclaredGenericParameterNullability(param Type) ReferenceNullabilityKind {
@@ -10873,7 +10933,8 @@ internal shared class ClrOverloadResolution {
             if bounds.TryGetValue(parameterType.Name, out var existing) {
                 effectiveBounds.SeedExisting(parameterType.Name, existing)
             }
-            let effectiveKind = if argumentType.IsValueType && boundKind == ClrInferenceBoundKind.Upper {
+            let effectiveKind = if ClrTypeUtilities.SafeIsValueType(argumentType) &&
+                boundKind == ClrInferenceBoundKind.Upper {
                 ClrInferenceBoundKind.Exact
             } else {
                 boundKind

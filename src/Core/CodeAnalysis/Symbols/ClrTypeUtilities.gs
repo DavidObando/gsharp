@@ -830,7 +830,8 @@ shared class ClrTypeUtilities {
         type Type,
         name string,
         flags BindingFlags,
-        out blockedByUnavailable bool
+        out blockedByUnavailable bool,
+        isUnavailableBarrier((PropertyInfo) -> bool)? = nil
     ) PropertyInfo? -> SafeGetMember[PropertyInfo](
         type,
         name,
@@ -838,7 +839,8 @@ shared class ClrTypeUtilities {
         (t Type, f BindingFlags) -> t.GetProperty(name, f),
         SafeGetProperties,
         GetUnavailableDeclaredProperties,
-        out blockedByUnavailable
+        out blockedByUnavailable,
+        isUnavailableBarrier
     )
 
     /// Looks up a single field by name tolerantly (issue #338). See
@@ -858,7 +860,8 @@ shared class ClrTypeUtilities {
         type Type?,
         name string,
         flags BindingFlags,
-        out blockedByUnavailable bool
+        out blockedByUnavailable bool,
+        isUnavailableBarrier((FieldInfo) -> bool)? = nil
     ) FieldInfo? -> SafeGetMember[FieldInfo](
         type,
         name,
@@ -866,7 +869,8 @@ shared class ClrTypeUtilities {
         (t Type, f BindingFlags) -> t.GetField(name, f),
         SafeGetFields,
         GetUnavailableDeclaredFields,
-        out blockedByUnavailable
+        out blockedByUnavailable,
+        isUnavailableBarrier
     )
 
     /// Issue #1582: looks up an instance FIELD named [`name`](paramref)
@@ -895,7 +899,16 @@ shared class ClrTypeUtilities {
         if type == nil {
             return nil
         }
-        let field = SafeGetField(type, name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+        let field = SafeGetFieldCore(
+            type,
+            name,
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+            out _,
+            isUnavailableBarrier: (candidate FieldInfo) -> ClrMemberVisibility.IsVisibleFromDerived(
+                candidate,
+                canAccessInternalsOf?(candidate.DeclaringType) == true
+            )
+        )
         let includeInternal = canAccessInternalsOf?(field?.DeclaringType) == true
         if ClrMemberVisibility.IsVisibleFromDerived(field, includeInternal) {
             return field
@@ -925,10 +938,16 @@ shared class ClrTypeUtilities {
         if type == nil {
             return nil
         }
-        let property PropertyInfo? = SafeGetProperty(
+        let property PropertyInfo? = SafeGetPropertyCore(
             type,
             name,
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+            out _,
+            isUnavailableBarrier: (candidate PropertyInfo) -> {
+                let allowInternal = canAccessInternalsOf?(candidate.DeclaringType) == true
+                return ClrMemberVisibility.GetDerivedVisibleGetter(candidate, allowInternal) != nil ||
+                    ClrMemberVisibility.GetDerivedVisibleSetter(candidate, allowInternal) != nil
+            }
         )
         if property == nil || property.GetIndexParameters().Length != 0 {
             return nil
@@ -2094,7 +2113,8 @@ shared class ClrTypeUtilities {
         directLookup(Type, BindingFlags) -> TMember?,
         safeEnumerate(Type, BindingFlags) -> []TMember,
         getUnavailable(Type, BindingFlags) -> []TMember,
-        out blockedByUnavailable bool
+        out blockedByUnavailable bool,
+        isUnavailableBarrier((TMember) -> bool)? = nil
     ) TMember? {
         blockedByUnavailable = false
         if type == nil {
@@ -2112,11 +2132,19 @@ shared class ClrTypeUtilities {
         // lookup: an accessible shadow wins at its own level, and an
         // inaccessible one simply doesn't hide the base member.
         var canonicalBlocked = false
+        let declaredOnly = (flags & BindingFlags.DeclaredOnly) != 0
         let FindCanonical = func () TMember? {
-            for var declaringType Type? = type; declaringType != nil; declaringType = SafeGetBaseType(declaringType) {
+            for var declaringType Type? = type; declaringType != nil; declaringType = if declaredOnly {
+                default(Type?)
+            } else {
+                SafeGetBaseType(declaringType)
+            } {
                 var match TMember? = nil
                 for candidate in safeEnumerate(declaringType, flags | BindingFlags.DeclaredOnly) {
                     if !EmittedMemberNameMatches(candidate, name) {
+                        continue
+                    }
+                    if isUnavailableBarrier != nil && !isUnavailableBarrier(candidate) {
                         continue
                     }
                     if match != nil {
@@ -2128,7 +2156,12 @@ shared class ClrTypeUtilities {
                     return match
                 }
                 for unavailable in getUnavailable(declaringType, flags | BindingFlags.DeclaredOnly) {
-                    if EmittedMemberNameMatches(unavailable, name) && IsUnavailableBarrierMember(unavailable, flags) {
+                    let isBarrier = if isUnavailableBarrier != nil {
+                        isUnavailableBarrier(unavailable)
+                    } else {
+                        IsUnavailableBarrierMember(unavailable, flags)
+                    }
+                    if EmittedMemberNameMatches(unavailable, name) && isBarrier {
                         canonicalBlocked = true
                         return nil
                     }
@@ -2146,7 +2179,9 @@ shared class ClrTypeUtilities {
         }
         try {
             let member TMember? = directLookup(type, flags)
-            if member != nil && CanLoadSignature(member) {
+            if member != nil &&
+                CanLoadSignature(member) &&
+                (isUnavailableBarrier == nil || isUnavailableBarrier(member)) {
                 return member
             }
             let found = FindCanonical()
