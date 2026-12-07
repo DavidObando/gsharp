@@ -6507,23 +6507,12 @@ internal partial class ExpressionBinder {
             resolution.IsExpanded
         )
         if resolution.IsExpanded {
-            let symbolicParamsType = MemberLookup.GetClrMethodParameterTypeSymbol(
-                constraintType,
-                method,
-                parameters.Length - 1
-            )
-            let symbolicParamsElement = if symbolicParamsType is SliceTypeSymbol symbolicParams {
-                symbolicParams.ElementType
-            } else {
-                default(TypeSymbol?)
-            }
             arguments = overloads.ExpandParamsArguments(
                 arguments,
                 parameters,
                 callSyntax,
                 parameterMapping: downstreamMapping,
                 symbolicMethodTypeArgs: symbolicMethodTypeArgs,
-                paramsElementTypeOverride: symbolicParamsElement,
                 method: method,
                 receiverType: constraintType
             )

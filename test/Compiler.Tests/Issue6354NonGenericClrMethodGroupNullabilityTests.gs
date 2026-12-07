@@ -4046,6 +4046,92 @@ Console.WriteLine(Choose(Api.GetRefSlot))
         }
     }
 
+    @Fact
+    func TwoCollectibleAlcs_LiveAdapterModuleDoesNotPinCollectibleTypeArgAlc() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_two_col_alc_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let tpa = TrustedPlatformAssemblies().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+                .ToArray()
+            let tagPath = Path.Combine(tempDir, "CollectibleArgTag.dll")
+            let tagComp = CSharpCompilation.Create(
+                "CollectibleArgTag",
+                []SyntaxTree{CSharpSyntaxTree.ParseText("namespace TagNs2 { public sealed class Tag2 {} }")},
+                tpa,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            )
+            Assert.True(tagComp.Emit(tagPath).Success)
+
+            let pluginPath = Path.Combine(tempDir, "CollectibleGenericPlugin.dll")
+            let pluginLog = Compile(tempDir, "CollectibleGenericPlugin.gs", `package CollectibleGenericPlugin
+import System
+import ObliviousNonGenericControl
+
+public class GenericPluginFactory {
+    shared {
+        public func Make[T]() Func[string] -> LegacyStaticBox[T].Get
+    }
+}
+`, pluginPath, "/target:library", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", pluginLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(pluginPath), "CollectibleGenericPlugin must compile. Log:\n$pluginLog")
+            IlVerifier.Verify(pluginPath, []string{obliviousLibPath})
+
+            let hostPath = Path.Combine(tempDir, "TwoColAlcHost.dll")
+            let escapedPluginPath = pluginPath.Replace("\\", "\\\\")
+            let escapedTagPath = tagPath.Replace("\\", "\\\\")
+            let hostLog = Compile(tempDir, "TwoColAlcHost.gs", `package TwoColAlcHost
+import System
+import System.IO
+import System.Reflection
+import System.Runtime.CompilerServices
+import System.Runtime.Loader
+import ObliviousNonGenericControl
+
+@MethodImpl(MethodImplOptions.NoInlining)
+func InvokeWithCollectibleTag(factoryType Type, tagDllPath string) (WeakTag WeakReference, Result string) {
+    let tagAlc = AssemblyLoadContext("TagAlc2", isCollectible: true)
+    let weakTag = WeakReference(tagAlc, trackResurrection: true)
+    let tagBytes = File.ReadAllBytes(tagDllPath)
+    using let ms = MemoryStream(tagBytes)
+    let tagAsm = tagAlc.LoadFromStream(ms)
+    let tagType = tagAsm.GetType("TagNs2.Tag2")!!
+    let makeMethod = factoryType.GetMethod("Make")!!.MakeGenericMethod([]Type{tagType})
+    let del = cast[Func[string]](makeMethod.Invoke(nil, nil)!!)
+    let res = del()
+    tagAlc.Unload()
+    return (weakTag, res)
+}
+
+let pluginAlc = AssemblyLoadContext("LivePluginAlc", isCollectible: true)
+let pluginBytes = File.ReadAllBytes("` + escapedPluginPath + `")
+using let pms = MemoryStream(pluginBytes)
+let pluginAsm = pluginAlc.LoadFromStream(pms)
+let factoryType = pluginAsm.GetType("CollectibleGenericPlugin.GenericPluginFactory")!!
+
+let (weakTag, res) = InvokeWithCollectibleTag(factoryType, "` + escapedTagPath + `")
+for var i = 0; i < 20 && weakTag.IsAlive; i++ {
+    GC.Collect()
+    GC.WaitForPendingFinalizers()
+    GC.Collect()
+}
+// Keep live collectible plugin assembly alive across the GC assertions.
+let pluginStillAlive = factoryType.Name == "GenericPluginFactory"
+Console.WriteLine("res:" + res + "|tagUnloaded:" + (!weakTag.IsAlive).ToString() + "|pluginLive:" + pluginStillAlive.ToString())
+`, hostPath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", hostLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(hostPath), "TwoColAlcHost must compile. Log:\n$hostLog")
+            IlVerifier.Verify(hostPath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(hostPath)
+            Assert.True(exitCode == 0, "TwoColAlcHost must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"res:Tag2|tagUnloaded:True|pluginLive:True"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 

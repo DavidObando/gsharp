@@ -1081,8 +1081,7 @@ internal partial class OverloadResolver {
                     return true
                 }
                 if targetReturnRefKind != RefKind.None {
-                    return ConversionClassifier.IsClrMethodGroupSlotConversionSafe(selectedReturn, target.ReturnType) &&
-                        ConversionClassifier.IsClrMethodGroupSlotConversionSafe(target.ReturnType, selectedReturn)
+                    return Binder.SameConstraintType(selectedReturn, target.ReturnType)
                 }
                 return ConversionClassifier.IsClrMethodGroupSlotConversionSafe(selectedReturn, target.ReturnType)
             }
