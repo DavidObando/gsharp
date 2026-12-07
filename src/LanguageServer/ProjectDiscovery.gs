@@ -8,6 +8,7 @@ import System
 import System.Collections.Generic
 import System.IO
 import System.Linq
+import System.Text
 import System.Xml.Linq
 import GSharp.Core.CodeAnalysis
 
@@ -94,12 +95,24 @@ shared class ProjectDiscovery {
     ] -> ParseSwitchValuesFromResponseFile(rspPath, "gsanalyzer")
 
     /// Parses `/targetingpack:` lines from an MSBuild-style response file
-    /// (ADR-0208 A5, #6371).
+    /// (ADR-0208 A5, #6371). Relative paths resolve against [`baseDirectory`](paramref)
+    /// when supplied, matching the project directory MSBuild runs from.
     /// @param rspPath Absolute path to the response file.
+    /// @param baseDirectory Project directory used to resolve relative pack roots, or `null`.
     /// @returns Targeting-pack root paths in rsp order; empty if the file cannot be read.
-    internal func ParseTargetingPacksFromResponseFile(rspPath string) IReadOnlyList[
+    internal func ParseTargetingPacksFromResponseFile(rspPath string, baseDirectory string? = nil) IReadOnlyList[
         string
-    ] -> ParseSwitchValuesFromResponseFile(rspPath, "targetingpack")
+    ] {
+        let raw = ParseSwitchValuesFromResponseFile(rspPath, "targetingpack")
+        if string.IsNullOrEmpty(baseDirectory) || raw.Count == 0 {
+            return raw
+        }
+        let resolved = List[string](raw.Count)
+        for path in raw {
+            resolved.Add(ResolvePathAgainstDirectory(path, baseDirectory))
+        }
+        return resolved
+    }
 
     internal func DiscoverReferences(projectFilePath string, projectDir string)(
         References IReadOnlyList[string],
@@ -337,7 +350,7 @@ shared class ProjectDiscovery {
         )
             .First()
         let references = ParseReferencesFromResponseFile(rspPath)
-        let targetingPacks = ParseTargetingPacksFromResponseFile(rspPath)
+        let targetingPacks = ParseTargetingPacksFromResponseFile(rspPath, projectDir)
         return (references, targetingPacks, Path.GetFullPath(rspPath))
     }
 
@@ -392,48 +405,93 @@ shared class ProjectDiscovery {
         }
         let refs = List[string](lines.Length)
         for raw in lines {
-            var trimmed = raw?.Trim()
-            if string.IsNullOrEmpty(trimmed) {
+            let trimmed = raw?.Trim()
+            if string.IsNullOrEmpty(trimmed) || trimmed[0] == '#' {
                 continue
             }
-            // MSBuild on Windows may quote entire switch lines when values contain
-            // spaces (e.g. "/r:C:\Program Files\..."). Strip outer quotes first.
-            if trimmed.Length >= 2 && trimmed[0] == '"' && trimmed[trimmed.Length - 1] == '"' {
-                trimmed = trimmed.Substring(1, trimmed.Length - 2)
-            }
-            if trimmed.Length == 0 || !(trimmed[0] == '/' || trimmed[0] == '-') {
-                continue
-            }
-            var body = trimmed.Substring(1)
-            if trimmed[0] == '-' && body.StartsWith("-", StringComparison.Ordinal) {
-                body = body.Substring(1)
-            }
-            let colon = body.IndexOf(':')
-            let equals = body.IndexOf('=')
-            let separator = if colon < 0 {
-                equals
-            } else if equals < 0 {
-                colon
-            } else {
-                Math.Min(colon, equals)
-            }
-            if separator < 0 {
-                continue
-            }
-            let name = body.Substring(0, separator)
-            if !switchNames.Any(
-                (switchName string) -> string.Equals(name, switchName, StringComparison.OrdinalIgnoreCase)
-            ) {
-                continue
-            }
-            var value = body.Substring(separator + 1).Trim()
-            if value.Length >= 2 && value[0] == '"' && value[value.Length - 1] == '"' {
-                value = value.Substring(1, value.Length - 2)
-            }
-            if value.Length > 0 {
-                refs.Add(value)
+            for token in TokenizeResponseFileLine(trimmed) {
+                if token.Length == 0 || !(token[0] == '/' || token[0] == '-') {
+                    continue
+                }
+                var body = token.Substring(1)
+                if token[0] == '-' && body.StartsWith("-", StringComparison.Ordinal) {
+                    body = body.Substring(1)
+                }
+                let colon = body.IndexOf(':')
+                let equals = body.IndexOf('=')
+                let separator = if colon < 0 {
+                    equals
+                } else if equals < 0 {
+                    colon
+                } else {
+                    Math.Min(colon, equals)
+                }
+                if separator < 0 {
+                    continue
+                }
+                let name = body.Substring(0, separator)
+                if !switchNames.Any(
+                    (switchName string) -> string.Equals(name, switchName, StringComparison.OrdinalIgnoreCase)
+                ) {
+                    continue
+                }
+                let value = body.Substring(separator + 1).Trim()
+                if value.Length > 0 {
+                    refs.Add(value)
+                }
             }
         }
         return refs
+    }
+
+    // Matches GSharp.Compiler.Program.TokenizeResponseFileLine for multi-switch lines,
+    // quoted spans, and doubled quotes ("").
+    private func TokenizeResponseFileLine(line string) List[string] {
+        let tokens = List[string]()
+        if string.IsNullOrEmpty(line) {
+            return tokens
+        }
+        let sb = StringBuilder()
+        var inQuotes = false
+        var hasToken = false
+        for var i = 0; i < line.Length; i++ {
+            let c = line[i]
+            if c == '"' {
+                if inQuotes && i + 1 < line.Length && line[i + 1] == '"' {
+                    sb.Append('"')
+                    hasToken = true
+                    i++
+                } else {
+                    inQuotes = !inQuotes
+                    hasToken = true
+                }
+            } else if !inQuotes && char.IsWhiteSpace(c) {
+                if hasToken {
+                    tokens.Add(sb.ToString())
+                    sb.Clear()
+                    hasToken = false
+                }
+            } else {
+                sb.Append(c)
+                hasToken = true
+            }
+        }
+        if hasToken {
+            tokens.Add(sb.ToString())
+        }
+        return tokens
+    }
+
+    private func ResolvePathAgainstDirectory(path string, baseDirectory string) string {
+        try {
+            if Path.IsPathRooted(path) {
+                return path
+            }
+            return Path.GetFullPath(Path.Combine(baseDirectory, path))
+        } catch (ex Exception) when ex is ArgumentException ||
+            ex is NotSupportedException ||
+            ex is PathTooLongException {
+            return path
+        }
     }
 }

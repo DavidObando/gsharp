@@ -76,6 +76,123 @@ open class Issue6371TargetingPackReplTests {
         Assert.Contains("/targetingpack requires a path", result.StandardError, StringComparison.Ordinal)
     }
 
+    @Fact
+    func EmittedSessionEngine_PacksOnlyWithoutExplicitReferences_PreservesPackPolicyAcrossAnalysisChainingAndReset() {
+        // PR #6436 review: packs-only session must apply pack trust consistently before cell 1, after
+        // chaining submissions, and after Reset(), without host discovery leaking on initial analysis.
+        using let pack = Issue6365TargetingPackFixture()
+        using let engine = EmittedSessionEngine(nil, []string{pack.PackRoot})
+
+        let initialAnalysis = engine.AnalyzeEditor(ReplProbeSource)
+        Assert.Contains(initialAnalysis.Diagnostics, (d EditorDiagnostic) -> d.Severity == 1 && d.Code == "GS0158")
+
+        let initialEval = engine.Evaluate(ReplProbeSource)
+        Assert.True(initialEval.HasError)
+        AssertNarrowingLost(initialEval.Diagnostics)
+
+        let seed = engine.Evaluate("let x = 1")
+        Assert.False(seed.HasError, string.Join("; ", seed.Diagnostics))
+
+        let chainedAnalysis = engine.AnalyzeEditor(ReplProbeSource)
+        Assert.Contains(chainedAnalysis.Diagnostics, (d EditorDiagnostic) -> d.Severity == 1 && d.Code == "GS0158")
+        let chainedEval = engine.Evaluate(ReplProbeSource)
+        Assert.True(chainedEval.HasError)
+        AssertNarrowingLost(chainedEval.Diagnostics)
+
+        engine.Reset()
+
+        let postResetAnalysis = engine.AnalyzeEditor(ReplProbeSource)
+        Assert.Contains(postResetAnalysis.Diagnostics, (d EditorDiagnostic) -> d.Severity == 1 && d.Code == "GS0158")
+        let postResetEval = engine.Evaluate(ReplProbeSource)
+        Assert.True(postResetEval.HasError)
+        AssertNarrowingLost(postResetEval.Diagnostics)
+    }
+
+    @Fact
+    func GsiScript_TransitiveSiblingDependency_ResolvesWithAndWithoutTargetingPack() {
+        using let pack = Issue6365TargetingPackFixture()
+        let depsDir = Path.Combine(pack.Root, "deps")
+        Directory.CreateDirectory(depsDir)
+        let depSrc = Path.Combine(depsDir, "Dep6371.gs")
+        let depDll = Path.Combine(depsDir, "Dep6371.dll")
+        File.WriteAllText(depSrc, `package Dep6371
+
+class DepValue {
+    func GetNumber() int32 -> 7
+}`)
+        let depCompile = Capture(
+            () -> GSharp.Compiler.Program.Main([]string{"/target:library", "/out:" + depDll, depSrc})
+        )
+        Assert.True(depCompile.ExitCode == 0, depCompile.StandardOutput + depCompile.StandardError)
+
+        let midSrc = Path.Combine(depsDir, "Mid6371.gs")
+        let midDll = Path.Combine(depsDir, "Mid6371.dll")
+        File.WriteAllText(midSrc, `package Mid6371
+
+import Dep6371
+
+class MidApi {
+    shared {
+        func Make() DepValue -> DepValue()
+        func Answer() int32 -> Make().GetNumber() * 6
+    }
+}`)
+        let midCompile = Capture(
+            () -> GSharp.Compiler.Program.Main([]string{"/target:library", "/r:" + depDll, "/out:" + midDll, midSrc})
+        )
+        Assert.True(midCompile.ExitCode == 0, midCompile.StandardOutput + midCompile.StandardError)
+
+        // 1) No targeting pack: /r:Mid6371.dll alone must still probe depsDir/Dep6371.dll.
+        let noPackScript = Path.Combine(pack.Root, "no_pack_transitive.gs")
+        File.WriteAllText(noPackScript, `import System
+import Mid6371
+
+let d = MidApi.Make()
+Console.WriteLine(MidApi.Answer())`)
+        let noPackResult = Capture(() -> Program.Main([]string{"/r:" + midDll, noPackScript}))
+        Assert.True(noPackResult.ExitCode == 0, "stderr: ${noPackResult.StandardError}")
+        Assert.Equal("42${Environment.NewLine}", noPackResult.StandardOutput)
+
+        // 2) With targeting pack: /r:Mid6371.dll + pack references + /targetingpack: must resolve Dep6371.dll
+        //    and keep narrowing.
+        let withPackScript = Path.Combine(pack.Root, "with_pack_transitive.gs")
+        File.WriteAllText(withPackScript, `import System
+import System.Diagnostics.CodeAnalysis
+import Mid6371
+
+class Node {
+    var Name string = ""
+}
+
+class Probe {
+    shared {
+        func TryGet(@NotNullWhen(true) out node Node?) bool {
+            node = Node()
+            return true
+        }
+        func Narrowed(other Node, @NotNullWhen(true) out node Node?) bool {
+            if TryGet(out node) {
+                return !object.ReferenceEquals(node, other) && node.Name == ""
+            }
+            return false
+        }
+    }
+}
+
+let d = MidApi.Make()
+var found Node? = nil
+Console.WriteLine(MidApi.Answer().ToString() + ":" + Probe.Narrowed(Node(), out found).ToString())`)
+        let withPackArgs = List[string]{"/r:" + midDll}
+        for reference in pack.ReferencePaths {
+            withPackArgs.Add("/r:" + reference)
+        }
+        withPackArgs.Add("/targetingpack:" + pack.PackRoot)
+        withPackArgs.Add(withPackScript)
+        let withPackResult = Capture(() -> Program.Main(withPackArgs.ToArray()))
+        Assert.True(withPackResult.ExitCode == 0, "stderr: ${withPackResult.StandardError}")
+        Assert.Equal("42:True${Environment.NewLine}", withPackResult.StandardOutput)
+    }
+
     shared {
         private const ReplProbeSource string = `import System.Diagnostics.CodeAnalysis
 

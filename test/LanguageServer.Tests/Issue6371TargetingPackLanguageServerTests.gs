@@ -150,6 +150,119 @@ open class Issue6371TargetingPackLanguageServerTests {
         Assert.Same(first, second)
     }
 
+    @Fact
+    func ParseTargetingPacksFromResponseFile_MatchesGscTokenization() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "issue6371-tok-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let rspPath = Path.Combine(dir, "Sample.rsp")
+            File.WriteAllLines(
+                rspPath,
+                []string{
+                    "# /targetingpack:/commented-out",
+                    "/r:\"/a b/Ref.dll\" /targetingpack:\"/pack one\" --targetingpack=\"/pack \"\"quoted\"\"/two\""
+                }
+            )
+            let packs = ProjectDiscovery.ParseTargetingPacksFromResponseFile(rspPath)
+            Assert.Equal([]string{"/pack one", "/pack \"quoted\"/two"}, packs)
+            let refs = ProjectDiscovery.ParseReferencesFromResponseFile(rspPath)
+            Assert.Equal([]string{"/a b/Ref.dll"}, refs)
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { }
+        }
+    }
+
+    @Fact
+    func DiscoverProject_RelativeTargetingPackPath_ResolvesAgainstProjectDirectory() {
+        using let pack = Issue6365TargetingPackFixture()
+        let (projectPath, _, rspPath) = CreateProjectWithRsp(pack, includeTargetingPack: false)
+        let projectDir = Path.GetDirectoryName(projectPath)!!
+        let relativePack = Path.GetRelativePath(projectDir, pack.PackRoot)
+        Assert.False(Path.IsPathRooted(relativePack))
+        let lines = List[string]()
+        for reference in pack.ReferencePaths {
+            lines.Add("\"/r:" + reference + "\"")
+        }
+        lines.Add("\"/targetingpack:" + relativePack + "\"")
+        File.WriteAllLines(rspPath, lines)
+
+        let unrelatedCwd = Path.Combine(pack.Root, "unrelated-cwd")
+        Directory.CreateDirectory(unrelatedCwd)
+        let originalCwd = Directory.GetCurrentDirectory()
+        Directory.SetCurrentDirectory(unrelatedCwd)
+        try {
+            let discovered DiscoveredProject? = ProjectDiscovery.DiscoverProject(projectPath)
+            Assert.NotNull(discovered)
+            Assert.Equal([]string{Path.GetFullPath(pack.PackRoot)}, discovered!!.TargetingPacks)
+
+            let workspace = WorkspaceState()
+            WorkspaceInitializer.Initialize(workspace, projectDir)
+            let project = workspace.GetProject(projectPath)!!
+            let diagnostics = project.GetCompilation().GetDiagnostics().ToArray()
+            Assert.DoesNotContain(diagnostics, (diagnostic CoreDiagnostic) -> diagnostic.IsError)
+        } finally {
+            Directory.SetCurrentDirectory(originalCwd)
+        }
+    }
+
+    @Fact
+    func ColdStartCache_ReloadAfterClean_RestoresTargetingPackTrust() {
+        using let pack = Issue6365TargetingPackFixture()
+        let (projectPath, _, _) = CreateProjectWithRsp(pack, includeTargetingPack: true)
+        let projectDir = Path.GetDirectoryName(projectPath)!!
+
+        // Warm the project with the .rsp present so .gsproj.lscache is written.
+        let initialWorkspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(initialWorkspace, projectDir)
+        let initialProject = initialWorkspace.GetProject(projectPath)!!
+        Assert.DoesNotContain(initialProject.GetCompilation().GetDiagnostics(), (d CoreDiagnostic) -> d.IsError)
+
+        // Simulate `dotnet clean` by removing obj/ (and its .rsp).
+        Directory.Delete(Path.Combine(projectDir, "obj"), recursive: true)
+
+        // Reload into a fresh workspace; .lscache must restore both references and targeting packs.
+        let reloadedWorkspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(reloadedWorkspace, projectDir)
+        let reloadedProject = reloadedWorkspace.GetProject(projectPath)!!
+        let diagnostics = reloadedProject.GetCompilation().GetDiagnostics().ToArray()
+        Assert.DoesNotContain(diagnostics, (diagnostic CoreDiagnostic) -> diagnostic.IsError)
+
+        // Old v2 .lscache descriptors without [targetingPacks] must be rejected cleanly.
+        let cachePath = ColdStartCache.DescriptorPath(projectPath, "Sample")
+        let v2Text = File.ReadAllText(cachePath).Replace("version=3", "version=2")
+        File.WriteAllText(cachePath, v2Text)
+        Assert.Null(ColdStartCache.TryBootstrapProject(projectPath, "Sample"))
+    }
+
+    @Fact
+    func ProjectState_SameSizeSameTimestampManifestReplacement_InvalidatesCachedResolver() {
+        using let pack = Issue6365TargetingPackFixture()
+        let (projectPath, _, _) = CreateProjectWithRsp(pack, includeTargetingPack: true)
+        let workspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(workspace, Path.GetDirectoryName(projectPath))
+        let project = workspace.GetProject(projectPath)!!
+
+        let initial = project.GetCompilation()
+        Assert.DoesNotContain(initial.GetDiagnostics(), (diagnostic CoreDiagnostic) -> diagnostic.IsError)
+
+        let manifestPath = Path.Combine(pack.PackRoot, "data", "FrameworkList.xml")
+        let originalBytes = File.ReadAllBytes(manifestPath)
+        let originalMtime = File.GetLastWriteTimeUtc(manifestPath)
+        let originalText = File.ReadAllText(manifestPath)
+        let replacedText = originalText.Replace("System.Private.CoreLib", "System.Private.XoreLib")
+        Assert.NotEqual(originalText, replacedText)
+        File.WriteAllText(manifestPath, replacedText)
+        File.SetLastWriteTimeUtc(manifestPath, originalMtime)
+        Assert.Equal(originalBytes.Length, File.ReadAllBytes(manifestPath).Length)
+        Assert.Equal(originalMtime, File.GetLastWriteTimeUtc(manifestPath))
+
+        let afterReplace = project.GetCompilation()
+        Assert.NotSame(initial, afterReplace)
+        AssertNarrowingLost(afterReplace.GetDiagnostics().ToArray())
+    }
+
     shared {
         private func CreateProjectWithRsp(pack Issue6365TargetingPackFixture, includeTargetingPack bool)(
             ProjectPath string,

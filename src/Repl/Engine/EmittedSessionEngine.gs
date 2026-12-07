@@ -334,7 +334,7 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
     private func CreateResolver(paths[]string) ReferenceResolver {
         // ADR-0223 D4: keep the bundled runtime order of gsi (Program.SdkToolsDirectory).
         let runtimeDirectory = Environment.GetEnvironmentVariable("GSHARP_SDK_TOOLS_DIR")
-        if paths.Length > 0 {
+        if paths.Length > 0 || targetingPacks.Count > 0 {
             return ReferenceResolver.WithTargetingPackReferences(
                 ReferenceResolver.ResolveDriverReferencePaths(paths, runtimeDirectory),
                 targetingPacks

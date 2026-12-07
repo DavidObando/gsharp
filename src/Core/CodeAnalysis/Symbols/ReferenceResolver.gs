@@ -3816,17 +3816,28 @@ class ReferenceResolver : IDisposable {
             hostPaths IReadOnlyList[string],
             targetingPacks IEnumerable[string]? = nil
         ) ReferenceResolver {
-            if referencePaths == nil {
-                return Default()
-            }
+            let packs = targetingPacks?.Where((root string) -> !string.IsNullOrWhiteSpace(root)).ToArray() ??
+                Array.Empty[string]()
             let paths = List[string]()
-            for path in referencePaths {
-                if !string.IsNullOrWhiteSpace(path) && File.Exists(path) {
-                    paths.Add(path)
+            if referencePaths != nil {
+                for path in referencePaths {
+                    if !string.IsNullOrWhiteSpace(path) && File.Exists(path) {
+                        paths.Add(path)
+                    }
                 }
             }
-            if paths.Count == 0 {
-                return Default()
+            let fallbackToDefault = paths.Count == 0
+            if fallbackToDefault {
+                if packs.Length == 0 || hostPaths.Count == 0 {
+                    return Default()
+                }
+                // Preserve the supplied targeting-pack policy over default references instead of
+                // falling back to Default() host discovery (#6371).
+                for path in ResolveDriverReferencePaths(Array.Empty[string]()) {
+                    if !string.IsNullOrWhiteSpace(path) && File.Exists(path) {
+                        paths.Add(path)
+                    }
+                }
             }
             // Augment the resolver with the gsc host's trusted platform assemblies
             // as a *fallback*. The resolver registers supplied identities first.
@@ -3836,8 +3847,6 @@ class ReferenceResolver : IDisposable {
             // not enumerate (typical when a user DLL pulls in extra BCL pieces).
             let resolverPaths = List[string](paths)
             resolverPaths.AddRange(hostPaths)
-            let packs = targetingPacks?.Where((root string) -> !string.IsNullOrWhiteSpace(root)).ToArray() ??
-                Array.Empty[string]()
             let resolver = FallbackMetadataAssemblyResolver(
                 paths,
                 hostPaths,
@@ -3866,7 +3875,11 @@ class ReferenceResolver : IDisposable {
                     }
                 } catch (FileNotFoundException) { } catch (BadImageFormatException) { }
             }
-            let explicitAssemblies = ImmutableHashSet.CreateRange[Assembly](ReferenceEqualityComparer.Instance, builder)
+            let explicitAssemblies = if fallbackToDefault {
+                ImmutableHashSet.Create[Assembly](ReferenceEqualityComparer.Instance)
+            } else {
+                ImmutableHashSet.CreateRange[Assembly](ReferenceEqualityComparer.Instance, builder)
+            }
             // ADR-0084 follow-on (issue #724). The user-supplied references
             // frequently sit on top of the BCL — Gsharp.Extensions.dll, for
             // example, surfaces helpers that take System.String / IEnumerable[T]
@@ -3900,7 +3913,7 @@ class ReferenceResolver : IDisposable {
                     break
                 }
             }
-            if userHasNonBcl && !SuppliesDownlevelCoreLibrary(paths, resolver) {
+            if (userHasNonBcl || fallbackToDefault) && !SuppliesDownlevelCoreLibrary(paths, resolver) {
                 for host in fallbackHostPaths {
                     if !IsBclOrRuntimeAssemblyPath(host) {
                         continue

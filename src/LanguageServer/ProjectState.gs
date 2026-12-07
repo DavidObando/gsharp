@@ -7,7 +7,6 @@ package GSharp.LanguageServer
 import System
 import System.Collections.Concurrent
 import System.Collections.Generic
-import System.Globalization
 import System.IO
 import System.Linq
 import GSharp.Core.CodeAnalysis.Compilation
@@ -45,6 +44,7 @@ open class ProjectState {
     private var isDirty bool = true
     private var references IReadOnlyList[string] = Array.Empty[string]()
     private var targetingPacks IReadOnlyList[string] = Array.Empty[string]()
+    private var bootstrappedTargetingPacks IReadOnlyList[string] = Array.Empty[string]()
     private var targetingPackManifestStamps IReadOnlyList[string] = Array.Empty[string]()
     private var referenceSourcePath string?
     private var referenceSourceMtimeUtc DateTime = DateTime.MinValue
@@ -1059,7 +1059,10 @@ open class ProjectState {
         // The .rsp was rewritten by a build — reparse so completion/hover see
         // any newly added or removed PackageReference / ProjectReference / targeting pack.
         let freshRefs = ProjectDiscovery.ParseReferencesFromResponseFile(referenceSourcePath!!)
-        let freshTargetingPacks = ProjectDiscovery.ParseTargetingPacksFromResponseFile(referenceSourcePath!!)
+        let freshTargetingPacks = ProjectDiscovery.ParseTargetingPacksFromResponseFile(
+            referenceSourcePath!!,
+            ProjectDirectory
+        )
         let freshSymbols = ProjectDiscovery.ParseConditionalSymbolsFromResponseFile(referenceSourcePath!!)
         referenceSourceMtimeUtc = currentMtime
         SetConditionalSymbols_NoLock(freshSymbols)
@@ -1068,6 +1071,7 @@ open class ProjectState {
         if refsChanged || packsChanged {
             references = freshRefs
             targetingPacks = freshTargetingPacks
+            bootstrappedTargetingPacks = Array.Empty[string]()
             targetingPackManifestStamps = ComputeTargetingPackManifestStamps(targetingPacks)
             DetachCurrentCompilation_NoLock()
             CollectDetachedResolver_NoLock(retiredResolvers)
@@ -1076,7 +1080,12 @@ open class ProjectState {
     }
 
     private func RefreshTargetingPackManifests_NoLock(retiredResolvers List[RetirableReferenceResolver]) {
-        let currentStamps = ComputeTargetingPackManifestStamps(targetingPacks)
+        let activePacks = if targetingPacks.Count > 0 {
+            targetingPacks
+        } else {
+            bootstrappedTargetingPacks
+        }
+        let currentStamps = ComputeTargetingPackManifestStamps(activePacks)
         if !ReferenceListsEqual(targetingPackManifestStamps, currentStamps) {
             targetingPackManifestStamps = currentStamps
             DetachCurrentCompilation_NoLock()
@@ -1097,20 +1106,21 @@ open class ProjectState {
         retiredResolvers List[RetirableReferenceResolver]
     ) RetirableReferenceResolver? {
         var effectiveReferences = references
+        var effectiveTargetingPacks = targetingPacks
+        var usedBootstrappedPacks = false
         if effectiveReferences.Count == 0 {
             // ADR-0107: no `.rsp` (fresh clone, or after `dotnet clean` — the
             // `.rsp` lives in the gitignored `obj/`). Try to bootstrap the
-            // reference set from a previously-written `.lscache` so the LSP can
-            // still resolve imported types without first building. The cache
-            // re-validates every DLL (exists + size:mtime) before returning; any
-            // missing/changed reference falls back to today's empty/degraded
-            // behavior (over-invalidation is always safe).
-            let bootstrapped IReadOnlyList[string]? = ColdStartCache.TryBootstrapReferences(
-                ProjectFilePath,
-                AssemblyName ?? string.Empty
-            )
-            if bootstrapped != nil && bootstrapped.Count > 0 {
-                effectiveReferences = bootstrapped
+            // reference set and targeting packs from a previously-written `.lscache`
+            // so the LSP can resolve imported types and framework effect trust without
+            // first building. Every DLL and pack manifest is re-validated before use.
+            let bootstrapped = ColdStartCache.TryBootstrapProject(ProjectFilePath, AssemblyName ?? string.Empty)
+            if bootstrapped != nil && bootstrapped.References.Count > 0 {
+                effectiveReferences = bootstrapped.References
+                if effectiveTargetingPacks.Count == 0 && bootstrapped.TargetingPacks.Count > 0 {
+                    effectiveTargetingPacks = bootstrapped.TargetingPacks
+                    usedBootstrappedPacks = true
+                }
             }
         }
         if effectiveReferences.Count == 0 {
@@ -1129,8 +1139,14 @@ open class ProjectState {
             return cachedResolver!!
         }
         CollectDetachedResolver_NoLock(retiredResolvers)
-        let built = ReferenceResolver.WithTargetingPackReferences(effectiveReferences, targetingPacks)
-        WarmOrSeedColdStartCache_NoLock(built, effectiveReferences)
+        if usedBootstrappedPacks {
+            bootstrappedTargetingPacks = effectiveTargetingPacks
+            targetingPackManifestStamps = ComputeTargetingPackManifestStamps(effectiveTargetingPacks)
+        } else {
+            bootstrappedTargetingPacks = Array.Empty[string]()
+        }
+        let built = ReferenceResolver.WithTargetingPackReferences(effectiveReferences, effectiveTargetingPacks)
+        WarmOrSeedColdStartCache_NoLock(built, effectiveReferences, effectiveTargetingPacks)
         cachedResolver = RetirableReferenceResolver(built)
         resolverReferences = references
         resolverTargetingPacks = targetingPacks
@@ -1143,6 +1159,7 @@ open class ProjectState {
         cachedResolver = nil
         resolverReferences = nil
         resolverTargetingPacks = nil
+        bootstrappedTargetingPacks = Array.Empty[string]()
         UpdateBoundStateHint_NoLock()
         return detached
     }
@@ -1166,13 +1183,14 @@ open class ProjectState {
     // whole reference closure on this cold start. On any miss/mismatch/corruption
     // the resolver stays cold: we build the index once (work the cold path needs
     // anyway), adopt it for this session, and write it for next time. The
-    // fingerprint is `.rsp`-independent (reference set + source fingerprint + TFM
-    // + versions), so a cache written from a bootstrapped reference set is itself
-    // reusable. Every step is best-effort — a cache error must never disturb the
-    // LSP, so the resolver simply falls back to its eager type-name index.
+    // fingerprint is `.rsp`-independent (reference set + targeting packs + source
+    // fingerprint + TFM + versions), so a cache written from a bootstrapped reference
+    // set is itself reusable. Every step is best-effort — a cache error must never
+    // disturb the LSP, so the resolver simply falls back to its eager type-name index.
     private func WarmOrSeedColdStartCache_NoLock(
         resolver ReferenceResolver?,
-        effectiveReferences IReadOnlyList[string]
+        effectiveReferences IReadOnlyList[string],
+        effectiveTargetingPacks IReadOnlyList[string]
     ) {
         if resolver == nil || ColdStartCache.Disabled {
             return
@@ -1186,7 +1204,8 @@ open class ProjectState {
                 effectiveReferences,
                 referenceSourcePath ?? string.Empty,
                 sourceFingerprint,
-                TargetFramework ?? string.Empty
+                TargetFramework ?? string.Empty,
+                effectiveTargetingPacks
             )
             if cached != nil && resolver.TryUseMetadataIndex(cached) {
                 return
@@ -1200,7 +1219,8 @@ open class ProjectState {
                 referenceSourcePath,
                 sourceFingerprint,
                 TargetFramework,
-                fresh
+                fresh,
+                effectiveTargetingPacks
             )
         } catch (Exception) {
             // Defence in depth: the cache is a performance optimization only. On
@@ -1278,26 +1298,7 @@ open class ProjectState {
             }
             let stamps = [packs.Count]string
             for var i = 0; i < packs.Count; i++ {
-                let pack = packs[i]
-                if string.IsNullOrWhiteSpace(pack) {
-                    stamps[i] = "empty"
-                    continue
-                }
-                try {
-                    let manifest = FileInfo(Path.Combine(pack, "data", "FrameworkList.xml"))
-                    if !manifest.Exists {
-                        stamps[i] = "missing"
-                    } else {
-                        stamps[i] = manifest.Length.ToString(CultureInfo.InvariantCulture) +
-                            ":" +
-                            manifest.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture)
-                    }
-                } catch (ex Exception) when ex is IOException ||
-                    ex is UnauthorizedAccessException ||
-                    ex is ArgumentException ||
-                    ex is NotSupportedException {
-                    stamps[i] = "unreadable"
-                }
+                stamps[i] = ColdStartCache.ComputeTargetingPackManifestStamp(packs[i])
             }
             return stamps
         }

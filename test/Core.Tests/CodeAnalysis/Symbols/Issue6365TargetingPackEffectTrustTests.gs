@@ -127,6 +127,34 @@ open class Issue6365TargetingPackEffectTrustTests {
         Assert.DoesNotContain(diagnostics, (diagnostic Diagnostic) -> diagnostic.IsError)
     }
 
+    @Fact
+    func WithTargetingPackReferences_NullOrEmptyReferencesWithPacks_PreservesPackPolicy() {
+        // PR #6436 review: when referencePaths is null or empty, non-empty targetingPacks must still govern
+        // trust over default references instead of silently falling back to host discovery.
+        using let pack = Issue6365TargetingPackFixture()
+        for references in[]IEnumerable[string]? {nil, Array.Empty[string]()} {
+            let diagnostics = Compile(
+                ReferenceResolver.WithTargetingPackReferences(references, []string{pack.PackRoot})
+            )
+            AssertNarrowingLost(diagnostics)
+        }
+        // Positive control: a pack that lists the actual host runtime images trusts them.
+        let hostPackRoot = System.IO.Path.Combine(pack.Root, "host-pack")
+        let hostRefFolder = "ref/net${Environment.Version.Major}.0"
+        let hostRefDir = System.IO.Path.Combine(hostPackRoot, hostRefFolder)
+        System.IO.Directory.CreateDirectory(hostRefDir)
+        for source in pack.HostReferencePaths {
+            System.IO.File.Copy(source, System.IO.Path.Combine(hostRefDir, System.IO.Path.GetFileName(source)))
+        }
+        Issue6365TargetingPackFixture.WriteManifest(
+            hostPackRoot,
+            Issue6365TargetingPackFixture.CopiedNames,
+            hostRefFolder
+        )
+        let trusted = Compile(ReferenceResolver.WithTargetingPackReferences(nil, []string{hostPackRoot}))
+        Assert.DoesNotContain(trusted, (diagnostic Diagnostic) -> diagnostic.IsError)
+    }
+
     shared {
         private func Compile(references ReferenceResolver) IReadOnlyList[Diagnostic] {
             using let compilation = Compilation(

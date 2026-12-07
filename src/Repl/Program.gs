@@ -9,6 +9,8 @@ import System.Collections.Generic
 import System.Diagnostics.CodeAnalysis
 import System.IO
 import System.Linq
+import System.Reflection.Metadata
+import System.Reflection.PortableExecutable
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Execution
 import GSharp.Core.CodeAnalysis.Symbols
@@ -215,15 +217,25 @@ shared class Program {
     private func RunScript(scriptPath string, references List[string], targetingPacks List[string]) int32 {
         let tree = SyntaxTree.Load(scriptPath)
         let effectiveReferences = ReferenceResolver.ResolveDriverReferencePaths(references, SdkToolsDirectory())
-        using let resolver = if references.Count > 0 || targetingPacks.Count > 0 {
-            ReferenceResolver.WithTargetingPackReferences(effectiveReferences, targetingPacks)
+        let transitiveSiblings = ResolveTransitiveSiblingDependencies(references)
+        let runtimeReferences = effectiveReferences
+            .Concat(transitiveSiblings)
+            .Where((path string) -> !IsReferenceOrCoreAssembly(path))
+            .ToArray()
+        using let resolver = if targetingPacks.Count > 0 || RequiresMetadataLoader(references) {
+            let fallbackPaths = if transitiveSiblings.Count > 0 {
+                transitiveSiblings.Concat(ReferenceResolver.HostTrustedPlatformAssemblyPaths()).ToArray()
+            } else {
+                ReferenceResolver.HostTrustedPlatformAssemblyPaths()
+            }
+            ReferenceResolver.WithReferences(effectiveReferences, fallbackPaths, targetingPacks)
         } else {
             ReferenceResolver.WithRuntimeReferences(effectiveReferences)
         }
         let compilation = Compilation(resolver, tree)
         var result EmittedProgramResult
         try {
-            result = EmittedProgramHost.Run(compilation, effectiveReferences)
+            result = EmittedProgramHost.Run(compilation, runtimeReferences)
         } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
             return ReportUnhandledException(ex)
         }
@@ -300,5 +312,121 @@ shared class Program {
         name = body.Substring(0, separator)
         value = body.Substring(separator + 1)
         return true
+    }
+
+    // CoreLib and reference assemblies cannot load into a collectible runtime AssemblyLoadContext, so
+    // scripts supplying them must bind through MetadataLoadContext even without /targetingpack:.
+    private func RequiresMetadataLoader(references IReadOnlyList[string]) bool {
+        for path in references {
+            if IsReferenceOrCoreAssembly(path) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func IsReferenceOrCoreAssembly(path string) bool {
+        if string.IsNullOrWhiteSpace(path) || !File.Exists(path) {
+            return false
+        }
+        try {
+            using let stream = File.OpenRead(path)
+            using let pe = PEReader(stream)
+            if !pe.HasMetadata {
+                return false
+            }
+            let reader = pe.GetMetadataReader()
+            if !reader.IsAssembly {
+                return false
+            }
+            let asmName = reader.GetString(reader.GetAssemblyDefinition().Name)
+            if string.Equals(asmName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) {
+                return true
+            }
+            for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
+                let attr = reader.GetCustomAttribute(handle)
+                var ns = string.Empty
+                var typeName = string.Empty
+                if attr.Constructor.Kind == HandleKind.MemberReference {
+                    let member = reader.GetMemberReference(cast[MemberReferenceHandle](attr.Constructor))
+                    if member.Parent.Kind == HandleKind.TypeReference {
+                        let typeRef = reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent))
+                        ns = reader.GetString(typeRef.Namespace)
+                        typeName = reader.GetString(typeRef.Name)
+                    }
+                }
+                if ns == "System.Runtime.CompilerServices" && typeName == "ReferenceAssemblyAttribute" {
+                    return true
+                }
+            }
+        } catch (IOException) { } catch (BadImageFormatException) { } catch (UnauthorizedAccessException) { }
+        return false
+    }
+
+    // Probes sibling directories of explicit /r: assemblies for transitive dependencies so script mode
+    // preserves transitive resolution under both runtime and metadata loaders (#6371).
+    private func ResolveTransitiveSiblingDependencies(references IReadOnlyList[string]) IReadOnlyList[string] {
+        if references.Count == 0 {
+            return Array.Empty[string]()
+        }
+        let knownNames = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        let probeDirs = List[string]()
+        let seenDirs = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        let queue = Queue[string]()
+        let visitedPaths = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        for path in references {
+            if string.IsNullOrWhiteSpace(path) || !File.Exists(path) {
+                continue
+            }
+            let fullPath = Path.GetFullPath(path)
+            let fileName = Path.GetFileNameWithoutExtension(fullPath)
+            if !string.IsNullOrEmpty(fileName) {
+                knownNames.Add(fileName)
+            }
+            if IsReferenceOrCoreAssembly(fullPath) {
+                continue
+            }
+            if visitedPaths.Add(fullPath) {
+                queue.Enqueue(fullPath)
+            }
+            let dir = Path.GetDirectoryName(fullPath)
+            if !string.IsNullOrEmpty(dir) && seenDirs.Add(dir) {
+                probeDirs.Add(dir)
+            }
+        }
+        let siblings = List[string]()
+        while queue.Count > 0 {
+            let current = queue.Dequeue()
+            try {
+                using let stream = File.OpenRead(current)
+                using let pe = PEReader(stream)
+                if !pe.HasMetadata {
+                    continue
+                }
+                let reader = pe.GetMetadataReader()
+                for refHandle in reader.AssemblyReferences {
+                    let refName = reader.GetString(reader.GetAssemblyReference(refHandle).Name)
+                    if string.IsNullOrEmpty(refName) || knownNames.Contains(refName) {
+                        continue
+                    }
+                    for dir in probeDirs {
+                        let candidate = Path.Combine(dir, refName + ".dll")
+                        if File.Exists(candidate) {
+                            let fullCandidate = Path.GetFullPath(candidate)
+                            if IsReferenceOrCoreAssembly(fullCandidate) {
+                                continue
+                            }
+                            knownNames.Add(refName)
+                            if visitedPaths.Add(fullCandidate) {
+                                siblings.Add(fullCandidate)
+                                queue.Enqueue(fullCandidate)
+                            }
+                            break
+                        }
+                    }
+                }
+            } catch (IOException) { } catch (BadImageFormatException) { } catch (UnauthorizedAccessException) { }
+        }
+        return siblings
     }
 }
