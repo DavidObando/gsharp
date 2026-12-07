@@ -1117,7 +1117,9 @@ internal partial class ExpressionBinder {
             fromDerivedType: allowProtectedIndexer
         )
         if outcome != ClrIndexerResolutionOutcome.Resolved || indexer == nil {
-            if !allowProtectedIndexer && memberLookup.TryResolveClrIndexer(
+            if !allowProtectedIndexer &&
+                outcome != ClrIndexerResolutionOutcome.MissingAssemblyReference &&
+                memberLookup.TryResolveClrIndexer(
                 target.Type,
                 clrTarget,
                 boundArgs,

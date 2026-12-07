@@ -891,30 +891,100 @@ shared class ClrTypeUtilities {
     /// @param canAccessInternalsOf Optional predicate that decides friend-internal access for the returned
     /// field's declaring type.
     /// @returns The matching visible inherited field, or `null` when none is found.
+    /// Walks [`type`](paramref) most-derived-first for an inherited instance property or field
+    /// visible to a derived type (`public`, `protected`, `protected internal`, or friend-visible
+    /// `internal`), stopping if a more-derived level declares an accessible member of either kind
+    /// (loaded or unavailable) so cross-kind shadowing blocks base members (#6425).
+    internal func SafeLookupVisibleInheritedInstancePropertyOrField(
+        type Type?,
+        name string,
+        canAccessInternalsOf((Type?) -> bool)? = nil
+    ) MemberInfo? {
+        if type == nil {
+            return nil
+        }
+        let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        for var declaringType Type? = type; declaringType != nil; declaringType = SafeGetBaseType(declaringType) {
+            let allowInternal = canAccessInternalsOf?(declaringType) == true
+            var propMatch PropertyInfo? = nil
+            var propAmbiguous = false
+            for candidate in SafeGetProperties(declaringType, flags) {
+                if !EmittedMemberNameMatches(candidate, name) || candidate.GetIndexParameters().Length != 0 {
+                    continue
+                }
+                if ClrMemberVisibility.GetDerivedVisibleGetter(candidate, allowInternal) == nil &&
+                    ClrMemberVisibility.GetDerivedVisibleSetter(candidate, allowInternal) == nil {
+                    continue
+                }
+                if propMatch != nil {
+                    propAmbiguous = true
+                    break
+                }
+                propMatch = candidate
+            }
+            if propAmbiguous {
+                return nil
+            }
+            var fieldMatch FieldInfo? = nil
+            var fieldAmbiguous = false
+            for candidate in SafeGetFields(declaringType, flags) {
+                if !EmittedMemberNameMatches(candidate, name) || !ClrMemberVisibility.IsVisibleFromDerived(
+                    candidate,
+                    allowInternal
+                ) {
+                    continue
+                }
+                if fieldMatch != nil {
+                    fieldAmbiguous = true
+                    break
+                }
+                fieldMatch = candidate
+            }
+            if fieldAmbiguous {
+                return nil
+            }
+            if propMatch != nil && fieldMatch != nil {
+                return nil
+            }
+            if propMatch != nil {
+                return propMatch
+            }
+            if fieldMatch != nil {
+                return fieldMatch
+            }
+            for unavailable in GetUnavailableDeclaredProperties(declaringType, flags) {
+                if !EmittedMemberNameMatches(unavailable, name) {
+                    continue
+                }
+                var isIndexer = false
+                try {
+                    isIndexer = unavailable.GetIndexParameters().Length != 0
+                } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
+                if isIndexer {
+                    continue
+                }
+                if ClrMemberVisibility.GetDerivedVisibleGetter(unavailable, allowInternal) != nil ||
+                    ClrMemberVisibility.GetDerivedVisibleSetter(unavailable, allowInternal) != nil {
+                    return nil
+                }
+            }
+            for unavailable in GetUnavailableDeclaredFields(declaringType, flags) {
+                if EmittedMemberNameMatches(unavailable, name) && ClrMemberVisibility.IsVisibleFromDerived(
+                    unavailable,
+                    allowInternal
+                ) {
+                    return nil
+                }
+            }
+        }
+        return nil
+    }
+
     func SafeGetInheritedInstanceField(
         type Type?,
         name string,
         canAccessInternalsOf((Type?) -> bool)? = nil
-    ) FieldInfo? {
-        if type == nil {
-            return nil
-        }
-        let field = SafeGetFieldCore(
-            type,
-            name,
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
-            out _,
-            isUnavailableBarrier: (candidate FieldInfo) -> ClrMemberVisibility.IsVisibleFromDerived(
-                candidate,
-                canAccessInternalsOf?(candidate.DeclaringType) == true
-            )
-        )
-        let includeInternal = canAccessInternalsOf?(field?.DeclaringType) == true
-        if ClrMemberVisibility.IsVisibleFromDerived(field, includeInternal) {
-            return field
-        }
-        return nil
-    }
+    ) FieldInfo? -> SafeLookupVisibleInheritedInstancePropertyOrField(type, name, canAccessInternalsOf) as FieldInfo
 
     /// Issue #1582: looks up a non-indexer instance PROPERTY named
     /// [`name`](paramref) inherited from [`type`](paramref) (a
@@ -934,31 +1004,11 @@ shared class ClrTypeUtilities {
         type Type?,
         name string,
         canAccessInternalsOf((Type?) -> bool)? = nil
-    ) PropertyInfo? {
-        if type == nil {
-            return nil
-        }
-        let property PropertyInfo? = SafeGetPropertyCore(
-            type,
-            name,
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
-            out _,
-            isUnavailableBarrier: (candidate PropertyInfo) -> {
-                let allowInternal = canAccessInternalsOf?(candidate.DeclaringType) == true
-                return ClrMemberVisibility.GetDerivedVisibleGetter(candidate, allowInternal) != nil ||
-                    ClrMemberVisibility.GetDerivedVisibleSetter(candidate, allowInternal) != nil
-            }
-        )
-        if property == nil || property.GetIndexParameters().Length != 0 {
-            return nil
-        }
-        let includeInternal = canAccessInternalsOf?(property.DeclaringType) == true
-        if ClrMemberVisibility.GetDerivedVisibleGetter(property, includeInternal) != nil ||
-            ClrMemberVisibility.GetDerivedVisibleSetter(property, includeInternal) != nil {
-            return property
-        }
-        return nil
-    }
+    ) PropertyInfo? -> SafeLookupVisibleInheritedInstancePropertyOrField(
+        type,
+        name,
+        canAccessInternalsOf
+    ) as PropertyInfo
 
     /// Looks up a single event by name tolerantly (issue #338). See
     /// (cref:SafeGetProperty) for the tolerance contract.

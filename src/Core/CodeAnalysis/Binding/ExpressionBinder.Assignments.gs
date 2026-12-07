@@ -955,6 +955,20 @@ internal partial class ExpressionBinder {
                         staticContainerType: nil
                     )
                 }
+                if TryReportMissingAssemblyReferenceForMember(
+                    memberIdentifier.Location,
+                    inheritedBaseClr,
+                    propertyName,
+                    isStatic: false,
+                    canAccessProtectedOf: (decl Type?) -> IsFamilyAccessibleClrMember(
+                        decl,
+                        BoundVariableExpression(anchor, receiverLocal)
+                    ),
+                    checkHierarchy: true
+                ) {
+                    let _ = BindExpression(valueSyntax)
+                    return nil
+                }
             }
             Diagnostics.ReportUnableToFindMember(
                 memberIdentifier.Location,
@@ -1913,6 +1927,17 @@ internal partial class ExpressionBinder {
                         inhTargetSymbol,
                         staticContainerType: nil
                     )
+                }
+                if TryReportMissingAssemblyReferenceForMember(
+                    syntax.FieldIdentifier.Location,
+                    inheritedBaseClr,
+                    memberName,
+                    isStatic: false,
+                    canAccessProtectedOf: (decl Type?) -> IsFamilyAccessibleClrMember(decl, assignmentReceiver),
+                    checkHierarchy: true
+                ) {
+                    let _ = BindExpression(syntax.Value)
+                    return BoundErrorExpression(nil)
                 }
             }
             if TryBindImportedExtensionPropertyAssignment(
@@ -3569,6 +3594,18 @@ internal partial class ExpressionBinder {
                 let _ = BindExpression(syntax.Value)
                 return BoundErrorExpression(nil)
             }
+            if includeInherited &&
+                TryReportMissingAssemblyReferenceForMember(
+                memberNameSyntax.IdentifierToken.Location,
+                clrReceiverType,
+                memberName,
+                isStatic: false,
+                canAccessProtectedOf: (decl Type?) -> IsFamilyAccessibleClrMember(decl, boundReceiver),
+                checkHierarchy: true
+            ) {
+                let _ = BindExpression(syntax.Value)
+                return BoundErrorExpression(nil)
+            }
             return nil
         }
         if TryReportProtectedClrInstanceDataMemberRead(
@@ -5126,6 +5163,17 @@ internal partial class ExpressionBinder {
                         inhTargetSymbol,
                         staticContainerType: nil
                     )
+                }
+                if TryReportMissingAssemblyReferenceForMember(
+                    syntax.FieldIdentifier.Location,
+                    inheritedBaseClr,
+                    fieldName,
+                    isStatic: false,
+                    canAccessProtectedOf: (decl Type?) -> IsFamilyAccessibleClrMember(decl, receiver),
+                    checkHierarchy: true
+                ) {
+                    let _ = BindExpression(syntax.Value)
+                    return BoundErrorExpression(nil)
                 }
             }
             if TryBindImportedExtensionPropertyAssignment(

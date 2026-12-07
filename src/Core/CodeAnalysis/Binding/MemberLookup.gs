@@ -30,7 +30,8 @@ internal enum ClrIndexerResolutionOutcome {
     NoneFound,
     NoneApplicable,
     Ambiguous,
-    Resolved
+    Resolved,
+    MissingAssemblyReference
 }
 
 /// Holds the resolved CLR protocol members for a synchronous `for` range collection (#6331).
@@ -162,6 +163,8 @@ internal class MemberLookup {
     /// @param targetType The symbolic receiver type used to recover
     /// same-compilation generic arguments from the erased CLR shape.
     /// @param clrTarget The CLR receiver type whose indexers to probe.
+    internal prop LastMissingIndexerReference MissingAssemblyReferenceInfo?
+
     /// @param boundArguments The pre-bound index argument expressions.
     /// @param indexer The matching (cref:PropertyInfo), on success.
     /// @param resolvedArguments The arguments in parameter order, including omitted optional defaults.
@@ -176,6 +179,7 @@ internal class MemberLookup {
     ) ClrIndexerResolutionOutcome {
         indexer = nil
         resolvedArguments = default(ImmutableArray[BoundExpression])
+        this.LastMissingIndexerReference = nil
         let properties = CollectVisibleClrIndexers(targetType, clrTarget, fromDerivedType)
         if properties.Length == 0 {
             return ClrIndexerResolutionOutcome.NoneFound
@@ -198,6 +202,7 @@ internal class MemberLookup {
         }
         if hasSymbolicArgument || hasSetOnlyIndexer {
             let applicable = List[(Property PropertyInfo, ParameterTypes ImmutableArray[TypeSymbol])]()
+            var missingSymbolicArg MissingAssemblyReferenceInfo? = nil
             for property in properties {
                 let parameters = property.GetIndexParameters()
                 var hasRequiredOmittedParameter = false
@@ -243,6 +248,15 @@ internal class MemberLookup {
                     }
                     let conversion = ClassifySymbolicIndexerConversion(boundArguments[i], parameterType)
                     if !conversion.IsImplicit {
+                        if missingSymbolicArg == nil &&
+                            boundArguments[i].Type?.ClrType is {} symArgClr &&
+                            MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                            symArgClr,
+                            this.binderCtx.References,
+                            out var foundSymMissing
+                        ) {
+                            missingSymbolicArg = foundSymMissing
+                        }
                         candidateApplicable = false
                         break
                     }
@@ -250,6 +264,10 @@ internal class MemberLookup {
                 if candidateApplicable {
                     applicable.Add((property, parameterTypes.MoveToImmutable()))
                 }
+            }
+            if missingSymbolicArg is {} foundSymMissingRef {
+                this.LastMissingIndexerReference = foundSymMissingRef
+                return ClrIndexerResolutionOutcome.MissingAssemblyReference
             }
             if applicable.Count != 0 {
                 var winnerProperty PropertyInfo? = nil
@@ -350,6 +368,28 @@ internal class MemberLookup {
             }
         )
         if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved {
+            if resolution.MissingAssemblyReference is {} missingIndexerRef {
+                this.LastMissingIndexerReference = missingIndexerRef
+                return ClrIndexerResolutionOutcome.MissingAssemblyReference
+            }
+            if resolution.MissingConstraintMethod != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                resolution.MissingConstraintMethod,
+                this.binderCtx.References,
+                out var missingIndexerConstraint
+            ) {
+                this.LastMissingIndexerReference = missingIndexerConstraint
+                return ClrIndexerResolutionOutcome.MissingAssemblyReference
+            }
+            if resolution.MissingArgumentHierarchyType != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                resolution.MissingArgumentHierarchyType,
+                this.binderCtx.References,
+                out var missingIndexerArg
+            ) {
+                this.LastMissingIndexerReference = missingIndexerArg
+                return ClrIndexerResolutionOutcome.MissingAssemblyReference
+            }
             return if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
                 ClrIndexerResolutionOutcome.Ambiguous
             } else {

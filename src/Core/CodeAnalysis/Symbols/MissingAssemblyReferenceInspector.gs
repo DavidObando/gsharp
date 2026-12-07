@@ -717,20 +717,70 @@ internal shared class MissingAssemblyReferenceInspector {
         if !foundMissing {
             return false
         }
-        if callArgCount >= 0 &&
-            !MethodArityAcceptsCall(
-            reader,
-            methodDef,
-            totalParamCount,
-            callArgCount,
-            explicitTypeArgCount,
-            parameterOffset,
-            exactArityOnly: exactArityOnly
-        ) {
-            return false
+        if callArgCount >= 0 {
+            let hiddenTrailing = if HasHiddenSuspensionContextParameter(reader, methodDef, totalParamCount) {
+                1
+            } else {
+                0
+            }
+            if !MethodArityAcceptsCall(
+                reader,
+                methodDef,
+                totalParamCount,
+                callArgCount,
+                explicitTypeArgCount,
+                parameterOffset,
+                trailingIgnore: hiddenTrailing,
+                exactArityOnly: exactArityOnly
+            ) {
+                return false
+            }
         }
         info = missing
         return true
+    }
+
+    /// Mirrors `ImportedFunctionSymbol.HasHiddenContextParameter`: returns true when a
+    /// `[Gsharp.Concurrency.Suspending]` method ends with the validated hidden
+    /// `Gsharp.Concurrency.Context` parameter named `<>ctx` (#6425).
+    private func HasHiddenSuspensionContextParameter(
+        reader MetadataReader,
+        methodDef MethodDefinition,
+        totalParamCount int32
+    ) bool {
+        if totalParamCount <= 0 ||
+            !HasAttributeInMetadata(
+            reader,
+            methodDef.GetCustomAttributes(),
+            "Gsharp.Concurrency",
+            "SuspendingAttribute"
+        ) {
+            return false
+        }
+        var lastParamHasHiddenName = false
+        for paramHandle in methodDef.GetParameters() {
+            let param = reader.GetParameter(paramHandle)
+            if param.SequenceNumber == totalParamCount {
+                lastParamHasHiddenName = reader.StringComparer.Equals(
+                    param.Name,
+                    FunctionSymbol.HiddenContextParameterName
+                )
+                break
+            }
+        }
+        if !lastParamHasHiddenName {
+            return false
+        }
+        try {
+            let sig = methodDef.DecodeSignature[string?, int32](SuspensionContextTypeNameProvider.Instance, 0)
+            return sig.ParameterTypes.Length == totalParamCount && string.Equals(
+                sig.ParameterTypes[totalParamCount - 1],
+                "Gsharp.Concurrency.Context",
+                StringComparison.Ordinal
+            )
+        } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+            return false
+        }
     }
 
     private func TryFindMissingConstraintInGenericParameters(
@@ -1610,5 +1660,65 @@ internal shared class MissingAssemblyReferenceInspector {
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) Type? -> nil
+    }
+
+    private class SuspensionContextTypeNameProvider : ISignatureTypeProvider[string?, int32] {
+        shared {
+            internal let Instance SuspensionContextTypeNameProvider = SuspensionContextTypeNameProvider()
+        }
+
+        func GetArrayType(elementType string?, shape ArrayShape) string? -> nil
+
+        func GetByReferenceType(elementType string?) string? -> nil
+
+        func GetFunctionPointerType(signature MethodSignature[string?]) string? -> nil
+
+        func GetGenericInstantiation(genericType string?, typeArguments ImmutableArray[string?]) string? -> nil
+
+        func GetGenericMethodParameter(genericContext int32, index int32) string? -> nil
+
+        func GetGenericTypeParameter(genericContext int32, index int32) string? -> nil
+
+        func GetModifiedType(modifier string?, unmodifiedType string?, isRequired bool) string? -> unmodifiedType
+
+        func GetPinnedType(elementType string?) string? -> elementType
+
+        func GetPointerType(elementType string?) string? -> nil
+
+        func GetPrimitiveType(typeCode PrimitiveTypeCode) string? -> nil
+
+        func GetSZArrayType(elementType string?) string? -> nil
+
+        func GetTypeFromDefinition(reader MetadataReader, handle TypeDefinitionHandle, rawTypeKind uint8) string? {
+            let td = reader.GetTypeDefinition(handle)
+            if !td.GetDeclaringType().IsNil {
+                return nil
+            }
+            let ns = reader.GetString(td.Namespace)
+            let name = reader.GetString(td.Name)
+            return if string.IsNullOrEmpty(ns) {
+                name
+            } else {
+                ns + "." + name
+            }
+        }
+
+        func GetTypeFromReference(reader MetadataReader, handle TypeReferenceHandle, rawTypeKind uint8) string? {
+            let tr = reader.GetTypeReference(handle)
+            let ns = reader.GetString(tr.Namespace)
+            let name = reader.GetString(tr.Name)
+            return if string.IsNullOrEmpty(ns) {
+                name
+            } else {
+                ns + "." + name
+            }
+        }
+
+        func GetTypeFromSpecification(
+            reader MetadataReader,
+            genericContext int32,
+            handle TypeSpecificationHandle,
+            rawTypeKind uint8
+        ) string? -> nil
     }
 }

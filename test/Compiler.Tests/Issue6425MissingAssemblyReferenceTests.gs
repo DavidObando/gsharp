@@ -768,6 +768,111 @@ public shared class P {
         }
     }
 
+    @Fact
+    func Round8Regressions_AllThreeReviewFindings() {
+        let (depPath, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let extIndexerPath = CompileCSharp15Fixture(scratchDir, "ExtIndexerRound8", `namespace DirectRef {
+    public static class IdxArgExt {
+        extension(IdxArgHost h) {
+            public int this[object o] { get => 9; set { } }
+            public int this[object o, int k] { get => 9; set { } }
+        }
+    }
+}`, []string{refPath})
+        // Emit a real G# library declaring a suspending method whose metadata carries
+        // [Gsharp.Concurrency.Suspending] and the hidden trailing Gsharp.Concurrency.Context `<>ctx`.
+        let suspendLibPath = Path.Combine(scratchDir, "SuspendLib6425.dll")
+        let channelsPath = typeof(Gsharp.Concurrency.Context).Assembly.Location
+        let suspendSource = `package DirectRef
+
+import MissingDep
+
+public class SuspendHost {
+    public suspend func Read() SyntaxToken -> default(SyntaxToken)
+}
+`
+        using let suspendResolver = ReferenceResolver.WithReferences([]string{depPath, channelsPath})
+        let suspendComp = GSharpCompilation(
+            suspendResolver,
+            GSharpSyntaxTree.Parse(SourceText.From(suspendSource, "SuspendLib.gs"))
+        ){IsLibrary = true}
+        using let suspendStream = File.Create(suspendLibPath)
+        let emitResult = suspendComp.Emit(suspendStream)
+        suspendStream.Dispose()
+        Assert.True(
+            emitResult.Success,
+            string.Join(Environment.NewLine, emitResult.Diagnostics.Select((d GSharpDiagnostic) -> d.ToString()))
+        )
+
+        let source = `package Probe
+
+import System
+import DirectRef
+
+public func (h SuspendHost) Read() int32 -> 1
+
+public class CrossKindSub : CrossKindMid {
+    public func ReadProp() int32 -> this.P
+    public func WriteProp() {
+        this.P = 1
+    }
+    public func ReadField() int32 -> this.F
+    public func WriteField() {
+        this.F = 1
+    }
+}
+
+public shared class P {
+    public func IdxRead(h IdxArgHost, d DerivedOptions) int32 -> h[d]
+    public func IdxWrite(h IdxArgHost, d DerivedOptions) {
+        h[d] = 1
+    }
+    public func MultiIdxRead(h IdxArgHost, d DerivedOptions) int32 -> h[d, 0]
+    public func MultiIdxWrite(h IdxArgHost, d DerivedOptions) {
+        h[d, 0] = 1
+    }
+    public func SuspendGroupTargeted(h SuspendHost) Func[int32] -> h.Read
+    public func SuspendGroupNatural(h SuspendHost) object {
+        let f = h.Read
+        return f
+    }
+}
+`
+        using let resolver = ReferenceResolver.WithReferences(
+            []string{refPath, extIndexerPath, suspendLibPath, channelsPath}
+        )
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round8.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        let dump = string.Join(
+            Environment.NewLine,
+            errors.Select((d GSharpDiagnostic) -> d.Id + " L" + d.Location.StartLine.ToString() + ": " + d.Message)
+        )
+        // Broken lines MUST report GS0647:
+        // 8: this.P read (missing field shadows healthy Root.P property)
+        // 10: this.P = 1 write (missing field shadows healthy Root.P property)
+        // 12: this.F read (missing property shadows healthy Root.F field)
+        // 14: this.F = 1 write (missing property shadows healthy Root.F field)
+        // 19: h[d] read (missing index-arg hierarchy before extension indexer)
+        // 21: h[d] = 1 write (missing index-arg hierarchy before extension indexer)
+        // 23: h[d, 0] multi-index read
+        // 25: h[d, 0] = 1 multi-index write
+        // 27: h.Read -> Func[int32] (suspending 0-logical-arg method beats source extension)
+        // 29: let f = h.Read (naturally typed single-candidate source extension blocked)
+        for expectedLine in[]int32{8, 10, 12, 14, 19, 21, 23, 25, 27, 29} {
+            Assert.True(
+                errors.Any(
+                    (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                        d.Location.StartLine == expectedLine &&
+                        d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+                ),
+                "Missing GS0647 on line " + expectedLine.ToString() + ":\n" + dump
+            )
+        }
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -998,6 +1103,18 @@ namespace DirectRef {
     public class InternalMidHost : InternalRootHost {
         internal new SyntaxToken P => default;
         internal new SyntaxToken F;
+    }
+    public class CrossKindRoot {
+        public int P { get => 1; set { } }
+        public int F = 2;
+    }
+    public class CrossKindMid : CrossKindRoot {
+        public new SyntaxToken P;
+        public new SyntaxToken F { get; set; }
+    }
+    public sealed class IdxArgHost {
+        public int this[System.IDisposable d] { get => 1; set { } }
+        public int this[System.IDisposable d, int k] { get => 1; set { } }
     }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;

@@ -1217,6 +1217,17 @@ internal partial class ExpressionBinder {
                     ) {
                         return inheritedClrGroup
                     }
+                    if GetInheritedClrBaseType(structSym) is Type missingInheritedClr &&
+                        TryReportMissingAssemblyReferenceForMember(
+                        ne.IdentifierToken.Location,
+                        missingInheritedClr,
+                        ne.IdentifierToken.ValueText,
+                        isStatic: false,
+                        canAccessProtectedOf: (decl Type?) -> IsFamilyAccessibleClrMember(decl, receiver),
+                        checkHierarchy: true
+                    ) {
+                        return BoundErrorExpression.ForFailedMemberAccess(receiver, receiverSyntax)
+                    }
                     return BindExtensionMethodGroupOrError(receiver, ne, receiverSyntax, receiverStart)
                 } else if receiver != nil && receiver.Type is EnumSymbol {
                     // Issue #1218: an inherited System.Enum / ValueType / Object
@@ -2598,7 +2609,9 @@ internal partial class ExpressionBinder {
                 Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
                 return FailedMultiIndexError(target, multiClrArguments)
             }
-            if !allowProtectedMultiIndexer && this.memberLookup.TryResolveClrIndexer(
+            if !allowProtectedMultiIndexer &&
+                multiOutcome != ClrIndexerResolutionOutcome.MissingAssemblyReference &&
+                this.memberLookup.TryResolveClrIndexer(
                 target.Type,
                 multiClrTarget,
                 multiClrArguments,
@@ -2617,7 +2630,10 @@ internal partial class ExpressionBinder {
                 )
                 return FailedMultiIndexError(target, multiClrArguments)
             }
-            if multiOutcome == ClrIndexerResolutionOutcome.Ambiguous &&
+            if (
+                multiOutcome == ClrIndexerResolutionOutcome.Ambiguous ||
+                    multiOutcome == ClrIndexerResolutionOutcome.MissingAssemblyReference
+            ) &&
                 ReportClrIndexerResolutionFailure(multiOutcome, targetLocation) {
                 return FailedMultiIndexError(target, multiClrArguments)
             }
@@ -3159,7 +3175,9 @@ internal partial class ExpressionBinder {
                     BoundClrIndexExpression(nil, target, idxProp!!, convertedIdxArgs, elementType)
                 )
             }
-            if !allowProtectedIndexer && this.memberLookup.TryResolveClrIndexer(
+            if !allowProtectedIndexer &&
+                outcome != ClrIndexerResolutionOutcome.MissingAssemblyReference &&
+                this.memberLookup.TryResolveClrIndexer(
                 target.Type,
                 clrTarget,
                 idxArgs,
@@ -3180,7 +3198,8 @@ internal partial class ExpressionBinder {
             }
             clrIndexerOutcome = outcome
         }
-        if clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous {
+        if clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
+            clrIndexerOutcome != ClrIndexerResolutionOutcome.MissingAssemblyReference {
             let singleIndexArg = BoundIndexArg()
             if TryReportMissingApplicableInstanceIndexer(indexSyntax.Location, target, target.Type.ClrType, 1) {
                 return BoundErrorExpression.WithFailedOperands(target, singleIndexArg)
@@ -4628,7 +4647,9 @@ internal partial class ExpressionBinder {
                     constrainedInterfaceType: nil
                 )
             }
-            if !allowProtectedIndexer && this.memberLookup.TryResolveClrIndexer(
+            if !allowProtectedIndexer &&
+                outcome != ClrIndexerResolutionOutcome.MissingAssemblyReference &&
+                this.memberLookup.TryResolveClrIndexer(
                 targetType,
                 clrTarget,
                 idxArgs,
@@ -4673,7 +4694,9 @@ internal partial class ExpressionBinder {
                 blockStringBuiltInExtensionWrite = true
             }
         }
-        if !blockStringBuiltInExtensionWrite && clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous {
+        if !blockStringBuiltInExtensionWrite &&
+            clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
+            clrIndexerOutcome != ClrIndexerResolutionOutcome.MissingAssemblyReference {
             let writeIndexArg = BindIndexValue()
             if TryReportMissingApplicableInstanceIndexer(indexSyntax.Location, target, targetType.ClrType, 1) {
                 if valueSyntax != nil {
@@ -4739,6 +4762,18 @@ internal partial class ExpressionBinder {
             }
             case ClrIndexerResolutionOutcome.Ambiguous {
                 Diagnostics.ReportAmbiguousOverloadResolution(location, "this[]")
+                return true
+            }
+            case ClrIndexerResolutionOutcome.MissingAssemblyReference {
+                if this.memberLookup.LastMissingIndexerReference is {} missingIndexerRef {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        location,
+                        missingIndexerRef.TypeName,
+                        missingIndexerRef.AssemblyName
+                    )
+                    return true
+                }
+                Diagnostics.ReportNoApplicableOverload(location, "this[]")
                 return true
             }
             default {
