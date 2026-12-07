@@ -1182,6 +1182,12 @@ partial class CSharpToGSharpTranslator {
             if unwrapped == nil {
                 return false
             }
+            if this.UserDefinedConversionOperator(expression, this.context.SemanticModel) != nil ||
+                this.context.SemanticModel.GetConversion(expression).IsUserDefined ||
+                this.UserDefinedConversionOperator(unwrapped, this.context.SemanticModel) != nil ||
+                this.context.SemanticModel.GetConversion(unwrapped).IsUserDefined {
+                return false
+            }
             if unwrapped.IsKind(SyntaxKind.NullLiteralExpression) {
                 return true
             }

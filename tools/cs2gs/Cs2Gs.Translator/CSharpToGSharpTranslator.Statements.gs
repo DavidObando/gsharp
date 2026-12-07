@@ -7080,6 +7080,57 @@ partial class CSharpToGSharpTranslator {
             // result is handled by C#'s own lifting / numeric paths above).
             whenTrue = this.SharedNullArm(conditional.WhenTrue, whenTrue, typing, resultType) ?? whenTrue
             whenFalse = this.SharedNullArm(conditional.WhenFalse, whenFalse, typing, resultType) ?? whenFalse
+            if !this.IsWithinExpressionTreeLambda(conditional) &&
+                this
+                .context
+                .Compilation
+                .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeType {
+                if whenFalse is ArrayLiteralExpression{ElementType: {IsNullable: true} falseElem} &&
+                    whenTrue != nil &&
+                    !(whenTrue is ArrayLiteralExpression) &&
+                    trueType is IArrayTypeSymbol{Rank: 1} trueArr &&
+                    trueArr.ElementType.IsReferenceType &&
+                    trueArr.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    trueArr.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    !this.ArrayExpressionHasNullableElement(conditional.WhenTrue) &&
+                    this
+                    .ObliviousPositionsOf(
+                    conditional.WhenTrue,
+                    this.context.SemanticModel,
+                    this.ObliviousContainerFlowState()
+                )
+                    ?.Nullable
+                    .Contains("0") != true {
+                    let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, conditional.WhenTrue.GetLocation())
+                    whenTrue = InvocationExpression(
+                        MemberAccessExpression(unsafeReceiver, "As"),
+                        []GExpression{whenTrue},
+                        []GTypeReference{ArrayTypeReference(falseElem, 1)}
+                    )
+                } else if whenTrue is ArrayLiteralExpression{ElementType: {IsNullable: true} trueElem} &&
+                    whenFalse != nil &&
+                    !(whenFalse is ArrayLiteralExpression) &&
+                    falseType is IArrayTypeSymbol{Rank: 1} falseArr &&
+                    falseArr.ElementType.IsReferenceType &&
+                    falseArr.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    falseArr.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    !this.ArrayExpressionHasNullableElement(conditional.WhenFalse) &&
+                    this
+                    .ObliviousPositionsOf(
+                    conditional.WhenFalse,
+                    this.context.SemanticModel,
+                    this.ObliviousContainerFlowState()
+                )
+                    ?.Nullable
+                    .Contains("0") != true {
+                    let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, conditional.WhenFalse.GetLocation())
+                    whenFalse = InvocationExpression(
+                        MemberAccessExpression(unsafeReceiver, "As"),
+                        []GExpression{whenFalse},
+                        []GTypeReference{ArrayTypeReference(trueElem, 1)}
+                    )
+                }
+            }
             return (whenTrue, whenFalse)
         }
 

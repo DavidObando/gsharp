@@ -1354,7 +1354,31 @@ partial class CSharpToGSharpTranslator {
             if elementTypeSymbol.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
                 return MakeNullable(elementType)
             }
-            if literal != nil && !this.IsConditionalArmWithNonNullArraySibling(literal) &&
+            if literal != nil && this.IsConditionalArmWithNonNullArraySibling(literal) &&
+                this.ElementLiteralHasOwnNullableElement(literal, this.context.SemanticModel) {
+                let (condSink, condPos) = this.ResolveArrayStorageSink(literal)
+                let condSinkAllowsWiden = condSink == nil ||
+                    (
+                    condSink is ILocalSymbol condLocal &&
+                        IsImplicitlyTypedLocal(condLocal) &&
+                        !IsFrozenContainerPosition(
+                        this.ObliviousContainerFlowState().FrozenContainers,
+                        UnreducedDefinition(condSink),
+                        condPos
+                    )
+                ) ||
+                    this.ObliviousContainerPositions(condSink)?.Contains(condPos) == true
+                if condSinkAllowsWiden {
+                    return MakeNullable(elementType)
+                }
+            }
+            if literal != nil &&
+                !(
+                this.IsConditionalArmWithNonNullArraySibling(literal) && !this.ElementLiteralHasOwnNullableElement(
+                    literal,
+                    this.context.SemanticModel
+                )
+            ) &&
                 (
                 this.IsGeneratedArrayElementPromotedSink(this.ResolveValueSink(literal)) ||
                     this.IsWidenedArrayCreationElement(literal)
@@ -1507,7 +1531,8 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func IsWidenedArrayCreationElement(value ExpressionSyntax?) bool {
-            if value != nil && this.IsConditionalArmWithNonNullArraySibling(value) {
+            if value != nil && this.IsConditionalArmWithNonNullArraySibling(value) &&
+                !this.ElementLiteralHasOwnNullableElement(value, this.context.SemanticModel) {
                 return false
             }
             let (sink, elementPosition) = this.ResolveArrayStorageSink(value)

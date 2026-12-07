@@ -2032,7 +2032,10 @@ partial class CSharpToGSharpTranslator {
             while true {
                 if this.IsWidenedArrayElementStorage(sink, position) &&
                     !(
-                    relativePosition == "0" && literal != nil && this.IsConditionalArmWithNonNullArraySibling(literal)
+                    relativePosition == "0" && literal != nil && this.IsConditionalArmWithNonNullArraySibling(
+                        literal
+                    ) &&
+                        !this.ElementLiteralHasOwnNullableElement(literal, this.context.SemanticModel)
                 ) {
                     positions.Add(relativePosition)
                 }
@@ -2162,8 +2165,28 @@ partial class CSharpToGSharpTranslator {
                 default: default(InitializerExpressionSyntax?)
             }
             if initSyntax != nil {
+                let flow = this.ObliviousContainerFlowState()
                 for el in initSyntax.Expressions {
-                    if this.IsNullPreservingElementExpression(el, model) || this.IsNullDataRowRead(el) {
+                    let unwrapped = Unparenthesize(el)
+                    let elSym ISymbol? = if unwrapped != nil {
+                        model.GetSymbolInfo(unwrapped).Symbol
+                    } else {
+                        default(ISymbol?)
+                    }
+                    if this.IsNullPreservingElementExpression(el, model) || this.IsNullDataRowRead(el) ||
+                        model
+                        .GetTypeInfo(el)
+                        .Type
+                        ?.NullableAnnotation == Microsoft
+                        .CodeAnalysis
+                        .NullableAnnotation
+                        .Annotated ||
+                        this.ObliviousPositionsOf(el, model, flow)?.Nullable.Contains("") == true ||
+                        (elSym != nil && this.ShouldPromoteToNullableReference(elSym)) ||
+                        (
+                        model.SyntaxTree == this.context.SemanticModel.SyntaxTree &&
+                            this.InitializerLambdaReturnsNilableBeyondItsCSharpType(el, nil)
+                    ) {
                         return true
                     }
                 }
@@ -6142,6 +6165,17 @@ partial class CSharpToGSharpTranslator {
                 if !IsObliviousContainerStorageCandidate(destUnreduced, compilation) {
                     let destNamed = cast[INamedTypeSymbol](destType)
                     let destElem = destNamed.TypeArguments[0]
+                    // Do not freeze a `params T[]` parameter solely for an external
+                    // `IEnumerable<T>` consumer: `TryBridgeObliviousNullableSequenceArgument`
+                    // lazily narrows `[]T?` at that call site so early-return null paths
+                    // (e.g. `if (xs[0] == null) return xs.Length; return External.Count(xs);`)
+                    // never get forced into throwing `!!` assertions at callers.
+                    if srcUnreduced is IParameterSymbol{IsParams: true} &&
+                        destNamed
+                        .OriginalDefinition
+                        .SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T {
+                        continue
+                    }
                     if destElem.IsReferenceType &&
                         destElem.TypeKind != TypeKind.TypeParameter &&
                         destElem.TypeKind != TypeKind.Error &&

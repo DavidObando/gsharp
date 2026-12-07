@@ -811,6 +811,165 @@ namespace ImmutableDefault6427
         }
     }
 
+    @Fact
+    func ImmutableArraySelectUserDefinedConversionFromDefault_StillBridgesWithCastUp() {
+        const source = `#nullable enable
+using System;
+using System.Collections.Immutable;
+using System.Linq;
+
+namespace ImmutableUserConv6427
+{
+    public sealed class Box
+    {
+        public string Label { get; }
+        public Box(string? s) { Label = s ?? "from-nil"; }
+        public static implicit operator Box(string? s) => new Box(s);
+    }
+
+    public static class Runner
+    {
+        private static string Consume(ImmutableArray<Box?> items) => items.Length + ":" + items[0]?.Label;
+
+        public static string Run()
+        {
+            ImmutableArray<Box> values = Enumerable.Select<int, Box>(new[] { 1 }, _ => default(string)).ToImmutableArray();
+            return Consume(values);
+        }
+    }
+}
+`
+        let project = LoadProject(source, "ImmutableUserConv6427", NullableContextOptions.Enable, nil)
+        let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+        Assert.Contains("CastUp", printed, StringComparison.Ordinal)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-imm-uconv", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "ImmutableUserConv6427", fullApp, Array.Empty[string]())
+            let verified = IlVerifyRunner().Verify(appDll, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("1:from-nil", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ConditionalArrayLiteralWithNullableCallAndNonNullSibling_PreservesNullWithoutThrowing() {
+        const source = `using System;
+
+namespace CondNullableArm6427
+{
+    public static class Runner
+    {
+        private static string Missing() => null;
+
+        private static string Pick(bool flag)
+        {
+            var xs = flag ? Environment.GetCommandLineArgs() : new[] { Missing() };
+            return xs[0] == null ? "nil" : "non-nil";
+        }
+
+        public static string Run() => Pick(false) + "|" + Pick(true);
+    }
+}
+`
+        let project = LoadProject(source, "CondNullableArm6427", NullableContextOptions.Disable, nil)
+        let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-cond-missing", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CondNullableArm6427", fullApp, Array.Empty[string]())
+            let verified = IlVerifyRunner().Verify(appDll, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("nil|non-nil", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ParamsEarlyReturnOnNullBeforeExternalEnumerable_PreservesNullAtRuntime() {
+        const externalSource = `#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+
+namespace ExtEnum6427
+{
+    public static class External
+    {
+        public static int Count(IEnumerable<string> items) => items.Count();
+    }
+}
+`
+        const appSource = `using System;
+using ExtEnum6427;
+
+namespace ParamsExtEnum6427
+{
+    public static class Runner
+    {
+        private static string MaybeNull(bool flag) => flag ? "ok" : null;
+
+        private static int Count(params string[] xs)
+        {
+            if (xs[0] == null)
+            {
+                return xs.Length;
+            }
+            return External.Count(xs);
+        }
+
+        public static string Run() => Count(MaybeNull(false), "x") + "|" + Count("a", "b", "c");
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtEnum6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "ParamsExtEnum6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-params-ext", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "ExtEnum6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "ParamsExtEnum6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("2|3", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
     shared {
         private func EmitCSharpAssembly(
             source string,
