@@ -2795,6 +2795,30 @@ internal shared class IncrementalForkPlanner {
             oldMerged.DocumentationSource
         }
         let updatedSharedBlock = UpdateMergedSharedBlock(oldMerged.SharedBlock, parts)
+        var updatedPrimaryCtorOpen = oldMerged.PrimaryConstructorOpenParenthesisToken
+        var updatedPrimaryCtorParams = oldMerged.PrimaryConstructorParameters
+        var updatedPrimaryCtorClose = oldMerged.PrimaryConstructorCloseParenthesisToken
+        if oldMerged.PrimaryConstructorParameters != nil {
+            for (oldPart, newPart) in parts {
+                if oldPart.PrimaryConstructorParameters != nil &&
+                    newPart.PrimaryConstructorParameters != nil &&
+                    (
+                    object.ReferenceEquals(
+                        oldPart.PrimaryConstructorParameters,
+                        oldMerged.PrimaryConstructorParameters
+                    ) ||
+                        object.ReferenceEquals(
+                        oldPart.PrimaryConstructorOpenParenthesisToken,
+                        oldMerged.PrimaryConstructorOpenParenthesisToken
+                    )
+                ) {
+                    updatedPrimaryCtorOpen = newPart.PrimaryConstructorOpenParenthesisToken
+                    updatedPrimaryCtorParams = newPart.PrimaryConstructorParameters
+                    updatedPrimaryCtorClose = newPart.PrimaryConstructorCloseParenthesisToken
+                    break
+                }
+            }
+        }
         let updatedMerged = StructDeclarationSyntax(
             newPrimaryTree,
             oldMerged.AccessibilityModifier,
@@ -2804,9 +2828,9 @@ internal shared class IncrementalForkPlanner {
             oldMerged.InlineKeyword,
             oldMerged.OpenModifier,
             oldMerged.StructKeyword,
-            oldMerged.PrimaryConstructorOpenParenthesisToken,
-            oldMerged.PrimaryConstructorParameters,
-            oldMerged.PrimaryConstructorCloseParenthesisToken,
+            updatedPrimaryCtorOpen,
+            updatedPrimaryCtorParams,
+            updatedPrimaryCtorClose,
             oldMerged.BaseColonToken,
             oldMerged.BaseTypeIdentifier,
             oldMerged.AdditionalBaseTypeIdentifiers,

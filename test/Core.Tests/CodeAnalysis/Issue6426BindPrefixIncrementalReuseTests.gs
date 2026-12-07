@@ -2046,6 +2046,104 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         Assert.Equal(2, lengthErrors)
     }
 
+    /// Guard (#6426 review round 9, findings 1 & 2):
+    /// 1) Rebuilding a merged partial-class declaration copies primary-constructor parameter syntax from
+    ///    the replacement part so `SemanticModel.GetSymbolInfo` resolves primary-constructor parameter
+    ///    type tokens across successive cuts.
+    /// 2) `SymbolMemberOverlay.SetStateMachineType` invalidates `needsTypeMemo` so a cached `false`
+    ///    never prevents materializing a type whose method subsequently acquires an overlay state machine.
+    @Fact
+    func PartialClassPrimaryCtorTypeToken_AndOverlaySetStateMachineTypeMemoInvalidation_PreserveCorrectness() {
+        // 1. Partial class with primary constructor: GetSymbolInfo on primary-ctor parameter type token.
+        let helperSrc = "package PartialCtor\n\npublic class ParamType {\n    var V int32 = 1\n}\n"
+        let part1Src = "package PartialCtor\n\npublic partial class CtorHost(item ParamType) {\n" +
+            "    func Edited(x int32) int32 {\n" +
+            "        let a = x + 1\n" +
+            "        let b = a + 2\n" +
+            "        return b + item.V\n" +
+            "    }\n" +
+            "}\n"
+        let part2Src = "package PartialCtor\n\npublic partial class CtorHost {\n" +
+            "    func Other() int32 {\n        return 1\n    }\n" +
+            "}\n"
+        let helperTree = SyntaxTree.Parse(SourceText.From(helperSrc, "paramtype.gs"))
+        let part1Base = SyntaxTree.Parse(SourceText.From(part1Src, "ctor.part1.gs"))
+        let part2Tree = SyntaxTree.Parse(SourceText.From(part2Src, "ctor.part2.gs"))
+        let comp = Compilation(helperTree, part1Base, part2Tree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = comp.GetDiagnostics()
+
+        let editedBody = part1Base
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Edited")
+            .Body!!
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        var prev PrefixBindResult? = nil
+        var lastReused PrefixBindResult? = nil
+        var lastFresh PrefixBindResult? = nil
+        for stmt in editedBody.Statements {
+            let cut = stmt.Span.End
+            let tree = SyntaxTree.Parse(SourceText.From(part1Src, "ctor.part1.gs"))
+            let fork = comp.Fork(part1Base, tree)
+            lastFresh = fork.BindPrefix(tree, cut, options)
+            let reused = if prev != nil {
+                fork.BindPrefix(tree, cut, options, prev, CancellationToken.None)
+            } else {
+                fork.BindPrefix(tree, cut, options)
+            }
+            prev = reused
+            lastReused = reused
+        }
+        let reusedModel = lastReused!!.Compilation.GetSemanticModel(lastReused!!.SyntaxTree)
+        let freshModel = lastFresh!!.Compilation.GetSemanticModel(lastFresh!!.SyntaxTree)
+        let reusedStruct = lastReused!!.SyntaxTree.Root.DescendantNodes().OfType[StructDeclarationSyntax]().First()
+        let freshStruct = lastFresh!!.SyntaxTree.Root.DescendantNodes().OfType[StructDeclarationSyntax]().First()
+        let reusedParamTok = reusedStruct.PrimaryConstructorParameters!!.First().Type!!.DescendantTokens().First(
+            (t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "ParamType"
+        )
+        let freshParamTok = freshStruct.PrimaryConstructorParameters!!.First().Type!!.DescendantTokens().First(
+            (t SyntaxToken) -> t.Kind == SyntaxKind.IdentifierToken && t.ValueText == "ParamType"
+        )
+        let reusedSym = reusedModel.GetSymbolInfo(reusedParamTok).Symbol
+        let freshSym = freshModel.GetSymbolInfo(freshParamTok).Symbol
+        Assert.NotNull(freshSym)
+        Assert.NotNull(reusedSym)
+        Assert.Equal("ParamType", reusedSym!!.Name)
+        Assert.Equal(freshSym!!.Name, reusedSym!!.Name)
+
+        // 2. SymbolMemberOverlay.SetStateMachineType must clear needsTypeMemo so a cached `false`
+        // for a StructSymbol is invalidated when one of its methods later gets an overlay state machine.
+        let smTree = SyntaxTree.Parse(
+            SourceText.From(
+                "package SmMemo\n\npublic class Runner {\n    public func Run() int32 {\n        return 1\n    }\n}\n",
+                "runner.gs"
+            )
+        )
+        let smComp = Compilation(smTree){IsLibrary = true}
+        let _ = smComp.GetDiagnostics()
+        let runnerStruct = smComp.GlobalScope.Structs.First((s StructSymbol) -> s.Name == "Runner")
+        let runMethod = runnerStruct.Methods.First((m FunctionSymbol) -> m.Name == "Run")
+        let overlay = SymbolMemberOverlay(
+            Dictionary[SyntaxNode, SyntaxNode](ReferenceEqualityComparer.Instance),
+            Dictionary[PropertySymbol, (Getter BlockStatementSyntax?, Setter BlockStatementSyntax?)](
+                ReferenceEqualityComparer.Instance
+            ),
+            Dictionary[
+                EventSymbol,
+                (Add BlockStatementSyntax?, Remove BlockStatementSyntax?, Raise BlockStatementSyntax?)
+            ](ReferenceEqualityComparer.Instance),
+            Dictionary[StructSymbol, StructMethodOverlay](ReferenceEqualityComparer.Instance)
+        )
+        // First materialization caches `false` in `needsTypeMemo` and returns `runnerStruct` unchanged.
+        Assert.Same(runnerStruct, overlay.MaterializeSymbol(runnerStruct))
+        // Setting an overlay state machine on `runMethod` must clear `needsTypeMemo`.
+        let fakeStateMachine = System.Object()
+        overlay.SetStateMachineType(runMethod, fakeStateMachine)
+        let materialized = Assert.IsType[StructSymbol](overlay.MaterializeSymbol(runnerStruct))
+        Assert.NotSame(runnerStruct, materialized)
+    }
+
     private func DescribeResult(result PrefixBindResult) string {
         let sb = StringBuilder()
         sb.Append("D=").Append(result.Diagnostics.Length).Append('\n')

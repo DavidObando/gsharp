@@ -361,6 +361,7 @@ internal class SymbolMemberOverlay {
 
     internal func SetStateMachineType(function FunctionSymbol, value object?) {
         stateMachineTypes[function] = StateMachineBox(value)
+        ClearNeedsTypeMemo()
     }
 
     internal func TryGetRuntimeAsyncEmitted(function FunctionSymbol)(HasValue bool, Value bool) {
@@ -372,6 +373,7 @@ internal class SymbolMemberOverlay {
 
     internal func SetRuntimeAsyncEmitted(function FunctionSymbol, value bool) {
         runtimeAsyncFlags[function] = value
+        ClearNeedsTypeMemo()
     }
 
     internal func UnwrapSymbol(symbol Symbol?) Symbol? {
