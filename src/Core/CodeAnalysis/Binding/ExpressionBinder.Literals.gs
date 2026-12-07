@@ -1720,17 +1720,49 @@ internal partial class ExpressionBinder {
         // delegate-parameter target projection for `[return: NotNullIfNotNull]` checks.
         var partialMethodTypeArgs = default(ImmutableArray[TypeSymbol?])
         if resolved.IsGenericMethod {
-            let orderedPartial = ImmutableArray.CreateBuilder[TypeSymbol?](openParameters.Length)
-            if !effectiveParameterMapping.IsDefault && !isExpanded {
-                let byParam = [openParameters.Length]TypeSymbol?
-                for var s = 0; s < symbolicArgs.Length && s < effectiveParameterMapping.Length; s++ {
-                    let mapped = effectiveParameterMapping[s]
-                    if mapped >= 0 && mapped < byParam.Length {
-                        byParam[mapped] = symbolicArgs[s]
-                    }
+            let orderedPartial = ImmutableArray.CreateBuilder[TypeSymbol?](
+                if symbolicArgs.Length > openParameters.Length {
+                    symbolicArgs.Length
+                } else {
+                    openParameters.Length
                 }
-                for sym in byParam {
-                    orderedPartial.Add(sym)
+            )
+            if !effectiveParameterMapping.IsDefault {
+                if isExpanded && openParameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(
+                    openParameters[^1]
+                ) {
+                    let openParamsIndex = openParameters.Length - 1
+                    var expandedCount = 0
+                    for var s = 0; s < symbolicArgs.Length && s < effectiveParameterMapping.Length; s++ {
+                        if effectiveParameterMapping[s] >= openParamsIndex {
+                            expandedCount++
+                        }
+                    }
+                    let byParam = [openParamsIndex + expandedCount]TypeSymbol?
+                    var expandedSlot = openParamsIndex
+                    for var s = 0; s < symbolicArgs.Length && s < effectiveParameterMapping.Length; s++ {
+                        let mapped = effectiveParameterMapping[s]
+                        if mapped >= openParamsIndex {
+                            byParam[expandedSlot] = symbolicArgs[s]
+                            expandedSlot++
+                        } else if mapped >= 0 {
+                            byParam[mapped] = symbolicArgs[s]
+                        }
+                    }
+                    for sym in byParam {
+                        orderedPartial.Add(sym)
+                    }
+                } else {
+                    let byParam = [openParameters.Length]TypeSymbol?
+                    for var s = 0; s < symbolicArgs.Length && s < effectiveParameterMapping.Length; s++ {
+                        let mapped = effectiveParameterMapping[s]
+                        if mapped >= 0 && mapped < byParam.Length {
+                            byParam[mapped] = symbolicArgs[s]
+                        }
+                    }
+                    for sym in byParam {
+                        orderedPartial.Add(sym)
+                    }
                 }
             } else {
                 for sym in symbolicArgs {

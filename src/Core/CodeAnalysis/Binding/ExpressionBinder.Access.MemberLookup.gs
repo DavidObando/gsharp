@@ -899,7 +899,10 @@ internal partial class ExpressionBinder {
                         // delegate-conversion context it materializes as a
                         // delegate over the selected overload; the conversion
                         // classifier decides which overload (if any) applies.
-                        let staticMethods = classSymbol.GetStaticMethodGroup(ne.IdentifierToken.ValueText)
+                        let staticMethods = classSymbol.GetStaticMethodGroup(
+                            ne.IdentifierToken.ValueText,
+                            includeGenericDefinitions: true
+                        )
                         if !staticMethods.IsEmpty {
                             return BoundClrMethodGroupExpression(
                                 nil,

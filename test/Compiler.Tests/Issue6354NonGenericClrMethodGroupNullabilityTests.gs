@@ -3532,6 +3532,131 @@ Console.WriteLine("origAlive:" + origRef.IsAlive.ToString() + "|before:" + befor
         }
     }
 
+    @Fact
+    func ExpandedNamedParams_ReordersFixedAndParamsArgs_ForCallbackNullabilityNarrowing() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-named-params-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "NamedParamsGood.dll")
+            let goodLog = Compile(tempDir, "NamedParamsGood.gs", `package NamedParamsGood
+import System
+import System.IO
+import NonGenericNullabilityControl
+
+let text string = "notes.txt"
+let maybeMarker string? = nil
+let stem string = Api.RunNamedParams(marker: maybeMarker, value: text, callbacks: Path.GetFileNameWithoutExtension)
+Console.WriteLine("stem:" + stem)
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "NamedParamsGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "NamedParamsGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"stem:notes"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "NamedParamsBad.dll")
+            let badLog = Compile(tempDir, "NamedParamsBad.gs", `package NamedParamsBad
+import System
+import System.IO
+import NonGenericNullabilityControl
+
+let maybe string? = nil
+let nonNullMarker string = "m"
+let bad string = Api.RunNamedParams(marker: nonNullMarker, value: maybe, callbacks: Path.GetFileNameWithoutExtension)
+`, badPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS", badLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(badPath), "NamedParamsBad must fail compilation. Log:\n$badLog")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func UserGenericInference_GenericClrMethodAndExtensionReturn_PreservesRecoveredSymbolicNullability() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-gen-return-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "GenReturnGood.dll")
+            let goodLog = Compile(tempDir, "GenReturnGood.gs", `package GenReturnGood
+import System
+import System.Collections.Generic
+import NonGenericNullabilityControl
+
+func RunMap[T, R](x T, f (T) -> R) R -> f(x)
+
+let maybe string? = nil
+let list1 List[string?] = RunMap(maybe, Api.WrapList)
+let alpha = AlphaReceiver()
+let list2 List[string?] = RunMap(maybe, alpha.WrapExt)
+Console.WriteLine(list1.Count.ToString() + ":" + (list1[0] == nil).ToString() + "|" + list2.Count.ToString() + ":" + (list2[0] == nil).ToString())
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "GenReturnGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "GenReturnGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"1:True|1:True"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "GenReturnBad.dll")
+            let badLog = Compile(tempDir, "GenReturnBad.gs", `package GenReturnBad
+import System
+import System.Collections.Generic
+import NonGenericNullabilityControl
+
+func RunMap[T, R](x T, f (T) -> R) R -> f(x)
+
+let maybe string? = nil
+let bad List[string] = RunMap(maybe, Api.WrapList)
+`, badPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS", badLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(badPath), "GenReturnBad must fail compilation. Log:\n$badLog")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func VoidByRefDelegateTarget_GenericClrMethodDefinition_InfersAndSelectsOverload() {
+        let tempDir = Path.Combine(
+            Path.GetTempPath(),
+            "gsharp-issue6354-gen-void-byref-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "GenVoidByRefApp.dll")
+            let log = Compile(tempDir, "GenVoidByRefApp.gs", `package GenVoidByRefApp
+import System
+import NonGenericNullabilityControl
+
+delegate RefIntAction(ref n int32);
+
+func RunAction(f RefIntAction, ref n int32) {
+    f(&n)
+}
+
+func RunAction(x int32, ref n int32) {
+    n += x
+}
+
+var n = 42
+RunAction(Api.ClearValue, &n)
+Console.WriteLine("n:" + n.ToString())
+`, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "GenVoidByRefApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "GenVoidByRefApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"n:0"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -3700,6 +3825,12 @@ public static class Api
 
     public static List<string?> GetNullableList() => new List<string?> { null };
 
+    public static R RunNamedParams<T, R>(T value, string? marker, params Func<T, R>[] callbacks) => callbacks[0](value);
+
+    public static List<T> WrapList<T>(T value) => new List<T> { value };
+
+    public static void ClearValue<T>(ref T value) => value = default!;
+
     public static void TakeNonNullList(List<string> items) { }
 
     public static void MutateNullable(ref string? value) => value = null;
@@ -3840,6 +3971,8 @@ public static class ByRefReceiverExtensions
         value += 100;
         return "beta:" + value;
     }
+
+    public static List<T> WrapExt<T>(this AlphaReceiver receiver, T value) => new List<T> { value };
 }
 
 public class ReimplBase : IHandler
