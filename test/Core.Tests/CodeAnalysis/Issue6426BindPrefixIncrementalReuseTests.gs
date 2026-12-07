@@ -1986,6 +1986,66 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         Assert.True(blockDefScan.HasConditionalCompilationAnnotation)
     }
 
+    /// Guard (#6426 review round 8): `StructTakesReferenceToMemberName` records `currentSummaryCallee`
+    /// in addition to `CurrentCallEffectConsumer`, so when two callers narrow a `ref string?` across a
+    /// method writing a private field (second caller hits the cached summary), adding a reference to
+    /// that private field elsewhere invalidates BOTH callers.
+    @Fact
+    func StructRefDependency_TwoCallersWithCachedSummary_InvalidatesBothCallers() {
+        let callersSrc = "package TwoRef\n\n" +
+            "func Caller1(ref s string?, c Holder) int32 {\n" +
+            "    if s != nil {\n" +
+            "        c.Touch()\n" +
+            "        return s.Length\n" +
+            "    }\n" +
+            "    return 0\n" +
+            "}\n\n" +
+            "func Caller2(ref s string?, c Holder) int32 {\n" +
+            "    if s != nil {\n" +
+            "        c.Touch()\n" +
+            "        return s.Length\n" +
+            "    }\n" +
+            "    return 0\n" +
+            "}\n"
+        let holderPrefix = "package TwoRef\n\nfunc TakeRef(ref x string?) { }\n\npublic class Holder {\n" +
+            "    private var secret string? = nil\n\n" +
+            "    public func Touch() {\n" +
+            "        secret = nil\n" +
+            "    }\n\n" +
+            "    public func Other() {\n"
+        let holderTail = "    }\n}\n"
+
+        let callersTree = SyntaxTree.Parse(SourceText.From(callersSrc, "callers.gs"))
+        let baseHolderSrc = holderPrefix + "        let x = 1\n" + holderTail
+        let baseHolderTree = SyntaxTree.Parse(SourceText.From(baseHolderSrc, "holder.gs"))
+        let comp = Compilation(callersTree, baseHolderTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = comp.GetDiagnostics()
+
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        let t1 = SyntaxTree.Parse(SourceText.From(baseHolderSrc, "holder.gs"))
+        let cut1 = baseHolderSrc.IndexOf("let x = 1", StringComparison.Ordinal) + "let x = 1".Length
+        let r1 = comp.Fork(baseHolderTree, t1).BindPrefix(t1, cut1, options)
+        Assert.DoesNotContain(
+            r1.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+
+        // Check 2: `Other()` takes a reference to `secret` -> BOTH `Caller1` and `Caller2` must invalidate
+        // and report the `s.Length` nullability error, matching a fresh BindPrefix byte-for-byte.
+        let editedHolderSrc = holderPrefix + "        TakeRef(ref secret)\n" + holderTail
+        let cut2 = editedHolderSrc.IndexOf("TakeRef(ref secret)", StringComparison.Ordinal) +
+            "TakeRef(ref secret)".Length
+        let t2 = SyntaxTree.Parse(SourceText.From(editedHolderSrc, "holder.gs"))
+        let fork2 = comp.Fork(baseHolderTree, t2)
+        let r2 = fork2.BindPrefix(t2, cut2, options, r1, CancellationToken.None)
+        let fresh2 = fork2.BindPrefix(t2, cut2, options)
+        Assert.Equal(DescribeResult(fresh2), DescribeResult(r2))
+        let lengthErrors = r2.Diagnostics.Count(
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+        Assert.Equal(2, lengthErrors)
+    }
+
     private func DescribeResult(result PrefixBindResult) string {
         let sb = StringBuilder()
         sb.Append("D=").Append(result.Diagnostics.Length).Append('\n')

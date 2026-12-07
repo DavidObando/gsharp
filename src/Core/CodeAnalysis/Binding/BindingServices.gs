@@ -703,7 +703,7 @@ internal sealed class CallEffectDependencySnapshot {
                 var builder ImmutableHashSet[FunctionSymbol].Builder? = nil
                 var e = dep.Consumers.GetEnumerator()
                 while e.MoveNext() {
-                    if reusedFromBase.Contains(e.Current) {
+                    if reusedFromBase.Contains(e.Current) || Summaries.ContainsKey(e.Current) {
                         builder ??= ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
                         builder.Add(e.Current)
                     }

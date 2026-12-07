@@ -1151,6 +1151,8 @@ partial class Binder {
                                     }
                                     dirtyList.Add(consumerDesc)
                                     dependentQueue.Enqueue(consumer)
+                                } else {
+                                    dependentQueue.Enqueue(consumer)
                                 }
                             }
                         }

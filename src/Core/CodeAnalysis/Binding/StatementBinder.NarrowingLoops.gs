@@ -13591,7 +13591,8 @@ internal partial class StatementBinder {
 
     private func StructTakesReferenceToMemberName(def StructSymbol, memberName string) bool {
         let services = binderCtx.Services
-        let recordDeps = services.CallEffectQueryRecorder != nil && services.CurrentCallEffectConsumer != nil
+        let recordDeps = services.CallEffectQueryRecorder != nil &&
+            (services.CurrentCallEffectConsumer != nil || currentSummaryCallee != nil)
         var refTakers ImmutableHashSet[FunctionSymbol].Builder? = nil
         var found = false
         for m in def.Methods {
@@ -13668,13 +13669,19 @@ internal partial class StatementBinder {
                 }
             }
         }
-        if services.CallEffectQueryRecorder is {} recorder && services.CurrentCallEffectConsumer is {} consumer {
+        if services.CallEffectQueryRecorder is {} recorder &&
+            (services.CurrentCallEffectConsumer != nil || currentSummaryCallee != nil) {
             let takers = if refTakers != nil {
                 refTakers.ToImmutable()
             } else {
                 ImmutableHashSet[FunctionSymbol].Empty.WithComparer(ReferenceEqualityComparer.Instance)
             }
-            recorder.RecordStructRefDependent(def, memberName, takers, consumer)
+            if services.CurrentCallEffectConsumer is {} consumer {
+                recorder.RecordStructRefDependent(def, memberName, takers, consumer)
+            }
+            if currentSummaryCallee is {} callee {
+                recorder.RecordStructRefDependent(def, memberName, takers, callee)
+            }
         }
         return found
     }
