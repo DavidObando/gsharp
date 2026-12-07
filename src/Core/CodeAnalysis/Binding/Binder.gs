@@ -3852,6 +3852,9 @@ partial class Binder {
                 return
             }
             if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument is {} closedArg {
+                    VisitExpression(closedArg)
+                }
                 declared.UnionWith(literal.Function.Parameters)
                 Visit(literal.Body)
                 return

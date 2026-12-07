@@ -478,25 +478,33 @@ internal partial class OverloadResolver {
             // #835/#3753: `IsSameAs` rather than reference identity — the
             // candidate may come from a MetadataLoadContext, where the host
             // `typeof(void)` is a different Type instance.
-            let resolution = ClrOverloadResolution.Resolve(
-                group.Candidates,
-                resolutionArguments,
-                projectTypeArgument: binderCtx.References?.MapClrTypeToReferences,
-                recoverTypeArgSymbols: recoverMethodGroupTypeArgs,
-                symbolicArgTypes: symbolicMethodGroupArgs,
-                symbolicArgumentConversionClassifier: classifySymbolicMethodGroupArg,
-                trailingParameterCountToIgnore: (candidate MethodBase) -> if candidate is MethodInfo method &&
-                    ImportedFunctionSymbol.HasHiddenContextParameter(method) {
-                    1
-                } else {
-                    0
+            let returnRefMatching = List[MethodInfo](group.Candidates.Length)
+            for candidate in group.Candidates {
+                if RefCapabilities.GetReturnRefKind(candidate) == expectedReturnRefKind {
+                    returnRefMatching.Add(candidate)
                 }
-            )
-            if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved &&
-                resolution.Best is {} resolvedBest &&
-                !resolvedBest.IsGenericMethodDefinition &&
-                (allowVoid || !resolvedBest.ReturnType.IsSameAs(typeof(Void))) {
-                best = resolvedBest
+            }
+            if returnRefMatching.Count > 0 {
+                let resolution = ClrOverloadResolution.Resolve(
+                    returnRefMatching,
+                    resolutionArguments,
+                    projectTypeArgument: binderCtx.References?.MapClrTypeToReferences,
+                    recoverTypeArgSymbols: recoverMethodGroupTypeArgs,
+                    symbolicArgTypes: symbolicMethodGroupArgs,
+                    symbolicArgumentConversionClassifier: classifySymbolicMethodGroupArg,
+                    trailingParameterCountToIgnore: (candidate MethodBase) -> if candidate is MethodInfo method &&
+                        ImportedFunctionSymbol.HasHiddenContextParameter(method) {
+                        1
+                    } else {
+                        0
+                    }
+                )
+                if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved &&
+                    resolution.Best is {} resolvedBest &&
+                    !resolvedBest.IsGenericMethodDefinition &&
+                    (allowVoid || !resolvedBest.ReturnType.IsSameAs(typeof(Void))) {
+                    best = resolvedBest
+                }
             }
         }
         if best == nil {

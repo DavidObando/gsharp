@@ -3915,6 +3915,137 @@ let bad = InvokeValueGetter(0, Api.GetRefSlot)
         }
     }
 
+    @Fact
+    func RichAnonymousObjectMethod_SoleCaptureAdaptedClrMethodGroup_PreservesReceiverCapture() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-rich-anon-cap-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "RichAnonSoleCaptureApp.dll")
+            let log = Compile(tempDir, "RichAnonSoleCaptureApp.gs", `package RichAnonSoleCaptureApp
+import System
+import ObliviousNonGenericControl
+
+interface IGetterFactory {
+    func Make() Func[string];
+}
+
+func BuildFactory(holder LegacyHolder) IGetterFactory -> object : IGetterFactory {
+    func Make() Func[string] -> holder.GetOk
+}
+
+let factory = BuildFactory(LegacyHolder())
+let getter = factory.Make()
+Console.WriteLine("got:" + getter())
+`, appPath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "RichAnonSoleCaptureApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "RichAnonSoleCaptureApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"got:inst-ok"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func TargetlessConditional_ByRefClrMethodGroupAdapters_MaterializesSynthesizedRefDelegate() {
+        let tempDir = Path.Combine(
+            Path.GetTempPath(),
+            "gsharp-issue6354-cond-byref-adapt-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "CondByRefAdaptApp.dll")
+            let log = Compile(tempDir, "CondByRefAdaptApp.gs", `package CondByRefAdaptApp
+import System
+import ObliviousNonGenericControl
+
+func Pick(flag bool, h1 LegacyHolder, h2 LegacyHolder) string {
+    let f = if flag {
+        cast[(ref int32) -> string](h1.ReadRef)
+    } else {
+        cast[(ref int32) -> string](h2.ReadRef)
+    }
+    var n = 5
+    let r = f(&n)
+    return r + ":" + n.ToString()
+}
+
+let h1 = LegacyHolder()
+let h2 = LegacyHolder()
+Console.WriteLine(Pick(true, h1, h2) + "|" + Pick(false, h1, h2))
+`, appPath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "CondByRefAdaptApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "CondByRefAdaptApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"ref:15:15|ref:15:15"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func OverloadResolution_ReturnRefKindFilteredBeforeRanking_SelectsValueOverloadOverExactRefOverload() {
+        let tempDir = Path.Combine(
+            Path.GetTempPath(),
+            "gsharp-issue6354-ret-refkind-filter-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "RetRefKindFilterApp.dll")
+            let log = Compile(tempDir, "RetRefKindFilterApp.gs", `package RetRefKindFilterApp
+import System
+import NonGenericNullabilityControl
+
+func RunVal[T, R](x T, f Func[T, R]) R -> f(x)
+
+let result string = RunVal("hi", Api.PickRefOrVal)
+Console.WriteLine("val:" + result)
+`, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "RetRefKindFilterApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "RetRefKindFilterApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"val:val:hi"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func OverloadResolution_ByRefReturnDelegates_RequireInvariantPointeeTypeWithoutAmbiguity() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-byref-ret-inv-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "ByRefRetInvApp.dll")
+            let log = Compile(tempDir, "ByRefRetInvApp.gs", `package ByRefRetInvApp
+import System
+import NonGenericNullabilityControl
+
+func Choose(f RefReturnGetter[object]) string -> "obj:" + f(0).ToString()
+func Choose(f RefReturnGetter[string]) string -> "str:" + f(0)
+
+Console.WriteLine(Choose(Api.GetRefSlot))
+`, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "ByRefRetInvApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "ByRefRetInvApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"str:slot0"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -4098,6 +4229,10 @@ public static class Api
     private static string s_slot0 = "slot0";
 
     public static ref string GetRefSlot(int index) => ref s_slot0;
+
+    public static ref string PickRefOrVal(string value) => ref s_slot0;
+
+    public static string PickRefOrVal(object value) => "val:" + value;
 
     public static void TakeNonNullList(List<string> items) { }
 

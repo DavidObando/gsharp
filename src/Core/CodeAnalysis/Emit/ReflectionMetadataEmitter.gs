@@ -4567,7 +4567,7 @@ internal class ReflectionMetadataEmitter {
             )
 
             let aLocalsBlob = BlobBuilder()
-            let aLocalsEncoder = BlobEncoder(aLocalsBlob).LocalVariableSignature(26)
+            let aLocalsEncoder = BlobEncoder(aLocalsBlob).LocalVariableSignature(27)
             aLocalsEncoder.AddVariable().Type().Object() // 0: target (adapted.Target)
             aLocalsEncoder.AddVariable().Type().Object() // 1: key
             this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), listKvpType) // 2: list
@@ -4594,6 +4594,7 @@ internal class ReflectionMetadataEmitter {
             aLocalsEncoder.AddVariable().Type().Object() // 23: savedMethodObj
             aLocalsEncoder.AddVariable().Type().Object() // 24: savedIdObj
             aLocalsEncoder.AddVariable().Type().Boolean() // 25: isClosedStatic
+            aLocalsEncoder.AddVariable().Type().Boolean() // 26: recoveryLockTaken
             let aLocalsSig = metadata.AddStandaloneSignature(metadata.GetOrAddBlob(aLocalsBlob))
 
             let aControlFlow = ControlFlowBuilder()
@@ -4610,6 +4611,7 @@ internal class ReflectionMetadataEmitter {
             let aLoopCond = ail.DefineLabel()
             let aCheckResult = ail.DefineLabel()
             let aSetRecoveryKey = ail.DefineLabel()
+            let aDirectTryStart = ail.DefineLabel()
             let aDirectInnerLoopBody = ail.DefineLabel()
             let aDirectRemoveDead = ail.DefineLabel()
             let aDirectIdReady = ail.DefineLabel()
@@ -4617,23 +4619,34 @@ internal class ReflectionMetadataEmitter {
             let aDirectInnerLoopStep = ail.DefineLabel()
             let aDirectInnerLoopCond = ail.DefineLabel()
             let aDirectAfterTrim = ail.DefineLabel()
+            let aDirectFinallyStart = ail.DefineLabel()
+            let aDirectSkipExit = ail.DefineLabel()
+            let aDirectLockDone = ail.DefineLabel()
             let aCrossInnerStart = ail.DefineLabel()
             let aInnerTryStart = ail.DefineLabel()
             let aCrossOuterLoopBody = ail.DefineLabel()
             let aCrossOuterLoopStep = ail.DefineLabel()
             let aCrossOuterLoopCond = ail.DefineLabel()
+            let aCrossRecTryStart = ail.DefineLabel()
             let aCrossInnerLoopBody = ail.DefineLabel()
             let aCrossRemoveDead = ail.DefineLabel()
             let aCrossIdReady = ail.DefineLabel()
             let aCrossInnerLoopStep = ail.DefineLabel()
             let aCrossInnerLoopCond = ail.DefineLabel()
             let aCrossInnerAfterTrim = ail.DefineLabel()
+            let aCrossRecFinallyStart = ail.DefineLabel()
+            let aCrossRecSkipExit = ail.DefineLabel()
+            let aCrossRecDone = ail.DefineLabel()
             let aCrossLeaveDone = ail.DefineLabel()
             let aInnerFinallyStart = ail.DefineLabel()
             let aInnerSkipExit = ail.DefineLabel()
             let aCrossDone = ail.DefineLabel()
             let aRecordRecovery = ail.DefineLabel()
             let aSkipIdWeakRef = ail.DefineLabel()
+            let aRecordTryStart = ail.DefineLabel()
+            let aRecordFinallyStart = ail.DefineLabel()
+            let aRecordSkipExit = ail.DefineLabel()
+            let aRecordLockDone = ail.DefineLabel()
             let aCacheReconstructed = ail.DefineLabel()
             let aCacheAddEntry = ail.DefineLabel()
             let aRecordNew = ail.DefineLabel()
@@ -4843,7 +4856,7 @@ internal class ReflectionMetadataEmitter {
 
             // Recover canonical adapter method from weak-only `s_recoveryMethods[recoveryKey]`
             // for `I|`, `SM|CS0|`, and `SM|CS1|` adapters without strongly rooting any
-            // collectible assembly. Dead weak entries are pruned inline.
+            // collectible assembly. Dead weak entries are pruned inline under `lock(recoveryList)`.
             ail.OpCode(ILOpCode.Ldsfld)
             ail.Token(innerMethodsField)
             ail.LoadLocal(21)
@@ -4851,6 +4864,13 @@ internal class ReflectionMetadataEmitter {
             ail.OpCode(ILOpCode.Callvirt)
             ail.Token(innerMethodsTryGetRef)
             ail.Branch(ILOpCode.Brfalse, aCrossInnerStart)
+            ail.LoadConstantI4(0)
+            ail.StoreLocal(26)
+
+            ail.MarkLabel(aDirectTryStart)
+            ail.LoadLocal(13)
+            ail.LoadLocalAddress(26)
+            ail.Call(monitorEnterRef)
             ail.LoadLocal(13)
             ail.OpCode(ILOpCode.Callvirt)
             ail.Token(listObjKvpCountRef)
@@ -4983,6 +5003,17 @@ internal class ReflectionMetadataEmitter {
             ail.Token(listObjKvpTrimExcessRef)
 
             ail.MarkLabel(aDirectAfterTrim)
+            ail.Branch(ILOpCode.Leave, aDirectLockDone)
+
+            ail.MarkLabel(aDirectFinallyStart)
+            ail.LoadLocal(26)
+            ail.Branch(ILOpCode.Brfalse, aDirectSkipExit)
+            ail.LoadLocal(13)
+            ail.Call(monitorExitRef)
+            ail.MarkLabel(aDirectSkipExit)
+            ail.OpCode(ILOpCode.Endfinally)
+
+            ail.MarkLabel(aDirectLockDone)
             ail.LoadLocal(7)
             ail.Branch(ILOpCode.Brtrue, aCacheReconstructed)
 
@@ -5053,6 +5084,13 @@ internal class ReflectionMetadataEmitter {
             ail.OpCode(ILOpCode.Callvirt)
             ail.Token(innerMethodsTryGetRef)
             ail.Branch(ILOpCode.Brfalse, aCrossOuterLoopStep)
+            ail.LoadConstantI4(0)
+            ail.StoreLocal(26)
+
+            ail.MarkLabel(aCrossRecTryStart)
+            ail.LoadLocal(13)
+            ail.LoadLocalAddress(26)
+            ail.Call(monitorEnterRef)
             ail.LoadLocal(13)
             ail.OpCode(ILOpCode.Callvirt)
             ail.Token(listObjKvpCountRef)
@@ -5170,6 +5208,17 @@ internal class ReflectionMetadataEmitter {
             ail.Token(listObjKvpTrimExcessRef)
 
             ail.MarkLabel(aCrossInnerAfterTrim)
+            ail.Branch(ILOpCode.Leave, aCrossRecDone)
+
+            ail.MarkLabel(aCrossRecFinallyStart)
+            ail.LoadLocal(26)
+            ail.Branch(ILOpCode.Brfalse, aCrossRecSkipExit)
+            ail.LoadLocal(13)
+            ail.Call(monitorExitRef)
+            ail.MarkLabel(aCrossRecSkipExit)
+            ail.OpCode(ILOpCode.Endfinally)
+
+            ail.MarkLabel(aCrossRecDone)
             ail.LoadLocal(7)
             ail.Branch(ILOpCode.Brtrue, aCrossLeaveDone)
 
@@ -5235,6 +5284,13 @@ internal class ReflectionMetadataEmitter {
             ail.Token(weakRefObjCtorRef)
             ail.OpCode(ILOpCode.Stelem_ref)
             ail.MarkLabel(aSkipIdWeakRef)
+            ail.LoadConstantI4(0)
+            ail.StoreLocal(26)
+
+            ail.MarkLabel(aRecordTryStart)
+            ail.LoadLocal(13)
+            ail.LoadLocalAddress(26)
+            ail.Call(monitorEnterRef)
             ail.LoadLocal(13)
             ail.LoadLocal(16)
             ail.LoadArgument(2)
@@ -5242,6 +5298,17 @@ internal class ReflectionMetadataEmitter {
             ail.Token(objKvpCtorRef)
             ail.OpCode(ILOpCode.Callvirt)
             ail.Token(listObjKvpAddRef)
+            ail.Branch(ILOpCode.Leave, aRecordLockDone)
+
+            ail.MarkLabel(aRecordFinallyStart)
+            ail.LoadLocal(26)
+            ail.Branch(ILOpCode.Brfalse, aRecordSkipExit)
+            ail.LoadLocal(13)
+            ail.Call(monitorExitRef)
+            ail.MarkLabel(aRecordSkipExit)
+            ail.OpCode(ILOpCode.Endfinally)
+
+            ail.MarkLabel(aRecordLockDone)
             ail.LoadArgument(0)
             ail.OpCode(ILOpCode.Callvirt)
             ail.Token(objGetTypeRef)
@@ -5310,7 +5377,15 @@ internal class ReflectionMetadataEmitter {
             ail.LoadLocal(7)
             ail.OpCode(ILOpCode.Ret)
 
+            aControlFlow.AddFinallyRegion(aDirectTryStart, aDirectFinallyStart, aDirectFinallyStart, aDirectLockDone)
+            aControlFlow.AddFinallyRegion(
+                aCrossRecTryStart,
+                aCrossRecFinallyStart,
+                aCrossRecFinallyStart,
+                aCrossRecDone
+            )
             aControlFlow.AddFinallyRegion(aInnerTryStart, aInnerFinallyStart, aInnerFinallyStart, aCrossDone)
+            aControlFlow.AddFinallyRegion(aRecordTryStart, aRecordFinallyStart, aRecordFinallyStart, aRecordLockDone)
             aControlFlow.AddFinallyRegion(aTryStart, aFinallyStart, aFinallyStart, aDone)
             internAdaptedBodyOffset = this
                 .emitCtx
@@ -5469,6 +5544,7 @@ internal class ReflectionMetadataEmitter {
 
             let rControlFlow = ControlFlowBuilder()
             let ril = InstructionEncoder(BlobBuilder(), rControlFlow)
+            let rCheckMethodArgs = ril.DefineLabel()
             let rLoopBody = ril.DefineLabel()
             let rLoopCond = ril.DefineLabel()
             let rCheckDecl = ril.DefineLabel()
@@ -5484,6 +5560,23 @@ internal class ReflectionMetadataEmitter {
             let rSkipExit = ril.DefineLabel()
             let rDone = ril.DefineLabel()
 
+            // Check the adapter method's own module assembly FIRST so a collectible
+            // adapter library anchors to itself rather than to a longer-lived
+            // collectible generic-argument assembly.
+            ril.LoadArgument(1)
+            ril.OpCode(ILOpCode.Callvirt)
+            ril.Token(methodGetModuleRef)
+            ril.OpCode(ILOpCode.Callvirt)
+            ril.Token(moduleGetAssemblyRef)
+            ril.StoreLocal(0)
+            ril.LoadLocal(0)
+            ril.Branch(ILOpCode.Brfalse, rCheckMethodArgs)
+            ril.LoadLocal(0)
+            ril.OpCode(ILOpCode.Callvirt)
+            ril.Token(assemblyIsCollectibleRef)
+            ril.Branch(ILOpCode.Brtrue, rHaveAnchor)
+
+            ril.MarkLabel(rCheckMethodArgs)
             ril.OpCode(ILOpCode.Ldnull)
             ril.StoreLocal(0)
             ril.LoadArgument(1)

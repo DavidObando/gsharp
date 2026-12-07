@@ -1077,8 +1077,14 @@ internal partial class OverloadResolver {
                 allowVoid: target.ReturnType == TypeSymbol.Void,
                 expectedReturnRefKind: targetReturnRefKind
             ) is {} selectedReturn {
-                return target.ReturnType == TypeSymbol.Void || TypeSymbol.ContainsTypeParameter(target.ReturnType) ||
-                    ConversionClassifier.IsClrMethodGroupSlotConversionSafe(selectedReturn, target.ReturnType)
+                if target.ReturnType == TypeSymbol.Void || TypeSymbol.ContainsTypeParameter(target.ReturnType) {
+                    return true
+                }
+                if targetReturnRefKind != RefKind.None {
+                    return ConversionClassifier.IsClrMethodGroupSlotConversionSafe(selectedReturn, target.ReturnType) &&
+                        ConversionClassifier.IsClrMethodGroupSlotConversionSafe(target.ReturnType, selectedReturn)
+                }
+                return ConversionClassifier.IsClrMethodGroupSlotConversionSafe(selectedReturn, target.ReturnType)
             }
             return false
         }
