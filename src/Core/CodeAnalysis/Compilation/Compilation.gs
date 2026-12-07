@@ -1388,6 +1388,11 @@ open class Compilation : IDisposable {
             ImmutableArray.Create(newTree)
         )
         if plan.Succeeded {
+            if plan.Overlay is {} nextOverlay && Volatile.Read[SymbolMemberOverlay?](
+                &this.symbolOverlay
+            ) is {} prevOverlay {
+                nextOverlay.CopyBoundStateFrom(prevOverlay)
+            }
             successor.isForkCompilation = true
             successor.isBodyOnlyReuse = true
             successor.ReusedGlobalScope = plan.ForkGlobalScope

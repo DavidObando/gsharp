@@ -376,6 +376,39 @@ internal class SymbolMemberOverlay {
         ClearNeedsTypeMemo()
     }
 
+    /// Copies bound-pass initializer and async-lowering state from a preceding fork's overlay when
+    /// a chained fork reuses that fork's (cref:BoundProgram) (#6426).
+    internal func CopyBoundStateFrom(source SymbolMemberOverlay) {
+        var copied = false
+        for pair in source.staticInitializers {
+            staticInitializers[pair.Key] = pair.Value
+            copied = true
+        }
+        for pair in source.structStaticFieldInitializers {
+            structStaticFieldInitializers[pair.Key] = pair.Value
+            copied = true
+        }
+        for pair in source.structInstanceFieldInitializers {
+            structInstanceFieldInitializers[pair.Key] = pair.Value
+            copied = true
+        }
+        for pair in source.interfaceStaticFieldInitializers {
+            interfaceStaticFieldInitializers[pair.Key] = pair.Value
+            copied = true
+        }
+        for pair in source.stateMachineTypes {
+            stateMachineTypes[pair.Key] = pair.Value
+            copied = true
+        }
+        for pair in source.runtimeAsyncFlags {
+            runtimeAsyncFlags[pair.Key] = pair.Value
+            copied = true
+        }
+        if copied {
+            ClearNeedsTypeMemo()
+        }
+    }
+
     internal func UnwrapSymbol(symbol Symbol?) Symbol? {
         if symbol == nil {
             return nil

@@ -39,7 +39,7 @@ internal sealed class SyntaxTreeDeclarationScan {
     internal var HasSuspensionSyntax bool
     internal var HasAsyncSequenceYieldFunction bool
 
-    internal prop HasBodyFacts bool -> bodyFactsScanned
+    internal prop HasBodyFacts bool -> System.Threading.Volatile.Read(&bodyFactsScanned)
 
     private var bodyFactsScanned bool
     private let bodyFactsGate System.Object = System.Object()
@@ -50,15 +50,15 @@ internal sealed class SyntaxTreeDeclarationScan {
     }
 
     internal func EnsureBodyFacts() {
-        if bodyFactsScanned {
+        if System.Threading.Volatile.Read(&bodyFactsScanned) {
             return
         }
         lock bodyFactsGate {
-            if bodyFactsScanned {
+            if System.Threading.Volatile.Read(&bodyFactsScanned) {
                 return
             }
             ScanBodyFacts()
-            bodyFactsScanned = true
+            System.Threading.Volatile.Write(&bodyFactsScanned, true)
         }
     }
 

@@ -2306,6 +2306,61 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         }
     }
 
+    /// Guard (#6426 review round 12): when a chained origin-based fork reuses a preceding fork's
+    /// `BoundProgram` on a method-only delta after the preceding fork modified a `shared { init { ... } }`
+    /// block (`1 -> 2`), the new overlay must carry forward the preceding fork's bound static-initializer
+    /// state so emitted IL retains `2` (never reverting to the origin's `1`).
+    @Fact
+    func ChainedFork_MethodOnlyDeltaAfterSharedInitEdit_PreservesUpdatedStaticInitializer() {
+        let part1Src = "package ChainInit\n\npublic partial class Holder {\n    shared {\n        public var Value int32 = 0\n    }\n}\n"
+        let part2Origin = "package ChainInit\n\npublic partial class Holder {\n" +
+            "    shared {\n        init {\n            Value = 1\n        }\n    }\n\n" +
+            "    public func Edited(x int32) int32 {\n        let a = x + 1\n        return a\n    }\n}\n"
+        let part2Check2 = "package ChainInit\n\npublic partial class Holder {\n" +
+            "    shared {\n        init {\n            Value = 2\n        }\n    }\n\n" +
+            "    public func Edited(x int32) int32 {\n        let a = x + 1\n        return a\n    }\n}\n"
+        let part2Check3 = "package ChainInit\n\npublic partial class Holder {\n" +
+            "    shared {\n        init {\n            Value = 2\n        }\n    }\n\n" +
+            "    public func Edited(x int32) int32 {\n        let a = x + 10\n        return a\n    }\n}\n"
+
+        let p1 = SyntaxTree.Parse(SourceText.From(part1Src, "h.part1.gs"))
+        let p2Origin = SyntaxTree.Parse(SourceText.From(part2Origin, "h.part2.gs"))
+        let baseComp = Compilation(p1, p2Origin){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = baseComp.GetDiagnostics()
+
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        // Check 1: origin prefix compilation has `Value = 1` in `shared { init }`.
+        let p2T1 = SyntaxTree.Parse(SourceText.From(part2Origin, "h.part2.gs"))
+        let cut1 = part2Origin.IndexOf("return a", StringComparison.Ordinal) + "return a".Length
+        let r1 = baseComp.Fork(p2Origin, p2T1).BindPrefix(p2T1, cut1, options)
+        // Pin r1 as shared with forks so Check 2 takes the non-retiring fork path (`ApplyForkPlan`),
+        // storing `Value = 2` in r2's overlay while r1's origin scope keeps `Value = 1`.
+        let _ = r1.Compilation.Fork(r1.SyntaxTree, r1.SyntaxTree)
+
+        // Check 2: non-retiring fork changes `shared { init }` from `Value = 1` to `Value = 2`.
+        let p2T2 = SyntaxTree.Parse(SourceText.From(part2Check2, "h.part2.gs"))
+        let cut2 = part2Check2.IndexOf("return a", StringComparison.Ordinal) + "return a".Length
+        let r2 = baseComp.Fork(p2Origin, p2T2).BindPrefix(p2T2, cut2, options, r1, CancellationToken.None)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, r2.Compilation.IncrementalReuse?.Kind)
+
+        // Check 3: chained fork (`ApplyForkPlanFromOrigin`) keeps `Value = 2` and edits only `Edited`
+        // (`x + 1` -> `x + 10`), taking the method-only delta fast path while carrying forward r2's
+        // bound static initializer (`Value = 2`, never reverting to origin's `Value = 1`).
+        let p2T3 = SyntaxTree.Parse(SourceText.From(part2Check3, "h.part2.gs"))
+        let cut3 = part2Check3.IndexOf("return a", StringComparison.Ordinal) + "return a".Length
+        let r3 = baseComp.Fork(p2Origin, p2T3).BindPrefix(p2T3, cut3, options, r2, CancellationToken.None)
+        let r3Report = Assert.IsType[IncrementalReuseReport](r3.Compilation.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, r3Report.Kind)
+        Assert.Equal(1, r3Report.ReboundBodyCount)
+
+        let fresh3 = Compilation(p1, r3.SyntaxTree){IsLibrary = true}
+        let r3Pe = MemoryStream()
+        let fresh3Pe = MemoryStream()
+        Assert.True(r3.Compilation.Emit(r3Pe).Success)
+        Assert.True(fresh3.Emit(fresh3Pe).Success)
+        Assert.Equal(fresh3Pe.ToArray(), r3Pe.ToArray())
+    }
+
     private func DescribeResult(result PrefixBindResult) string {
         let sb = StringBuilder()
         sb.Append("D=").Append(result.Diagnostics.Length).Append('\n')
