@@ -4649,9 +4649,10 @@ internal class ConversionClassifier {
 
     // ----- using-statement helper -----
     /// ADR-0048 / using-statement support: builds a `variable.Dispose()`
-    /// call against the CLR `Dispose` method on the variable's type.
+    /// call against `IDisposable.Dispose` (when the type implements
+    /// `System.IDisposable`) or a pattern-based `Dispose()` method.
     /// Reports (cref:DiagnosticBag.ReportTypeNotDisposable) when the
-    /// type does not expose a public parameterless `Dispose`.
+    /// type cannot be disposed.
     /// @param variable The variable to dispose.
     /// @param location The diagnostic location.
     /// @returns The bound call expression, or `null` on
@@ -4662,32 +4663,33 @@ internal class ConversionClassifier {
             "disposable variables have a bound type",
             expression: "variable.Type"
         )
-        let resourceType = variableType.StripToBareShape()
-        var receiver BoundExpression = BoundVariableExpression(nil, variable)
-        if resourceType.ReferenceNullability != ReferenceNullabilityKind.NotApplicable && !object.ReferenceEquals(
-            resourceType,
-            variableType
-        ) {
-            receiver = BoundConversionExpression(nil, resourceType, receiver)
-        }
-        // #568 primary path: if the variable's type is a user-defined class
-        // that declares a public parameterless Dispose() (including via
-        // IDisposable implementation), route through user-instance-call.
-        if resourceType is StructSymbol userType && TypeMemberModel.TryGetMethodIncludingInherited(
-            userType,
+        let (resourceType, receiver) = UnwrapDisposableReceiver(variable, variableType)
+        // Interface path (C# spec §13.14 / issue #6423): when the resource implements
+        // System.IDisposable, dispatch through IDisposable.Dispose() so explicit
+        // interface implementations never emit a direct call to a private method, and
+        // value types / type parameters emit verifiable non-boxing `constrained.` calls.
+        if TryResolveDisposableInterfaceMethod(
+            "System.IDisposable",
+            typeof(IDisposable),
             "Dispose",
-            out var userDispose
+            out var disposableClrType,
+            out var idisposableDispose
         ) &&
-            userDispose.Parameters.Length == 0 &&
-            (userDispose.Type == TypeSymbol.Void || userDispose.Type == nil) &&
-            userDispose.Accessibility == Accessibility.Public {
+            TypeImplementsClrInterface(resourceType, disposableClrType) {
+            return BuildInterfaceDisposalCall(
+                receiver,
+                resourceType,
+                disposableClrType,
+                idisposableDispose,
+                TypeSymbol.Void
+            )
+        }
+        // Pattern-based fallback (ref struct / duck-typed Dispose() without IDisposable).
+        if resourceType is StructSymbol userType &&
+            TryFindUserPatternDisposeMethod(userType, "Dispose", isAsync: false, out var userDispose) {
             return BoundUserInstanceCallExpression(nil, receiver, userDispose, ImmutableArray[BoundExpression].Empty)
         }
-        // Extended CLR-type path: walk self + transitive interfaces so a
-        // CLR class inheriting Dispose solely through IDisposable is found.
-        // Issue #2148: a same-compilation user class deriving from an imported
-        // IDisposable base has no ClrType of its own, so fall back to the
-        // nearest imported base's ClrType to find the inherited Dispose.
+        // Extended CLR-type fallback (imported ref struct / duck-typed Dispose, #2148).
         let clrType Type? = resourceType.ClrType ?? GetNearestImportedBaseClrType(resourceType)
         if clrType == nil {
             Diagnostics.ReportTypeNotDisposable(location, variableType)
@@ -4698,7 +4700,7 @@ internal class ConversionClassifier {
             "Dispose",
             Type.EmptyTypes
         )
-        if disposeMethod == nil {
+        if disposeMethod == nil || disposeMethod.IsGenericMethod || !disposeMethod.ReturnType.IsSameAs(typeof(Void)) {
             Diagnostics.ReportTypeNotDisposable(location, variableType)
             return nil
         }
@@ -4712,9 +4714,9 @@ internal class ConversionClassifier {
     }
 
     /// Issue #605: builds a bound `await receiver.DisposeAsync()` expression.
-    /// Probes for a public parameterless `DisposeAsync()` returning
-    /// (cref:System.Threading.Tasks.ValueTask) on user-defined G# classes
-    /// and CLR types (via `IAsyncDisposable`).
+    /// Dispatches through `IAsyncDisposable.DisposeAsync()` when the type
+    /// implements `System.IAsyncDisposable`, or falls back to a pattern-based
+    /// public parameterless `DisposeAsync()` returning `ValueTask`.
     /// Reports (cref:DiagnosticBag.ReportTypeNotAsyncDisposable) on failure.
     /// @param variable The variable to async-dispose.
     /// @param location The diagnostic location.
@@ -4730,26 +4732,30 @@ internal class ConversionClassifier {
             "async-disposable variables have a bound type",
             expression: "variable.Type"
         )
-        let resourceType = variableType.StripToBareShape()
-        var receiver BoundExpression = BoundVariableExpression(nil, variable)
-        if resourceType.ReferenceNullability != ReferenceNullabilityKind.NotApplicable && !object.ReferenceEquals(
-            resourceType,
-            variableType
-        ) {
-            receiver = BoundConversionExpression(nil, resourceType, receiver)
-        }
-        let valueTaskType = TypeSymbol.FromClrTypeWithoutNullability(
-            typeof(ValueTask),
-            NullabilityFreeReason.TypeLiteral
-        )
-        // User-defined G# class path: probe for DisposeAsync() returning ValueTask.
-        if resourceType is StructSymbol userType && TypeMemberModel.TryGetMethodIncludingInherited(
-            userType,
+        let (resourceType, receiver) = UnwrapDisposableReceiver(variable, variableType)
+        // Interface path (issue #6423): dispatch through IAsyncDisposable.DisposeAsync().
+        if TryResolveDisposableInterfaceMethod(
+            "System.IAsyncDisposable",
+            typeof(IAsyncDisposable),
             "DisposeAsync",
-            out var userDisposeAsync
+            out var asyncDisposableClrType,
+            out var iasyncDisposableDisposeAsync
         ) &&
-            userDisposeAsync.Parameters.Length == 0 &&
-            userDisposeAsync.Accessibility == Accessibility.Public {
+            iasyncDisposableDisposeAsync.ReturnType.FullName == "System.Threading.Tasks.ValueTask" &&
+            TypeImplementsClrInterface(resourceType, asyncDisposableClrType) {
+            let valueTaskType = ClrNullability.GetReturnTypeSymbol(iasyncDisposableDisposeAsync).StripToBareShape()
+            let call = BuildInterfaceDisposalCall(
+                receiver,
+                resourceType,
+                asyncDisposableClrType,
+                iasyncDisposableDisposeAsync,
+                valueTaskType
+            )
+            return BoundAwaitExpression(awaitSyntax, call, TypeSymbol.Void)
+        }
+        // Pattern-based fallback (ref struct / duck-typed DisposeAsync() without IAsyncDisposable).
+        if resourceType is StructSymbol userType &&
+            TryFindUserPatternDisposeMethod(userType, "DisposeAsync", isAsync: true, out var userDisposeAsync) {
             let call = BoundUserInstanceCallExpression(
                 nil,
                 receiver,
@@ -4759,9 +4765,7 @@ internal class ConversionClassifier {
             )
             return BoundAwaitExpression(awaitSyntax, call, TypeSymbol.Void)
         }
-        // CLR-type path: walk self + transitive interfaces for DisposeAsync.
-        // Issue #2148: fall back to the nearest imported base's ClrType for a
-        // same-compilation user class deriving from an imported IAsyncDisposable.
+        // Extended CLR-type fallback (imported ref struct / duck-typed DisposeAsync, #2148).
         let clrType Type? = resourceType.ClrType ?? GetNearestImportedBaseClrType(resourceType)
         if clrType == nil {
             Diagnostics.ReportTypeNotAsyncDisposable(location, variableType)
@@ -4772,10 +4776,13 @@ internal class ConversionClassifier {
             "DisposeAsync",
             Type.EmptyTypes
         )
-        if disposeAsyncMethod == nil || disposeAsyncMethod.ReturnType.FullName != "System.Threading.Tasks.ValueTask" {
+        if disposeAsyncMethod == nil ||
+            disposeAsyncMethod.IsGenericMethod ||
+            disposeAsyncMethod.ReturnType.FullName != "System.Threading.Tasks.ValueTask" {
             Diagnostics.ReportTypeNotAsyncDisposable(location, variableType)
             return nil
         }
+        let valueTaskType = ClrNullability.GetReturnTypeSymbol(disposeAsyncMethod).StripToBareShape()
         let clrCall = BoundImportedInstanceCallExpression(
             nil,
             receiver,
@@ -4785,6 +4792,210 @@ internal class ConversionClassifier {
         )
         return BoundAwaitExpression(awaitSyntax, clrCall, TypeSymbol.Void)
     }
+
+    private func UnwrapDisposableReceiver(variable VariableSymbol, variableType TypeSymbol)(
+        ResourceType TypeSymbol,
+        Receiver BoundExpression
+    ) {
+        var resourceType = variableType.StripToBareShape()
+        var receiver BoundExpression = BoundVariableExpression(nil, variable)
+        if (
+            resourceType.ReferenceNullability != ReferenceNullabilityKind.NotApplicable ||
+                resourceType is TypeParameterSymbol
+        ) &&
+            !object.ReferenceEquals(resourceType, variableType) {
+            receiver = BoundConversionExpression(nil, resourceType, receiver)
+        }
+        if resourceType is NullableTypeSymbol valueNullable && NullableLifting.IsAnyValueTypeNullable(valueNullable) {
+            if !object.ReferenceEquals(receiver.Type, valueNullable) {
+                receiver = BoundConversionExpression(nil, valueNullable, receiver)
+            }
+            let unwrapOp = Invariant.Required(
+                BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, valueNullable),
+                "Nullable<T> supports non-null unwrap",
+                expression: "BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, valueNullable)"
+            )
+            receiver = BoundUnaryExpression(nil, unwrapOp, receiver)
+            resourceType = valueNullable.UnderlyingType.StripToBareShape()
+        }
+        return (resourceType, receiver)
+    }
+
+    private func TryResolveDisposableInterfaceMethod(
+        interfaceFullName string,
+        fallbackHostType Type,
+        methodName string,
+        @NotNullWhen(true) out interfaceClrType Type?,
+        @NotNullWhen(true) out method MethodInfo?
+    ) bool {
+        var resolved Type? = nil
+        if binderCtx.References?.TryResolveType(interfaceFullName, requireExternalVisibility: false, out resolved) !=
+        true || resolved == nil {
+            resolved = fallbackHostType
+        }
+        let found = resolved.GetMethod(
+            methodName,
+            BindingFlags.Public | BindingFlags.Instance,
+            binder: nil,
+            types: Type.EmptyTypes,
+            modifiers: nil
+        )
+        if found == nil {
+            interfaceClrType = nil
+            method = nil
+            return false
+        }
+        interfaceClrType = resolved
+        method = found
+        return true
+    }
+
+    private func BuildInterfaceDisposalCall(
+        receiver BoundExpression,
+        resourceType TypeSymbol,
+        interfaceClrType Type,
+        interfaceMethod MethodInfo,
+        returnType TypeSymbol
+    ) BoundImportedInstanceCallExpression {
+        if resourceType is TypeParameterSymbol tp {
+            let interfaceSymbol = TypeSymbol.FromClrTypeWithoutNullability(
+                interfaceClrType,
+                NullabilityFreeReason.TypeLiteral
+            )
+            return BoundImportedInstanceCallExpression(
+                nil,
+                receiver,
+                interfaceMethod,
+                returnType,
+                ImmutableArray[BoundExpression].Empty,
+                constrainedReceiverTypeParameter: tp,
+                constrainedInterfaceType: interfaceSymbol
+            )
+        }
+        return BoundImportedInstanceCallExpression(
+            nil,
+            receiver,
+            interfaceMethod,
+            returnType,
+            ImmutableArray[BoundExpression].Empty
+        )
+    }
+
+    private func TryFindUserPatternDisposeMethod(
+        userType StructSymbol,
+        name string,
+        isAsync bool,
+        @NotNullWhen(true) out method FunctionSymbol?
+    ) bool {
+        for current in userType.GetHierarchy() {
+            if current.Methods.IsDefaultOrEmpty {
+                continue
+            }
+            for candidate in current.Methods {
+                if candidate.HasExplicitInterfaceClause ||
+                    candidate.Name != name ||
+                    candidate.IsGeneric ||
+                    candidate.Parameters.Length != 0 ||
+                    candidate.Accessibility != Accessibility.Public {
+                    continue
+                }
+                if isAsync {
+                    let returnType = getMethodGroupObservableReturnType(candidate, candidate.Type)
+                    if returnType.ClrType?.FullName != "System.Threading.Tasks.ValueTask" {
+                        continue
+                    }
+                } else if candidate.Type != TypeSymbol.Void && candidate.Type != nil {
+                    continue
+                }
+                method = candidate
+                return true
+            }
+        }
+        method = nil
+        return false
+    }
+
+    private func TypeImplementsClrInterface(type TypeSymbol?, targetInterface Type) bool ->
+    TypeImplementsClrInterface(type, targetInterface, visited: nil)
+
+    private func TypeImplementsClrInterface(
+        type TypeSymbol?,
+        targetInterface Type,
+        visited HashSet[TypeParameterSymbol]?
+    ) bool {
+        if type == nil {
+            return false
+        }
+        let bare = type.StripToBareShape()
+        if bare is StructSymbol structSym {
+            for current in structSym.GetHierarchy() {
+                if current.ClrType is {} ownClr && ClrMatchesOrImplementsInterface(ownClr, targetInterface) {
+                    return true
+                }
+                for iface in current.ImplementedClrInterfaces {
+                    if iface.ClrType is {} ifaceClr && ClrMatchesOrImplementsInterface(ifaceClr, targetInterface) {
+                        return true
+                    }
+                }
+                for userIface in current.Interfaces {
+                    if UserInterfaceImplementsClrInterface(userIface, targetInterface) {
+                        return true
+                    }
+                }
+                if current.ImportedBaseType?.ClrType is {} importedBaseClr &&
+                    ClrMatchesOrImplementsInterface(importedBaseClr, targetInterface) {
+                    return true
+                }
+            }
+            return false
+        }
+        if bare is InterfaceSymbol userIface {
+            return UserInterfaceImplementsClrInterface(userIface, targetInterface)
+        }
+        if bare is TypeParameterSymbol tp {
+            let seen = visited ?? HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            if !seen.Add(tp) {
+                return false
+            }
+            if tp.ClrInterfaceConstraint is {} clrIfaceConstraint &&
+                TypeImplementsClrInterface(clrIfaceConstraint, targetInterface, seen) {
+                return true
+            }
+            if tp.InterfaceConstraint is {} userIfaceConstraint &&
+                UserInterfaceImplementsClrInterface(userIfaceConstraint, targetInterface) {
+                return true
+            }
+            if tp.ClassConstraint is {} classConstraint &&
+                TypeImplementsClrInterface(classConstraint, targetInterface, seen) {
+                return true
+            }
+            if tp.TypeParameterBound is {} tpBound && TypeImplementsClrInterface(tpBound, targetInterface, seen) {
+                return true
+            }
+            return false
+        }
+        if bare.ClrType is {} clrType {
+            return ClrMatchesOrImplementsInterface(clrType, targetInterface)
+        }
+        return false
+    }
+
+    private func UserInterfaceImplementsClrInterface(userIface InterfaceSymbol, targetInterface Type) bool {
+        for baseIface in userIface.SelfAndAllBaseInterfaces() {
+            for clrIface in baseIface.BaseClrInterfaces {
+                if clrIface.ClrType is {} clr && ClrMatchesOrImplementsInterface(clr, targetInterface) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func ClrMatchesOrImplementsInterface(candidate Type, targetInterface Type) bool ->
+    ClrTypeUtilities.AreSame(candidate, targetInterface) || ClrTypeUtilities.ImplementsInterfaceByName(
+        candidate,
+        targetInterface
+    )
 
     /// Issue #4480: reports the imported-call form of ADR-0186 §3 rule 3 at an
     /// explicitly supplied argument location.

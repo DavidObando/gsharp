@@ -4,6 +4,7 @@ package GSharp.Core.CodeAnalysis.Symbols
 
 import System
 import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
 import System.IO
 import System.Linq
 import System.Reflection
@@ -50,67 +51,93 @@ internal shared class ClrSignatureMetadata {
         return read
     }
 
+    private func TryOpenSignatureMetadata(
+        assembly Assembly,
+        @NotNullWhen(true) out metadata ReferenceResolver.AssemblyMetadataImage?
+    ) bool {
+        if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out metadata) {
+            return true
+        }
+        // External MetadataLoadContext callers (outside ReferenceResolver) have no
+        // AssemblyImages entry and are not runtime assemblies, so TryGetRawMetadata
+        // is unavailable; fall back to OpenAssemblyImage strictly for genuine MLC
+        // assemblies so runtime assemblies and synthetic custom subclasses never touch disk.
+        if ReferenceResolver.IsExternalMetadataLoadContextAssembly(assembly) {
+            using let image = ReferenceResolver.OpenAssemblyImage(assembly)
+            if image != nil {
+                using let copy = MemoryStream()
+                image.CopyTo(copy)
+                metadata = ReferenceResolver.AssemblyMetadataImage(copy.ToArray(), isRawMetadata: false)
+                return true
+            }
+        }
+        metadata = nil
+        return false
+    }
+
     private func ReadInterfaces(declaration Type) ImmutableArray[
         (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
     ] {
-        using let image = ReferenceResolver.OpenAssemblyImage(declaration.Assembly)
-        if image == nil {
+        if !TryOpenSignatureMetadata(declaration.Assembly, out var metadata) {
             throw InvalidDataException("interface annotations require an available metadata image")
         }
-        using let pe = PEReader(image)
-        let reader = pe.GetMetadataReader()
-        let definition = reader.GetTypeDefinition(
-            MetadataTokens.TypeDefinitionHandle(declaration.MetadataToken & 0xffffff)
-        )
-        let matcher = SignatureMatcher(declaration, nil)
-        let candidates = declaration.GetInterfaces()
-        let result = ImmutableArray.CreateBuilder[
-            (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
-        ]()
-        for handle in definition.GetInterfaceImplementations() {
-            let row = reader.GetInterfaceImplementation(handle)
-            let attrs = row.GetCustomAttributes()
-            result.Add(
-                (
-                    Match(reader, row.Interface, matcher, candidates),
-                    ReadFlags(reader, attrs, declaration),
-                    ReadTupleElementNames(reader, attrs)
+        return metadata.Read(
+            (reader MetadataReader) -> {
+                let definition = reader.GetTypeDefinition(
+                    MetadataTokens.TypeDefinitionHandle(declaration.MetadataToken & 0xffffff)
                 )
-            )
-        }
-        return result.ToImmutable()
+                let matcher = SignatureMatcher(declaration, nil)
+                let candidates = declaration.GetInterfaces()
+                let result = ImmutableArray.CreateBuilder[
+                    (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
+                ]()
+                for handle in definition.GetInterfaceImplementations() {
+                    let row = reader.GetInterfaceImplementation(handle)
+                    let attrs = row.GetCustomAttributes()
+                    result.Add(
+                        (
+                            Match(reader, row.Interface, matcher, candidates),
+                            ReadFlags(reader, attrs, declaration),
+                            ReadTupleElementNames(reader, attrs)
+                        )
+                    )
+                }
+                return result.ToImmutable()
+            }
+        )
     }
 
     internal func Constraints(parameter Type) ImmutableArray[
         (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
     ] {
-        using let image = ReferenceResolver.OpenAssemblyImage(parameter.Assembly)
-        if image == nil {
+        if !TryOpenSignatureMetadata(parameter.Assembly, out var metadata) {
             throw InvalidDataException("constraint annotations require an available metadata image")
         }
-        using let pe = PEReader(image)
-        let reader = pe.GetMetadataReader()
-        let definition = reader.GetGenericParameter(
-            MetadataTokens.GenericParameterHandle(parameter.MetadataToken & 0xffffff)
-        )
-        let enclosing MemberInfo = parameter.DeclaringMethod ?? cast[MemberInfo](parameter.DeclaringType!!)
-        let matcher = SignatureMatcher(parameter.DeclaringType!!, parameter.DeclaringMethod)
-        let candidates = parameter.GetGenericParameterConstraints()
-        let result = ImmutableArray.CreateBuilder[
-            (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
-        ]()
-        for handle in definition.GetConstraints() {
-            let row = reader.GetGenericParameterConstraint(handle)
-            let attrs = row.GetCustomAttributes()
-            result.Add(
-                (
-                    Match(reader, row.Type, matcher, candidates),
-                    ReadFlags(reader, attrs, enclosing),
-                    ReadTupleElementNames(reader, attrs)
+        return metadata.Read(
+            (reader MetadataReader) -> {
+                let definition = reader.GetGenericParameter(
+                    MetadataTokens.GenericParameterHandle(parameter.MetadataToken & 0xffffff)
                 )
-            )
-        }
-        return result.ToImmutable()
+                let enclosing MemberInfo = parameter.DeclaringMethod ?? cast[MemberInfo](parameter.DeclaringType!!)
+                let matcher = SignatureMatcher(parameter.DeclaringType!!, parameter.DeclaringMethod)
+                let candidates = parameter.GetGenericParameterConstraints()
+                let result = ImmutableArray.CreateBuilder[
+                    (Layout Type, Flags ImmutableArray[uint8], TupleNames ImmutableArray[string?])
+                ]()
+                for handle in definition.GetConstraints() {
+                    let row = reader.GetGenericParameterConstraint(handle)
+                    let attrs = row.GetCustomAttributes()
+                    result.Add(
+                        (
+                            Match(reader, row.Type, matcher, candidates),
+                            ReadFlags(reader, attrs, enclosing),
+                            ReadTupleElementNames(reader, attrs)
+                        )
+                    )
+                }
+                return result.ToImmutable()
+            }
+        )
     }
 
     internal func TryGetInterfaceSlotOverrideIsAbstract(
@@ -245,18 +272,15 @@ internal shared class ClrSignatureMetadata {
         var flags = default(ImmutableArray[uint8])
         for handle in attributes {
             let attribute = reader.GetCustomAttribute(handle)
-            let parent = switch attribute.Constructor.Kind {
-                case HandleKind.MemberReference: reader.GetMemberReference(
-                    cast[MemberReferenceHandle](attribute.Constructor)
-                )
-                    .Parent
-                case HandleKind.MethodDefinition:
-                cast[EntityHandle](
-                    reader.GetMethodDefinition(cast[MethodDefinitionHandle](attribute.Constructor)).GetDeclaringType()
-                )
-                default: default(EntityHandle)
-            }
-            if parent.IsNil || TypeName(reader, parent) != "System.Runtime.CompilerServices.NullableAttribute" {
+            if !FixedArrayAbi.TryReadCustomAttributeTypeName(
+                reader,
+                attribute.Constructor,
+                out var attrNs,
+                out var attrName,
+                out _
+            ) ||
+                attrNs != "System.Runtime.CompilerServices" ||
+                attrName != "NullableAttribute" {
                 continue
             }
             if !flags.IsDefault {
@@ -300,19 +324,15 @@ internal shared class ClrSignatureMetadata {
     ) ImmutableArray[string?] {
         for handle in attributes {
             let attribute = reader.GetCustomAttribute(handle)
-            let parent = switch attribute.Constructor.Kind {
-                case HandleKind.MemberReference: reader.GetMemberReference(
-                    cast[MemberReferenceHandle](attribute.Constructor)
-                )
-                    .Parent
-                case HandleKind.MethodDefinition:
-                cast[EntityHandle](
-                    reader.GetMethodDefinition(cast[MethodDefinitionHandle](attribute.Constructor)).GetDeclaringType()
-                )
-                default: default(EntityHandle)
-            }
-            if parent.IsNil ||
-                TypeName(reader, parent) != "System.Runtime.CompilerServices.TupleElementNamesAttribute" {
+            if !FixedArrayAbi.TryReadCustomAttributeTypeName(
+                reader,
+                attribute.Constructor,
+                out var attrNs,
+                out var attrName,
+                out _
+            ) ||
+                attrNs != "System.Runtime.CompilerServices" ||
+                attrName != "TupleElementNamesAttribute" {
                 continue
             }
             try {
@@ -380,54 +400,86 @@ internal shared class ClrSignatureMetadata {
         return owner.GetName().Name!!
     }
 
-    private func HasForwardedIdentity(origin Assembly, assemblyScope string, actual Type, depth int32 = 0) bool {
-        if assemblyScope == actual.Assembly.GetName().Name {
+    private func HasForwardedIdentity(origin Assembly, assemblyScope string, actual Type) bool {
+        let actualAssemblyName = actual.Assembly.GetName().Name
+        if string.Equals(assemblyScope, actualAssemblyName, StringComparison.OrdinalIgnoreCase) {
             return true
-        }
-        if depth >= 32 {
-            throw InvalidDataException("type-forwarder chain exceeds the metadata complexity limit")
         }
         // CLR nested identities follow the forwarder of their outermost declaring type.
         var forwarded = actual
         while forwarded.DeclaringType is {} declaring {
             forwarded = declaring
         }
-        using let image = OpenReferencedImage(origin, assemblyScope, actual)
-        if image == nil {
-            return false
-        }
-        using let pe = PEReader(image)
-        let reader = pe.GetMetadataReader()
-        for handle in reader.ExportedTypes {
-            let exported = reader.GetExportedType(handle)
-            if QualifiedName(
-                reader.GetString(exported.Namespace),
-                reader.GetString(exported.Name)
-            ) != forwarded.FullName ||
-                !exported.IsForwarder ||
-                exported.Implementation.Kind != HandleKind.AssemblyReference {
-                continue
+        let forwardedFullName = forwarded.FullName
+        var curOrigin = origin
+        var curScope = assemblyScope
+        for var depth = 0; depth < 32; depth++ {
+            if !TryOpenReferencedMetadata(curOrigin, curScope, actual, out var metadata, out var nextOrigin) {
+                return false
             }
-            let target = reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
-            return HasForwardedIdentity(origin, reader.GetString(target.Name), actual, depth + 1)
+            let nextScope = metadata.Read(
+                (reader MetadataReader) -> {
+                    for handle in reader.ExportedTypes {
+                        let exported = reader.GetExportedType(handle)
+                        if QualifiedName(
+                            reader.GetString(exported.Namespace),
+                            reader.GetString(exported.Name)
+                        ) != forwardedFullName ||
+                            !exported.IsForwarder ||
+                            exported.Implementation.Kind != HandleKind.AssemblyReference {
+                            continue
+                        }
+                        let target = reader.GetAssemblyReference(cast[AssemblyReferenceHandle](exported.Implementation))
+                        return reader.GetString(target.Name)
+                    }
+                    return default(string?)
+                }
+            )
+            if nextScope == nil {
+                return false
+            }
+            if string.Equals(nextScope, actualAssemblyName, StringComparison.OrdinalIgnoreCase) {
+                return true
+            }
+            if nextOrigin != nil {
+                curOrigin = nextOrigin
+            }
+            curScope = nextScope
         }
-        return false
+        throw InvalidDataException("type-forwarder chain exceeds the metadata complexity limit")
     }
 
-    private func OpenReferencedImage(origin Assembly, assemblyScope string, actual Type) Stream? {
-        if ReferenceResolver.OpenReferencedAssemblyImage(origin, assemblyScope) is {} stream {
-            return stream
+    private func TryOpenReferencedMetadata(
+        origin Assembly,
+        assemblyScope string,
+        actual Type,
+        @NotNullWhen(true) out metadata ReferenceResolver.AssemblyMetadataImage?,
+        out resolvedOrigin Assembly?
+    ) bool {
+        if ReferenceResolver.TryCaptureReferencedAssemblyMetadata(
+            origin,
+            assemblyScope,
+            out metadata,
+            out resolvedOrigin
+        ) {
+            return true
         }
+        resolvedOrigin = nil
         try {
             let actualLocation = actual.Assembly.Location
             if !string.IsNullOrEmpty(actualLocation) && Path.GetDirectoryName(actualLocation) is {} dir {
                 let candidate = Path.Combine(dir, assemblyScope + ".dll")
                 if File.Exists(candidate) {
-                    return File.OpenRead(candidate)
+                    metadata = ReferenceResolver.AssemblyMetadataImage(
+                        File.ReadAllBytes(candidate),
+                        isRawMetadata: false
+                    )
+                    return true
                 }
             }
         } catch (Exception) { }
-        return nil
+        metadata = nil
+        return false
     }
 
     private class SignatureMatcher : ISignatureTypeProvider[Func[Type, bool], object] {

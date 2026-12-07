@@ -1742,14 +1742,17 @@ internal partial class StatementBinder {
         /// @param variable The bound resource variable.
         /// @returns The variable to nil-guard the cleanup on, or `null`.
         private func NilGuardedResource(variable VariableSymbol) VariableSymbol? {
-            // The guard belongs to resources whose CLR representation is a managed
-            // REFERENCE — those are the ones an initializer can leave holding null,
-            // whatever static nullability the binder inferred for the declaration
-            // (`default(T?)`, a conditional with a nil arm, an interop call). A
-            // value-typed resource — including a `Nullable<T>` local — is never a
-            // nil reference, so its cleanup stays exactly as unconditional as it
-            // was. When the resource's type does not support `!= nil` at all,
+            // The guard belongs to resources that can hold nil at runtime:
+            // managed references, unconstrained type parameters, and value-type
+            // `Nullable<T>` (`HasValue == false`, issue #6423). Non-nullable
+            // value types are never nil, so their cleanup stays unconditional.
+            // When the resource's type does not support `!= nil` at all,
             // BuildCleanupTryStatement drops the guard again.
+            if variable.Type is NullableTypeSymbol valueNullable && NullableLifting.IsAnyValueTypeNullable(
+                valueNullable
+            ) {
+                return variable
+            }
             let clrType = NullableTypeSymbol.GetEffectiveClrType(variable.Type)
             return if clrType != nil && clrType.IsValueType == true {
                 default(VariableSymbol?)

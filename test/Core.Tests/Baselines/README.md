@@ -1,3 +1,14 @@
+The #6423 `using`/`await using` interface-dispatch fix changes only
+`samples/Defer.gs` out of the 163-entry sample inventory. Its
+`using let writer = StringWriter()` cleanup now dispatches through
+`System.IDisposable::Dispose()` instead of `System.IO.TextWriter::Dispose()`
+(matching C# / `csc`). That adds one `TypeRef` row (`System.IDisposable`,
+`rows=8` to `rows=9`), retargets the `Dispose` `MemberRef` row (`rows=9`), and
+reindexes `CustomAttribute` parent tokens (`rows=3`) while keeping
+`MethodBodies` (`rows=3`), all other tables, and runtime output identical. The
+other 162 entries, five known-null entries, inventory, and hashing policy are
+unchanged.
+
 The #6361 C# 15 closed-hierarchy emit interop changes only
 `samples/DiscriminatedUnion.gs` out of the 163-entry sample inventory. Its
 desugared payload-enum base class `Shape` is now emitted `abstract` with a

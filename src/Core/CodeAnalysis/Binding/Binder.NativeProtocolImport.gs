@@ -18,6 +18,9 @@ partial class Binder {
             return
         }
         let registry = $scope.GetStructuralAdapterRegistry()
+        if registry.HasFixedArrayValidationFailure {
+            return
+        }
         for assembly in references.Assemblies.OrderBy((item Assembly) -> item.FullName, StringComparer.Ordinal) {
             let contract = NativeProtocolMetadata.Read(assembly)
             if contract.Error is {} error {

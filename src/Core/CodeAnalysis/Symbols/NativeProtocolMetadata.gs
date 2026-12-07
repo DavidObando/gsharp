@@ -35,6 +35,29 @@ internal shared class NativeProtocolMetadata {
     ConditionalWeakTable[Assembly, NativeProtocolAssemblyContract]()
     private let nativeImages ConditionalWeakTable[Assembly, StrongBox[bool]] =
     ConditionalWeakTable[Assembly, StrongBox[bool]]()
+    private let assemblyMetadataOwner AssemblyIdentity = IdentityOf(typeof(AssemblyMetadataAttribute).Assembly)
+    private let compilerFeatureRequiredOwner AssemblyIdentity = IdentityOf(
+        typeof(CompilerFeatureRequiredAttribute).Assembly
+    )
+    private let coreLibToken[]uint8 = []uint8{0x7C, 0xEC, 0x85, 0xD7, 0xBE, 0xA7, 0x79, 0x8E}
+    private let systemRuntimeToken[]uint8 = []uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}
+    private let mscorlibToken[]uint8 = []uint8{0xB7, 0x7A, 0x5C, 0x56, 0x19, 0x34, 0xE0, 0x89}
+    private let netstandardToken[]uint8 = []uint8{0xCC, 0x7B, 0x13, 0xFF, 0xCD, 0x2D, 0xDD, 0x51}
+
+    private func IdentityOf(assembly Assembly) AssemblyIdentity {
+        let name = assembly.GetName()
+        let token = name.GetPublicKeyToken()
+        return AssemblyIdentity(
+            name.Name ?? string.Empty,
+            name.Version ?? Version(0, 0, 0, 0),
+            name.CultureName ?? string.Empty,
+            if token == nil {
+                ImmutableArray[uint8].Empty
+            } else {
+                ImmutableArray.Create(token)
+            }
+        )
+    }
 
     internal func Read(assembly Assembly) NativeProtocolAssemblyContract -> cache.GetValue(assembly, ReadSafely)
 
@@ -265,17 +288,10 @@ internal shared class NativeProtocolMetadata {
         var found = false
         var featureCount = 0
         var manifest = default(JsonElement)
-        for attribute in assembly.GetCustomAttributesData() {
-            if !IsAttributeType(attribute, typeof(AssemblyMetadataAttribute)) ||
-                attribute.ConstructorArguments.Count != 2 ||
-                attribute.ConstructorArguments[0].Value is not string key {
-                continue
-            }
+        for (key, value) in ReadAssemblyMetadataEntries(assembly) {
             if key == FeatureKey {
                 featureCount++
-                if featureCount > 1 ||
-                    attribute.ConstructorArguments[1].Value is not string feature ||
-                    feature != Schema {
+                if featureCount > 1 || value is not string feature || feature != Schema {
                     return NativeProtocolAssemblyContract(
                         ImmutableArray[Type].Empty,
                         "unsupported or duplicate native protocol feature contract"
@@ -290,7 +306,7 @@ internal shared class NativeProtocolMetadata {
                 return NativeProtocolAssemblyContract(ImmutableArray[Type].Empty, "duplicate native protocol manifests")
             }
             found = true
-            if attribute.ConstructorArguments[1].Value is not string payload {
+            if value is not string payload {
                 return NativeProtocolAssemblyContract(ImmutableArray[Type].Empty, "malformed native protocol manifest")
             }
             try {
@@ -350,49 +366,318 @@ internal shared class NativeProtocolMetadata {
         return NativeProtocolAssemblyContract(protocols.ToImmutable(), nil, manifest)
     }
 
+    private func ReadAssemblyMetadataEntries(assembly Assembly) List[(Key string, Value string?)] {
+        if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(assembly, out var metadata) {
+            return metadata.Read[List[(Key string, Value string?)]](
+                (reader MetadataReader) -> ReadAssemblyMetadataEntriesFromReader(assembly, reader)
+            )
+        }
+        using let stream = ReferenceResolver.OpenAssemblyImage(assembly)
+        if stream != nil {
+            using let pe = PEReader(stream)
+            return ReadAssemblyMetadataEntriesFromReader(assembly, pe.GetMetadataReader())
+        }
+        let entries = List[(Key string, Value string?)]()
+        for attribute in assembly.GetCustomAttributesData() {
+            if !IsAttributeType(attribute, typeof(AssemblyMetadataAttribute)) ||
+                attribute.ConstructorArguments.Count != 2 ||
+                attribute.ConstructorArguments[0].Value is not string key {
+                continue
+            }
+            entries.Add((key, attribute.ConstructorArguments[1].Value as string))
+        }
+        return entries
+    }
+
+    private func ReadAssemblyMetadataEntriesFromReader(origin Assembly, reader MetadataReader) List[
+        (Key string, Value string?)
+    ] {
+        let entries = List[(Key string, Value string?)]()
+        for handle in reader.CustomAttributes {
+            let attribute = reader.GetCustomAttribute(handle)
+            if attribute.Parent.Kind != HandleKind.AssemblyDefinition || attribute.Value.IsNil {
+                continue
+            }
+            if !FixedArrayAbi.TryReadCustomAttributeType(
+                reader,
+                attribute.Constructor,
+                out var ns,
+                out var name,
+                out var sigHandle,
+                out var typeHandle
+            ) {
+                continue
+            }
+            if ns != "System.Reflection" ||
+                name != "AssemblyMetadataAttribute" ||
+                !HasCanonicalAssemblyMetadataCtor(reader, sigHandle) ||
+                !IsCanonicalAttributeType(origin, reader, typeHandle, ns, name, assemblyMetadataOwner) {
+                continue
+            }
+            var blob = reader.GetBlobReader(attribute.Value)
+            if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
+                throw BadImageFormatException("invalid AssemblyMetadataAttribute prolog")
+            }
+            let key = blob.ReadSerializedString()
+            if key == nil {
+                continue
+            }
+            let value = blob.ReadSerializedString()
+            if blob.RemainingBytes != 2 || blob.ReadUInt16() != 0 {
+                throw BadImageFormatException("invalid AssemblyMetadataAttribute trailing named arguments")
+            }
+            entries.Add((key, value))
+        }
+        return entries
+    }
+
     private func HasNativeImage(assembly Assembly) bool -> nativeImages.GetValue(
         assembly,
         (image Assembly) -> {
+            if ReferenceResolver.TryCaptureLoadedAssemblyMetadata(image, out var metadata) {
+                return StrongBox[bool](HasNativeMarkerInMetadata(image, metadata))
+            }
             using let stream = ReferenceResolver.OpenAssemblyImage(image)
             if stream == nil {
+                if ReferenceResolver.IsExternalMetadataLoadContextAssembly(image) {
+                    return StrongBox[bool](false)
+                }
                 return StrongBox[bool](true)
             }
             using let pe = PEReader(stream)
-            let reader = pe.GetMetadataReader()
-            for handle in reader.CustomAttributes {
-                let attribute = reader.GetCustomAttribute(handle)
-                if attribute.Constructor.Kind != HandleKind.MemberReference {
+            return StrongBox[bool](HasNativeMarkerInReader(image, pe.GetMetadataReader()))
+        }
+    )
+        .Value
+
+    private func HasNativeMarkerInMetadata(
+        origin Assembly,
+        metadata ReferenceResolver.AssemblyMetadataImage
+    ) bool -> metadata.Read[bool]((reader MetadataReader) -> HasNativeMarkerInReader(origin, reader))
+
+    private func HasNativeMarkerInReader(origin Assembly, reader MetadataReader) bool {
+        for handle in reader.CustomAttributes {
+            let attribute = reader.GetCustomAttribute(handle)
+            if attribute.Value.IsNil {
+                continue
+            }
+            if !FixedArrayAbi.TryReadCustomAttributeType(
+                reader,
+                attribute.Constructor,
+                out var ns,
+                out var name,
+                out var sigHandle,
+                out var typeHandle
+            ) {
+                continue
+            }
+            if ns == "System.Reflection" && name == "AssemblyMetadataAttribute" {
+                if attribute.Parent.Kind != HandleKind.AssemblyDefinition ||
+                    !HasCanonicalAssemblyMetadataCtor(reader, sigHandle) ||
+                    !IsCanonicalAttributeType(origin, reader, typeHandle, ns, name, assemblyMetadataOwner) {
                     continue
                 }
-                let constructor = reader.GetMemberReference(cast[MemberReferenceHandle](attribute.Constructor))
-                if constructor.Parent.Kind != HandleKind.TypeReference {
+            } else if ns == "System.Runtime.CompilerServices" && name == "CompilerFeatureRequiredAttribute" {
+                if !HasStringFirstParam(reader, sigHandle) ||
+                    !IsCanonicalAttributeType(origin, reader, typeHandle, ns, name, compilerFeatureRequiredOwner) {
                     continue
                 }
-                let type = reader.GetTypeReference(cast[TypeReferenceHandle](constructor.Parent))
-                let name = reader.GetString(type.Name)
-                let ns = reader.GetString(type.Namespace)
-                if !(ns == "System.Reflection" && name == "AssemblyMetadataAttribute") &&
-                    !(ns == "System.Runtime.CompilerServices" && name == "CompilerFeatureRequiredAttribute") {
-                    continue
-                }
-                var blob = reader.GetBlobReader(attribute.Value)
-                if blob.ReadUInt16() != 1 {
-                    continue
-                }
+            } else {
+                continue
+            }
+            var blob = reader.GetBlobReader(attribute.Value)
+            if blob.RemainingBytes < 2 || blob.ReadUInt16() != 1 {
+                continue
+            }
+            try {
                 let value = blob.ReadSerializedString()
                 if value == Key || value == FeatureKey || value?.StartsWith(
                     "GSharp.NativeProtocols.",
                     StringComparison.Ordinal
                 ) == true {
-                    return StrongBox[bool](true)
+                    return true
                 }
+            } catch (BadImageFormatException) {
+                continue
             }
-            return StrongBox[bool](false)
         }
-    )
-        .Value
+        return false
+    }
 
-    private func IsAttributeType(attribute CustomAttributeData, expected Type) bool ->
-    ClrTypeUtilities.AreSame(attribute.AttributeType, expected) &&
-        attribute.AttributeType.Assembly.FullName == expected.Assembly.FullName
+    private func HasCanonicalAssemblyMetadataCtor(reader MetadataReader, sigHandle BlobHandle) bool {
+        if sigHandle.IsNil {
+            return false
+        }
+        var sig = reader.GetBlobReader(sigHandle)
+        return sig.RemainingBytes == 5 && sig.ReadByte() == 0x20 && sig.ReadCompressedInteger() == 2 &&
+            sig.ReadByte() == 0x01 && sig.ReadByte() == 0x0E && sig.ReadByte() == 0x0E && sig.RemainingBytes == 0
+    }
+
+    private func IsCanonicalAttributeType(
+        origin Assembly,
+        reader MetadataReader,
+        typeHandle EntityHandle,
+        expectedNs string,
+        expectedName string,
+        expectedOwner AssemblyIdentity
+    ) bool {
+        if typeHandle.Kind == HandleKind.TypeDefinition {
+            let td = reader.GetTypeDefinition(cast[TypeDefinitionHandle](typeHandle))
+            if !td.GetDeclaringType().IsNil {
+                return false
+            }
+            let originIdentity = IdentityOf(origin)
+            return MatchesFrameworkOwner(originIdentity, expectedOwner) ||
+                (IsCanonicalCoreFrameworkIdentity(originIdentity) && DefinesTopLevelType(reader, "System", "Object"))
+        }
+        if typeHandle.Kind != HandleKind.TypeReference {
+            return false
+        }
+        let tr = reader.GetTypeReference(cast[TypeReferenceHandle](typeHandle))
+        let resScope = tr.ResolutionScope
+        if resScope.Kind == HandleKind.ModuleDefinition || resScope.IsNil {
+            let originIdentity = IdentityOf(origin)
+            return MatchesFrameworkOwner(originIdentity, expectedOwner) ||
+                (IsCanonicalCoreFrameworkIdentity(originIdentity) && DefinesTopLevelType(reader, "System", "Object"))
+        }
+        if resScope.Kind != HandleKind.AssemblyReference {
+            return false
+        }
+        var curOrigin = origin
+        var curExpected = AssemblyIdentity.FromReference(
+            reader.GetAssemblyReference(cast[AssemblyReferenceHandle](resScope))
+        )
+        let visited = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        for var hop = 0; hop < 32; hop++ {
+            if !visited.Add(curExpected.ToString()) {
+                return false
+            }
+            if !ReferenceResolver.TryCaptureReferencedAssemblyMetadata(
+                curOrigin,
+                curExpected.Name,
+                out var nextMeta,
+                out var nextOrigin
+            ) {
+                return false
+            }
+            let step = nextMeta.Read[(Done bool, Canonical bool, NextRef AssemblyIdentity?)](
+                (targetReader MetadataReader) -> {
+                    let actualIdentity = AssemblyIdentity.FromDefinition(targetReader)
+                    if !IsCompatibleReferencedIdentity(actualIdentity, curExpected) {
+                        return (true, false, default(AssemblyIdentity?))
+                    }
+                    if DefinesTopLevelType(targetReader, expectedNs, expectedName) {
+                        let isCanonical = MatchesFrameworkOwner(actualIdentity, expectedOwner) ||
+                            (
+                            IsCanonicalCoreFrameworkIdentity(actualIdentity) &&
+                                DefinesTopLevelType(targetReader, "System", "Object")
+                        )
+                        return (true, isCanonical, default(AssemblyIdentity?))
+                    }
+                    for expHandle in targetReader.ExportedTypes {
+                        let exported = targetReader.GetExportedType(expHandle)
+                        if !exported.IsForwarder || exported.Implementation.Kind != HandleKind.AssemblyReference {
+                            continue
+                        }
+                        if targetReader.GetString(exported.Namespace) == expectedNs && targetReader.GetString(
+                            exported.Name
+                        ) == expectedName {
+                            let targetRef = targetReader.GetAssemblyReference(
+                                cast[AssemblyReferenceHandle](exported.Implementation)
+                            )
+                            return (false, false, AssemblyIdentity.FromReference(targetRef))
+                        }
+                    }
+                    return (true, false, default(AssemblyIdentity?))
+                }
+            )
+            if step.Done {
+                return step.Canonical
+            }
+            if step.NextRef is not{} nextRef {
+                return false
+            }
+            curExpected = nextRef
+            if nextOrigin != nil {
+                curOrigin = nextOrigin
+            }
+        }
+        return false
+    }
+
+    private func DefinesTopLevelType(reader MetadataReader, expectedNs string, expectedName string) bool {
+        for tdHandle in reader.TypeDefinitions {
+            let td = reader.GetTypeDefinition(tdHandle)
+            if !td.GetDeclaringType().IsNil {
+                continue
+            }
+            if reader.GetString(td.Namespace) == expectedNs && reader.GetString(td.Name) == expectedName {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func IsCanonicalCoreFrameworkIdentity(identity AssemblyIdentity) bool {
+        if identity.CultureName.Length != 0 {
+            return false
+        }
+        let token = identity.PublicKeyToken.AsSpan()
+        if string.Equals(identity.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) {
+            return token.SequenceEqual(coreLibToken.AsSpan())
+        }
+        if string.Equals(identity.Name, "System.Runtime", StringComparison.OrdinalIgnoreCase) {
+            return token.SequenceEqual(systemRuntimeToken.AsSpan())
+        }
+        if string.Equals(identity.Name, "mscorlib", StringComparison.OrdinalIgnoreCase) {
+            return token.SequenceEqual(mscorlibToken.AsSpan())
+        }
+        if string.Equals(identity.Name, "netstandard", StringComparison.OrdinalIgnoreCase) {
+            return token.SequenceEqual(netstandardToken.AsSpan())
+        }
+        return false
+    }
+
+    private func IsCompatibleReferencedIdentity(actual AssemblyIdentity, expected AssemblyIdentity) bool ->
+    string.Equals(actual.Name, expected.Name, StringComparison.OrdinalIgnoreCase) &&
+        actual.Version >= expected.Version &&
+        string.Equals(actual.CultureName, expected.CultureName, StringComparison.OrdinalIgnoreCase) &&
+        actual.PublicKeyToken.AsSpan().SequenceEqual(expected.PublicKeyToken.AsSpan())
+
+    private func MatchesFrameworkOwner(actual AssemblyIdentity, expected AssemblyIdentity) bool ->
+    string.Equals(actual.Name, expected.Name, StringComparison.OrdinalIgnoreCase) && string.Equals(
+        actual.CultureName,
+        expected.CultureName,
+        StringComparison.OrdinalIgnoreCase
+    ) &&
+        actual.PublicKeyToken.AsSpan().SequenceEqual(expected.PublicKeyToken.AsSpan())
+
+    private func HasStringFirstParam(reader MetadataReader, sigHandle BlobHandle) bool {
+        if sigHandle.IsNil {
+            return false
+        }
+        var sig = reader.GetBlobReader(sigHandle)
+        if sig.RemainingBytes < 4 || sig.ReadByte() != 0x20 {
+            return false
+        }
+        let paramCount = sig.ReadCompressedInteger()
+        if paramCount < 1 || sig.RemainingBytes < 2 {
+            return false
+        }
+        return sig.ReadByte() == 0x01 && sig.ReadByte() == 0x0E
+    }
+
+    private func IsAttributeType(attribute CustomAttributeData, expected Type) bool {
+        if !ClrTypeUtilities.AreSame(attribute.AttributeType, expected) {
+            return false
+        }
+        let actualAssembly = attribute.AttributeType.Assembly
+        if actualAssembly.FullName == expected.Assembly.FullName {
+            return true
+        }
+        return IsCanonicalCoreFrameworkIdentity(IdentityOf(actualAssembly)) && actualAssembly.GetType(
+            "System.Object",
+            throwOnError: false
+        ) != nil
+    }
 }
