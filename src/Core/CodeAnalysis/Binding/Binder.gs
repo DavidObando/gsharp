@@ -8519,6 +8519,49 @@ partial class Binder {
                     ImmutableArray[DelegateTypeSymbol].Empty
                 )
             }
+            if TryBindProgramDelta(
+                globalScope,
+                references,
+                bodyOptions,
+                workBudget,
+                out var expandedFallbackDirty
+            ) is {} deltaProgram {
+                return deltaProgram
+            }
+            let effectiveBodyOptions = if expandedFallbackDirty != nil {
+                if expandedFallbackDirty.IsEmpty {
+                    // Delta bailed conservatively on cyclic/unmapped cross-body dependencies: disable body reuse.
+                    BodyBindingOptions(
+                        nil,
+                        bodyOptions.DirtyTrees,
+                        BaseProgram: nil,
+                        DirtyMembers: bodyOptions.DirtyMembers,
+                        IsFork: bodyOptions.IsFork,
+                        ReuseCounter: bodyOptions.ReuseCounter,
+                        IsBodyOnlyDelta: false,
+                        DirtyMembersOnly: false
+                    )
+                } else {
+                    let mergedDirty = if bodyOptions.DirtyMembers is {} existing {
+                        existing.Union(expandedFallbackDirty)
+                    } else {
+                        expandedFallbackDirty
+                    }
+                    BodyBindingOptions(
+                        bodyOptions.Cache,
+                        bodyOptions.DirtyTrees,
+                        BaseProgram: bodyOptions.BaseProgram,
+                        DirtyMembers: mergedDirty,
+                        IsFork: bodyOptions.IsFork,
+                        ReuseCounter: bodyOptions.ReuseCounter,
+                        IsBodyOnlyDelta: false,
+                        DirtyMembersOnly: false
+                    )
+                }
+            } else {
+                bodyOptions
+            }
+            CompilationMeasurements.Count("bodies.full-program-passes")
             // ADR-0227 D4 (issue #6128): the diagnostics of each member body, for the body-local
             // check of the diagnostic-delta gate.
             let recordedBodyDiagnostics = ConcurrentDictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
@@ -8534,24 +8577,69 @@ partial class Binder {
             let parentScope = CreateBodyPassScope(
                 globalScope,
                 references,
-                bodyOptions,
+                effectiveBodyOptions,
                 recordedBodyDiagnostics,
                 recordedBodyFailedCalls,
                 speculative: false
             )
             let functionBodies = ImmutableDictionary.CreateBuilder[FunctionSymbol, BoundBlockStatement]()
             let diagnostics = ImmutableArray.CreateBuilder[Diagnostic]()
+            let deltaRecorder = if !globalScope.HasNativeProtocols {
+                DeltaSnapshotRecorder()
+            } else {
+                default(DeltaSnapshotRecorder?)
+            }
+            let callEffectRecorder = if deltaRecorder != nil {
+                let rec = CallEffectQueryRecorder()
+                parentScope.GetBindingServices().CallEffectQueryRecorder = rec
+                rec
+            } else {
+                default(CallEffectQueryRecorder?)
+            }
+            let anonCache = parentScope.GetAnonymousTypeCache()
+            let refDelCache = parentScope.GetSynthesizedRefDelegateCache()
+            let adapterReg = parentScope.GetStructuralAdapterRegistry()
+            let getSynthCount = () -> anonCache.Symbols.Count +
+                refDelCache.Symbols.Count +
+                adapterReg.Types.Count +
+                adapterReg.MethodBodies.Count
+            let sliceDiags = (start int32) -> {
+                if diagnostics.Count <= start {
+                    return ImmutableArray[Diagnostic].Empty
+                }
+                let slice = ImmutableArray.CreateBuilder[Diagnostic](diagnostics.Count - start)
+                for var idx = start; idx < diagnostics.Count; idx++ {
+                    slice.Add(diagnostics[idx])
+                }
+                return slice.MoveToImmutable()
+            }
             let nativeBinder = Binder(parentScope, function: nil)
             RegisterNativeProtocolOperations(globalScope, parentScope)
             nativeBinder.CheckExplicitNativeProtocolConformance(globalScope.Structs)
             for member in GetDeclaredBodyFunctions(globalScope) {
                 let function = member.Function
                 if function.Declaration?.Body != nil && HasInferredRichAnonymousReturn(function, parentScope) {
+                    let diagStart = diagnostics.Count
+                    let synthStart = getSynthCount()
                     functionBodies[function] = BindDeclaredFunctionBody(
                         parentScope,
                         function,
                         member.Owner,
                         diagnostics
+                    )
+                    deltaRecorder?.RecordMember(
+                        function,
+                        if member.Owner == nil {
+                            MemberBindKind.TopLevelFunction
+                        } else if function.IsStatic {
+                            MemberBindKind.StructStaticMethod
+                        } else {
+                            MemberBindKind.StructMethod
+                        },
+                        sliceDiags(diagStart),
+                        getSynthCount() > synthStart,
+                        owner: member.Owner,
+                        isInferredRichAnonymousReturn: true
                     )
                 }
             }
@@ -8563,8 +8651,15 @@ partial class Binder {
                     continue
                 }
                 if independentBodies.TryGetValue(function, out var independent) {
+                    let diagStart = diagnostics.Count
                     functionBodies.Add(function, independent.Body)
                     AppendBodyDiagnostics(diagnostics, independent.Diagnostics, function)
+                    deltaRecorder?.RecordMember(
+                        function,
+                        MemberBindKind.TopLevelFunction,
+                        sliceDiags(diagStart),
+                        synthesized: false
+                    )
                     continue
                 }
                 // ADR-0086 / issue #727: P/Invoke functions have no managed
@@ -8583,7 +8678,15 @@ partial class Binder {
                     )
                     continue
                 }
+                let diagStart = diagnostics.Count
+                let synthStart = getSynthCount()
                 functionBodies.Add(function, BindDeclaredFunctionBody(parentScope, function, owner: nil, diagnostics))
+                deltaRecorder?.RecordMember(
+                    function,
+                    MemberBindKind.TopLevelFunction,
+                    sliceDiags(diagStart),
+                    getSynthCount() > synthStart
+                )
             }
             // Phase 3.B.3 sub-step 2b: bind class method bodies. Methods are not
             // in globalScope.Functions (they're addressed via the dot operator),
@@ -8603,8 +8706,16 @@ partial class Binder {
                         continue
                     }
                     if independentBodies.TryGetValue(method, out var independent) {
+                        let diagStart = diagnostics.Count
                         functionBodies.Add(method, independent.Body)
                         AppendBodyDiagnostics(diagnostics, independent.Diagnostics, method)
+                        deltaRecorder?.RecordMember(
+                            method,
+                            MemberBindKind.StructMethod,
+                            sliceDiags(diagStart),
+                            synthesized: false,
+                            owner: structSym
+                        )
                         continue
                     }
                     if parentScope.GetLatestRichAnonymousObjectPlans().TryGetValue(structSym, out var richPlan) &&
@@ -8627,7 +8738,16 @@ partial class Binder {
                         )
                         continue
                     }
+                    let diagStart = diagnostics.Count
+                    let synthStart = getSynthCount()
                     functionBodies.Add(method, BindDeclaredFunctionBody(parentScope, method, structSym, diagnostics))
+                    deltaRecorder?.RecordMember(
+                        method,
+                        MemberBindKind.StructMethod,
+                        sliceDiags(diagStart),
+                        getSynthCount() > synthStart,
+                        owner: structSym
+                    )
                 }
             }
             // ADR-0085 / issue #726: bind default-interface-method bodies. An
@@ -8648,7 +8768,15 @@ partial class Binder {
                     if functionBodies.ContainsKey(method) {
                         continue
                     }
+                    let diagStart = diagnostics.Count
+                    let synthStart = getSynthCount()
                     BindInterfaceMethodBody(parentScope, method, functionBodies, diagnostics)
+                    deltaRecorder?.RecordMember(
+                        method,
+                        MemberBindKind.InterfaceMethod,
+                        sliceDiags(diagStart),
+                        getSynthCount() > synthStart
+                    )
                 }
             }
             // ADR-0089 / issue #755: bind default bodies on static-virtual
@@ -8666,7 +8794,15 @@ partial class Binder {
                     if functionBodies.ContainsKey(method) {
                         continue
                     }
+                    let diagStart = diagnostics.Count
+                    let synthStart = getSynthCount()
                     BindInterfaceMethodBody(parentScope, method, functionBodies, diagnostics)
+                    deltaRecorder?.RecordMember(
+                        method,
+                        MemberBindKind.InterfaceStaticMethod,
+                        sliceDiags(diagStart),
+                        getSynthCount() > synthStart
+                    )
                 }
             }
             // Issue #1030 / #2293: bind default bodies on interface *property*
@@ -8682,6 +8818,8 @@ partial class Binder {
                 }
                 for prop in ifaceSym.Properties {
                     if prop.GetterSymbol != nil && prop.GetterBodySyntax != nil {
+                        let diagStart = diagnostics.Count
+                        let synthStart = getSynthCount()
                         BindInterfaceAccessorBody(
                             parentScope,
                             prop.GetterSymbol!!,
@@ -8690,8 +8828,17 @@ partial class Binder {
                             diagnostics,
                             requireAllPathsReturn: true
                         )
+                        deltaRecorder?.RecordMember(
+                            prop.GetterSymbol!!,
+                            MemberBindKind.InterfacePropertyGetter,
+                            sliceDiags(diagStart),
+                            getSynthCount() > synthStart,
+                            property: prop
+                        )
                     }
                     if prop.SetterSymbol != nil && prop.SetterBodySyntax != nil {
+                        let diagStart = diagnostics.Count
+                        let synthStart = getSynthCount()
                         BindInterfaceAccessorBody(
                             parentScope,
                             prop.SetterSymbol!!,
@@ -8699,6 +8846,13 @@ partial class Binder {
                             functionBodies,
                             diagnostics,
                             requireAllPathsReturn: false
+                        )
+                        deltaRecorder?.RecordMember(
+                            prop.SetterSymbol!!,
+                            MemberBindKind.InterfacePropertySetter,
+                            sliceDiags(diagStart),
+                            getSynthCount() > synthStart,
+                            property: prop
                         )
                     }
                 }
@@ -8717,7 +8871,15 @@ partial class Binder {
                         if functionBodies.ContainsKey(method) {
                             continue
                         }
+                        let diagStart = diagnostics.Count
+                        let synthStart = getSynthCount()
                         BindInterfaceMethodBody(parentScope, method, functionBodies, diagnostics)
+                        deltaRecorder?.RecordMember(
+                            method,
+                            MemberBindKind.InterfacePrivateMethod,
+                            sliceDiags(diagStart),
+                            getSynthCount() > synthStart
+                        )
                     }
                 }
                 if !ifaceSym.StaticPrivateMethods.IsDefaultOrEmpty {
@@ -8728,7 +8890,15 @@ partial class Binder {
                         if functionBodies.ContainsKey(method) {
                             continue
                         }
+                        let diagStart = diagnostics.Count
+                        let synthStart = getSynthCount()
                         BindInterfaceMethodBody(parentScope, method, functionBodies, diagnostics)
+                        deltaRecorder?.RecordMember(
+                            method,
+                            MemberBindKind.InterfaceStaticPrivateMethod,
+                            sliceDiags(diagStart),
+                            getSynthCount() > synthStart
+                        )
                     }
                 }
             }
@@ -8739,7 +8909,11 @@ partial class Binder {
             // ADR-0063 §9 / issue #2766: an aggregate may declare multiple init(...) constructors; each
             // body is bound independently.
             for structSym in globalScope.Structs {
+                let byRefDiagStart = diagnostics.Count
                 StatementBinder.ValidateByRefLikeStructInitialization(structSym, diagnostics)
+                if diagnostics.Count > byRefDiagStart {
+                    deltaRecorder?.RecordFixedPhaseDiagnostics(sliceDiags(byRefDiagStart))
+                }
                 if structSym.ExplicitConstructors.IsDefaultOrEmpty {
                     continue
                 }
@@ -8750,6 +8924,8 @@ partial class Binder {
                     if ctor.IsSynthesizedFromPrimaryConstructor || ctorDeclaration == nil {
                         continue
                     }
+                    let diagStart = diagnostics.Count
+                    let synthStart = getSynthCount()
                     let ctorLoweredBody = BindBodyWithCache(
                         parentScope,
                         structSym.PackageName,
@@ -8762,6 +8938,14 @@ partial class Binder {
                         diagnostics
                     )
                     functionBodies.Add(ctor.Function, ctorLoweredBody)
+                    deltaRecorder?.RecordMember(
+                        ctor.Function,
+                        MemberBindKind.ExplicitConstructor,
+                        sliceDiags(diagStart),
+                        getSynthCount() > synthStart,
+                        owner: structSym,
+                        constructor: ctor
+                    )
                 }
             }
             // ADR-0068 / issue #698: bind class destructor (`deinit { … }`) bodies.
@@ -8774,6 +8958,8 @@ partial class Binder {
                 if deinit == nil || deinit.Declaration == nil {
                     continue
                 }
+                let diagStart = diagnostics.Count
+                let synthStart = getSynthCount()
                 BindStructMemberBody(
                     parentScope,
                     deinit.Function,
@@ -8781,6 +8967,13 @@ partial class Binder {
                     structSym,
                     functionBodies,
                     diagnostics
+                )
+                deltaRecorder?.RecordMember(
+                    deinit.Function,
+                    MemberBindKind.Deinitializer,
+                    sliceDiags(diagStart),
+                    getSynthCount() > synthStart,
+                    owner: structSym
                 )
             }
             // ADR-0051: bind computed property accessor bodies. These are analogous
@@ -8792,6 +8985,8 @@ partial class Binder {
                             continue
                         }
                         if prop.GetterSymbol != nil && prop.GetterBodySyntax != nil {
+                            let diagStart = diagnostics.Count
+                            let synthStart = getSynthCount()
                             BindStructMemberBody(
                                 parentScope,
                                 prop.GetterSymbol!!,
@@ -8801,8 +8996,18 @@ partial class Binder {
                                 diagnostics,
                                 prop.GetterBodySyntax!!.OpenBraceToken.Location
                             )
+                            deltaRecorder?.RecordMember(
+                                prop.GetterSymbol!!,
+                                MemberBindKind.StructPropertyGetter,
+                                sliceDiags(diagStart),
+                                getSynthCount() > synthStart,
+                                owner: structSym,
+                                property: prop
+                            )
                         }
                         if prop.SetterSymbol != nil && prop.SetterBodySyntax != nil {
+                            let diagStart = diagnostics.Count
+                            let synthStart = getSynthCount()
                             BindStructMemberBody(
                                 parentScope,
                                 prop.SetterSymbol!!,
@@ -8810,6 +9015,14 @@ partial class Binder {
                                 structSym,
                                 functionBodies,
                                 diagnostics
+                            )
+                            deltaRecorder?.RecordMember(
+                                prop.SetterSymbol!!,
+                                MemberBindKind.StructPropertySetter,
+                                sliceDiags(diagStart),
+                                getSynthCount() > synthStart,
+                                owner: structSym,
+                                property: prop
                             )
                         }
                     }
@@ -8821,6 +9034,8 @@ partial class Binder {
                             continue
                         }
                         if ev.AddMethodSymbol != nil && ev.AddBodySyntax != nil {
+                            let diagStart = diagnostics.Count
+                            let synthStart = getSynthCount()
                             BindStructMemberBody(
                                 parentScope,
                                 ev.AddMethodSymbol!!,
@@ -8829,8 +9044,18 @@ partial class Binder {
                                 functionBodies,
                                 diagnostics
                             )
+                            deltaRecorder?.RecordMember(
+                                ev.AddMethodSymbol!!,
+                                MemberBindKind.StructEventAdd,
+                                sliceDiags(diagStart),
+                                getSynthCount() > synthStart,
+                                owner: structSym,
+                                ev: ev
+                            )
                         }
                         if ev.RemoveMethodSymbol != nil && ev.RemoveBodySyntax != nil {
+                            let diagStart = diagnostics.Count
+                            let synthStart = getSynthCount()
                             BindStructMemberBody(
                                 parentScope,
                                 ev.RemoveMethodSymbol!!,
@@ -8839,9 +9064,19 @@ partial class Binder {
                                 functionBodies,
                                 diagnostics
                             )
+                            deltaRecorder?.RecordMember(
+                                ev.RemoveMethodSymbol!!,
+                                MemberBindKind.StructEventRemove,
+                                sliceDiags(diagStart),
+                                getSynthCount() > synthStart,
+                                owner: structSym,
+                                ev: ev
+                            )
                         }
                         // Issue #257: bind raise accessor body.
                         if ev.RaiseMethodSymbol != nil && ev.RaiseBodySyntax != nil {
+                            let diagStart = diagnostics.Count
+                            let synthStart = getSynthCount()
                             BindStructMemberBody(
                                 parentScope,
                                 ev.RaiseMethodSymbol!!,
@@ -8849,6 +9084,14 @@ partial class Binder {
                                 structSym,
                                 functionBodies,
                                 diagnostics
+                            )
+                            deltaRecorder?.RecordMember(
+                                ev.RaiseMethodSymbol!!,
+                                MemberBindKind.StructEventRaise,
+                                sliceDiags(diagStart),
+                                getSynthCount() > synthStart,
+                                owner: structSym,
+                                ev: ev
                             )
                         }
                     }
@@ -8864,6 +9107,8 @@ partial class Binder {
                         continue
                     }
                     if prop.GetterSymbol != nil && prop.GetterBodySyntax != nil {
+                        let diagStart = diagnostics.Count
+                        let synthStart = getSynthCount()
                         BindStructMemberBody(
                             parentScope,
                             prop.GetterSymbol!!,
@@ -8873,8 +9118,18 @@ partial class Binder {
                             diagnostics,
                             prop.GetterBodySyntax!!.OpenBraceToken.Location
                         )
+                        deltaRecorder?.RecordMember(
+                            prop.GetterSymbol!!,
+                            MemberBindKind.StructStaticPropertyGetter,
+                            sliceDiags(diagStart),
+                            getSynthCount() > synthStart,
+                            owner: structSym,
+                            property: prop
+                        )
                     }
                     if prop.SetterSymbol != nil && prop.SetterBodySyntax != nil {
+                        let diagStart = diagnostics.Count
+                        let synthStart = getSynthCount()
                         BindStructMemberBody(
                             parentScope,
                             prop.SetterSymbol!!,
@@ -8882,6 +9137,14 @@ partial class Binder {
                             structSym,
                             functionBodies,
                             diagnostics
+                        )
+                        deltaRecorder?.RecordMember(
+                            prop.SetterSymbol!!,
+                            MemberBindKind.StructStaticPropertySetter,
+                            sliceDiags(diagStart),
+                            getSynthCount() > synthStart,
+                            owner: structSym,
+                            property: prop
                         )
                     }
                 }
@@ -8896,6 +9159,8 @@ partial class Binder {
                         continue
                     }
                     if ev.AddMethodSymbol != nil && ev.AddBodySyntax != nil {
+                        let diagStart = diagnostics.Count
+                        let synthStart = getSynthCount()
                         BindStructMemberBody(
                             parentScope,
                             ev.AddMethodSymbol!!,
@@ -8904,8 +9169,18 @@ partial class Binder {
                             functionBodies,
                             diagnostics
                         )
+                        deltaRecorder?.RecordMember(
+                            ev.AddMethodSymbol!!,
+                            MemberBindKind.StructStaticEventAdd,
+                            sliceDiags(diagStart),
+                            getSynthCount() > synthStart,
+                            owner: structSym,
+                            ev: ev
+                        )
                     }
                     if ev.RemoveMethodSymbol != nil && ev.RemoveBodySyntax != nil {
+                        let diagStart = diagnostics.Count
+                        let synthStart = getSynthCount()
                         BindStructMemberBody(
                             parentScope,
                             ev.RemoveMethodSymbol!!,
@@ -8914,9 +9189,19 @@ partial class Binder {
                             functionBodies,
                             diagnostics
                         )
+                        deltaRecorder?.RecordMember(
+                            ev.RemoveMethodSymbol!!,
+                            MemberBindKind.StructStaticEventRemove,
+                            sliceDiags(diagStart),
+                            getSynthCount() > synthStart,
+                            owner: structSym,
+                            ev: ev
+                        )
                     }
                     // Issue #257: bind raise accessor body for static events.
                     if ev.RaiseMethodSymbol != nil && ev.RaiseBodySyntax != nil {
+                        let diagStart = diagnostics.Count
+                        let synthStart = getSynthCount()
                         BindStructMemberBody(
                             parentScope,
                             ev.RaiseMethodSymbol!!,
@@ -8924,6 +9209,14 @@ partial class Binder {
                             structSym,
                             functionBodies,
                             diagnostics
+                        )
+                        deltaRecorder?.RecordMember(
+                            ev.RaiseMethodSymbol!!,
+                            MemberBindKind.StructStaticEventRaise,
+                            sliceDiags(diagStart),
+                            getSynthCount() > synthStart,
+                            owner: structSym,
+                            ev: ev
                         )
                     }
                 }
@@ -8955,8 +9248,16 @@ partial class Binder {
                         continue
                     }
                     if independentBodies.TryGetValue(method, out var independent) {
+                        let diagStart = diagnostics.Count
                         functionBodies.Add(method, independent.Body)
                         AppendBodyDiagnostics(diagnostics, independent.Diagnostics, method)
+                        deltaRecorder?.RecordMember(
+                            method,
+                            MemberBindKind.StructStaticMethod,
+                            sliceDiags(diagStart),
+                            synthesized: false,
+                            owner: structSym
+                        )
                         continue
                     }
                     // ADR-0086 / issue #1203: a bodyless `shared`-block method (a
@@ -8973,7 +9274,16 @@ partial class Binder {
                         )
                         continue
                     }
+                    let diagStart = diagnostics.Count
+                    let synthStart = getSynthCount()
                     BindStructMethodBody(parentScope, method, structSym, functionBodies, diagnostics)
+                    deltaRecorder?.RecordMember(
+                        method,
+                        MemberBindKind.StructStaticMethod,
+                        sliceDiags(diagStart),
+                        getSynthCount() > synthStart,
+                        owner: structSym
+                    )
                 }
             }
             // ADR-0140 / issue #2131: bind `shared { init { … } }` static-initializer
@@ -8982,8 +9292,13 @@ partial class Binder {
             // the enclosing type so bare static-member names resolve (and are
             // assignable), then lowered once and stored on the type symbol.
             for structSym in globalScope.Structs {
+                let staticInitDiagStart = diagnostics.Count
                 BindStaticInitializerBlocks(parentScope, structSym, diagnostics)
+                if diagnostics.Count > staticInitDiagStart {
+                    deltaRecorder?.RecordFixedPhaseDiagnostics(sliceDiags(staticInitDiagStart))
+                }
             }
+            let topLevelDiagStart = diagnostics.Count
             let unloweredTopLevel = BoundBlockStatement(nil, globalScope.Statements)
             let topLevelFeatureDiagnostics = DiagnosticBag()
             CompilerFeatureRequiredAnalyzer.AnalyzeStatement(
@@ -9001,6 +9316,7 @@ partial class Binder {
                 topLevelEscapeDiagnostics
             )
             diagnostics.AddRange(topLevelEscapeDiagnostics.ToImmutableArray())
+            let recordedTopLevelDiags = sliceDiags(topLevelDiagStart)
             // If the entry point is the synthesized top-level function, its body is
             // the lowered top-level statements block. Register it under EntryPoint so
             // the emitter sees a uniform "Functions[EntryPoint]" view.
@@ -9028,7 +9344,8 @@ partial class Binder {
                     "native insertion coverage did not reach a stable finite closure"
                 )
             }
-            diagnostics.AddRange(nativeBinder.Diagnostics)
+            let recordedNativeDiags = nativeBinder.Diagnostics.ToImmutableArray()
+            diagnostics.AddRange(recordedNativeDiags)
             for pair in parentScope.GetStructuralAdapterRegistry().MethodBodies {
                 functionBodies[pair.Key] = pair.Value
             }
@@ -9063,7 +9380,7 @@ partial class Binder {
             // anchor most nodes precisely; nodes synthesized during binding or
             // per-member lowering inherit the nearest anchored ancestor here.
             for (function, body) in functionBodies {
-                if bodyOptions.BaseProgram is {} baseProgram && baseProgram.Functions.TryGetValue(
+                if effectiveBodyOptions.BaseProgram is {} baseProgram && baseProgram.Functions.TryGetValue(
                     function,
                     out var baseBody
                 ) &&
@@ -9085,6 +9402,7 @@ partial class Binder {
             // Runs after every body is bound and anchored, so the fixed point sees
             // the whole call graph; the entry point's body is one of the bodies.
             using let analysisPhase = CompilationMeasurements.BeginPhase("bodies.whole-program-analyses")
+            CompilationMeasurements.Count("bodies.whole-program-analyzer-sweeps")
             let entryBodyWasTheStatementBlock = globalScope.EntryPoint is {} entryBefore && functionBodies.TryGetValue(
                 entryBefore,
                 out var entryBodyBefore
@@ -9095,7 +9413,8 @@ partial class Binder {
             // bodies were bound against, or a references-less compilation would
             // bind channel operations yet never colour the functions around them.
             let inferenceBinders = Dictionary[FunctionSymbol, Binder]()
-            SuspensionInference.Run(
+            let suspensionDiagStart = diagnostics.Count
+            let newlySuspending = SuspensionInference.Run(
                 functionBodies,
                 globalScope.EntryPoint,
                 parentScope.References,
@@ -9110,11 +9429,32 @@ partial class Binder {
                 allStructs,
                 globalScope.Interfaces
             )
+            let recordedSuspensionDiags = sliceDiags(suspensionDiagStart)
+            var hasAnySuspending = !newlySuspending.IsEmpty
+            if !hasAnySuspending && deltaRecorder != nil {
+                for fn in functionBodies.Keys {
+                    if fn.IsSuspending {
+                        hasAnySuspending = true
+                        break
+                    }
+                }
+            }
             let orderedFunctions = BoundProgramOrder.SortFunctions(functionBodies.ToImmutable())
             // ADR-0174 D10 / GS0562: batching a rendezvous channel is correct and
             // pointless. Reported here, over the bound bodies, because the question
             // is about the receiver's declaration rather than the call.
-            RendezvousBatchAnalyzer.Run(functionBodies, diagnostics)
+            let rendezvousPerBody = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
+                ReferenceEqualityComparer.Instance
+            )
+            RendezvousBatchAnalyzer.Run(
+                orderedFunctions,
+                diagnostics,
+                if deltaRecorder != nil {
+                    rendezvousPerBody
+                } else {
+                    default(Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?)
+                }
+            )
             let managedReferenceDiagnostics = DiagnosticBag()
             for named in globalScope.Delegates {
                 let location = named.Declaration?.Location ?? default(TextLocation)
@@ -9123,11 +9463,28 @@ partial class Binder {
                     NativeProtocolSafety.ValidatePublicContractType(named, location, managedReferenceDiagnostics)
                 }
             }
+            let delegateManagedRefCount = managedReferenceDiagnostics.Count
+            let managedRefPerBody = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
+                ReferenceEqualityComparer.Instance
+            )
+            let managedRefNonBody = List[Diagnostic]()
             ManagedReferenceSafetyAnalyzer.Analyze(
                 functionBodies,
+                orderedFunctions,
                 allStructs,
                 globalScope.Interfaces,
-                managedReferenceDiagnostics
+                managedReferenceDiagnostics,
+                if deltaRecorder != nil {
+                    managedRefPerBody
+                } else {
+                    default(Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?)
+                },
+                if deltaRecorder != nil {
+                    managedRefNonBody
+                } else {
+                    default(List[Diagnostic]?)
+                },
+                out var hasRequiredCtorPathCheck
             )
             diagnostics.AddRange(managedReferenceDiagnostics.ToImmutableArray())
             analysisPhase?.Dispose()
@@ -9139,13 +9496,27 @@ partial class Binder {
                 // `func Main()` keeps its own body and the (empty) statement block.
                 statement = inferredEntryBody
             }
+            let refStructPerBody = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
+                ReferenceEqualityComparer.Instance
+            )
+            let refStructNonBody = List[Diagnostic]()
             RefStructAsyncLivenessAnalyzer.AnalyzeProgram(
                 orderedFunctions,
                 statement,
                 allStructs,
                 globalScope.Interfaces,
                 diagnostics,
-                parentScope.References
+                parentScope.References,
+                if deltaRecorder != nil {
+                    refStructPerBody
+                } else {
+                    default(Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?)
+                },
+                if deltaRecorder != nil {
+                    refStructNonBody
+                } else {
+                    default(List[Diagnostic]?)
+                }
             )
             let featureDiagnostics = DiagnosticBag()
             CompilerFeatureRequiredAnalyzer.AnalyzeDeclarationInitializers(
@@ -9154,7 +9525,8 @@ partial class Binder {
                 diagnostics,
                 featureDiagnostics
             )
-            diagnostics.AddRange(featureDiagnostics.ToImmutableArray())
+            let recordedFeatureDeclDiags = featureDiagnostics.ToImmutableArray()
+            diagnostics.AddRange(recordedFeatureDeclDiags)
             // Issue #3501 A2: union the ref-kind delegates synthesized while
             // binding top-level statements (already in globalScope.Delegates via
             // BindGlobalScope) with those synthesized while binding
@@ -9169,6 +9541,54 @@ partial class Binder {
             let immutableFunctions = functionBodies.ToImmutable()
             if bodyOptions.Cache != nil && !(workBudget?.CancellationToken.IsCancellationRequested ?? false) {
                 bodyOptions.Cache.RetainOnlyMembers(immutableFunctions)
+            }
+            let hasUncapturedReuse = callEffectRecorder?.HasUncapturedReuse == true
+            let callEffectSnapshot = if callEffectRecorder != nil && !hasUncapturedReuse {
+                let reusedFromBase = callEffectRecorder.CopyReusedFromBase()
+                if reusedFromBase.Count > 0 {
+                    if effectiveBodyOptions.BaseProgram?.DeltaSnapshot is {} prevDelta {
+                        prevDelta.CallEffects.CarryForwardForReusedBodies(reusedFromBase, callEffectRecorder)
+                    } else {
+                        default(CallEffectDependencySnapshot?)
+                    }
+                } else {
+                    callEffectRecorder.ToSnapshot()
+                }
+            } else {
+                default(CallEffectDependencySnapshot?)
+            }
+            let deltaSnapshot = if deltaRecorder is {} recorder &&
+                delegateManagedRefCount == 0 &&
+                callEffectSnapshot != nil {
+                recorder.Build(
+                    recordedTopLevelDiags,
+                    recordedNativeDiags,
+                    hasAnySuspending,
+                    recordedSuspensionDiags,
+                    rendezvousPerBody,
+                    managedRefPerBody,
+                    managedRefNonBody,
+                    refStructPerBody,
+                    refStructNonBody,
+                    recordedFeatureDeclDiags,
+                    recordedBodyFailedCalls,
+                    hasRequiredCtorPathCheck,
+                    callEffectSnapshot
+                )
+            } else {
+                default(IncrementalDeltaSnapshot?)
+            }
+            let bodyPassAnonCache = if anonCache.Symbols.Count > (globalScope.AnonymousTypeCache?.Symbols.Count ?? 0) {
+                anonCache.CreateBodyPassCopy()
+            } else {
+                default(AnonymousTypeCache?)
+            }
+            let bodyPassRefDelCache = if refDelCache
+                .Symbols
+                .Count > (globalScope.RefDelegateCache?.Symbols.Count ?? 0) {
+                refDelCache.CreateSpeculativeCopy()
+            } else {
+                default(SynthesizedRefDelegateCache?)
             }
             return BoundProgram(
                 globalScope.Package,
@@ -9187,6 +9607,9 @@ partial class Binder {
                 BodyDiagnostics = recordedBodyDiagnostics,
                 BodyFailedCalls = recordedBodyFailedCalls,
                 RecordedMemberGroups = CallCandidateRecorder.IsEnabled,
+                BodyPassAnonymousTypeCache = bodyPassAnonCache,
+                BodyPassRefDelegateCache = bodyPassRefDelCache,
+                DeltaSnapshot = deltaSnapshot,
                 Imports = globalScope.Imports,
                 FriendAssemblies = globalScope.FriendAssemblies,
                 AssemblyAttributes = globalScope.AssemblyAttributes,
@@ -9212,12 +9635,26 @@ partial class Binder {
             recordedBodyFailedCalls ConcurrentDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]?,
             speculative bool
         ) BoundScope {
-            let parentScope = CreateParentScope(
-                globalScope,
-                references,
-                preprocessorSymbols: globalScope?.PreprocessorSymbols,
-                preserveLatestImportSyntaxTrees: true
-            )
+            let effectiveRefs = references ?? globalScope?.References
+            let parentScope = if globalScope != nil {
+                let sharedDeclScope = globalScope.GetOrCreateCachedBodyParentScope(
+                    effectiveRefs,
+                    () -> CreateParentScope(
+                        globalScope,
+                        effectiveRefs,
+                        preprocessorSymbols: globalScope.PreprocessorSymbols,
+                        preserveLatestImportSyntaxTrees: true
+                    )
+                )
+                sharedDeclScope.CreateBodyPassBoundaryScope()
+            } else {
+                CreateParentScope(
+                    globalScope,
+                    references,
+                    preprocessorSymbols: globalScope?.PreprocessorSymbols,
+                    preserveLatestImportSyntaxTrees: true
+                )
+            }
             if !globalScope.HasNativeProtocols {
                 parentScope.GetBindingServices().BodyBindingOptions = bodyOptions
             }
@@ -9409,6 +9846,7 @@ partial class Binder {
                     }
                     AppendBodyDiagnostics(diagnostics, baseDiags, member)
                     bodyOptions.ReuseCounter?.IncrementReused()
+                    parentScope.GetBindingServices().CallEffectQueryRecorder?.RecordReusedFromBase(member)
                     CompilationMeasurements.Count("bodies.cache-hits")
                     return baseBody
                 }
@@ -9423,6 +9861,7 @@ partial class Binder {
                     RecordBodyFailedCalls(parentScope, member, reusedFailedCalls)
                     AppendBodyDiagnostics(diagnostics, reusedDiagnostics, member)
                     bodyOptions.ReuseCounter?.IncrementReused()
+                    parentScope.GetBindingServices().CallEffectQueryRecorder?.MarkUncapturedReuse()
                     return reusedBody!!
                 }
                 let bodyFailedCalls = CallCandidateRecorder.BeginBody()
@@ -9464,59 +9903,66 @@ partial class Binder {
             allPathsReturnLocation TextLocation?,
             convenienceConstructor ConstructorSymbol?
         ) BodyBindResult {
-            let binder = Binder(parentScope, member)
-            binder.binderCtx.FunctionContainsUserGotoOrLabel = StatementBinder.ContainsUserGotoOrLabel(
-                bodySyntax,
-                binder.$scope.ConditionalCompilation
-            )
-            let body = if blockSyntax != nil {
-                binder.statements.BindBlockStatement(blockSyntax)
-            } else {
-                // BindStatement returns null only for a SyntaxKind.CommentToken
-                // node; a member body is never a bare comment.
-                Invariant.Required(
-                    binder.statements.BindStatement(bodySyntax),
-                    "a member body statement is never a bare comment token",
-                    expression: "binder.statements.BindStatement(bodySyntax)"
+            let services = parentScope.GetBindingServices()
+            let previousConsumer = services.CurrentCallEffectConsumer
+            services.CurrentCallEffectConsumer = member
+            try {
+                let binder = Binder(parentScope, member)
+                binder.binderCtx.FunctionContainsUserGotoOrLabel = StatementBinder.ContainsUserGotoOrLabel(
+                    bodySyntax,
+                    binder.$scope.ConditionalCompilation
                 )
-            }
-            // ADR-0225: a label after the cut of an open body can still resolve a goto.
-            let labelsPushed = binder.Diagnostics.PushPremiseIf(
-                PrefixBindingContext.IsOpen(bodySyntax),
-                PrefixPremise.RestOfBody
-            )
-            binder.statements.FinalizeUserLabels()
-            binder.Diagnostics.PopPremiseIf(labelsPushed)
-            // ADR-0065 §2 Rule 3: a `convenience init` body must begin
-            // with a `init(args)` self-delegation expression-statement.
-            if convenienceConstructor != nil && convenienceConstructor.IsConvenience {
-                VerifyConvenienceInitDelegatesFirst(convenienceConstructor, body, binder.Diagnostics)
-            }
-            let lowered = if owner == nil {
-                Lowerer.Lower(body)
-            } else {
-                Lowerer.Lower(body, owner)
-            }
-            StatementBinder.ValidateRefReturnEscapes(
-                body,
-                lowered.PreEmitAnalysisBody ?? lowered,
-                member,
-                binder.Diagnostics
-            )
-            if allPathsReturnLocation != nil &&
-                !IsIteratorReturnType(member.Type) &&
-                !binder.statements.HasInvalidUserGoto &&
-                !ControlFlowGraph.AllPathsReturn(lowered) {
-                // ADR-0225: a body that is open at the cut can still end in a return.
-                let pushed = binder.Diagnostics.PushPremiseIf(
+                let body = if blockSyntax != nil {
+                    binder.statements.BindBlockStatement(blockSyntax)
+                } else {
+                    // BindStatement returns null only for a SyntaxKind.CommentToken
+                    // node; a member body is never a bare comment.
+                    Invariant.Required(
+                        binder.statements.BindStatement(bodySyntax),
+                        "a member body statement is never a bare comment token",
+                        expression: "binder.statements.BindStatement(bodySyntax)"
+                    )
+                }
+                // ADR-0225: a label after the cut of an open body can still resolve a goto.
+                let labelsPushed = binder.Diagnostics.PushPremiseIf(
                     PrefixBindingContext.IsOpen(bodySyntax),
                     PrefixPremise.RestOfBody
                 )
-                binder.Diagnostics.ReportAllPathsMustReturn(allPathsReturnLocation)
-                binder.Diagnostics.PopPremiseIf(pushed)
+                binder.statements.FinalizeUserLabels()
+                binder.Diagnostics.PopPremiseIf(labelsPushed)
+                // ADR-0065 §2 Rule 3: a `convenience init` body must begin
+                // with a `init(args)` self-delegation expression-statement.
+                if convenienceConstructor != nil && convenienceConstructor.IsConvenience {
+                    VerifyConvenienceInitDelegatesFirst(convenienceConstructor, body, binder.Diagnostics)
+                }
+                let lowered = if owner == nil {
+                    Lowerer.Lower(body)
+                } else {
+                    Lowerer.Lower(body, owner)
+                }
+                StatementBinder.ValidateRefReturnEscapes(
+                    body,
+                    lowered.PreEmitAnalysisBody ?? lowered,
+                    member,
+                    binder.Diagnostics
+                )
+                if allPathsReturnLocation != nil &&
+                    !IsIteratorReturnType(member.Type) &&
+                    !binder.statements.HasInvalidUserGoto &&
+                    !ControlFlowGraph.AllPathsReturn(lowered) {
+                    // ADR-0225: a body that is open at the cut can still end in a return.
+                    let pushed = binder.Diagnostics.PushPremiseIf(
+                        PrefixBindingContext.IsOpen(bodySyntax),
+                        PrefixPremise.RestOfBody
+                    )
+                    binder.Diagnostics.ReportAllPathsMustReturn(allPathsReturnLocation)
+                    binder.Diagnostics.PopPremiseIf(pushed)
+                }
+                AnalyzeFunctionBody(body, lowered, member, binder.Diagnostics, binder.binderCtx.References)
+                return BodyBindResult(lowered, binder.Diagnostics.ToImmutableArray())
+            } finally {
+                services.CurrentCallEffectConsumer = previousConsumer
             }
-            AnalyzeFunctionBody(body, lowered, member, binder.Diagnostics, binder.binderCtx.References)
-            return BodyBindResult(lowered, binder.Diagnostics.ToImmutableArray())
         }
 
         private func ContainsSyntheticBodySideEffects(node SyntaxNode) bool {
@@ -9945,6 +10391,9 @@ partial class Binder {
             )
             let previousPackage = parentScope.SetCurrentDeclaringPackage(structSym.PackageName)
             let previousTree = parentScope.SetCurrentReferencingSyntaxTree(structDeclaration.SyntaxTree)
+            let services = parentScope.GetBindingServices()
+            let previousConsumer = services.CurrentCallEffectConsumer
+            services.CurrentCallEffectConsumer = context
             try {
                 let binder = Binder(parentScope, context)
                 // Issue #4285: merged partial static-initializer blocks share
@@ -9997,6 +10446,7 @@ partial class Binder {
                     structSym.SetStaticInitializerStatements(lowered.Statements)
                 }
             } finally {
+                services.CurrentCallEffectConsumer = previousConsumer
                 parentScope.SetCurrentDeclaringPackage(previousPackage)
                 parentScope.SetCurrentReferencingSyntaxTree(previousTree)
             }

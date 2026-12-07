@@ -92,6 +92,7 @@ partial class BoundScope {
     private var latestRichAnonymousObjectPlans Dictionary[StructSymbol, RichAnonymousObjectPlan]?
     private var structuralAdapterRegistry StructuralAdapterRegistry?
     private var independentBodyRoot bool
+    private var perPassStateBoundary bool
     // Derived alias views are published as one immutable snapshot each (see
     // AliasDerivedSnapshot), so readers on different threads never pair a value
     // with inputs it was not built from.
@@ -105,7 +106,25 @@ partial class BoundScope {
             BodyBindingOptions = GetBindingServices().BodyBindingOptions,
             SourceNullableAnnotationErrors = GetBindingServices().SourceNullableAnnotationErrors,
             RecordedBodyDiagnostics = GetBindingServices().RecordedBodyDiagnostics,
-            SpeculativeBodies = GetBindingServices().SpeculativeBodies
+            SpeculativeBodies = GetBindingServices().SpeculativeBodies,
+            CallEffectQueryRecorder = GetBindingServices().CallEffectQueryRecorder
+        }
+    }
+
+    /// Creates a per-pass boundary child scope over a cached read-only declaration scope (#6426).
+    internal func CreateBodyPassBoundaryScope() BoundScope -> BoundScope(this){
+        perPassStateBoundary = true,
+        bindingServices = BindingServices(){
+            SourceNullableAnnotationErrors = GetBindingServices().SourceNullableAnnotationErrors
+        }
+    }
+
+    /// Updates this cached scope's import index in place after a single-tree repoint (#6426).
+    internal func RepointCachedImportTree(oldTree SyntaxTree, newTree SyntaxTree) {
+        let current = Volatile.Read(&cachedImportIndex)
+        if current != nil {
+            let updated = current.WithRepointedTree(oldTree, newTree)
+            Interlocked.CompareExchange(&cachedImportIndex, updated, current)
         }
     }
 
@@ -115,6 +134,9 @@ partial class BoundScope {
                 throw System.InvalidOperationException(
                     "An independent body worker cannot access coordinator synthesis state."
                 )
+            }
+            if perPassStateBoundary {
+                return nil
             }
             return Parent
         }
@@ -2475,7 +2497,9 @@ partial class BoundScope {
     /// worker scope is its own root: it owns worker-local services and never reaches the
     /// coordinator's (ADR-0203 section 4).
     /// @returns The (cref:BindingServices) for this scope's chain.
-    internal func GetBindingServices() BindingServices -> if Parent != nil && !independentBodyRoot {
+    internal func GetBindingServices() BindingServices -> if Parent != nil &&
+        !independentBodyRoot &&
+        !perPassStateBoundary {
         Parent.GetBindingServices()
     } else {
         (
@@ -2629,7 +2653,7 @@ partial class BoundScope {
     /// @param tree The syntax tree to make ambient for lookup, or `null` to clear it.
     /// @returns The previous ambient referencing syntax tree.
     internal func SetCurrentReferencingSyntaxTree(tree SyntaxTree?) SyntaxTree? {
-        if Parent != nil {
+        if Parent != nil && !perPassStateBoundary {
             return Parent.SetCurrentReferencingSyntaxTree(tree)
         }
         let previous = currentReferencingSyntaxTree.Value
@@ -2652,7 +2676,7 @@ partial class BoundScope {
     /// the imports and declarations of a file (ADR-0227 D4, issue #6128). Only a speculative body pass,
     /// whose symbols belong to the tree before the edit, sets it.
     internal func SetSpeculativeTreeAlias(editedTree SyntaxTree, declaringTree SyntaxTree) {
-        if Parent != nil {
+        if Parent != nil && !perPassStateBoundary {
             Parent.SetSpeculativeTreeAlias(editedTree, declaringTree)
             return
         }
@@ -2755,7 +2779,9 @@ partial class BoundScope {
     /// silently drop the check. Answering in place is exactly what those
     /// binders did before, and by then every constraint is resolved anyway.
     /// @returns `true` while the declaration phase is queuing.
-    internal func IsDeferringUserGenericConstraintChecks() bool -> if Parent != nil {
+    internal func IsDeferringUserGenericConstraintChecks() bool -> if Parent != nil &&
+        !independentBodyRoot &&
+        !perPassStateBoundary {
         Parent.IsDeferringUserGenericConstraintChecks()
     } else {
         deferUserGenericConstraintChecks
@@ -2833,7 +2859,7 @@ partial class BoundScope {
     /// (cref:SetCurrentReferencingSyntaxTree), or `null`
     /// when none is set (no per-file import restriction available; the
     /// import-based disambiguation this fix adds simply does not fire).
-    private func GetCurrentReferencingSyntaxTree() SyntaxTree? -> if Parent != nil {
+    private func GetCurrentReferencingSyntaxTree() SyntaxTree? -> if Parent != nil && !perPassStateBoundary {
         Parent.GetCurrentReferencingSyntaxTree()
     } else {
         currentReferencingSyntaxTree.Value
@@ -3726,6 +3752,18 @@ partial class BoundScope {
         let parentIndex = Parent?.GetImportIndex()
         if imports == nil {
             return parentIndex
+        }
+        // Under a non-retiring fork overlay, cache an overlay-specific VisibleImportIndex on the
+        // overlay (deriving in O(1) via WithRepointedTree when possible) without mutating the
+        // shared declaration scope's cached index (#6426).
+        if SymbolMemberOverlayContext.Active is {} activeOverlay {
+            return activeOverlay.GetOrCreateImportIndex(
+                this,
+                parentIndex,
+                imports!!.Count,
+                Volatile.Read(&cachedImportIndex),
+                () -> VisibleImportIndex(parentIndex, imports!!.ToImmutable())
+            )
         }
         let cached = cachedImportIndex
         if cached != nil && cached.OwnCount == imports!!.Count && object.ReferenceEquals(cached.Parent, parentIndex) {

@@ -1210,6 +1210,7 @@ partial class SemanticModel {
         ) {
             return ImmutableArray[Symbol].Empty
         }
+        EnsureReusedBodyIndexedForSpan(token.Span, cancellationToken)
         let referenced = Unwrap(FindReferencedNode(token))
         if referenced is BoundBaseInterfaceCallExpression{Property: {} baseProperty} basePropCall {
             if !SpellsName(baseProperty, token.ValueText) {

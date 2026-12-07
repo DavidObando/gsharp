@@ -85,17 +85,44 @@ internal shared class RefStructAsyncLivenessAnalyzer {
         diagnostics ImmutableArray[Diagnostic].Builder,
         references ReferenceResolver?
     ) {
+        AnalyzeProgram(
+            functions,
+            statement,
+            structs,
+            interfaces,
+            diagnostics,
+            references,
+            perBodyDiagnostics: nil,
+            nonBodyDiagnostics: nil
+        )
+    }
+
+    internal func AnalyzeProgram(
+        functions ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
+        statement BoundBlockStatement,
+        structs ImmutableArray[StructSymbol],
+        interfaces ImmutableArray[InterfaceSymbol],
+        diagnostics ImmutableArray[Diagnostic].Builder,
+        references ReferenceResolver?,
+        perBodyDiagnostics Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?,
+        nonBodyDiagnostics List[Diagnostic]?
+    ) {
         let bag = DiagnosticBag()
         bag.AddRange(diagnostics)
         let existingCount = bag.Count
         for (function, body) in functions {
+            let before = bag.Count
             bag.SuppressDuplicateDiagnostics(
                 () -> {
                     Analyze(body.PreEmitAnalysisBody ?? body, function, bag, references)
                     return 0
                 }
             )
+            if perBodyDiagnostics != nil && bag.Count > before {
+                perBodyDiagnostics[function] = SliceBag(bag, before)
+            }
         }
+        let nonBodyStart = bag.Count
         let finder = AsyncLambdaScopeFinder(bag, references, includeOperandTemporaries: true)
         let VisitRoot = (root BoundNode?) -> bag.SuppressDuplicateDiagnostics(
             () -> {
@@ -132,8 +159,52 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                 VisitRoot(initializer)
             }
         }
+        if nonBodyDiagnostics != nil && bag.Count > nonBodyStart {
+            var idx = 0
+            for d in bag {
+                if idx >= nonBodyStart {
+                    nonBodyDiagnostics.Add(d)
+                }
+                idx++
+            }
+        }
         LastAnalyzedProgramSuppressionIndexedCount = bag.DuplicateSuppressionIndexedCount
         diagnostics.AddRange(bag.Skip(existingCount))
+    }
+
+    internal func AnalyzeDeltaBody(
+        function FunctionSymbol,
+        body BoundBlockStatement,
+        existingBodyDiagnostics ImmutableArray[Diagnostic],
+        references ReferenceResolver?
+    ) ImmutableArray[Diagnostic] {
+        let bag = DiagnosticBag()
+        if !existingBodyDiagnostics.IsDefaultOrEmpty {
+            bag.AddRange(existingBodyDiagnostics)
+        }
+        let before = bag.Count
+        bag.SuppressDuplicateDiagnostics(
+            () -> {
+                Analyze(body.PreEmitAnalysisBody ?? body, function, bag, references)
+                return 0
+            }
+        )
+        if bag.Count <= before {
+            return ImmutableArray[Diagnostic].Empty
+        }
+        return SliceBag(bag, before)
+    }
+
+    private func SliceBag(bag DiagnosticBag, startIndex int32) ImmutableArray[Diagnostic] {
+        let builder = ImmutableArray.CreateBuilder[Diagnostic](bag.Count - startIndex)
+        var idx = 0
+        for d in bag {
+            if idx >= startIndex {
+                builder.Add(d)
+            }
+            idx++
+        }
+        return builder.MoveToImmutable()
     }
 
     private class ReportingContext {

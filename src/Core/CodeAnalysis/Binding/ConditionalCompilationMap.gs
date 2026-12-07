@@ -176,6 +176,15 @@ internal class ConditionalCompilationMap {
     }
 
     private func BuildTree(tree SyntaxTree) TreeMap {
+        if tree.Root.FileAttributes.IsDefaultOrEmpty {
+            let scan = SyntaxTreeDeclarationScan.Get(tree)
+            if scan.HasBodyFacts && !scan.HasConditionalCompilationAnnotation {
+                let fastMap = TreeMap()
+                fastMap.Regions.Add(Region(tree.Root, symbols, active: true, order: 0))
+                fastMap.IndexRegions()
+                return fastMap
+            }
+        }
         let treeMap = TreeMap()
         let pending = Stack[(Node SyntaxNode, Symbols ImmutableHashSet[string], Active bool)]()
         pending.Push((tree.Root, symbols, true))

@@ -249,6 +249,60 @@ internal shared class SuspensionInference {
         return newlySuspending
     }
 
+    /// Rewrites only [`reboundBodies`](paramref) when neither the base program nor any rebound body suspends (#6426).
+    internal func TryRunDelta(
+        reboundBodies List[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
+        entryPoint FunctionSymbol?,
+        references ReferenceResolver?,
+        baseHasSuspending bool,
+        diagnostics ImmutableArray[Diagnostic].Builder,
+        createMethodGroupAdapter(FunctionSymbol, BoundMethodGroupExpression) -> BoundExpression,
+        out updatedBodies List[KeyValuePair[FunctionSymbol, BoundBlockStatement]]
+    ) bool {
+        updatedBodies = reboundBodies
+        if references == nil {
+            return true
+        }
+        let runtime = ChannelRuntimeBinder(references)
+        if !runtime.IsAvailable {
+            return true
+        }
+        if baseHasSuspending {
+            return false
+        }
+        for (function, body) in reboundBodies {
+            if function.IsSuspending {
+                return false
+            }
+            let facts = SuspensionPointCollector.Collect(body)
+            if facts.HasDirectPoint {
+                return false
+            }
+        }
+        let bag = DiagnosticBag()
+        let emptyNewlySuspending = ImmutableHashSet[FunctionSymbol].Empty
+        let result = List[KeyValuePair[FunctionSymbol, BoundBlockStatement]](reboundBodies.Count)
+        for (function, body) in reboundBodies {
+            function.AdoptDeclaredContextParameter(runtime.ContextType)
+            let rewritten = SuspendingCallRewriter.Rewrite(
+                body,
+                function,
+                object.ReferenceEquals(function, entryPoint),
+                emptyNewlySuspending,
+                runtime,
+                bag,
+                createMethodGroupAdapter
+            )
+            if !object.ReferenceEquals(rewritten, body) {
+                SyntaxAnchoringWalker.Anchor(rewritten, function.Declaration)
+            }
+            result.Add(KeyValuePair[FunctionSymbol, BoundBlockStatement](function, rewritten))
+        }
+        diagnostics.AddRange(bag)
+        updatedBodies = result
+        return true
+    }
+
     internal func RewriteInitializers(
         initializers ImmutableDictionary[FieldSymbol, BoundExpression],
         owner TypeSymbol,
