@@ -1,0 +1,189 @@
+// <copyright file="Issue6371TargetingPackLanguageServerTests.cs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.LanguageServer.Tests
+
+import CoreDiagnostic = GSharp.Core.CodeAnalysis.Diagnostic
+import GSharp.LanguageServer
+import GSharp.Tests
+import System
+import System.Collections.Generic
+import System.IO
+import System.Linq
+import Xunit
+
+/// Issue #6371 and ADR-0208 A5: the language server parses `/targetingpack:` from the project's MSBuild
+/// response file and uses `ReferenceResolver.WithTargetingPackReferences` so diagnostics match `gsc`.
+open class Issue6371TargetingPackLanguageServerTests {
+    @Fact
+    func ParseTargetingPacksFromResponseFile_HandlesQuotedDashAndEqualsForms() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "issue6371-parse-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let rspPath = Path.Combine(dir, "Sample.rsp")
+            File.WriteAllLines(
+                rspPath,
+                []string{
+                    "/r:/some/System.Runtime.dll",
+                    "/targetingpack:/pack/one",
+                    "\"/targetingpack:/pack with spaces/two\"",
+                    "/targetingpack:\"/pack/three\"",
+                    "-targetingpack:/pack/four",
+                    "--targetingpack:/pack/five",
+                    "--targetingpack=/pack/six",
+                    "/targetingpack:",
+                    "\"\"",
+                    "not-a-switch"
+                }
+            )
+            let packs = ProjectDiscovery.ParseTargetingPacksFromResponseFile(rspPath)
+            Assert.Equal(
+                []string{"/pack/one", "/pack with spaces/two", "/pack/three", "/pack/four", "/pack/five", "/pack/six"},
+                packs
+            )
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { }
+        }
+    }
+
+    @Fact
+    func DiscoverProject_ReadsTargetingPacksFromResponseFile() {
+        using let pack = Issue6365TargetingPackFixture()
+        let (projectPath, _, _) = CreateProjectWithRsp(pack, includeTargetingPack: true)
+        let discovered DiscoveredProject? = ProjectDiscovery.DiscoverProject(projectPath)
+        Assert.NotNull(discovered)
+        Assert.Equal([]string{pack.PackRoot}, discovered!!.TargetingPacks)
+    }
+
+    @Fact
+    func Workspace_WithoutTargetingPack_ReportsNarrowingError() {
+        // Control: proves the fixture pack images are not trusted by host discovery in the language server.
+        using let pack = Issue6365TargetingPackFixture()
+        let (projectPath, _, _) = CreateProjectWithRsp(pack, includeTargetingPack: false)
+        let workspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(workspace, Path.GetDirectoryName(projectPath))
+        let project = workspace.GetProject(projectPath)!!
+        let diagnostics = project.GetCompilation().GetDiagnostics().ToArray()
+        AssertNarrowingLost(diagnostics)
+    }
+
+    @Fact
+    func Workspace_WithTargetingPackFromResponseFile_KeepsNarrowing() {
+        using let pack = Issue6365TargetingPackFixture()
+        let (projectPath, _, _) = CreateProjectWithRsp(pack, includeTargetingPack: true)
+        let workspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(workspace, Path.GetDirectoryName(projectPath))
+        let project = workspace.GetProject(projectPath)!!
+        let diagnostics = project.GetCompilation().GetDiagnostics().ToArray()
+        Assert.DoesNotContain(diagnostics, (diagnostic CoreDiagnostic) -> diagnostic.IsError)
+    }
+
+    @Fact
+    func ProjectState_ResponseFileTargetingPackChange_InvalidatesCachedResolver() {
+        using let pack = Issue6365TargetingPackFixture()
+        let (projectPath, _, rspPath) = CreateProjectWithRsp(pack, includeTargetingPack: false)
+        let workspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(workspace, Path.GetDirectoryName(projectPath))
+        let project = workspace.GetProject(projectPath)!!
+
+        let before = project.GetCompilation()
+        AssertNarrowingLost(before.GetDiagnostics().ToArray())
+
+        WriteRsp(rspPath, pack, includeTargetingPack: true)
+        File.SetLastWriteTimeUtc(rspPath, DateTime.UtcNow.AddSeconds(2.0))
+        let withPack = project.GetCompilation()
+        Assert.NotSame(before, withPack)
+        Assert.DoesNotContain(withPack.GetDiagnostics(), (diagnostic CoreDiagnostic) -> diagnostic.IsError)
+
+        WriteRsp(rspPath, pack, includeTargetingPack: false)
+        File.SetLastWriteTimeUtc(rspPath, DateTime.UtcNow.AddSeconds(4.0))
+        let removed = project.GetCompilation()
+        Assert.NotSame(withPack, removed)
+        AssertNarrowingLost(removed.GetDiagnostics().ToArray())
+    }
+
+    @Fact
+    func ProjectState_TargetingPackManifestChange_InvalidatesCachedResolver() {
+        using let pack = Issue6365TargetingPackFixture()
+        let (projectPath, _, _) = CreateProjectWithRsp(pack, includeTargetingPack: true)
+        let workspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(workspace, Path.GetDirectoryName(projectPath))
+        let project = workspace.GetProject(projectPath)!!
+
+        let initial = project.GetCompilation()
+        Assert.DoesNotContain(initial.GetDiagnostics(), (diagnostic CoreDiagnostic) -> diagnostic.IsError)
+
+        // Delete the manifest without touching the .rsp file.
+        let manifestPath = Path.Combine(pack.PackRoot, "data", "FrameworkList.xml")
+        File.Delete(manifestPath)
+        let afterDelete = project.GetCompilation()
+        Assert.NotSame(initial, afterDelete)
+        AssertNarrowingLost(afterDelete.GetDiagnostics().ToArray())
+
+        // Restore the manifest without touching the .rsp file.
+        Issue6365TargetingPackFixture.WriteManifest(
+            pack.PackRoot,
+            Issue6365TargetingPackFixture.CopiedNames,
+            "ref/net${Environment.Version.Major}.0"
+        )
+        let afterRestore = project.GetCompilation()
+        Assert.NotSame(afterDelete, afterRestore)
+        Assert.DoesNotContain(afterRestore.GetDiagnostics(), (diagnostic CoreDiagnostic) -> diagnostic.IsError)
+    }
+
+    @Fact
+    func ProjectState_SettingIdenticalTargetingPacks_PreservesCompilation() {
+        using let pack = Issue6365TargetingPackFixture()
+        let projectDir = Path.Combine(pack.Root, "proj")
+        Directory.CreateDirectory(projectDir)
+        let project = ProjectState(Path.Combine(projectDir, "Sample.gsproj"))
+        project.UpdateFile(Path.Combine(projectDir, "Program.gs"), Issue6365TargetingPackFixture.Source)
+        project.References = pack.ReferencePaths
+        project.TargetingPacks = []string{pack.PackRoot}
+        let first = project.GetCompilation()
+        Assert.DoesNotContain(first.GetDiagnostics(), (diagnostic CoreDiagnostic) -> diagnostic.IsError)
+        project.TargetingPacks = []string{pack.PackRoot}
+        let second = project.GetCompilation()
+        Assert.Same(first, second)
+    }
+
+    shared {
+        private func CreateProjectWithRsp(pack Issue6365TargetingPackFixture, includeTargetingPack bool)(
+            ProjectPath string,
+            SourcePath string,
+            RspPath string
+        ) {
+            let projectDir = Path.Combine(pack.Root, "app")
+            let rspDir = Path.Combine(projectDir, "obj", "Debug", "net${Environment.Version.Major}.0")
+            Directory.CreateDirectory(rspDir)
+            let projectPath = Path.Combine(projectDir, "Sample.gsproj")
+            let sourcePath = Path.Combine(projectDir, "Program.gs")
+            let rspPath = Path.Combine(rspDir, "Sample.rsp")
+            File.WriteAllText(projectPath, "<Project Sdk=\"Gsharp.NET.Sdk\" />")
+            File.WriteAllText(sourcePath, Issue6365TargetingPackFixture.Source)
+            WriteRsp(rspPath, pack, includeTargetingPack)
+            return (projectPath, sourcePath, rspPath)
+        }
+
+        private func WriteRsp(rspPath string, pack Issue6365TargetingPackFixture, includeTargetingPack bool) {
+            let lines = List[string]()
+            for reference in pack.ReferencePaths {
+                lines.Add("\"/r:" + reference + "\"")
+            }
+            if includeTargetingPack {
+                lines.Add("\"/targetingpack:" + pack.PackRoot + "\"")
+            }
+            File.WriteAllLines(rspPath, lines)
+        }
+
+        private func AssertNarrowingLost(diagnostics IReadOnlyList[CoreDiagnostic]) {
+            let errors = diagnostics.Where((diagnostic CoreDiagnostic) -> diagnostic.IsError).ToArray()
+            let error = Assert.Single(errors)
+            Assert.Equal("GS0158", error.Id)
+            Assert.Equal(Issue6365TargetingPackFixture.DereferenceLine - 1, error.Location.StartLine)
+        }
+    }
+}

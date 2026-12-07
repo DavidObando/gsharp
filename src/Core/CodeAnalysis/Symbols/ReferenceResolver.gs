@@ -36,9 +36,10 @@ import SystemObject = System.Object
 /// references.
 ///
 /// Ownership and lifetime (#6275): the caller that invokes (cref:WithReferences),
-/// (cref:ForReferencePack), (cref:WithRuntimeReferences), or
-/// (cref:Default(string)) owns the returned resolver and its underlying
-/// (cref:MetadataLoadContext) or collectible (cref:AssemblyLoadContext).
+/// (cref:WithTargetingPackReferences), (cref:ForReferencePack),
+/// (cref:WithRuntimeReferences), or (cref:Default(string)) owns the returned
+/// resolver and its underlying (cref:MetadataLoadContext) or collectible
+/// (cref:AssemblyLoadContext).
 /// Share one resolver across compilations that use the same reference set, and
 /// call (cref:Dispose) when all compilations using it finish. Alternatively, pass
 /// `ownsReferences: true` to a (cref:Compilation.Compilation) constructor so
@@ -856,7 +857,8 @@ class ReferenceResolver : IDisposable {
         init(packRoots IEnumerable[string]) {
             let roots = packRoots
                 .Where((root string) -> !string.IsNullOrWhiteSpace(root))
-                .Select((root string) -> Path.GetFullPath(root))
+                .Select(TryGetFullPath)
+                .OfType[string]()
                 .Distinct(StringComparer.Ordinal)
                 .OrderBy((root string) -> root, StringComparer.Ordinal)
                 .ToArray()
@@ -880,6 +882,18 @@ class ReferenceResolver : IDisposable {
         images.Value.TryGetValue(identity, out var hashes) && hashes.Contains(fingerprint)
 
         shared {
+            private func TryGetFullPath(root string) string? {
+                try {
+                    return Path.GetFullPath(root)
+                } catch (error ArgumentException) {
+                    return nil
+                } catch (error NotSupportedException) {
+                    return nil
+                } catch (error PathTooLongException) {
+                    return nil
+                }
+            }
+
             // A pack contributes its listed images only when its whole manifest reads, so a broken pack adds no
             // partial trust. A listed path must stay inside its own pack.
             private func AddListedImages(root string, result Dictionary[string, HashSet[string]]) {
@@ -907,6 +921,10 @@ class ReferenceResolver : IDisposable {
                 } catch (error IOException) {
                     return
                 } catch (error UnauthorizedAccessException) {
+                    return
+                } catch (error ArgumentException) {
+                    return
+                } catch (error NotSupportedException) {
                     return
                 }
                 for entry in entries {
@@ -3535,16 +3553,20 @@ class ReferenceResolver : IDisposable {
         WithReferences(referencePaths, GetHostTrustedPlatformAssemblies())
 
         /// Gets a resolver like (cref:WithReferences), whose effect trust comes from the build's targeting packs.
-        /// @remarks ADR-0208, #6365: the assemblies that this resolver loads are trusted for framework
+        /// @remarks ADR-0208, #6365, #6371: the assemblies that this resolver loads are trusted for framework
         /// effect models only when a pack in [`targetingPacks`](paramref) lists an image with the same
         /// identity and bytes. The reference packs that the compiler host has installed do not apply.
-        /// When [`targetingPacks`](paramref) is empty, the result is the same as (cref:WithReferences).
+        /// When [`targetingPacks`](paramref) is empty or `null`, the result is the same as (cref:WithReferences).
+        /// Ownership (#6275): the caller owns the returned resolver and its
+        /// (cref:MetadataLoadContext). Share one resolver across compilations that use
+        /// the same reference set, and call (cref:Dispose) when finished (or pass
+        /// `ownsReferences: true` to (cref:Compilation.Compilation)).
         /// @param referencePaths Paths to additional assemblies to load.
-        /// @param targetingPacks The roots of the targeting packs that the build resolved.
+        /// @param targetingPacks The roots of the targeting packs that the build resolved, or `null`.
         /// @returns A resolver including the supplied references.
-        internal func WithTargetingPackReferences(
+        func WithTargetingPackReferences(
             referencePaths IEnumerable[string]?,
-            targetingPacks IEnumerable[string]
+            targetingPacks IEnumerable[string]?
         ) ReferenceResolver -> WithReferences(referencePaths, GetHostTrustedPlatformAssemblies(), targetingPacks)
 
         /// Gets a resolver over a .NET reference pack and the bundled G# runtime assemblies (ADR-0223 D3).
@@ -3814,7 +3836,8 @@ class ReferenceResolver : IDisposable {
             // not enumerate (typical when a user DLL pulls in extra BCL pieces).
             let resolverPaths = List[string](paths)
             resolverPaths.AddRange(hostPaths)
-            let packs = targetingPacks?.ToArray() ?? Array.Empty[string]()
+            let packs = targetingPacks?.Where((root string) -> !string.IsNullOrWhiteSpace(root)).ToArray() ??
+                Array.Empty[string]()
             let resolver = FallbackMetadataAssemblyResolver(
                 paths,
                 hostPaths,

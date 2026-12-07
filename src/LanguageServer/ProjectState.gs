@@ -7,6 +7,7 @@ package GSharp.LanguageServer
 import System
 import System.Collections.Concurrent
 import System.Collections.Generic
+import System.Globalization
 import System.IO
 import System.Linq
 import GSharp.Core.CodeAnalysis.Compilation
@@ -43,6 +44,8 @@ open class ProjectState {
     private var compilationLifetime CancellationTokenSource?
     private var isDirty bool = true
     private var references IReadOnlyList[string] = Array.Empty[string]()
+    private var targetingPacks IReadOnlyList[string] = Array.Empty[string]()
+    private var targetingPackManifestStamps IReadOnlyList[string] = Array.Empty[string]()
     private var referenceSourcePath string?
     private var referenceSourceMtimeUtc DateTime = DateTime.MinValue
     private var conditionalSymbols HashSet[string] = HashSet[string](StringComparer.Ordinal)
@@ -50,6 +53,7 @@ open class ProjectState {
     private var assemblyName string?
     private var cachedResolver RetirableReferenceResolver?
     private var resolverReferences IReadOnlyList[string]?
+    private var resolverTargetingPacks IReadOnlyList[string]?
     private var retired bool
     private var activeLeases int64 = 0
     private var hasBoundStateHint int32 = 0
@@ -204,6 +208,26 @@ open class ProjectState {
             lock compilationLock {
                 if !ReferenceListsEqual(references, next) {
                     references = next
+                    Invalidate()
+                    DetachCurrentCompilation_NoLock()
+                    detached = DetachResolver_NoLock()
+                }
+            }
+            detached?.Retire()
+        }
+    }
+
+    /// Gets or sets the targeting-pack roots (`/targetingpack:`) that MSBuild resolved
+    /// for this project (ADR-0208 A5, #6371).
+    prop TargetingPacks IReadOnlyList[string] {
+        get -> targetingPacks
+        set {
+            let next = value ?? Array.Empty[string]()
+            var detached RetirableReferenceResolver? = nil
+            lock compilationLock {
+                if !ReferenceListsEqual(targetingPacks, next) {
+                    targetingPacks = next
+                    targetingPackManifestStamps = ComputeTargetingPackManifestStamps(next)
                     Invalidate()
                     DetachCurrentCompilation_NoLock()
                     detached = DetachResolver_NoLock()
@@ -994,6 +1018,11 @@ open class ProjectState {
     }
 
     private func RefreshReferencesFromSourceFile_NoLock(retiredResolvers List[RetirableReferenceResolver]) {
+        RefreshResponseFile_NoLock(retiredResolvers)
+        RefreshTargetingPackManifests_NoLock(retiredResolvers)
+    }
+
+    private func RefreshResponseFile_NoLock(retiredResolvers List[RetirableReferenceResolver]) {
         if string.IsNullOrEmpty(referenceSourcePath) {
             let now = DateTime.UtcNow
             if now < nextReferenceDiscoveryUtc {
@@ -1006,6 +1035,8 @@ open class ProjectState {
             }
             referenceSourcePath = discovered.ReferenceSourcePath
             references = discovered.References
+            targetingPacks = discovered.TargetingPacks
+            targetingPackManifestStamps = ComputeTargetingPackManifestStamps(targetingPacks)
             referenceSourceMtimeUtc = DateTime.MinValue
             DetachCurrentCompilation_NoLock()
             CollectDetachedResolver_NoLock(retiredResolvers)
@@ -1026,13 +1057,28 @@ open class ProjectState {
             return
         }
         // The .rsp was rewritten by a build — reparse so completion/hover see
-        // any newly added or removed PackageReference / ProjectReference.
+        // any newly added or removed PackageReference / ProjectReference / targeting pack.
         let freshRefs = ProjectDiscovery.ParseReferencesFromResponseFile(referenceSourcePath!!)
+        let freshTargetingPacks = ProjectDiscovery.ParseTargetingPacksFromResponseFile(referenceSourcePath!!)
         let freshSymbols = ProjectDiscovery.ParseConditionalSymbolsFromResponseFile(referenceSourcePath!!)
         referenceSourceMtimeUtc = currentMtime
         SetConditionalSymbols_NoLock(freshSymbols)
-        if !ReferenceListsEqual(references, freshRefs) {
+        let refsChanged = !ReferenceListsEqual(references, freshRefs)
+        let packsChanged = !ReferenceListsEqual(targetingPacks, freshTargetingPacks)
+        if refsChanged || packsChanged {
             references = freshRefs
+            targetingPacks = freshTargetingPacks
+            targetingPackManifestStamps = ComputeTargetingPackManifestStamps(targetingPacks)
+            DetachCurrentCompilation_NoLock()
+            CollectDetachedResolver_NoLock(retiredResolvers)
+            Invalidate()
+        }
+    }
+
+    private func RefreshTargetingPackManifests_NoLock(retiredResolvers List[RetirableReferenceResolver]) {
+        let currentStamps = ComputeTargetingPackManifestStamps(targetingPacks)
+        if !ReferenceListsEqual(targetingPackManifestStamps, currentStamps) {
+            targetingPackManifestStamps = currentStamps
             DetachCurrentCompilation_NoLock()
             CollectDetachedResolver_NoLock(retiredResolvers)
             Invalidate()
@@ -1071,19 +1117,23 @@ open class ProjectState {
             CollectDetachedResolver_NoLock(retiredResolvers)
             return nil
         }
-        // The resolver cache is keyed on the project's own `references` identity
-        // (the `.rsp`-derived list, or the stable empty instance when there is no
-        // `.rsp`). A bootstrapped reference set is used to build the resolver but
-        // does not change that identity, so the resolver is rebuilt only when a
-        // real `.rsp` later replaces `references`.
-        if cachedResolver != nil && object.ReferenceEquals(resolverReferences, references) {
+        // The resolver cache is keyed on the project's own `references` and
+        // `targetingPacks` identities (the `.rsp`-derived lists, or the stable
+        // empty instances when there is no `.rsp`). A bootstrapped reference set
+        // is used to build the resolver but does not change that identity, so the
+        // resolver is rebuilt only when a real `.rsp` later replaces them.
+        if cachedResolver != nil && object.ReferenceEquals(resolverReferences, references) && object.ReferenceEquals(
+            resolverTargetingPacks,
+            targetingPacks
+        ) {
             return cachedResolver!!
         }
         CollectDetachedResolver_NoLock(retiredResolvers)
-        let built = ReferenceResolver.WithReferences(effectiveReferences)
+        let built = ReferenceResolver.WithTargetingPackReferences(effectiveReferences, targetingPacks)
         WarmOrSeedColdStartCache_NoLock(built, effectiveReferences)
         cachedResolver = RetirableReferenceResolver(built)
         resolverReferences = references
+        resolverTargetingPacks = targetingPacks
         Volatile.Write(&hasBoundStateHint, 1)
         return cachedResolver!!
     }
@@ -1092,6 +1142,7 @@ open class ProjectState {
         let detached = cachedResolver
         cachedResolver = nil
         resolverReferences = nil
+        resolverTargetingPacks = nil
         UpdateBoundStateHint_NoLock()
         return detached
     }
@@ -1219,6 +1270,36 @@ open class ProjectState {
                 }
             }
             return true
+        }
+
+        private func ComputeTargetingPackManifestStamps(packs IReadOnlyList[string]) IReadOnlyList[string] {
+            if packs.Count == 0 {
+                return Array.Empty[string]()
+            }
+            let stamps = [packs.Count]string
+            for var i = 0; i < packs.Count; i++ {
+                let pack = packs[i]
+                if string.IsNullOrWhiteSpace(pack) {
+                    stamps[i] = "empty"
+                    continue
+                }
+                try {
+                    let manifest = FileInfo(Path.Combine(pack, "data", "FrameworkList.xml"))
+                    if !manifest.Exists {
+                        stamps[i] = "missing"
+                    } else {
+                        stamps[i] = manifest.Length.ToString(CultureInfo.InvariantCulture) +
+                            ":" +
+                            manifest.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture)
+                    }
+                } catch (ex Exception) when ex is IOException ||
+                    ex is UnauthorizedAccessException ||
+                    ex is ArgumentException ||
+                    ex is NotSupportedException {
+                    stamps[i] = "unreadable"
+                }
+            }
+            return stamps
         }
 
         private func HasRawByteEncodingDiagnostic(tree SyntaxTree) bool -> tree.Diagnostics.Any(

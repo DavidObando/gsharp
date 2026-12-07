@@ -36,10 +36,11 @@ dotnet tool uninstall --global Gsharp.Repl
 ## Command-line usage
 
 ```text
-Usage: gsi [file.gs] [/r:<assembly> ...] [--ui <name>] [--engine <name>] [--help] [--version]
+Usage: gsi [file.gs] [/r:<assembly> ...] [/targetingpack:<dir> ...] [--ui <name>] [--engine <name>] [--help] [--version]
   file.gs                Run the given G# script and exit.
   /r:<file>              Reference an assembly (repeatable).
   /reference:<file>      Alias for /r: (also -r: and --reference:).
+  /targetingpack:<dir>   Targeting-pack root for framework effect trust (repeatable).
   --ui <name>            Interactive UI: 'sharptui' (default) or 'spectre'
                          (also via GSI_UI). Switch live with :ui.
   --engine <name>        Interactive engine: 'emit' (the default and only

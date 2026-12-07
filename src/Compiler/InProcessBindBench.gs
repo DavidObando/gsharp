@@ -567,7 +567,7 @@ internal shared class InProcessBindBench {
             let refAllocStart = GC.GetTotalAllocatedBytes(precise: true)
             using let refPhase = CompilationMeasurements.BeginPhase("references.setup")
             if parsed.References.Count > 0 {
-                references = ReferenceResolver.WithReferences(referencePaths)
+                references = ReferenceResolver.WithTargetingPackReferences(referencePaths, parsed.TargetingPacks)
             } else {
                 let hostSnapshot = ReferenceResolver.CaptureHostAssemblies()
                 references = ReferenceResolver.WithRuntimeReferences(referencePaths, hostSnapshot)

@@ -41,7 +41,7 @@ shared class ProjectDiscovery {
         let projectDir = Path.GetDirectoryName(Path.GetFullPath(projectFilePath)) ?? string.Empty
         let sourceFiles = DiscoverSourceFiles(projectFilePath, projectDir)
         let projectReferences = DiscoverProjectReferences(projectFilePath, projectDir)
-        let (references, referenceSourcePath) = DiscoverReferences(projectFilePath, projectDir)
+        let (references, targetingPacks, referenceSourcePath) = DiscoverReferences(projectFilePath, projectDir)
         let assemblyName = ResolveAssemblyName(projectFilePath)
         let targetFramework = ResolveTargetFramework(projectFilePath)
         let rootNamespace = ResolveRootNamespace(projectFilePath, assemblyName)
@@ -53,7 +53,8 @@ shared class ProjectDiscovery {
             referenceSourcePath,
             assemblyName,
             targetFramework,
-            rootNamespace
+            rootNamespace,
+            targetingPacks
         )
     }
 
@@ -92,8 +93,17 @@ shared class ProjectDiscovery {
         string
     ] -> ParseSwitchValuesFromResponseFile(rspPath, "gsanalyzer")
 
+    /// Parses `/targetingpack:` lines from an MSBuild-style response file
+    /// (ADR-0208 A5, #6371).
+    /// @param rspPath Absolute path to the response file.
+    /// @returns Targeting-pack root paths in rsp order; empty if the file cannot be read.
+    internal func ParseTargetingPacksFromResponseFile(rspPath string) IReadOnlyList[
+        string
+    ] -> ParseSwitchValuesFromResponseFile(rspPath, "targetingpack")
+
     internal func DiscoverReferences(projectFilePath string, projectDir string)(
         References IReadOnlyList[string],
+        TargetingPacks IReadOnlyList[string],
         ReferenceSourcePath string?
     ) -> DiscoverReferencesCore(projectFilePath, projectDir)
 
@@ -292,26 +302,27 @@ shared class ProjectDiscovery {
     /// file has been produced (e.g. the project has not been built or restored yet).
     private func DiscoverReferencesCore(projectFilePath string, projectDir string)(
         References IReadOnlyList[string],
+        TargetingPacks IReadOnlyList[string],
         ReferenceSourcePath string?
     ) {
         if !Directory.Exists(projectDir) {
-            return (Array.Empty[string](), nil)
+            return (Array.Empty[string](), Array.Empty[string](), nil)
         }
         let objDir = Path.Combine(projectDir, "obj")
         if !Directory.Exists(objDir) {
-            return (Array.Empty[string](), nil)
+            return (Array.Empty[string](), Array.Empty[string](), nil)
         }
         let rspName = ResolveAssemblyName(projectFilePath) + ".rsp"
         var candidates[]string
         try {
             candidates = Directory.GetFiles(objDir, rspName, SearchOption.AllDirectories)
         } catch (DirectoryNotFoundException) {
-            return (Array.Empty[string](), nil)
+            return (Array.Empty[string](), Array.Empty[string](), nil)
         } catch (UnauthorizedAccessException) {
-            return (Array.Empty[string](), nil)
+            return (Array.Empty[string](), Array.Empty[string](), nil)
         }
         if candidates.Length == 0 {
-            return (Array.Empty[string](), nil)
+            return (Array.Empty[string](), Array.Empty[string](), nil)
         }
         // Multi-targeted or multi-configuration projects produce one .rsp per (TFM, Configuration).
         // Pick the most recently written so the LSP tracks whatever the user last built.
@@ -326,7 +337,8 @@ shared class ProjectDiscovery {
         )
             .First()
         let references = ParseReferencesFromResponseFile(rspPath)
-        return (references, Path.GetFullPath(rspPath))
+        let targetingPacks = ParseTargetingPacksFromResponseFile(rspPath)
+        return (references, targetingPacks, Path.GetFullPath(rspPath))
     }
 
     private func IsDefaultCompileItemsDisabled(projectFilePath string) bool {
@@ -389,21 +401,32 @@ shared class ProjectDiscovery {
             if trimmed.Length >= 2 && trimmed[0] == '"' && trimmed[trimmed.Length - 1] == '"' {
                 trimmed = trimmed.Substring(1, trimmed.Length - 2)
             }
-            if !(trimmed[0] == '/' || trimmed[0] == '-') {
+            if trimmed.Length == 0 || !(trimmed[0] == '/' || trimmed[0] == '-') {
                 continue
             }
-            let body = trimmed.Substring(1)
+            var body = trimmed.Substring(1)
+            if trimmed[0] == '-' && body.StartsWith("-", StringComparison.Ordinal) {
+                body = body.Substring(1)
+            }
             let colon = body.IndexOf(':')
-            if colon < 0 {
+            let equals = body.IndexOf('=')
+            let separator = if colon < 0 {
+                equals
+            } else if equals < 0 {
+                colon
+            } else {
+                Math.Min(colon, equals)
+            }
+            if separator < 0 {
                 continue
             }
-            let name = body.Substring(0, colon)
+            let name = body.Substring(0, separator)
             if !switchNames.Any(
                 (switchName string) -> string.Equals(name, switchName, StringComparison.OrdinalIgnoreCase)
             ) {
                 continue
             }
-            var value = body.Substring(colon + 1).Trim()
+            var value = body.Substring(separator + 1).Trim()
             if value.Length >= 2 && value[0] == '"' && value[value.Length - 1] == '"' {
                 value = value.Substring(1, value.Length - 2)
             }

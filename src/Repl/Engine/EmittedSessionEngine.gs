@@ -41,6 +41,7 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
     private let discardedResolvers List[ReferenceResolver] = List[ReferenceResolver]()
     private let sessionImports List[ImportSymbol] = List[ImportSymbol]()
     private let userReferences IReadOnlyList[string]
+    private let targetingPacks IReadOnlyList[string]
     private let host InteractiveSessionHost
     private let submissionsDirectory string
     private var analysisResolver ReferenceResolver? = nil
@@ -50,8 +51,11 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
 
     /// Initializes a new instance of the (cref:EmittedSessionEngine) class.
     /// @param references User-supplied reference assembly paths (`/r:`); may be `null`.
-    init(references IReadOnlyList[string]? = nil) {
+    /// @param targetingPacks Targeting-pack roots (`/targetingpack:`) for framework effect trust; may be `null`.
+    init(references IReadOnlyList[string]? = nil, targetingPacks IReadOnlyList[string]? = nil) {
         userReferences = references?.Where((r string) -> !string.IsNullOrWhiteSpace(r)).ToArray() ??
+            Array.Empty[string]()
+        this.targetingPacks = targetingPacks?.Where((p string) -> !string.IsNullOrWhiteSpace(p)).ToArray() ??
             Array.Empty[string]()
         host = InteractiveSessionHost(userReferences)
         submissionsDirectory = Path.Combine(Path.GetTempPath(), "gsi-session-" + Guid.NewGuid().ToString("N"))
@@ -327,6 +331,18 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
         }
     }
 
+    private func CreateResolver(paths[]string) ReferenceResolver {
+        // ADR-0223 D4: keep the bundled runtime order of gsi (Program.SdkToolsDirectory).
+        let runtimeDirectory = Environment.GetEnvironmentVariable("GSHARP_SDK_TOOLS_DIR")
+        if paths.Length > 0 {
+            return ReferenceResolver.WithTargetingPackReferences(
+                ReferenceResolver.ResolveDriverReferencePaths(paths, runtimeDirectory),
+                targetingPacks
+            )
+        }
+        return ReferenceResolver.DefaultInHost(runtimeDirectory)
+    }
+
     private func GetAnalysisResolver(snapshot SessionChainSnapshot) ReferenceResolver {
         lock sessionGate {
             if analysisResolver != nil && analysisGeneration == snapshot.Generation {
@@ -334,12 +350,7 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
             }
         }
         let paths = snapshot.Submissions.Select((s SubmissionState) -> s.DllPath).Concat(userReferences).ToArray()
-        let runtimeDirectory = Environment.GetEnvironmentVariable("GSHARP_SDK_TOOLS_DIR")
-        let created = if paths.Length > 0 {
-            ReferenceResolver.WithReferences(ReferenceResolver.ResolveDriverReferencePaths(paths, runtimeDirectory))
-        } else {
-            ReferenceResolver.DefaultInHost(runtimeDirectory)
-        }
+        let created = CreateResolver(paths)
         lock sessionGate {
             if analysisResolver != nil && analysisGeneration == snapshot.Generation {
                 discardedResolvers.Add(created)
@@ -470,15 +481,7 @@ class EmittedSessionEngine : ISessionEngine, IDisposable {
             .Select((s SubmissionState) -> s.DllPath)
             .Concat(userReferences)
             .ToArray()
-        // ADR-0223 D4: keep the bundled runtime order of gsi (Program.SdkToolsDirectory).
-        let runtimeDirectory = Environment.GetEnvironmentVariable("GSHARP_SDK_TOOLS_DIR")
-        let resolver = if referencePaths.Length > 0 {
-            ReferenceResolver.WithReferences(
-                ReferenceResolver.ResolveDriverReferencePaths(referencePaths, runtimeDirectory)
-            )
-        } else {
-            ReferenceResolver.DefaultInHost(runtimeDirectory)
-        }
+        let resolver = CreateResolver(referencePaths)
         var dllPath string? = nil
         var ownershipTransferred = false
         try {

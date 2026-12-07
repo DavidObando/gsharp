@@ -114,6 +114,7 @@ shared class WorkspaceInitializer {
             project.ProjectReferences = disc.ProjectReferences
             project.ReferenceSourcePath = disc.ReferenceSourcePath
             project.References = disc.References
+            project.TargetingPacks = disc.TargetingPacks
             registeredProjects.Add(project)
             for sourceFile in disc.SourceFiles {
                 cancellationToken.ThrowIfCancellationRequested()

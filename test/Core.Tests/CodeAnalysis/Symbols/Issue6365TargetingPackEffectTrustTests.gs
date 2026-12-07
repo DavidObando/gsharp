@@ -95,6 +95,38 @@ open class Issue6365TargetingPackEffectTrustTests {
         AssertNarrowingLost(diagnostics)
     }
 
+    @Fact
+    func WithTargetingPackReferences_IsPublicOnReferenceResolver() {
+        let method = typeof(ReferenceResolver).GetMethod(
+            "WithTargetingPackReferences",
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static
+        )
+        Assert.NotNull(method)
+    }
+
+    @Fact
+    func WithTargetingPackReferences_NullEmptyOrWhitespacePacks_UseHostDiscovery() {
+        using let pack = Issue6365TargetingPackFixture()
+        for packs in[]IEnumerable[string]? {nil, Array.Empty[string](), []string{"", "   "}} {
+            let diagnostics = Compile(ReferenceResolver.WithTargetingPackReferences(pack.HostReferencePaths, packs))
+            Assert.DoesNotContain(diagnostics, (diagnostic Diagnostic) -> diagnostic.IsError)
+        }
+    }
+
+    @Fact
+    func WithTargetingPackReferences_RelativeDuplicateAndMultiplePacks_KeepTheNarrowing() {
+        using let pack = Issue6365TargetingPackFixture()
+        let missing = System.IO.Path.Combine(pack.Root, "missing-pack")
+        let relative = System.IO.Path.GetRelativePath(System.IO.Directory.GetCurrentDirectory(), pack.PackRoot)
+        let diagnostics = Compile(
+            ReferenceResolver.WithTargetingPackReferences(
+                pack.ReferencePaths,
+                []string{missing, relative, pack.PackRoot}
+            )
+        )
+        Assert.DoesNotContain(diagnostics, (diagnostic Diagnostic) -> diagnostic.IsError)
+    }
+
     shared {
         private func Compile(references ReferenceResolver) IReadOnlyList[Diagnostic] {
             using let compilation = Compilation(

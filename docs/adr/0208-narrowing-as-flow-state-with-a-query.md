@@ -379,6 +379,9 @@ targeting pack decides trust for the assemblies that it loads from that pack
 only: an assembly is trusted when the pack lists an image with the same
 identity and the same bytes. The host packs and the host runtime do not apply
 to that resolver. A direct `gsc` run without the option keeps host discovery.
+The language server (reading `/targetingpack:` from the MSBuild response file)
+and `gsi` (`/targetingpack:<dir>` and `EmittedSessionEngine`) use the same
+public `ReferenceResolver.WithTargetingPackReferences` factory ([#6371](https://github.com/DavidObando/gsharp/issues/6371)).
 Trust from an assembly name, a public-key token, an MVID, or a reference path
 stays rejected. Application
 dependencies on the host's trusted-platform list do not acquire a framework model.

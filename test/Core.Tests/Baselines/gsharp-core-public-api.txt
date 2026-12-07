@@ -5590,6 +5590,7 @@ type sealed class GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver : System.Ob
   method public static GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver WithReferences(System.Collections.Generic.IEnumerable`1<String> referencePaths)
   method public static GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver WithRuntimeReferences(System.Collections.Generic.IEnumerable`1<String> referencePaths)
   method public static GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver WithRuntimeReferences(System.Collections.Generic.IEnumerable`1<String> referencePaths, System.Collections.Immutable.ImmutableArray`1<System.Reflection.Assembly> hostSnapshot)
+  method public static GSharp.Core.CodeAnalysis.Symbols.ReferenceResolver WithTargetingPackReferences(System.Collections.Generic.IEnumerable`1<String> referencePaths, System.Collections.Generic.IEnumerable`1<String> targetingPacks)
   method public static System.Collections.Generic.IReadOnlyList`1<String> HostTrustedPlatformAssemblyPaths()
   method public static System.Collections.Generic.IReadOnlyList`1<String> ResolveDriverReferencePaths(System.Collections.Generic.IEnumerable`1<String> referencePaths)
   method public static System.Collections.Generic.IReadOnlyList`1<String> ResolveDriverReferencePaths(System.Collections.Generic.IEnumerable`1<String> referencePaths, String runtimeDirectory)

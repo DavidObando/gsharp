@@ -32,16 +32,19 @@ shared class Program {
                 Console.Error.WriteLine(UnknownUiMessage(envUi))
                 return 1
             }
-            return RunInteractive(List[string](), defaultUi)
+            return RunInteractive(List[string](), List[string](), defaultUi)
         }
         switch args[0] {
             case "--help", "-h", "/?" {
                 Console.WriteLine(
-                    "Usage: gsi [file.gs] [/r:<assembly> ...] [--ui <name>] [--engine <name>] [--help] [--version]"
+                    "Usage: gsi [file.gs] [/r:<assembly> ...] [/targetingpack:<dir> ...] [--ui <name>] [--engine <name>] [--help] [--version]"
                 )
                 Console.WriteLine("  file.gs                Run the given G# script and exit.")
                 Console.WriteLine("  /r:<file>              Reference an assembly (repeatable).")
                 Console.WriteLine("  /reference:<file>      Alias for /r: (also -r: and --reference:).")
+                Console.WriteLine(
+                    "  /targetingpack:<dir>   Targeting-pack root for framework effect trust (repeatable)."
+                )
                 Console.WriteLine("  --ui <name>            Interactive UI: 'sharptui' (default) or 'spectre'")
                 Console.WriteLine("                         (also via GSI_UI). Switch live with :ui.")
                 Console.WriteLine("  --engine <name>        Interactive engine: 'emit' (the default and only")
@@ -58,6 +61,7 @@ shared class Program {
             }
         }
         let references = List[string]()
+        let targetingPacks = List[string]()
         var scriptPath string? = nil
         var engineChoice string? = nil
         var uiChoice string? = nil
@@ -65,6 +69,14 @@ shared class Program {
             let arg = args[i]
             if TryParseReferenceSwitch(arg, out var referencePath) {
                 references.Add(referencePath)
+                continue
+            }
+            if TryParseTargetingPackSwitch(arg, out var targetingPackPath) {
+                if string.IsNullOrWhiteSpace(targetingPackPath) {
+                    Console.Error.WriteLine("/targetingpack requires a path: /targetingpack:<dir>.")
+                    return 1
+                }
+                targetingPacks.Add(targetingPackPath)
                 continue
             }
             if arg == "--engine" && i + 1 < args.Length {
@@ -105,13 +117,13 @@ shared class Program {
             return 1
         }
         if scriptPath == nil {
-            return RunInteractive(references, selectedUi)
+            return RunInteractive(references, targetingPacks, selectedUi)
         }
         if !File.Exists(scriptPath) {
             Console.Error.WriteLine("File not found: $scriptPath")
             return 1
         }
-        return RunScript(scriptPath, references)
+        return RunScript(scriptPath, references, targetingPacks)
     }
 
     /// Parses an interactive UI choice (`sharptui` default, or `spectre`).
@@ -186,13 +198,13 @@ shared class Program {
     /// Starts the interactive TUI on the emitted submission-chaining
     /// (cref:Engine.EmittedSessionEngine) (ADR-0156; the only
     /// interactive engine since Phase 3c deleted the tree-walking evaluator).
-    private func RunInteractive(references List[string], uiKind ReplUiKind) int32 {
+    private func RunInteractive(references List[string], targetingPacks List[string], uiKind ReplUiKind) int32 {
         if Console.IsInputRedirected || (uiKind == ReplUiKind.SharpTui && Console.IsOutputRedirected) {
             Console.Error.WriteLine("gsi requires an interactive terminal")
             return 1
         }
         let effectiveReferences = ReferenceResolver.ResolveDriverReferencePaths(references, SdkToolsDirectory())
-        return ReplHost.Run(EmittedSessionEngine(effectiveReferences), uiKind)
+        return ReplHost.Run(EmittedSessionEngine(effectiveReferences, targetingPacks), uiKind)
     }
 
     /// ADR-0156 Phase 1: script execution compiles with the real emitter into
@@ -200,10 +212,14 @@ shared class Program {
     /// of the tree-walking evaluator. The driver protocol is unchanged:
     /// diagnostics render to standard error, the program's output streams
     /// straight through, and its integer result is the exit code.
-    private func RunScript(scriptPath string, references List[string]) int32 {
+    private func RunScript(scriptPath string, references List[string], targetingPacks List[string]) int32 {
         let tree = SyntaxTree.Load(scriptPath)
         let effectiveReferences = ReferenceResolver.ResolveDriverReferencePaths(references, SdkToolsDirectory())
-        using let resolver = ReferenceResolver.WithRuntimeReferences(effectiveReferences)
+        using let resolver = if references.Count > 0 || targetingPacks.Count > 0 {
+            ReferenceResolver.WithTargetingPackReferences(effectiveReferences, targetingPacks)
+        } else {
+            ReferenceResolver.WithRuntimeReferences(effectiveReferences)
+        }
         let compilation = Compilation(resolver, tree)
         var result EmittedProgramResult
         try {
@@ -237,6 +253,36 @@ shared class Program {
     /// `/reference:<file>` (also accepted with a leading dash).
     private func TryParseReferenceSwitch(arg string, @NotNullWhen(true) out referencePath string?) bool {
         referencePath = nil
+        if !TrySplitSwitch(arg, out var name, out var value) {
+            return false
+        }
+        if !name.Equals("r", StringComparison.OrdinalIgnoreCase) && !name.Equals(
+            "reference",
+            StringComparison.OrdinalIgnoreCase
+        ) {
+            return false
+        }
+        referencePath = value
+        return true
+    }
+
+    /// Parses gsc-style targeting-pack switches: `/targetingpack:<dir>`
+    /// (also accepted with `-` or `--` and `:` or `=`).
+    private func TryParseTargetingPackSwitch(arg string, @NotNullWhen(true) out targetingPackPath string?) bool {
+        targetingPackPath = nil
+        if !TrySplitSwitch(arg, out var name, out var value) {
+            return false
+        }
+        if !name.Equals("targetingpack", StringComparison.OrdinalIgnoreCase) {
+            return false
+        }
+        targetingPackPath = value
+        return true
+    }
+
+    private func TrySplitSwitch(arg string, out name string, out value string) bool {
+        name = string.Empty
+        value = string.Empty
         if arg.Length < 2 || (arg[0] != '/' && arg[0] != '-') {
             return false
         }
@@ -251,14 +297,8 @@ shared class Program {
         if separator <= 0 {
             return false
         }
-        let name = body.Substring(0, separator)
-        if !name.Equals("r", StringComparison.OrdinalIgnoreCase) && !name.Equals(
-            "reference",
-            StringComparison.OrdinalIgnoreCase
-        ) {
-            return false
-        }
-        referencePath = body.Substring(separator + 1)
+        name = body.Substring(0, separator)
+        value = body.Substring(separator + 1)
         return true
     }
 }
