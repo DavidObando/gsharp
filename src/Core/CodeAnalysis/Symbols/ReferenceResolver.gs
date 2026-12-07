@@ -5330,10 +5330,6 @@ class ReferenceResolver : IDisposable {
             if string.IsNullOrEmpty(assemblyPath) {
                 return false
             }
-            let simpleName = Path.GetFileNameWithoutExtension(assemblyPath)
-            if !IsCandidateFrameworkAssemblySimpleName(simpleName) {
-                return false
-            }
             var fullPath string
             try {
                 fullPath = Path.GetFullPath(assemblyPath)
@@ -5359,11 +5355,16 @@ class ReferenceResolver : IDisposable {
             if runtimeIsSeparateFromApp {
                 return true
             }
+            let simpleName = Path.GetFileNameWithoutExtension(fullPath)
             // Self-contained host: runtime and app assemblies share one folder.
-            // Prefer the runtime-pack manifest from deps.json when present; otherwise
-            // verify a standard .NET runtime/BCL strong-name public key token.
+            // Prefer the runtime-pack manifest from deps.json when present (covering
+            // non-System.*/Microsoft.* desktop assemblies such as PresentationFramework.dll);
+            // otherwise fall back to framework simple-name prefix + strong-name token.
             if selfContainedRuntimeNames != nil {
                 return selfContainedRuntimeNames.Contains(simpleName)
+            }
+            if !IsCandidateFrameworkAssemblySimpleName(simpleName) {
+                return false
             }
             try {
                 let token = AssemblyName.GetAssemblyName(fullPath).GetPublicKeyToken()

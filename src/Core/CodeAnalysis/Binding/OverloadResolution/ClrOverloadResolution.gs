@@ -68,10 +68,17 @@ internal shared class ClrOverloadResolution {
 
     private class MissingArgHierarchyBox {
         internal var First Type? = nil
+        internal var MissingConstraintMethod MethodInfo? = nil
 
         internal func Record(argType Type) {
             if First == nil {
                 First = argType
+            }
+        }
+
+        internal func RecordMissingConstraint(method MethodInfo?) {
+            if MissingConstraintMethod == nil && method != nil {
+                MissingConstraintMethod = method
             }
         }
     }
@@ -86,7 +93,8 @@ internal shared class ClrOverloadResolution {
             parameterMapping ImmutableArray[int32],
             isExpanded bool,
             missingAssemblyReference MissingAssemblyReferenceInfo? = nil,
-            missingArgumentHierarchyType Type? = nil
+            missingArgumentHierarchyType Type? = nil,
+            missingConstraintMethod MethodInfo? = nil
         ) {
             Outcome = outcome
             Best = best
@@ -95,6 +103,7 @@ internal shared class ClrOverloadResolution {
             IsExpanded = isExpanded
             MissingAssemblyReference = missingAssemblyReference
             MissingArgumentHierarchyType = missingArgumentHierarchyType
+            MissingConstraintMethod = missingConstraintMethod
         }
 
         /// Gets the resolution outcome.
@@ -145,10 +154,17 @@ internal shared class ClrOverloadResolution {
             get;
         }
 
+        /// Gets the first generic method candidate whose declared type-parameter
+        /// constraint failed to load from metadata when no candidate applied (#6425).
+        internal prop MissingConstraintMethod MethodInfo? {
+            get;
+        }
+
         shared {
             internal func NoneApplicable(
                 missingAssemblyReference MissingAssemblyReferenceInfo? = nil,
-                missingArgumentHierarchyType Type? = nil
+                missingArgumentHierarchyType Type? = nil,
+                missingConstraintMethod MethodInfo? = nil
             ) Result[T] -> Result[T](
                 ResolutionOutcome.NoneApplicable,
                 default(T?),
@@ -156,7 +172,8 @@ internal shared class ClrOverloadResolution {
                 default(ImmutableArray[int32]),
                 false,
                 missingAssemblyReference,
-                missingArgumentHierarchyType
+                missingArgumentHierarchyType,
+                missingConstraintMethod
             )
 
             internal func Single(best T) Result[T] -> Result[T](
@@ -925,7 +942,11 @@ internal shared class ClrOverloadResolution {
             }
         }
         if applicable.Count == 0 {
-            return Result[T].NoneApplicable(firstMissingRef, missingArgHierarchy.First)
+            return Result[T].NoneApplicable(
+                firstMissingRef,
+                missingArgHierarchy.First,
+                missingArgHierarchy.MissingConstraintMethod
+            )
         }
         if HasCandidateWithoutDelegateRefKindMismatch(applicable) {
             let refKindMatched = List[
@@ -8222,7 +8243,8 @@ internal shared class ClrOverloadResolution {
             typeArgSymbols,
             out _,
             out _,
-            missingArgHierarchy: missingArgHierarchy
+            missingArgHierarchy: missingArgHierarchy,
+            constraintOwnerMethod: openMethod
         )
     }
 
@@ -8356,7 +8378,8 @@ internal shared class ClrOverloadResolution {
         out failedIndex int32,
         out failedConstraint Type?,
         startIndex int32 = 0,
-        missingArgHierarchy MissingArgHierarchyBox? = nil
+        missingArgHierarchy MissingArgHierarchyBox? = nil,
+        constraintOwnerMethod MethodInfo? = nil
     ) bool {
         failedIndex = -1
         failedConstraint = nil
@@ -8532,6 +8555,7 @@ internal shared class ClrOverloadResolution {
                 typeConstraints = param.GetGenericParameterConstraints()
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                 // A missing constraint assembly prevents proving the bound (#6425).
+                missingArgHierarchy?.RecordMissingConstraint(constraintOwnerMethod)
                 return false
             }
             for var c = 0; c < typeConstraints.Length; c++ {

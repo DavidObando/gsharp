@@ -273,7 +273,7 @@ public shared class Probe {
         "runtime": { "System.Private.CoreLib.dll": {} }
       },
       "runtimepack.Microsoft.WindowsDesktop.App.Runtime.win-x64/10.0.0": {
-        "runtime": { "WindowsBase.dll": {}, "System.Windows.Forms.dll": {} }
+        "runtime": { "WindowsBase.dll": {}, "System.Windows.Forms.dll": {}, "PresentationFramework.dll": {} }
       },
       "runtimepack.Microsoft.AspNetCore.App.Runtime.win-x64/10.0.0": {
         "runtime": { "Microsoft.AspNetCore.Http.dll": {} }
@@ -290,8 +290,39 @@ public shared class Probe {
         Assert.True(resolvedMixedNames.Contains("System.Private.CoreLib"))
         Assert.True(resolvedMixedNames.Contains("WindowsBase"))
         Assert.True(resolvedMixedNames.Contains("System.Windows.Forms"))
+        Assert.True(resolvedMixedNames.Contains("PresentationFramework"))
         Assert.True(resolvedMixedNames.Contains("Microsoft.AspNetCore.Http"))
         Assert.False(resolvedMixedNames.Contains("System.Reactive"))
+        let mixedPrefix = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mixedPackDir)) +
+            Path.DirectorySeparatorChar
+        Assert.True(
+            ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(
+                Path.Combine(mixedPackDir, "PresentationFramework.dll"),
+                mixedPrefix,
+                runtimeIsSeparateFromApp: false,
+                selfContainedRuntimeNames: resolvedMixedNames
+            )
+        )
+        Assert.True(
+            ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(
+                Path.Combine(
+                    scratchDir,
+                    "shared",
+                    "Microsoft.WindowsDesktop.App",
+                    "10.0.0",
+                    "PresentationFramework.dll"
+                ),
+                runtimeDir
+            )
+        )
+        Assert.False(
+            ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(
+                Path.Combine(mixedPackDir, "System.Reactive.dll"),
+                mixedPrefix,
+                runtimeIsSeparateFromApp: false,
+                selfContainedRuntimeNames: resolvedMixedNames
+            )
+        )
     }
 
     /// Synthesizes two assemblies on disk: `DepAsmB` defining

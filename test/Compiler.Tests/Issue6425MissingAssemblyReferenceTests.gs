@@ -1337,6 +1337,130 @@ public class Caller {
         Assert.DoesNotContain("Facade6425", error.Message, StringComparison.Ordinal)
     }
 
+    @Fact
+    func UnavailableInstanceMethod_SameArityIncompatibleParameter_AllowsHealthyExtension() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func IncompatibleArgAllowsExtension(h InstanceVsExtHost) int32 -> h.ReadStr(5)
+
+    public func MatchingArgReportsMissingRef(h InstanceVsExtHost) object -> h.ReadStr("hi")
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "SameArityInstanceVsExt.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let error = Assert.Single(errors)
+        Assert.Equal("GS0647", error.Id)
+        Assert.Equal(5, error.Location.StartLine)
+        Assert.Contains("SyntaxToken", error.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", error.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ExtensionMethod_ImplicitNumericConversionAndParamsExpansion_ReportGS0647() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func NumericWideningMatches(h Holder) object -> h.ReadLong(1)
+
+    public func ExpandedParamsMatches(h Holder) object -> h.ReadParamsLong(1, 2)
+
+    public func IncompatibleArgKeepsGS0159(h Holder) object -> h.ReadLong("bad")
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ExtNumericAndParams.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(3, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 3 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 5 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 7 && d.Id == "GS0159")
+    }
+
+    @Fact
+    func FriendAssemblyInternalUnavailableShadow_HidesPublicBaseMethodAndReportsGS0647() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func Call(leaf InternalShadowLeaf) object -> leaf.M()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let friendTree = GSharpSyntaxTree.Parse(SourceText.From(source, "FriendInternalShadow.gs"))
+        let friendCompilation = GSharpCompilation(resolver, friendTree){
+            IsLibrary = true,
+            AssemblyName = "FriendConsumer6425"
+        }
+        let friendErrors = friendCompilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let friendError = Assert.Single(friendErrors)
+        Assert.Equal("GS0647", friendError.Id)
+        Assert.Equal(3, friendError.Location.StartLine)
+        Assert.Contains("SyntaxToken", friendError.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", friendError.Message, StringComparison.Ordinal)
+        let nonFriendTree = GSharpSyntaxTree.Parse(SourceText.From(source, "NonFriendInternalShadow.gs"))
+        let nonFriendCompilation = GSharpCompilation(resolver, nonFriendTree){
+            IsLibrary = true,
+            AssemblyName = "NonFriendConsumer6425"
+        }
+        let nonFriendErrors = nonFriendCompilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Empty(nonFriendErrors)
+    }
+
+    @Fact
+    func ConstrainedInstanceMethodWithMissingConstraint_BeatsSameNamedUnconstrainedExtension() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func CallWithDerived(h Holder) int32 -> h.ConstrainedInstance[DerivedOptions]()
+
+    public func CallWithString(h Holder) int32 -> h.ConstrainedInstance[string]()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ConstrainedInstanceVsExt.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(2, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 3 && d.Id == "GS0647" && d.Message.Contains(
+                "BaseOptions",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 5 && d.Id == "GS0647" && d.Message.Contains(
+                "BaseOptions",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+        )
+    }
+
     shared {
         private func BuildTwoAssemblyFixture(directory string)(DepPath string, RefPath string) {
             let bclReferences = ReferenceResolver
@@ -1377,6 +1501,7 @@ namespace MissingDep {
                 "DirectRef6425",
                 []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`using MissingDep;
 [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("FriendConsumer6425")]
 namespace DirectRef {
     public sealed class DerivedOptions : BaseOptions {
         public static DerivedOptions Default => new DerivedOptions();
@@ -1417,6 +1542,13 @@ namespace DirectRef {
     }
     public sealed class InstanceVsExtHost {
         public SyntaxToken Read() => default;
+        public SyntaxToken ReadStr(string s) => default;
+    }
+    public class InternalShadowBase {
+        public int M() => 1;
+    }
+    public sealed class InternalShadowLeaf : InternalShadowBase {
+        internal new SyntaxToken M() => default;
     }
     public class PropFieldBase {
         public int P { get; set; }
@@ -1499,6 +1631,10 @@ namespace DirectRef {
         public static SyntaxToken ReadConstrainedStruct<T>(this Holder h) where T : struct => default;
         public static int Read(this InstanceVsExtHost h) => 1;
         public static int Read(this InstanceVsExtHost h, int x) => x;
+        public static int ReadStr(this InstanceVsExtHost h, int n) => n;
+        public static SyntaxToken ReadLong(this Holder h, long n) => default;
+        public static SyntaxToken ReadParamsLong(this Holder h, params long[] values) => default;
+        public static int ConstrainedInstance<T>(this Holder h) => 99;
         public static SyntaxToken ReadDependentTuple<T, U>(this System.Tuple<T, U> pair) where T : U => default;
         public static int TakeClassExt<T>(this Holder h) where T : class => 3;
         public static T Echo<T>(this T value) => value;

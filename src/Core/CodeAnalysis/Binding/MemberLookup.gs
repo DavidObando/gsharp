@@ -493,6 +493,7 @@ internal class MemberLookup {
         methodName string,
         out info MissingAssemblyReferenceInfo,
         argumentTypes IReadOnlyList[Type?]? = nil,
+        argumentNames IReadOnlyList[string?]? = nil,
         explicitTypeArgs IReadOnlyList[Type]? = nil
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
@@ -508,6 +509,7 @@ internal class MemberLookup {
                 binderCtx.RootScope.ConsumerAssemblyName,
                 out info,
                 argumentTypes: argumentTypes,
+                argumentNames: argumentNames,
                 explicitTypeArgs: explicitTypeArgs
             ) {
                 return true
@@ -1619,6 +1621,16 @@ internal class MemberLookup {
                             ClrTypeUtilities.EmittedMemberNameMatches(um, n) {
                             unavailableMoreDerived ??= List[MemberInfo]()
                             unavailableMoreDerived.Add(um)
+                        }
+                    }
+                }
+                if unavailableMoreDerived != nil && result.Count > 0 {
+                    for var i = result.Count - 1; i >= 0; i-- {
+                        if MissingAssemblyReferenceInspector.IsHiddenByUnavailableDerivedMember(
+                            unavailableMoreDerived,
+                            result[i]
+                        ) {
+                            result.RemoveAt(i)
                         }
                     }
                 }

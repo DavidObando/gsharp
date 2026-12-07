@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Symbols
 
+import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -138,15 +139,53 @@ internal shared class MissingAssemblyReferenceInspector {
         return false
     }
 
+    /// Finds a missing assembly reference in the generic type-parameter constraints of
+    /// [`method`](paramref) (#6425).
+    internal func TryFindMissingGenericConstraintReference(
+        method MethodInfo?,
+        references ReferenceResolver?,
+        out info MissingAssemblyReferenceInfo
+    ) bool {
+        info = default(MissingAssemblyReferenceInfo)
+        let declaringType = method?.DeclaringType
+        if method == nil || declaringType == nil {
+            return false
+        }
+        let def = UnwrapDefinition(declaringType)
+        if !TryOpenTypeDefinition(def, out var peReader, out var reader, out _) {
+            return false
+        }
+        using let owned = peReader
+        try {
+            let token = method.MetadataToken
+            let row = token & 0x00FFFFFF
+            if (token & 0xFF000000) != 0x06000000 || row <= 0 || row > reader.MethodDefinitions.Count {
+                return false
+            }
+            let methodDef = reader.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(token))
+            for gpHandle in methodDef.GetGenericParameters() {
+                let gp = reader.GetGenericParameter(gpHandle)
+                for constraintHandle in gp.GetConstraints() {
+                    let constraint = reader.GetGenericParameterConstraint(constraintHandle)
+                    if TryInspectEntityHandle(reader, constraint.Type, references, out info) {
+                        return true
+                    }
+                }
+            }
+        } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException { }
+        return false
+    }
+
     /// Finds a missing assembly reference on an unavailable visible instance method of
-    /// [`clrType`](paramref) (or its reachable hierarchy) matching [`methodName`](paramref)
-    /// and call arity so extension fallbacks do not silently hijack a shadowed or broken
-    /// instance call (#6425).
+    /// [`clrType`](paramref) (or its reachable hierarchy) matching [`methodName`](paramref),
+    /// parameter mapping, G# implicit argument conversions, and generic constraints so
+    /// extension fallbacks do not silently hijack a shadowed or broken instance call (#6425).
     internal func TryFindMissingApplicableInstanceMethod(
         clrType Type?,
         methodName string,
-        argumentCount int32,
-        explicitTypeArgCount int32,
+        argumentTypes IReadOnlyList[Type?],
+        argumentNames IReadOnlyList[string?]?,
+        explicitTypeArgs IReadOnlyList[Type]?,
         includeInternal bool,
         references ReferenceResolver?,
         out info MissingAssemblyReferenceInfo
@@ -175,6 +214,7 @@ internal shared class MissingAssemblyReferenceInspector {
             BindingFlags.Public | BindingFlags.Instance
         }
         let scanner = MissingTypeSignatureScanner(references)
+        let explicitTypeArgCount = explicitTypeArgs?.Count ?? 0
         for level in levels {
             let unavailable = ClrTypeUtilities.GetUnavailableDeclaredMethods(level, flags)
             if unavailable.Length == 0 {
@@ -193,10 +233,16 @@ internal shared class MissingAssemblyReferenceInspector {
             if !hasCandidate {
                 continue
             }
+            let ownerTypeArgs[]?Type = if level.IsConstructedGenericType {
+                level.GetGenericArguments()
+            } else {
+                default([]?Type)
+            }
             let def = UnwrapDefinition(level)
             if !TryOpenTypeDefinition(def, out var peReader, out var reader, out _) {
                 continue
             }
+            let paramDecoder = ExtensionReceiverDecoder(def.Assembly, references, ownerTypeArgs)
             using let owned = peReader
             for m in unavailable {
                 if !ClrTypeUtilities.EmittedMemberNameMatches(m, methodName) || !ClrMemberVisibility.IsVisible(
@@ -215,24 +261,53 @@ internal shared class MissingAssemblyReferenceInspector {
                     if (methodDef.Attributes & MethodAttributes.Static) != 0 {
                         continue
                     }
+                    var missingInSig MissingAssemblyReferenceInfo = default(MissingAssemblyReferenceInfo)
                     let sig = methodDef.DecodeSignature[MissingAssemblyReferenceInfo?, int32](scanner, 0)
-                    if explicitTypeArgCount > 0 && sig.GenericParameterCount != explicitTypeArgCount {
-                        continue
-                    }
-                    if !MethodArityMatches(reader, methodDef, sig.ParameterTypes.Length, argumentCount) {
-                        continue
-                    }
-                    if TryFirstMissing(sig, out info) {
-                        return true
-                    }
-                    for gpHandle in methodDef.GetGenericParameters() {
-                        let gp = reader.GetGenericParameter(gpHandle)
-                        for constraintHandle in gp.GetConstraints() {
-                            let constraint = reader.GetGenericParameterConstraint(constraintHandle)
-                            if TryInspectEntityHandle(reader, constraint.Type, references, out info) {
-                                return true
+                    var foundMissing = TryFirstMissing(sig, out missingInSig)
+                    if !foundMissing {
+                        for gpHandle in methodDef.GetGenericParameters() {
+                            let gp = reader.GetGenericParameter(gpHandle)
+                            for constraintHandle in gp.GetConstraints() {
+                                let constraint = reader.GetGenericParameterConstraint(constraintHandle)
+                                if TryInspectEntityHandle(reader, constraint.Type, references, out missingInSig) {
+                                    foundMissing = true
+                                    break
+                                }
+                            }
+                            if foundMissing {
+                                break
                             }
                         }
+                    }
+                    if !foundMissing {
+                        continue
+                    }
+                    let paramSig = methodDef.DecodeSignature[ExtensionReceiverShape, int32](paramDecoder, 0)
+                    let genericParams = methodDef.GetGenericParameters()
+                    if explicitTypeArgCount > 0 && genericParams.Count != explicitTypeArgCount {
+                        continue
+                    }
+                    let bindings = Dictionary[int32, Type]()
+                    if explicitTypeArgs != nil && explicitTypeArgCount > 0 {
+                        for var i = 0; i < explicitTypeArgCount; i++ {
+                            bindings[i] = explicitTypeArgs[i]
+                        }
+                    }
+                    if MetadataCallArgumentsMatch(
+                        reader,
+                        methodDef,
+                        paramSig.ParameterTypes,
+                        parameterOffset: 0,
+                        argumentTypes,
+                        argumentNames,
+                        genericParams,
+                        def.Assembly,
+                        references,
+                        bindings,
+                        allowBinding: explicitTypeArgCount == 0
+                    ) {
+                        info = missingInSig
+                        return true
                     }
                 } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException { }
             }
@@ -240,32 +315,205 @@ internal shared class MissingAssemblyReferenceInspector {
         return false
     }
 
-    private func MethodArityMatches(
+    /// Validates non-receiver call arguments against decoded metadata parameter shapes using
+    /// named/positional parameter mapping, expanded `params` matching, G# implicit conversions
+    /// via (cref:ClrOverloadResolution.ClassifyImplicit), generic inference, and constraint
+    /// validation (#6425).
+    private func MetadataCallArgumentsMatch(
         reader MetadataReader,
         methodDef MethodDefinition,
-        parameterCount int32,
-        suppliedArgumentCount int32
+        paramShapes ImmutableArray[ExtensionReceiverShape],
+        parameterOffset int32,
+        argumentTypes IReadOnlyList[Type?],
+        argumentNames IReadOnlyList[string?]?,
+        genericParams GenericParameterHandleCollection,
+        owningAssembly Assembly,
+        references ReferenceResolver?,
+        bindings Dictionary[int32, Type],
+        allowBinding bool
     ) bool {
-        var requiredCount = 0
+        let totalParams = paramShapes.Length
+        if totalParams < parameterOffset {
+            return false
+        }
+        let callableParamCount = totalParams - parameterOffset
+        let paramNames = [callableParamCount]string?
+        let paramHasDefault = [callableParamCount]bool
         var hasParams = false
         for paramHandle in methodDef.GetParameters() {
             let param = reader.GetParameter(paramHandle)
-            if param.SequenceNumber <= 0 || param.SequenceNumber > parameterCount {
+            let seq = param.SequenceNumber
+            if seq <= parameterOffset || seq > totalParams {
                 continue
             }
-            if (param.Attributes & ParameterAttributes.HasDefault) == 0 {
-                if param.SequenceNumber == parameterCount &&
-                    HasParamArrayAttributeInMetadata(reader, param.GetCustomAttributes()) {
-                    hasParams = true
+            let slot = seq - 1 - parameterOffset
+            paramNames[slot] = reader.GetString(param.Name)
+            paramHasDefault[slot] = (param.Attributes & ParameterAttributes.HasDefault) != 0
+            if seq == totalParams &&
+                paramShapes[totalParams - 1].Kind == ExtensionReceiverKind.SZArray &&
+                HasParamArrayAttributeInMetadata(reader, param.GetCustomAttributes()) {
+                hasParams = true
+            }
+        }
+        if TryMatchMappedArguments(
+            paramShapes,
+            parameterOffset,
+            paramNames,
+            paramHasDefault,
+            hasParams: false,
+            argumentTypes,
+            argumentNames,
+            genericParams,
+            reader,
+            owningAssembly,
+            references,
+            bindings,
+            allowBinding
+        ) {
+            return true
+        }
+        if hasParams {
+            let expandedBindings = Dictionary[int32, Type](bindings)
+            if TryMatchMappedArguments(
+                paramShapes,
+                parameterOffset,
+                paramNames,
+                paramHasDefault,
+                hasParams: true,
+                argumentTypes,
+                argumentNames,
+                genericParams,
+                reader,
+                owningAssembly,
+                references,
+                expandedBindings,
+                allowBinding
+            ) {
+                bindings.Clear()
+                for kv in expandedBindings {
+                    bindings[kv.Key] = kv.Value
+                }
+                return true
+            }
+        }
+        return false
+    }
+
+    private func TryMatchMappedArguments(
+        paramShapes ImmutableArray[ExtensionReceiverShape],
+        parameterOffset int32,
+        paramNames[]string?,
+        paramHasDefault[]bool,
+        hasParams bool,
+        argumentTypes IReadOnlyList[Type?],
+        argumentNames IReadOnlyList[string?]?,
+        genericParams GenericParameterHandleCollection,
+        reader MetadataReader,
+        owningAssembly Assembly,
+        references ReferenceResolver?,
+        bindings Dictionary[int32, Type],
+        allowBinding bool
+    ) bool {
+        let callableParamCount = paramNames.Length
+        let argCount = argumentTypes.Count
+        if !hasParams && argCount > callableParamCount {
+            return false
+        }
+        let assigned = [callableParamCount]bool
+        let mappedPairs = List[(ArgClr Type?, Shape ExtensionReceiverShape)](argCount)
+        let paramsSlot = callableParamCount - 1
+        var seenNamed = false
+        for var a = 0; a < argCount; a++ {
+            let argName = if argumentNames != nil && a < argumentNames.Count {
+                argumentNames[a]
+            } else {
+                default(string?)
+            }
+            if !string.IsNullOrEmpty(argName) {
+                seenNamed = true
+                var targetSlot = -1
+                for var s = 0; s < callableParamCount; s++ {
+                    if string.Equals(paramNames[s], argName, StringComparison.Ordinal) {
+                        targetSlot = s
+                        break
+                    }
+                }
+                if targetSlot < 0 || assigned[targetSlot] {
+                    return false
+                }
+                if hasParams && targetSlot == paramsSlot {
+                    return false
+                }
+                assigned[targetSlot] = true
+                mappedPairs.Add((argumentTypes[a], paramShapes[parameterOffset + targetSlot]))
+            } else {
+                if seenNamed {
+                    return false
+                }
+                if hasParams && a >= paramsSlot {
+                    let paramsShape = paramShapes[parameterOffset + paramsSlot]
+                    if paramsShape.TypeArguments.IsDefaultOrEmpty {
+                        return false
+                    }
+                    assigned[paramsSlot] = true
+                    mappedPairs.Add((argumentTypes[a], paramsShape.TypeArguments[0]))
                 } else {
-                    requiredCount = Math.Max(requiredCount, param.SequenceNumber)
+                    if a >= callableParamCount || assigned[a] {
+                        return false
+                    }
+                    assigned[a] = true
+                    mappedPairs.Add((argumentTypes[a], paramShapes[parameterOffset + a]))
                 }
             }
         }
-        if !hasParams && suppliedArgumentCount > parameterCount {
+        for var s = 0; s < callableParamCount; s++ {
+            if !assigned[s] && !paramHasDefault[s] && !(hasParams && s == paramsSlot) {
+                return false
+            }
+        }
+        let candidateBindings = Dictionary[int32, Type](bindings)
+        for pair in mappedPairs {
+            let argClr = pair.ArgClr
+            let expectedShape = pair.Shape
+            if argClr == nil || expectedShape.Kind == ExtensionReceiverKind.Unresolved {
+                continue
+            }
+            if TryConstructShapeType(expectedShape, candidateBindings, out var expectedClr) {
+                if ClrOverloadResolution.ClassifyImplicit(expectedClr, argClr) ==
+                ClrOverloadResolution.ImplicitConversionKind.None {
+                    return false
+                }
+            } else if !ExtensionReceiverMatches(
+                expectedShape,
+                argClr,
+                genericParams,
+                reader,
+                owningAssembly,
+                references,
+                candidateBindings,
+                ReceiverMatchDirection.Covariant,
+                allowBinding: allowBinding
+            ) {
+                return false
+            }
+        }
+        if candidateBindings.Count != genericParams.Count {
             return false
         }
-        return suppliedArgumentCount >= requiredCount
+        if !AllMetadataGenericConstraintsSatisfied(
+            candidateBindings,
+            genericParams,
+            reader,
+            owningAssembly,
+            references
+        ) {
+            return false
+        }
+        bindings.Clear()
+        for kv in candidateBindings {
+            bindings[kv.Key] = kv.Value
+        }
+        return true
     }
 
     private func HasParamArrayAttributeInMetadata(
@@ -299,6 +547,7 @@ internal shared class MissingAssemblyReferenceInspector {
         consumerAssemblyName string?,
         out info MissingAssemblyReferenceInfo,
         argumentTypes IReadOnlyList[Type?]? = nil,
+        argumentNames IReadOnlyList[string?]? = nil,
         explicitTypeArgs IReadOnlyList[Type]? = nil
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
@@ -313,7 +562,6 @@ internal shared class MissingAssemblyReferenceInspector {
         let canAccessInternals = references?.CanAccessInternalMembers(definition.Assembly, consumerAssemblyName) == true
         let scanner = MissingTypeSignatureScanner(references)
         let receiverDecoder = ExtensionReceiverDecoder(definition.Assembly, references)
-        let callArgCount = argumentTypes?.Count ?? 0
         let explicitTypeArgCount = explicitTypeArgs?.Count ?? 0
         for methodHandle in typeDef.GetMethods() {
             let methodDef = reader.GetMethodDefinition(methodHandle)
@@ -363,10 +611,6 @@ internal shared class MissingAssemblyReferenceInspector {
                 if receiverSig.ParameterTypes.Length == 0 {
                     continue
                 }
-                if argumentTypes != nil &&
-                    !MethodArityMatches(reader, methodDef, receiverSig.ParameterTypes.Length, 1 + callArgCount) {
-                    continue
-                }
                 let genericParams = methodDef.GetGenericParameters()
                 let genericParamCount = genericParams.Count
                 if explicitTypeArgCount > 0 && genericParamCount != explicitTypeArgCount {
@@ -392,42 +636,18 @@ internal shared class MissingAssemblyReferenceInspector {
                 ) {
                     continue
                 }
-                var remainingArgsCompatible = true
-                if argumentTypes != nil {
-                    for var a = 0; a < callArgCount && 1 + a < receiverSig.ParameterTypes.Length; a++ {
-                        let argClr = argumentTypes[a]
-                        let paramShape = receiverSig.ParameterTypes[1 + a]
-                        if argClr == nil || paramShape.Kind == ExtensionReceiverKind.Unresolved {
-                            continue
-                        }
-                        if !ExtensionReceiverMatches(
-                            paramShape,
-                            argClr,
-                            genericParams,
-                            reader,
-                            definition.Assembly,
-                            references,
-                            bindings,
-                            ReceiverMatchDirection.Covariant,
-                            allowBinding: allowBinding
-                        ) {
-                            remainingArgsCompatible = false
-                            break
-                        }
-                    }
-                }
-                if !remainingArgsCompatible {
-                    continue
-                }
-                if bindings.Count != genericParamCount {
-                    continue
-                }
-                if AllMetadataGenericConstraintsSatisfied(
-                    bindings,
-                    genericParams,
+                if MetadataCallArgumentsMatch(
                     reader,
+                    methodDef,
+                    receiverSig.ParameterTypes,
+                    parameterOffset: 1,
+                    argumentTypes ?? Array.Empty[Type?](),
+                    argumentNames,
+                    genericParams,
                     definition.Assembly,
-                    references
+                    references,
+                    bindings,
+                    allowBinding: allowBinding
                 ) {
                     info = missingInSig
                     return true
@@ -2037,10 +2257,12 @@ internal shared class MissingAssemblyReferenceInspector {
     private class ExtensionReceiverDecoder : ISignatureTypeProvider[ExtensionReceiverShape, int32] {
         private let owningAssembly Assembly
         private let references ReferenceResolver?
+        private let ownerTypeArgs[]?Type
 
-        init(owningAssembly Assembly, references ReferenceResolver?) {
+        init(owningAssembly Assembly, references ReferenceResolver?, ownerTypeArgs[]?Type = nil) {
             this.owningAssembly = owningAssembly
             this.references = references
+            this.ownerTypeArgs = ownerTypeArgs
         }
 
         func GetArrayType(elementType ExtensionReceiverShape, shape ArrayShape) ExtensionReceiverShape {
@@ -2081,10 +2303,12 @@ internal shared class MissingAssemblyReferenceInspector {
             GenericParameterIndex: index
         )
 
-        func GetGenericTypeParameter(
-            genericContext int32,
-            index int32
-        ) ExtensionReceiverShape -> ExtensionReceiverShape(ExtensionReceiverKind.AnyGenericParameter, nil)
+        func GetGenericTypeParameter(genericContext int32, index int32) ExtensionReceiverShape {
+            if ownerTypeArgs != nil && index >= 0 && index < ownerTypeArgs.Length {
+                return ExtensionReceiverShape(ExtensionReceiverKind.ConcreteType, ownerTypeArgs[index])
+            }
+            return ExtensionReceiverShape(ExtensionReceiverKind.AnyGenericParameter, nil)
+        }
 
         func GetModifiedType(
             modifier ExtensionReceiverShape,

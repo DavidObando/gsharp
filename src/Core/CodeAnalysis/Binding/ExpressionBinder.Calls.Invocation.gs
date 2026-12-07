@@ -3974,6 +3974,7 @@ internal partial class ExpressionBinder {
         }
         var instanceMissingAssemblyRef MissingAssemblyReferenceInfo? = nil
         var instanceMissingArgHierarchyType Type? = nil
+        var instanceMissingConstraintMethod MethodInfo? = nil
         if candidates.Count > 0 {
             CallCandidateRecorder.RecordMethods(candidates, receiver.Type)
             let argTypes = [arguments.Length]Type?
@@ -4188,12 +4189,17 @@ internal partial class ExpressionBinder {
                                 projectedResolution.MissingArgumentHierarchyType != nil {
                                 instanceMissingArgHierarchyType = projectedResolution.MissingArgumentHierarchyType
                             }
+                            if resolution.MissingConstraintMethod == nil &&
+                                projectedResolution.MissingConstraintMethod != nil {
+                                instanceMissingConstraintMethod = projectedResolution.MissingConstraintMethod
+                            }
                             Array.Copy(erasedArgTypes, argTypes, argTypes.Length)
                         }
                     }
                 }
                 instanceMissingAssemblyRef ??= resolution.MissingAssemblyReference
                 instanceMissingArgHierarchyType ??= resolution.MissingArgumentHierarchyType
+                instanceMissingConstraintMethod ??= resolution.MissingConstraintMethod
                 switch resolution.Outcome {
                     case ClrOverloadResolution.ResolutionOutcome.Resolved {
                         // Outcome.Resolved guarantees a non-null Best (see the
@@ -4485,25 +4491,62 @@ internal partial class ExpressionBinder {
         }
         // Issue #6425: before falling back to extension methods, check whether the
         // receiver itself declares an applicable visible instance method whose signature
-        // requires an unreferenced assembly so an extension method cannot silently hijack
-        // the broken instance call.
-        if clrType != nil &&
-            !hasUnresolvedTypeArguments &&
-            MissingAssemblyReferenceInspector.TryFindMissingApplicableInstanceMethod(
-            clrType,
-            methodName,
-            arguments.Length,
-            explicitTypeArgs?.Length ?? 0,
-            receiverGrantsInternals,
-            $scope.References,
-            out var missingApplicableInstRef
-        ) {
-            Diagnostics.ReportMissingAssemblyReference(
-                ce.Location,
-                missingApplicableInstRef.TypeName,
-                missingApplicableInstRef.AssemblyName
-            )
-            return BoundErrorExpression(ce)
+        // or generic constraint requires an unreferenced assembly so an extension method
+        // cannot silently hijack the broken instance call.
+        if !hasUnresolvedTypeArguments {
+            if instanceMissingConstraintMethod != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                instanceMissingConstraintMethod,
+                $scope.References,
+                out var missingInstConstraintRef
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    ce.Location,
+                    missingInstConstraintRef.TypeName,
+                    missingInstConstraintRef.AssemblyName
+                )
+                return BoundErrorExpression(ce)
+            }
+            if instanceMissingArgHierarchyType != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                instanceMissingArgHierarchyType,
+                $scope.References,
+                out var missingInstArgBeforeExtRef
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    ce.Location,
+                    missingInstArgBeforeExtRef.TypeName,
+                    missingInstArgBeforeExtRef.AssemblyName
+                )
+                return BoundErrorExpression(ce)
+            }
+            if clrType != nil {
+                let preExtArgClrTypes = [arguments.Length]Type?
+                for var i = 0; i < arguments.Length; i++ {
+                    preExtArgClrTypes[i] = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
+                }
+                if MissingAssemblyReferenceInspector.TryFindMissingApplicableInstanceMethod(
+                    clrType,
+                    methodName,
+                    preExtArgClrTypes,
+                    if argumentNames.IsDefault {
+                        default(IReadOnlyList[string?]?)
+                    } else {
+                        cast[IReadOnlyList[string?]](argumentNames)
+                    },
+                    explicitTypeArgs,
+                    receiverGrantsInternals,
+                    $scope.References,
+                    out var missingApplicableInstRef
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        missingApplicableInstRef.TypeName,
+                        missingApplicableInstRef.AssemblyName
+                    )
+                    return BoundErrorExpression(ce)
+                }
+            }
         }
         // Phase 3.B.6 / ADR-0019: extension function fallback. After all
         // instance/static lookups fail, try matching by (receiverType, name).
@@ -4699,6 +4742,11 @@ internal partial class ExpressionBinder {
             methodName,
             out var missingExtRef,
             argumentTypes: missingExtArgClrTypes,
+            argumentNames: if argumentNames.IsDefault {
+                default(IReadOnlyList[string?]?)
+            } else {
+                cast[IReadOnlyList[string?]](argumentNames)
+            },
             explicitTypeArgs: explicitTypeArgs
         ) {
             Diagnostics.ReportMissingAssemblyReference(ce.Location, missingExtRef.TypeName, missingExtRef.AssemblyName)
