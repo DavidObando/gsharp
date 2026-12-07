@@ -348,12 +348,17 @@ partial class Binder {
 
         /// Fast O(dirty members) body-only delta bind over [`bodyOptions`](paramref)'s base program (#6426).
         /// Returns `null` when any precondition fails so (cref:BindProgram) seamlessly runs the full bind.
+        /// When non-null, [`expandedFallbackDirty`](paramref) carries additional callers invalidated by
+        /// cross-body effect/narrowing changes (or empty to disable body reuse conservatively) so any
+        /// fallback pass still rebinds affected callers.
         internal func TryBindProgramDelta(
             globalScope BoundGlobalScope,
             references ReferenceResolver?,
             bodyOptions BodyBindingOptions,
-            workBudget CompilationWorkBudget?
+            workBudget CompilationWorkBudget?,
+            out expandedFallbackDirty ImmutableHashSet[FunctionSymbol]?
         ) BoundProgram? {
+            expandedFallbackDirty = nil
             if !bodyOptions.IsBodyOnlyDelta || globalScope.HasNativeProtocols {
                 return nil
             }
@@ -424,6 +429,45 @@ partial class Binder {
                 }
             }
 
+            let parentScope = CreateBodyPassScope(
+                globalScope,
+                references,
+                bodyOptions,
+                recordedBodyDiagnostics: nil,
+                recordedBodyFailedCalls: nil,
+                speculative: false
+            )
+
+            // Expand cross-body effect/narrowing/return-proof/callable-field dependents BEFORE checking
+            // synthesis/delta bailouts so any fallback full pass still rebinds invalidated callers (#6426).
+            let initialDirtyCount = dirtyList.Count
+            let refreshedSummaries = Dictionary[FunctionSymbol, CallEffectSlotSnapshot](
+                ReferenceEqualityComparer.Instance
+            )
+            let refreshedWrittenFields = Dictionary[string, bool](StringComparer.Ordinal)
+            let refreshedNonNullReturns = Dictionary[FunctionSymbol, bool](ReferenceEqualityComparer.Instance)
+            if !TryExpandDirtyListForCallEffectChanges(
+                parentScope,
+                baseDelta,
+                dirtyList,
+                dirtySet,
+                refreshedSummaries,
+                refreshedWrittenFields,
+                refreshedNonNullReturns
+            ) {
+                expandedFallbackDirty = ImmutableHashSet[FunctionSymbol].Empty.WithComparer(
+                    ReferenceEqualityComparer.Instance
+                )
+                return nil
+            }
+            if dirtyList.Count > initialDirtyCount {
+                let addedBuilder = ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                for var i = initialDirtyCount; i < dirtyList.Count; i++ {
+                    addedBuilder.Add(dirtyList[i].Function)
+                }
+                expandedFallbackDirty = addedBuilder.ToImmutable()
+            }
+
             // Sort dirty members in deterministic bind order.
             dirtyList.Sort((a MemberBindDescriptor, b MemberBindDescriptor) -> a.OrderIndex.CompareTo(b.OrderIndex))
 
@@ -436,28 +480,6 @@ partial class Binder {
                 ) {
                     return nil
                 }
-            }
-
-            let parentScope = CreateBodyPassScope(
-                globalScope,
-                references,
-                bodyOptions,
-                recordedBodyDiagnostics: nil,
-                recordedBodyFailedCalls: nil,
-                speculative: false
-            )
-
-            let refreshedSummaries = Dictionary[FunctionSymbol, CallEffectSlotSnapshot](
-                ReferenceEqualityComparer.Instance
-            )
-            if !TryExpandDirtyListForCallEffectChanges(
-                parentScope,
-                baseDelta,
-                dirtyList,
-                dirtySet,
-                refreshedSummaries
-            ) {
-                return nil
             }
 
             let deltaCallEffectRecorder = CallEffectQueryRecorder()
@@ -739,7 +761,12 @@ partial class Binder {
                 updatedNonEmptyFailedCalls,
                 baseDelta.HasNullableSpecializationDuplicates,
                 baseDelta.HasRequiredConstructorPathCheck,
-                baseDelta.CallEffects.Merge(refreshedSummaries, deltaCallEffectRecorder)
+                baseDelta.CallEffects.Merge(
+                    refreshedSummaries,
+                    refreshedWrittenFields,
+                    refreshedNonNullReturns,
+                    deltaCallEffectRecorder
+                )
             )
 
             // Sort directly from updatedFunctions without capturing baseProgram so superseded
@@ -763,6 +790,8 @@ partial class Binder {
                 BodyDiagnostics = updatedBodyDiagnosticsMap,
                 BodyFailedCalls = updatedBodyFailedCallsMap,
                 RecordedMemberGroups = CallCandidateRecorder.IsEnabled,
+                BodyPassAnonymousTypeCache = baseProgram.BodyPassAnonymousTypeCache,
+                BodyPassRefDelegateCache = baseProgram.BodyPassRefDelegateCache,
                 DeltaSnapshot = nextSnapshot,
                 Imports = globalScope.Imports,
                 FriendAssemblies = globalScope.FriendAssemblies,
@@ -867,6 +896,14 @@ partial class Binder {
                 recordedBodyFailedCalls: nil,
                 speculative: true
             )
+            // Seed with the bound program's synthesized type/delegate caches so on-demand sibling
+            // rebinding resolves the exact same `<>AnonymousTypeN` / `<>RefDelegateN` symbols (#6426).
+            if program.BodyPassAnonymousTypeCache is {} progAnonCache {
+                parentScope.InstallAnonymousTypeCache(progAnonCache.CreateBodyPassCopy())
+            }
+            if program.BodyPassRefDelegateCache is {} progRefDelCache {
+                parentScope.InstallSynthesizedRefDelegateCache(progRefDelCache.CreateSpeculativeCopy())
+            }
             let (packageName, blockSyntax, owner, allPathsReturnLocation, convenienceCtor) = ResolveMemberBindArgs(
                 descriptor,
                 bodySyntax
@@ -953,10 +990,12 @@ partial class Binder {
             baseDelta IncrementalDeltaSnapshot,
             dirtyList List[MemberBindDescriptor],
             dirtySet HashSet[FunctionSymbol],
-            refreshedSummaries Dictionary[FunctionSymbol, CallEffectSlotSnapshot]
+            refreshedSummaries Dictionary[FunctionSymbol, CallEffectSlotSnapshot],
+            refreshedWrittenFields Dictionary[string, bool],
+            refreshedNonNullReturns Dictionary[FunctionSymbol, bool]
         ) bool {
             let callEffects = baseDelta.CallEffects
-            if callEffects.Summaries.IsEmpty && callEffects.StructRefDependents.IsEmpty {
+            if callEffects.IsEmpty {
                 return true
             }
             let services = parentScope.GetBindingServices()
@@ -1036,6 +1075,34 @@ partial class Binder {
                     }
                 }
 
+                if callEffects.NonNullReturnQueries.TryGetValue(member, out var prevNonNull) {
+                    let nowNonNull = if descriptor.GetCurrentBodySyntax() is {} currentNonNullBody {
+                        Binder(parentScope, member).statements.ReturnsDefinitelyNonNullForSpeculation(
+                            member,
+                            currentNonNullBody
+                        )
+                    } else {
+                        false
+                    }
+                    refreshedNonNullReturns[member] = nowNonNull
+                    if nowNonNull != prevNonNull.ReturnsNonNull {
+                        var e = prevNonNull.Consumers.GetEnumerator()
+                        while e.MoveNext() {
+                            let consumer = e.Current
+                            if dirtySet.Add(consumer) {
+                                if !baseDelta.Descriptors.TryGetValue(consumer, out var consumerDesc) {
+                                    if clearedSummaries {
+                                        services.ClearCallEffectSummaries()
+                                    }
+                                    return false
+                                }
+                                dirtyList.Add(consumerDesc)
+                                dependentQueue.Enqueue(consumer)
+                            }
+                        }
+                    }
+                }
+
                 if descriptor.Owner is {} ownerStruct && callEffects.StructRefDependents.TryGetValue(
                     ownerStruct,
                     out var structDeps
@@ -1069,6 +1136,51 @@ partial class Binder {
                 }
             }
 
+            if !callEffects.WrittenFieldNameQueries.IsEmpty {
+                let probe = Binder(parentScope, function: nil)
+                for pair in callEffects.WrittenFieldNameQueries {
+                    let fieldName = pair.Key
+                    let dep = pair.Value
+                    var changed = false
+                    var newValue = dep.WasWritten
+                    if !dep.WasWritten {
+                        for var i = 0; i < initialCount; i++ {
+                            if dirtyList[i].GetCurrentBodySyntax() is {} dirtyBody &&
+                                probe.statements.WritesFieldNameForSpeculation(dirtyBody, fieldName) {
+                                changed = true
+                                newValue = true
+                                break
+                            }
+                        }
+                    } else {
+                        let stillWritten = probe.statements.CompilationWritesFieldNameForSpeculation(fieldName)
+                        if !stillWritten {
+                            changed = true
+                            newValue = false
+                        }
+                    }
+                    if changed {
+                        refreshedWrittenFields[fieldName] = newValue
+                        var e = dep.Consumers.GetEnumerator()
+                        while e.MoveNext() {
+                            let consumer = e.Current
+                            if dirtySet.Add(consumer) {
+                                if !baseDelta.Descriptors.TryGetValue(consumer, out var consumerDesc) {
+                                    if clearedSummaries {
+                                        services.ClearCallEffectSummaries()
+                                    }
+                                    return false
+                                }
+                                dirtyList.Add(consumerDesc)
+                                dependentQueue.Enqueue(consumer)
+                            } else {
+                                dependentQueue.Enqueue(consumer)
+                            }
+                        }
+                    }
+                }
+            }
+
             if clearedSummaries {
                 services.ClearCallEffectSummaries()
             }
@@ -1094,21 +1206,6 @@ partial class Binder {
                 }
             }
 
-            if dirtyList.Count > initialCount {
-                for var i = initialCount; i < dirtyList.Count; i++ {
-                    let descriptor = dirtyList[i]
-                    if descriptor.IsInferredRichAnonymousReturn || baseDelta.SynthesisMembers.Contains(
-                        descriptor.Function
-                    ) ||
-                        (
-                        baseDelta.HasRequiredConstructorPathCheck &&
-                            descriptor.Kind == MemberBindKind.ExplicitConstructor
-                    ) {
-                        return false
-                    }
-                }
-                dirtyList.Sort((a MemberBindDescriptor, b MemberBindDescriptor) -> a.OrderIndex.CompareTo(b.OrderIndex))
-            }
             return true
         }
 

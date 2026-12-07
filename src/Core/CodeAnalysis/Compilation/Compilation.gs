@@ -449,9 +449,15 @@ open class Compilation : IDisposable {
         dirtyBodyMembers = nil
         Volatile.Write[SymbolMemberOverlay?](&this.symbolOverlay, nil)
         Volatile.Write[BoundProgram?](&this.forkBaseProgram, nil)
+        Volatile.Write[BoundProgram?](&this.reusedBaseProgram, nil)
         Volatile.Write[Compilation?](&this.forkBaseCompilation, nil)
+        Volatile.Write[BoundGlobalScope?](&this.forkOriginScope, nil)
+        forkOriginOldTreeByNewTree = nil
         Volatile.Write[IdentifierBodyIndex?](&this.identifierBodyIndex, nil)
         isForkCompilation = false
+        isBodyOnlyReuse = false
+        dirtyMembersOnly = false
+        Volatile.Write[DiagnosticSuppressionMap?](&this.diagnosticSuppressions, nil)
         declarationDiagnostics = nil
         bodyDiagnostics = nil
         allDiagnostics = nil

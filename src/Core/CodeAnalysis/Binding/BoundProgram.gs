@@ -434,6 +434,18 @@ class BoundProgram {
         init;
     }
 
+    /// Frozen body-pass anonymous-type cache snapshot for on-demand SemanticModel rebinding (#6426).
+    internal prop BodyPassAnonymousTypeCache AnonymousTypeCache? {
+        get;
+        init;
+    }
+
+    /// Frozen body-pass ref-delegate cache snapshot for on-demand SemanticModel rebinding (#6426).
+    internal prop BodyPassRefDelegateCache SynthesizedRefDelegateCache? {
+        get;
+        init;
+    }
+
     internal prop Initializers ImmutableDictionary[(Owner Symbol, Static bool), BoundInitializationPlan] {
         get {
             return _initializers

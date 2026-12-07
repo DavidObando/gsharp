@@ -1268,6 +1268,258 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         Assert.False(boundary.IsDeferringUserGenericConstraintChecks())
     }
 
+    /// Guard (#6426 review round 3, findings 1 & 2):
+    /// 1) When a delta expands callers invalidated by a call-effect change and then falls back due to
+    ///    synthesis in the dirty body, the full-program fallback preserves those invalidated callers.
+    /// 2) When an unrelated synthesis edit forces a full-program pass that reuses `Use` from `baseProgram`,
+    ///    the resulting DeltaSnapshot carries forward `Use`'s dependency on `Touch` so a subsequent delta
+    ///    editing `Touch` still invalidates `Use`.
+    @Fact
+    func DeltaFallbackAfterSynthesis_PreservesCallEffectInvalidations_AndCarryForwardAfterFullPass() {
+        let useSrc = "package SynthEff\n\n" +
+            "class Box {\n" +
+            "    var Item string? = nil\n" +
+            "}\n\n" +
+            "func Use(ref s string?, b Box) int32 {\n" +
+            "    if s != nil {\n" +
+            "        Touch(b)\n" +
+            "        return s.Length\n" +
+            "    }\n" +
+            "    return 0\n" +
+            "}\n"
+        let touchPrefix = "package SynthEff\n\nfunc Touch(b Box) {\n"
+        let touchMid = "}\n\nfunc Synth() int32 {\n"
+        let touchTail = "}\n\nfunc Other(v int32) int32 {\n    let a = v + 1\n    return a\n}\n"
+
+        let useTree = SyntaxTree.Parse(SourceText.From(useSrc, "use.gs"))
+        let baseTouchSrc = touchPrefix + "    let x = 1\n" + touchMid + "    return 1\n" + touchTail
+        let baseTouchTree = SyntaxTree.Parse(SourceText.From(baseTouchSrc, "touch.gs"))
+        let compilation = Compilation(useTree, baseTouchTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = compilation.GetDiagnostics()
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+
+        // Check 1: baseline prefix bind (Touch writes nothing -> Use has no Length error).
+        let t1 = SyntaxTree.Parse(SourceText.From(baseTouchSrc, "touch.gs"))
+        let cut1 = baseTouchSrc.IndexOf("let a = v + 1", StringComparison.Ordinal) + "let a = v + 1".Length
+        let r1 = compilation.Fork(baseTouchTree, t1).BindPrefix(t1, cut1, options)
+        Assert.DoesNotContain(
+            r1.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+
+        // Sub-test A (Finding 1): Touch adds BOTH `b.Item = nil` AND an anonymous object (synthesis rejects delta).
+        let srcSynthAndWrite = touchPrefix +
+            "    let o = object { let A = 1 }\n    b.Item = nil\n" +
+            touchMid +
+            "    return 1\n" +
+            touchTail
+        let cutA = srcSynthAndWrite.IndexOf("let a = v + 1", StringComparison.Ordinal) + "let a = v + 1".Length
+        let tA = SyntaxTree.Parse(SourceText.From(srcSynthAndWrite, "touch.gs"))
+        let forkA = compilation.Fork(baseTouchTree, tA)
+        let rA = forkA.BindPrefix(tA, cutA, options, r1, CancellationToken.None)
+        let freshA = forkA.BindPrefix(tA, cutA, options)
+        Assert.Equal(DescribeResult(freshA), DescribeResult(rA))
+        Assert.Contains(
+            rA.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+
+        // Sub-test B (Finding 2): unrelated `Synth` gains an anonymous object -> forces full pass reusing `Use`
+        // and `Touch`, then a subsequent delta edits `Touch` to add `b.Item = nil` -> `Use` MUST still invalidate.
+        let srcUnrelatedSynth = touchPrefix +
+            "    let x = 1\n" +
+            touchMid +
+            "    let o = object { let Z = 1 }\n    return o.Z\n" +
+            touchTail
+        let cutB1 = srcUnrelatedSynth.IndexOf("let a = v + 1", StringComparison.Ordinal) + "let a = v + 1".Length
+        let tB1 = SyntaxTree.Parse(SourceText.From(srcUnrelatedSynth, "touch.gs"))
+        let forkB1 = compilation.Fork(baseTouchTree, tB1)
+        let rB1 = forkB1.BindPrefix(tB1, cutB1, options, r1, CancellationToken.None)
+        Assert.DoesNotContain(
+            rB1.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+
+        let srcTouchWriteAfterFull = touchPrefix +
+            "    let x = 1\n    b.Item = nil\n" +
+            touchMid +
+            "    let o = object { let Z = 1 }\n    return o.Z\n" +
+            touchTail
+        let cutB2 = srcTouchWriteAfterFull.IndexOf("let a = v + 1", StringComparison.Ordinal) + "let a = v + 1".Length
+        let tB2 = SyntaxTree.Parse(SourceText.From(srcTouchWriteAfterFull, "touch.gs"))
+        let forkB2 = compilation.Fork(baseTouchTree, tB2)
+        let rB2 = forkB2.BindPrefix(tB2, cutB2, options, rB1, CancellationToken.None)
+        let freshB2 = forkB2.BindPrefix(tB2, cutB2, options)
+        Assert.Equal(DescribeResult(freshB2), DescribeResult(rB2))
+        Assert.Contains(
+            rB2.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+    }
+
+    /// Guard (#6426 review round 3, findings 3 & 5):
+    /// 3) Writing a local named after a callable field (`Clear`) invalidates callers via `CompilationWritesFieldName`.
+    /// 5) Removing a definite non-null return proof (`F[T class?](v T) T`) invalidates callers via `FunctionReturnsDefinitelyNonNull`.
+    @Fact
+    func CallableFieldWriteAndNonNullReturnProof_InvalidateCallersOnDelta() {
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+
+        // Sub-test A (Finding 3): `Other` assigns local `Clear = 2` -> `H.Touch` effects change -> `Run` reports GS0158.
+        let cfPrefix = "package CfP\n\n" +
+            "class C {\n    var Value int32 = 1\n}\n\n" +
+            "class H {\n    var Clear () -> void = func() { }\n    func Touch() {\n        Clear()\n    }\n}\n\n" +
+            "func Run(ref a C?, h H) int32 {\n    if a == nil {\n        return 0\n    }\n    h.Touch()\n    return a.Value\n}\n\n" +
+            "func Other() int32 {\n"
+        let cfBase = cfPrefix + "    var x = 1\n    x = 2\n    return x\n}\n"
+        let cfBaseTree = SyntaxTree.Parse(SourceText.From(cfBase, "cf.gs"))
+        let cfComp = Compilation(cfBaseTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = cfComp.GetDiagnostics()
+
+        let cfT1 = SyntaxTree.Parse(SourceText.From(cfBase, "cf.gs"))
+        let cfCut1 = cfBase.IndexOf("return x", StringComparison.Ordinal) + "return x".Length
+        let cfR1 = cfComp.Fork(cfBaseTree, cfT1).BindPrefix(cfT1, cfCut1, options)
+        Assert.DoesNotContain(cfR1.Diagnostics, (d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0158")
+
+        let cfSrc2 = cfPrefix + "    var Clear = 1\n    Clear = 2\n    return Clear\n}\n"
+        let cfCut2 = cfSrc2.IndexOf("return Clear", StringComparison.Ordinal) + "return Clear".Length
+        let cfT2 = SyntaxTree.Parse(SourceText.From(cfSrc2, "cf.gs"))
+        let cfFork2 = cfComp.Fork(cfBaseTree, cfT2)
+        let cfR2 = cfFork2.BindPrefix(cfT2, cfCut2, options, cfR1, CancellationToken.None)
+        let cfFresh2 = cfFork2.BindPrefix(cfT2, cfCut2, options)
+        Assert.Equal(DescribeResult(cfFresh2), DescribeResult(cfR2))
+        Assert.Contains(cfR2.Diagnostics, (d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0158")
+
+        // Sub-test B (Finding 5): `F[T class?](v T) T` changes `return 1` -> `return v`, invalidating `Caller`.
+        let nnCallerSrc = "package NnP\n\nfunc Caller[T class?](v T) object {\n    let x = F[T](v)\n    return x\n}\n"
+        let nnBaseSrc = "package NnP\n\nfunc F[T class?](v T) T {\n    return 1\n}\n"
+        let nnCallerTree = SyntaxTree.Parse(SourceText.From(nnCallerSrc, "caller.gs"))
+        let nnBaseTree = SyntaxTree.Parse(SourceText.From(nnBaseSrc, "callee.gs"))
+        let nnComp = Compilation(nnCallerTree, nnBaseTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = nnComp.GetDiagnostics()
+
+        let nnT1 = SyntaxTree.Parse(SourceText.From(nnBaseSrc, "callee.gs"))
+        let nnCut1 = nnBaseSrc.IndexOf("return 1", StringComparison.Ordinal) + "return 1".Length
+        let nnR1 = nnComp.Fork(nnBaseTree, nnT1).BindPrefix(nnT1, nnCut1, options)
+        Assert.DoesNotContain(
+            nnR1.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Location.FileName == "caller.gs"
+        )
+
+        let nnSrc2 = "package NnP\n\nfunc F[T class?](v T) T {\n    return v\n}\n"
+        let nnCut2 = nnSrc2.IndexOf("return v", StringComparison.Ordinal) + "return v".Length
+        let nnT2 = SyntaxTree.Parse(SourceText.From(nnSrc2, "callee.gs"))
+        let nnFork2 = nnComp.Fork(nnBaseTree, nnT2)
+        let nnR2 = nnFork2.BindPrefix(nnT2, nnCut2, options, nnR1, CancellationToken.None)
+        let nnFresh2 = nnFork2.BindPrefix(nnT2, nnCut2, options)
+        Assert.Equal(DescribeResult(nnFresh2), DescribeResult(nnR2))
+        Assert.Contains(nnR2.Diagnostics, (d ClassifiedDiagnostic) -> d.Diagnostic.Location.FileName == "caller.gs")
+    }
+
+    /// Guard (#6426 review round 3, finding 4): mutating `PreprocessorSymbols` or `AssemblyName` on a
+    /// body-only `ReplaceSyntaxTree` successor before its first query clears `reusedBaseProgram` and
+    /// delta flags so the successor binds cleanly from scratch.
+    @Fact
+    func ReplaceSyntaxTree_MutatingPreprocessorSymbolsBeforeFirstQuery_ClearsIncrementalDeltaState() {
+        let src1 = "package PpP\n\nfunc Guarded() {\n    @If(@defined(\"ENABLE_ERR\")) {\n        MissingSymbol()\n    }\n}\n\nfunc MainVal() int32 {\n    return 1\n}\n"
+        let src2 = "package PpP\n\nfunc Guarded() {\n    @If(@defined(\"ENABLE_ERR\")) {\n        MissingSymbol()\n    }\n}\n\nfunc MainVal() int32 {\n    return 2\n}\n"
+        let t1 = SyntaxTree.Parse(SourceText.From(src1, "pp.gs"))
+        let t2 = SyntaxTree.Parse(SourceText.From(src2, "pp.gs"))
+        let baseComp = Compilation(t1){IsLibrary = true, IncrementalBodyReuse = true}
+        Assert.Empty(baseComp.GetDiagnostics())
+
+        let successor = baseComp.ReplaceSyntaxTree(t1, t2)
+        successor.PreprocessorSymbols = ImmutableHashSet.Create[string](StringComparer.Ordinal, "ENABLE_ERR")
+        let fresh = Compilation(t2){
+            IsLibrary = true,
+            PreprocessorSymbols = ImmutableHashSet.Create[string](StringComparer.Ordinal, "ENABLE_ERR")
+        }
+        let succDiags = successor.GetDiagnostics()
+        let freshDiags = fresh.GetDiagnostics()
+        Assert.Contains(freshDiags, (d Diagnostic) -> d.Id == "GS0130")
+        Assert.Equal(
+            freshDiags.Select((d Diagnostic) -> "${d.Id}:${d.Location.Span.Start}").ToArray(),
+            succDiags.Select((d Diagnostic) -> "${d.Id}:${d.Location.Span.Start}").ToArray()
+        )
+    }
+
+    /// Guard (#6426 review round 3, finding 6): on-demand SemanticModel rebinding of a reused sibling body
+    /// seeds the bound program's synthesized anonymous-type cache so distinct anonymous shapes in multiple
+    /// unchanged siblings keep their exact `<>AnonymousTypeN` identities.
+    @Fact
+    func SemanticModel_OnDemandSiblingRebind_PreservesAnonymousTypeIdentities() {
+        let src = "package AnonSib\n\n" +
+            "public class Target {\n" +
+            "    func Sibling1() int32 {\n" +
+            "        let a = object { let X = 1 }\n" +
+            "        return a.X\n" +
+            "    }\n\n" +
+            "    func Sibling2() int32 {\n" +
+            "        let b = object { let Y = \"hi\" }\n" +
+            "        return b.Y.Length\n" +
+            "    }\n\n" +
+            "    func Edited(x int32) int32 {\n" +
+            "        let p = x + 1\n" +
+            "        let q = p + 2\n" +
+            "        return q\n" +
+            "    }\n" +
+            "}\n"
+        let baseTree = SyntaxTree.Parse(SourceText.From(src, "anonsib.gs"))
+        let compilation = Compilation(baseTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = compilation.GetDiagnostics()
+
+        let editedBody = baseTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Edited")
+            .Body!!
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        var prev PrefixBindResult? = nil
+        var lastReused PrefixBindResult? = nil
+        var lastFresh PrefixBindResult? = nil
+        for stmt in editedBody.Statements {
+            let cut = stmt.Span.End
+            let tree = SyntaxTree.Parse(SourceText.From(src, "anonsib.gs"))
+            let fork = compilation.Fork(baseTree, tree)
+            lastFresh = fork.BindPrefix(tree, cut, options)
+            let reused = if prev != nil {
+                fork.BindPrefix(tree, cut, options, prev, CancellationToken.None)
+            } else {
+                fork.BindPrefix(tree, cut, options)
+            }
+            prev = reused
+            lastReused = reused
+        }
+        let reusedModel = lastReused!!.Compilation.GetSemanticModel(lastReused!!.SyntaxTree)
+        let freshModel = lastFresh!!.Compilation.GetSemanticModel(lastFresh!!.SyntaxTree)
+
+        let reusedSib2Anon = lastReused!!
+            .SyntaxTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Sibling2")
+            .DescendantNodes()
+            .OfType[AnonymousClassExpressionSyntax]()
+            .First()
+        let freshSib2Anon = lastFresh!!
+            .SyntaxTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Sibling2")
+            .DescendantNodes()
+            .OfType[AnonymousClassExpressionSyntax]()
+            .First()
+
+        let reusedType = reusedModel.GetTypeInfo(reusedSib2Anon).Type
+        let freshType = freshModel.GetTypeInfo(freshSib2Anon).Type
+        Assert.NotNull(reusedType)
+        Assert.NotNull(freshType)
+        Assert.Equal(freshType!!.Name, reusedType!!.Name)
+        Assert.Equal("<>AnonymousType1", reusedType!!.Name)
+    }
+
     private func DescribeResult(result PrefixBindResult) string {
         let sb = StringBuilder()
         sb.Append("D=").Append(result.Diagnostics.Length).Append('\n')

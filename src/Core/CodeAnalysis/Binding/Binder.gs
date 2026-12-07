@@ -8519,8 +8519,47 @@ partial class Binder {
                     ImmutableArray[DelegateTypeSymbol].Empty
                 )
             }
-            if TryBindProgramDelta(globalScope, references, bodyOptions, workBudget) is {} deltaProgram {
+            if TryBindProgramDelta(
+                globalScope,
+                references,
+                bodyOptions,
+                workBudget,
+                out var expandedFallbackDirty
+            ) is {} deltaProgram {
                 return deltaProgram
+            }
+            let effectiveBodyOptions = if expandedFallbackDirty != nil {
+                if expandedFallbackDirty.IsEmpty {
+                    // Delta bailed conservatively on cyclic/unmapped cross-body dependencies: disable body reuse.
+                    BodyBindingOptions(
+                        nil,
+                        bodyOptions.DirtyTrees,
+                        BaseProgram: nil,
+                        DirtyMembers: bodyOptions.DirtyMembers,
+                        IsFork: bodyOptions.IsFork,
+                        ReuseCounter: bodyOptions.ReuseCounter,
+                        IsBodyOnlyDelta: false,
+                        DirtyMembersOnly: false
+                    )
+                } else {
+                    let mergedDirty = if bodyOptions.DirtyMembers is {} existing {
+                        existing.Union(expandedFallbackDirty)
+                    } else {
+                        expandedFallbackDirty
+                    }
+                    BodyBindingOptions(
+                        bodyOptions.Cache,
+                        bodyOptions.DirtyTrees,
+                        BaseProgram: bodyOptions.BaseProgram,
+                        DirtyMembers: mergedDirty,
+                        IsFork: bodyOptions.IsFork,
+                        ReuseCounter: bodyOptions.ReuseCounter,
+                        IsBodyOnlyDelta: false,
+                        DirtyMembersOnly: false
+                    )
+                }
+            } else {
+                bodyOptions
             }
             CompilationMeasurements.Count("bodies.full-program-passes")
             // ADR-0227 D4 (issue #6128): the diagnostics of each member body, for the body-local
@@ -8538,7 +8577,7 @@ partial class Binder {
             let parentScope = CreateBodyPassScope(
                 globalScope,
                 references,
-                bodyOptions,
+                effectiveBodyOptions,
                 recordedBodyDiagnostics,
                 recordedBodyFailedCalls,
                 speculative: false
@@ -9341,7 +9380,7 @@ partial class Binder {
             // anchor most nodes precisely; nodes synthesized during binding or
             // per-member lowering inherit the nearest anchored ancestor here.
             for (function, body) in functionBodies {
-                if bodyOptions.BaseProgram is {} baseProgram && baseProgram.Functions.TryGetValue(
+                if effectiveBodyOptions.BaseProgram is {} baseProgram && baseProgram.Functions.TryGetValue(
                     function,
                     out var baseBody
                 ) &&
@@ -9503,8 +9542,25 @@ partial class Binder {
             if bodyOptions.Cache != nil && !(workBudget?.CancellationToken.IsCancellationRequested ?? false) {
                 bodyOptions.Cache.RetainOnlyMembers(immutableFunctions)
             }
-            let deltaSnapshot = if deltaRecorder != nil && delegateManagedRefCount == 0 {
-                deltaRecorder.Build(
+            let hasUncapturedReuse = callEffectRecorder?.HasUncapturedReuse == true
+            let callEffectSnapshot = if callEffectRecorder != nil && !hasUncapturedReuse {
+                let reusedFromBase = callEffectRecorder.CopyReusedFromBase()
+                if reusedFromBase.Count > 0 {
+                    if effectiveBodyOptions.BaseProgram?.DeltaSnapshot is {} prevDelta {
+                        prevDelta.CallEffects.CarryForwardForReusedBodies(reusedFromBase, callEffectRecorder)
+                    } else {
+                        default(CallEffectDependencySnapshot?)
+                    }
+                } else {
+                    callEffectRecorder.ToSnapshot()
+                }
+            } else {
+                default(CallEffectDependencySnapshot?)
+            }
+            let deltaSnapshot = if deltaRecorder is {} recorder &&
+                delegateManagedRefCount == 0 &&
+                callEffectSnapshot != nil {
+                recorder.Build(
                     recordedTopLevelDiags,
                     recordedNativeDiags,
                     hasAnySuspending,
@@ -9517,10 +9573,22 @@ partial class Binder {
                     recordedFeatureDeclDiags,
                     recordedBodyFailedCalls,
                     hasRequiredCtorPathCheck,
-                    callEffectRecorder?.ToSnapshot() ?? CallEffectDependencySnapshot.Empty
+                    callEffectSnapshot
                 )
             } else {
                 default(IncrementalDeltaSnapshot?)
+            }
+            let bodyPassAnonCache = if anonCache.Symbols.Count > (globalScope.AnonymousTypeCache?.Symbols.Count ?? 0) {
+                anonCache.CreateBodyPassCopy()
+            } else {
+                default(AnonymousTypeCache?)
+            }
+            let bodyPassRefDelCache = if refDelCache
+                .Symbols
+                .Count > (globalScope.RefDelegateCache?.Symbols.Count ?? 0) {
+                refDelCache.CreateSpeculativeCopy()
+            } else {
+                default(SynthesizedRefDelegateCache?)
             }
             return BoundProgram(
                 globalScope.Package,
@@ -9539,6 +9607,8 @@ partial class Binder {
                 BodyDiagnostics = recordedBodyDiagnostics,
                 BodyFailedCalls = recordedBodyFailedCalls,
                 RecordedMemberGroups = CallCandidateRecorder.IsEnabled,
+                BodyPassAnonymousTypeCache = bodyPassAnonCache,
+                BodyPassRefDelegateCache = bodyPassRefDelCache,
                 DeltaSnapshot = deltaSnapshot,
                 Imports = globalScope.Imports,
                 FriendAssemblies = globalScope.FriendAssemblies,
@@ -9776,6 +9846,7 @@ partial class Binder {
                     }
                     AppendBodyDiagnostics(diagnostics, baseDiags, member)
                     bodyOptions.ReuseCounter?.IncrementReused()
+                    parentScope.GetBindingServices().CallEffectQueryRecorder?.RecordReusedFromBase(member)
                     CompilationMeasurements.Count("bodies.cache-hits")
                     return baseBody
                 }
@@ -9790,6 +9861,7 @@ partial class Binder {
                     RecordBodyFailedCalls(parentScope, member, reusedFailedCalls)
                     AppendBodyDiagnostics(diagnostics, reusedDiagnostics, member)
                     bodyOptions.ReuseCounter?.IncrementReused()
+                    parentScope.GetBindingServices().CallEffectQueryRecorder?.MarkUncapturedReuse()
                     return reusedBody!!
                 }
                 let bodyFailedCalls = CallCandidateRecorder.BeginBody()

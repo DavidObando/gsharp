@@ -13071,24 +13071,43 @@ internal partial class StatementBinder {
         return true
     }
 
+    /// Returns whether any active syntax tree in the compilation writes [`fieldName`](paramref) (#6426).
+    internal func CompilationWritesFieldNameForSpeculation(fieldName string) bool -> CompilationWritesFieldName(
+        fieldName
+    )
+
     private func CompilationWritesFieldName(fieldName string) bool {
+        var written = false
         let seenTrees = HashSet[SyntaxTree](ReferenceEqualityComparer.Instance)
         for s in binderCtx.RootScope.GetDeclaredStructs() {
             let def = s.Definition ?? s
             if def.Declaration is {} decl && seenTrees.Add(decl.SyntaxTree) {
                 if SyntaxTreeWritesFieldName(decl.SyntaxTree.Root, fieldName) {
-                    return true
+                    written = true
+                    break
                 }
             }
         }
-        for fn in binderCtx.RootScope.GetDeclaredFunctions() {
-            if fn.Declaration is {} decl && seenTrees.Add(decl.SyntaxTree) {
-                if SyntaxTreeWritesFieldName(decl.SyntaxTree.Root, fieldName) {
-                    return true
+        if !written {
+            for fn in binderCtx.RootScope.GetDeclaredFunctions() {
+                if fn.Declaration is {} decl && seenTrees.Add(decl.SyntaxTree) {
+                    if SyntaxTreeWritesFieldName(decl.SyntaxTree.Root, fieldName) {
+                        written = true
+                        break
+                    }
                 }
             }
         }
-        return false
+        let services = binderCtx.Services
+        if services.CallEffectQueryRecorder is {} recorder {
+            if services.CurrentCallEffectConsumer is {} consumer {
+                recorder.RecordWrittenFieldNameQuery(fieldName, written, consumer)
+            }
+            if currentSummaryCallee is {} callee {
+                recorder.RecordWrittenFieldNameQuery(fieldName, written, callee)
+            }
+        }
+        return written
     }
 
     private func SyntaxTreeWritesFieldName(node SyntaxNode?, fieldName string) bool {
