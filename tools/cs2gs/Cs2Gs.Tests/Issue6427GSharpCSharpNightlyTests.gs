@@ -579,6 +579,238 @@ namespace App6427Extra
         }
     }
 
+    @Fact
+    func ParamsMixedNormalFormAndNullableCallers_PreserveNullAtRuntime() {
+        const source = `using System;
+
+namespace Params6427
+{
+    public static class Runner
+    {
+        private static string MaybeNull(bool flag) => flag ? "ok" : null;
+        private static int Count(params string[] xs) => xs.Length;
+
+        public static string Run()
+        {
+            string[] nonNullArr = new[] { "a", "b" };
+            int c1 = Count(nonNullArr);
+            int c2 = Count(xs: nonNullArr);
+            int c3 = Count(MaybeNull(false));
+            var nullableArr = new string[] { null };
+            int c4 = Count(nullableArr);
+            return c1 + "|" + c2 + "|" + c3 + "|" + c4;
+        }
+    }
+}
+`
+        let project = LoadProject(source, "Params6427", NullableContextOptions.Disable, nil)
+        let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-params", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "Params6427", fullApp, Array.Empty[string]())
+            let verified = IlVerifyRunner().Verify(appDll, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("2|2|1|1", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func LinkedParamsHelper_NamedNormalFormAndNullableCaller_TranslateIdenticallyAndRun() {
+        const sharedSource = `namespace LinkedParams6427
+{
+    public static class SharedHelper
+    {
+        public static int P(params string[] items) => items.Length;
+    }
+}
+`
+        const callerASource = `namespace LinkedParams6427
+{
+    public static class CallerA
+    {
+        public static int Run()
+        {
+            string[] values = new[] { "a", "b", "c" };
+            return SharedHelper.P(items: values);
+        }
+    }
+}
+`
+        const callerBSource = `namespace LinkedParams6427
+{
+    public static class CallerB
+    {
+        public static int Run() => SharedHelper.P(null, "x");
+    }
+}
+`
+        let sharedPath = "/virtual/LinkedParams6427/SharedHelper.cs"
+        let parseOptions = CSharpParseOptions.Default
+        let sharedTreeA = CSharpSyntaxTree.ParseText(sharedSource, parseOptions, sharedPath)
+        let sharedTreeB = CSharpSyntaxTree.ParseText(sharedSource, parseOptions, sharedPath)
+        let callerATree = CSharpSyntaxTree.ParseText(
+            callerASource,
+            parseOptions,
+            "/virtual/LinkedParams6427/CallerA.cs"
+        )
+        let callerBTree = CSharpSyntaxTree.ParseText(
+            callerBSource,
+            parseOptions,
+            "/virtual/LinkedParams6427/CallerB.cs"
+        )
+        let refs = CSharpProjectLoader.RuntimeReferences()
+        let compA = CSharpCompilation.Create(
+            "LinkedParamsA",
+            []SyntaxTree{sharedTreeA, callerATree},
+            refs,
+            CSharpCompilationOptions(
+                OutputKind.DynamicallyLinkedLibrary,
+                nullableContextOptions: NullableContextOptions.Disable
+            )
+        )
+        let compB = CSharpCompilation.Create(
+            "LinkedParamsB",
+            []SyntaxTree{sharedTreeB, callerBTree},
+            refs,
+            CSharpCompilationOptions(
+                OutputKind.DynamicallyLinkedLibrary,
+                nullableContextOptions: NullableContextOptions.Disable
+            )
+        )
+        let repo = []CSharpCompilation{compA, compB}
+        let sharedModelA = compA.GetSemanticModel(sharedTreeA)
+        let sharedModelB = compB.GetSemanticModel(sharedTreeB)
+        let callerAModel = compA.GetSemanticModel(callerATree)
+        let callerBModel = compB.GetSemanticModel(callerBTree)
+
+        let ctxSharedA = TranslationContext(compA, sharedModelA, sharedPath, repo, repo)
+        let ctxSharedB = TranslationContext(compB, sharedModelB, sharedPath, repo, repo)
+        let ctxCallerA = TranslationContext(compA, callerAModel, callerATree.FilePath, repo, repo)
+        let ctxCallerB = TranslationContext(compB, callerBModel, callerBTree.FilePath, repo, repo)
+
+        let printedSharedA = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument(sharedPath, sharedTreeA, sharedModelA),
+                ctxSharedA
+            )
+        )
+        let printedSharedB = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument(sharedPath, sharedTreeB, sharedModelB),
+                ctxSharedB
+            )
+        )
+        Assert.Equal(printedSharedA, printedSharedB)
+
+        let printedCallerA = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument(callerATree.FilePath, callerATree, callerAModel),
+                ctxCallerA
+            )
+        )
+        let printedCallerB = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument(callerBTree.FilePath, callerBTree, callerBModel),
+                ctxCallerB
+            )
+        )
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-linked-params", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let sharedFile = Path.Combine(workDir, "SharedHelper.gs")
+            let callerAFile = Path.Combine(workDir, "CallerA.gs")
+            let callerBFile = Path.Combine(workDir, "CallerB.gs")
+            let mainFile = Path.Combine(workDir, "Main.gs")
+            File.WriteAllText(sharedFile, printedSharedA)
+            File.WriteAllText(callerAFile, printedCallerA)
+            File.WriteAllText(callerBFile, printedCallerB)
+            File.WriteAllText(mainFile, `package LinkedParams6427
+import System
+Console.WriteLine("${CallerA.Run()}|${CallerB.Run()}")
+`)
+            let outputPath = Path.Combine(workDir, "LinkedParamsApp.dll")
+            let args = List[string]{
+                "exec",
+                GscInvoker.Resolve(nil, "Release", AppContext.BaseDirectory)!!,
+                "/target:exe",
+                "/targetframework:net10.0",
+                "/out:" + outputPath,
+                sharedFile,
+                callerAFile,
+                callerBFile,
+                mainFile
+            }
+            LiteralConstructionRuntimeParity.RunDotnet(
+                args.ToArray(),
+                printedSharedA + "\n" + printedCallerA + "\n" + printedCallerB
+            )
+            let verified = IlVerifyRunner().Verify(outputPath, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{outputPath}, printedSharedA))
+                .Trim()
+            Assert.Equal("3|2", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ImmutableArraySelectDefaultValueType_StillBridgesWithCastUp() {
+        const source = `#nullable enable
+using System;
+using System.Collections.Immutable;
+using System.Linq;
+
+namespace ImmutableDefault6427
+{
+    public static class Runner
+    {
+        private static string Consume(ImmutableArray<object?> items) => items.Length + ":" + items[0];
+
+        public static string Run()
+        {
+            ImmutableArray<object> values = Enumerable.Select<int, object>(new[] { 1 }, _ => default(int)).ToImmutableArray();
+            return Consume(values);
+        }
+    }
+}
+`
+        let project = LoadProject(source, "ImmutableDefault6427", NullableContextOptions.Enable, nil)
+        let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+        Assert.Contains("CastUp", printed, StringComparison.Ordinal)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-imm-default", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "ImmutableDefault6427", fullApp, Array.Empty[string]())
+            let verified = IlVerifyRunner().Verify(appDll, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("1:0", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
     shared {
         private func EmitCSharpAssembly(
             source string,

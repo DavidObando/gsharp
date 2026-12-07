@@ -1302,11 +1302,16 @@ internal partial class ExpressionBinder {
                 // `Array.ConvertAll[Type, string?]`) preserve inner nullability
                 // on nominal delegates like `Converter[Type, string?]`.
                 let parameterTypeSymbol = if receiverType != nil || !explicitTypeArgSymbols.IsDefaultOrEmpty {
+                    let methodTypeArgs = if explicitTypeArgSymbols.IsDefaultOrEmpty {
+                        default(ImmutableArray[TypeSymbol?])
+                    } else {
+                        ImmutableArray[TypeSymbol?].CastUp[TypeSymbol](explicitTypeArgSymbols)
+                    }
                     MemberLookup.GetClrMethodParameterTypeSymbol(
                         receiverType ?? TypeSymbol.Error,
                         probeMethod,
                         paramIndex,
-                        explicitTypeArgSymbols
+                        methodTypeArgs
                     )
                 } else {
                     ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])

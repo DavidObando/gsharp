@@ -778,6 +778,9 @@ partial class CSharpToGSharpTranslator {
             mappedType ITypeSymbol,
             parameter IParameterSymbol
         ) GTypeReference? {
+            if this.IsFrozenParamsElement(parameter) {
+                return type
+            }
             var type = type
             if type != nil && this.NullArgumentParamsElementIsPromoted(parameter) {
                 type = if SymbolEqualityComparer.Default.Equals(mappedType, parameter.Type) {
@@ -806,16 +809,17 @@ partial class CSharpToGSharpTranslator {
         /// or the single type argument of a collection carrier.
         /// @param parameter The `params` parameter.
         /// @returns True when an expanded argument may be nil.
-        private func ObliviousParamsElementIsPromoted(parameter IParameterSymbol) bool -> GetParamsElementType(
+        private func ObliviousParamsElementIsPromoted(parameter IParameterSymbol) bool -> !this.IsFrozenParamsElement(
             parameter
-        ) != nil &&
+        ) &&
+            GetParamsElementType(parameter) != nil &&
             (
             this.ObliviousContainerPositions(parameter)?.Contains("0") == true ||
                 this.NullArgumentParamsElementIsPromoted(parameter)
         )
 
         private func NullArgumentParamsElementIsPromoted(parameter IParameterSymbol) bool {
-            if this.ObliviousContainerFlowState().FrozenParams.Contains(UnreducedDefinition(parameter)) {
+            if this.IsFrozenParamsElement(parameter) {
                 return false
             }
             return ObliviousNullabilityAnalyzer.IsNullArgumentParamsElementTarget(
@@ -6081,6 +6085,8 @@ partial class CSharpToGSharpTranslator {
             flow.Seal(spellsNullablePosition)
         }
 
+        private var scratchAnonymousMapperCache Dictionary[Compilation, CSharpTypeMapper]?
+
         private func GetScratchMergedAnonymousPropertyTypes(
             anonymousType INamedTypeSymbol?,
             model SemanticModel,
@@ -6089,10 +6095,15 @@ partial class CSharpToGSharpTranslator {
             if anonymousType == nil || model.Compilation is not CSharpCompilation csharp {
                 return (Array.Empty[IPropertySymbol](), Array.Empty[GTypeReference]())
             }
-            // Use an isolated mapper and related context so scanning other files or
-            // dependency compilations never mutates the active file's type mapper.
-            let scratchMapper = CSharpTypeMapper(AnonymousTypeRegistry()){
-                AnalyzerApiMode = this.typeMapper.AnalyzerApiMode
+            // Reuse one isolated scratch mapper per compilation so scanning other
+            // files or dependency compilations never mutates the active file's type
+            // mapper while still hitting `anonymousShapeContracts` in O(1).
+            this.scratchAnonymousMapperCache ??= Dictionary[Compilation, CSharpTypeMapper]()
+            if !this.scratchAnonymousMapperCache!!.TryGetValue(csharp, out var scratchMapper) {
+                scratchMapper = CSharpTypeMapper(AnonymousTypeRegistry()){
+                    AnalyzerApiMode = this.typeMapper.AnalyzerApiMode
+                }
+                this.scratchAnonymousMapperCache!![csharp] = scratchMapper
             }
             let related = this.context.CreateRelatedContext(csharp, model, creation.SyntaxTree.FilePath)
             return scratchMapper.GetMergedAnonymousPropertyTypes(anonymousType, related, creation.GetLocation())
@@ -6111,28 +6122,6 @@ partial class CSharpToGSharpTranslator {
                 }
                 let destUnreduced = UnreducedDefinition(edge.Destination!!)
                 let destType ITypeSymbol? = StorageType(destUnreduced)
-                // A `params T[]` parameter that receives an unexpanded non-nullable
-                // `[]T` array call site cannot widen to `...T?` under strict array
-                // element invariance (`[]T` cannot convert to `[]T?`).
-                if destUnreduced is IParameterSymbol{IsParams: true} paramsDest &&
-                    destType is IArrayTypeSymbol{Rank: 1} paramsArray &&
-                    paramsArray.ElementType.IsReferenceType &&
-                    paramsArray.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                    paramsArray.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                    IsObliviousContainerStorageCandidate(destUnreduced, compilation) &&
-                    edge.Model.GetTypeInfo(edge.Value).Type is IArrayTypeSymbol{Rank: 1} argArray &&
-                    argArray.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                    argArray.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                    !IsElementLiteral(edge.Value) &&
-                    !(edge.Value is ArrayCreationExpressionSyntax) {
-                    AddFrozenContainerPosition(frozen, destUnreduced, "0")
-                    flow.FrozenParams.Add(destUnreduced)
-                    if SignatureKey(flow, destUnreduced, compilation) is {} paramsKey {
-                        AddFrozenContainerPosition(frozen, paramsKey, "0")
-                        flow.FrozenParams.Add(paramsKey)
-                    }
-                    continue
-                }
                 if !IsSingleElementGenericContainerType(destType) {
                     continue
                 }

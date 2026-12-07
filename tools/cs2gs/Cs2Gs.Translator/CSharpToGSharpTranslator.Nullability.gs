@@ -367,13 +367,6 @@ partial class CSharpToGSharpTranslator {
             if this.ObliviousContainerFlowState().FrozenParams.Contains(unreduced) {
                 return true
             }
-            if ObliviousNullabilityAnalyzer.IsParamsElementFrozen(
-                this.context.Compilation,
-                parameter,
-                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
-            ) {
-                return true
-            }
             if parameter.ContainingAssembly != nil && !SymbolEqualityComparer.Default.Equals(
                 parameter.ContainingAssembly,
                 this.context.Compilation.Assembly

@@ -523,7 +523,6 @@ internal shared class ObliviousNullabilityAnalyzer {
             scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)],
             delegateReturnEdges List[(Target ISymbol, Source ISymbol)],
             paramsElementTainted HashSet[string],
-            paramsElementFrozen HashSet[string],
             paramsElementEdges List[(Target string, Source ISymbol)]
         ) {
             this.Tainted = tainted
@@ -535,7 +534,6 @@ internal shared class ObliviousNullabilityAnalyzer {
             this.ScalarTupleEdges = scalarTupleEdges
             this.DelegateReturnEdges = delegateReturnEdges
             this.ParamsElementTainted = paramsElementTainted
-            this.ParamsElementFrozen = paramsElementFrozen
             this.ParamsElementEdges = paramsElementEdges
             let contractByTarget = Dictionary[TupleElementKey, List[TupleElementKey]](TupleContractKeyComparer.Instance)
             for (target, source) in tupleContractEdges {
@@ -637,10 +635,6 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
 
         prop ParamsElementTainted HashSet[string] {
-            get;
-        }
-
-        prop ParamsElementFrozen HashSet[string] {
             get;
         }
 
@@ -3802,20 +3796,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             return false
         }
         using let catalogScope = UseCatalogScope(compilation, siblingCompilations)
-        let candidates = []CSharpCompilation{compilation}
-            .Concat(siblingCompilations ?? Enumerable.Empty[CSharpCompilation]())
-            .Distinct()
-            .ToList()
-        for candidateCompilation in candidates {
-            if candidateCompilation == nil ||
-                candidateCompilation.Options.NullableContextOptions != NullableContextOptions.Disable {
-                continue
-            }
-            if Cache.GetValue(candidateCompilation, Compute).ParamsElementFrozen.Contains(parameterId) {
-                return false
-            }
-        }
-        for candidateCompilation in candidates {
+        let candidates = []CSharpCompilation{compilation}.Concat(
+            siblingCompilations ?? Enumerable.Empty[CSharpCompilation]()
+        )
+        for candidateCompilation in candidates.Distinct() {
             if candidateCompilation == nil ||
                 candidateCompilation.Options.NullableContextOptions != NullableContextOptions.Disable {
                 continue
@@ -3825,36 +3809,6 @@ internal shared class ObliviousNullabilityAnalyzer {
                 (edge(Target string, Source ISymbol)) -> edge.Target == parameterId &&
                     IsTainted(candidateCompilation, edge.Source, siblingCompilations)
             ) {
-                return true
-            }
-        }
-        return false
-    }
-
-    func IsParamsElementFrozen(
-        compilation CSharpCompilation?,
-        parameter IParameterSymbol?,
-        siblingCompilations IReadOnlyList[CSharpCompilation]?
-    ) bool {
-        if parameter == nil || compilation == nil || !parameter.IsParams {
-            return false
-        }
-        let parameterId string? = ParamsElementId(parameter)
-        if parameterId == nil {
-            return false
-        }
-        using let catalogScope = UseCatalogScope(compilation, siblingCompilations)
-        let candidates = []CSharpCompilation{compilation}.Concat(
-            siblingCompilations ?? Enumerable.Empty[CSharpCompilation]()
-        )
-            .Distinct()
-        for candidateCompilation in candidates {
-            if candidateCompilation == nil ||
-                candidateCompilation.Options.NullableContextOptions != NullableContextOptions.Disable {
-                continue
-            }
-            let result = Cache.GetValue(candidateCompilation, Compute)
-            if result.ParamsElementFrozen.Contains(parameterId) {
                 return true
             }
         }
@@ -7722,7 +7676,6 @@ internal shared class ObliviousNullabilityAnalyzer {
         let scalarTupleEdges = List[(Target ISymbol, Source TupleElementKey)]()
         let delegateReturnEdges = List[(Target ISymbol, Source ISymbol)]()
         let paramsElementTainted = HashSet[string](StringComparer.Ordinal)
-        let paramsElementFrozen = HashSet[string](StringComparer.Ordinal)
         let paramsElementEdges = List[(Target string, Source ISymbol)]()
         let constructedTypes = HashSet[INamedTypeSymbol](SymbolEqualityComparer.Default)
         for root in TranslationContext.GetEffectiveSyntaxRoots(compilation) {
@@ -7734,16 +7687,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     constructedTypes.Add(constructed)
                 }
                 SeedDirectTaint(node, model, tainted)
-                CollectEdges(
-                    node,
-                    model,
-                    tainted,
-                    edges,
-                    scalarTupleEdges,
-                    paramsElementTainted,
-                    paramsElementFrozen,
-                    paramsElementEdges
-                )
+                CollectEdges(node, model, tainted, edges, scalarTupleEdges, paramsElementTainted, paramsElementEdges)
             }
             // Method / accessor / local-function RETURN taint: a `return null`,
             // `return default`, or `return <nullable-expr>` path taints the
@@ -7875,7 +7819,6 @@ internal shared class ObliviousNullabilityAnalyzer {
             scalarTupleEdges,
             delegateReturnEdges,
             paramsElementTainted,
-            paramsElementFrozen,
             paramsElementEdges
         )
     }
@@ -8412,7 +8355,6 @@ internal shared class ObliviousNullabilityAnalyzer {
         edges List[(Target ISymbol, Source ISymbol)],
         scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)],
         paramsElementTainted HashSet[string],
-        paramsElementFrozen HashSet[string],
         paramsElementEdges List[(Target string, Source ISymbol)]
     ) {
         // Interprocedural parameter taint: an argument that is directly null or
@@ -8448,13 +8390,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             )
         ) {
             CollectArgumentEdges(node, model, tainted, edges, scalarTupleEdges)
-            CollectExpandedParamsElementEdges(
-                node,
-                model,
-                paramsElementTainted,
-                paramsElementFrozen,
-                paramsElementEdges
-            )
+            CollectExpandedParamsElementEdges(node, model, paramsElementTainted, paramsElementEdges)
         }
         switch node {
             case assign is AssignmentExpressionSyntax when assign.IsKind(SyntaxKind.SimpleAssignmentExpression) {
@@ -8526,7 +8462,6 @@ internal shared class ObliviousNullabilityAnalyzer {
         call SyntaxNode,
         model SemanticModel,
         paramsElementTainted HashSet[string],
-        paramsElementFrozen HashSet[string],
         paramsElementEdges List[(Target string?, Source ISymbol)]
     ) {
         let RecordParamsElement = func (target string?, elementExpression ExpressionSyntax) {
@@ -8607,18 +8542,6 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
             let convertedType ITypeSymbol? = model.GetTypeInfo(argument.Expression).ConvertedType
             if convertedType != nil && SymbolEqualityComparer.Default.Equals(convertedType, parameter.Type) {
-                let unwrappedArg = Unwrap(argument.Expression)
-                if unwrappedArg != nil &&
-                    !(
-                    unwrappedArg is ArrayCreationExpressionSyntax ||
-                        unwrappedArg is ImplicitArrayCreationExpressionSyntax ||
-                        unwrappedArg is CollectionExpressionSyntax
-                ) &&
-                    model.GetTypeInfo(argument.Expression).Type is IArrayTypeSymbol{Rank: 1} argArray &&
-                    argArray.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                    argArray.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
-                    paramsElementFrozen.Add(target)
-                }
                 continue
             }
             RecordParamsElement(target, argument.Expression)

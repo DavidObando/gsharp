@@ -1182,20 +1182,93 @@ partial class CSharpToGSharpTranslator {
             if unwrapped == nil {
                 return false
             }
-            if IsNullOrDefaultLiteral(unwrapped) {
+            if unwrapped.IsKind(SyntaxKind.NullLiteralExpression) {
                 return true
             }
+            if unwrapped is DefaultExpressionSyntax || unwrapped.IsKind(SyntaxKind.DefaultLiteralExpression) {
+                let defaultType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).Type ??
+                    this.context.GetTypeInfo(unwrapped).ConvertedType
+                return defaultType == nil || !ObliviousNullabilityAnalyzer.IsNonNullableValueType(defaultType)
+            }
             if unwrapped is ConditionalExpressionSyntax cond {
-                return ExpressionHasSyntacticNullArm(cond.WhenTrue) || ExpressionHasSyntacticNullArm(cond.WhenFalse)
+                return this.ExpressionHasSyntacticNullArm(cond.WhenTrue) || this.ExpressionHasSyntacticNullArm(
+                    cond.WhenFalse
+                )
             }
             if unwrapped is SwitchExpressionSyntax sw {
                 for arm in sw.Arms {
-                    if ExpressionHasSyntacticNullArm(arm.Expression) {
+                    if this.ExpressionHasSyntacticNullArm(arm.Expression) {
                         return true
                     }
                 }
             }
             return false
+        }
+
+        /// Zero-copy `Unsafe.As[[]T?](arg)` bridge when a normal-form (positional or
+        /// named) non-nullable-element `[]T` array is passed to a same-run `params`
+        /// parameter whose emitted element contract was widened to `...T?`.
+        private func TryBridgePromotedParamsArrayArgument(
+            argument ArgumentSyntax,
+            targetType ITypeSymbol?,
+            targetParameter IParameterSymbol?,
+            out bridged GExpression?
+        ) bool {
+            bridged = nil
+            if targetParameter == nil ||
+                !targetParameter.IsParams ||
+                targetType is not IArrayTypeSymbol{Rank: 1} paramsArray ||
+                !paramsArray.ElementType.IsReferenceType ||
+                this.TargetContractIsFrozenInMetadata(targetParameter) {
+                return false
+            }
+            let paramsPromoted = this.ObliviousParamsElementIsPromoted(targetParameter) ||
+                this.IsParamsElementTaintedUnfrozen(targetParameter) || this.IsWidenedArrayElementStorage(
+                targetParameter,
+                "0"
+            )
+            if !paramsPromoted {
+                return false
+            }
+            let unwrapped = Unparenthesize(argument.Expression)
+            if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) || this.IsWithinExpressionTreeLambda(unwrapped) {
+                return false
+            }
+            if this.context.GetTypeInfo(unwrapped).Type is not IArrayTypeSymbol{Rank: 1} argArray ||
+                !argArray.ElementType.IsReferenceType {
+                return false
+            }
+            if this.ExpressionIsObliviousWidenedArray(unwrapped) ||
+                this
+                .ObliviousPositionsOf(unwrapped, this.context.SemanticModel, this.ObliviousContainerFlowState())
+                ?.Nullable
+                .Contains("0") == true {
+                return false
+            }
+            let unsafeType = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
+            if unsafeType == nil {
+                return false
+            }
+            let mappedElement GTypeReference? = this.typeMapper.Map(
+                paramsArray.ElementType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
+                this.context,
+                argument.GetLocation()
+            )
+            if mappedElement == nil {
+                return false
+            }
+            let translated = this.TranslateExpression(unwrapped)
+            if translated == nil {
+                return false
+            }
+            let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.GetLocation())
+            let nullableArrayRef = ArrayTypeReference(MakeNullable(mappedElement)!!, 1)
+            bridged = InvocationExpression(
+                MemberAccessExpression(unsafeReceiver, "As"),
+                []GExpression{translated},
+                []GTypeReference{nullableArrayRef}
+            )
+            return true
         }
 
         /// Zero-copy `Unsafe.As[[]?object?](parameters)` bridge for
