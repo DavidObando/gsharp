@@ -4701,9 +4701,20 @@ partial class CSharpToGSharpTranslator {
                                     }
                                 }
                                 if ownerIdx >= 0 {
-                                    let mappedRecvPos = JoinPosition(IndexPosition(ownerIdx), tpSuffix)
+                                    let mappedOwnerPos = JoinPosition(IndexPosition(ownerIdx), tpSuffix)
+                                    let receiverType ITypeSymbol? = model.GetTypeInfo(receiverExpr).Type
                                     let recvKnown = this.KnownNonReentrantPositions(receiverExpr, model, flow)
-                                    if recvKnown.Nullable.Contains(mappedRecvPos) {
+                                    let projectedRecvKnown = if receiverType != nil && !recvKnown.IsEmpty {
+                                        this.ProjectReturnPositionsToTarget(
+                                            receiverType,
+                                            ownerType,
+                                            recvKnown,
+                                            model.Compilation
+                                        )
+                                    } else {
+                                        recvKnown
+                                    }
+                                    if projectedRecvKnown.Nullable.Contains(mappedOwnerPos) {
                                         continue
                                     }
                                     if model.GetSymbolInfo(Unparenthesize(receiverExpr)).Symbol is {} recvSym &&
@@ -4714,18 +4725,27 @@ partial class CSharpToGSharpTranslator {
                                             recvSym is IParameterSymbol ||
                                             recvSym is IMethodSymbol
                                     ) &&
-                                        StorageType(recvSym) is {} recvType &&
-                                        SameContainerShape(recvType, ownerType) {
-                                        if this.StorageSinkRejectsPosition(
-                                            recvSym,
-                                            recvType,
-                                            mappedRecvPos,
-                                            model,
-                                            flow
-                                        ) {
-                                            return true
+                                        StorageType(recvSym) is {} recvType {
+                                        let ownerTarget = HashSet[string](System.StringComparer.Ordinal){mappedOwnerPos}
+                                        let mappedRecvPositions = if SameContainerShape(recvType, ownerType) {
+                                            ownerTarget
+                                        } else {
+                                            this.ProjectSinkPositionsToValue(recvType, ownerType, ownerTarget)
                                         }
-                                        continue
+                                        if mappedRecvPositions != nil && mappedRecvPositions.Count > 0 {
+                                            for mappedRecvPos in mappedRecvPositions {
+                                                if this.StorageSinkRejectsPosition(
+                                                    recvSym,
+                                                    recvType,
+                                                    mappedRecvPos,
+                                                    model,
+                                                    flow
+                                                ) {
+                                                    return true
+                                                }
+                                            }
+                                            continue
+                                        }
                                     }
                                 }
                             }

@@ -547,7 +547,7 @@ using System.Linq;
 
 namespace Lib6422R3
 {
-    public sealed class Consumer<T>
+    public class Consumer<T>
     {
         public Consumer(IEnumerable<T>? initial = null) { }
 
@@ -555,6 +555,11 @@ namespace Lib6422R3
             => string.Join(",", values.Select(v => v == null ? "nil" : v.ToString()));
 
         public U Identity<U>(U values) where U : IEnumerable<T> => values;
+    }
+
+    public sealed class Derived<A, B> : Consumer<B>
+    {
+        public Derived(IEnumerable<A>? first = null, IEnumerable<B>? second = null) : base(second) { }
     }
 
     public static class Helpers
@@ -611,6 +616,18 @@ namespace Data6422R3
 
         public string ReceiverConstrainedIdentity =>
             string.Join(",", GetConsumer().Identity(Authors.Select(a => a.Name)).Select(v => v ?? "nil"));
+
+        private static Derived<int, string> GetPromotedDerived() =>
+            new Derived<int, string>(new int[] { 1 }, new string[] { null });
+
+        private static Derived<string, string> GetFirstOnlyNullableDerived() =>
+            new Derived<string, string>(new string[] { null }, new string[] { "ok" });
+
+        public string PromotedDerivedConsume =>
+            GetPromotedDerived().Consume(Authors.Select(a => a.Name));
+
+        public string FirstOnlyNullableDerivedConsume =>
+            GetFirstOnlyNullableDerived().Consume(Authors.Select(a => a.Name));
     }
 
     public class BooksDbContext : DbContext
@@ -626,7 +643,11 @@ namespace Data6422R3
             var book = new Book();
             book.Authors.Add(new Author { Name = null });
             book.Authors.Add(new Author { Name = "Ada" });
-            return $"{book.FactoryReceiverConsume}/{book.SiblingHintCountNulls()}/{book.ReceiverConstrainedIdentity}";
+
+            var nonNull = new Book();
+            nonNull.Authors.Add(new Author { Name = "Ada" });
+            nonNull.Authors.Add(new Author { Name = "Grace" });
+            return $"{book.FactoryReceiverConsume}/{book.SiblingHintCountNulls()}/{book.ReceiverConstrainedIdentity}/{book.PromotedDerivedConsume}/{nonNull.FirstOnlyNullableDerivedConsume}";
         }
     }
 }
@@ -660,7 +681,22 @@ namespace Data6422R3
             (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
         )
         Assert.Contains("func GetConsumer() Consumer[string?]", appPrinted, StringComparison.Ordinal)
-        Assert.DoesNotContain("a.Name!!", appPrinted, StringComparison.Ordinal)
+        Assert.Contains("func GetPromotedDerived() Derived[int32, string?]", appPrinted, StringComparison.Ordinal)
+        Assert.Contains(
+            "func GetFirstOnlyNullableDerived() Derived[string?, string]",
+            appPrinted,
+            StringComparison.Ordinal
+        )
+        Assert.Contains(
+            "prop PromotedDerivedConsume string? -> GetPromotedDerived().Consume(Authors!!.Select((a Author) -> a.Name))",
+            appPrinted,
+            StringComparison.Ordinal
+        )
+        Assert.Contains(
+            "prop FirstOnlyNullableDerivedConsume string? -> GetFirstOnlyNullableDerived().Consume(Authors!!.Select((a Author) -> a.Name!!))",
+            appPrinted,
+            StringComparison.Ordinal
+        )
 
         let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6422-r3", Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(workDir)
@@ -710,7 +746,7 @@ namespace Data6422R3
                 .UTF8
                 .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullAppSource))
                 .Trim()
-            Assert.Equal("nil,Ada/1/nil,Ada", output)
+            Assert.Equal("nil,Ada/1/nil,Ada/nil,Ada/Ada,Grace", output)
         } finally {
             Directory.Delete(workDir, recursive: true)
         }
