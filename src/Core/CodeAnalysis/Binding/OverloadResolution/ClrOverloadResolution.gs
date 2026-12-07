@@ -68,11 +68,13 @@ internal shared class ClrOverloadResolution {
 
     private class MissingArgHierarchyBox {
         internal var First Type? = nil
+        internal var FirstOwnerMethod MethodInfo? = nil
         internal var MissingConstraintMethod MethodInfo? = nil
 
-        internal func Record(argType Type) {
+        internal func Record(argType Type, ownerMethod MethodInfo? = nil) {
             if First == nil {
                 First = argType
+                FirstOwnerMethod = ownerMethod
             }
         }
 
@@ -94,7 +96,8 @@ internal shared class ClrOverloadResolution {
             isExpanded bool,
             missingAssemblyReference MissingAssemblyReferenceInfo? = nil,
             missingArgumentHierarchyType Type? = nil,
-            missingConstraintMethod MethodInfo? = nil
+            missingConstraintMethod MethodInfo? = nil,
+            missingArgumentHierarchyMethod MethodInfo? = nil
         ) {
             Outcome = outcome
             Best = best
@@ -104,6 +107,7 @@ internal shared class ClrOverloadResolution {
             MissingAssemblyReference = missingAssemblyReference
             MissingArgumentHierarchyType = missingArgumentHierarchyType
             MissingConstraintMethod = missingConstraintMethod
+            MissingArgumentHierarchyMethod = missingArgumentHierarchyMethod
         }
 
         /// Gets the resolution outcome.
@@ -160,11 +164,17 @@ internal shared class ClrOverloadResolution {
             get;
         }
 
+        /// Gets the generic method candidate associated with (cref:MissingArgumentHierarchyType) (#6425).
+        internal prop MissingArgumentHierarchyMethod MethodInfo? {
+            get;
+        }
+
         shared {
             internal func NoneApplicable(
                 missingAssemblyReference MissingAssemblyReferenceInfo? = nil,
                 missingArgumentHierarchyType Type? = nil,
-                missingConstraintMethod MethodInfo? = nil
+                missingConstraintMethod MethodInfo? = nil,
+                missingArgumentHierarchyMethod MethodInfo? = nil
             ) Result[T] -> Result[T](
                 ResolutionOutcome.NoneApplicable,
                 default(T?),
@@ -173,7 +183,8 @@ internal shared class ClrOverloadResolution {
                 false,
                 missingAssemblyReference,
                 missingArgumentHierarchyType,
-                missingConstraintMethod
+                missingConstraintMethod,
+                missingArgumentHierarchyMethod
             )
 
             internal func Single(best T) Result[T] -> Result[T](
@@ -945,7 +956,8 @@ internal shared class ClrOverloadResolution {
             return Result[T].NoneApplicable(
                 firstMissingRef,
                 missingArgHierarchy.First,
-                missingArgHierarchy.MissingConstraintMethod
+                missingArgHierarchy.MissingConstraintMethod,
+                missingArgHierarchy.FirstOwnerMethod
             )
         }
         if HasCandidateWithoutDelegateRefKindMismatch(applicable) {
@@ -8452,7 +8464,7 @@ internal shared class ClrOverloadResolution {
                 // `where T : class` — arg must be a reference type (not a
                 // value type, not Nullable<T>).
                 if argValueTypeLoadFailed {
-                    missingArgHierarchy?.Record(arg)
+                    missingArgHierarchy?.Record(arg, constraintOwnerMethod)
                     return false
                 }
                 if argIsValueType || argIsUserValueType {
@@ -8478,7 +8490,7 @@ internal shared class ClrOverloadResolution {
                 // A user struct/enum (erased to `object`) satisfies this even
                 // though `arg.IsValueType` is false for the placeholder.
                 if !argIsUserValueType && argValueTypeLoadFailed {
-                    missingArgHierarchy?.Record(arg)
+                    missingArgHierarchy?.Record(arg, constraintOwnerMethod)
                     return false
                 }
                 if !argIsUserValueType && (!argIsValueType || NullableLifting.IsValueTypeNullableClr(arg)) {
@@ -8491,7 +8503,7 @@ internal shared class ClrOverloadResolution {
                 // constructor. Value types always satisfy this implicitly;
                 // reference types require an actual ctor.
                 if argValueTypeLoadFailed {
-                    missingArgHierarchy?.Record(arg)
+                    missingArgHierarchy?.Record(arg, constraintOwnerMethod)
                     return false
                 }
                 if argIsValueType && !argIsUserValueType {
@@ -8803,12 +8815,12 @@ internal shared class ClrOverloadResolution {
                 try {
                     if !ClrTypeUtilities.IsAssignableByName(constraint, arg) {
                         if HasHierarchyLoadFailure(arg) {
-                            missingArgHierarchy?.Record(arg)
+                            missingArgHierarchy?.Record(arg, constraintOwnerMethod)
                         }
                         return false
                     }
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                    missingArgHierarchy?.Record(arg)
+                    missingArgHierarchy?.Record(arg, constraintOwnerMethod)
                     return false
                 }
             }

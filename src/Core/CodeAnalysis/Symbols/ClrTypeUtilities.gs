@@ -1912,6 +1912,22 @@ shared class ClrTypeUtilities {
         }
     }
 
+    private func IsPublicUnavailableMember(member MemberInfo) bool {
+        if member is MethodBase m {
+            return m.IsPublic
+        }
+        if member is PropertyInfo p {
+            return p.GetMethod?.IsPublic == true || p.SetMethod?.IsPublic == true
+        }
+        if member is FieldInfo f {
+            return f.IsPublic
+        }
+        if member is EventInfo e {
+            return e.AddMethod?.IsPublic == true || e.RemoveMethod?.IsPublic == true
+        }
+        return false
+    }
+
     private func SafeEnumerate[TMember MemberInfo](
         type Type?,
         flags BindingFlags,
@@ -1958,7 +1974,9 @@ shared class ClrTypeUtilities {
                         let levelUnavailable = List[MemberInfo]()
                         for member in declared {
                             if !CanLoadSignature(member) {
-                                levelUnavailable.Add(member)
+                                if IsPublicUnavailableMember(member) {
+                                    levelUnavailable.Add(member)
+                                }
                                 continue
                             }
                             if moreDerived.Count > 0 && IsMemberHiddenByMoreDerived(moreDerived, member) {
@@ -1984,7 +2002,7 @@ shared class ClrTypeUtilities {
                 for member in all {
                     if CanLoadSignature(member) {
                         usable.Add(member)
-                    } else {
+                    } else if IsPublicUnavailableMember(member) {
                         unavailable ??= List[MemberInfo]()
                         unavailable.Add(member)
                     }

@@ -1042,10 +1042,40 @@ internal class MemberLookup {
                 collected.Add(property)
             }
         }
+        // Issue #2525 / #6425: hide only along an actual declaration ancestry edge,
+        // including consumer-accessible unavailable derived indexers (never private or
+        // non-friend internal declarations).
+        var accessibleUnavailableIndexers List[MemberInfo]? = nil
+        for declaringType in declaringTypes {
+            let levelIncludeInternal = this.binderCtx.CanAccessInternalMembers(declaringType.Assembly)
+            let levelFlags = ClrMemberVisibility.Widen(
+                BindingFlags.Public | BindingFlags.Instance,
+                levelIncludeInternal || fromDerivedType
+            )
+            for unavailableProp in ClrTypeUtilities.GetUnavailableDeclaredProperties(declaringType, levelFlags) {
+                let isVisibleUnavailable = if fromDerivedType {
+                    ClrMemberVisibility.GetDerivedVisibleGetter(unavailableProp, levelIncludeInternal) != nil ||
+                        ClrMemberVisibility.GetDerivedVisibleSetter(unavailableProp, levelIncludeInternal) != nil
+                } else {
+                    ClrMemberVisibility.IsVisible(unavailableProp, levelIncludeInternal)
+                }
+                if isVisibleUnavailable {
+                    accessibleUnavailableIndexers ??= List[MemberInfo]()
+                    accessibleUnavailableIndexers.Add(unavailableProp)
+                }
+            }
+        }
         // Issue #2525: hide only along an actual declaration ancestry edge.
         // Same-signature slots from unrelated bases must remain ambiguous.
         let visible = List[PropertyInfo]()
         for candidate in collected {
+            if accessibleUnavailableIndexers != nil &&
+                MissingAssemblyReferenceInspector.IsHiddenByUnavailableDerivedMember(
+                accessibleUnavailableIndexers,
+                candidate
+            ) {
+                continue
+            }
             var hidden = false
             for other in collected {
                 if !object.ReferenceEquals(candidate, other) &&

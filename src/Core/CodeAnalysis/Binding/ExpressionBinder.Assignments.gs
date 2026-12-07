@@ -779,6 +779,15 @@ internal partial class ExpressionBinder {
             }
             instanceMember ??= SafeGetVisibleInstanceField(clrReceiverType, propertyName)
             if instanceMember == nil {
+                if TryReportMissingAssemblyReferenceForMember(
+                    memberIdentifier.Location,
+                    clrReceiverType,
+                    propertyName,
+                    isStatic: false
+                ) {
+                    let _ = BindExpression(valueSyntax)
+                    return nil
+                }
                 Diagnostics.ReportUnableToFindMember(
                     memberIdentifier.Location,
                     propertyName,

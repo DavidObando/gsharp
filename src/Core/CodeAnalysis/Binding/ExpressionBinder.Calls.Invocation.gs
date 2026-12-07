@@ -2754,6 +2754,38 @@ internal partial class ExpressionBinder {
                 },
                 nativeConversions: conversions
             ) {
+                // Issue #6425: before binding the chosen healthy static overload, check
+                // whether an accessible unavailable overload on this type is applicable and
+                // at least as specific / better-converting (e.g. `MissingToken M(string)`
+                // over `int M(object)` for `"x"`).
+                let staticChosenArgClrTypes = [arguments.Length]Type?
+                for var i = 0; i < arguments.Length; i++ {
+                    staticChosenArgClrTypes[i] = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
+                }
+                if MissingAssemblyReferenceInspector.TryFindBetterOrEqualUnavailableOverload(
+                    classSymbol.ClassType,
+                    methodName,
+                    isStatic: true,
+                    staticFn.Method,
+                    staticIsExpanded,
+                    staticChosenArgClrTypes,
+                    if argumentNames.IsDefault {
+                        default(IReadOnlyList[string?]?)
+                    } else {
+                        cast[IReadOnlyList[string?]](argumentNames)
+                    },
+                    explicitTypeArgs,
+                    CanAccessInternalsOf,
+                    $scope.References,
+                    out var betterStaticUnavailable
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        betterStaticUnavailable.TypeName,
+                        betterStaticUnavailable.AssemblyName
+                    )
+                    return BoundErrorExpression(ce)
+                }
                 // Issue #1538: now that the imported static overload is chosen,
                 // re-bind any inline `out var`/`out let`/`out _` placeholders
                 // against the resolved by-ref parameter so the synthesized local
@@ -3974,6 +4006,7 @@ internal partial class ExpressionBinder {
         }
         var instanceMissingAssemblyRef MissingAssemblyReferenceInfo? = nil
         var instanceMissingArgHierarchyType Type? = nil
+        var instanceMissingArgHierarchyMethod MethodInfo? = nil
         var instanceMissingConstraintMethod MethodInfo? = nil
         if candidates.Count > 0 {
             CallCandidateRecorder.RecordMethods(candidates, receiver.Type)
@@ -4188,6 +4221,7 @@ internal partial class ExpressionBinder {
                             if resolution.MissingArgumentHierarchyType == nil &&
                                 projectedResolution.MissingArgumentHierarchyType != nil {
                                 instanceMissingArgHierarchyType = projectedResolution.MissingArgumentHierarchyType
+                                instanceMissingArgHierarchyMethod = projectedResolution.MissingArgumentHierarchyMethod
                             }
                             if resolution.MissingConstraintMethod == nil &&
                                 projectedResolution.MissingConstraintMethod != nil {
@@ -4198,7 +4232,10 @@ internal partial class ExpressionBinder {
                     }
                 }
                 instanceMissingAssemblyRef ??= resolution.MissingAssemblyReference
-                instanceMissingArgHierarchyType ??= resolution.MissingArgumentHierarchyType
+                if instanceMissingArgHierarchyType == nil && resolution.MissingArgumentHierarchyType != nil {
+                    instanceMissingArgHierarchyType = resolution.MissingArgumentHierarchyType
+                    instanceMissingArgHierarchyMethod = resolution.MissingArgumentHierarchyMethod
+                }
                 instanceMissingConstraintMethod ??= resolution.MissingConstraintMethod
                 switch resolution.Outcome {
                     case ClrOverloadResolution.ResolutionOutcome.Resolved {
@@ -4206,6 +4243,35 @@ internal partial class ExpressionBinder {
                         // Result<T> factory methods in ClrOverloadResolution).
                         if resolution.Best is not{} method {
                             break
+                        }
+                        // Issue #6425: if an accessible unavailable overload on this type
+                        // (or its hierarchy) is applicable and at least as specific /
+                        // better-converting than the chosen healthy overload (e.g.
+                        // `MissingToken M(string)` over `int M(object)` for `"x"`), report
+                        // GS0647 instead of silently binding the worse overload.
+                        if clrType != nil && MissingAssemblyReferenceInspector.TryFindBetterOrEqualUnavailableOverload(
+                            clrType,
+                            methodName,
+                            isStatic: false,
+                            method,
+                            resolution.IsExpanded,
+                            argTypes,
+                            if argumentNames.IsDefault {
+                                default(IReadOnlyList[string?]?)
+                            } else {
+                                cast[IReadOnlyList[string?]](argumentNames)
+                            },
+                            explicitTypeArgs,
+                            CanAccessInternalsOf,
+                            $scope.References,
+                            out var betterInstUnavailable
+                        ) {
+                            Diagnostics.ReportMissingAssemblyReference(
+                                ce.Location,
+                                betterInstUnavailable.TypeName,
+                                betterInstUnavailable.AssemblyName
+                            )
+                            return BoundErrorExpression(ce)
                         }
                         // Issue #2193: a CLR/imported instance method that shares a
                         // name with a user extension function must not automatically
@@ -4494,7 +4560,22 @@ internal partial class ExpressionBinder {
         // or generic constraint requires an unreferenced assembly so an extension method
         // cannot silently hijack the broken instance call.
         if !hasUnresolvedTypeArguments {
-            if instanceMissingConstraintMethod != nil &&
+            let preExtArgClrTypes = [arguments.Length]Type?
+            for var i = 0; i < arguments.Length; i++ {
+                preExtArgClrTypes[i] = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
+            }
+            let preExtArgNames IReadOnlyList[string?]? = if argumentNames.IsDefault {
+                default(IReadOnlyList[string?]?)
+            } else {
+                cast[IReadOnlyList[string?]](argumentNames)
+            }
+            if instanceMissingConstraintMethod != nil && MissingAssemblyReferenceInspector.IsMethodArgumentsApplicable(
+                instanceMissingConstraintMethod,
+                preExtArgClrTypes,
+                preExtArgNames,
+                explicitTypeArgs,
+                $scope.References
+            ) &&
                 MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
                 instanceMissingConstraintMethod,
                 $scope.References,
@@ -4508,6 +4589,16 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(ce)
             }
             if instanceMissingArgHierarchyType != nil &&
+                (
+                instanceMissingArgHierarchyMethod == nil ||
+                    MissingAssemblyReferenceInspector.IsMethodArgumentsApplicable(
+                    instanceMissingArgHierarchyMethod,
+                    preExtArgClrTypes,
+                    preExtArgNames,
+                    explicitTypeArgs,
+                    $scope.References
+                )
+            ) &&
                 MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
                 instanceMissingArgHierarchyType,
                 $scope.References,
@@ -4520,32 +4611,22 @@ internal partial class ExpressionBinder {
                 )
                 return BoundErrorExpression(ce)
             }
-            if clrType != nil {
-                let preExtArgClrTypes = [arguments.Length]Type?
-                for var i = 0; i < arguments.Length; i++ {
-                    preExtArgClrTypes[i] = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
-                }
-                if MissingAssemblyReferenceInspector.TryFindMissingApplicableInstanceMethod(
-                    clrType,
-                    methodName,
-                    preExtArgClrTypes,
-                    if argumentNames.IsDefault {
-                        default(IReadOnlyList[string?]?)
-                    } else {
-                        cast[IReadOnlyList[string?]](argumentNames)
-                    },
-                    explicitTypeArgs,
-                    receiverGrantsInternals,
-                    $scope.References,
-                    out var missingApplicableInstRef
-                ) {
-                    Diagnostics.ReportMissingAssemblyReference(
-                        ce.Location,
-                        missingApplicableInstRef.TypeName,
-                        missingApplicableInstRef.AssemblyName
-                    )
-                    return BoundErrorExpression(ce)
-                }
+            if clrType != nil && MissingAssemblyReferenceInspector.TryFindMissingApplicableInstanceMethod(
+                clrType,
+                methodName,
+                preExtArgClrTypes,
+                preExtArgNames,
+                explicitTypeArgs,
+                CanAccessInternalsOf,
+                $scope.References,
+                out var missingApplicableInstRef
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    ce.Location,
+                    missingApplicableInstRef.TypeName,
+                    missingApplicableInstRef.AssemblyName
+                )
+                return BoundErrorExpression(ce)
             }
         }
         // Phase 3.B.6 / ADR-0019: extension function fallback. After all

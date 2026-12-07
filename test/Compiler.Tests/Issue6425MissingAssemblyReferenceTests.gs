@@ -1461,6 +1461,181 @@ public class Consumer {
         )
     }
 
+    @Fact
+    func ConstrainedInstanceMethod_IncompatibleArgs_AllowsSameNamedExtension() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func IncompatibleArgAllowsExtension(h Holder) int32 -> h.ConstrainedWithStr[string](5)
+
+    public func MatchingArgReportsMissingConstraint(h Holder) int32 -> h.ConstrainedWithStr[string]("ok")
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ConstrainedIncompatArg.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let error = Assert.Single(errors)
+        Assert.Equal("GS0647", error.Id)
+        Assert.Equal(5, error.Location.StartLine)
+        Assert.Contains("BaseOptions", error.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", error.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func PerDeclaringAssemblyFriendVisibility_DoesNotGrantFriendAccessToUnfriendlyBase() {
+        let (depPath, _) = BuildTwoAssemblyFixture(scratchDir)
+        let bclReferences = ReferenceResolver
+            .HostTrustedPlatformAssemblyPaths()
+            .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+            .ToArray()
+        let unfriendlyBasePath = Path.Combine(scratchDir, "UnfriendlyBase6425.dll")
+        let unfriendlyComp = CSharpCompilation.Create(
+            "UnfriendlyBase6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`using MissingDep;
+namespace CrossFriend {
+    public class BaseWithInternal {
+        internal SyntaxToken M() => default;
+    }
+}`)},
+            bclReferences.Append(MetadataReference.CreateFromFile(depPath)),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let s = File.Create(unfriendlyBasePath)
+            let r = unfriendlyComp.Emit(s)
+            Assert.True(r.Success, string.Join(Environment.NewLine, r.Diagnostics))
+        }
+        let friendlyLeafPath = Path.Combine(scratchDir, "FriendlyLeaf6425.dll")
+        let friendlyComp = CSharpCompilation.Create(
+            "FriendlyLeaf6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("FriendConsumer6425")]
+namespace CrossFriend {
+    public sealed class FriendlyLeaf : BaseWithInternal { }
+    public static class FriendlyLeafExtensions {
+        public static int M(this FriendlyLeaf l) => 1;
+    }
+}`)},
+            bclReferences.Append(MetadataReference.CreateFromFile(unfriendlyBasePath)),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let s = File.Create(friendlyLeafPath)
+            let r = friendlyComp.Emit(s)
+            Assert.True(r.Success, string.Join(Environment.NewLine, r.Diagnostics))
+        }
+        let source = `import CrossFriend
+
+public class Consumer {
+    public func Call(leaf FriendlyLeaf) int32 -> leaf.M()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{unfriendlyBasePath, friendlyLeafPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "CrossFriendCheck.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true, AssemblyName = "FriendConsumer6425"}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Empty(errors)
+    }
+
+    @Fact
+    func FriendInternalPropFieldShadow_AndCrossKindPropertyOverFieldBarrier_ReportGS0647() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func ReadInternalProp(leaf PropFieldLeaf) object -> leaf.InternalProp
+
+    public func ReadInternalField(leaf PropFieldLeaf) object -> leaf.InternalField
+
+    public func ReadFieldHiddenByProp(leaf PropFieldLeaf) object -> leaf.FieldHiddenByProp
+
+    public func WriteFieldHiddenByProp(leaf PropFieldLeaf) {
+        leaf.FieldHiddenByProp = 1
+    }
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let friendTree = GSharpSyntaxTree.Parse(SourceText.From(source, "FriendPropFieldBarriers.gs"))
+        let friendComp = GSharpCompilation(resolver, friendTree){IsLibrary = true, AssemblyName = "FriendConsumer6425"}
+        let friendErrors = friendComp.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(4, friendErrors.Length)
+        Assert.All(
+            friendErrors,
+            (d GSharpDiagnostic) -> {
+                Assert.Equal("GS0647", d.Id)
+                Assert.Contains("SyntaxToken", d.Message, StringComparison.Ordinal)
+            }
+        )
+        let nonFriendTree = GSharpSyntaxTree.Parse(SourceText.From(source, "NonFriendPropFieldBarriers.gs"))
+        let nonFriendComp = GSharpCompilation(resolver, nonFriendTree){
+            IsLibrary = true,
+            AssemblyName = "NonFriendConsumer6425"
+        }
+        let nonFriendErrors = nonFriendComp.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(2, nonFriendErrors.Length)
+        Assert.Contains(nonFriendErrors, (d GSharpDiagnostic) -> d.Location.StartLine == 7 && d.Id == "GS0647")
+        Assert.Contains(nonFriendErrors, (d GSharpDiagnostic) -> d.Location.StartLine == 10 && d.Id == "GS0647")
+    }
+
+    @Fact
+    func MoreSpecificUnavailableOverload_ReportsGS0647_InsteadOfSilentlyBindingObjectOverload() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func InstanceStringCallsMissing(h OverloadPriorityHost) object -> h.M("x")
+
+    public func InstanceIntBindsObject(h OverloadPriorityHost) int32 -> h.M(42)
+
+    public func StaticStringCallsMissing() object -> OverloadPriorityHost.SM("x")
+
+    public func StaticIntBindsObject() int32 -> OverloadPriorityHost.SM(42)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "OverloadPriorityMissing.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(2, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 3 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 7 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
+    @Fact
+    func PrivateUnavailableIndexerShadow_DoesNotHideAccessibleBaseIndexerForFriendConsumer() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func PrivateShadowLeavesBaseIndexer(leaf PrivateIndexerLeaf) int32 -> leaf[0]
+
+    public func InternalShadowBlocksBaseIndexer(leaf InternalIndexerLeaf) object -> leaf[0]
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "PrivateVsInternalIndexer.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true, AssemblyName = "FriendConsumer6425"}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let error = Assert.Single(errors)
+        Assert.Equal("GS0647", error.Id)
+        Assert.Equal(5, error.Location.StartLine)
+        Assert.Contains("SyntaxToken", error.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", error.Message, StringComparison.Ordinal)
+    }
+
     shared {
         private func BuildTwoAssemblyFixture(directory string)(DepPath string, RefPath string) {
             let bclReferences = ReferenceResolver
@@ -1554,11 +1729,32 @@ namespace DirectRef {
         public int P { get; set; }
         public int F;
         public int PrivHidden => 1;
+        public int InternalProp { get; set; }
+        public int InternalField;
+        public int FieldHiddenByProp;
     }
     public sealed class PropFieldLeaf : PropFieldBase {
         public new SyntaxToken P { get; set; }
         public new SyntaxToken F;
         private new SyntaxToken PrivHidden => default;
+        internal new SyntaxToken InternalProp { get; set; }
+        internal new SyntaxToken InternalField;
+        public new SyntaxToken FieldHiddenByProp { get; set; }
+    }
+    public sealed class OverloadPriorityHost {
+        public int M(object x) => 1;
+        public SyntaxToken M(string s) => default;
+        public static int SM(object x) => 1;
+        public static SyntaxToken SM(string s) => default;
+    }
+    public class IndexerBase {
+        public int this[int i] => i;
+    }
+    public sealed class PrivateIndexerLeaf : IndexerBase {
+        private new SyntaxToken this[int i] => default;
+    }
+    public sealed class InternalIndexerLeaf : IndexerBase {
+        internal new SyntaxToken this[int i] => default;
     }
     public class GenericShadowBase<T> {
         public int M(T x) => 1;
@@ -1589,6 +1785,7 @@ namespace DirectRef {
         public Holder() { }
         public static int ConstrainedStatic<T>() where T : BaseOptions => 1;
         public int ConstrainedInstance<T>() where T : BaseOptions => 2;
+        public int ConstrainedWithStr<T>(string s) where T : BaseOptions => 3;
         public static T EchoStatic<T>(T value) => value;
         public T EchoInstance<T>(T value) => value;
         public static int TakeClass<T>() where T : class => 1;
@@ -1635,6 +1832,7 @@ namespace DirectRef {
         public static SyntaxToken ReadLong(this Holder h, long n) => default;
         public static SyntaxToken ReadParamsLong(this Holder h, params long[] values) => default;
         public static int ConstrainedInstance<T>(this Holder h) => 99;
+        public static int ConstrainedWithStr<T>(this Holder h, int n) => n;
         public static SyntaxToken ReadDependentTuple<T, U>(this System.Tuple<T, U> pair) where T : U => default;
         public static int TakeClassExt<T>(this Holder h) where T : class => 3;
         public static T Echo<T>(this T value) => value;
