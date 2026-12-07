@@ -1898,6 +1898,94 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         )
     }
 
+    /// Guard (#6426 review round 7, findings 1, 2 & 3):
+    /// 1) `SetSpeculativeTreeAlias` and referencing-tree state stop at `CreateBodyPassBoundaryScope`
+    ///    without leaking into the shared declaration scope or a sibling pass.
+    /// 2) Removing a call to an imported suspending function (which reported `GS0558` without any
+    ///    source function suspending) clears `GS0558` on the next prefix cut instead of replaying stale
+    ///    `baseDelta.SuspensionDiagnostics`.
+    /// 3) `SyntaxTreeDeclarationScan` inspects owner annotations via `DiagnosticSuppressionMap.GetAnnotations`
+    ///    so block-level `@If` / `@DefineSymbol` / `@UndefineSymbol` annotations are never missed.
+    @Fact
+    func PassBoundaryTreeAlias_SuspensionDiagnosticClear_AndBlockConditionalScan_PreserveCorrectness() {
+        // 1. Speculative tree alias & referencing-tree isolation across CreateBodyPassBoundaryScope.
+        let root = BoundScope(parent: nil)
+        let sharedDecl = BoundScope(root)
+        let pass1 = sharedDecl.CreateBodyPassBoundaryScope()
+        let pass2 = sharedDecl.CreateBodyPassBoundaryScope()
+        let oldTree = SyntaxTree.Parse(SourceText.From("package S\nfunc F() int32 -> 1\n", "a.gs"))
+        let newTree = SyntaxTree.Parse(SourceText.From("package S\nfunc F() int32 -> 2\n", "a.gs"))
+        pass1.SetSpeculativeTreeAlias(newTree, oldTree)
+        let prev1 = pass1.SetCurrentReferencingSyntaxTree(newTree)
+        Assert.Same(oldTree, pass1.GetCurrentReferencingSyntaxTreeForCache())
+        pass1.SetCurrentReferencingSyntaxTree(prev1)
+        // Sibling pass over the same cached declaration scope must NOT see pass1's speculative alias.
+        let prev2 = pass2.SetCurrentReferencingSyntaxTree(newTree)
+        Assert.Same(newTree, pass2.GetCurrentReferencingSyntaxTreeForCache())
+        pass2.SetCurrentReferencingSyntaxTree(prev2)
+
+        // 2. Removing a call to an imported suspending function (which reported `GS0558` without any
+        // source function suspending) must clear `GS0558` on the next prefix cut rather than replaying
+        // stale `baseDelta.SuspensionDiagnostics`.
+        let libSrc = "package SuspLib\n\npublic suspend func Imp() int32 {\n    return 1\n}\n"
+        let libTree = SyntaxTree.Parse(SourceText.From(libSrc, "susplib.gs"))
+        let libComp = Compilation(libTree){IsLibrary = true, AssemblyName = "SuspLib6426"}
+        let libPath = Path.Combine(AppContext.BaseDirectory, "SuspLib6426_" + Guid.NewGuid().ToString("N") + ".dll")
+        try {
+            let libPe = MemoryStream()
+            Assert.True(libComp.Emit(libPe).Success)
+            File.WriteAllBytes(libPath, libPe.ToArray())
+            using let suspRefs = ReferenceResolver.WithRuntimeReferences([]string{libPath})
+
+            let suspPrefix = "package SuspP\n\nimport SuspLib\n\npublic open class Reader {\n    public open func Read() int32 {\n"
+            let suspTail = "    }\n}\n"
+            let suspSrc1 = suspPrefix + "        return Imp()\n" + suspTail
+            let suspSrc2 = suspPrefix + "        return 0\n" + suspTail
+            let suspBase = SyntaxTree.Parse(SourceText.From(suspSrc1, "susp.gs"))
+            let suspComp = Compilation(suspRefs, suspBase){IsLibrary = true, IncrementalBodyReuse = true}
+            let _ = suspComp.GetDiagnostics()
+            let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+            let suspT1 = SyntaxTree.Parse(SourceText.From(suspSrc1, "susp.gs"))
+            let suspCut1 = suspSrc1.IndexOf("Imp()", StringComparison.Ordinal) + "Imp()".Length
+            let suspR1 = suspComp.Fork(suspBase, suspT1).BindPrefix(suspT1, suspCut1, options)
+            Assert.Contains(suspR1.Diagnostics, (d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0558")
+
+            let suspT2 = SyntaxTree.Parse(SourceText.From(suspSrc2, "susp.gs"))
+            let suspCut2 = suspSrc2.IndexOf("return 0", StringComparison.Ordinal) + "return 0".Length
+            let suspFork2 = suspComp.Fork(suspBase, suspT2)
+            let suspR2 = suspFork2.BindPrefix(suspT2, suspCut2, options, suspR1, CancellationToken.None)
+            let suspFresh2 = suspFork2.BindPrefix(suspT2, suspCut2, options)
+            Assert.Equal(DescribeResult(suspFresh2), DescribeResult(suspR2))
+            Assert.DoesNotContain(suspR2.Diagnostics, (d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0558")
+        } finally {
+            if File.Exists(libPath) {
+                File.Delete(libPath)
+            }
+        }
+
+        // 3. Block-level `@If` and `@DefineSymbol` annotations must be detected by SyntaxTreeDeclarationScan.
+        let blockIfTree = SyntaxTree.Parse(
+            SourceText.From(
+                "package BlkP\n\nfunc F() int32 {\n    @If(@defined(\"FLAG\")) {\n        return 1\n    }\n    return 0\n}\n",
+                "blk_if.gs"
+            )
+        )
+        let blockIfScan = SyntaxTreeDeclarationScan.Get(blockIfTree)
+        blockIfScan.EnsureBodyFacts()
+        Assert.True(blockIfScan.HasConditionalInclusion)
+        Assert.True(blockIfScan.HasConditionalCompilationAnnotation)
+
+        let blockDefTree = SyntaxTree.Parse(
+            SourceText.From(
+                "package BlkP\n\nfunc F() int32 {\n    @DefineSymbol(\"LOCAL_FLAG\") {\n        return 1\n    }\n    return 0\n}\n",
+                "blk_def.gs"
+            )
+        )
+        let blockDefScan = SyntaxTreeDeclarationScan.Get(blockDefTree)
+        blockDefScan.EnsureBodyFacts()
+        Assert.True(blockDefScan.HasConditionalCompilationAnnotation)
+    }
+
     private func DescribeResult(result PrefixBindResult) string {
         let sb = StringBuilder()
         sb.Append("D=").Append(result.Diagnostics.Length).Append('\n')

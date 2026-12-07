@@ -379,6 +379,7 @@ partial class Binder {
             }
             if baseDelta.HasNullableSpecializationDuplicates ||
                 !baseDelta.FixedPhaseDiagnosticsByOrder.IsEmpty ||
+                !baseDelta.SuspensionDiagnostics.IsDefaultOrEmpty ||
                 !baseDelta.ManagedRefNonBodyDiagnostics.IsDefaultOrEmpty ||
                 !baseDelta.RefStructNonBodyDiagnostics.IsDefaultOrEmpty ||
                 !baseDelta.CompilerFeatureDeclDiagnostics.IsDefaultOrEmpty ||

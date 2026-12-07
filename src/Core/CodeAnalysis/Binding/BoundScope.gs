@@ -2653,7 +2653,7 @@ partial class BoundScope {
     /// @param tree The syntax tree to make ambient for lookup, or `null` to clear it.
     /// @returns The previous ambient referencing syntax tree.
     internal func SetCurrentReferencingSyntaxTree(tree SyntaxTree?) SyntaxTree? {
-        if Parent != nil {
+        if Parent != nil && !perPassStateBoundary {
             return Parent.SetCurrentReferencingSyntaxTree(tree)
         }
         let previous = currentReferencingSyntaxTree.Value
@@ -2676,7 +2676,7 @@ partial class BoundScope {
     /// the imports and declarations of a file (ADR-0227 D4, issue #6128). Only a speculative body pass,
     /// whose symbols belong to the tree before the edit, sets it.
     internal func SetSpeculativeTreeAlias(editedTree SyntaxTree, declaringTree SyntaxTree) {
-        if Parent != nil {
+        if Parent != nil && !perPassStateBoundary {
             Parent.SetSpeculativeTreeAlias(editedTree, declaringTree)
             return
         }
@@ -2859,7 +2859,7 @@ partial class BoundScope {
     /// (cref:SetCurrentReferencingSyntaxTree), or `null`
     /// when none is set (no per-file import restriction available; the
     /// import-based disambiguation this fix adds simply does not fire).
-    private func GetCurrentReferencingSyntaxTree() SyntaxTree? -> if Parent != nil {
+    private func GetCurrentReferencingSyntaxTree() SyntaxTree? -> if Parent != nil && !perPassStateBoundary {
         Parent.GetCurrentReferencingSyntaxTree()
     } else {
         currentReferencingSyntaxTree.Value

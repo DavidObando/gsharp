@@ -67,6 +67,32 @@ internal sealed class SyntaxTreeDeclarationScan {
         pending.Push(tree.Root)
         while pending.Count > 0 {
             let node = pending.Pop()
+            let ownerAnnotations = if node is CompilationUnitSyntax unit {
+                unit.FileAttributes
+            } else {
+                GSharp.Core.CodeAnalysis.Analyzers.DiagnosticSuppressionMap.GetAnnotations(node)
+            }
+            if !ownerAnnotations.IsDefaultOrEmpty {
+                for annotation in ownerAnnotations {
+                    if ConditionalCompilationMap.IsIf(annotation) {
+                        HasConditionalInclusion = true
+                        HasConditionalCompilationAnnotation = true
+                    } else if ConditionalCompilationMap.IsIntrinsic(annotation) ||
+                        annotation.Target?.KindIdentifier.ValueText == "file" {
+                        HasConditionalCompilationAnnotation = true
+                    }
+                }
+                if !HasConditionalCompilationAnnotation &&
+                    (
+                    node is TupleDeconstructionStatementSyntax or
+                        NamedDeconstructionStatementSyntax or
+                        MultiAssignmentStatementSyntax or
+                        PropertyAccessorSyntax or
+                        EventAccessorSyntax
+                ) {
+                    HasConditionalCompilationAnnotation = true
+                }
+            }
             if node is AnnotationSyntax annotation {
                 if ConditionalCompilationMap.IsIf(annotation) {
                     HasConditionalInclusion = true
@@ -75,17 +101,6 @@ internal sealed class SyntaxTreeDeclarationScan {
                     annotation.Target?.KindIdentifier.ValueText == "file" {
                     HasConditionalCompilationAnnotation = true
                 }
-            }
-            if !HasConditionalCompilationAnnotation &&
-                (
-                node is TupleDeconstructionStatementSyntax or
-                    NamedDeconstructionStatementSyntax or
-                    MultiAssignmentStatementSyntax or
-                    PropertyAccessorSyntax or
-                    EventAccessorSyntax
-            ) &&
-                !GSharp.Core.CodeAnalysis.Analyzers.DiagnosticSuppressionMap.GetAnnotations(node).IsDefaultOrEmpty {
-                HasConditionalCompilationAnnotation = true
             }
             if node is AnonymousClassExpressionSyntax anonymous {
                 if anonymous.HasBaseType {
