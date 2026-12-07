@@ -705,7 +705,9 @@ partial class Binder {
                 whenTrueSyntax ExpressionSyntax,
                 whenFalseSyntax ExpressionSyntax
             ) -> expressions.BindConditionalRefParts(conditionSyntax, whenTrueSyntax, whenFalseSyntax),
-            (syntax SyntaxNode, path AccessPath) -> Statements.WasNarrowedBeforeBackwardJump(syntax, path)
+            (syntax SyntaxNode, path AccessPath) -> Statements.WasNarrowedBeforeBackwardJump(syntax, path),
+            (declaringType Type?, receiver BoundExpression?) ->
+            expressions.IsFamilyAccessibleClrMember(declaringType, receiver)
         )
         // statements/declarations still reference this.expressions through
         // the callbacks above; expressions is wired last so its constructor

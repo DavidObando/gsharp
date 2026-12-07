@@ -90,6 +90,7 @@ internal class ConversionClassifier {
     private var leaveTupleConversion(() -> void)?
     private var rebindTupleElement((BoundExpression, ExpressionSyntax) -> BoundExpression)?
     private var wasNarrowedBeforeBackwardJump((SyntaxNode, AccessPath) -> bool)?
+    private var isFamilyAccessibleClrMember((Type?, BoundExpression?) -> bool)?
     private var bindConditionalRefParts(
         (ExpressionSyntax, ExpressionSyntax, ExpressionSyntax) -> (
             Condition BoundExpression,
@@ -110,7 +111,8 @@ internal class ConversionClassifier {
             WhenTrue BoundExpression,
             WhenFalse BoundExpression
         ),
-        wasNarrowedBeforeBackwardJump(SyntaxNode, AccessPath) -> bool
+        wasNarrowedBeforeBackwardJump(SyntaxNode, AccessPath) -> bool,
+        isFamilyAccessibleClrMember((Type?, BoundExpression?) -> bool)? = nil
     ) {
         this.expressionNarrowingVersion = expressionNarrowingVersion
         this.onConversionBound = onConversionBound
@@ -120,6 +122,7 @@ internal class ConversionClassifier {
         this.rebindTupleElement = rebindTupleElement
         this.bindConditionalRefParts = bindConditionalRefParts
         this.wasNarrowedBeforeBackwardJump = wasNarrowedBeforeBackwardJump
+        this.isFamilyAccessibleClrMember = isFamilyAccessibleClrMember
     }
 
     internal func ResolveReboundSibling(expression BoundExpression) BoundExpression {
@@ -3605,26 +3608,66 @@ internal class ConversionClassifier {
                     }
                 }
             }
+            let canAccessInternals = (t Type?) -> t != nil && binderCtx.CanAccessInternalMembers(t.Assembly)
+            let canAccessProtected = (t Type?) -> t != nil && isFamilyAccessibleClrMember?.Invoke(
+                t,
+                group.Receiver
+            ) == true
+            let methodGroupReceiverClr Type? = group.Receiver?.Type?.ClrType ?? group.DeclaringType
             if resolvedMethod != nil {
-                if !closesExtensionReceiver &&
-                    group.DeclaringType != nil &&
-                    MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
-                    group.DeclaringType,
-                    group.MethodName,
-                    isStatic: resolvedMethod.IsStatic,
-                    binderCtx.References,
-                    out var missingGroupRef,
-                    canAccessInternalsOf: (t Type?) -> t != nil && binderCtx.CanAccessInternalMembers(t.Assembly),
-                    callArgCount: invokeParameterTypes.Length,
-                    checkHierarchy: false,
-                    maxLevel: resolvedMethod.DeclaringType
-                ) {
-                    Diagnostics.ReportMissingAssemblyReference(
-                        diagnosticLocation,
-                        missingGroupRef.TypeName,
-                        missingGroupRef.AssemblyName
-                    )
-                    return BoundErrorExpression(nil)
+                if !closesExtensionReceiver {
+                    if group.DeclaringType != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                        group.DeclaringType,
+                        group.MethodName,
+                        isStatic: resolvedMethod.IsStatic,
+                        binderCtx.References,
+                        out var missingGroupRef,
+                        canAccessInternalsOf: canAccessInternals,
+                        canAccessProtectedOf: canAccessProtected,
+                        callArgCount: invokeParameterTypes.Length,
+                        checkHierarchy: false,
+                        maxLevel: resolvedMethod.DeclaringType
+                    ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            diagnosticLocation,
+                            missingGroupRef.TypeName,
+                            missingGroupRef.AssemblyName
+                        )
+                        return BoundErrorExpression(nil)
+                    }
+                } else {
+                    if methodGroupReceiverClr != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                        methodGroupReceiverClr,
+                        group.MethodName,
+                        isStatic: false,
+                        binderCtx.References,
+                        out var missingExtInstanceRef,
+                        canAccessInternalsOf: canAccessInternals,
+                        canAccessProtectedOf: canAccessProtected,
+                        callArgCount: invokeParameterTypes.Length,
+                        checkHierarchy: true
+                    ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            diagnosticLocation,
+                            missingExtInstanceRef.TypeName,
+                            missingExtInstanceRef.AssemblyName
+                        )
+                        return BoundErrorExpression(nil)
+                    }
+                    if memberLookup.TryFindMissingImportedExtensionMethod(
+                        methodGroupReceiverClr,
+                        group.MethodName,
+                        invokeParameterTypes.Length,
+                        explicitTypeArgCount: 0,
+                        out var missingExtGroupRef
+                    ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            diagnosticLocation,
+                            missingExtGroupRef.TypeName,
+                            missingExtGroupRef.AssemblyName
+                        )
+                        return BoundErrorExpression(nil)
+                    }
                 }
                 let resolved = BoundClrMethodGroupExpression(
                     group.Syntax,
@@ -3654,15 +3697,15 @@ internal class ConversionClassifier {
                 }
                 return resolved
             }
-            if !closesExtensionReceiver &&
-                group.DeclaringType != nil &&
-                MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
-                group.DeclaringType,
+            let failedGroupOwnerClr Type? = group.DeclaringType ?? methodGroupReceiverClr
+            if failedGroupOwnerClr != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                failedGroupOwnerClr,
                 group.MethodName,
                 isStatic: group.Receiver == nil,
                 binderCtx.References,
                 out var missingFailedGroupRef,
-                canAccessInternalsOf: (t Type?) -> t != nil && binderCtx.CanAccessInternalMembers(t.Assembly),
+                canAccessInternalsOf: canAccessInternals,
+                canAccessProtectedOf: canAccessProtected,
                 callArgCount: invokeParameterTypes.Length,
                 checkHierarchy: true
             ) {
@@ -3670,6 +3713,20 @@ internal class ConversionClassifier {
                     diagnosticLocation,
                     missingFailedGroupRef.TypeName,
                     missingFailedGroupRef.AssemblyName
+                )
+                return BoundErrorExpression(nil)
+            }
+            if group.Receiver != nil && memberLookup.TryFindMissingImportedExtensionMethod(
+                methodGroupReceiverClr,
+                group.MethodName,
+                invokeParameterTypes.Length,
+                explicitTypeArgCount: 0,
+                out var missingFailedExtGroupRef
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    diagnosticLocation,
+                    missingFailedExtGroupRef.TypeName,
+                    missingFailedExtGroupRef.AssemblyName
                 )
                 return BoundErrorExpression(nil)
             }

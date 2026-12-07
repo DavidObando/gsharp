@@ -902,6 +902,27 @@ internal partial class ExpressionBinder {
                     receiverClrType = resolvedImportedEventTarget?.ClrType
                 }
                 if eventInfo == nil {
+                    let derivedBaseClr Type? = boundReceiver?.Type?.ClrType ??
+                        (
+                        if boundReceiver?.Type is StructSymbol derivedStruct {
+                            GetInheritedClrBaseType(derivedStruct)
+                        } else {
+                            default(Type?)
+                        }
+                    )
+                    if boundReceiver != nil &&
+                        derivedBaseClr != nil &&
+                        TryReportMissingAssemblyReferenceForMember(
+                        eventNameSyntax.Location,
+                        derivedBaseClr,
+                        eventName,
+                        isStatic: false,
+                        checkHierarchy: false,
+                        canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, boundReceiver)
+                    ) {
+                        let _ = BindExpression(syntax.Value)
+                        return BoundErrorExpression(nil)
+                    }
                     if boundReceiver != nil &&
                         TryBindImportedExtensionPropertyCompoundAssignment(
                         boundReceiver,
@@ -1029,6 +1050,19 @@ internal partial class ExpressionBinder {
                 }
             }
             if eventInfo == nil {
+                if boundReceiver != nil &&
+                    receiverClrType != nil &&
+                    TryReportMissingAssemblyReferenceForMember(
+                    eventNameSyntax.Location,
+                    receiverClrType,
+                    eventName,
+                    isStatic: false,
+                    checkHierarchy: false,
+                    canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, boundReceiver)
+                ) {
+                    let _ = BindExpression(syntax.Value)
+                    return BoundErrorExpression(nil)
+                }
                 if boundReceiver != nil &&
                     TryBindImportedExtensionPropertyCompoundAssignment(
                     boundReceiver,

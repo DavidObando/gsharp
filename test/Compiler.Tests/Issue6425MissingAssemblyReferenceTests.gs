@@ -579,6 +579,59 @@ public shared class P {
         Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == 21)
     }
 
+    @Fact
+    func Round5Regressions_ClosedExtMethodGroup_ProtectedMethodGroup_InstanceCompound_AndPreExtHierarchy() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+
+import System
+import DirectRef
+
+public class SubInstProtected : ProtectedInstMid {
+    public func CaptureProtected() Func[int32] -> this.M
+}
+
+public shared class P {
+    public func ExtGroupBlockedByInstance(h InstanceVsExtHost) Func[int32] -> h.Read
+    public func ExtGroupUnshadowedArity(h InstanceVsExtHost) Func[int32, int32] -> h.Read
+    public func ExtGroupBlockedByUnavailableExt(h Holder) Func[object, int32] -> h.ExtGroupPair
+    public func OutsideProtectedMethodGroup(mid ProtectedInstMid) Func[int32] -> mid.M
+    public func InstanceCompoundBlocked(h InstanceExtPropHost) {
+        h.P += 1
+        h.P++
+    }
+    public func MissingBaseBeatsCompetingExtension() int32 -> DerivedOptions.Default.BaseMethod()
+    public func OwnMethodStillWorks() int32 -> DerivedOptions.Default.OwnMethod()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round5.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        // 0-based lines that MUST report GS0647:
+        // 6: this.M -> Func[int32] inside subclass
+        // 10: h.Read -> Func[int32] blocked by unavailable instance Read()
+        // 12: h.ExtGroupPair -> Func[object, int32] blocked by unavailable matching-arity extension
+        // 15: h.P += 1
+        // 16: h.P++
+        // 18: DerivedOptions.Default.BaseMethod() blocked by missing BaseOptions before competing extension
+        for expectedLine in[]int32{6, 10, 12, 15, 16, 18} {
+            Assert.Contains(
+                errors,
+                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == expectedLine && d.Message.Contains(
+                    "MissingDep6425",
+                    StringComparison.Ordinal
+                )
+            )
+        }
+        // Healthy lines must have ZERO errors (0-based lines 11, 13, 19).
+        for healthyLine in[]int32{11, 13, 19} {
+            Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == healthyLine)
+        }
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -748,6 +801,23 @@ namespace DirectRef {
     }
     public interface IMarker<T> { }
     public sealed class RecursiveNode<T> : IMarker<RecursiveNode<RecursiveNode<T>>> { }
+    public class ProtectedInstRoot {
+        public int M() => 1;
+    }
+    public class ProtectedInstMid : ProtectedInstRoot {
+        protected new SyntaxToken M() => default;
+    }
+    public sealed class InstanceExtPropHost {
+        public SyntaxToken P { get; set; }
+    }
+    public static class Round5Extensions {
+        public static int ExtGroupPair(this Holder h, object o) => 1;
+        public static SyntaxToken ExtGroupPair(this Holder h, string s) => default;
+        public static int BaseMethod(this DerivedOptions o) => 99;
+        extension(InstanceExtPropHost h) {
+            public int P { get => 1; set { } }
+        }
+    }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;
     }

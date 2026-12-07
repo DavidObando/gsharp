@@ -3515,7 +3515,7 @@ internal partial class ExpressionBinder {
     /// [`receiver`](paramref): an enclosing class derives from the declaring
     /// type and, for an instance member, the receiver is of that enclosing
     /// class (or a class derived from it), the C# CS1540 rule.
-    private func IsFamilyAccessibleClrMember(declaringType Type?, receiver BoundExpression?) bool {
+    internal func IsFamilyAccessibleClrMember(declaringType Type?, receiver BoundExpression?) bool {
         if declaringType == nil || (function != nil && AccessibilityChecker.NormalizeAccessContext(function) == nil) {
             return false
         }

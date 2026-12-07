@@ -4563,7 +4563,7 @@ internal partial class ExpressionBinder {
                 isStatic: false,
                 callArgCount: arguments.Length,
                 explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
-                checkHierarchy: false,
+                checkHierarchy: true,
                 canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, receiver!!)
             ) {
                 return BoundErrorExpression(ce)
