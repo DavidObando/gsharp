@@ -909,6 +909,16 @@ internal partial class ExpressionBinder {
                                 staticMethods
                             )
                         }
+                        if TryReportMissingAssemblyReferenceForMember(
+                            ne.IdentifierToken.Location,
+                            classSymbol.ClassType,
+                            ne.IdentifierToken.ValueText,
+                            isStatic: true,
+                            checkHierarchy: false,
+                            canAccessProtectedOf: classSymbol.IsFamilyAccessible
+                        ) {
+                            return BoundErrorExpression(nil)
+                        }
                         if TryBindImportedStaticExtensionPropertyRead(classSymbol, ne, out var staticExtProp) {
                             return staticExtProp
                         }
@@ -916,7 +926,8 @@ internal partial class ExpressionBinder {
                             ne.IdentifierToken.Location,
                             classSymbol.ClassType,
                             ne.IdentifierToken.ValueText,
-                            isStatic: true
+                            isStatic: true,
+                            canAccessProtectedOf: classSymbol.IsFamilyAccessible
                         ) {
                             return BoundErrorExpression(nil)
                         }
@@ -1454,7 +1465,8 @@ internal partial class ExpressionBinder {
                         ne.IdentifierToken.Location,
                         clrReceiverType,
                         memberName,
-                        isStatic: false
+                        isStatic: false,
+                        canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, receiver!!)
                     ) {
                         return BoundErrorExpression(nil)
                     }
@@ -1736,7 +1748,8 @@ internal partial class ExpressionBinder {
                 memberNameSyntax.Location,
                 receiver.Type?.ClrType,
                 memberName,
-                isStatic: false
+                isStatic: false,
+                canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, receiver)
             ) {
                 return
             }
@@ -1752,7 +1765,8 @@ internal partial class ExpressionBinder {
         callArgCount int32 = -1,
         explicitTypeArgCount int32 = 0,
         checkHierarchy bool = true,
-        maxLevel Type? = nil
+        maxLevel Type? = nil,
+        canAccessProtectedOf((Type?) -> bool)? = nil
     ) bool {
         if type != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
             type,
@@ -1761,6 +1775,7 @@ internal partial class ExpressionBinder {
             $scope.References,
             out var missing,
             canAccessInternalsOf: CanAccessInternalsOf,
+            canAccessProtectedOf: canAccessProtectedOf,
             callArgCount: callArgCount,
             explicitTypeArgCount: explicitTypeArgCount,
             checkHierarchy: checkHierarchy,

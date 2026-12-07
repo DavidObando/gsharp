@@ -49,6 +49,7 @@ internal shared class MissingAssemblyReferenceInspector {
         references ReferenceResolver?,
         out info MissingAssemblyReferenceInfo,
         canAccessInternalsOf((Type?) -> bool)? = nil,
+        canAccessProtectedOf((Type?) -> bool)? = nil,
         callArgCount int32 = -1,
         explicitTypeArgCount int32 = 0,
         checkHierarchy bool = true,
@@ -70,11 +71,13 @@ internal shared class MissingAssemblyReferenceInspector {
         let fastSkip = maxLevel != nil || !checkHierarchy
         for level in CollectHierarchyLevels(type, includeInterfaces, effectiveMaxLevel) {
             let allowInternal = canAccessInternalsOf?(level) ?? false
+            let allowProtected = canAccessProtectedOf?(level) ?? false
             if TryFindMissingDeclaredMemberReference(
                 level,
                 memberName,
                 isStatic,
                 allowInternal,
+                allowProtected,
                 references,
                 callArgCount,
                 explicitTypeArgCount,
@@ -167,7 +170,7 @@ internal shared class MissingAssemblyReferenceInspector {
         if holderType == nil || string.IsNullOrEmpty(methodName) {
             return false
         }
-        if !HasCachedUnavailableCallable(holderType, methodName, isStatic: true, allowInternal) {
+        if !HasCachedUnavailableCallable(holderType, methodName, isStatic: true, allowInternal, allowProtected: false) {
             return false
         }
         let def = UnwrapDefinition(holderType)
@@ -180,9 +183,9 @@ internal shared class MissingAssemblyReferenceInspector {
         try {
             for methodHandle in typeDef.GetMethods() {
                 let methodDef = reader.GetMethodDefinition(methodHandle)
-                if !reader.StringComparer.Equals(methodDef.Name, methodName) ||
+                if !MetadataMemberNameMatches(reader, holderType, methodDef.Name, methodName) ||
                     (methodDef.Attributes & MethodAttributes.Static) == 0 ||
-                    !IsMethodVisibleInMetadata(methodDef.Attributes, allowInternal) ||
+                    !IsMethodVisibleInMetadata(methodDef.Attributes, allowInternal, allowProtected: false) ||
                     !HasAttributeInMetadata(
                     reader,
                     methodDef.GetCustomAttributes(),
@@ -422,7 +425,26 @@ internal shared class MissingAssemblyReferenceInspector {
         return levels
     }
 
-    private func HasCachedUnavailableCallable(type Type, memberName string, isStatic bool, allowInternal bool) bool {
+    private func MetadataMemberNameMatches(
+        reader MetadataReader,
+        declaringType Type,
+        rawHandle StringHandle,
+        emittedName string
+    ) bool -> reader
+        .StringComparer
+        .Equals(rawHandle, emittedName) || ClrTypeUtilities.EmittedMemberNameMatchesRaw(
+        declaringType,
+        reader.GetString(rawHandle),
+        emittedName
+    )
+
+    private func HasCachedUnavailableCallable(
+        type Type,
+        memberName string,
+        isStatic bool,
+        allowInternal bool,
+        allowProtected bool
+    ) bool {
         let flags = ClrMemberVisibility.Widen(
             BindingFlags.Public | (
                 if isStatic {
@@ -431,20 +453,22 @@ internal shared class MissingAssemblyReferenceInspector {
                     BindingFlags.Instance
                 }
             ),
-            allowInternal
+            allowInternal || allowProtected
         )
         if string.Equals(memberName, ".ctor", StringComparison.Ordinal) {
             for c in ClrTypeUtilities.GetUnavailableDeclaredConstructors(type, flags) {
-                if ClrMemberVisibility.IsVisible(c, allowInternal) {
+                if ClrMemberVisibility.IsVisible(c, allowInternal) ||
+                    (allowProtected && ClrMemberVisibility.IsVisibleFromDerived(c, allowInternal)) {
                     return true
                 }
             }
             return false
         }
         for m in ClrTypeUtilities.GetUnavailableDeclaredMethods(type, flags) {
-            if ClrTypeUtilities.EmittedMemberNameMatches(m, memberName) && ClrMemberVisibility.IsVisible(
-                m,
-                allowInternal
+            if ClrTypeUtilities.EmittedMemberNameMatches(m, memberName) &&
+                (
+                ClrMemberVisibility.IsVisible(m, allowInternal) ||
+                    (allowProtected && ClrMemberVisibility.IsVisibleFromDerived(m, allowInternal))
             ) {
                 return true
             }
@@ -457,6 +481,7 @@ internal shared class MissingAssemblyReferenceInspector {
         memberName string,
         isStatic bool,
         allowInternal bool,
+        allowProtected bool,
         references ReferenceResolver?,
         callArgCount int32,
         explicitTypeArgCount int32,
@@ -466,7 +491,7 @@ internal shared class MissingAssemblyReferenceInspector {
         info = default(MissingAssemblyReferenceInfo)
         if fastSkipByCache &&
             callArgCount >= 0 &&
-            !HasCachedUnavailableCallable(level, memberName, isStatic, allowInternal) {
+            !HasCachedUnavailableCallable(level, memberName, isStatic, allowInternal, allowProtected) {
             return false
         }
         if !TryOpenTypeDefinition(UnwrapDefinition(level), out var peReader, out var reader, out var typeDef) {
@@ -479,9 +504,15 @@ internal shared class MissingAssemblyReferenceInspector {
                 for propHandle in typeDef.GetProperties() {
                     let propDef = reader.GetPropertyDefinition(propHandle)
                     let accessors = propDef.GetAccessors()
-                    if !reader.StringComparer.Equals(propDef.Name, memberName) ||
+                    if !MetadataMemberNameMatches(reader, level, propDef.Name, memberName) ||
                         !AccessorsMatchStatic(reader, accessors.Getter, accessors.Setter, isStatic) ||
-                        !AreAccessorsVisibleInMetadata(reader, accessors.Getter, accessors.Setter, allowInternal) {
+                        !AreAccessorsVisibleInMetadata(
+                        reader,
+                        accessors.Getter,
+                        accessors.Setter,
+                        allowInternal,
+                        allowProtected
+                    ) {
                         continue
                     }
                     try {
@@ -493,9 +524,9 @@ internal shared class MissingAssemblyReferenceInspector {
                 }
                 for fieldHandle in typeDef.GetFields() {
                     let fieldDef = reader.GetFieldDefinition(fieldHandle)
-                    if !reader.StringComparer.Equals(fieldDef.Name, memberName) ||
+                    if !MetadataMemberNameMatches(reader, level, fieldDef.Name, memberName) ||
                         ((fieldDef.Attributes & FieldAttributes.Static) != 0) != isStatic ||
-                        !IsFieldVisibleInMetadata(fieldDef.Attributes, allowInternal) {
+                        !IsFieldVisibleInMetadata(fieldDef.Attributes, allowInternal, allowProtected) {
                         continue
                     }
                     try {
@@ -511,9 +542,9 @@ internal shared class MissingAssemblyReferenceInspector {
             }
             for methodHandle in typeDef.GetMethods() {
                 let methodDef = reader.GetMethodDefinition(methodHandle)
-                if !reader.StringComparer.Equals(methodDef.Name, memberName) ||
+                if !MetadataMemberNameMatches(reader, level, methodDef.Name, memberName) ||
                     ((methodDef.Attributes & MethodAttributes.Static) != 0) != isStatic ||
-                    !IsMethodVisibleInMetadata(methodDef.Attributes, allowInternal) {
+                    !IsMethodVisibleInMetadata(methodDef.Attributes, allowInternal, allowProtected) {
                     continue
                 }
                 if TryInspectMethodMissingAndArity(
@@ -533,9 +564,15 @@ internal shared class MissingAssemblyReferenceInspector {
                 for eventHandle in typeDef.GetEvents() {
                     let eventDef = reader.GetEventDefinition(eventHandle)
                     let accessors = eventDef.GetAccessors()
-                    if !reader.StringComparer.Equals(eventDef.Name, memberName) ||
+                    if !MetadataMemberNameMatches(reader, level, eventDef.Name, memberName) ||
                         !AccessorsMatchStatic(reader, accessors.Adder, accessors.Remover, isStatic) ||
-                        !AreAccessorsVisibleInMetadata(reader, accessors.Adder, accessors.Remover, allowInternal) {
+                        !AreAccessorsVisibleInMetadata(
+                        reader,
+                        accessors.Adder,
+                        accessors.Remover,
+                        allowInternal,
+                        allowProtected
+                    ) {
                         continue
                     }
                     if TryInspectEntityHandle(reader, eventDef.Type, references, out info) {
@@ -1142,27 +1179,48 @@ internal shared class MissingAssemblyReferenceInspector {
         return false
     }
 
-    private func IsMethodVisibleInMetadata(attrs MethodAttributes, allowInternal bool) bool {
+    private func IsMethodVisibleInMetadata(attrs MethodAttributes, allowInternal bool, allowProtected bool) bool {
         let access = attrs & MethodAttributes.MemberAccessMask
         return access == MethodAttributes.Public ||
-            (allowInternal && (access == MethodAttributes.Assembly || access == MethodAttributes.FamORAssem))
+            (allowInternal && (access == MethodAttributes.Assembly || access == MethodAttributes.FamORAssem)) ||
+            (
+            allowProtected &&
+                (
+                access == MethodAttributes.Family ||
+                    access == MethodAttributes.FamORAssem ||
+                    (allowInternal && access == MethodAttributes.FamANDAssem)
+            )
+        )
     }
 
-    private func IsFieldVisibleInMetadata(attrs FieldAttributes, allowInternal bool) bool {
+    private func IsFieldVisibleInMetadata(attrs FieldAttributes, allowInternal bool, allowProtected bool) bool {
         let access = attrs & FieldAttributes.FieldAccessMask
         return access == FieldAttributes.Public ||
-            (allowInternal && (access == FieldAttributes.Assembly || access == FieldAttributes.FamORAssem))
+            (allowInternal && (access == FieldAttributes.Assembly || access == FieldAttributes.FamORAssem)) ||
+            (
+            allowProtected &&
+                (
+                access == FieldAttributes.Family ||
+                    access == FieldAttributes.FamORAssem ||
+                    (allowInternal && access == FieldAttributes.FamANDAssem)
+            )
+        )
     }
 
     private func AreAccessorsVisibleInMetadata(
         reader MetadataReader,
         first MethodDefinitionHandle,
         second MethodDefinitionHandle,
-        allowInternal bool
+        allowInternal bool,
+        allowProtected bool
     ) bool -> (
-        !first.IsNil && IsMethodVisibleInMetadata(reader.GetMethodDefinition(first).Attributes, allowInternal)
+        !first.IsNil &&
+            IsMethodVisibleInMetadata(reader.GetMethodDefinition(first).Attributes, allowInternal, allowProtected)
     ) ||
-        (!second.IsNil && IsMethodVisibleInMetadata(reader.GetMethodDefinition(second).Attributes, allowInternal))
+        (
+        !second.IsNil &&
+            IsMethodVisibleInMetadata(reader.GetMethodDefinition(second).Attributes, allowInternal, allowProtected)
+    )
 
     private func AccessorsMatchStatic(
         reader MetadataReader,

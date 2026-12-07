@@ -1130,6 +1130,16 @@ internal partial class ExpressionBinder {
             // through the declaring type's name, as in C#.
             importedClass = WithFamilyAccess(importedClass)
             if !importedClass.TryLookupMember(syntax.FieldIdentifier.ValueText, ne: nil, out var staticMember) {
+                if TryReportMissingAssemblyReferenceForMember(
+                    syntax.FieldIdentifier.Location,
+                    importedClass.ClassType,
+                    syntax.FieldIdentifier.ValueText,
+                    isStatic: true,
+                    checkHierarchy: false,
+                    canAccessProtectedOf: importedClass.IsFamilyAccessible
+                ) {
+                    return BoundErrorExpression(nil)
+                }
                 if TryBindImportedStaticExtensionPropertyAssignment(
                     importedClass,
                     syntax.FieldIdentifier,
@@ -1143,7 +1153,8 @@ internal partial class ExpressionBinder {
                     syntax.FieldIdentifier.Location,
                     importedClass.ClassType,
                     syntax.FieldIdentifier.ValueText,
-                    isStatic: true
+                    isStatic: true,
+                    canAccessProtectedOf: importedClass.IsFamilyAccessible
                 ) {
                     return BoundErrorExpression(nil)
                 }
@@ -1342,7 +1353,8 @@ internal partial class ExpressionBinder {
                     syntax.FieldIdentifier.Location,
                     clrReceiverType,
                     fieldName,
-                    isStatic: false
+                    isStatic: false,
+                    canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, assignmentReceiver)
                 ) {
                     let _ = BindExpression(syntax.Value)
                     return BoundErrorExpression(nil)
@@ -5465,7 +5477,8 @@ internal partial class ExpressionBinder {
                     syntax.FieldIdentifier.Location,
                     clrReceiverType,
                     fieldName,
-                    isStatic: false
+                    isStatic: false,
+                    canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, receiver)
                 ) {
                     let _ = BindExpression(syntax.Value)
                     return BoundErrorExpression(nil)
@@ -5899,6 +5912,16 @@ internal partial class ExpressionBinder {
                     staticContainerType: constructedImported.SymbolicReceiver
                 )
             }
+            if TryReportMissingAssemblyReferenceForMember(
+                syntax.FieldIdentifier.Location,
+                constructedImported.ClassType,
+                fieldName,
+                isStatic: true,
+                checkHierarchy: false,
+                canAccessProtectedOf: constructedImported.IsFamilyAccessible
+            ) {
+                return BoundErrorExpression(nil)
+            }
             if TryBindImportedStaticExtensionPropertyAssignment(
                 constructedImported,
                 syntax.FieldIdentifier,
@@ -5907,6 +5930,15 @@ internal partial class ExpressionBinder {
                 out var constructedStaticExtWrite
             ) {
                 return constructedStaticExtWrite
+            }
+            if TryReportMissingAssemblyReferenceForMember(
+                syntax.FieldIdentifier.Location,
+                constructedImported.ClassType,
+                fieldName,
+                isStatic: true,
+                canAccessProtectedOf: constructedImported.IsFamilyAccessible
+            ) {
+                return BoundErrorExpression(nil)
             }
         }
         let importedTargetType = constructedImported?.ConstructedReceiver ?? constructedImported?.SymbolicReceiver

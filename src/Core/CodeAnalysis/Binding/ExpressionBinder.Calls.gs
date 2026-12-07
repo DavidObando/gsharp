@@ -1506,6 +1506,18 @@ internal partial class ExpressionBinder {
     ) bool {
         var conversionTarget = conversionTarget
         if noApplicableOverload &&
+            conversionTarget?.ClrType is {} failedCtorClr &&
+            TryReportMissingAssemblyReferenceForMember(
+            syntax.Identifier.Location,
+            failedCtorClr,
+            ".ctor",
+            isStatic: false,
+            callArgCount: syntax.Arguments.Count
+        ) {
+            result = BoundErrorExpression(syntax)
+            return true
+        }
+        if noApplicableOverload &&
             syntax.Arguments.Count == 1 &&
             boundArguments.Length == 1 &&
             conversionTarget != nil {
@@ -1574,18 +1586,6 @@ internal partial class ExpressionBinder {
                 )
                 return true
             }
-        }
-        if noApplicableOverload &&
-            conversionTarget?.ClrType is {} failedCtorClr &&
-            TryReportMissingAssemblyReferenceForMember(
-            syntax.Identifier.Location,
-            failedCtorClr,
-            ".ctor",
-            isStatic: false,
-            callArgCount: syntax.Arguments.Count
-        ) {
-            result = BoundErrorExpression(syntax)
-            return true
         }
         if syntax.TypeArgumentList == nil {
             result = nil

@@ -428,6 +428,62 @@ public shared class P {
         Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 9 && d.Id != "GS0647")
     }
 
+    @Fact
+    func Round2Regressions_ObjectCtor_StaticExtBarrier_GenericHostConstraint_KeywordNames_AndProtectedStatic() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+
+import DirectRef
+
+public class SubProtected : ProtectedMid {
+    public func CallProtectedStatic() object -> ProtectedMid.M()
+}
+
+public shared class P {
+    public func ObjectOptionalCtor(obj object) object -> ObjectOptionalMissingCtor(obj)
+    public func StaticExtReadBlocked() object -> StaticExtHost.P
+    public func StaticExtWriteBlocked() {
+        StaticExtHost.P = nil
+    }
+    public func GenericStaticExtWriteBlocked() {
+        GenericStaticExtHost[int32].P = nil
+    }
+    public func GenericHostMissingConstraint(h GenericConstraintHost[int32]) int32 -> h.M(1)
+    public func KeywordMethod(h KeywordNamedHost) object -> h.func_()
+    public func KeywordProp(h KeywordNamedHost) object -> h.let_
+    public func KeywordExt(h KeywordNamedHost) object -> h.var_()
+    public func OutsideProtectedSeesRoot() int32 -> ProtectedMid.M()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round2.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        // 0-based lines that MUST report GS0647:
+        // 5: ProtectedMid.M() inside subclass
+        // 9: ObjectOptionalMissingCtor(obj)
+        // 10: StaticExtHost.P read
+        // 12: StaticExtHost.P = nil write
+        // 15: GenericStaticExtHost[int32].P = nil write
+        // 17: h.M(1) on GenericConstraintHost[int32] vs competing healthy extension
+        // 18: h.func_()
+        // 19: h.let_
+        // 20: h.var_()
+        for expectedLine in[]int32{5, 9, 10, 12, 15, 17, 18, 19, 20} {
+            Assert.Contains(
+                errors,
+                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == expectedLine && d.Message.Contains(
+                    "MissingDep6425",
+                    StringComparison.Ordinal
+                )
+            )
+        }
+        // Outside subclass, ProtectedMid.M() binds cleanly to Root.M() (line 21).
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 21)
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -541,6 +597,42 @@ namespace DirectRef {
     }
     public sealed class CtorDerived : CtorBase {
         public CtorDerived() { }
+    }
+    public sealed class ObjectOptionalMissingCtor {
+        public ObjectOptionalMissingCtor(object value, SyntaxToken token = default) { }
+    }
+    public sealed class StaticExtHost {
+        public static SyntaxToken P { get; set; }
+    }
+    public sealed class GenericStaticExtHost<T> {
+        public static SyntaxToken P { get; set; }
+    }
+    public static class StaticExtProperties {
+        extension(StaticExtHost) {
+            public static int P { get => 1; set { } }
+        }
+        extension<T>(GenericStaticExtHost<T>) {
+            public static int P { get => 2; set { } }
+        }
+    }
+    public sealed class GenericConstraintHost<T> {
+        public int M<U>(U value) where U : IBaseContract => 1;
+    }
+    public static class GenericConstraintHostExtensions {
+        public static int M(this GenericConstraintHost<int> h, int value) => 2;
+    }
+    public sealed class KeywordNamedHost {
+        public SyntaxToken func() => default;
+        public SyntaxToken let => default;
+    }
+    public static class KeywordExtensions {
+        public static SyntaxToken var(this KeywordNamedHost h) => default;
+    }
+    public class ProtectedRoot {
+        public static int M() => 1;
+    }
+    public class ProtectedMid : ProtectedRoot {
+        protected static new SyntaxToken M() => default;
     }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;

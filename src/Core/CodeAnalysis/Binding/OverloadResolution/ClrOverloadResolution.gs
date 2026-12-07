@@ -8309,7 +8309,25 @@ internal shared class ClrOverloadResolution {
         receiverTypeArgs ImmutableArray[TypeSymbol],
         closedOrOpenMethod MethodInfo?,
         methodTypeArgSymbols ImmutableArray[TypeSymbol?]
+    ) bool -> SatisfiesMethodConstraintsWithReceiver(
+        openDeclaringType,
+        receiverTypeArgs,
+        closedOrOpenMethod,
+        methodTypeArgSymbols,
+        out _,
+        out _
+    )
+
+    internal func SatisfiesMethodConstraintsWithReceiver(
+        openDeclaringType Type?,
+        receiverTypeArgs ImmutableArray[TypeSymbol],
+        closedOrOpenMethod MethodInfo?,
+        methodTypeArgSymbols ImmutableArray[TypeSymbol?],
+        out missingConstraintMethod MethodInfo?,
+        out missingArgumentHierarchyType Type?
     ) bool {
+        missingConstraintMethod = nil
+        missingArgumentHierarchyType = nil
         if openDeclaringType == nil ||
             receiverTypeArgs.IsDefaultOrEmpty ||
             closedOrOpenMethod == nil ||
@@ -8372,14 +8390,22 @@ internal shared class ClrOverloadResolution {
             combinedSymbols.Add(effectiveMethodSymbols[j])
         }
         let combinedSymbolsImmutable = combinedSymbols.MoveToImmutable()
-        return SatisfiesDeclaredConstraints(
+        let probe = MissingArgHierarchyBox()
+        let ok = SatisfiesDeclaredConstraints(
             combinedParams,
             NormaliseErasedTypeArgsForConstraintCheck(combinedClrArgs, combinedSymbolsImmutable),
             combinedSymbolsImmutable,
             out _,
             out _,
-            startIndex: declaringTypeParams.Length
+            startIndex: declaringTypeParams.Length,
+            missingArgHierarchy: probe,
+            constraintOwnerMethod: openMethod
         )
+        if !ok {
+            missingConstraintMethod = probe.MissingConstraintMethod
+            missingArgumentHierarchyType = probe.First
+        }
+        return ok
     }
 
     internal func SatisfiesSingleGenericParameterConstraints(

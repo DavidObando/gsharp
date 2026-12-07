@@ -881,7 +881,7 @@ class ImportedClassSymbol : Symbol {
     ) bool {
         var hasUnavailableMethod = false
         for method in ClrTypeUtilities.GetUnavailableDeclaredMethods(type, flags) {
-            if string.Equals(method.Name, name, StringComparison.Ordinal) && IsVisibleToCurrentCompilation(method) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(method, name) && IsVisibleToCurrentCompilation(method) {
                 hasUnavailableMethod = true
                 break
             }
@@ -901,6 +901,7 @@ class ImportedClassSymbol : Symbol {
                 References,
                 out _,
                 canAccessInternalsOf: canAccessInternals,
+                canAccessProtectedOf: IsFamilyAccessible,
                 callArgCount: callArgCount,
                 explicitTypeArgCount: explicitTypeArgCount,
                 checkHierarchy: false,
@@ -910,18 +911,17 @@ class ImportedClassSymbol : Symbol {
             }
         }
         for property in ClrTypeUtilities.GetUnavailableDeclaredProperties(type, flags) {
-            if string.Equals(property.Name, name, StringComparison.Ordinal) && IsVisibleToCurrentCompilation(property) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(property, name) && IsVisibleToCurrentCompilation(property) {
                 return true
             }
         }
         for field in ClrTypeUtilities.GetUnavailableDeclaredFields(type, flags) {
-            if string.Equals(field.Name, name, StringComparison.Ordinal) && IsVisibleToCurrentCompilation(field) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(field, name) && IsVisibleToCurrentCompilation(field) {
                 return true
             }
         }
         for eventInfo in ClrTypeUtilities.GetUnavailableDeclaredEvents(type, flags) {
-            if string.Equals(eventInfo.Name, name, StringComparison.Ordinal) &&
-                IsVisibleToCurrentCompilation(eventInfo) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(eventInfo, name) && IsVisibleToCurrentCompilation(eventInfo) {
                 return true
             }
         }

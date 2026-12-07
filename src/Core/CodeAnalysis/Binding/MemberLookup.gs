@@ -7639,8 +7639,13 @@ internal class MemberLookup {
                 openDef,
                 recvTypeArgs,
                 closedOrOpenMethod,
-                recovered
+                recovered,
+                out var missingConstraintMethod,
+                out var missingArgHierarchyType
             ) {
+                if missingConstraintMethod != nil || missingArgHierarchyType != nil {
+                    return recovered
+                }
                 return ImmutableArray.Create[TypeSymbol?](SymbolicInferenceConflict)
             }
             return recovered

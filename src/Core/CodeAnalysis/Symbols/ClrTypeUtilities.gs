@@ -785,11 +785,16 @@ shared class ClrTypeUtilities {
     /// @param member The CLR member candidate.
     /// @param emittedName The G# source spelling.
     /// @returns `true` when the names identify the same member.
-    func EmittedMemberNameMatches(member MemberInfo, emittedName string) bool {
-        if string.Equals(member.Name, emittedName, StringComparison.Ordinal) {
+    func EmittedMemberNameMatches(member MemberInfo, emittedName string) bool -> EmittedMemberNameMatchesRaw(
+        member.DeclaringType,
+        member.Name,
+        emittedName
+    )
+
+    internal func EmittedMemberNameMatchesRaw(declaringType Type?, rawName string, emittedName string) bool {
+        if string.Equals(rawName, emittedName, StringComparison.Ordinal) {
             return true
         }
-        let declaringType Type? = member.DeclaringType
         if declaringType == nil {
             return false
         }
@@ -800,7 +805,7 @@ shared class ClrTypeUtilities {
             .Concat(SafeGetEvents(declaringType, allMembers).Select((candidate EventInfo) -> candidate.Name))
             .Concat(SafeGetMethods(declaringType, allMembers).Select((candidate MethodInfo) -> candidate.Name))
         return string.Equals(
-            SyntaxFacts.GetEmittedIdentifier(member.Name, IdentifierNameContext.General, scopeNames),
+            SyntaxFacts.GetEmittedIdentifier(rawName, IdentifierNameContext.General, scopeNames),
             emittedName,
             StringComparison.Ordinal
         )
