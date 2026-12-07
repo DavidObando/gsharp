@@ -6070,14 +6070,61 @@ partial class CSharpToGSharpTranslator {
             if SymbolEqualityComparer.IncludeNullability.Equals(projected, target) {
                 return target
             }
-            if this.ProjectedResultMatchesDestination(collection, projected, out _) {
-                return projected
+            var destinationValue Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax = collection
+            while true {
+                if destinationValue.Parent is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ParenthesizedExpressionSyntax parenthesized {
+                    destinationValue = parenthesized
+                    continue
+                }
+                if destinationValue.Parent is CastExpressionSyntax castExpression {
+                    destinationValue = castExpression
+                    continue
+                }
+                if destinationValue.Parent is PostfixUnaryExpressionSyntax suppress && suppress.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                ) {
+                    destinationValue = suppress
+                    continue
+                }
+                if destinationValue.Parent is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .ConditionalExpressionSyntax conditional &&
+                    (conditional.WhenTrue == destinationValue || conditional.WhenFalse == destinationValue) {
+                    destinationValue = conditional
+                    continue
+                }
+                if destinationValue.Parent is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .SwitchExpressionArmSyntax switchArm &&
+                    switchArm.Expression == destinationValue &&
+                    switchArm.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switchExpression {
+                    destinationValue = switchExpression
+                    continue
+                }
+                if destinationValue.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax coalesce &&
+                    coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) &&
+                    (coalesce.Left == destinationValue || coalesce.Right == destinationValue) {
+                    destinationValue = coalesce
+                    continue
+                }
+                break
             }
-            if this.ResolveValueSink(collection) is ILocalSymbol local && this.IsLocalDeclarationInitializer(
-                collection,
+            if this.ResolveValueSink(destinationValue) is ILocalSymbol local && this.IsLocalDeclarationInitializer(
+                destinationValue,
                 local
-            ) &&
-                this.InferredLocalAssignmentsMatch(local, collection, projected) {
+            ) {
+                if this.InferredLocalAssignmentsMatch(local, collection, projected) {
+                    return projected
+                }
+            } else if this.ProjectedResultMatchesDestination(destinationValue, projected, out _) {
                 return projected
             }
             if this.IsRejectableManagedReferenceProjection(collection, projected, target) ||
