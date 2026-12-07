@@ -2107,6 +2107,146 @@ public class Probe {
     }
 
     @Fact
+    func ConstructibleCollectionCastBoundaryAndSuppressedConditionalArms() {
+        let references = List[MetadataReference](
+            CSharpProjectLoader.RuntimeReferences()
+        ){MetadataReference.CreateFromFile(typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location)}
+
+        const castReturnSource = `#nullable enable
+using System.Collections;
+using System.Collections.Generic;
+using Gsharp.Values;
+namespace ManagedArrayConstructibleCastReturn;
+public sealed class Bag<T> : IEnumerable<T> {
+    private readonly List<T> items = new();
+    public void Add(T item) => this.items.Add(item);
+    public IEnumerator<T> GetEnumerator() => this.items.GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+}
+public class Probe {
+    public static object Run() {
+        var source = new ManagedRef<int>[1];
+        return (Bag<object>)[.. source];
+    }
+}`
+        let castReturnProject = CSharpProjectLoader.LoadInMemory(
+            [](string, source string){("ManagedArrayConstructibleCastReturn.cs", castReturnSource)},
+            references
+        )
+        Assert.True(
+            castReturnProject.BoundWithoutErrors,
+            string.Join(Environment.NewLine, castReturnProject.ErrorDiagnostics)
+        )
+        let castReturnDocument = Assert.Single(castReturnProject.Documents)
+        let castReturnContext = TranslationContext(
+            castReturnProject.Compilation,
+            castReturnDocument.SemanticModel,
+            castReturnDocument.FilePath
+        )
+        let castReturnText = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(castReturnDocument, castReturnContext)
+        )
+        Assert.Contains(
+            castReturnContext.Diagnostics,
+            (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.False(castReturnText.Contains("Bag[object?]", StringComparison.Ordinal), castReturnText)
+
+        const nestedCastConditionalSource = `#nullable enable
+using System.Collections;
+using System.Collections.Generic;
+using Gsharp.Values;
+namespace ManagedArrayConstructibleNestedCastConditional;
+public sealed class Bag<T> : IEnumerable<T> {
+    private readonly List<T> items = new();
+    public void Add(T item) => this.items.Add(item);
+    public IEnumerator<T> GetEnumerator() => this.items.GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+}
+public class Probe {
+    public static object Run(bool flag) {
+        var source = new ManagedRef<int>[1];
+        return (object)(Bag<object>)(flag ? [.. source] : [.. source]);
+    }
+}`
+        let nestedCastProject = CSharpProjectLoader.LoadInMemory(
+            [](string, source string){
+                ("ManagedArrayConstructibleNestedCastConditional.cs", nestedCastConditionalSource)
+            },
+            references
+        )
+        Assert.True(
+            nestedCastProject.BoundWithoutErrors,
+            string.Join(Environment.NewLine, nestedCastProject.ErrorDiagnostics)
+        )
+        let nestedCastDocument = Assert.Single(nestedCastProject.Documents)
+        let nestedCastContext = TranslationContext(
+            nestedCastProject.Compilation,
+            nestedCastDocument.SemanticModel,
+            nestedCastDocument.FilePath
+        )
+        let nestedCastText = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(nestedCastDocument, nestedCastContext)
+        )
+        Assert.Contains(
+            nestedCastContext.Diagnostics,
+            (diagnostic TranslationDiagnostic) -> diagnostic.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.False(nestedCastText.Contains("Bag[object?]", StringComparison.Ordinal), nestedCastText)
+
+        const suppressedLocalSource = `#nullable enable
+using System.Collections;
+using System.Collections.Generic;
+using Gsharp.Values;
+namespace ManagedArrayConstructibleSuppressedConditionalLocal;
+public sealed class Bag<T> : IEnumerable<T> {
+    private readonly List<T> items = new();
+    public void Add(T item) => this.items.Add(item);
+    public T First => this.items[0];
+    public IEnumerator<T> GetEnumerator() => this.items.GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => this.GetEnumerator();
+}
+public class Probe {
+    public static int Run(bool flag) {
+        var source = new ManagedRef<int>[1];
+        Bag<object> bag = flag ? [.. source]! : [.. source];
+        return bag.First == null ? 1 : 0;
+    }
+}`
+        let suppressedLocalProject = CSharpProjectLoader.LoadInMemory(
+            [](string, source string){
+                ("ManagedArrayConstructibleSuppressedConditionalLocal.cs", suppressedLocalSource)
+            },
+            references
+        )
+        Assert.True(
+            suppressedLocalProject.BoundWithoutErrors,
+            string.Join(Environment.NewLine, suppressedLocalProject.ErrorDiagnostics)
+        )
+        let suppressedLocalDocument = Assert.Single(suppressedLocalProject.Documents)
+        let suppressedLocalContext = TranslationContext(
+            suppressedLocalProject.Compilation,
+            suppressedLocalDocument.SemanticModel,
+            suppressedLocalDocument.FilePath
+        )
+        let suppressedLocalText = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(suppressedLocalDocument, suppressedLocalContext)
+        )
+        Assert.DoesNotContain(
+            suppressedLocalContext.Diagnostics,
+            (diagnostic TranslationDiagnostic) -> diagnostic.Severity != TranslationSeverity.Info
+        )
+        Assert.True(suppressedLocalText.Contains("Bag[object?]", StringComparison.Ordinal), suppressedLocalText)
+        let result = EmittedOracle.Evaluate(
+            suppressedLocalText + "\nProbe.Run(true)",
+            []string{typeof(Gsharp.Values.ManagedRef[_]).Assembly.Location}
+        )
+        Assert.Empty(result.Diagnostics)
+        Assert.Null(result.UnhandledException)
+        Assert.Equal(1, result.Value)
+    }
+
+    @Fact
     func ExtensionGetEnumeratorForEachProjectsManagedReferenceCurrent() {
         const source = `using System.Collections.Generic;
 using System.Threading.Tasks;

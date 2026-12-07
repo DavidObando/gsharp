@@ -2262,7 +2262,9 @@ partial class CSharpToGSharpTranslator {
             }
             if expression is CollectionExpressionSyntax collection &&
                 (
-                this.context.GetTypeInfo(collection).ConvertedType ?? this.context.GetTypeInfo(collection).Type
+                this.context.GetTypeInfo(collection).ConvertedType ??
+                    this.context.GetTypeInfo(collection).Type ??
+                    (this.context.SemanticModel.GetOperation(collection) as ICollectionExpressionOperation)?.Type
             ) is INamedTypeSymbol collectionType {
                 return this.GetManagedReferenceArrayProjectedCollectionType(collection, collectionType)
             }
@@ -26481,6 +26483,8 @@ partial class CSharpToGSharpTranslator {
             // does not append `!!` and change that checked-cast runtime contract.
             private func TranslatedExpressionIsStaticallyNonNull(expression GExpression?) bool -> switch expression {
                 case _ is NonNullAssertionExpression: true
+                case _ is CollectionInitializerExpression: true
+                case _ is ArrayLiteralExpression: true
                 case conversion is ConversionExpression when conversion.IsCheckedReferenceCast &&
                     !conversion.TargetType.IsNullable: true
                 case parenthesized is ParenthesizedExpression: TranslatedExpressionIsStaticallyNonNull(

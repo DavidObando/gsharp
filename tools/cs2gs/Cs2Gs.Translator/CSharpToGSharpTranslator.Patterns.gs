@@ -5402,8 +5402,13 @@ partial class CSharpToGSharpTranslator {
             // literal `[]T{ … }` only models arrays/spans; a `Dictionary`'s element
             // type is `KeyValuePair<,>`, whose generic `[...]` would otherwise be
             // emitted into a malformed `[]KeyValuePair[…]{}` literal (ADR-0115 §B).
+            let collectionOperation ICollectionExpressionOperation? = this
+                .context
+                .SemanticModel
+                .GetOperation(collection) as ICollectionExpressionOperation
             var target ITypeSymbol? = this.context.GetTypeInfo(collection).ConvertedType ??
-                this.context.GetTypeInfo(collection).Type
+                this.context.GetTypeInfo(collection).Type ??
+                collectionOperation?.Type
             let originalElementType ITypeSymbol? = if target is INamedTypeSymbol originalNamedTarget &&
                 this.GetCollectionProjectionElementType(collection, originalNamedTarget) is {} originalOpenElement {
                 this.SubstituteProjectedContainingTypeParameter(originalNamedTarget, originalOpenElement)
@@ -5429,10 +5434,6 @@ partial class CSharpToGSharpTranslator {
             } else {
                 default(NamedTypeReference?)
             }
-            let collectionOperation ICollectionExpressionOperation? = this
-                .context
-                .SemanticModel
-                .GetOperation(collection) as ICollectionExpressionOperation
             if collection.Elements.Count == 0 && isConstructibleClassTarget {
                 return BuildConstruction(targetRef, List[GExpression]())
             }
@@ -6071,6 +6072,7 @@ partial class CSharpToGSharpTranslator {
                 return target
             }
             var destinationValue Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax = collection
+            var castBoundaryBlocked = false
             while true {
                 if destinationValue.Parent is Microsoft
                     .CodeAnalysis
@@ -6081,6 +6083,11 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 if destinationValue.Parent is CastExpressionSyntax castExpression {
+                    let castTarget ITypeSymbol? = this.context.GetTypeInfo(castExpression.Type).Type
+                    if castTarget == nil || !this.ProjectionTypeFitsResultDestination(projected, castTarget) {
+                        castBoundaryBlocked = true
+                        break
+                    }
                     destinationValue = castExpression
                     continue
                 }
@@ -6117,15 +6124,17 @@ partial class CSharpToGSharpTranslator {
                 }
                 break
             }
-            if this.ResolveValueSink(destinationValue) is ILocalSymbol local && this.IsLocalDeclarationInitializer(
-                destinationValue,
-                local
-            ) {
-                if this.InferredLocalAssignmentsMatch(local, collection, projected) {
+            if !castBoundaryBlocked {
+                if this.ResolveValueSink(destinationValue) is ILocalSymbol local && this.IsLocalDeclarationInitializer(
+                    destinationValue,
+                    local
+                ) {
+                    if this.InferredLocalAssignmentsMatch(local, collection, projected) {
+                        return projected
+                    }
+                } else if this.ProjectedResultMatchesDestination(destinationValue, projected, out _) {
                     return projected
                 }
-            } else if this.ProjectedResultMatchesDestination(destinationValue, projected, out _) {
-                return projected
             }
             if this.IsRejectableManagedReferenceProjection(collection, projected, target) ||
                 (widenedFromManagedReference && !this.ProjectionTypeFitsResultDestination(projected, target)) {
