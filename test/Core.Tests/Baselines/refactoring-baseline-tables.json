@@ -749,13 +749,13 @@
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash="
     ],
     "CustomAttribute": [
-      "rows=3 sha256=6016328CBDC99B7D"
+      "rows=3 sha256=1FB851082472A7FA"
     ],
     "FieldDef": [
       "rows=1 sha256=5579EC743EC78BCA"
     ],
     "MemberRef": [
-      "rows=9 sha256=26068C0FFA56921F"
+      "rows=9 sha256=B8DBADFC0840210B"
     ],
     "MethodBodies": [
       "rows=3 sha256=98BE0E96592B0BB7"
@@ -767,7 +767,7 @@
       "rows=2 sha256=1A46BA779BB20A7E"
     ],
     "TypeRef": [
-      "rows=8 sha256=4BBB68E79CFAF54E"
+      "rows=9 sha256=0A1F9EBF36C72D1E"
     ]
   },
   "samples/Deinit.gs": {

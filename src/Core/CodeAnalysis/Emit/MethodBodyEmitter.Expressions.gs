@@ -240,7 +240,10 @@ internal partial class MethodBodyEmitter {
                     // IAsyncDisposable.DisposeAsync) on a value-type receiver uses
                     // `constrained. TStruct` + `callvirt Interface::Method` per ECMA-335 III.2.1,
                     // avoiding boxing when the struct implements the interface method directly.
+                    // Non-virtual base-interface DIM calls (`base[IFoo].M()`, issue #6045) must
+                    // box and emit `call` instead because `constrained.` only applies to `callvirt`.
                     let receiverUsesConstrained = receiverIsValueType &&
+                        !instCall.IsNonVirtualBaseCall &&
                         instCall.Method.DeclaringType?.IsInterface == true
                     // A value-type receiver invoking a method it inherits from a
                     // reference base type (System.Object/ValueType/Enum) — e.g.
