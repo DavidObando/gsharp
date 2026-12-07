@@ -2857,6 +2857,11 @@ internal partial class ExpressionBinder {
             let allowInternal = CanAccessInternalsOf(current)
             let levelFlags = ClrMemberVisibility.Widen(BindingFlags.Public | BindingFlags.Instance, allowInternal) |
             BindingFlags.DeclaredOnly
+            // Include `NonPublic` when enumerating properties so mixed-visibility
+            // properties like `{ private get; public set; }` are surfaced and filtered
+            // by `ClrMemberVisibility.IsVisible` (blocking extension-getter fallback, #6335).
+            let propLevelFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
+            BindingFlags.DeclaredOnly
             var foundField FieldInfo? = nil
             for candidate in ClrTypeUtilities.SafeGetFields(current, levelFlags) {
                 if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) && ClrMemberVisibility.IsVisible(
@@ -2872,7 +2877,7 @@ internal partial class ExpressionBinder {
                 return
             }
             var foundProp PropertyInfo? = nil
-            for candidate in ClrTypeUtilities.SafeGetProperties(current, levelFlags) {
+            for candidate in ClrTypeUtilities.SafeGetProperties(current, propLevelFlags) {
                 if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) && candidate.GetIndexParameters()
                     .Length == 0 &&
                     ClrMemberVisibility.IsVisible(candidate, allowInternal) {
@@ -2893,7 +2898,7 @@ internal partial class ExpressionBinder {
                     return
                 }
             }
-            for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(current, levelFlags) {
+            for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(current, propLevelFlags) {
                 if ClrTypeUtilities.EmittedMemberNameMatches(up, name) && ClrMemberVisibility.IsVisible(
                     up,
                     allowInternal
@@ -2907,7 +2912,9 @@ internal partial class ExpressionBinder {
             let allowInternal = CanAccessInternalsOf(iface)
             let ifaceFlags = ClrMemberVisibility.Widen(BindingFlags.Public | BindingFlags.Instance, allowInternal) |
             BindingFlags.DeclaredOnly
-            for candidate in ClrTypeUtilities.SafeGetProperties(iface, ifaceFlags) {
+            let ifacePropFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
+            BindingFlags.DeclaredOnly
+            for candidate in ClrTypeUtilities.SafeGetProperties(iface, ifacePropFlags) {
                 if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) && candidate.GetIndexParameters()
                     .Length == 0 &&
                     ClrMemberVisibility.IsVisible(candidate, allowInternal) {
@@ -2915,7 +2922,7 @@ internal partial class ExpressionBinder {
                     return
                 }
             }
-            for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(iface, ifaceFlags) {
+            for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(iface, ifacePropFlags) {
                 if ClrTypeUtilities.EmittedMemberNameMatches(up, name) && ClrMemberVisibility.IsVisible(
                     up,
                     allowInternal

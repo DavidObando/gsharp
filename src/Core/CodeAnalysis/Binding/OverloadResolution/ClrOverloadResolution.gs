@@ -8635,6 +8635,9 @@ internal shared class ClrOverloadResolution {
                 typeConstraints = param.GetGenericParameterConstraints()
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                 // A missing constraint assembly prevents proving the bound (#6425).
+                // Distinguish unreadable type bounds from special-flag failures (`failedConstraint == nil`)
+                // so known `class`/`struct`/`new()` violations still report GS0152 (#6023).
+                failedConstraint = param
                 missingArgHierarchy?.RecordMissingConstraint(constraintOwnerMethod)
                 return false
             }

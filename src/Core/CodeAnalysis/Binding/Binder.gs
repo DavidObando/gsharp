@@ -13992,31 +13992,6 @@ partial class Binder {
                 return false
             }
             let effectiveReferences = references ?? bindingScope?.References
-            if MissingAssemblyReferenceInspector.HasMissingGenericConstraint(
-                openDefinition,
-                effectiveReferences,
-                out var missingConstraintRef
-            ) {
-                let missingMessage = string.Format(
-                    CultureInfo.CurrentCulture,
-                    DiagnosticDescriptors.MissingAssemblyReference.MessageFormat,
-                    missingConstraintRef.TypeName,
-                    missingConstraintRef.AssemblyName
-                )
-                if !AlreadyReportedHere(
-                    diagnostics,
-                    DiagnosticDescriptors.MissingAssemblyReference.Id,
-                    missingMessage,
-                    location
-                ) {
-                    diagnostics.ReportMissingAssemblyReference(
-                        location,
-                        missingConstraintRef.TypeName,
-                        missingConstraintRef.AssemblyName
-                    )
-                }
-                return true
-            }
             // Validate symbolic arguments before erasure or an open sibling can hide a ref struct.
             for var i = 0; i < symbolicArgs.Length; i++ {
                 if !TypeSymbol.IsByRefLike(symbolicArgs[i]) {
@@ -14072,12 +14047,40 @@ partial class Binder {
                 // `class Unforwarded[T] : Handler[T]`, and it is what `csc` asks
                 // (CS0314). Handled by its own reporter, which never falls through
                 // to the closed path.
-                return ReportUnforwardedGenericTypeParameterConstraint(
+                if ReportUnforwardedGenericTypeParameterConstraint(
                     diagnostics,
                     openDefinition,
                     symbolicArgs,
                     location
-                )
+                ) {
+                    return true
+                }
+                if MissingAssemblyReferenceInspector.HasMissingGenericConstraint(
+                    openDefinition,
+                    effectiveReferences,
+                    out var openMissingConstraintRef
+                ) {
+                    let missingMessage = string.Format(
+                        CultureInfo.CurrentCulture,
+                        DiagnosticDescriptors.MissingAssemblyReference.MessageFormat,
+                        openMissingConstraintRef.TypeName,
+                        openMissingConstraintRef.AssemblyName
+                    )
+                    if !AlreadyReportedHere(
+                        diagnostics,
+                        DiagnosticDescriptors.MissingAssemblyReference.Id,
+                        missingMessage,
+                        location
+                    ) {
+                        diagnostics.ReportMissingAssemblyReference(
+                            location,
+                            openMissingConstraintRef.TypeName,
+                            openMissingConstraintRef.AssemblyName
+                        )
+                    }
+                    return true
+                }
+                return false
             }
             let symbolicVector = ImmutableArray.CreateRange(symbolicArgs, (arg TypeSymbol) -> cast[TypeSymbol?](arg))
             if ClrOverloadResolution.SatisfiesGenericTypeConstraints(
@@ -14089,6 +14092,33 @@ partial class Binder {
             ) ||
                 failedIndex < 0 ||
                 failedIndex >= symbolicArgs.Length {
+                // Known special-flag constraints (class/struct/new()) and loadable bounds
+                // passed; if the definition carries an unreadable type bound, report GS0647 (#6425, #6023).
+                if MissingAssemblyReferenceInspector.HasMissingGenericConstraint(
+                    openDefinition,
+                    effectiveReferences,
+                    out var missingConstraintRef
+                ) {
+                    let missingMessage = string.Format(
+                        CultureInfo.CurrentCulture,
+                        DiagnosticDescriptors.MissingAssemblyReference.MessageFormat,
+                        missingConstraintRef.TypeName,
+                        missingConstraintRef.AssemblyName
+                    )
+                    if !AlreadyReportedHere(
+                        diagnostics,
+                        DiagnosticDescriptors.MissingAssemblyReference.Id,
+                        missingMessage,
+                        location
+                    ) {
+                        diagnostics.ReportMissingAssemblyReference(
+                            location,
+                            missingConstraintRef.TypeName,
+                            missingConstraintRef.AssemblyName
+                        )
+                    }
+                    return true
+                }
                 return false
             }
             if MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
@@ -14127,6 +14157,32 @@ partial class Binder {
             } catch (Exception) {
                 // A metadata load failure did not disprove the constraint.
                 return false
+            }
+            if failedConstraint != nil && object.ReferenceEquals(failedConstraint, failedParameter) &&
+                MissingAssemblyReferenceInspector.HasMissingGenericConstraint(
+                openDefinition,
+                effectiveReferences,
+                out var missingBoundRef
+            ) {
+                let missingBoundMessage = string.Format(
+                    CultureInfo.CurrentCulture,
+                    DiagnosticDescriptors.MissingAssemblyReference.MessageFormat,
+                    missingBoundRef.TypeName,
+                    missingBoundRef.AssemblyName
+                )
+                if !AlreadyReportedHere(
+                    diagnostics,
+                    DiagnosticDescriptors.MissingAssemblyReference.Id,
+                    missingBoundMessage,
+                    location
+                ) {
+                    diagnostics.ReportMissingAssemblyReference(
+                        location,
+                        missingBoundRef.TypeName,
+                        missingBoundRef.AssemblyName
+                    )
+                }
+                return true
             }
             let typeArgument = symbolicArgs[failedIndex]
             let constraintDescription = DescribeClrConstraint(failedParameter, failedConstraint)
