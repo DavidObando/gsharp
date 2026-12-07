@@ -2700,7 +2700,10 @@ internal class LambdaBinder {
             let canUseClosedFirstArg = !hasHiddenContext &&
                 lexicalOwnerSupportsStaticHost &&
                 !ReflectionMetadataEmitter.IsValueTypeSymbol(capturedReceiverType) &&
-                !(capturedReceiverType.StripToBareShape() is TypeParameterSymbol) &&
+                !(
+                capturedReceiverType.StripToBareShape() is TypeParameterSymbol capturedTp &&
+                    !Binder.IsReferenceTypeForConstraint(capturedTp)
+            ) &&
                 !(closesStaticReceiver && methodRefKinds.Length > 0 && methodRefKinds[0] != RefKind.None)
             if canUseClosedFirstArg {
                 let recvParam = ParameterSymbol("recv", capturedReceiverType, declaringSyntax: group.Syntax)

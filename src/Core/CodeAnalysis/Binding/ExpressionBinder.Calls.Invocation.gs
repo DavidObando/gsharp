@@ -2737,7 +2737,9 @@ internal partial class ExpressionBinder {
                         },
                         parameterMapping: default(ImmutableArray[int32]),
                         methodGroupSlots: out var groupSlots,
-                        declaringTypeSymbol: classSymbol.SymbolicReceiver ?? receiver?.Type
+                        declaringTypeSymbol: classSymbol.ConstructedReceiver ??
+                            classSymbol.SymbolicReceiver ??
+                            receiver?.Type
                     )
                     // Issue #4133 (hot-core translation guard finding): see
                     // MergeMethodGroupArgumentSlots's doc.
@@ -2795,7 +2797,9 @@ internal partial class ExpressionBinder {
                     },
                     parameterMapping: staticMapping,
                     methodGroupSlots: out var staticMethodGroupArgumentSlots,
-                    declaringTypeSymbol: classSymbol.SymbolicReceiver ?? receiver?.Type
+                    declaringTypeSymbol: classSymbol.ConstructedReceiver ??
+                        classSymbol.SymbolicReceiver ??
+                        receiver?.Type
                 )
                 // Issue #4133 (hot-core translation guard finding): see
                 // MergeMethodGroupArgumentSlots's doc.

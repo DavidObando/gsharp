@@ -45,6 +45,21 @@ open class ClrMethodGroupConversionTests {
             System.Collections.Immutable.ImmutableArray.Create[TypeSymbol](inScopeTp),
             inScopeTp
         )
+        let openListDefClr = typeof(System.Collections.Generic.List[object]).GetGenericTypeDefinition()
+        let openListWithInScopeTp = ImportedTypeSymbol.GetConstructed(
+            openListDefClr,
+            openListDefClr,
+            System.Collections.Immutable.ImmutableArray.Create[TypeSymbol](inScopeTp)
+        )
+        let openListWithOpenClr = ImportedTypeSymbol.GetConstructed(
+            openListDefClr,
+            openListDefClr,
+            System.Collections.Immutable.ImmutableArray.Create[TypeSymbol](openClrSym)
+        )
+        let openListUnconstructed = TypeSymbol.FromClrTypeWithoutNullability(
+            openListDefClr,
+            NullabilityFreeReason.TypeStructure
+        )
         let asmBuilder = System
             .Reflection
             .Emit
@@ -79,6 +94,9 @@ open class ClrMethodGroupConversionTests {
         Assert.True(TypeSymbol.ContainsUnresolvedClrGenericParameter(nestedOpenFn))
         Assert.True(TypeSymbol.ContainsUnresolvedClrGenericParameter(nestedOpenFnPtr))
         Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(inScopeFn))
+        Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(openListWithInScopeTp))
+        Assert.True(TypeSymbol.ContainsUnresolvedClrGenericParameter(openListWithOpenClr))
+        Assert.True(TypeSymbol.ContainsUnresolvedClrGenericParameter(openListUnconstructed))
         sw.Stop()
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), "Expected linear traversal, took ${sw.Elapsed}.")
     }

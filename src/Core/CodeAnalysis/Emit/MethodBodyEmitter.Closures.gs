@@ -1282,7 +1282,8 @@ internal partial class MethodBodyEmitter {
         this.il.Token(delegateTypeHandle)
         this.il.Call(this.outer.wellKnown.GetTypeFromHandleReference())
         this.EmitExpression(receiver)
-        if ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) || receiver.Type is TypeParameterSymbol {
+        if ReflectionMetadataEmitter.IsValueTypeSymbol(receiver.Type) ||
+            receiver.Type.StripToBareShape() is TypeParameterSymbol {
             this.il.OpCode(ILOpCode.Box)
             this.il.Token(this.outer.memberRefs.GetElementTypeToken(receiver.Type))
         }

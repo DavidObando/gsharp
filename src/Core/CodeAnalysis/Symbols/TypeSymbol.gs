@@ -626,11 +626,8 @@ open partial class TypeSymbol : Symbol {
             if bare is PointerTypeSymbol ptr {
                 return ContainsUnresolvedClrGenericParameterCore(ptr.PointeeType, ref visited, ref visitedClr)
             }
-            if bare.ClrType is {} clrType && ClrTypeContainsGenericParameter(clrType, ref visitedClr) {
-                return true
-            }
             if bare is ImportedTypeSymbol imported && imported.TypeArguments.IsDefaultOrEmpty {
-                return false
+                return ClrTypeContainsGenericParameter(imported.ClrType, ref visitedClr)
             }
             if bare is FunctionPointerTypeSymbol fp {
                 let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
@@ -646,20 +643,23 @@ open partial class TypeSymbol : Symbol {
                 return ContainsUnresolvedClrGenericParameterCore(fp.ReturnType, ref visited, ref visitedClr)
             }
             let elements = bare.GetElementPositions()
-            if elements.IsDefaultOrEmpty {
-                return false
-            }
-            let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-            visited = seen
-            if !seen.Add(bare) {
-                return false
-            }
-            for elem in elements {
-                if ContainsUnresolvedClrGenericParameterCore(elem, ref visited, ref visitedClr) {
-                    return true
+            if !elements.IsDefaultOrEmpty {
+                let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                visited = seen
+                if !seen.Add(bare) {
+                    return false
                 }
+                for elem in elements {
+                    if ContainsUnresolvedClrGenericParameterCore(elem, ref visited, ref visitedClr) {
+                        return true
+                    }
+                }
+                return false
             }
-            return false
+            if bare is StructSymbol or InterfaceSymbol or DelegateTypeSymbol {
+                return false
+            }
+            return ClrTypeContainsGenericParameter(bare.ClrType, ref visitedClr)
         }
 
         private func ClrTypeContainsGenericParameter(clrType Type?, ref visitedClr HashSet[Type]?) bool {

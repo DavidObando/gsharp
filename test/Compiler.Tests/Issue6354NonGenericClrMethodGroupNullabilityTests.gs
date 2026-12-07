@@ -4355,6 +4355,90 @@ Console.WriteLine(fInt() + "|" + fStr())
         }
     }
 
+    @Fact
+    func GenericHelper_ReferenceConstrainedAllowNullExtension_PreservesDelegateEqualityAndUnsubscribes() {
+        let tempDir = Path.Combine(
+            Path.GetTempPath(),
+            "gsharp-issue6354-ref-tp-equality-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "RefTpEqualityApp.dll")
+            let log = Compile(tempDir, "RefTpEqualityApp.gs", `package RefTpEqualityApp
+import System
+import NonGenericNullabilityControl
+
+func MakeDescriber[T class](value T?) Func[string] -> value.Describe
+
+var sink Func[string]? = nil
+let d1 = MakeDescriber[string]("hi")
+let d2 = MakeDescriber[string]("hi")
+let dNil1 = MakeDescriber[string](nil)
+let dNil2 = MakeDescriber[string](nil)
+sink = cast[Func[string]?](Delegate.Combine(sink, d1))
+let before = sink!!()
+sink = cast[Func[string]?](Delegate.Remove(sink, d2))
+let removed = sink == nil
+Console.WriteLine("eq:" + (d1 == d2).ToString() + "|nilEq:" + (dNil1 == dNil2).ToString() + "|before:" + before + "|nil:" + dNil1() + "|removed:" + removed.ToString())
+`, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "RefTpEqualityApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "RefTpEqualityApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"eq:True|nilEq:True|before:val:hi|nil:nil|removed:True"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ConstructedGenericOwner_StaticGenericMethod_PropagatesOwnerNullabilityToCallbackNarrowing() {
+        let tempDir = Path.Combine(
+            Path.GetTempPath(),
+            "gsharp-issue6354-static-mapper-owner-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "StaticMapperOwnerGood.dll")
+            let goodLog = Compile(tempDir, "StaticMapperOwnerGood.gs", `package StaticMapperOwnerGood
+import System
+import System.IO
+import NonGenericNullabilityControl
+import ObliviousNonGenericControl
+
+let stem string = Mapper[string].StaticMap("dir/notes.txt", Path.GetFileNameWithoutExtension)
+let obStem string = ObliviousMapper[string].StaticMap("dir/ob.txt", Path.GetFileNameWithoutExtension)
+let maybeStem string? = Mapper[string?].StaticMap("dir/maybe.txt", Path.GetFileNameWithoutExtension)
+let nilStem string? = Mapper[string?].StaticMap(nil, Path.GetFileNameWithoutExtension)
+Console.WriteLine(stem + "|" + obStem + "|" + (maybeStem ?? "<null>") + "|" + (nilStem ?? "<null>"))
+`, goodPath, "/target:exe", "/reference:" + libPath, "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "StaticMapperOwnerGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath, obliviousLibPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "StaticMapperOwnerGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"notes|ob|maybe|<null>"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "StaticMapperOwnerBad.dll")
+            let badLog = Compile(tempDir, "StaticMapperOwnerBad.gs", `package StaticMapperOwnerBad
+import System
+import System.IO
+import NonGenericNullabilityControl
+
+let bad string = Mapper[string?].StaticMap("dir/notes.txt", Path.GetFileNameWithoutExtension)
+Console.WriteLine(bad)
+`, badPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS", badLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(badPath), "StaticMapperOwnerBad must fail compilation. Log:\n$badLog")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -4762,6 +4846,8 @@ public sealed class Mapper<T>
     public Mapper(T value) => _value = value;
 
     public R Map<R>(Func<T, R> f) => f(_value);
+
+    public static R StaticMap<R>(T value, Func<T, R> f) => f(value);
 }
 
 public sealed class Box<T>
@@ -4781,9 +4867,15 @@ public sealed class Box<T>
 `
 
         private const ObliviousProducerSource string = `#nullable disable
+using System;
 using System.Collections.Generic;
 
 namespace ObliviousNonGenericControl;
+
+public sealed class ObliviousMapper<T>
+{
+    public static R StaticMap<R>(T value, Func<T, R> f) => f(value);
+}
 
 public delegate string LegacyEchoDelegate(string value);
 
