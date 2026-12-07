@@ -180,7 +180,9 @@ internal partial class ExpressionBinder {
             }
         )
         var hidden EventInfo? = nil
-        for var level Type? = receiverClrType; level != nil && hidden == nil; level = level!!.BaseType {
+        for var level Type? = receiverClrType; level != nil && hidden == nil; level = ClrTypeUtilities.SafeGetBaseType(
+            level
+        ) {
             hidden = ClrTypeUtilities.SafeGetEvent(level, name, declared)
         }
         if hidden == nil {
@@ -917,7 +919,6 @@ internal partial class ExpressionBinder {
                         derivedBaseClr,
                         eventName,
                         isStatic: false,
-                        checkHierarchy: false,
                         canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, boundReceiver)
                     ) {
                         let _ = BindExpression(syntax.Value)
@@ -1057,7 +1058,6 @@ internal partial class ExpressionBinder {
                     receiverClrType,
                     eventName,
                     isStatic: false,
-                    checkHierarchy: false,
                     canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, boundReceiver)
                 ) {
                     let _ = BindExpression(syntax.Value)

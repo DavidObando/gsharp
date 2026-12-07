@@ -1135,7 +1135,6 @@ internal partial class ExpressionBinder {
                     importedClass.ClassType,
                     syntax.FieldIdentifier.ValueText,
                     isStatic: true,
-                    checkHierarchy: false,
                     canAccessProtectedOf: importedClass.IsFamilyAccessible
                 ) {
                     return BoundErrorExpression(nil)
@@ -1148,15 +1147,6 @@ internal partial class ExpressionBinder {
                     out var staticExtWrite
                 ) {
                     return staticExtWrite
-                }
-                if TryReportMissingAssemblyReferenceForMember(
-                    syntax.FieldIdentifier.Location,
-                    importedClass.ClassType,
-                    syntax.FieldIdentifier.ValueText,
-                    isStatic: true,
-                    canAccessProtectedOf: importedClass.IsFamilyAccessible
-                ) {
-                    return BoundErrorExpression(nil)
                 }
                 let importedReceiverType = importedClass.ConstructedReceiver ?? importedClass.SymbolicReceiver
                 Diagnostics.ReportUnableToFindMember(
@@ -3698,7 +3688,6 @@ internal partial class ExpressionBinder {
                 importedClass.ClassType,
                 memberName,
                 isStatic: true,
-                checkHierarchy: false,
                 canAccessProtectedOf: importedClass.IsFamilyAccessible
             ) {
                 let _ = BindExpression(syntax.Value)
@@ -3711,16 +3700,6 @@ internal partial class ExpressionBinder {
                 baseOpSyntaxKind
             ) is {} staticExtCompound {
                 return staticExtCompound
-            }
-            if TryReportMissingAssemblyReferenceForMember(
-                memberNameSyntax.IdentifierToken.Location,
-                importedClass.ClassType,
-                memberName,
-                isStatic: true,
-                canAccessProtectedOf: importedClass.IsFamilyAccessible
-            ) {
-                let _ = BindExpression(syntax.Value)
-                return BoundErrorExpression(nil)
             }
             return nil
         }
@@ -5941,7 +5920,6 @@ internal partial class ExpressionBinder {
                 constructedImported.ClassType,
                 fieldName,
                 isStatic: true,
-                checkHierarchy: false,
                 canAccessProtectedOf: constructedImported.IsFamilyAccessible
             ) {
                 return BoundErrorExpression(nil)
@@ -5954,15 +5932,6 @@ internal partial class ExpressionBinder {
                 out var constructedStaticExtWrite
             ) {
                 return constructedStaticExtWrite
-            }
-            if TryReportMissingAssemblyReferenceForMember(
-                syntax.FieldIdentifier.Location,
-                constructedImported.ClassType,
-                fieldName,
-                isStatic: true,
-                canAccessProtectedOf: constructedImported.IsFamilyAccessible
-            ) {
-                return BoundErrorExpression(nil)
             }
         }
         let importedTargetType = constructedImported?.ConstructedReceiver ?? constructedImported?.SymbolicReceiver

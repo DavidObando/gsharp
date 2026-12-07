@@ -914,22 +914,12 @@ internal partial class ExpressionBinder {
                             classSymbol.ClassType,
                             ne.IdentifierToken.ValueText,
                             isStatic: true,
-                            checkHierarchy: false,
                             canAccessProtectedOf: classSymbol.IsFamilyAccessible
                         ) {
                             return BoundErrorExpression(nil)
                         }
                         if TryBindImportedStaticExtensionPropertyRead(classSymbol, ne, out var staticExtProp) {
                             return staticExtProp
-                        }
-                        if TryReportMissingAssemblyReferenceForMember(
-                            ne.IdentifierToken.Location,
-                            classSymbol.ClassType,
-                            ne.IdentifierToken.ValueText,
-                            isStatic: true,
-                            canAccessProtectedOf: classSymbol.IsFamilyAccessible
-                        ) {
-                            return BoundErrorExpression(nil)
                         }
                         return BindExtensionMethodGroupOrError(receiver, ne)
                     }
@@ -1502,6 +1492,18 @@ internal partial class ExpressionBinder {
                         ReportUnableToFindMemberOrNilableReceiver(receiver, ne, receiverSyntax, receiverStart)
                         return BoundErrorExpression.ForFailedMemberAccess(receiver, receiverSyntax)
                     }
+                    if MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                        clrReceiverType,
+                        $scope.References,
+                        out var missingReceiverHierarchy
+                    ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            ne.IdentifierToken.Location,
+                            missingReceiverHierarchy.TypeName,
+                            missingReceiverHierarchy.AssemblyName
+                        )
+                        return BoundErrorExpression(nil)
+                    }
                     return BindExtensionMethodGroupOrError(receiver, ne, receiverSyntax, receiverStart)
                 } else if receiver != nil &&
                     (receiver.Type is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol) &&
@@ -1794,7 +1796,10 @@ internal partial class ExpressionBinder {
         indexArgCount int32,
         maxLevel Type? = nil
     ) bool {
-        if clrType != nil && MissingAssemblyReferenceInspector.TryFindMissingIndexerReference(
+        if clrType == nil {
+            return false
+        }
+        if MissingAssemblyReferenceInspector.TryFindMissingIndexerReference(
             clrType,
             indexArgCount,
             CanAccessInternalsOf,
@@ -1804,6 +1809,18 @@ internal partial class ExpressionBinder {
             maxLevel: maxLevel
         ) {
             Diagnostics.ReportMissingAssemblyReference(location, missingIdxRef.TypeName, missingIdxRef.AssemblyName)
+            return true
+        }
+        if maxLevel == nil && MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+            clrType,
+            $scope.References,
+            out var missingHierarchyRef
+        ) {
+            Diagnostics.ReportMissingAssemblyReference(
+                location,
+                missingHierarchyRef.TypeName,
+                missingHierarchyRef.AssemblyName
+            )
             return true
         }
         return false

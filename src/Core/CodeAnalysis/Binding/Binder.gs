@@ -16657,7 +16657,7 @@ partial class Binder {
             if importedType != nil {
                 let clr Type? = importedType.ClrType
                 if clr != nil {
-                    return !clr.IsValueType
+                    return !ClrTypeUtilities.SafeIsValueType(clr)
                 }
             }
             return false

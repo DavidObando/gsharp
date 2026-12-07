@@ -632,6 +632,63 @@ public shared class P {
         }
     }
 
+    @Fact
+    func Round6Regression_MissingBaseHierarchyBeatsCompetingExtensionPropertiesAndIndexers() {
+        let (depPath, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let extIndexerPath = CompileCSharp15Fixture(scratchDir, "DerivedExtIndexer6425", `using DirectRef;
+namespace DirectRef {
+    public static class DerivedExtIndexer {
+        extension(DerivedOptions o) {
+            public int this[int i] { get => i; set { } }
+        }
+    }
+}`, []string{depPath, refPath})
+        let source = `package Probe
+
+import DirectRef
+
+public shared class P {
+    public func InstPropRead(o DerivedOptions) int32 -> o.BaseProp
+    public func InstPropWrite(o DerivedOptions) {
+        o.BaseProp = 1
+    }
+    public func InstPropCompound(o DerivedOptions) {
+        o.BaseProp += 1
+    }
+    public func StaticPropRead() int32 -> DerivedOptions.StaticBaseProp
+    public func StaticPropWrite() {
+        DerivedOptions.StaticBaseProp = 1
+    }
+    public func StaticPropCompound() {
+        DerivedOptions.StaticBaseProp += 1
+    }
+    public func InstIndexerRead(o DerivedOptions) int32 -> o[0]
+    public func InstIndexerWrite(o DerivedOptions) {
+        o[0] = 1
+    }
+    public func OwnPropAndMidIndexerStillWork(o DerivedOptions, mid MidDerivedOptions) int32 -> o.OwnProp + mid[0]
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath, extIndexerPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round6.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        // 0-based lines that MUST report GS0647 for missing BaseOptions instead of binding competing extensions:
+        for expectedLine in[]int32{5, 7, 10, 12, 14, 17, 19, 21} {
+            Assert.Contains(
+                errors,
+                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == expectedLine && d.Message.Contains(
+                    "MissingDep6425",
+                    StringComparison.Ordinal
+                )
+            )
+        }
+        // Healthy resolved OwnProp and MidDerivedOptions[0] remain unaffected (0-based line 23).
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 23)
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -639,9 +696,10 @@ public shared class P {
 
     private func EmitCSharp(assemblyName string, source string, references IEnumerable[MetadataReference]) string {
         let outputPath = Path.Combine(scratchDir, assemblyName + ".dll")
+        let parseOptions = CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview)
         let comp = CSharpCompilation.Create(
             assemblyName,
-            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(source)},
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(source, parseOptions)},
             references,
             CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
         )
@@ -817,12 +875,92 @@ namespace DirectRef {
         extension(InstanceExtPropHost h) {
             public int P { get => 1; set { } }
         }
+        extension(DerivedOptions o) {
+            public int BaseProp { get => 1; set { } }
+            public static int StaticBaseProp { get => 1; set { } }
+        }
     }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;
     }
 }`, bclReferences.Append(MetadataReference.CreateFromFile(depPath)))
         return (depPath, refPath)
+    }
+
+    private func CompileCSharp15Fixture(
+        directory string,
+        assemblyName string,
+        source string,
+        extraReferences[]string
+    ) string {
+        let srcPath = Path.Combine(directory, assemblyName + ".cs")
+        let outPath = Path.Combine(directory, assemblyName + ".dll")
+        let rspPath = Path.Combine(directory, assemblyName + ".rsp")
+        File.WriteAllText(srcPath, source)
+        let rsp = System.Text.StringBuilder()
+        rsp.AppendLine("/nologo")
+        rsp.AppendLine("/target:library")
+        rsp.AppendLine("/langversion:15")
+        rsp.AppendLine("/nullable:enable")
+        rsp.AppendLine("/deterministic")
+        rsp.AppendLine("/out:\"" + outPath + "\"")
+        for reference in ReferenceResolver.HostTrustedPlatformAssemblyPaths() {
+            rsp.AppendLine("/r:\"" + reference + "\"")
+        }
+        for extra in extraReferences {
+            rsp.AppendLine("/r:\"" + extra + "\"")
+        }
+        rsp.AppendLine("\"" + srcPath + "\"")
+        File.WriteAllText(rspPath, rsp.ToString())
+        let cscDll = FindCSharp15Compiler()
+        let psi = System
+            .Diagnostics
+            .ProcessStartInfo("dotnet", "\"" + cscDll + "\" @\"" + rspPath + "\""){
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            WorkingDirectory = directory
+        }
+        using let proc = System.Diagnostics.Process.Start(psi)!!
+        let stdoutTask = proc.StandardOutput.ReadToEndAsync()
+        let stderrTask = proc.StandardError.ReadToEndAsync()
+        Assert.True(proc.WaitForExit(30000), "csc.dll timed out")
+        let output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult()
+        Assert.True(proc.ExitCode == 0 && File.Exists(outPath), "C# 15 fixture failed:\n" + output)
+        return outPath
+    }
+
+    private func FindCSharp15Compiler() string {
+        let psi = System
+            .Diagnostics
+            .ProcessStartInfo("dotnet", "--list-sdks"){
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        }
+        using let proc = System.Diagnostics.Process.Start(psi)!!
+        let output = proc.StandardOutput.ReadToEnd()
+        Assert.True(proc.WaitForExit(15000))
+        var bestPath string? = nil
+        for rawLine in output.Split('\n') {
+            let line = rawLine.Trim()
+            let bracket = line.IndexOf('[')
+            let close = line.LastIndexOf(']')
+            if bracket <= 0 || close <= bracket {
+                continue
+            }
+            let version = line.Substring(0, bracket).Trim()
+            let sdkRoot = line.Substring(bracket + 1, close - bracket - 1).Trim()
+            let candidate = Path.Combine(sdkRoot, version, "Roslyn", "bincore", "csc.dll")
+            if File.Exists(candidate) {
+                if version.StartsWith("11.", StringComparison.Ordinal) {
+                    return candidate
+                }
+                bestPath = candidate
+            }
+        }
+        Assert.True(bestPath != nil, "Could not locate csc.dll from `dotnet --list-sdks`:\n" + output)
+        return bestPath!!
     }
 
     private func RunDriver(args[]string)(ExitCode int32, Stdout string, Stderr string) {
