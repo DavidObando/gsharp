@@ -108,6 +108,11 @@ internal sealed class PrefixTokenStream {
             } else {
                 default(SyntaxToken?)
             }
+            let previousToken = if tokens.Count >= 2 {
+                tokens[tokens.Count - 2]
+            } else {
+                default(SyntaxToken?)
+            }
             let sealedTokens = ImmutableArray.CreateBuilder[SyntaxToken]()
             for var i = openers.Count - 1; i >= sealFrom; i-- {
                 let token = SyntaxToken.SealedAtCut(prefixTree, CloserOf(openers[i].Kind), cut)
@@ -138,6 +143,9 @@ internal sealed class PrefixTokenStream {
                 facts.LastToken = lastToken.Span
                 facts.LastTokenIsWord = lastToken.Text.Length > 0 &&
                     IsWordCharacter(lastToken.Text[lastToken.Text.Length - 1])
+            }
+            if previousToken != nil {
+                facts.PreviousToken = previousToken.Span
             }
             facts.HasKeptText = kept.Count > 0
             facts.LaterOverloadsPossible = laterOverloadsPossible

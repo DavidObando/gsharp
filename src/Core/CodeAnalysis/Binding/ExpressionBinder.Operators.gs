@@ -1587,10 +1587,11 @@ internal partial class ExpressionBinder {
     }
 
     // ADR-0225 D3 (#6424): an `else` branch can follow an if-expression or if-let expression that is
-    // open at the cut or is the last construct before the cut.
+    // open at the cut, is the last construct before the cut, or ends right before a split `else` word.
     private func ReportIfExpressionMissingElseAtCut(syntax SyntaxNode, ifKeyword SyntaxToken) {
         let pushed = Diagnostics.PushPremiseIf(
-            PrefixBindingContext.IsOpen(syntax) || PrefixBindingContext.IsLastBeforeCut(syntax),
+            PrefixBindingContext.IsOpen(syntax) || PrefixBindingContext.IsLastBeforeCut(syntax) ||
+                PrefixBindingContext.IsFollowedByPartialKeywordAtCut(syntax, "else"),
             PrefixPremise.RestOfStatement
         )
         Diagnostics.ReportIfExpressionMissingElse(ifKeyword.Location)

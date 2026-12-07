@@ -367,6 +367,124 @@ public class Server {
         }
     }
 
+    @Fact
+    func SplitElseKeywordAtCut_IfAndIfLet_AreFutureDependentRestOfStatement() {
+        const ifSource = `package Repro
+
+public class C {
+    func M() int32 {
+        let x = if true { 0 } else { 1 }
+        return x
+    }
+}
+`
+        const callSource = `package Repro
+
+public class C {
+    var flag bool = false
+
+    func Take(x int32) {
+    }
+
+    func M() {
+        this.Take(if this.flag { 0 } else { 1 })
+    }
+}
+`
+        const ifLetSource = `package Repro
+
+public class C {
+    var opt int32? = nil
+
+    func M() int32 {
+        let x = if let v = this.opt { v } else { 0 }
+        return x
+    }
+}
+`
+        const elseIfSource = `package Repro
+
+public class C {
+    var a bool = false
+    var b bool = true
+
+    func M() int32 {
+        let x = if this.a { 0 } else if this.b { 1 } else { 2 }
+        return x
+    }
+}
+`
+        for prefix in[]string{"} e", "} el", "} els"} {
+            for remainder in[]PrefixRemainder{PrefixRemainder.KeepDeclarations, PrefixRemainder.Nothing} {
+                let ifResult = BindAfterMarker(ifSource, prefix, remainder)
+                let ifDiag = AssertSingleDiagnostic(ifResult, "GS0276")
+                Assert.Equal(DiagnosticFinality.FutureDependent, ifDiag.Finality)
+                Assert.Equal("rest-of-statement", ifDiag.Reason)
+                Assert.DoesNotContain(
+                    ifResult.Diagnostics,
+                    (d ClassifiedDiagnostic) -> d.Finality == DiagnosticFinality.Final
+                )
+                let ifLetResult = BindAfterMarker(ifLetSource, prefix, remainder)
+                let ifLetDiag = AssertSingleDiagnostic(ifLetResult, "GS0276")
+                Assert.Equal(DiagnosticFinality.FutureDependent, ifLetDiag.Finality)
+                Assert.Equal("rest-of-statement", ifLetDiag.Reason)
+                Assert.DoesNotContain(
+                    ifLetResult.Diagnostics,
+                    (d ClassifiedDiagnostic) -> d.Finality == DiagnosticFinality.Final
+                )
+            }
+        }
+        for remainder in[]PrefixRemainder{PrefixRemainder.KeepDeclarations, PrefixRemainder.Nothing} {
+            let callResult = BindAfterMarker(callSource, "} el", remainder)
+            let callDiag = AssertSingleDiagnostic(callResult, "GS0276")
+            Assert.Equal(DiagnosticFinality.FutureDependent, callDiag.Finality)
+            Assert.Equal("rest-of-statement", callDiag.Reason)
+            Assert.DoesNotContain(
+                callResult.Diagnostics,
+                (d ClassifiedDiagnostic) -> d.Finality == DiagnosticFinality.Final
+            )
+            let elseIfResult = BindAfterMarker(elseIfSource, "{ 1 } el", remainder)
+            let elseIfDiag = AssertSingleDiagnostic(elseIfResult, "GS0276")
+            Assert.Equal(DiagnosticFinality.FutureDependent, elseIfDiag.Finality)
+            Assert.Equal("rest-of-statement", elseIfDiag.Reason)
+            Assert.DoesNotContain(
+                elseIfResult.Diagnostics,
+                (d ClassifiedDiagnostic) -> d.Finality == DiagnosticFinality.Final
+            )
+        }
+    }
+
+    @Fact
+    func SplitElseKeywordNegativeControls_SpaceAfterPrefixOrOtherWordOrInterveningToken_RemainFinal() {
+        let cases = [](Name string, Source string){
+            (
+                "space-after-el",
+                "package Repro\npublic class C {\n    func M() {\n        let x = if true { 0 } el /*CUT*/se { 1 }\n        let _ = x\n    }\n}\n"
+            ),
+            (
+                "non-else-identifier",
+                "package Repro\npublic class C {\n    func M() {\n        let x = if true { 0 } foo/*CUT*/\n        let _ = x\n    }\n}\n"
+            ),
+            (
+                "paren-before-el",
+                "package Repro\npublic class C {\n    func M() {\n        let x = (if true { 0 }) el/*CUT*/se\n        let _ = x\n    }\n}\n"
+            ),
+            (
+                "closed-call-before-el",
+                "package Repro\npublic class C {\n    var flag bool = false\n    func Take(x int32) {}\n    func M() {\n        this.Take(if this.flag { 0 }) el/*CUT*/se\n    }\n}\n"
+            )
+        }
+        for testCase in cases {
+            let keepResult = BindAtCut(testCase.Source, PrefixRemainder.KeepDeclarations)
+            let keepDiag = AssertSingleDiagnostic(keepResult, "GS0276")
+            Assert.Equal(DiagnosticFinality.Final, keepDiag.Finality)
+            Assert.Equal(string.Empty, keepDiag.Reason)
+            let nothingResult = BindAtCut(testCase.Source, PrefixRemainder.Nothing)
+            let nothingDiag = AssertSingleDiagnostic(nothingResult, "GS0276")
+            Assert.NotEqual("rest-of-statement", nothingDiag.Reason)
+        }
+    }
+
     shared {
         private func BindAfterMarker(source string, marker string, remainder PrefixRemainder) PrefixBindResult {
             let index = source.IndexOf(marker, StringComparison.Ordinal)
