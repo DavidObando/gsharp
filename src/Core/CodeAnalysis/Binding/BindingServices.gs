@@ -176,6 +176,12 @@ internal class BindingServices {
     var CachedDeferredLinqOperatorNames HashSet[string]?
     var CachedDeferredLinqCallbackPositions Dictionary[string, HashSet[int32]]?
     var CachedYieldFunctionDecls List[FunctionDeclarationSyntax]?
+
+    /// Tracks cross-body call-effect and struct-ref queries during a full or delta bind (#6426).
+    internal var CallEffectQueryRecorder CallEffectQueryRecorder?
+
+    /// The member body currently being bound on this thread/worker, for call-effect dependency tracking (#6426).
+    internal var CurrentCallEffectConsumer FunctionSymbol?
 }
 
 /// Issue #5326: summarizes the storage locations (fields/globals and elements) that a callee may transitively write.
@@ -278,6 +284,391 @@ internal sealed class CallEffectSummary {
         }
         for elementType in other.WrittenElementTypes {
             AddElementType(elementType)
+        }
+    }
+
+    func EquivalentTo(other CallEffectSummary) bool {
+        if WritesAnyStorage != other.WritesAnyStorage || InvokesCallbackParameter != other.InvokesCallbackParameter {
+            return false
+        }
+        return SameTypeSet(WrittenFieldTypes, other.WrittenFieldTypes) &&
+            SameTypeSet(WrittenElementTypes, other.WrittenElementTypes)
+    }
+
+    shared {
+        private func SameTypeSet(left List[TypeSymbol], right List[TypeSymbol]) bool {
+            if left.Count != right.Count {
+                return false
+            }
+            for type in left {
+                var found = false
+                for other in right {
+                    if object.Equals(type, other) {
+                        found = true
+                        break
+                    }
+                }
+                if !found {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+}
+
+/// Snapshot of the 4 optional (includeOverrides, rootTakesSequence) call-effect summary slots for one callee (#6426).
+internal sealed class CallEffectSlotSnapshot {
+    internal init(
+        directNoSeq CallEffectSummary?,
+        directSeq CallEffectSummary?,
+        overridesNoSeq CallEffectSummary?,
+        overridesSeq CallEffectSummary?
+    ) {
+        DirectNoSeq = directNoSeq
+        DirectSeq = directSeq
+        OverridesNoSeq = overridesNoSeq
+        OverridesSeq = overridesSeq
+    }
+
+    internal prop DirectNoSeq CallEffectSummary? {
+        get;
+    }
+
+    internal prop DirectSeq CallEffectSummary? {
+        get;
+    }
+
+    internal prop OverridesNoSeq CallEffectSummary? {
+        get;
+    }
+
+    internal prop OverridesSeq CallEffectSummary? {
+        get;
+    }
+
+    internal func WithSlot(
+        includeOverrides bool,
+        rootTakesSequence bool,
+        summary CallEffectSummary
+    ) CallEffectSlotSnapshot {
+        if includeOverrides {
+            return if rootTakesSequence {
+                CallEffectSlotSnapshot(DirectNoSeq, DirectSeq, OverridesNoSeq, summary)
+            } else {
+                CallEffectSlotSnapshot(DirectNoSeq, DirectSeq, summary, OverridesSeq)
+            }
+        }
+        return if rootTakesSequence {
+            CallEffectSlotSnapshot(DirectNoSeq, summary, OverridesNoSeq, OverridesSeq)
+        } else {
+            CallEffectSlotSnapshot(summary, DirectSeq, OverridesNoSeq, OverridesSeq)
+        }
+    }
+
+    internal func EquivalentTo(other CallEffectSlotSnapshot) bool {
+        if DirectNoSeq != nil && (other.DirectNoSeq == nil || !DirectNoSeq.EquivalentTo(other.DirectNoSeq)) {
+            return false
+        }
+        if DirectSeq != nil && (other.DirectSeq == nil || !DirectSeq.EquivalentTo(other.DirectSeq)) {
+            return false
+        }
+        if OverridesNoSeq != nil &&
+            (other.OverridesNoSeq == nil || !OverridesNoSeq.EquivalentTo(other.OverridesNoSeq)) {
+            return false
+        }
+        if OverridesSeq != nil && (other.OverridesSeq == nil || !OverridesSeq.EquivalentTo(other.OverridesSeq)) {
+            return false
+        }
+        return true
+    }
+}
+
+/// Recorded struct member-reference narrowing query (`StructTakesReferenceToMemberName`) (#6426).
+internal sealed class StructRefMemberDependency {
+    internal init(
+        memberName string,
+        refTakingMembers ImmutableHashSet[FunctionSymbol],
+        consumers ImmutableHashSet[FunctionSymbol]
+    ) {
+        MemberName = memberName
+        RefTakingMembers = refTakingMembers
+        Consumers = consumers
+    }
+
+    internal prop MemberName string {
+        get;
+    }
+
+    internal prop RefTakingMembers ImmutableHashSet[FunctionSymbol] {
+        get;
+    }
+
+    internal prop Consumers ImmutableHashSet[FunctionSymbol] {
+        get;
+    }
+}
+
+/// Immutable cross-body call-effect and struct-ref dependency snapshot stored on IncrementalDeltaSnapshot (#6426).
+internal sealed class CallEffectDependencySnapshot {
+    shared {
+        internal let Empty CallEffectDependencySnapshot = CallEffectDependencySnapshot(
+            ImmutableDictionary[FunctionSymbol, CallEffectSlotSnapshot].Empty.WithComparers(
+                ReferenceEqualityComparer.Instance
+            ),
+            ImmutableDictionary[FunctionSymbol, ImmutableHashSet[FunctionSymbol]].Empty.WithComparers(
+                ReferenceEqualityComparer.Instance
+            ),
+            ImmutableDictionary[StructSymbol, ImmutableArray[StructRefMemberDependency]].Empty.WithComparers(
+                ReferenceEqualityComparer.Instance
+            )
+        )
+    }
+
+    internal init(
+        summaries ImmutableDictionary[FunctionSymbol, CallEffectSlotSnapshot],
+        dependents ImmutableDictionary[FunctionSymbol, ImmutableHashSet[FunctionSymbol]],
+        structRefDependents ImmutableDictionary[StructSymbol, ImmutableArray[StructRefMemberDependency]]
+    ) {
+        Summaries = summaries
+        Dependents = dependents
+        StructRefDependents = structRefDependents
+    }
+
+    internal prop Summaries ImmutableDictionary[FunctionSymbol, CallEffectSlotSnapshot] {
+        get;
+    }
+
+    internal prop Dependents ImmutableDictionary[FunctionSymbol, ImmutableHashSet[FunctionSymbol]] {
+        get;
+    }
+
+    internal prop StructRefDependents ImmutableDictionary[StructSymbol, ImmutableArray[StructRefMemberDependency]] {
+        get;
+    }
+
+    internal func Merge(
+        refreshedSummaries Dictionary[FunctionSymbol, CallEffectSlotSnapshot],
+        deltaRecorder CallEffectQueryRecorder
+    ) CallEffectDependencySnapshot {
+        if refreshedSummaries.Count == 0 && deltaRecorder.IsEmpty {
+            return this
+        }
+        let deltaSnap = deltaRecorder.ToSnapshot()
+        let summariesBuilder = Summaries.ToBuilder()
+        for pair in refreshedSummaries {
+            summariesBuilder[pair.Key] = pair.Value
+        }
+        for pair in deltaSnap.Summaries {
+            if summariesBuilder.TryGetValue(pair.Key, out var existing) {
+                var merged = existing
+                if pair.Value.DirectNoSeq is {} s0 {
+                    merged = merged.WithSlot(false, false, s0)
+                }
+                if pair.Value.DirectSeq is {} s1 {
+                    merged = merged.WithSlot(false, true, s1)
+                }
+                if pair.Value.OverridesNoSeq is {} s2 {
+                    merged = merged.WithSlot(true, false, s2)
+                }
+                if pair.Value.OverridesSeq is {} s3 {
+                    merged = merged.WithSlot(true, true, s3)
+                }
+                summariesBuilder[pair.Key] = merged
+            } else {
+                summariesBuilder[pair.Key] = pair.Value
+            }
+        }
+        let dependentsBuilder = Dependents.ToBuilder()
+        for pair in deltaSnap.Dependents {
+            if dependentsBuilder.TryGetValue(pair.Key, out var existingDeps) {
+                dependentsBuilder[pair.Key] = existingDeps.Union(pair.Value)
+            } else {
+                dependentsBuilder[pair.Key] = pair.Value
+            }
+        }
+        let structRefsBuilder = StructRefDependents.ToBuilder()
+        for pair in deltaSnap.StructRefDependents {
+            if structRefsBuilder.TryGetValue(pair.Key, out var existingList) {
+                let mergedByMember = Dictionary[
+                    string,
+                    (RefTakers ImmutableHashSet[FunctionSymbol], Consumers HashSet[FunctionSymbol])
+                ](StringComparer.Ordinal)
+                for dep in existingList {
+                    let set = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                    var e = dep.Consumers.GetEnumerator()
+                    while e.MoveNext() {
+                        set.Add(e.Current)
+                    }
+                    mergedByMember[dep.MemberName] = (dep.RefTakingMembers, set)
+                }
+                for dep in pair.Value {
+                    if mergedByMember.TryGetValue(dep.MemberName, out var entry) {
+                        var e = dep.Consumers.GetEnumerator()
+                        while e.MoveNext() {
+                            entry.Consumers.Add(e.Current)
+                        }
+                        mergedByMember[dep.MemberName] = (dep.RefTakingMembers, entry.Consumers)
+                    } else {
+                        let set = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                        var e = dep.Consumers.GetEnumerator()
+                        while e.MoveNext() {
+                            set.Add(e.Current)
+                        }
+                        mergedByMember[dep.MemberName] = (dep.RefTakingMembers, set)
+                    }
+                }
+                let arr = ImmutableArray.CreateBuilder[StructRefMemberDependency](mergedByMember.Count)
+                for kv in mergedByMember {
+                    arr.Add(
+                        StructRefMemberDependency(
+                            kv.Key,
+                            kv.Value.RefTakers,
+                            ImmutableHashSet.CreateRange[FunctionSymbol](
+                                ReferenceEqualityComparer.Instance,
+                                kv.Value.Consumers
+                            )
+                        )
+                    )
+                }
+                structRefsBuilder[pair.Key] = arr.MoveToImmutable()
+            } else {
+                structRefsBuilder[pair.Key] = pair.Value
+            }
+        }
+        return CallEffectDependencySnapshot(
+            summariesBuilder.ToImmutable(),
+            dependentsBuilder.ToImmutable(),
+            structRefsBuilder.ToImmutable()
+        )
+    }
+}
+
+/// Thread-safe recorder of call-effect summaries and reverse caller edges during one bind pass (#6426).
+internal sealed class CallEffectQueryRecorder {
+    private let gate object = System.Object()
+    private let summaries Dictionary[FunctionSymbol, CallEffectSlotSnapshot] = Dictionary[
+        FunctionSymbol,
+        CallEffectSlotSnapshot
+    ](ReferenceEqualityComparer.Instance)
+    private let dependents Dictionary[FunctionSymbol, HashSet[FunctionSymbol]] = Dictionary[
+        FunctionSymbol,
+        HashSet[FunctionSymbol]
+    ](ReferenceEqualityComparer.Instance)
+    private let structRefs Dictionary[
+        StructSymbol,
+        Dictionary[string, (RefTakers ImmutableHashSet[FunctionSymbol], Consumers HashSet[FunctionSymbol])]
+    ] = Dictionary[
+        StructSymbol,
+        Dictionary[string, (RefTakers ImmutableHashSet[FunctionSymbol], Consumers HashSet[FunctionSymbol])]
+    ](ReferenceEqualityComparer.Instance)
+
+    internal prop IsEmpty bool {
+        get {
+            lock gate {
+                return summaries.Count == 0 && dependents.Count == 0 && structRefs.Count == 0
+            }
+        }
+    }
+
+    internal func RecordSummary(
+        callee FunctionSymbol,
+        includeOverrides bool,
+        rootTakesSequence bool,
+        summary CallEffectSummary
+    ) {
+        lock gate {
+            let current = if summaries.TryGetValue(callee, out var existing) {
+                existing
+            } else {
+                CallEffectSlotSnapshot(nil, nil, nil, nil)
+            }
+            summaries[callee] = current.WithSlot(includeOverrides, rootTakesSequence, summary)
+        }
+    }
+
+    internal func RecordDependent(callee FunctionSymbol, dependent FunctionSymbol) {
+        if object.ReferenceEquals(callee, dependent) {
+            return
+        }
+        lock gate {
+            if !dependents.TryGetValue(callee, out var set) {
+                set = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                dependents.Add(callee, set)
+            }
+            set.Add(dependent)
+        }
+    }
+
+    internal func RecordStructRefDependent(
+        owner StructSymbol,
+        memberName string,
+        refTakingMembers ImmutableHashSet[FunctionSymbol],
+        consumer FunctionSymbol
+    ) {
+        lock gate {
+            if !structRefs.TryGetValue(owner, out var byMember) {
+                byMember = Dictionary[
+                    string,
+                    (RefTakers ImmutableHashSet[FunctionSymbol], Consumers HashSet[FunctionSymbol])
+                ](StringComparer.Ordinal)
+                structRefs.Add(owner, byMember)
+            }
+            if byMember.TryGetValue(memberName, out var entry) {
+                entry.Consumers.Add(consumer)
+                byMember[memberName] = (refTakingMembers, entry.Consumers)
+            } else {
+                let set = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                set.Add(consumer)
+                byMember.Add(memberName, (refTakingMembers, set))
+            }
+        }
+    }
+
+    internal func ToSnapshot() CallEffectDependencySnapshot {
+        lock gate {
+            if summaries.Count == 0 && dependents.Count == 0 && structRefs.Count == 0 {
+                return CallEffectDependencySnapshot.Empty
+            }
+            let sumBuilder = ImmutableDictionary.CreateBuilder[FunctionSymbol, CallEffectSlotSnapshot](
+                ReferenceEqualityComparer.Instance
+            )
+            for pair in summaries {
+                sumBuilder[pair.Key] = pair.Value
+            }
+            let depBuilder = ImmutableDictionary.CreateBuilder[FunctionSymbol, ImmutableHashSet[FunctionSymbol]](
+                ReferenceEqualityComparer.Instance
+            )
+            for pair in dependents {
+                depBuilder[pair.Key] = ImmutableHashSet.CreateRange[FunctionSymbol](
+                    ReferenceEqualityComparer.Instance,
+                    pair.Value
+                )
+            }
+            let refBuilder = ImmutableDictionary.CreateBuilder[StructSymbol, ImmutableArray[StructRefMemberDependency]](
+                ReferenceEqualityComparer.Instance
+            )
+            for pair in structRefs {
+                let arr = ImmutableArray.CreateBuilder[StructRefMemberDependency](pair.Value.Count)
+                for kv in pair.Value {
+                    arr.Add(
+                        StructRefMemberDependency(
+                            kv.Key,
+                            kv.Value.RefTakers,
+                            ImmutableHashSet.CreateRange[FunctionSymbol](
+                                ReferenceEqualityComparer.Instance,
+                                kv.Value.Consumers
+                            )
+                        )
+                    )
+                }
+                refBuilder[pair.Key] = arr.MoveToImmutable()
+            }
+            return CallEffectDependencySnapshot(
+                sumBuilder.ToImmutable(),
+                depBuilder.ToImmutable(),
+                refBuilder.ToImmutable()
+            )
         }
     }
 }

@@ -118,6 +118,11 @@ internal class SymbolMemberOverlay {
     private let needsTypeMemo Dictionary[TypeSymbol, bool] = Dictionary[TypeSymbol, bool](
         ReferenceEqualityComparer.Instance
     )
+    private let repointedTrees ImmutableArray[(OldTree SyntaxTree, NewTree SyntaxTree)]
+    private let overlayImportIndices ConcurrentDictionary[BoundScope, VisibleImportIndex] = ConcurrentDictionary[
+        BoundScope,
+        VisibleImportIndex
+    ](ReferenceEqualityComparer.Instance)
 
     private sealed class StateMachineBox {
         internal init(value object?) {
@@ -136,7 +141,10 @@ internal class SymbolMemberOverlay {
             EventSymbol,
             (Add BlockStatementSyntax?, Remove BlockStatementSyntax?, Raise BlockStatementSyntax?)
         ],
-        structMethods Dictionary[StructSymbol, StructMethodOverlay]
+        structMethods Dictionary[StructSymbol, StructMethodOverlay],
+        repointedTrees ImmutableArray[(OldTree SyntaxTree, NewTree SyntaxTree)] = default(
+            ImmutableArray[(OldTree SyntaxTree, NewTree SyntaxTree)]
+        )
     ) {
         this.syntaxMap = syntaxMap
         this.propertyAccessors = propertyAccessors
@@ -145,6 +153,36 @@ internal class SymbolMemberOverlay {
             structMethods,
             ReferenceEqualityComparer.Instance
         )
+        this.repointedTrees = repointedTrees
+    }
+
+    internal func GetOrCreateImportIndex(
+        boundScope BoundScope,
+        parentIndex VisibleImportIndex?,
+        ownCount int32,
+        baseCachedIndex VisibleImportIndex?,
+        buildFull() -> VisibleImportIndex
+    ) VisibleImportIndex {
+        if overlayImportIndices.TryGetValue(boundScope, out var existing) &&
+            existing.OwnCount == ownCount &&
+            object.ReferenceEquals(existing.Parent, parentIndex) {
+            return existing
+        }
+        let built = if baseCachedIndex != nil && baseCachedIndex.OwnCount == ownCount && object.ReferenceEquals(
+            baseCachedIndex.Parent,
+            parentIndex
+        ) &&
+            !repointedTrees.IsDefaultOrEmpty {
+            var current = baseCachedIndex
+            for pair in repointedTrees {
+                current = current.WithRepointedTree(pair.OldTree, pair.NewTree)
+            }
+            current
+        } else {
+            buildFull()
+        }
+        overlayImportIndices[boundScope] = built
+        return built
     }
 
     internal func HasMappedSyntax(node SyntaxNode?) bool -> node != nil && syntaxMap.Count > 0 && syntaxMap.ContainsKey(

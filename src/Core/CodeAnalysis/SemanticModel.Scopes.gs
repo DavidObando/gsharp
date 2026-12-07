@@ -185,10 +185,11 @@ partial class SemanticModel {
     /// Collects the local declarations in scope at [`position`](paramref).
     private func ScopedLocalCandidates(position int32, name string?) List[ScopedLocal] {
         let candidates = List[ScopedLocal]()
-        var named ImmutableArray[(Anchor SyntaxNode, Local Symbol)] = index.Value.LocalDeclarations
+        let idx = index.Value
+        var named ImmutableArray[(Anchor SyntaxNode, Local Symbol)] = idx.LocalDeclarations
         if name != nil {
             // The name map is only looked up, never enumerated.
-            if !index.Value.LocalDeclarationsByName.TryGetValue(name, out named) {
+            if !idx.LocalDeclarationsByName.TryGetValue(name, out named) {
                 named = ImmutableArray[(Anchor SyntaxNode, Local Symbol)].Empty
             }
         }

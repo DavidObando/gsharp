@@ -5,6 +5,7 @@
 package GSharp.Core.Tests.CodeAnalysis
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
@@ -18,6 +19,7 @@ import System.IO
 import System.Linq
 import System.Text
 import System.Threading
+import System.Threading.Tasks
 import Xunit
 import Xunit.Abstractions
 
@@ -973,6 +975,297 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         let innermost = deepTree.Root.DescendantNodes().OfType[NameExpressionSyntax]().First()
         let parent = deepTree.GetParent(innermost)
         Assert.NotNull(parent)
+
+        // 3. Non-body managed-reference diagnostic (`shared { var Value managed[int32] }`) must refresh its
+        // shifted span and SourceText when an earlier method grows.
+        let mgBase = "package MgP\n\nfunc Before() int32 {\n    return 1\n}\n\nclass Bad {\n    shared {\n        var Value managed[int32]\n    }\n}\n"
+        let mgEdit = "package MgP\n\nfunc Before() int32 {\n    let a = 1\n    let b = a + 2\n    return b\n}\n\nclass Bad {\n    shared {\n        var Value managed[int32]\n    }\n}\n"
+        let mgT1 = SyntaxTree.Parse(SourceText.From(mgBase, "mg.gs"))
+        let mgT2 = SyntaxTree.Parse(SourceText.From(mgEdit, "mg.gs"))
+        let mgComp = Compilation(mgT1){IsLibrary = true}
+        let _ = mgComp.GetDiagnostics()
+        let mgFork = mgComp.Fork(mgT1, mgT2)
+        let mgFresh = Compilation(mgT2){IsLibrary = true}
+        let mgForkDiags = mgFork.GetDiagnostics()
+        let mgFreshDiags = mgFresh.GetDiagnostics()
+        Assert.NotEmpty(mgFreshDiags)
+        Assert.Equal(mgFreshDiags.Length, mgForkDiags.Length)
+        for var i = 0; i < mgFreshDiags.Length; i++ {
+            Assert.Equal(mgFreshDiags[i].Id, mgForkDiags[i].Id)
+            Assert.Equal(mgFreshDiags[i].Location.Span.Start, mgForkDiags[i].Location.Span.Start)
+            Assert.Equal(mgFreshDiags[i].Location.Span.Length, mgForkDiags[i].Location.Span.Length)
+            Assert.Same(mgT2.Text, mgForkDiags[i].Location.Text)
+        }
+    }
+
+    /// Guard (#6426 review round 2): changing `Touch`'s call-effect summary across prefix cuts
+    /// (both adding `N = nil` and removing it) invalidates `Use`'s narrowing of `N` and matches a
+    /// fresh BindPrefix byte-for-byte, while subsequent edits that keep summaries unchanged reuse `Use`.
+    @Fact
+    func CallEffectChangeInPrefixCut_InvalidatesCallerNarrowing_AndMatchesFreshBind() {
+        let prefix = "package EffectP\n\n" +
+            "class Box {\n" +
+            "    var Item string? = nil\n" +
+            "}\n\n" +
+            "func Touch(b Box) {\n"
+        let middle = "}\n\n" +
+            "func Use(ref s string?, b Box) int32 {\n" +
+            "    if s != nil {\n" +
+            "        Touch(b)\n" +
+            "        return s.Length\n" +
+            "    }\n" +
+            "    return 0\n" +
+            "}\n\n" +
+            "func Other(v int32) int32 {\n"
+        let tail = "}\n"
+        let baseSrc = prefix + "    let x = 1\n" + middle + "    let a = v + 1\n    return a\n" + tail
+        let baseTree = SyntaxTree.Parse(SourceText.From(baseSrc, "effects.gs"))
+        let compilation = Compilation(baseTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = compilation.GetDiagnostics()
+
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+
+        // Check 1: `Touch` writes no `string?` storage (`{ let x = 1 }`) -> `ref s` stays narrowed in `Use`.
+        let src1 = prefix + "    let x = 1\n" + middle + "    let a = v + 1\n" + tail
+        let cut1 = src1.IndexOf("let a = v + 1", StringComparison.Ordinal) + "let a = v + 1".Length
+        let tree1 = SyntaxTree.Parse(SourceText.From(src1, "effects.gs"))
+        let fork1 = compilation.Fork(baseTree, tree1)
+        let r1 = fork1.BindPrefix(tree1, cut1, options)
+        let fresh1 = fork1.BindPrefix(tree1, cut1, options)
+        Assert.Equal(DescribeResult(fresh1), DescribeResult(r1))
+        Assert.DoesNotContain(
+            r1.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+
+        // Check 2: `Touch` gains `b.Item = nil` (changing its call-effect summary) while `Use` is unchanged ->
+        // `Use` MUST rebind and report the exact same nullability error on `s.Length` as a fresh BindPrefix.
+        let src2 = prefix + "    let x = 1\n    b.Item = nil\n" + middle + "    let a = v + 1\n" + tail
+        let cut2 = src2.IndexOf("let a = v + 1", StringComparison.Ordinal) + "let a = v + 1".Length
+        let tree2 = SyntaxTree.Parse(SourceText.From(src2, "effects.gs"))
+        let fork2 = compilation.Fork(baseTree, tree2)
+        let r2 = fork2.BindPrefix(tree2, cut2, options, r1, CancellationToken.None)
+        let fresh2 = fork2.BindPrefix(tree2, cut2, options)
+        Assert.Equal(DescribeResult(fresh2), DescribeResult(r2))
+        Assert.Contains(
+            r2.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+
+        // Check 3: cut advances inside `Other` while `Touch` keeps the same summary -> `Touch` is reused
+        // (`Use` rebinds only because it carries the `s.Length` diagnostic on the new SourceText).
+        let src3 = prefix + "    let x = 1\n    b.Item = nil\n" + middle + "    let a = v + 1\n    return a\n" + tail
+        let cut3 = src3.IndexOf("return a", StringComparison.Ordinal) + "return a".Length
+        let tree3 = SyntaxTree.Parse(SourceText.From(src3, "effects.gs"))
+        let fork3 = compilation.Fork(baseTree, tree3)
+        let r3 = fork3.BindPrefix(tree3, cut3, options, r2, CancellationToken.None)
+        let fresh3 = fork3.BindPrefix(tree3, cut3, options)
+        Assert.Equal(DescribeResult(fresh3), DescribeResult(r3))
+        let rep3 = Assert.IsType[IncrementalReuseReport](r3.Compilation.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, rep3.Kind)
+        Assert.Equal(2, rep3.ReboundBodyCount)
+
+        // Check 4: `Touch` removes `b.Item = nil` -> summary shrinks back to empty -> `Use` MUST rebind and clear error.
+        let src4 = prefix + "    let x = 1\n" + middle + "    let a = v + 1\n    return a\n" + tail
+        let cut4 = src4.IndexOf("return a", StringComparison.Ordinal) + "return a".Length
+        let tree4 = SyntaxTree.Parse(SourceText.From(src4, "effects.gs"))
+        let fork4 = compilation.Fork(baseTree, tree4)
+        let r4 = fork4.BindPrefix(tree4, cut4, options, r3, CancellationToken.None)
+        let fresh4 = fork4.BindPrefix(tree4, cut4, options)
+        Assert.Equal(DescribeResult(fresh4), DescribeResult(r4))
+        Assert.DoesNotContain(
+            r4.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+
+        // Check 5: now that `Use` has no diagnostic and `Touch`'s summary is unchanged, editing `Other` reuses both.
+        let src5 = prefix + "    let x = 1\n" + middle + "    let a = v + 2\n    return a\n" + tail
+        let cut5 = src5.IndexOf("return a", StringComparison.Ordinal) + "return a".Length
+        let tree5 = SyntaxTree.Parse(SourceText.From(src5, "effects.gs"))
+        let fork5 = compilation.Fork(baseTree, tree5)
+        let r5 = fork5.BindPrefix(tree5, cut5, options, r4, CancellationToken.None)
+        let fresh5 = fork5.BindPrefix(tree5, cut5, options)
+        Assert.Equal(DescribeResult(fresh5), DescribeResult(r5))
+        let rep5 = Assert.IsType[IncrementalReuseReport](r5.Compilation.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, rep5.Kind)
+        Assert.Equal(1, rep5.ReboundBodyCount)
+    }
+
+    /// Guard (#6426 review round 2): concurrent SemanticModel queries (including GetMemberGroup on
+    /// succeeded and failed calls with RecordMemberGroups = true) on reused sibling bodies are race-free
+    /// and match fresh binds; and `shared { init { ... } }` in an edited file retains valid SemanticModel
+    /// anchors after prefix cuts advance in an ordinary method.
+    @Fact
+    func ConcurrentSemanticModelAndMemberGroup_AndEditedFileSharedInit_MatchFreshBind() {
+        let src = "package ConcP\n\n" +
+            "public class Target {\n" +
+            "    func Over(a int32) int32 -> a\n" +
+            "    func Over(a string) int32 -> a.Length\n\n" +
+            "    func Sibling1(n int32) int32 {\n" +
+            "        let v = Over(n)\n" +
+            "        return v + 1\n" +
+            "    }\n\n" +
+            "    func Sibling2(s string) int32 {\n" +
+            "        let w = Over(s)\n" +
+            "        return w + 2\n" +
+            "    }\n\n" +
+            "    func Edited(x int32) int32 {\n" +
+            "        let a = x + 1\n" +
+            "        let b = a + 2\n" +
+            "        return b\n" +
+            "    }\n" +
+            "}\n"
+        let baseTree = SyntaxTree.Parse(SourceText.From(src, "conc.gs"))
+        let compilation = Compilation(baseTree){
+            IsLibrary = true,
+            IncrementalBodyReuse = true,
+            RecordMemberGroups = true
+        }
+        let _ = compilation.GetDiagnostics()
+
+        let editedBody = baseTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Edited")
+            .Body!!
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        var prev PrefixBindResult? = nil
+        var lastReused PrefixBindResult? = nil
+        var lastFresh PrefixBindResult? = nil
+        for stmt in editedBody.Statements {
+            let cut = stmt.Span.End
+            let tree = SyntaxTree.Parse(SourceText.From(src, "conc.gs"))
+            let fork = compilation.Fork(baseTree, tree)
+            lastFresh = fork.BindPrefix(tree, cut, options)
+            let reused = if prev != nil {
+                fork.BindPrefix(tree, cut, options, prev, CancellationToken.None)
+            } else {
+                fork.BindPrefix(tree, cut, options)
+            }
+            prev = reused
+            lastReused = reused
+        }
+        let reusedModel = lastReused!!.Compilation.GetSemanticModel(lastReused!!.SyntaxTree)
+        let freshModel = lastFresh!!.Compilation.GetSemanticModel(lastFresh!!.SyntaxTree)
+        let reusedSib1 = lastReused!!
+            .SyntaxTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Sibling1")
+        let reusedSib2 = lastReused!!
+            .SyntaxTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Sibling2")
+        let freshSib1 = lastFresh!!
+            .SyntaxTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Sibling1")
+
+        let sib1Call = reusedSib1.DescendantNodes().OfType[CallExpressionSyntax]().First()
+        let sib2Call = reusedSib2.DescendantNodes().OfType[CallExpressionSyntax]().First()
+        let freshSib1Call = freshSib1.DescendantNodes().OfType[CallExpressionSyntax]().First()
+        let sib1Decl = reusedSib1.DescendantNodes().OfType[VariableDeclarationSyntax]().First()
+        let sib2Decl = reusedSib2.DescendantNodes().OfType[VariableDeclarationSyntax]().First()
+
+        let expectedGroupCount = freshModel.GetMemberGroup(freshSib1Call).Length
+        Assert.Equal(2, expectedGroupCount)
+
+        // Hammer concurrent readers while on-demand sibling indexing runs on both Sibling1 and Sibling2.
+        let tasks = List[Task]()
+        for var t = 0; t < 8; t++ {
+            let worker = t
+            tasks.Add(
+                Task.Run(
+                    () -> {
+                        for var iter = 0; iter < 15; iter++ {
+                            if (worker + iter) % 2 == 0 {
+                                Assert.Equal(2, reusedModel.GetMemberGroup(sib1Call).Length)
+                                Assert.Equal("int32", reusedModel.GetTypeInfo(sib1Call).Type?.Name)
+                                Assert.Equal("v", reusedModel.GetDeclaredSymbol(sib1Decl)?.Name)
+                                Assert.Contains(
+                                    reusedModel.LookupSymbols(sib1Decl.Span.End),
+                                    (s Symbol) -> s.Name == "v"
+                                )
+                            } else {
+                                Assert.Equal(2, reusedModel.GetMemberGroup(sib2Call).Length)
+                                Assert.Equal("int32", reusedModel.GetTypeInfo(sib2Call).Type?.Name)
+                                Assert.Equal("w", reusedModel.GetDeclaredSymbol(sib2Decl)?.Name)
+                                Assert.Contains(
+                                    reusedModel.LookupSymbols(sib2Decl.Span.End),
+                                    (s Symbol) -> s.Name == "w"
+                                )
+                            }
+                        }
+                    }
+                )
+            )
+        }
+        Task.WaitAll(tasks.ToArray())
+
+        // 2. Edited file containing `shared { init { ... } }`: advancing cuts in an ordinary method must keep
+        // SemanticModel locals and types inside `shared { init }` anchored to the current tree.
+        let initSrc = "package InitP\n\n" +
+            "public class Holder {\n" +
+            "    shared {\n" +
+            "        var Value int32 = 0\n" +
+            "        init {\n" +
+            "            let seed = 42\n" +
+            "            Value = seed\n" +
+            "        }\n" +
+            "    }\n\n" +
+            "    func Edited(x int32) int32 {\n" +
+            "        let a = x + 1\n" +
+            "        let b = a + 2\n" +
+            "        return b\n" +
+            "    }\n" +
+            "}\n"
+        let initBase = SyntaxTree.Parse(SourceText.From(initSrc, "init.gs"))
+        let initComp = Compilation(initBase){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = initComp.GetDiagnostics()
+        let initCut1 = initSrc.IndexOf("let a = x + 1", StringComparison.Ordinal) + "let a = x + 1".Length
+        let initCut2 = initSrc.IndexOf("let b = a + 2", StringComparison.Ordinal) + "let b = a + 2".Length
+        let initT1 = SyntaxTree.Parse(SourceText.From(initSrc, "init.gs"))
+        let initR1 = initComp.Fork(initBase, initT1).BindPrefix(initT1, initCut1, options)
+        let initT2 = SyntaxTree.Parse(SourceText.From(initSrc, "init.gs"))
+        let initR2 = initComp.Fork(initBase, initT2).BindPrefix(
+            initT2,
+            initCut2,
+            options,
+            initR1,
+            CancellationToken.None
+        )
+        let initModel = initR2.Compilation.GetSemanticModel(initR2.SyntaxTree)
+        let seedDecl = initR2
+            .SyntaxTree
+            .Root
+            .DescendantNodes()
+            .OfType[VariableDeclarationSyntax]()
+            .First((v VariableDeclarationSyntax) -> v.Identifier.ValueText == "seed")
+        Assert.Equal("seed", initModel.GetDeclaredSymbol(seedDecl)?.Name)
+        Assert.Equal("int32", initModel.GetTypeInfo(seedDecl.Initializer!!).Type?.Name)
+    }
+
+    /// Guard (#6426 review round 2): `IsDeferringUserGenericConstraintChecks` stops at the same
+    /// `CreateBodyPassBoundaryScope` boundary as `SetDeferUserGenericConstraintChecks`.
+    @Fact
+    func BoundScopePassBoundary_DeferUserGenericConstraintChecks_RoundTripsLocally() {
+        let root = BoundScope(parent: nil)
+        let sharedDecl = BoundScope(root)
+        let boundary = sharedDecl.CreateBodyPassBoundaryScope()
+        Assert.False(root.IsDeferringUserGenericConstraintChecks())
+        Assert.False(boundary.IsDeferringUserGenericConstraintChecks())
+        boundary.SetDeferUserGenericConstraintChecks(true)
+        Assert.True(boundary.IsDeferringUserGenericConstraintChecks())
+        Assert.False(sharedDecl.IsDeferringUserGenericConstraintChecks())
+        Assert.False(root.IsDeferringUserGenericConstraintChecks())
+        boundary.SetDeferUserGenericConstraintChecks(false)
+        Assert.False(boundary.IsDeferringUserGenericConstraintChecks())
     }
 
     private func DescribeResult(result PrefixBindResult) string {

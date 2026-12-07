@@ -7412,6 +7412,25 @@ internal partial class StatementBinder {
     // it (VisitingChainAcceptsEnumerable), so the caches keep one summary for each answer.
     private var activeRootTakesSequence bool = false
     private var rootTakesSequenceOverride bool? = nil
+    private var currentSummaryCallee FunctionSymbol? = nil
+
+    private func RecordCallEffectDependency(
+        services BindingServices,
+        callee FunctionSymbol,
+        includeOverrides bool,
+        takesSequence bool,
+        summary CallEffectSummary
+    ) {
+        if services.CallEffectQueryRecorder is {} recorder {
+            recorder.RecordSummary(callee, includeOverrides, takesSequence, summary)
+            if services.CurrentCallEffectConsumer is {} consumer {
+                recorder.RecordDependent(callee, consumer)
+            }
+            if currentSummaryCallee is {} parentCallee {
+                recorder.RecordDependent(callee, parentCallee)
+            }
+        }
+    }
 
     private func GetFunctionEffectSummaryCore(
         function FunctionSymbol,
@@ -7433,6 +7452,7 @@ internal partial class StatementBinder {
         let overridesCache = services.CallEffectSummaryCache(includeOverrides: true, takesSequence)
         if includeOverrides {
             if overridesCache.TryGetValue(orig, out var cachedWithOverrides) {
+                RecordCallEffectDependency(services, orig, includeOverrides: true, takesSequence, cachedWithOverrides)
                 hitCycle = false
                 return cachedWithOverrides
             }
@@ -7445,6 +7465,7 @@ internal partial class StatementBinder {
             }
         } else {
             if directCache.TryGetValue(orig, out var cachedDirect) {
+                RecordCallEffectDependency(services, orig, includeOverrides: false, takesSequence, cachedDirect)
                 hitCycle = false
                 return cachedDirect
             }
@@ -7468,79 +7489,89 @@ internal partial class StatementBinder {
             recursive.InvokesCallbackParameter = FunctionHasCallbackParameter(orig)
             return recursive
         }
-        var localCycle = false
-        var directSummary CallEffectSummary
-        if directCache.TryGetValue(orig, out var existingDirect) {
-            directSummary = existingDirect
-        } else if activeTraversalDirectMemo != nil && activeTraversalDirectMemo!!.TryGetValue(
-            orig,
-            out var existingMemoDirect
-        ) {
-            directSummary = existingMemoDirect
-            localCycle = true
-        } else {
-            directSummary = ComputeDirectFunctionEffectSummary(orig, visiting, out localCycle)
-            if activeTraversalDirectMemo != nil {
-                activeTraversalDirectMemo!![orig] = directSummary
+        let prevSummaryCallee = currentSummaryCallee
+        currentSummaryCallee = orig
+        try {
+            var localCycle = false
+            var directSummary CallEffectSummary
+            if directCache.TryGetValue(orig, out var existingDirect) {
+                directSummary = existingDirect
+            } else if activeTraversalDirectMemo != nil && activeTraversalDirectMemo!!.TryGetValue(
+                orig,
+                out var existingMemoDirect
+            ) {
+                directSummary = existingMemoDirect
+                localCycle = true
+            } else {
+                directSummary = ComputeDirectFunctionEffectSummary(orig, visiting, out localCycle)
+                if activeTraversalDirectMemo != nil {
+                    activeTraversalDirectMemo!![orig] = directSummary
+                }
+                if !localCycle || visiting.Count == 1 {
+                    directCache[orig] = directSummary
+                }
             }
-            if !localCycle || visiting.Count == 1 {
-                directCache[orig] = directSummary
+            if !includeOverrides {
+                visiting.Remove(orig)
+                if isTopLevelRoot {
+                    activeTraversalDirectMemo = nil
+                    activeTraversalOverridesMemo = nil
+                    activeRootTakesSequence = false
+                }
+                currentSummaryCallee = prevSummaryCallee
+                RecordCallEffectDependency(services, orig, includeOverrides: false, takesSequence, directSummary)
+                hitCycle = localCycle
+                return directSummary
             }
-        }
-        if !includeOverrides {
+            let combined = CallEffectSummary()
+            combined.MergeFrom(directSummary)
+            if orig.ReceiverType is InterfaceSymbol{Accessibility: Accessibility.Public} {
+                combined.WritesAnyStorage = true
+            }
+            if !combined.WritesAnyStorage {
+                let index = GetCompilationMethodsByName()
+                if index.TryGetValue(orig.Name, out var candidates) {
+                    for candidate in candidates {
+                        if object.ReferenceEquals(candidate, orig) {
+                            continue
+                        }
+                        if CandidateMayOverrideOrImplement(candidate, orig) {
+                            let candSummary = GetFunctionEffectSummaryCore(
+                                candidate,
+                                includeOverrides: false,
+                                visiting,
+                                out var candCycle
+                            )
+                            if candCycle {
+                                localCycle = true
+                            }
+                            combined.MergeFrom(candSummary)
+                            if combined.WritesAnyStorage {
+                                break
+                            }
+                        }
+                    }
+                }
+            }
             visiting.Remove(orig)
+            if activeTraversalOverridesMemo != nil {
+                activeTraversalOverridesMemo!![orig] = combined
+            }
+            if !localCycle || visiting.Count == 0 {
+                overridesCache[orig] = combined
+            }
             if isTopLevelRoot {
                 activeTraversalDirectMemo = nil
                 activeTraversalOverridesMemo = nil
                 activeRootTakesSequence = false
             }
+            currentSummaryCallee = prevSummaryCallee
+            RecordCallEffectDependency(services, orig, includeOverrides: true, takesSequence, combined)
             hitCycle = localCycle
-            return directSummary
+            return combined
+        } finally {
+            currentSummaryCallee = prevSummaryCallee
         }
-        let combined = CallEffectSummary()
-        combined.MergeFrom(directSummary)
-        if orig.ReceiverType is InterfaceSymbol{Accessibility: Accessibility.Public} {
-            combined.WritesAnyStorage = true
-        }
-        if !combined.WritesAnyStorage {
-            let index = GetCompilationMethodsByName()
-            if index.TryGetValue(orig.Name, out var candidates) {
-                for candidate in candidates {
-                    if object.ReferenceEquals(candidate, orig) {
-                        continue
-                    }
-                    if CandidateMayOverrideOrImplement(candidate, orig) {
-                        let candSummary = GetFunctionEffectSummaryCore(
-                            candidate,
-                            includeOverrides: false,
-                            visiting,
-                            out var candCycle
-                        )
-                        if candCycle {
-                            localCycle = true
-                        }
-                        combined.MergeFrom(candSummary)
-                        if combined.WritesAnyStorage {
-                            break
-                        }
-                    }
-                }
-            }
-        }
-        visiting.Remove(orig)
-        if activeTraversalOverridesMemo != nil {
-            activeTraversalOverridesMemo!![orig] = combined
-        }
-        if !localCycle || visiting.Count == 0 {
-            overridesCache[orig] = combined
-        }
-        if isTopLevelRoot {
-            activeTraversalDirectMemo = nil
-            activeTraversalOverridesMemo = nil
-            activeRootTakesSequence = false
-        }
-        hitCycle = localCycle
-        return combined
     }
 
     private func CandidateMayOverrideOrImplement(candidate FunctionSymbol, target FunctionSymbol) bool {
@@ -13540,34 +13571,93 @@ internal partial class StatementBinder {
     }
 
     private func StructTakesReferenceToMemberName(def StructSymbol, memberName string) bool {
+        let services = binderCtx.Services
+        let recordDeps = services.CallEffectQueryRecorder != nil && services.CurrentCallEffectConsumer != nil
+        var refTakers ImmutableHashSet[FunctionSymbol].Builder? = nil
+        var found = false
         for m in def.Methods {
             if SyntaxTreeTakesReferenceToName(m.Declaration?.Body, memberName, m.ReturnRefKind != RefKind.None) {
-                return true
+                found = true
+                if !recordDeps {
+                    return true
+                }
+                refTakers ??= ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                refTakers.Add(m)
             }
         }
         for sm in def.StaticMethods {
             if SyntaxTreeTakesReferenceToName(sm.Declaration?.Body, memberName, sm.ReturnRefKind != RefKind.None) {
-                return true
+                found = true
+                if !recordDeps {
+                    return true
+                }
+                refTakers ??= ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                refTakers.Add(sm)
             }
         }
         for ctor in def.EffectiveExplicitConstructors {
             if SyntaxTreeTakesReferenceToName(ctor.Declaration?.Body, memberName, false) {
-                return true
+                found = true
+                if !recordDeps {
+                    return true
+                }
+                refTakers ??= ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                refTakers.Add(ctor.Function)
             }
         }
         for p in def.Properties {
-            if SyntaxTreeTakesReferenceToName(p.GetterBodySyntax, memberName, p.ReturnRefKind != RefKind.None) ||
-                SyntaxTreeTakesReferenceToName(p.SetterBodySyntax, memberName, false) {
-                return true
+            if SyntaxTreeTakesReferenceToName(p.GetterBodySyntax, memberName, p.ReturnRefKind != RefKind.None) {
+                found = true
+                if !recordDeps {
+                    return true
+                }
+                if p.GetterSymbol is {} getFn {
+                    refTakers ??= ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                    refTakers.Add(getFn)
+                }
+            }
+            if SyntaxTreeTakesReferenceToName(p.SetterBodySyntax, memberName, false) {
+                found = true
+                if !recordDeps {
+                    return true
+                }
+                if p.SetterSymbol is {} setFn {
+                    refTakers ??= ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                    refTakers.Add(setFn)
+                }
             }
         }
         for sp in def.StaticProperties {
-            if SyntaxTreeTakesReferenceToName(sp.GetterBodySyntax, memberName, sp.ReturnRefKind != RefKind.None) ||
-                SyntaxTreeTakesReferenceToName(sp.SetterBodySyntax, memberName, false) {
-                return true
+            if SyntaxTreeTakesReferenceToName(sp.GetterBodySyntax, memberName, sp.ReturnRefKind != RefKind.None) {
+                found = true
+                if !recordDeps {
+                    return true
+                }
+                if sp.GetterSymbol is {} getFn {
+                    refTakers ??= ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                    refTakers.Add(getFn)
+                }
+            }
+            if SyntaxTreeTakesReferenceToName(sp.SetterBodySyntax, memberName, false) {
+                found = true
+                if !recordDeps {
+                    return true
+                }
+                if sp.SetterSymbol is {} setFn {
+                    refTakers ??= ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                    refTakers.Add(setFn)
+                }
             }
         }
-        return false
+        if services.CallEffectQueryRecorder is {} recorder && services.CurrentCallEffectConsumer is {} consumer {
+            let takers = if refTakers != nil {
+                refTakers.ToImmutable()
+            } else {
+                ImmutableHashSet[FunctionSymbol].Empty.WithComparer(ReferenceEqualityComparer.Instance)
+            }
+            recorder.RecordStructRefDependent(def, memberName, takers, consumer)
+        }
+        return found
     }
 
     private func SyntaxTreeTakesReferenceToName(node SyntaxNode?, memberName string, enclosingReturnsByRef bool) bool {

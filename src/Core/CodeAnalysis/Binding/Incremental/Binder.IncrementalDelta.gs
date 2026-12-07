@@ -91,7 +91,8 @@ partial class Binder {
             refStructNonBody List[Diagnostic],
             compilerFeatureDeclDiagnostics ImmutableArray[Diagnostic],
             recordedBodyFailedCalls ConcurrentDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]?,
-            hasRequiredConstructorPathCheck bool
+            hasRequiredConstructorPathCheck bool,
+            callEffects CallEffectDependencySnapshot
         ) IncrementalDeltaSnapshot? {
             if !TryBuildAnalyzerMap(rendezvousPerBody, out var rendezvousDiags) ||
                 !TryBuildAnalyzerMap(managedRefPerBody, out var managedRefDiags) ||
@@ -129,7 +130,8 @@ partial class Binder {
                 synthesisMembers,
                 nonEmptyFailedCalls.ToImmutable(),
                 HasNullableSpecializationDuplicates,
-                hasRequiredConstructorPathCheck
+                hasRequiredConstructorPathCheck,
+                callEffects
             )
         }
 
@@ -362,7 +364,12 @@ partial class Binder {
             let baseDelta = baseProgram.DeltaSnapshot
             if baseDelta == nil ||
                 baseDelta.HasNullableSpecializationDuplicates ||
-                !baseDelta.FixedPhaseDiagnosticsByOrder.IsEmpty {
+                !baseDelta.FixedPhaseDiagnosticsByOrder.IsEmpty ||
+                !baseDelta.ManagedRefNonBodyDiagnostics.IsDefaultOrEmpty ||
+                !baseDelta.RefStructNonBodyDiagnostics.IsDefaultOrEmpty ||
+                !baseDelta.CompilerFeatureDeclDiagnostics.IsDefaultOrEmpty ||
+                !baseDelta.NativeDiagnostics.IsDefaultOrEmpty ||
+                !baseDelta.TopLevelDiagnostics.IsDefaultOrEmpty {
                 return nil
             }
             if CallCandidateRecorder.IsEnabled && !baseProgram.RecordedMemberGroups {
@@ -439,6 +446,22 @@ partial class Binder {
                 recordedBodyFailedCalls: nil,
                 speculative: false
             )
+
+            let refreshedSummaries = Dictionary[FunctionSymbol, CallEffectSlotSnapshot](
+                ReferenceEqualityComparer.Instance
+            )
+            if !TryExpandDirtyListForCallEffectChanges(
+                parentScope,
+                baseDelta,
+                dirtyList,
+                dirtySet,
+                refreshedSummaries
+            ) {
+                return nil
+            }
+
+            let deltaCallEffectRecorder = CallEffectQueryRecorder()
+            parentScope.GetBindingServices().CallEffectQueryRecorder = deltaCallEffectRecorder
 
             let anonCache = parentScope.GetAnonymousTypeCache()
             let refDelCache = parentScope.GetSynthesizedRefDelegateCache()
@@ -715,7 +738,8 @@ partial class Binder {
                 baseDelta.SynthesisMembers,
                 updatedNonEmptyFailedCalls,
                 baseDelta.HasNullableSpecializationDuplicates,
-                baseDelta.HasRequiredConstructorPathCheck
+                baseDelta.HasRequiredConstructorPathCheck,
+                baseDelta.CallEffects.Merge(refreshedSummaries, deltaCallEffectRecorder)
             )
 
             // Sort directly from updatedFunctions without capturing baseProgram so superseded
@@ -866,6 +890,226 @@ partial class Binder {
             }
             SyntaxAnchoringWalker.Anchor(result.Body, member.Declaration)
             return result.Body
+        }
+
+        /// Binds a struct's `shared { init { ... } }` blocks on demand for SemanticModel queries (#6426)
+        /// without mutating the compilation or symbol overlay.
+        internal func BindStaticInitializersForSemanticModel(
+            globalScope BoundGlobalScope,
+            references ReferenceResolver?,
+            structSym StructSymbol
+        ) ImmutableArray[BoundStatement] {
+            let structDeclaration = structSym.Declaration
+            let initBlocks = structDeclaration?.SharedBlock?.InitBlocks ??
+                ImmutableArray[StaticInitializerBlockSyntax].Empty
+            if structDeclaration == nil || initBlocks.IsDefaultOrEmpty || structSym.StaticInitializerFunction == nil {
+                return ImmutableArray[BoundStatement].Empty
+            }
+            let context = structSym.StaticInitializerFunction!!
+            let parentScope = CreateBodyPassScope(
+                globalScope,
+                references,
+                default(BodyBindingOptions),
+                recordedBodyDiagnostics: nil,
+                recordedBodyFailedCalls: nil,
+                speculative: true
+            )
+            let previousPackage = parentScope.SetCurrentDeclaringPackage(structSym.PackageName)
+            let previousTree = parentScope.SetCurrentReferencingSyntaxTree(structDeclaration.SyntaxTree)
+            try {
+                let binder = Binder(parentScope, context)
+                binder.binderCtx.FunctionContainsUserGotoOrLabel = initBlocks.Any(
+                    (b StaticInitializerBlockSyntax) -> StatementBinder.ContainsUserGotoOrLabel(
+                        b.Body,
+                        binder.$scope.ConditionalCompilation
+                    )
+                )
+                let staticInitBodies = initBlocks.Select(
+                    (b StaticInitializerBlockSyntax) -> cast[StatementSyntax](b.Body)
+                )
+                    .ToImmutableArray()
+                let boundBlocks = binder.statements.BindStatementList(
+                    staticInitBodies,
+                    (statement StatementSyntax) -> {
+                        parentScope.SetCurrentReferencingSyntaxTree(statement.SyntaxTree)
+                        return
+                    }
+                )
+                binder.statements.FinalizeUserLabels()
+                let combined = BoundBlockStatement(nil, boundBlocks)
+                let lowered = Lowerer.Lower(combined, structSym)
+                return lowered.Statements
+            } finally {
+                parentScope.SetCurrentDeclaringPackage(previousPackage)
+                parentScope.SetCurrentReferencingSyntaxTree(previousTree)
+            }
+        }
+
+        /// Checks whether any dirty member's call-effect summary or struct member-ref status changed
+        /// relative to [`baseDelta`](paramref) and expands [`dirtyList`](paramref) with all affected
+        /// callers so cross-body narrowing never uses stale summaries (#6426).
+        private func TryExpandDirtyListForCallEffectChanges(
+            parentScope BoundScope,
+            baseDelta IncrementalDeltaSnapshot,
+            dirtyList List[MemberBindDescriptor],
+            dirtySet HashSet[FunctionSymbol],
+            refreshedSummaries Dictionary[FunctionSymbol, CallEffectSlotSnapshot]
+        ) bool {
+            let callEffects = baseDelta.CallEffects
+            if callEffects.Summaries.IsEmpty && callEffects.StructRefDependents.IsEmpty {
+                return true
+            }
+            let services = parentScope.GetBindingServices()
+            let initialCount = dirtyList.Count
+            let dependentQueue = Queue[FunctionSymbol]()
+            var clearedSummaries = false
+
+            for var i = 0; i < initialCount; i++ {
+                let descriptor = dirtyList[i]
+                let member = descriptor.Function
+                if callEffects.Summaries.TryGetValue(member, out var prevSlots) {
+                    let prevPkg = parentScope.SetCurrentDeclaringPackage(
+                        descriptor.Owner?.PackageName ?? member.Package?.Name
+                    )
+                    let prevTree = parentScope.SetCurrentReferencingSyntaxTree(
+                        descriptor.GetCurrentBodySyntax()?.SyntaxTree ?? member.Declaration?.SyntaxTree
+                    )
+                    try {
+                        let probe = Binder(parentScope, member)
+                        var d0 CallEffectSummary? = nil
+                        var d1 CallEffectSummary? = nil
+                        var o0 CallEffectSummary? = nil
+                        var o1 CallEffectSummary? = nil
+                        var anyCycle = false
+                        if prevSlots.DirectNoSeq != nil {
+                            d0 = probe.statements.GetFunctionEffectSummaryForSpeculation(
+                                member,
+                                includeOverrides: false,
+                                rootTakesSequence: false,
+                                out var cycle0
+                            )
+                            clearedSummaries = true
+                            anyCycle = anyCycle || cycle0
+                        }
+                        if prevSlots.DirectSeq != nil {
+                            d1 = probe.statements.GetFunctionEffectSummaryForSpeculation(
+                                member,
+                                includeOverrides: false,
+                                rootTakesSequence: true,
+                                out var cycle1
+                            )
+                            clearedSummaries = true
+                            anyCycle = anyCycle || cycle1
+                        }
+                        if prevSlots.OverridesNoSeq != nil {
+                            o0 = probe.statements.GetFunctionEffectSummaryForSpeculation(
+                                member,
+                                includeOverrides: true,
+                                rootTakesSequence: false,
+                                out var cycle2
+                            )
+                            clearedSummaries = true
+                            anyCycle = anyCycle || cycle2
+                        }
+                        if prevSlots.OverridesSeq != nil {
+                            o1 = probe.statements.GetFunctionEffectSummaryForSpeculation(
+                                member,
+                                includeOverrides: true,
+                                rootTakesSequence: true,
+                                out var cycle3
+                            )
+                            clearedSummaries = true
+                            anyCycle = anyCycle || cycle3
+                        }
+                        let newSlots = CallEffectSlotSnapshot(d0, d1, o0, o1)
+                        refreshedSummaries[member] = newSlots
+                        if !prevSlots.EquivalentTo(newSlots) {
+                            if anyCycle {
+                                services.ClearCallEffectSummaries()
+                                return false
+                            }
+                            dependentQueue.Enqueue(member)
+                        }
+                    } finally {
+                        parentScope.SetCurrentReferencingSyntaxTree(prevTree)
+                        parentScope.SetCurrentDeclaringPackage(prevPkg)
+                    }
+                }
+
+                if descriptor.Owner is {} ownerStruct && callEffects.StructRefDependents.TryGetValue(
+                    ownerStruct,
+                    out var structDeps
+                ) &&
+                    descriptor.GetCurrentBodySyntax() is {} currentBody {
+                    let probe = Binder(parentScope, member)
+                    let returnsByRef = member.ReturnRefKind != RefKind.None
+                    for dep in structDeps {
+                        let takesRef = probe.statements.TakesReferenceToNameForSpeculation(
+                            currentBody,
+                            dep.MemberName,
+                            returnsByRef
+                        )
+                        if takesRef != dep.RefTakingMembers.Contains(member) {
+                            var e = dep.Consumers.GetEnumerator()
+                            while e.MoveNext() {
+                                let consumer = e.Current
+                                if dirtySet.Add(consumer) {
+                                    if !baseDelta.Descriptors.TryGetValue(consumer, out var consumerDesc) {
+                                        if clearedSummaries {
+                                            services.ClearCallEffectSummaries()
+                                        }
+                                        return false
+                                    }
+                                    dirtyList.Add(consumerDesc)
+                                    dependentQueue.Enqueue(consumer)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if clearedSummaries {
+                services.ClearCallEffectSummaries()
+            }
+
+            let visitedCallees = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+            while dependentQueue.Count > 0 {
+                let changed = dependentQueue.Dequeue()
+                if !visitedCallees.Add(changed) {
+                    continue
+                }
+                if callEffects.Dependents.TryGetValue(changed, out var dependents) {
+                    var e = dependents.GetEnumerator()
+                    while e.MoveNext() {
+                        let dep = e.Current
+                        if dirtySet.Add(dep) {
+                            if !baseDelta.Descriptors.TryGetValue(dep, out var depDesc) {
+                                return false
+                            }
+                            dirtyList.Add(depDesc)
+                        }
+                        dependentQueue.Enqueue(dep)
+                    }
+                }
+            }
+
+            if dirtyList.Count > initialCount {
+                for var i = initialCount; i < dirtyList.Count; i++ {
+                    let descriptor = dirtyList[i]
+                    if descriptor.IsInferredRichAnonymousReturn || baseDelta.SynthesisMembers.Contains(
+                        descriptor.Function
+                    ) ||
+                        (
+                        baseDelta.HasRequiredConstructorPathCheck &&
+                            descriptor.Kind == MemberBindKind.ExplicitConstructor
+                    ) {
+                        return false
+                    }
+                }
+                dirtyList.Sort((a MemberBindDescriptor, b MemberBindDescriptor) -> a.OrderIndex.CompareTo(b.OrderIndex))
+            }
+            return true
         }
 
         private func AssembleDeltaDiagnostics(

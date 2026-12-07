@@ -33,6 +33,7 @@ partial class SemanticModel {
     private let compilation Compilation
     private let syntaxTree SyntaxTree
     private let index IndexCell
+    private let onDemandGate System.Object = System.Object()
 
     internal init(compilation Compilation, syntaxTree SyntaxTree) {
         this.compilation = compilation
@@ -247,32 +248,67 @@ partial class SemanticModel {
     }
 
     /// Rebinds and indexes a single reused sibling body in a prefix tree on demand when queried (#6426).
+    /// Builds a fresh immutable Index snapshot under onDemandGate and publishes it atomically so
+    /// concurrent lock-free readers never observe mutated dictionaries.
     private func EnsureReusedBodyIndexedForSpan(span TextSpan, cancellationToken CancellationToken) bool {
-        let idx = index.Value
-        let reusedBodies = idx.ReusedBodies
-        if reusedBodies == nil || reusedBodies.IsEmpty {
+        let initial = index.Value
+        let initialReused = initial.ReusedBodies
+        let initialStaticInits = initial.ReusedStaticInits
+        if (initialReused == nil || initialReused.IsEmpty) &&
+            (initialStaticInits == nil || initialStaticInits.IsEmpty) {
             return false
         }
         var targetSyntax SyntaxNode? = nil
-        var targetMember FunctionSymbol? = nil
-        for pair in reusedBodies {
-            let bodySpan = pair.Key.Span
-            if bodySpan.Start <= span.Start && span.End <= bodySpan.End {
-                targetSyntax = pair.Key
-                targetMember = pair.Value
-                break
+        var isStaticInit = false
+        if initialReused != nil {
+            for pair in initialReused {
+                let bodySpan = pair.Key.Span
+                if bodySpan.Start <= span.Start && span.End <= bodySpan.End {
+                    targetSyntax = pair.Key
+                    break
+                }
             }
         }
-        if targetSyntax == nil || targetMember == nil {
+        if targetSyntax == nil && initialStaticInits != nil {
+            for pair in initialStaticInits {
+                let bodySpan = pair.Key.Span
+                if bodySpan.Start <= span.Start && span.End <= bodySpan.End {
+                    targetSyntax = pair.Key
+                    isStaticInit = true
+                    break
+                }
+            }
+        }
+        if targetSyntax == nil {
             return false
         }
         let program = compilation.GetBoundProgram(cancellationToken)
         let globalScope = compilation.GetGlobalScope(cancellationToken)
         compilation.EnterBuildGate(cancellationToken)
         try {
-            lock idx.OnDemandGate {
-                if !reusedBodies.ContainsKey(targetSyntax) {
-                    return true
+            lock onDemandGate {
+                let current = index.Get(cancellationToken)
+                var targetMember FunctionSymbol? = nil
+                var targetStruct StructSymbol? = nil
+                if isStaticInit {
+                    if current.ReusedStaticInits is not{} currentStaticInits || !currentStaticInits.TryGetValue(
+                        targetSyntax,
+                        out targetStruct
+                    ) {
+                        return true
+                    }
+                } else {
+                    if current.ReusedBodies is not{} currentReused || !currentReused.TryGetValue(
+                        targetSyntax,
+                        out targetMember
+                    ) {
+                        return true
+                    }
+                }
+                let bodyFailedCalls = if compilation.RecordMemberGroups {
+                    ConcurrentDictionary[SyntaxNode, BoundErrorExpression](ReferenceEqualityComparer.Instance)
+                } else {
+                    default(ConcurrentDictionary[SyntaxNode, BoundErrorExpression]?)
                 }
                 using let overlayScope = compilation.EnterSymbolOverlay()
                 using let nullabilityScope = NullabilityOptions.Enter(
@@ -280,28 +316,117 @@ partial class SemanticModel {
                     compilation.PlatformNilChecks
                 )
                 using let prefixScope = PrefixBindingContext.Enter(compilation.FindPrefixCut())
-                if Binder.BindSingleBodyForSemanticModel(
+                using let recordingScope = CallCandidateRecorder.Enter(compilation.RecordMemberGroups, bodyFailedCalls)
+                let nextBound = Dictionary[SyntaxNode, BoundNode](
+                    current.BoundBySyntax,
+                    ReferenceEqualityComparer.Instance
+                )
+                let nextDeclared = Dictionary[SyntaxNode, Symbol](
+                    current.DeclaredBySyntax,
+                    ReferenceEqualityComparer.Instance
+                )
+                let nextStaticReads = Dictionary[SyntaxNode, BoundExpression?](
+                    current.StaticQualifierReads,
+                    ReferenceEqualityComparer.Instance
+                )
+                let nextLogical = Dictionary[BoundExpression, BoundExpression?](
+                    current.LogicalCompletions,
+                    ReferenceEqualityComparer.Instance
+                )
+                let nextStaticTypes = Dictionary[SyntaxNode, TypeSymbol?](
+                    current.StaticQualifierTypes,
+                    ReferenceEqualityComparer.Instance
+                )
+                let nextFailed = Dictionary[SyntaxNode, BoundErrorExpression](
+                    current.FailedCalls,
+                    ReferenceEqualityComparer.Instance
+                )
+                let nextTypeClauses = Dictionary[SyntaxToken, TypeSymbol](
+                    current.TypeClauseTokens,
+                    ReferenceEqualityComparer.Instance
+                )
+                let walker = IndexingWalker(
+                    syntaxTree,
+                    nextBound,
+                    nextDeclared,
+                    nextStaticReads,
+                    nextLogical,
+                    nextStaticTypes,
+                    nextFailed
+                )
+                var reboundAny = false
+                if isStaticInit {
+                    let stmts = Binder.BindStaticInitializersForSemanticModel(
+                        globalScope,
+                        compilation.References,
+                        targetStruct!!
+                    )
+                    if !stmts.IsDefaultOrEmpty {
+                        for stmt in stmts {
+                            if stmt.Syntax is {} stmtSyntax && !object.ReferenceEquals(
+                                stmtSyntax.SyntaxTree,
+                                syntaxTree
+                            ) {
+                                continue
+                            }
+                            walker.Visit(stmt)
+                        }
+                        reboundAny = true
+                    }
+                } else if Binder.BindSingleBodyForSemanticModel(
                     globalScope,
                     compilation.References,
                     program,
-                    targetMember
+                    targetMember!!
                 ) is {} reboundBody {
-                    let walker = IndexingWalker(
-                        syntaxTree,
-                        idx.BoundBySyntax,
-                        idx.DeclaredBySyntax,
-                        idx.StaticQualifierReads,
-                        idx.LogicalCompletions,
-                        idx.StaticQualifierTypes,
-                        idx.FailedCalls
-                    )
                     walker.Visit(reboundBody)
-                    SemanticModel.RecordSymbolTypeClauses(idx.DeclaredBySyntax, syntaxTree, idx.TypeClauseTokens)
-                    let updatedLocals = SemanticModel.CollectLocalDeclarations(idx.DeclaredBySyntax)
-                    idx.LocalDeclarations = updatedLocals
-                    idx.LocalDeclarationsByName = SemanticModel.GroupByName(updatedLocals)
+                    reboundAny = true
                 }
-                reusedBodies.TryRemove(targetSyntax, out _)
+                if reboundAny {
+                    if bodyFailedCalls != nil {
+                        for pair in bodyFailedCalls {
+                            nextFailed[pair.Key] = pair.Value
+                        }
+                    }
+                    SemanticModel.RecordSymbolTypeClauses(nextDeclared, syntaxTree, nextTypeClauses)
+                }
+                let updatedLocals = SemanticModel.CollectLocalDeclarations(nextDeclared)
+                let nextReusedBodies = if !isStaticInit && current.ReusedBodies is {} curBodies {
+                    let rem = curBodies.Remove(targetSyntax)
+                    if rem.IsEmpty {
+                        default(ImmutableDictionary[SyntaxNode, FunctionSymbol]?)
+                    } else {
+                        rem
+                    }
+                } else {
+                    current.ReusedBodies
+                }
+                let nextReusedStaticInits = if isStaticInit && current.ReusedStaticInits is {} curInits {
+                    let rem = curInits.Remove(targetSyntax)
+                    if rem.IsEmpty {
+                        default(ImmutableDictionary[SyntaxNode, StructSymbol]?)
+                    } else {
+                        rem
+                    }
+                } else {
+                    current.ReusedStaticInits
+                }
+                let nextIndex = SemanticModel.Index(
+                    nextBound,
+                    nextDeclared,
+                    nextStaticReads,
+                    nextLogical,
+                    nextStaticTypes,
+                    nextFailed,
+                    nextTypeClauses,
+                    updatedLocals,
+                    SemanticModel.GroupByName(updatedLocals),
+                    current.TypesByIdentifier,
+                    current.TypesByPartStart,
+                    nextReusedBodies,
+                    nextReusedStaticInits
+                )
+                index.PublishUpdated(current, nextIndex)
             }
             return true
         } finally {
@@ -340,7 +465,11 @@ partial class SemanticModel {
     private func GetSymbolInfoCore(node SyntaxNode, cancellationToken CancellationToken) SymbolInfo {
         index.Get(cancellationToken)
         if node is SyntaxToken{Kind: SyntaxKind.IdentifierToken} token {
-            return SymbolInfo(GetTokenSymbol(token))
+            var tokenSym = GetTokenSymbol(token)
+            if tokenSym == nil && EnsureReusedBodyIndexedForSpan(token.Span, cancellationToken) {
+                tokenSym = GetTokenSymbol(token)
+            }
+            return SymbolInfo(tokenSym)
         }
         if node is TypeAliasDeclarationSyntax aliasDeclaration {
             return SymbolInfo(GetDeclaredSymbolCore(aliasDeclaration, cancellationToken))
@@ -678,6 +807,10 @@ partial class SemanticModel {
                 gate.Release()
             }
         }
+
+        internal func PublishUpdated(expected SemanticModel.Index, updated SemanticModel.Index) {
+            Interlocked.CompareExchange[SemanticModel.Index?](&this.value, updated, expected)
+        }
     }
 
     private class Index {
@@ -693,7 +826,8 @@ partial class SemanticModel {
             localDeclarationsByName Dictionary[string, ImmutableArray[(Anchor SyntaxNode, Local Symbol)]],
             typesByIdentifier Dictionary[SyntaxToken, Symbol],
             typesByPartStart Dictionary[int32, Symbol],
-            reusedBodies ConcurrentDictionary[SyntaxNode, FunctionSymbol]? = nil
+            reusedBodies ImmutableDictionary[SyntaxNode, FunctionSymbol]? = nil,
+            reusedStaticInits ImmutableDictionary[SyntaxNode, StructSymbol]? = nil
         ) {
             BoundBySyntax = boundBySyntax
             DeclaredBySyntax = declaredBySyntax
@@ -707,9 +841,9 @@ partial class SemanticModel {
             TypesByIdentifier = typesByIdentifier
             TypesByPartStart = typesByPartStart
             ReusedBodies = reusedBodies
+            ReusedStaticInits = reusedStaticInits
         }
 
-        internal let OnDemandGate System.Object = System.Object()
         internal prop BoundBySyntax Dictionary[SyntaxNode, BoundNode] {
             get;
         }
@@ -733,11 +867,9 @@ partial class SemanticModel {
         }
         internal prop LocalDeclarations ImmutableArray[(Anchor SyntaxNode, Local Symbol)] {
             get;
-            set;
         }
         internal prop LocalDeclarationsByName Dictionary[string, ImmutableArray[(Anchor SyntaxNode, Local Symbol)]] {
             get;
-            set;
         }
         internal prop TypesByIdentifier Dictionary[SyntaxToken, Symbol] {
             get;
@@ -745,7 +877,10 @@ partial class SemanticModel {
         internal prop TypesByPartStart Dictionary[int32, Symbol] {
             get;
         }
-        internal prop ReusedBodies ConcurrentDictionary[SyntaxNode, FunctionSymbol]? {
+        internal prop ReusedBodies ImmutableDictionary[SyntaxNode, FunctionSymbol]? {
+            get;
+        }
+        internal prop ReusedStaticInits ImmutableDictionary[SyntaxNode, StructSymbol]? {
             get;
         }
     }
@@ -987,7 +1122,8 @@ partial class SemanticModel {
             (Function FunctionSymbol, Body BoundBlockStatement)
         ]()
         internal let StaticInitializerStructs List[StructSymbol] = List[StructSymbol]()
-        internal var ReusedBodies ConcurrentDictionary[SyntaxNode, FunctionSymbol]?
+        internal var ReusedBodies ImmutableDictionary[SyntaxNode, FunctionSymbol]?
+        internal var ReusedStaticInits ImmutableDictionary[SyntaxNode, StructSymbol]?
     }
 
     private class CompilationTreePartition {
@@ -1289,7 +1425,7 @@ partial class SemanticModel {
                 tree,
                 (token SyntaxToken, named TypeSymbol) -> bucket.TypeClauseTokens.Add((token, named))
             )
-            var reusedBodies ConcurrentDictionary[SyntaxNode, FunctionSymbol]? = nil
+            var reusedBodies ImmutableDictionary[SyntaxNode, FunctionSymbol].Builder? = nil
             for fn in seenFunctions {
                 if program.Functions.TryGetValue(fn, out var body) {
                     if body.Syntax is {} bodySyntax && !object.ReferenceEquals(bodySyntax.SyntaxTree, tree) {
@@ -1298,7 +1434,7 @@ partial class SemanticModel {
                             currentBody.SyntaxTree,
                             tree
                         ) {
-                            reusedBodies ??= ConcurrentDictionary[SyntaxNode, FunctionSymbol](
+                            reusedBodies ??= ImmutableDictionary.CreateBuilder[SyntaxNode, FunctionSymbol](
                                 ReferenceEqualityComparer.Instance
                             )
                             reusedBodies[currentBody] = fn
@@ -1308,7 +1444,30 @@ partial class SemanticModel {
                     bucket.Functions.Add((fn, body))
                 }
             }
-            bucket.ReusedBodies = reusedBodies
+            bucket.ReusedBodies = reusedBodies?.ToImmutable()
+            var reusedStaticInits ImmutableDictionary[SyntaxNode, StructSymbol].Builder? = nil
+            for structSym in bucket.StaticInitializerStructs {
+                if structSym.Declaration?.SharedBlock?.InitBlocks is {} initBlocks && !initBlocks.IsDefaultOrEmpty {
+                    var hasCurrentTreeStmt = false
+                    for stmt in structSym.StaticInitializerStatements {
+                        if stmt.Syntax is {} stmtSyntax && object.ReferenceEquals(stmtSyntax.SyntaxTree, tree) {
+                            hasCurrentTreeStmt = true
+                            break
+                        }
+                    }
+                    if !hasCurrentTreeStmt {
+                        for initBlock in initBlocks {
+                            if object.ReferenceEquals(initBlock.SyntaxTree, tree) {
+                                reusedStaticInits ??= ImmutableDictionary.CreateBuilder[SyntaxNode, StructSymbol](
+                                    ReferenceEqualityComparer.Instance
+                                )
+                                reusedStaticInits[initBlock] = structSym
+                            }
+                        }
+                    }
+                }
+            }
+            bucket.ReusedStaticInits = reusedStaticInits?.ToImmutable()
             let unanchoredFunctions = List[(Function FunctionSymbol, Body BoundBlockStatement)]()
             if globalScope.EntryPoint is {} entry && entry.Declaration == nil && program.Functions.TryGetValue(
                 entry,
@@ -1466,7 +1625,12 @@ partial class SemanticModel {
                 if hasBucket {
                     bucket.ReusedBodies
                 } else {
-                    default(ConcurrentDictionary[SyntaxNode, FunctionSymbol]?)
+                    default(ImmutableDictionary[SyntaxNode, FunctionSymbol]?)
+                },
+                if hasBucket {
+                    bucket.ReusedStaticInits
+                } else {
+                    default(ImmutableDictionary[SyntaxNode, StructSymbol]?)
                 }
             )
         }

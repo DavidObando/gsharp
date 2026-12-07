@@ -493,11 +493,16 @@ internal shared class IncrementalForkPlanner {
             )
         }
 
+        let repointedTrees = ImmutableArray.CreateBuilder[(OldTree SyntaxTree, NewTree SyntaxTree)](treePairs.Count)
+        for pair in treePairs {
+            repointedTrees.Add((pair.OldTree, pair.NewTree))
+        }
         let overlay = SymbolMemberOverlay(
             syntaxMap,
             propertyAccessors,
             eventAccessors,
-            Dictionary[StructSymbol, StructMethodOverlay](ReferenceEqualityComparer.Instance)
+            Dictionary[StructSymbol, StructMethodOverlay](ReferenceEqualityComparer.Instance),
+            repointedTrees.MoveToImmutable()
         )
         let forkScope = baseScope.CreateForkCopy(relocatedDiags, baseScope.Functions, baseScope.FailedCalls)
         forkScope.AttachSharedTreeIndex(treeIndex, treeAliases)

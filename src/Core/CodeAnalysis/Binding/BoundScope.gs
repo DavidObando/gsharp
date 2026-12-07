@@ -106,7 +106,8 @@ partial class BoundScope {
             BodyBindingOptions = GetBindingServices().BodyBindingOptions,
             SourceNullableAnnotationErrors = GetBindingServices().SourceNullableAnnotationErrors,
             RecordedBodyDiagnostics = GetBindingServices().RecordedBodyDiagnostics,
-            SpeculativeBodies = GetBindingServices().SpeculativeBodies
+            SpeculativeBodies = GetBindingServices().SpeculativeBodies,
+            CallEffectQueryRecorder = GetBindingServices().CallEffectQueryRecorder
         }
     }
 
@@ -2778,7 +2779,9 @@ partial class BoundScope {
     /// silently drop the check. Answering in place is exactly what those
     /// binders did before, and by then every constraint is resolved anyway.
     /// @returns `true` while the declaration phase is queuing.
-    internal func IsDeferringUserGenericConstraintChecks() bool -> if Parent != nil {
+    internal func IsDeferringUserGenericConstraintChecks() bool -> if Parent != nil &&
+        !independentBodyRoot &&
+        !perPassStateBoundary {
         Parent.IsDeferringUserGenericConstraintChecks()
     } else {
         deferUserGenericConstraintChecks
@@ -3750,10 +3753,17 @@ partial class BoundScope {
         if imports == nil {
             return parentIndex
         }
-        // Under a non-retiring fork overlay, build an overlay-aware import index without mutating
-        // a shared declaration scope's cached index (#6426).
-        if SymbolMemberOverlayContext.Active != nil {
-            return VisibleImportIndex(parentIndex, imports!!.ToImmutable())
+        // Under a non-retiring fork overlay, cache an overlay-specific VisibleImportIndex on the
+        // overlay (deriving in O(1) via WithRepointedTree when possible) without mutating the
+        // shared declaration scope's cached index (#6426).
+        if SymbolMemberOverlayContext.Active is {} activeOverlay {
+            return activeOverlay.GetOrCreateImportIndex(
+                this,
+                parentIndex,
+                imports!!.Count,
+                Volatile.Read(&cachedImportIndex),
+                () -> VisibleImportIndex(parentIndex, imports!!.ToImmutable())
+            )
         }
         let cached = cachedImportIndex
         if cached != nil && cached.OwnCount == imports!!.Count && object.ReferenceEquals(cached.Parent, parentIndex) {

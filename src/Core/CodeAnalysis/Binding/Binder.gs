@@ -8550,6 +8550,13 @@ partial class Binder {
             } else {
                 default(DeltaSnapshotRecorder?)
             }
+            let callEffectRecorder = if deltaRecorder != nil {
+                let rec = CallEffectQueryRecorder()
+                parentScope.GetBindingServices().CallEffectQueryRecorder = rec
+                rec
+            } else {
+                default(CallEffectQueryRecorder?)
+            }
             let anonCache = parentScope.GetAnonymousTypeCache()
             let refDelCache = parentScope.GetSynthesizedRefDelegateCache()
             let adapterReg = parentScope.GetStructuralAdapterRegistry()
@@ -9509,7 +9516,8 @@ partial class Binder {
                     refStructNonBody,
                     recordedFeatureDeclDiags,
                     recordedBodyFailedCalls,
-                    hasRequiredCtorPathCheck
+                    hasRequiredCtorPathCheck,
+                    callEffectRecorder?.ToSnapshot() ?? CallEffectDependencySnapshot.Empty
                 )
             } else {
                 default(IncrementalDeltaSnapshot?)
@@ -9823,59 +9831,66 @@ partial class Binder {
             allPathsReturnLocation TextLocation?,
             convenienceConstructor ConstructorSymbol?
         ) BodyBindResult {
-            let binder = Binder(parentScope, member)
-            binder.binderCtx.FunctionContainsUserGotoOrLabel = StatementBinder.ContainsUserGotoOrLabel(
-                bodySyntax,
-                binder.$scope.ConditionalCompilation
-            )
-            let body = if blockSyntax != nil {
-                binder.statements.BindBlockStatement(blockSyntax)
-            } else {
-                // BindStatement returns null only for a SyntaxKind.CommentToken
-                // node; a member body is never a bare comment.
-                Invariant.Required(
-                    binder.statements.BindStatement(bodySyntax),
-                    "a member body statement is never a bare comment token",
-                    expression: "binder.statements.BindStatement(bodySyntax)"
+            let services = parentScope.GetBindingServices()
+            let previousConsumer = services.CurrentCallEffectConsumer
+            services.CurrentCallEffectConsumer = member
+            try {
+                let binder = Binder(parentScope, member)
+                binder.binderCtx.FunctionContainsUserGotoOrLabel = StatementBinder.ContainsUserGotoOrLabel(
+                    bodySyntax,
+                    binder.$scope.ConditionalCompilation
                 )
-            }
-            // ADR-0225: a label after the cut of an open body can still resolve a goto.
-            let labelsPushed = binder.Diagnostics.PushPremiseIf(
-                PrefixBindingContext.IsOpen(bodySyntax),
-                PrefixPremise.RestOfBody
-            )
-            binder.statements.FinalizeUserLabels()
-            binder.Diagnostics.PopPremiseIf(labelsPushed)
-            // ADR-0065 §2 Rule 3: a `convenience init` body must begin
-            // with a `init(args)` self-delegation expression-statement.
-            if convenienceConstructor != nil && convenienceConstructor.IsConvenience {
-                VerifyConvenienceInitDelegatesFirst(convenienceConstructor, body, binder.Diagnostics)
-            }
-            let lowered = if owner == nil {
-                Lowerer.Lower(body)
-            } else {
-                Lowerer.Lower(body, owner)
-            }
-            StatementBinder.ValidateRefReturnEscapes(
-                body,
-                lowered.PreEmitAnalysisBody ?? lowered,
-                member,
-                binder.Diagnostics
-            )
-            if allPathsReturnLocation != nil &&
-                !IsIteratorReturnType(member.Type) &&
-                !binder.statements.HasInvalidUserGoto &&
-                !ControlFlowGraph.AllPathsReturn(lowered) {
-                // ADR-0225: a body that is open at the cut can still end in a return.
-                let pushed = binder.Diagnostics.PushPremiseIf(
+                let body = if blockSyntax != nil {
+                    binder.statements.BindBlockStatement(blockSyntax)
+                } else {
+                    // BindStatement returns null only for a SyntaxKind.CommentToken
+                    // node; a member body is never a bare comment.
+                    Invariant.Required(
+                        binder.statements.BindStatement(bodySyntax),
+                        "a member body statement is never a bare comment token",
+                        expression: "binder.statements.BindStatement(bodySyntax)"
+                    )
+                }
+                // ADR-0225: a label after the cut of an open body can still resolve a goto.
+                let labelsPushed = binder.Diagnostics.PushPremiseIf(
                     PrefixBindingContext.IsOpen(bodySyntax),
                     PrefixPremise.RestOfBody
                 )
-                binder.Diagnostics.ReportAllPathsMustReturn(allPathsReturnLocation)
-                binder.Diagnostics.PopPremiseIf(pushed)
+                binder.statements.FinalizeUserLabels()
+                binder.Diagnostics.PopPremiseIf(labelsPushed)
+                // ADR-0065 §2 Rule 3: a `convenience init` body must begin
+                // with a `init(args)` self-delegation expression-statement.
+                if convenienceConstructor != nil && convenienceConstructor.IsConvenience {
+                    VerifyConvenienceInitDelegatesFirst(convenienceConstructor, body, binder.Diagnostics)
+                }
+                let lowered = if owner == nil {
+                    Lowerer.Lower(body)
+                } else {
+                    Lowerer.Lower(body, owner)
+                }
+                StatementBinder.ValidateRefReturnEscapes(
+                    body,
+                    lowered.PreEmitAnalysisBody ?? lowered,
+                    member,
+                    binder.Diagnostics
+                )
+                if allPathsReturnLocation != nil &&
+                    !IsIteratorReturnType(member.Type) &&
+                    !binder.statements.HasInvalidUserGoto &&
+                    !ControlFlowGraph.AllPathsReturn(lowered) {
+                    // ADR-0225: a body that is open at the cut can still end in a return.
+                    let pushed = binder.Diagnostics.PushPremiseIf(
+                        PrefixBindingContext.IsOpen(bodySyntax),
+                        PrefixPremise.RestOfBody
+                    )
+                    binder.Diagnostics.ReportAllPathsMustReturn(allPathsReturnLocation)
+                    binder.Diagnostics.PopPremiseIf(pushed)
+                }
+                AnalyzeFunctionBody(body, lowered, member, binder.Diagnostics, binder.binderCtx.References)
+                return BodyBindResult(lowered, binder.Diagnostics.ToImmutableArray())
+            } finally {
+                services.CurrentCallEffectConsumer = previousConsumer
             }
-            AnalyzeFunctionBody(body, lowered, member, binder.Diagnostics, binder.binderCtx.References)
-            return BodyBindResult(lowered, binder.Diagnostics.ToImmutableArray())
         }
 
         private func ContainsSyntheticBodySideEffects(node SyntaxNode) bool {

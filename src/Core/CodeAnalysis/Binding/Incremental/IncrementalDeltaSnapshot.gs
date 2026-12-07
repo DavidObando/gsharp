@@ -235,7 +235,8 @@ internal sealed class IncrementalDeltaSnapshot {
         synthesisMembers ImmutableHashSet[FunctionSymbol],
         nonEmptyFailedCalls ImmutableDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]],
         hasNullableSpecializationDuplicates bool,
-        hasRequiredConstructorPathCheck bool
+        hasRequiredConstructorPathCheck bool,
+        callEffects CallEffectDependencySnapshot
     ) {
         Descriptors = descriptors
         BodyDiagnosticsByOrder = bodyDiagnosticsByOrder
@@ -254,6 +255,7 @@ internal sealed class IncrementalDeltaSnapshot {
         NonEmptyFailedCalls = nonEmptyFailedCalls
         HasNullableSpecializationDuplicates = hasNullableSpecializationDuplicates
         HasRequiredConstructorPathCheck = hasRequiredConstructorPathCheck
+        CallEffects = callEffects
     }
 
     internal prop Descriptors Dictionary[FunctionSymbol, MemberBindDescriptor] {
@@ -321,6 +323,10 @@ internal sealed class IncrementalDeltaSnapshot {
     }
 
     internal prop HasRequiredConstructorPathCheck bool {
+        get;
+    }
+
+    internal prop CallEffects CallEffectDependencySnapshot {
         get;
     }
 
