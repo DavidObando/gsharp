@@ -4643,10 +4643,14 @@ partial class CSharpToGSharpTranslator {
                     }
                     let genericPassthrough = ObliviousPositionSet()
                     let outerOp = model.GetOperation(outerCall)
-                    let outerBoundOwner INamedTypeSymbol? = switch outerOp {
-                        case ctorOp is IObjectCreationOperation: ctorOp.Type as INamedTypeSymbol
-                        case invOp is IInvocationOperation: invOp.TargetMethod.ContainingType
-                        default: default(INamedTypeSymbol?)
+                    let outerInvOp IInvocationOperation? = outerOp as IInvocationOperation
+                    let outerCtorOp IObjectCreationOperation? = outerOp as IObjectCreationOperation
+                    let createdOuter INamedTypeSymbol? = if outerCtorOp?.Type is INamedTypeSymbol{
+                        IsGenericType: true
+                    } createdNamed {
+                        createdNamed
+                    } else {
+                        nil
                     }
                     for pos in projected.Nullable {
                         if pos.Length == 0 {
@@ -4654,19 +4658,67 @@ partial class CSharpToGSharpTranslator {
                         }
                         let (enclosingTp, tpSuffix) = FindEnclosingTypeParameterAtPosition(openParamType, pos)
                         if enclosingTp != nil {
-                            if tpSuffix.Length == 0 {
-                                let constraintOwner INamedTypeSymbol? = if enclosingTp.TypeParameterKind == TypeParameterKind.Type {
-                                    outerBoundOwner
-                                } else {
-                                    nil
+                            if tpSuffix.Length == 0 &&
+                                enclosingTp.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                                CSharpTypeMapper.CanAnnotateTypeParameterNullableInGSharp(enclosingTp) {
+                                continue
+                            }
+                            let isInferableOnOuter = if outerInvOp != nil {
+                                outerInvOp.TargetMethod.IsGenericMethod &&
+                                    enclosingTp.TypeParameterKind == TypeParameterKind.Method &&
+                                    SymbolEqualityComparer.Default.Equals(
+                                    enclosingTp.ContainingSymbol,
+                                    outerInvOp.TargetMethod.OriginalDefinition
+                                )
+                            } else if createdOuter != nil {
+                                enclosingTp.TypeParameterKind == TypeParameterKind.Type && FlatTypeArguments(
+                                    createdOuter.OriginalDefinition
+                                ).Any((arg ITypeSymbol) -> SymbolEqualityComparer.Default.Equals(arg, enclosingTp))
+                            } else {
+                                false
+                            }
+                            if isInferableOnOuter {
+                                let boundAtPos = PositionType(boundParamType, pos)
+                                if boundAtPos?.NullableAnnotation != Microsoft
+                                    .CodeAnalysis
+                                    .NullableAnnotation
+                                    .Annotated {
+                                    genericPassthrough.Nullable.Add(pos)
                                 }
-                                if NullableTypeArgumentViolatesTranslatedConstraints(enclosingTp, constraintOwner) {
-                                    return true
+                                continue
+                            }
+                            if outerInvOp != nil &&
+                                outerInvOp.Instance != nil &&
+                                enclosingTp.TypeParameterKind == TypeParameterKind.Type &&
+                                outerInvOp.TargetMethod.ContainingType is {} ownerType &&
+                                MemberReceiver(outerCall) is {} receiverExpr &&
+                                model.GetSymbolInfo(Unparenthesize(receiverExpr)).Symbol is {} recvSym &&
+                                (
+                                recvSym is ILocalSymbol ||
+                                    recvSym is IFieldSymbol ||
+                                    recvSym is IPropertySymbol ||
+                                    recvSym is IParameterSymbol
+                            ) &&
+                                StorageType(recvSym) is {} recvType &&
+                                SameContainerShape(recvType, ownerType) {
+                                let flatOwnerParams = FlatTypeArguments(ownerType.OriginalDefinition)
+                                var ownerIdx = -1
+                                for var i = 0; i < flatOwnerParams.Count; i++ {
+                                    if SymbolEqualityComparer.Default.Equals(flatOwnerParams[i], enclosingTp) {
+                                        ownerIdx = i
+                                        break
+                                    }
+                                }
+                                if ownerIdx >= 0 {
+                                    let mappedRecvPos = JoinPosition(IndexPosition(ownerIdx), tpSuffix)
+                                    if this.StorageSinkRejectsPosition(recvSym, recvType, mappedRecvPos, model, flow) {
+                                        return true
+                                    }
+                                    continue
                                 }
                             }
-                            let boundAtPos = PositionType(boundParamType, pos)
-                            if boundAtPos?.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
-                                genericPassthrough.Nullable.Add(pos)
+                            if this.StorageSinkRejectsPosition(outerParam, boundParamType, pos, model, flow) {
+                                return true
                             }
                             continue
                         }
@@ -4677,23 +4729,42 @@ partial class CSharpToGSharpTranslator {
                     if genericPassthrough.IsEmpty {
                         return false
                     }
+                    let outerBindings = TypeParameterMap()
+                    Unify(openParamType, boundParamType, genericPassthrough, outerBindings)
+                    let candidateBindings = List[(TypeParam ITypeParameterSymbol, Pos string)]()
+                    for kv in outerBindings {
+                        for p in kv.Value.Nullable {
+                            candidateBindings.Add((kv.Key, p))
+                        }
+                    }
                     var outerOpenReturn ITypeSymbol? = nil
                     var outerBoundReturn ITypeSymbol? = nil
-                    if outerOp is IInvocationOperation outerInvOp && outerInvOp.TargetMethod.IsGenericMethod {
+                    if outerInvOp != nil && outerInvOp.TargetMethod.IsGenericMethod {
+                        RefineMethodTypeArgumentBindings(outerInvOp.TargetMethod, outerBindings)
                         outerOpenReturn = outerInvOp.TargetMethod.OriginalDefinition.ReturnType
                         outerBoundReturn = outerInvOp.TargetMethod.ReturnType
-                    } else if outerOp is IObjectCreationOperation outerCtorOp &&
-                        outerCtorOp.Type is INamedTypeSymbol{IsGenericType: true} createdOuter {
+                    } else if createdOuter != nil {
+                        RefineNamedTypeArgumentBindings(createdOuter, outerBindings)
                         outerOpenReturn = createdOuter.OriginalDefinition
                         outerBoundReturn = createdOuter
                     } else {
                         return false
                     }
+                    for (candidateTp, candidatePos) in candidateBindings {
+                        if !outerBindings.TryGetValue(candidateTp, out var refinedSet) || !refinedSet.Nullable.Contains(
+                            candidatePos
+                        ) {
+                            return true
+                        }
+                        if candidatePos.Length > 0 &&
+                            ResolveCallBoundTypeArgument(outerCall, model, candidateTp) is {} boundArg &&
+                            !IsPromotablePosition(boundArg, candidatePos, includeOblivious: true) {
+                            return true
+                        }
+                    }
                     if outerOpenReturn == nil || outerBoundReturn == nil || !MentionsTypeParameter(outerOpenReturn) {
                         return false
                     }
-                    let outerBindings = TypeParameterMap()
-                    Unify(openParamType, boundParamType, genericPassthrough, outerBindings)
                     let outerSubstituted = ObliviousPositionSet()
                     Substitute(outerOpenReturn, outerBindings, "", outerSubstituted)
                     let nextPositions = HashSet[string](System.StringComparer.Ordinal)

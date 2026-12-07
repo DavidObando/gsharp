@@ -359,6 +359,186 @@ namespace Data6422Positive
         }
     }
 
+    @Fact
+    func Round2ReviewRegressions_StaticWhereNestedConstraintOwnerGenericAndAnnotatedClassConstraint_CompileVerifyAndRun() {
+        let libSource = `#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Lib6422R2
+{
+    public static class Consumer<T>
+    {
+        public static string Consume(IEnumerable<T> values) => string.Join("|", values);
+    }
+
+    public static class Extensions
+    {
+        public static IEnumerable<T> Strict<T>(IEnumerable<T> values) where T : notnull => values;
+
+        public static string StrictContainer<T>(T value) where T : IEnumerable<string> => string.Join("-", value);
+
+        public static string CombineNullable<T>(this IEnumerable<T?> values) where T : class
+            => string.Join(",", values.Select(v => v == null ? "nil" : v.ToString()));
+    }
+}
+`
+        let appSourceCs = `using System;
+using System.Collections.Generic;
+using System.Linq;
+using Lib6422R2;
+
+namespace Microsoft.EntityFrameworkCore
+{
+    public abstract class DbContext { }
+    public abstract class DbSet<TEntity> : IQueryable<TEntity> where TEntity : class
+    {
+        public abstract Type ElementType { get; }
+        public abstract System.Linq.Expressions.Expression Expression { get; }
+        public abstract IQueryProvider Provider { get; }
+        public abstract IEnumerator<TEntity> GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+}
+
+namespace Data6422R2
+{
+    using Microsoft.EntityFrameworkCore;
+
+    public class Author
+    {
+        public string Name { get; set; }
+    }
+
+    public class Book
+    {
+        public ICollection<Author> Authors { get; } = new List<Author>();
+
+        public string StaticWhereStrict =>
+            string.Join(",", Extensions.Strict(Enumerable.Where(Authors.Select(a => a.Name), n => n != null)));
+
+        public string NestedConstraint =>
+            Extensions.StrictContainer(Authors.Select(a => a.Name));
+
+        public string OwnerGenericConsume =>
+            Consumer<string>.Consume(Authors.Select(a => a.Name));
+
+        public string AnnotatedClassCombine =>
+            Authors.Select(a => a.Name).CombineNullable();
+    }
+
+    public class BooksDbContext : DbContext
+    {
+        public DbSet<Author> Authors { get; set; }
+        public DbSet<Book> Books { get; set; }
+    }
+
+    public static class Runner
+    {
+        public static string Run()
+        {
+            var withNull = new Book();
+            withNull.Authors.Add(new Author { Name = null });
+            withNull.Authors.Add(new Author { Name = "Ada" });
+
+            var nonNull = new Book();
+            nonNull.Authors.Add(new Author { Name = "Ada" });
+            nonNull.Authors.Add(new Author { Name = "Grace" });
+
+            return string.Join(
+                "/",
+                withNull.StaticWhereStrict,
+                nonNull.NestedConstraint,
+                nonNull.OwnerGenericConsume,
+                withNull.AnnotatedClassCombine
+            );
+        }
+    }
+}
+`
+        let libProject = LoadProject(libSource, "Lib6422R2", NullableContextOptions.Enable, nil)
+        let libDoc = Assert.Single(libProject.Documents)
+        let libCtx = TranslationContext(libProject.Compilation, libDoc.SemanticModel, libDoc.FilePath)
+        let libPrinted = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(libDoc, libCtx))
+        Assert.DoesNotContain(
+            libCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        let libRef = EmitPeReference(libProject)
+        let appProject = LoadProject(
+            appSourceCs,
+            "Data6422R2",
+            NullableContextOptions.Disable,
+            []MetadataReference{libRef}
+        )
+        let appDoc = Assert.Single(appProject.Documents)
+        let appCtx = TranslationContext(
+            appProject.Compilation,
+            appDoc.SemanticModel,
+            appDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{libProject.Compilation}
+        )
+        let appPrinted = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(appDoc, appCtx))
+        Assert.DoesNotContain(
+            appCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6422-r2", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let libGs = Path.Combine(workDir, "Lib6422R2.gs")
+            let libDll = Path.Combine(workDir, "Lib6422R2.dll")
+            let appGs = Path.Combine(workDir, "Data6422R2.gs")
+            let appDll = Path.Combine(workDir, "Data6422R2.dll")
+            File.WriteAllText(libGs, libPrinted)
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Lib6422R2",
+                    "/out:" + libDll,
+                    libGs
+                },
+                libPrinted
+            )
+            let libVerified = IlVerifyRunner().Verify(libDll)
+            Assert.True(libVerified.Status == IlVerifyStatus.Passed, libVerified.Output)
+            Assert.Empty(libVerified.Errors)
+
+            let fullAppSource = appPrinted +
+                Environment.NewLine +
+                "Console.WriteLine(Runner.Run())" +
+                Environment.NewLine
+            File.WriteAllText(appGs, fullAppSource)
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Data6422R2",
+                    "/reference:" + libDll,
+                    "/out:" + appDll,
+                    appGs
+                },
+                fullAppSource
+            )
+            let appVerified = IlVerifyRunner().Verify(appDll)
+            Assert.True(appVerified.Status == IlVerifyStatus.Passed, appVerified.Output)
+            Assert.Empty(appVerified.Errors)
+
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullAppSource))
+                .Trim()
+            Assert.Equal("Ada/Ada-Grace/Ada|Grace/nil,Ada", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
     shared {
         private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
             let peStream = MemoryStream()

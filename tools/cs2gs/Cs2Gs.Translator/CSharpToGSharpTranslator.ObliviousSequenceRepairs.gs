@@ -556,10 +556,7 @@ partial class CSharpToGSharpTranslator {
             out elementType ITypeSymbol?
         ) bool {
             elementType = nil
-            if whereCall.Expression is not MemberAccessExpressionSyntax member ||
-                whereCall.ArgumentList.Arguments.Count != 1 ||
-                whereCall.ArgumentList.Arguments[0].Expression is not AnonymousFunctionExpressionSyntax predicate ||
-                this.context.GetSymbolInfo(whereCall).Symbol is not IMethodSymbol method {
+            if this.context.GetSymbolInfo(whereCall).Symbol is not IMethodSymbol method {
                 return false
             }
             let original = method.ReducedFrom ?? method
@@ -569,6 +566,41 @@ partial class CSharpToGSharpTranslator {
             ) ||
                 method.TypeArguments.Length != 1 ||
                 !method.TypeArguments[0].IsReferenceType {
+                return false
+            }
+            var receiverExpr ExpressionSyntax? = nil
+            var predicateExpr ExpressionSyntax? = nil
+            if method.ReducedFrom != nil {
+                if whereCall.Expression is MemberAccessExpressionSyntax member &&
+                    whereCall.ArgumentList.Arguments.Count == 1 {
+                    receiverExpr = Unparenthesize(member.Expression)
+                    predicateExpr = Unparenthesize(whereCall.ArgumentList.Arguments[0].Expression)
+                }
+            } else if whereCall.ArgumentList.Arguments.Count == 2 {
+                let sourceArg = whereCall
+                    .ArgumentList
+                    .Arguments
+                    .FirstOrDefault(
+                    (arg ArgumentSyntax) -> this
+                        .context
+                        .SemanticModel
+                        .GetOperation(arg) is IArgumentOperation{Parameter: {Ordinal: 0}}
+                ) ??
+                    whereCall.ArgumentList.Arguments[0]
+                let predArg = whereCall
+                    .ArgumentList
+                    .Arguments
+                    .FirstOrDefault(
+                    (arg ArgumentSyntax) -> this
+                        .context
+                        .SemanticModel
+                        .GetOperation(arg) is IArgumentOperation{Parameter: {Ordinal: 1}}
+                ) ??
+                    whereCall.ArgumentList.Arguments[1]
+                receiverExpr = Unparenthesize(sourceArg.Expression)
+                predicateExpr = Unparenthesize(predArg.Expression)
+            }
+            if receiverExpr == nil || predicateExpr is not AnonymousFunctionExpressionSyntax predicate {
                 return false
             }
             let predicateParam ParameterSyntax? = switch predicate {
@@ -587,10 +619,6 @@ partial class CSharpToGSharpTranslator {
                 this.IsSymbolReassigned(elemParam, predicate) ||
                 predicate.Body is not ExpressionSyntax predicateBody ||
                 !PredicateExcludesNull(predicateBody, elemParam, this.context.SemanticModel) {
-                return false
-            }
-            let receiverExpr = Unparenthesize(member.Expression)
-            if receiverExpr == nil {
                 return false
             }
             if this.SequenceExpressionYieldsNullableElements(receiverExpr) {
