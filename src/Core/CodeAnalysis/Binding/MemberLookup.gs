@@ -491,7 +491,9 @@ internal class MemberLookup {
     internal func TryFindMissingImportedExtensionMethod(
         receiverClrType Type?,
         methodName string,
-        out info MissingAssemblyReferenceInfo
+        out info MissingAssemblyReferenceInfo,
+        argumentTypes IReadOnlyList[Type?]? = nil,
+        explicitTypeArgs IReadOnlyList[Type]? = nil
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
         if receiverClrType == nil || string.IsNullOrEmpty(methodName) {
@@ -504,7 +506,9 @@ internal class MemberLookup {
                 receiverClrType,
                 binderCtx.References,
                 binderCtx.RootScope.ConsumerAssemblyName,
-                out info
+                out info,
+                argumentTypes: argumentTypes,
+                explicitTypeArgs: explicitTypeArgs
             ) {
                 return true
             }
@@ -1785,22 +1789,27 @@ internal class MemberLookup {
             if clrType == nil {
                 return nil
             }
-            let direct PropertyInfo? = ClrTypeUtilities.SafeGetProperty(
+            let direct PropertyInfo? = ClrTypeUtilities.SafeGetPropertyCore(
                 clrType,
                 name,
-                BindingFlags.Public | BindingFlags.Instance
+                BindingFlags.Public | BindingFlags.Instance,
+                out var blockedByUnavailable
             )
-            if direct != nil {
+            if direct != nil || blockedByUnavailable {
                 return direct
             }
             for iface in ClrTypeUtilities.SafeGetInterfaces(clrType) {
-                let prop PropertyInfo? = ClrTypeUtilities.SafeGetProperty(
+                let prop PropertyInfo? = ClrTypeUtilities.SafeGetPropertyCore(
                     iface,
                     name,
-                    BindingFlags.Public | BindingFlags.Instance
+                    BindingFlags.Public | BindingFlags.Instance,
+                    out var ifaceBlocked
                 )
                 if prop != nil {
                     return prop
+                }
+                if ifaceBlocked {
+                    return nil
                 }
             }
             return nil

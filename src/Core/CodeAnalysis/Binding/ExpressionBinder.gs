@@ -2846,12 +2846,13 @@ internal partial class ExpressionBinder {
     /// @param name The member name to find.
     /// @returns The visible property, or `null`.
     private func SafeGetVisibleInstancePropertyCore(clrReceiverType Type, name string) PropertyInfo? {
-        let property PropertyInfo? = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
+        let property PropertyInfo? = ClrTypeUtilities.SafeGetPropertyIncludingInterfacesCore(
             clrReceiverType,
             name,
-            BindingFlags.Public | BindingFlags.Instance
+            BindingFlags.Public | BindingFlags.Instance,
+            out var blockedByUnavailable
         )
-        if property != nil {
+        if property != nil || blockedByUnavailable {
             return property
         }
         let candidate = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
@@ -2879,12 +2880,17 @@ internal partial class ExpressionBinder {
             return false
         }
         let fieldOwner = SafeGetVisibleInstanceField(clrReceiverType, name)?.DeclaringType
-        if fieldOwner == nil {
-            return false
-        }
         for var current Type? = clrReceiverType; current != nil; current = ClrTypeUtilities.SafeGetBaseType(current) {
-            if ClrTypeUtilities.AreSame(current, fieldOwner) {
+            if fieldOwner != nil && ClrTypeUtilities.AreSame(current, fieldOwner) {
                 return true
+            }
+            for uf in ClrTypeUtilities.GetUnavailableDeclaredFields(
+                current,
+                BindingFlags.Public | BindingFlags.Instance
+            ) {
+                if ClrTypeUtilities.EmittedMemberNameMatches(uf, name) && uf.IsPublic {
+                    return true
+                }
             }
             if ClrTypeUtilities.AreSame(current, propertyOwner) {
                 return false
@@ -2899,12 +2905,13 @@ internal partial class ExpressionBinder {
     /// @param name The member name to find.
     /// @returns The visible field, or `null`.
     private func SafeGetVisibleInstanceField(clrReceiverType Type, name string) FieldInfo? {
-        let field FieldInfo? = ClrTypeUtilities.SafeGetFieldIncludingInterfaces(
+        let field FieldInfo? = ClrTypeUtilities.SafeGetFieldIncludingInterfacesCore(
             clrReceiverType,
             name,
-            BindingFlags.Public | BindingFlags.Instance
+            BindingFlags.Public | BindingFlags.Instance,
+            out var blockedByUnavailable
         )
-        if field != nil {
+        if field != nil || blockedByUnavailable {
             return field
         }
         let candidate = ClrTypeUtilities.SafeGetFieldIncludingInterfaces(

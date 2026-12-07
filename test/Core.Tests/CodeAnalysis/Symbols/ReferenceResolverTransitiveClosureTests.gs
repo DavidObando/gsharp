@@ -262,6 +262,36 @@ public shared class Probe {
                 StringComparison.OrdinalIgnoreCase
             )
         )
+        // Self-contained desktop/web apps list multiple runtime packs (NETCore + WindowsDesktop + AspNetCore)
+        // in their deps.json; all framework runtime-pack entries must be admitted while third-party packages stay excluded.
+        let mixedPackDir = Path.Combine(scratchDir, "self-contained-mixed-packs")
+        Directory.CreateDirectory(mixedPackDir)
+        File.WriteAllText(Path.Combine(mixedPackDir, "DesktopApp.deps.json"), `{
+  "targets": {
+    ".NETCoreApp,Version=v10.0/win-x64": {
+      "runtimepack.Microsoft.NETCore.App.Runtime.win-x64/10.0.0": {
+        "runtime": { "System.Private.CoreLib.dll": {} }
+      },
+      "runtimepack.Microsoft.WindowsDesktop.App.Runtime.win-x64/10.0.0": {
+        "runtime": { "WindowsBase.dll": {}, "System.Windows.Forms.dll": {} }
+      },
+      "runtimepack.Microsoft.AspNetCore.App.Runtime.win-x64/10.0.0": {
+        "runtime": { "Microsoft.AspNetCore.Http.dll": {} }
+      },
+      "System.Reactive/6.0.0": {
+        "runtime": { "System.Reactive.dll": {} }
+      }
+    }
+  }
+}`)
+        let mixedNames = ReferenceResolver.TryReadSelfContainedRuntimeAssemblyNamesForTesting(mixedPackDir)
+        Assert.NotNull(mixedNames)
+        let resolvedMixedNames = mixedNames!!
+        Assert.True(resolvedMixedNames.Contains("System.Private.CoreLib"))
+        Assert.True(resolvedMixedNames.Contains("WindowsBase"))
+        Assert.True(resolvedMixedNames.Contains("System.Windows.Forms"))
+        Assert.True(resolvedMixedNames.Contains("Microsoft.AspNetCore.Http"))
+        Assert.False(resolvedMixedNames.Contains("System.Reactive"))
     }
 
     /// Synthesizes two assemblies on disk: `DepAsmB` defining

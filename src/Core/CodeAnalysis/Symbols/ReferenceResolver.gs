@@ -1678,6 +1678,29 @@ class ReferenceResolver : IDisposable {
 
     internal func OwnsType(type Type?) bool -> type != nil && ownAssemblies.Contains(type.Assembly)
 
+    internal func TryGetLoadedAssemblyBySimpleName(simpleName string, @NotNullWhen(true) out assembly Assembly?) bool {
+        assembly = nil
+        if string.IsNullOrEmpty(simpleName) {
+            return false
+        }
+        for asm in this.assemblies {
+            if string.Equals(asm.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase) {
+                assembly = asm
+                return true
+            }
+        }
+        if metadataContext != nil {
+            try {
+                let candidate = metadataContext.LoadFromAssemblyName(simpleName)
+                if candidate != nil && ownAssemblies.Contains(candidate) {
+                    assembly = candidate
+                    return true
+                }
+            } catch (ex Exception) when IsProjectionFailure(ex) { }
+        }
+        return false
+    }
+
     internal func HasAssemblySimpleName(simpleName string) bool -> !string.IsNullOrEmpty(simpleName) &&
         ownAssemblySimpleNames.Contains(simpleName)
 
@@ -4013,6 +4036,10 @@ class ReferenceResolver : IDisposable {
                     .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase),
                 conflictingExplicitReferenceNames: resolver.ConflictingExplicitNames
             )
+            let weakCreated = WeakReference[ReferenceResolver](created)
+            for asm in loaded {
+                AssemblyResolvers.AddOrUpdate(asm, weakCreated)
+            }
             AttachImageSet(created, resolver, resolverPaths)
             return created
         }
@@ -5349,20 +5376,66 @@ class ReferenceResolver : IDisposable {
             return false
         }
 
+        private let AssemblyResolvers ConditionalWeakTable[
+            Assembly,
+            WeakReference[ReferenceResolver]
+        ] = ConditionalWeakTable[Assembly, WeakReference[ReferenceResolver]]()
+
+        internal func TryGetResolverForAssembly(
+            assembly Assembly?,
+            @NotNullWhen(true) out resolver ReferenceResolver?
+        ) bool {
+            resolver = nil
+            if assembly != nil && AssemblyResolvers.TryGetValue(assembly, out var weak) {
+                return weak.TryGetTarget(out resolver)
+            }
+            return false
+        }
+
         private func TryReadSelfContainedRuntimeAssemblyNames(runtimeDir string) HashSet[string]? {
             let names = HashSet[string](StringComparer.OrdinalIgnoreCase)
-            let runtimeManifest = Path.Combine(runtimeDir, "Microsoft.NETCore.App.deps.json")
-            if File.Exists(runtimeManifest) && TryAddRuntimeEffectManifest(runtimeManifest, names) && names.Count > 0 {
-                return names
+            for frameworkManifest in[]string{
+                "Microsoft.NETCore.App.deps.json",
+                "Microsoft.WindowsDesktop.App.deps.json",
+                "Microsoft.AspNetCore.App.deps.json"
+            } {
+                let manifestPath = Path.Combine(runtimeDir, frameworkManifest)
+                if File.Exists(manifestPath) {
+                    let _ = TryAddRuntimeEffectManifest(manifestPath, names)
+                }
             }
             try {
                 for depsFile in Directory.EnumerateFiles(runtimeDir, "*.deps.json") {
-                    if TryAddSelfContainedRuntimePackAssemblies(depsFile, names) && names.Count > 0 {
-                        return names
-                    }
+                    let _ = TryAddSelfContainedRuntimePackAssemblies(depsFile, names)
                 }
             } catch (ex Exception) when ex is IOException || ex is UnauthorizedAccessException { }
-            return nil
+            return if names.Count > 0 {
+                names
+            } else {
+                default(HashSet[string]?)
+            }
+        }
+
+        internal func TryReadSelfContainedRuntimeAssemblyNamesForTesting(runtimeDir string) IReadOnlySet[string]? ->
+        TryReadSelfContainedRuntimeAssemblyNames(runtimeDir)
+
+        private func IsSharedFrameworkRuntimePackLibraryName(libraryName string) bool {
+            if string.IsNullOrEmpty(libraryName) {
+                return false
+            }
+            for prefix in[]string{
+                "runtimepack.Microsoft.NETCore.App",
+                "Microsoft.NETCore.App/",
+                "runtimepack.Microsoft.WindowsDesktop.App",
+                "Microsoft.WindowsDesktop.App/",
+                "runtimepack.Microsoft.AspNetCore.App",
+                "Microsoft.AspNetCore.App/"
+            } {
+                if libraryName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) {
+                    return true
+                }
+            }
+            return false
         }
 
         private func TryAddSelfContainedRuntimePackAssemblies(depsPath string, supported HashSet[string]) bool {
@@ -5373,16 +5446,13 @@ class ReferenceResolver : IDisposable {
                     targets.ValueKind != JsonValueKind.Object {
                     return false
                 }
+                var added = false
                 for target in targets.EnumerateObject() {
                     if target.Value.ValueKind != JsonValueKind.Object {
                         continue
                     }
                     for library in target.Value.EnumerateObject() {
-                        if !library.Name.StartsWith(
-                            "runtimepack.Microsoft.NETCore.App",
-                            StringComparison.OrdinalIgnoreCase
-                        ) &&
-                            !library.Name.StartsWith("Microsoft.NETCore.App/", StringComparison.OrdinalIgnoreCase) {
+                        if !IsSharedFrameworkRuntimePackLibraryName(library.Name) {
                             continue
                         }
                         if library.Value.ValueKind != JsonValueKind.Object || !library.Value.TryGetProperty(
@@ -5393,11 +5463,13 @@ class ReferenceResolver : IDisposable {
                             continue
                         }
                         for asset in assets.EnumerateObject() {
-                            supported.Add(Path.GetFileNameWithoutExtension(asset.Name))
+                            if supported.Add(Path.GetFileNameWithoutExtension(asset.Name)) {
+                                added = true
+                            }
                         }
                     }
                 }
-                return supported.Count > 0
+                return added
             } catch (ex Exception) when ex is JsonException || ex is IOException || ex is UnauthorizedAccessException {
                 return false
             }

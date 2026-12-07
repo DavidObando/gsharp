@@ -1329,6 +1329,15 @@ internal partial class ExpressionBinder {
                     let _ = BindExpression(syntax.Value)
                     return BoundErrorExpression(nil)
                 }
+                if TryReportMissingAssemblyReferenceForMember(
+                    syntax.FieldIdentifier.Location,
+                    clrReceiverType,
+                    fieldName,
+                    isStatic: false
+                ) {
+                    let _ = BindExpression(syntax.Value)
+                    return BoundErrorExpression(nil)
+                }
                 if TryBindImportedExtensionPropertyAssignment(
                     assignmentReceiver,
                     syntax.FieldIdentifier,
@@ -5439,6 +5448,15 @@ internal partial class ExpressionBinder {
                     fieldName,
                     receiver,
                     syntax.FieldIdentifier.Location
+                ) {
+                    let _ = BindExpression(syntax.Value)
+                    return BoundErrorExpression(nil)
+                }
+                if TryReportMissingAssemblyReferenceForMember(
+                    syntax.FieldIdentifier.Location,
+                    clrReceiverType,
+                    fieldName,
+                    isStatic: false
                 ) {
                     let _ = BindExpression(syntax.Value)
                     return BoundErrorExpression(nil)

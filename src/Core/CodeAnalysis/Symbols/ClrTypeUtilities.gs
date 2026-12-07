@@ -814,12 +814,26 @@ shared class ClrTypeUtilities {
     /// @param name The property name.
     /// @param flags The binding flags controlling visibility.
     /// @returns The matching property, or `null` when none is usable.
-    func SafeGetProperty(type Type, name string, flags BindingFlags) PropertyInfo? -> SafeGetMember(
+    func SafeGetProperty(type Type, name string, flags BindingFlags) PropertyInfo? -> SafeGetPropertyCore(
+        type,
+        name,
+        flags,
+        out _
+    )
+
+    internal func SafeGetPropertyCore(
+        type Type,
+        name string,
+        flags BindingFlags,
+        out blockedByUnavailable bool
+    ) PropertyInfo? -> SafeGetMember[PropertyInfo](
         type,
         name,
         flags,
         (t Type, f BindingFlags) -> t.GetProperty(name, f),
-        SafeGetProperties
+        SafeGetProperties,
+        GetUnavailableDeclaredProperties,
+        out blockedByUnavailable
     )
 
     /// Looks up a single field by name tolerantly (issue #338). See
@@ -828,12 +842,26 @@ shared class ClrTypeUtilities {
     /// @param name The field name.
     /// @param flags The binding flags controlling visibility.
     /// @returns The matching field, or `null` when none is usable.
-    func SafeGetField(type Type?, name string, flags BindingFlags) FieldInfo? -> SafeGetMember(
+    func SafeGetField(type Type?, name string, flags BindingFlags) FieldInfo? -> SafeGetFieldCore(
+        type,
+        name,
+        flags,
+        out _
+    )
+
+    internal func SafeGetFieldCore(
+        type Type?,
+        name string,
+        flags BindingFlags,
+        out blockedByUnavailable bool
+    ) FieldInfo? -> SafeGetMember[FieldInfo](
         type,
         name,
         flags,
         (t Type, f BindingFlags) -> t.GetField(name, f),
-        SafeGetFields
+        SafeGetFields,
+        GetUnavailableDeclaredFields,
+        out blockedByUnavailable
     )
 
     /// Issue #1582: looks up an instance FIELD named [`name`](paramref)
@@ -914,12 +942,26 @@ shared class ClrTypeUtilities {
     /// @param name The event name.
     /// @param flags The binding flags controlling visibility.
     /// @returns The matching event, or `null` when none is usable.
-    func SafeGetEvent(type Type, name string, flags BindingFlags) EventInfo? -> SafeGetMember(
+    func SafeGetEvent(type Type, name string, flags BindingFlags) EventInfo? -> SafeGetEventCore(
+        type,
+        name,
+        flags,
+        out _
+    )
+
+    internal func SafeGetEventCore(
+        type Type,
+        name string,
+        flags BindingFlags,
+        out blockedByUnavailable bool
+    ) EventInfo? -> SafeGetMember[EventInfo](
         type,
         name,
         flags,
         (t Type, f BindingFlags) -> t.GetEvent(name, f),
-        SafeGetEvents
+        SafeGetEvents,
+        GetUnavailableDeclaredEvents,
+        out blockedByUnavailable
     )
 
     /// Looks up an event by name across an interface and its inherited interfaces.
@@ -932,7 +974,10 @@ shared class ClrTypeUtilities {
         if type == nil {
             return nil
         }
-        let direct EventInfo? = SafeGetEvent(type, name, flags)
+        let direct EventInfo? = SafeGetEventCore(type, name, flags, out var blockedByUnavailable)
+        if direct != nil || blockedByUnavailable {
+            return direct
+        }
         if direct != nil {
             return direct
         }
@@ -956,19 +1001,32 @@ shared class ClrTypeUtilities {
     /// @param name The property name.
     /// @param flags The binding flags controlling visibility.
     /// @returns The matching property, or `null` when none is found.
-    func SafeGetPropertyIncludingInterfaces(type Type?, name string, flags BindingFlags) PropertyInfo? {
+    func SafeGetPropertyIncludingInterfaces(type Type?, name string, flags BindingFlags) PropertyInfo? ->
+    SafeGetPropertyIncludingInterfacesCore(type, name, flags, out _)
+
+    internal func SafeGetPropertyIncludingInterfacesCore(
+        type Type?,
+        name string,
+        flags BindingFlags,
+        out blockedByUnavailable bool
+    ) PropertyInfo? {
+        blockedByUnavailable = false
         // Issue #4932: a nil type finds nothing, as in the C#; do not assert it.
         if type == nil {
             return nil
         }
-        let direct PropertyInfo? = SafeGetProperty(type, name, flags)
-        if direct != nil {
+        let direct PropertyInfo? = SafeGetPropertyCore(type, name, flags, out blockedByUnavailable)
+        if direct != nil || blockedByUnavailable {
             return direct
         }
         for iface in SafeGetInterfaces(type) {
-            let inherited PropertyInfo? = SafeGetProperty(iface, name, flags)
+            let inherited PropertyInfo? = SafeGetPropertyCore(iface, name, flags, out var ifaceBlocked)
             if inherited != nil {
                 return inherited
+            }
+            if ifaceBlocked {
+                blockedByUnavailable = true
+                return nil
             }
         }
         return nil
@@ -980,18 +1038,31 @@ shared class ClrTypeUtilities {
     /// @param name The field name.
     /// @param flags The binding flags controlling visibility.
     /// @returns The matching field, or `null` when none is found.
-    func SafeGetFieldIncludingInterfaces(type Type?, name string, flags BindingFlags) FieldInfo? {
-        let direct FieldInfo? = SafeGetField(type, name, flags)
-        if direct != nil {
+    func SafeGetFieldIncludingInterfaces(type Type?, name string, flags BindingFlags) FieldInfo? ->
+    SafeGetFieldIncludingInterfacesCore(type, name, flags, out _)
+
+    internal func SafeGetFieldIncludingInterfacesCore(
+        type Type?,
+        name string,
+        flags BindingFlags,
+        out blockedByUnavailable bool
+    ) FieldInfo? {
+        blockedByUnavailable = false
+        let direct FieldInfo? = SafeGetFieldCore(type, name, flags, out blockedByUnavailable)
+        if direct != nil || blockedByUnavailable {
             return direct
         }
         if type == nil || !type.IsInterface {
             return nil
         }
         for iface in SafeGetInterfaces(type) {
-            let inherited FieldInfo? = SafeGetField(iface, name, flags)
+            let inherited FieldInfo? = SafeGetFieldCore(iface, name, flags, out var ifaceBlocked)
             if inherited != nil {
                 return inherited
+            }
+            if ifaceBlocked {
+                blockedByUnavailable = true
+                return nil
             }
         }
         return nil
@@ -1991,13 +2062,53 @@ shared class ClrTypeUtilities {
         EventInfo
     ](type, flags, (t Type, f BindingFlags) -> t.GetEvents(f))
 
+    private func IsUnavailableBarrierMember(member MemberInfo, flags BindingFlags) bool {
+        let includePublic = (flags & BindingFlags.Public) != 0
+        let includeNonPublic = (flags & BindingFlags.NonPublic) != 0
+        if member is PropertyInfo prop {
+            let getter = prop.GetMethod
+            let setter = prop.SetMethod
+            if includePublic && (getter?.IsPublic == true || setter?.IsPublic == true) {
+                return true
+            }
+            if includeNonPublic && ((getter != nil && !getter.IsPrivate) || (setter != nil && !setter.IsPrivate)) {
+                return true
+            }
+            return false
+        }
+        if member is FieldInfo fld {
+            if includePublic && fld.IsPublic {
+                return true
+            }
+            if includeNonPublic && !fld.IsPrivate {
+                return true
+            }
+            return false
+        }
+        if member is EventInfo ev {
+            let adder = ev.AddMethod
+            let remover = ev.RemoveMethod
+            if includePublic && (adder?.IsPublic == true || remover?.IsPublic == true) {
+                return true
+            }
+            if includeNonPublic && ((adder != nil && !adder.IsPrivate) || (remover != nil && !remover.IsPrivate)) {
+                return true
+            }
+            return false
+        }
+        return false
+    }
+
     private func SafeGetMember[TMember MemberInfo](
         type Type?,
         name string,
         flags BindingFlags,
         directLookup(Type, BindingFlags) -> TMember?,
-        safeEnumerate(Type, BindingFlags) -> []TMember
+        safeEnumerate(Type, BindingFlags) -> []TMember,
+        getUnavailable(Type, BindingFlags) -> []TMember,
+        out blockedByUnavailable bool
     ) TMember? {
+        blockedByUnavailable = false
         if type == nil {
             return nil
         }
@@ -2012,6 +2123,7 @@ shared class ClrTypeUtilities {
         // GS0158. Walking most-derived-first with DeclaredOnly matches C#
         // lookup: an accessible shadow wins at its own level, and an
         // inaccessible one simply doesn't hide the base member.
+        var canonicalBlocked = false
         let FindCanonical = func () TMember? {
             for var declaringType Type? = type; declaringType != nil; declaringType = SafeGetBaseType(declaringType) {
                 var match TMember? = nil
@@ -2027,6 +2139,12 @@ shared class ClrTypeUtilities {
                 if match != nil {
                     return match
                 }
+                for unavailable in getUnavailable(declaringType, flags | BindingFlags.DeclaredOnly) {
+                    if EmittedMemberNameMatches(unavailable, name) && IsUnavailableBarrierMember(unavailable, flags) {
+                        canonicalBlocked = true
+                        return nil
+                    }
+                }
             }
             return nil
         }
@@ -2034,21 +2152,29 @@ shared class ClrTypeUtilities {
         // (cref:NotSupportedException); the catch below recovers through the guarded
         // enumeration. Take that path without paying for the throw.
         if IsTypeBuilderInstantiation(type) {
-            return FindCanonical()
+            let found = FindCanonical()
+            blockedByUnavailable = canonicalBlocked
+            return found
         }
         try {
             let member TMember? = directLookup(type, flags)
             if member != nil && CanLoadSignature(member) {
                 return member
             }
-            return FindCanonical()
+            let found = FindCanonical()
+            blockedByUnavailable = canonicalBlocked
+            return found
         } catch (AmbiguousMatchException) {
-            return FindCanonical()
+            let found = FindCanonical()
+            blockedByUnavailable = canonicalBlocked
+            return found
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             // The direct lookup was poisoned by an unloadable member (the target
             // or a sibling reflected over during the search). Recover via the
             // guarded enumeration, which skips only the offending members.
-            return FindCanonical()
+            let found = FindCanonical()
+            blockedByUnavailable = canonicalBlocked
+            return found
         }
     }
 

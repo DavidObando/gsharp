@@ -4483,6 +4483,28 @@ internal partial class ExpressionBinder {
                 delegateMemberCall
             }
         }
+        // Issue #6425: before falling back to extension methods, check whether the
+        // receiver itself declares an applicable visible instance method whose signature
+        // requires an unreferenced assembly so an extension method cannot silently hijack
+        // the broken instance call.
+        if clrType != nil &&
+            !hasUnresolvedTypeArguments &&
+            MissingAssemblyReferenceInspector.TryFindMissingApplicableInstanceMethod(
+            clrType,
+            methodName,
+            arguments.Length,
+            explicitTypeArgs?.Length ?? 0,
+            receiverGrantsInternals,
+            $scope.References,
+            out var missingApplicableInstRef
+        ) {
+            Diagnostics.ReportMissingAssemblyReference(
+                ce.Location,
+                missingApplicableInstRef.TypeName,
+                missingApplicableInstRef.AssemblyName
+            )
+            return BoundErrorExpression(ce)
+        }
         // Phase 3.B.6 / ADR-0019: extension function fallback. After all
         // instance/static lookups fail, try matching by (receiverType, name).
         // Issue #1188: extension functions overload, so select the best
@@ -4668,7 +4690,17 @@ internal partial class ExpressionBinder {
         if TryReportMissingAssemblyReferenceForMember(ce.Location, clrType, methodName, isStatic: false) {
             return BoundErrorExpression(nil)
         }
-        if this.memberLookup.TryFindMissingImportedExtensionMethod(clrType, methodName, out var missingExtRef) {
+        let missingExtArgClrTypes = [arguments.Length]Type?
+        for var i = 0; i < arguments.Length; i++ {
+            missingExtArgClrTypes[i] = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
+        }
+        if this.memberLookup.TryFindMissingImportedExtensionMethod(
+            clrType,
+            methodName,
+            out var missingExtRef,
+            argumentTypes: missingExtArgClrTypes,
+            explicitTypeArgs: explicitTypeArgs
+        ) {
             Diagnostics.ReportMissingAssemblyReference(ce.Location, missingExtRef.TypeName, missingExtRef.AssemblyName)
             return BoundErrorExpression(nil)
         }

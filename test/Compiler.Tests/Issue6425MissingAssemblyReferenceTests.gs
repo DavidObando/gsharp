@@ -1039,6 +1039,304 @@ public class Consumer {
         Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 19 && d.Id == "GS0159")
     }
 
+    @Fact
+    func UnavailableInstanceMethod_TakesPrecedenceOverHealthyExtension_WhenApplicable() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func HijackBlocked(h InstanceVsExtHost) object -> h.Read()
+
+    public func ExtensionAllowedWhenArityDiffers(h InstanceVsExtHost) int32 -> h.Read(5)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "InstanceVsExt.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let error = Assert.Single(errors)
+        Assert.Equal("GS0647", error.Id)
+        Assert.Equal(3, error.Location.StartLine)
+        Assert.Contains("SyntaxToken", error.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", error.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func UnavailablePropertyAndFieldShadows_BlockBaseAccessAndReportGS0647_WhilePrivateShadowDoesNot() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func ReadShadowedProp(leaf PropFieldLeaf) object -> leaf.P
+
+    public func WriteShadowedProp(leaf PropFieldLeaf) {
+        leaf.P = 1
+    }
+
+    public func ReadShadowedField(leaf PropFieldLeaf) object -> leaf.F
+
+    public func WriteShadowedField(leaf PropFieldLeaf) {
+        leaf.F = 1
+    }
+
+    public func PrivateShadowDoesNotBlockBase(leaf PropFieldLeaf) int32 -> leaf.PrivHidden
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "PropFieldShadows.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(4, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 3 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 6 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 9 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 12 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
+    @Fact
+    func GenericOwnerTypeParameterShadow_MethodAndIndexer_HideBaseAndReportGS0647() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func CallGenericShadow(leaf GenericShadowLeaf[string]) object -> leaf.M("hi")
+
+    public func ReadGenericIndexerShadow(leaf GenericShadowLeaf[string]) object -> leaf["hi"]
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "GenericOwnerShadow.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(2, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 3 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 5 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
+    @Fact
+    func ExtensionMethod_ContravariantGenericSupertype_AndExplicitOrUninferrableTypeArgs() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+import System.Collections.Generic
+
+public class Consumer {
+    public func ContravariantListToObjectMatch(c IComparer[object]) object -> c.ReadListComparer()
+
+    public func ContravariantListToStringMismatch(c IComparer[string]) object -> c.ReadListComparer()
+
+    public func ExplicitTypeArgConstraintMismatch(h Holder) object -> h.ReadConstrainedStruct[string]()
+
+    public func UninferrableTypeArgMismatch(h Holder) object -> h.ReadConstrainedStruct()
+
+    public func ExplicitTypeArgConstraintMatch(h Holder) object -> h.ReadConstrainedStruct[int32]()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ExtContravariantExplicit.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(5, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 4 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 6 && d.Id == "GS0159")
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 8 && d.Id == "GS0159")
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 10 && d.Id == "GS0159")
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 12 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
+    @Fact
+    func TypeForwardedParameterShadow_AndForwardedMissingType_ReportActualImplAssembly() {
+        let bclReferences = ReferenceResolver
+            .HostTrustedPlatformAssemblyPaths()
+            .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+            .ToArray()
+        let targetPath = Path.Combine(scratchDir, "Target6425.dll")
+        let targetComp = CSharpCompilation.Create(
+            "Target6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+namespace N {
+    public class Widget { }
+}`)},
+            bclReferences,
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let s = File.Create(targetPath)
+            let r = targetComp.Emit(s)
+            Assert.True(r.Success, string.Join(Environment.NewLine, r.Diagnostics))
+        }
+        let implPath = Path.Combine(scratchDir, "Impl6425.dll")
+        let implComp = CSharpCompilation.Create(
+            "Impl6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`[assembly: System.Reflection.AssemblyVersion("3.4.5.0")]
+namespace N {
+    public struct ForwardedToken { public int Kind; }
+}`)},
+            bclReferences,
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let s = File.Create(implPath)
+            let r = implComp.Emit(s)
+            Assert.True(r.Success, string.Join(Environment.NewLine, r.Diagnostics))
+        }
+        let facadePath = Path.Combine(scratchDir, "Facade6425.dll")
+        let facadeV1Comp = CSharpCompilation.Create(
+            "Facade6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+namespace N {
+    public class Widget { }
+    public struct ForwardedToken { public int Kind; }
+}`)},
+            bclReferences,
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let s = File.Create(facadePath)
+            let r = facadeV1Comp.Emit(s)
+            Assert.True(r.Success, string.Join(Environment.NewLine, r.Diagnostics))
+        }
+        let baseLibPath = Path.Combine(scratchDir, "BaseFwd6425.dll")
+        let baseLibV1Comp = CSharpCompilation.Create(
+            "BaseFwd6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+namespace ConsumerFwd {
+    public class BaseForForwarded {
+        public int Take(N.Widget w) => 1;
+    }
+}`)},
+            bclReferences.Append(MetadataReference.CreateFromFile(facadePath)),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let s = File.Create(baseLibPath)
+            let r = baseLibV1Comp.Emit(s)
+            Assert.True(r.Success, string.Join(Environment.NewLine, r.Diagnostics))
+        }
+        let leafLibPath = Path.Combine(scratchDir, "LeafFwd6425.dll")
+        let leafLibComp = CSharpCompilation.Create(
+            "LeafFwd6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`namespace ConsumerFwd {
+    public sealed class LeafForForwarded : BaseForForwarded {
+        public new N.ForwardedToken Take(N.Widget w) => default;
+    }
+}`)},
+            bclReferences.Append(MetadataReference.CreateFromFile(facadePath)).Append(
+                MetadataReference.CreateFromFile(baseLibPath)
+            ),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let s = File.Create(leafLibPath)
+            let r = leafLibComp.Emit(s)
+            Assert.True(r.Success, string.Join(Environment.NewLine, r.Diagnostics))
+        }
+        // Upgrade Facade6425 to a type-forwarding facade (Widget -> Target6425, ForwardedToken -> Impl6425)
+        // and BaseFwd6425 to reference Target6425 directly, while omitting Impl6425 from references.
+        let facadeV2Comp = CSharpCompilation.Create(
+            "Facade6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof(N.Widget))]
+[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof(N.ForwardedToken))]`)},
+            bclReferences.Append(MetadataReference.CreateFromFile(targetPath)).Append(
+                MetadataReference.CreateFromFile(implPath)
+            ),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let s = File.Create(facadePath)
+            let r = facadeV2Comp.Emit(s)
+            Assert.True(r.Success, string.Join(Environment.NewLine, r.Diagnostics))
+        }
+        let baseLibV2Comp = CSharpCompilation.Create(
+            "BaseFwd6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+namespace ConsumerFwd {
+    public class BaseForForwarded {
+        public int Take(N.Widget w) => 1;
+    }
+}`)},
+            bclReferences.Append(MetadataReference.CreateFromFile(targetPath)),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let s = File.Create(baseLibPath)
+            let r = baseLibV2Comp.Emit(s)
+            Assert.True(r.Success, string.Join(Environment.NewLine, r.Diagnostics))
+        }
+        let source = `import ConsumerFwd
+import N
+
+public class Caller {
+    public func Use(leaf LeafForForwarded, w Widget) object -> leaf.Take(w)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences(
+            []string{targetPath, facadePath, baseLibPath, leafLibPath}
+        )
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ForwardedShadowAndImpl.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let error = Assert.Single(errors)
+        Assert.Equal("GS0647", error.Id)
+        Assert.Equal(4, error.Location.StartLine)
+        Assert.Contains("N.ForwardedToken", error.Message, StringComparison.Ordinal)
+        Assert.Contains("Impl6425, Version=3.4.5.0", error.Message, StringComparison.Ordinal)
+        Assert.DoesNotContain("Facade6425", error.Message, StringComparison.Ordinal)
+    }
+
     shared {
         private func BuildTwoAssemblyFixture(directory string)(DepPath string, RefPath string) {
             let bclReferences = ReferenceResolver
@@ -1117,6 +1415,27 @@ namespace DirectRef {
     public sealed class StaticShadowLeaf : StaticShadowBase {
         public new static SyntaxToken M() => default;
     }
+    public sealed class InstanceVsExtHost {
+        public SyntaxToken Read() => default;
+    }
+    public class PropFieldBase {
+        public int P { get; set; }
+        public int F;
+        public int PrivHidden => 1;
+    }
+    public sealed class PropFieldLeaf : PropFieldBase {
+        public new SyntaxToken P { get; set; }
+        public new SyntaxToken F;
+        private new SyntaxToken PrivHidden => default;
+    }
+    public class GenericShadowBase<T> {
+        public int M(T x) => 1;
+        public int this[T key] => 2;
+    }
+    public sealed class GenericShadowLeaf<T> : GenericShadowBase<T> {
+        public new SyntaxToken M(T x) => default;
+        public new SyntaxToken this[T key] => default;
+    }
     public abstract class AbstractWithPublicCtor {
         public AbstractWithPublicCtor() { }
     }
@@ -1176,6 +1495,10 @@ namespace DirectRef {
         public static SyntaxToken ReadObjectGrid(this object[,] grid) => default;
         public static SyntaxToken ReadStringComparer(this System.Collections.Generic.IComparer<string> c) => default;
         public static SyntaxToken ReadIntComparer(this System.Collections.Generic.IComparer<int> c) => default;
+        public static SyntaxToken ReadListComparer(this System.Collections.Generic.IComparer<System.Collections.Generic.List<string>> c) => default;
+        public static SyntaxToken ReadConstrainedStruct<T>(this Holder h) where T : struct => default;
+        public static int Read(this InstanceVsExtHost h) => 1;
+        public static int Read(this InstanceVsExtHost h, int x) => x;
         public static SyntaxToken ReadDependentTuple<T, U>(this System.Tuple<T, U> pair) where T : U => default;
         public static int TakeClassExt<T>(this Holder h) where T : class => 3;
         public static T Echo<T>(this T value) => value;
