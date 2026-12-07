@@ -29,6 +29,27 @@ open class Issue6419ConcreteNullableRefToObjectTests {
         let nullableArrowFn = NullableTypeSymbol.Get(
             FunctionTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.Int32), TypeSymbol.Int32)
         )
+        let nullableReturningNullableStr = NullableTypeSymbol.Get(
+            FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, nullableString)
+        )
+        let funcOfObject = TypeSymbol.FromClrType(typeof(Func[object]))
+        let funcOfNullableObject = ImportedTypeSymbol.GetConstructed(
+            typeof(Func[object]),
+            typeof(Func[_]),
+            ImmutableArray.Create[TypeSymbol](nullableObject)
+        )
+        let nullableTakingObject = NullableTypeSymbol.Get(
+            FunctionTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.Object), TypeSymbol.Void)
+        )
+        let nullableTakingNullableObject = NullableTypeSymbol.Get(
+            FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](nullableObject), TypeSymbol.Void)
+        )
+        let actionOfNullableString = ImportedTypeSymbol.GetConstructed(
+            typeof(Action[string]),
+            typeof(Action[_]),
+            ImmutableArray.Create[TypeSymbol](nullableString)
+        )
+        let actionOfString = TypeSymbol.FromClrType(typeof(Action[string]))
         let nullableAction = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(Action)))
         let delegateType = TypeSymbol.FromClrType(typeof(Delegate))
         let multicastType = TypeSymbol.FromClrType(typeof(MulticastDelegate))
@@ -73,6 +94,23 @@ open class Issue6419ConcreteNullableRefToObjectTests {
         let arrowToMulticast = Conversion.Classify(nullableArrowFn, multicastType)
         Assert.False(arrowToMulticast.IsImplicit)
         Assert.True(arrowToMulticast.IsExplicit)
+
+        let erasingReturnToFuncObject = Conversion.Classify(nullableReturningNullableStr, funcOfObject)
+        Assert.False(erasingReturnToFuncObject.Exists)
+
+        let preservingReturnToFuncNullableObject = Conversion.Classify(
+            nullableReturningNullableStr,
+            funcOfNullableObject
+        )
+        Assert.False(preservingReturnToFuncNullableObject.IsImplicit)
+        Assert.True(preservingReturnToFuncNullableObject.IsExplicit)
+
+        let erasingParamToActionNullableString = Conversion.Classify(nullableTakingObject, actionOfNullableString)
+        Assert.False(erasingParamToActionNullableString.Exists)
+
+        let preservingParamToActionString = Conversion.Classify(nullableTakingNullableObject, actionOfString)
+        Assert.False(preservingParamToActionString.IsImplicit)
+        Assert.True(preservingParamToActionString.IsExplicit)
 
         let actionToDelegate = Conversion.Classify(nullableAction, delegateType)
         Assert.False(actionToDelegate.IsImplicit)
@@ -175,6 +213,18 @@ func Use(f ((int32) -> int32)?) Delegate {
 }
 `
         AssertSingleError(arrowDelegateSource, "GS0156", "f", arrowDelegateSource.LastIndexOf("= f") + 2)
+
+        let erasingReturnCastSource = `package p
+import System
+func Use(f (() -> string?)?) Func[object] -> cast[Func[object]](f)
+`
+        AssertSingleError(erasingReturnCastSource, "GS0155", "f", erasingReturnCastSource.LastIndexOf("(f)") + 1)
+
+        let erasingParamCastSource = `package p
+import System
+func Use(a ((object) -> void)?) Action[string?] -> cast[Action[string?]](a)
+`
+        AssertSingleError(erasingParamCastSource, "GS0155", "a", erasingParamCastSource.LastIndexOf("(a)") + 1)
     }
 
     @Fact
@@ -187,7 +237,7 @@ import System.Collections.Generic
 func TakeObject(o object) int32 -> 1
 func TakeNullableObject(o object?) int32 -> 1
 
-func Valid(s string?, x object?, n int32?, a Action?, xs IEnumerable[int32]?, strs []?string, nums []?int32, f ((int32) -> int32)?, seq (sequence[int32])?) int32 {
+func Valid(s string?, x object?, n int32?, a Action?, xs IEnumerable[int32]?, strs []?string, nums []?int32, f ((int32) -> int32)?, seq (sequence[int32])?, fnStr (() -> string?)?) int32 {
     let o1 object? = s
     let o2 object = s!!
     let o3 object = cast[object](s)
@@ -199,6 +249,7 @@ func Valid(s string?, x object?, n int32?, a Action?, xs IEnumerable[int32]?, st
     let d1 Delegate? = a
     let d2 Delegate = cast[Delegate](f)
     let d3 MulticastDelegate = cast[MulticastDelegate](f)
+    let d4 Func[object?] = cast[Func[object?]](fnStr)
     let e1 IEnumerable? = xs
     let e2 IEnumerable = cast[IEnumerable](seq)
     const NullText string? = nil
@@ -207,7 +258,7 @@ func Valid(s string?, x object?, n int32?, a Action?, xs IEnumerable[int32]?, st
     let matchedConst = target is (NullText)
     let a1 = TakeObject(s!!)
     let a2 = TakeNullableObject(s)
-    return a1 + a2 + (if matchedNull || matchedConst || o1 == nil || o2 == nil || o3 == nil || o4 == nil || o5 == nil || o6 == nil || o7 == nil || o8 == nil || d1 == nil || d2 == nil || d3 == nil || e1 == nil || e2 == nil { 0 } else { 1 })
+    return a1 + a2 + (if matchedNull || matchedConst || o1 == nil || o2 == nil || o3 == nil || o4 == nil || o5 == nil || o6 == nil || o7 == nil || o8 == nil || d1 == nil || d2 == nil || d3 == nil || d4 == nil || e1 == nil || e2 == nil { 0 } else { 1 })
 }
 `
         Assert.Empty(EmittedOracle.Evaluate([]string{source}, EmittedOracleOptions{IsLibrary: true}).Diagnostics)

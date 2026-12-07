@@ -3291,11 +3291,14 @@ class Conversion {
             // conversion, reached only when the source is reference-nullable and
             // the target is not — `cast[Node](blockOrNil)`, `cast[object](xs)`,
             // `cast[Delegate](f)`. Preserve inner nullability contracts on the
-            // probe so nullable-container upcasts cannot narrow inner arguments.
+            // probe so nullable-container and delegate-slot upcasts cannot narrow inner arguments.
             if removesReferenceNullability &&
                 contractFrom != nil &&
                 contractTo != nil &&
-                ((IsNominalReferenceShape(from) && IsNominalReferenceShape(to)) || ProvesNominalReference(from, to)) &&
+                (
+                (IsNominalReferenceShape(from) && IsNominalReferenceShape(to)) ||
+                    (ProvesNominalReference(from, to) && HasCompatibleCheckedDelegateUpcast(contractFrom, contractTo))
+            ) &&
                 ClassifyCore(
                 contractFrom,
                 contractTo,
@@ -3340,6 +3343,28 @@ class Conversion {
                 return !IsSealedReferenceType(from)
             }
             return false
+        }
+
+        private func HasCompatibleCheckedDelegateUpcast(contractFrom TypeSymbol, contractTo TypeSymbol) bool {
+            let bareFrom = contractFrom.StripToBareShape()
+            let bareTo = contractTo.StripToBareShape()
+            if !(bareFrom is FunctionTypeSymbol || bareTo is FunctionTypeSymbol) {
+                return true
+            }
+            if bareTo == TypeSymbol.Object || bareTo.ClrType?.IsSameAs(typeof(object)) == true ||
+                (bareTo.ClrType is {} delegateBase && IsSystemDelegateBaseType(delegateBase)) {
+                return true
+            }
+            return TryGetNaturalDelegateShape(contractFrom, out var sourceDelegate, out var sourceDelegateArguments) &&
+                TryGetNaturalDelegateShape(contractTo, out var targetDelegate, out var targetDelegateArguments) &&
+                ClrTypeUtilities.AreSame(sourceDelegate, targetDelegate) &&
+                AreConstructedReferenceArgumentsCompatible(
+                sourceDelegateArguments,
+                targetDelegateArguments,
+                targetDelegate,
+                clrArgumentBoundary: false,
+                nominalOnly: false
+            )
         }
 
         internal func HasIncompatibleCheckedReferenceContract(contractFrom TypeSymbol?, contractTo TypeSymbol?) bool {

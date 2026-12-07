@@ -30,6 +30,8 @@ func ReturnEnum(xs IEnumerable[int32]?) IEnumerable -> xs
 func CallArg(s string?) { Take(s) }
 func AssignSlice(xs []?string) object { let o object = xs return o }
 func AssignArrowDelegate(f ((int32) -> int32)?) Delegate { let d Delegate = f return d }
+func EraseFuncReturn(f (() -> string?)?) Func[object] -> cast[Func[object]](f)
+func EraseActionParam(a ((object) -> void)?) Action[string?] -> cast[Action[string?]](a)
 `
         let (exitCode, output) = TryCompileLibrary(source)
         Assert.NotEqual(0, exitCode)
@@ -40,6 +42,8 @@ func AssignArrowDelegate(f ((int32) -> int32)?) Delegate { let d Delegate = f re
         Assert.Contains("(11,32,11,33): error GS0154:", output)
         Assert.Contains("(12,56,12,58): error GS0156:", output)
         Assert.Contains("(13,77,13,78): error GS0156:", output)
+        Assert.Contains("(14,77,14,78): error GS0155:", output)
+        Assert.Contains("(15,87,15,88): error GS0155:", output)
     }
 
     @Fact
@@ -66,6 +70,7 @@ func CastSliceStr(xs []?string) object -> cast[object](xs)
 func CastSliceInt(xs []?int32) object -> cast[object](xs)
 func CastArrowDelegate(f ((int32) -> int32)?) Delegate -> cast[Delegate](f)
 func CastArrowMulticast(f ((int32) -> int32)?) MulticastDelegate -> cast[MulticastDelegate](f)
+func CastNullableReturnFunc(f (() -> string?)?) Func[object?] -> cast[Func[object?]](f)
 func CastSeq(seq (sequence[int32])?) IEnumerable -> cast[IEnumerable](seq)
 func WidenAction(a Action?) Delegate? -> a
 func WidenEnum(xs IEnumerable[int32]?) IEnumerable? -> xs
@@ -84,6 +89,8 @@ func Main() {
     let nilNums []?int32 = nil
     let someFn ((int32) -> int32)? = (x int32) -> x + 1
     let nilFn ((int32) -> int32)? = nil
+    let someNullRetFn (() -> string?)? = () -> cast[string?](nil)
+    let nilNullRetFn (() -> string?)? = nil
     let someSeq (sequence[int32])? = []int32{9}
     let nilSeqAlias (sequence[int32])? = nil
 
@@ -99,6 +106,8 @@ func Main() {
     Console.WriteLine(CastArrowDelegate(nilFn) == nil)
     Console.WriteLine(CastArrowMulticast(someFn).DynamicInvoke(4))
     Console.WriteLine(CastArrowMulticast(nilFn) == nil)
+    Console.WriteLine(CastNullableReturnFunc(someNullRetFn)() == nil)
+    Console.WriteLine(CastNullableReturnFunc(nilNullRetFn) == nil)
     Console.WriteLine(CastSeq(someSeq) != nil)
     Console.WriteLine(CastSeq(nilSeqAlias) == nil)
     Console.WriteLine(BoxNullableInt(someInt))
@@ -129,6 +138,8 @@ func Main() {
                 "42",
                 "True",
                 "5",
+                "True",
+                "True",
                 "True",
                 "True",
                 "True",
@@ -223,9 +234,18 @@ func Main() {
                 psi.ArgumentList.Add(rtConfig)
                 psi.ArgumentList.Add(dllPath)
                 using let proc = Process.Start(psi) ?? throw InvalidOperationException("Failed to start dotnet exec")
-                let stdout = proc.StandardOutput.ReadToEnd()
-                let stderr = proc.StandardError.ReadToEnd()
-                Assert.True(proc.WaitForExit(30_000), "dotnet exec timed out")
+                let stdoutTask = proc.StandardOutput.ReadToEndAsync()
+                let stderrTask = proc.StandardError.ReadToEndAsync()
+                if !proc.WaitForExit(30_000) {
+                    try {
+                        proc.Kill(entireProcessTree: true)
+                    } catch { }
+                    Assert.Fail("dotnet exec timed out after 30s")
+                }
+                Assert.True(stdoutTask.Wait(5_000), "timed out draining stdout")
+                Assert.True(stderrTask.Wait(5_000), "timed out draining stderr")
+                let stdout = stdoutTask.Result
+                let stderr = stderrTask.Result
                 Assert.True(proc.ExitCode == 0, "exited ${proc.ExitCode}\nstdout:\n$stdout\nstderr:\n$stderr")
                 return stdout.ReplaceLineEndings(Environment.NewLine)
             } finally {
