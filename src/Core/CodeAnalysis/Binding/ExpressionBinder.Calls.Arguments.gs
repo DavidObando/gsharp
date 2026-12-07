@@ -2085,6 +2085,21 @@ internal partial class ExpressionBinder {
             }
         }
         if candidates.Count == 0 {
+            if TryReportMissingAssemblyReferenceForMember(
+                ce.Location,
+                importedBaseClr,
+                methodName,
+                isStatic: false,
+                callArgCount: arguments.Length,
+                explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                canAccessProtectedOf: (t Type?) -> t != nil &&
+                    allowProtectedInherited &&
+                    (IsCurrentThisReceiver(receiver) || IsFamilyAccessibleClrMember(t, receiver)),
+                includeDataMembers: true
+            ) {
+                result = BoundErrorExpression(nil)
+                return true
+            }
             return false
         }
         return TryResolveAndBindClrInstanceCall(
@@ -2143,6 +2158,20 @@ internal partial class ExpressionBinder {
             out var importedBaseClr
         )
         if candidates.Count == 0 || importedBaseClr == nil {
+            for baseIfaceClr in MemberLookup.GetTransitiveClrBaseInterfaces(interfaceSymbol) {
+                if TryReportMissingAssemblyReferenceForMember(
+                    ce.Location,
+                    baseIfaceClr,
+                    methodName,
+                    isStatic: false,
+                    callArgCount: arguments.Length,
+                    explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                    includeDataMembers: true
+                ) {
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
+            }
             return false
         }
         return TryResolveAndBindClrInstanceCall(
@@ -2610,6 +2639,27 @@ internal partial class ExpressionBinder {
                         inheritedMissingArgHierarchy.TypeName,
                         inheritedMissingArgHierarchy.AssemblyName
                     )
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
+                if importedBaseClr != nil &&
+                    TryReportMissingAssemblyReferenceForMember(
+                    ce.Location,
+                    importedBaseClr,
+                    methodName,
+                    isStatic: false,
+                    callArgCount: arguments.Length,
+                    explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                    canAccessProtectedOf: (t Type?) -> t != nil &&
+                        (
+                        nonVirtualBaseCall ||
+                            (
+                            allowProtectedInherited &&
+                                (IsCurrentThisReceiver(receiver) || IsFamilyAccessibleClrMember(t, receiver))
+                        )
+                    ),
+                    includeDataMembers: true
+                ) {
                     result = BoundErrorExpression(nil)
                     return true
                 }
@@ -4537,6 +4587,21 @@ internal partial class ExpressionBinder {
         result = nil
         let candidates = CollectBaseClrMethodCandidates(clrBase, methodName)
         if candidates.Count == 0 {
+            if clrBase != nil &&
+                TryReportMissingAssemblyReferenceForMember(
+                ce.Location,
+                clrBase,
+                methodName,
+                isStatic: false,
+                callArgCount: ce.Arguments.Count,
+                explicitTypeArgCount: ce.TypeArgumentList?.Arguments.Count ?? 0,
+                canAccessProtectedOf: (t Type?) -> t != nil,
+                includeDataMembers: true
+            ) {
+                BindCallArgumentsForErrorRecovery(ce.Arguments)
+                result = BoundErrorExpression(nil)
+                return true
+            }
             return false
         }
         if !overloads.TryAnalyzeCallArgumentLayout(ce.Arguments, out _, out var argumentNames) {

@@ -9096,7 +9096,12 @@ internal shared class ClrOverloadResolution {
         if HierarchyLoadFailureCache.TryGetValue(type, out var cached) {
             return object.ReferenceEquals(cached, HierarchyLoadFailedSentinel)
         }
-        let failed = HasHierarchyLoadFailureCore(type, HashSet[Type](ReferenceEqualityComparer.Instance), depth: 0)
+        let failed = HasHierarchyLoadFailureCore(
+            type,
+            HashSet[Type](ReferenceEqualityComparer.Instance),
+            HashSet[Type](ReferenceEqualityComparer.Instance),
+            depth: 0
+        )
         HierarchyLoadFailureCache.TryAdd(
             type,
             if failed {
@@ -9108,7 +9113,12 @@ internal shared class ClrOverloadResolution {
         return failed
     }
 
-    private func HasHierarchyLoadFailureCore(type Type, visited HashSet[Type], depth int32) bool {
+    private func HasHierarchyLoadFailureCore(
+        type Type,
+        visited HashSet[Type],
+        visitedHierarchyDefs HashSet[Type],
+        depth int32
+    ) bool {
         if depth >= 32 || type.IsGenericParameter || ClrTypeUtilities.IsUnfinishedEmitType(type) ||
             ClrTypeUtilities.IsTypeBuilderInstantiation(type) || !visited.Add(type) {
             return false
@@ -9117,12 +9127,13 @@ internal shared class ClrOverloadResolution {
             return object.ReferenceEquals(cached, HierarchyLoadFailedSentinel)
         }
         if type.HasElementType {
-            return type.GetElementType() is {} elem && HasHierarchyLoadFailureCore(elem, visited, depth + 1)
+            return type.GetElementType() is {} elem &&
+                HasHierarchyLoadFailureCore(elem, visited, visitedHierarchyDefs, depth + 1)
         }
         if type.IsConstructedGenericType {
             try {
                 for genericArg in type.GetGenericArguments() {
-                    if HasHierarchyLoadFailureCore(genericArg, visited, depth + 1) {
+                    if HasHierarchyLoadFailureCore(genericArg, visited, visitedHierarchyDefs, depth + 1) {
                         return true
                     }
                 }
@@ -9130,13 +9141,27 @@ internal shared class ClrOverloadResolution {
                 return true
             } catch (_ NotSupportedException) { }
         }
+        // Expand each open definition's base/interface closure at most once so
+        // CRTP (`class SelfBag : List<SelfBag>`) and expansive recursive generics
+        // (`class Node<T> : IMarker<Node<Node<T>>>`) terminate cleanly in bounded steps (#6425).
+        let definition = if type.IsConstructedGenericType {
+            type.GetGenericTypeDefinition()
+        } else {
+            type
+        }
+        if !visitedHierarchyDefs.Add(definition) {
+            return false
+        }
         try {
-            var cur Type? = type
-            while cur != nil && !ClrTypeUtilities.IsUnfinishedEmitType(cur) &&
-                !ClrTypeUtilities.IsTypeBuilderInstantiation(cur) {
-                cur = cur.BaseType
+            let baseType Type? = type.BaseType
+            if baseType != nil && HasHierarchyLoadFailureCore(baseType, visited, visitedHierarchyDefs, depth + 1) {
+                return true
             }
-            let _ = type.GetInterfaces()
+            for iface in type.GetInterfaces() {
+                if HasHierarchyLoadFailureCore(iface, visited, visitedHierarchyDefs, depth + 1) {
+                    return true
+                }
+            }
             return false
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return true

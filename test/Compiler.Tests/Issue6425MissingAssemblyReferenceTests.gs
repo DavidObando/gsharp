@@ -1136,6 +1136,62 @@ public shared class P {
         }
     }
 
+    @Fact
+    func Round13Regressions_EmptyInheritedCandidatesAndConcreteGenericWrapper() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+
+import DirectRef
+
+public class SubEmptyHost : EmptyCandidateHost {
+    public func ViaThis() object -> this.Read()
+    public func ViaBase() object -> base.Read()
+    public func Unqualified() object -> Read()
+}
+
+public class SubEmptySourceOverride : EmptyCandidateHost {
+    public func Read() int32 -> 42
+    public func CallOwn() int32 -> this.Read()
+}
+
+public shared class P {
+    public func ViaSubReceiver(s SubEmptyHost) object -> s.Read()
+    public func ConcreteWrapperCovariance(bag DerivedOptionsBag) int32 -> CovariantHost.PickSeq(bag)
+    public func HealthyCrtpGuard(selfBag SelfBag, n int32) int32 -> CovariantHost.PickSeq(selfBag) + CovariantHost.PickSeq(n)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round13.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        let dump = string.Join(
+            Environment.NewLine,
+            errors.Select((d GSharpDiagnostic) -> d.Id + " L" + d.Location.StartLine.ToString() + ": " + d.Message)
+        )
+        // Healthy lines MUST have ZERO errors:
+        // 12: SubEmptySourceOverride.CallOwn() (source override on Sub wins cleanly)
+        // 18: HealthyCrtpGuard (SelfBag : List<SelfBag> and int32 : IComparable<int32> terminate cleanly without GS0647)
+        for healthyLine in[]int32{12, 18} {
+            Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == healthyLine)
+        }
+        // Broken lines MUST report GS0647:
+        // 5, 6, 7: SubEmptyHost calling this.Read() / base.Read() / Read() (must not invoke Read(this EmptyCandidateHost))
+        // 16: s.Read() on SubEmptyHost receiver (must not invoke Read(this EmptyCandidateHost))
+        // 17: CovariantHost.PickSeq(bag) on Bag : List<DerivedOptions> (must not pick PickSeq(object))
+        for expectedLine in[]int32{5, 6, 7, 16, 17} {
+            Assert.True(
+                errors.Any(
+                    (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                        d.Location.StartLine == expectedLine &&
+                        d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+                ),
+                "Missing GS0647 on line " + expectedLine.ToString() + ":\n" + dump
+            )
+        }
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -1496,6 +1552,14 @@ namespace DirectRef {
     public sealed class RunStaticDerivedField : RunStaticBase {
         public static new MissingHandler Run;
     }
+    public class EmptyCandidateHost {
+        public SyntaxToken Read() => default;
+    }
+    public static class EmptyCandidateHostExt {
+        public static int Read(this EmptyCandidateHost h) => 1;
+    }
+    public sealed class DerivedOptionsBag : System.Collections.Generic.List<DerivedOptions> { }
+    public sealed class SelfBag : System.Collections.Generic.List<SelfBag> { }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;
     }
