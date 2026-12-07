@@ -1870,6 +1870,7 @@ shared class ClrTypeUtilities {
                         return Array.Empty[TMember]()
                     }
                     let partial = List[TMember]()
+                    let moreDerived = List[TMember]()
                     for var current Type? = type; current != nil; current = SafeGetBaseType(current) {
                         var declared[]TMember
                         try {
@@ -1877,11 +1878,18 @@ shared class ClrTypeUtilities {
                         } catch (inner Exception) when IsMetadataLoadFailure(inner) {
                             continue
                         }
+                        let levelAdded = List[TMember](declared.Length)
                         for member in declared {
-                            if CanLoadSignature(member) {
-                                partial.Add(member)
+                            if !CanLoadSignature(member) {
+                                continue
                             }
+                            if moreDerived.Count > 0 && IsMemberHiddenByMoreDerived(moreDerived, member) {
+                                continue
+                            }
+                            partial.Add(member)
+                            levelAdded.Add(member)
                         }
+                        moreDerived.AddRange(levelAdded)
                     }
                     return partial.ToArray()
                 }
@@ -1955,6 +1963,83 @@ shared class ClrTypeUtilities {
             // guarded enumeration, which skips only the offending members.
             return FindCanonical()
         }
+    }
+
+    /// Returns whether [`candidate`](paramref) from a base declaration level is
+    /// hidden by any member already collected from a more-derived level (#6425).
+    private func IsMemberHiddenByMoreDerived[TMember MemberInfo](moreDerived List[TMember], candidate TMember) bool {
+        if candidate is MethodInfo candidateMethod {
+            for existing in moreDerived {
+                if existing is not MethodInfo existingMethod {
+                    continue
+                }
+                if !string.Equals(existingMethod.Name, candidateMethod.Name, StringComparison.Ordinal) {
+                    continue
+                }
+                if !existingMethod.IsHideBySig {
+                    return true
+                }
+                if existingMethod.GetGenericArguments().Length != candidateMethod.GetGenericArguments().Length {
+                    continue
+                }
+                let existingParams = existingMethod.GetParameters()
+                let candidateParams = candidateMethod.GetParameters()
+                if existingParams.Length != candidateParams.Length {
+                    continue
+                }
+                var match = true
+                for var i = 0; i < existingParams.Length; i++ {
+                    if !IsSameAsCore(
+                        existingParams[i].ParameterType,
+                        candidateParams[i].ParameterType,
+                        existingMethod,
+                        candidateMethod
+                    ) {
+                        match = false
+                        break
+                    }
+                }
+                if match {
+                    return true
+                }
+            }
+            return false
+        }
+        if candidate is PropertyInfo candidateProp {
+            let candidateIndexParams = candidateProp.GetIndexParameters()
+            for existing in moreDerived {
+                if existing is not PropertyInfo existingProp || !string.Equals(
+                    existingProp.Name,
+                    candidateProp.Name,
+                    StringComparison.Ordinal
+                ) {
+                    continue
+                }
+                let existingIndexParams = existingProp.GetIndexParameters()
+                if existingIndexParams.Length != candidateIndexParams.Length {
+                    continue
+                }
+                var match = true
+                for var i = 0; i < existingIndexParams.Length; i++ {
+                    if !AreSame(existingIndexParams[i].ParameterType, candidateIndexParams[i].ParameterType) {
+                        match = false
+                        break
+                    }
+                }
+                if match {
+                    return true
+                }
+            }
+            return false
+        }
+        if candidate is FieldInfo || candidate is EventInfo {
+            for existing in moreDerived {
+                if string.Equals(existing.Name, candidate.Name, StringComparison.Ordinal) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     /// Issue #529: returns whether [`candidate`](paramref) is hidden

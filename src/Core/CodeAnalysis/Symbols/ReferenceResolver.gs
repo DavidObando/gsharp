@@ -1685,6 +1685,52 @@ class ReferenceResolver : IDisposable {
         metadataContext != nil &&
         !ownAssemblies.Contains(assembly)
 
+    /// Resolves [`fullName`](paramref) specifically against the referenced assembly
+    /// [`assemblySimpleName`](paramref) (including valid type forwarders), rather than
+    /// matching any unrelated assembly that defines the same full name (#6425).
+    internal func TryResolveAssemblyTypeReference(
+        assemblySimpleName string,
+        fullName string,
+        @NotNullWhen(true) out resolved Type?
+    ) bool {
+        resolved = nil
+        if string.IsNullOrEmpty(assemblySimpleName) || string.IsNullOrEmpty(fullName) {
+            return false
+        }
+        for asm in this.assemblies {
+            if !string.Equals(asm.GetName().Name, assemblySimpleName, StringComparison.OrdinalIgnoreCase) {
+                continue
+            }
+            let candidate = SafeGetType(asm, fullName)
+            if candidate != nil && (metadataContext == nil || ownAssemblies.Contains(candidate.Assembly)) {
+                resolved = candidate
+                return true
+            }
+        }
+        if metadataContext != nil {
+            try {
+                let targetAsm = metadataContext.LoadFromAssemblyName(assemblySimpleName)
+                if targetAsm != nil {
+                    let candidate = SafeGetType(targetAsm, fullName)
+                    if candidate != nil && ownAssemblies.Contains(candidate.Assembly) {
+                        resolved = candidate
+                        return true
+                    }
+                }
+            } catch (ex Exception) when IsProjectionFailure(ex) { }
+            return false
+        }
+        if string.Equals(assemblySimpleName, "mscorlib", StringComparison.OrdinalIgnoreCase) || string.Equals(
+            assemblySimpleName,
+            "netstandard",
+            StringComparison.OrdinalIgnoreCase
+        ) ||
+            string.Equals(assemblySimpleName, "System.Runtime", StringComparison.OrdinalIgnoreCase) {
+            return TryResolveType(fullName, requireExternalVisibility: false, out resolved)
+        }
+        return false
+    }
+
     internal func GetTypeProjector(consumerAssemblyName string?) Func[Type, Type] ->
     (hostType Type) -> ProjectClrType(hostType, consumerAssemblyName)!!
 
@@ -5131,17 +5177,76 @@ class ReferenceResolver : IDisposable {
             return paths
         }
 
-        // Restrict the implicit host fallback to BCL/runtime assemblies so third-party
-        // host assemblies (e.g. Roslyn in cs2gs or test runners) do not leak into a
+        // Restrict the implicit host fallback to runtime/framework assemblies so third-party
+        // host assemblies — including packages named `System.*` (e.g. System.Reactive) or
+        // `Microsoft.*` (e.g. Roslyn in cs2gs or test runners) — do not leak into a
         // compilation that omitted them (#6425).
         private func GetHostBclTrustedPlatformAssemblies() IReadOnlyList[string] {
+            let runtimeDir = NormalizeDirectoryPrefix(Path.GetDirectoryName(typeof(object).Assembly.Location))
+            let appBaseDir = NormalizeDirectoryPrefix(AppContext.BaseDirectory)
+            let runtimeIsSeparateFromApp = !string.IsNullOrEmpty(runtimeDir) && !string.Equals(
+                runtimeDir,
+                appBaseDir,
+                if OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() {
+                    StringComparison.OrdinalIgnoreCase
+                } else {
+                    StringComparison.Ordinal
+                }
+            )
             let paths = List[string]()
             for path in GetHostTrustedPlatformAssemblies() {
-                if IsBclOrRuntimeAssemblyPath(path) {
+                if IsHostRuntimeFrameworkAssemblyPath(
+                    path,
+                    if runtimeIsSeparateFromApp {
+                        runtimeDir
+                    } else {
+                        default(string?)
+                    }
+                ) {
                     paths.Add(path)
                 }
             }
             return paths
+        }
+
+        internal func IsHostRuntimeFrameworkAssemblyPath(assemblyPath string, runtimeDirectoryPrefix string?) bool {
+            if !IsBclOrRuntimeAssemblyPath(assemblyPath) {
+                return false
+            }
+            var fullPath string
+            try {
+                fullPath = Path.GetFullPath(assemblyPath)
+            } catch (ex Exception) when ex is ArgumentException ||
+                ex is NotSupportedException ||
+                ex is PathTooLongException {
+                return false
+            }
+            let comparison = if OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() {
+                StringComparison.OrdinalIgnoreCase
+            } else {
+                StringComparison.Ordinal
+            }
+            if !string.IsNullOrEmpty(runtimeDirectoryPrefix) && fullPath.StartsWith(
+                runtimeDirectoryPrefix,
+                comparison
+            ) {
+                return true
+            }
+            return IsUnderSharedFrameworkOrReferencePackDirectory(fullPath)
+        }
+
+        private func NormalizeDirectoryPrefix(directory string?) string? {
+            if string.IsNullOrEmpty(directory) {
+                return nil
+            }
+            try {
+                let full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory))
+                return full + Path.DirectorySeparatorChar
+            } catch (ex Exception) when ex is ArgumentException ||
+                ex is NotSupportedException ||
+                ex is PathTooLongException {
+                return nil
+            }
         }
 
         /// Whether [`mlc`](paramref) has already loaded an assembly with the simple name

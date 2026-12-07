@@ -485,6 +485,33 @@ internal class MemberLookup {
         return result
     }
 
+    /// Cold-path error check (#6425): inspects imported extension-holder metadata for an
+    /// `[Extension]` method named [`methodName`](paramref) whose `this` receiver matches
+    /// [`receiverClrType`](paramref) and whose signature requires an unreferenced assembly.
+    internal func TryFindMissingImportedExtensionMethod(
+        receiverClrType Type?,
+        methodName string,
+        out info MissingAssemblyReferenceInfo
+    ) bool {
+        info = default(MissingAssemblyReferenceInfo)
+        if receiverClrType == nil || string.IsNullOrEmpty(methodName) {
+            return false
+        }
+        for holderType in this.GetImportedExtensionClasses() {
+            if MissingAssemblyReferenceInspector.TryFindMissingExtensionMethodReference(
+                holderType,
+                methodName,
+                receiverClrType,
+                binderCtx.References,
+                binderCtx.RootScope.ConsumerAssemblyName,
+                out info
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Enumerates every visible `static [Extension]` method of the imported extension-holding classes,
     /// for the semantic model's member query (ADR-0212 question 12). Holders keep reference-set order and
     /// the methods of a holder follow metadata order, so the answer does not depend on hash order.

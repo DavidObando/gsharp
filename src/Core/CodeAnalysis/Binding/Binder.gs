@@ -13530,13 +13530,40 @@ partial class Binder {
             symbolicArgs ImmutableArray[TypeSymbol],
             location TextLocation,
             bindingScope BoundScope? = nil,
-            typeArgumentLocation Func[int32, TextLocation]? = nil
+            typeArgumentLocation Func[int32, TextLocation]? = nil,
+            references ReferenceResolver? = nil
         ) bool {
             if openDefinition == nil ||
                 clrArgs == nil ||
                 symbolicArgs.IsDefaultOrEmpty ||
                 symbolicArgs.Length != clrArgs.Length {
                 return false
+            }
+            let effectiveReferences = references ?? bindingScope?.References
+            if MissingAssemblyReferenceInspector.HasMissingGenericConstraint(
+                openDefinition,
+                effectiveReferences,
+                out var missingConstraintRef
+            ) {
+                let missingMessage = string.Format(
+                    CultureInfo.CurrentCulture,
+                    DiagnosticDescriptors.MissingAssemblyReference.MessageFormat,
+                    missingConstraintRef.TypeName,
+                    missingConstraintRef.AssemblyName
+                )
+                if !AlreadyReportedHere(
+                    diagnostics,
+                    DiagnosticDescriptors.MissingAssemblyReference.Id,
+                    missingMessage,
+                    location
+                ) {
+                    diagnostics.ReportMissingAssemblyReference(
+                        location,
+                        missingConstraintRef.TypeName,
+                        missingConstraintRef.AssemblyName
+                    )
+                }
+                return true
             }
             // Validate symbolic arguments before erasure or an open sibling can hide a ref struct.
             for var i = 0; i < symbolicArgs.Length; i++ {
@@ -13556,6 +13583,7 @@ partial class Binder {
             if bindingScope is {} declaringScope && declaringScope.IsDeferringUserGenericConstraintChecks() {
                 // Headers cannot validate incomplete source constructor or interface contracts.
                 let capturedArgs = clrArgs.ToArray()
+                let capturedReferences = declaringScope.References
                 declaringScope.GetPendingUserGenericConstraintChecks().Add(
                     PendingUserGenericConstraintCheck(
                         diagnostics,
@@ -13567,7 +13595,8 @@ partial class Binder {
                             openDefinition,
                             capturedArgs,
                             symbolicArgs,
-                            location
+                            location,
+                            references: capturedReferences
                         )
                     )
                 )

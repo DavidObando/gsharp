@@ -4631,6 +4631,10 @@ internal partial class ExpressionBinder {
         if TryReportMissingAssemblyReferenceForMember(ce.Location, clrType, methodName, isStatic: false) {
             return BoundErrorExpression(nil)
         }
+        if this.memberLookup.TryFindMissingImportedExtensionMethod(clrType, methodName, out var missingExtRef) {
+            Diagnostics.ReportMissingAssemblyReference(ce.Location, missingExtRef.TypeName, missingExtRef.AssemblyName)
+            return BoundErrorExpression(nil)
+        }
         let clrCallReceiverSpan = DiagnosticPayloads.ResolveReceiverSpan(
             ce,
             receiverSyntax ?? receiver?.Syntax,

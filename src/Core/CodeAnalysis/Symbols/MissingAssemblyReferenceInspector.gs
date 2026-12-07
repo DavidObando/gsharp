@@ -7,6 +7,7 @@ package GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Diagnostics.CodeAnalysis
 import System.IO
 import System.Reflection
 import System.Reflection.Metadata
@@ -71,6 +72,46 @@ internal shared class MissingAssemblyReferenceInspector {
         return TryFindMissingHierarchyReference(type, references, out info)
     }
 
+    /// Checks whether any generic parameter constraint on [`openDefinition`](paramref)
+    /// requires a type from an unreferenced assembly, using a reflection fast path so
+    /// healthy generics open no PE metadata (#6425).
+    internal func HasMissingGenericConstraint(
+        openDefinition Type?,
+        references ReferenceResolver?,
+        out info MissingAssemblyReferenceInfo
+    ) bool {
+        info = default(MissingAssemblyReferenceInfo)
+        if openDefinition == nil || !openDefinition.IsGenericType {
+            return false
+        }
+        let definition = UnwrapDefinition(openDefinition)
+        var needsMetadataCheck = false
+        try {
+            for gp in definition.GetGenericArguments() {
+                try {
+                    let constraints = gp.GetGenericParameterConstraints()
+                    if references != nil {
+                        for constraint in constraints {
+                            if references.IsUnreferencedAssembly(constraint.Assembly) &&
+                                !(references.IsHostFallback(constraint) && references.TargetsDownlevelFramework()) {
+                                needsMetadataCheck = true
+                                break
+                            }
+                        }
+                    }
+                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                    needsMetadataCheck = true
+                }
+                if needsMetadataCheck {
+                    break
+                }
+            }
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            needsMetadataCheck = true
+        }
+        return needsMetadataCheck && TryFindMissingGenericConstraintReference(definition, references, out info)
+    }
+
     /// Finds a missing assembly reference in the generic parameter constraints of [`type`](paramref).
     internal func TryFindMissingGenericConstraintReference(
         type Type?,
@@ -93,6 +134,86 @@ internal shared class MissingAssemblyReferenceInspector {
                     }
                 }
             }
+        }
+        return false
+    }
+
+    /// Finds a missing assembly reference in an imported `[Extension]` method named
+    /// [`methodName`](paramref) declared on [`holderType`](paramref) whose `this` receiver
+    /// parameter is compatible with [`receiverClrType`](paramref) (#6425).
+    internal func TryFindMissingExtensionMethodReference(
+        holderType Type?,
+        methodName string,
+        receiverClrType Type?,
+        references ReferenceResolver?,
+        consumerAssemblyName string?,
+        out info MissingAssemblyReferenceInfo
+    ) bool {
+        info = default(MissingAssemblyReferenceInfo)
+        if holderType == nil || string.IsNullOrEmpty(methodName) || receiverClrType == nil {
+            return false
+        }
+        let definition = UnwrapDefinition(holderType)
+        if !TryOpenTypeDefinition(definition, out var peReader, out var reader, out var typeDef) {
+            return false
+        }
+        using let owned = peReader
+        let canAccessInternals = references?.CanAccessInternalMembers(definition.Assembly, consumerAssemblyName) == true
+        let scanner = MissingTypeSignatureScanner(references)
+        let receiverDecoder = ExtensionReceiverDecoder(definition.Assembly, references)
+        for methodHandle in typeDef.GetMethods() {
+            let methodDef = reader.GetMethodDefinition(methodHandle)
+            if (methodDef.Attributes & MethodAttributes.Static) == 0 {
+                continue
+            }
+            if !reader.StringComparer.Equals(methodDef.Name, methodName) {
+                continue
+            }
+            let access = methodDef.Attributes & MethodAttributes.MemberAccessMask
+            let visible = access == MethodAttributes.Public ||
+                (canAccessInternals && (access == MethodAttributes.Assembly || access == MethodAttributes.FamORAssem))
+            if !visible {
+                continue
+            }
+            if !HasExtensionAttributeInMetadata(reader, methodDef.GetCustomAttributes()) {
+                continue
+            }
+            var missingInSig MissingAssemblyReferenceInfo = default(MissingAssemblyReferenceInfo)
+            var foundMissing = false
+            try {
+                let sig = methodDef.DecodeSignature[MissingAssemblyReferenceInfo?, int32](scanner, 0)
+                foundMissing = TryFirstMissing(sig, out missingInSig)
+            } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+                continue
+            }
+            if !foundMissing {
+                for gpHandle in methodDef.GetGenericParameters() {
+                    let gp = reader.GetGenericParameter(gpHandle)
+                    for constraintHandle in gp.GetConstraints() {
+                        let constraint = reader.GetGenericParameterConstraint(constraintHandle)
+                        if TryInspectEntityHandle(reader, constraint.Type, references, out missingInSig) {
+                            foundMissing = true
+                            break
+                        }
+                    }
+                    if foundMissing {
+                        break
+                    }
+                }
+            }
+            if !foundMissing {
+                continue
+            }
+            try {
+                let receiverSig = methodDef.DecodeSignature[ExtensionReceiverShape, int32](receiverDecoder, 0)
+                if receiverSig.ParameterTypes.Length == 0 {
+                    continue
+                }
+                if ExtensionReceiverMatches(receiverSig.ParameterTypes[0], receiverClrType) {
+                    info = missingInSig
+                    return true
+                }
+            } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException { }
         }
         return false
     }
@@ -340,32 +461,274 @@ internal shared class MissingAssemblyReferenceInspector {
         definition Type,
         references ReferenceResolver?,
         out info MissingAssemblyReferenceInfo
-    ) bool {
-        info = default(MissingAssemblyReferenceInfo)
-        if !TryOpenTypeDefinition(definition, out var peReader, out var reader, out var typeDef) {
-            return false
-        }
-        using let owned = peReader
-        return !typeDef.BaseType.IsNil && TryInspectEntityHandle(reader, typeDef.BaseType, references, out info)
-    }
+    ) bool -> TryInspectMissingHierarchyFromMetadata(
+        definition,
+        references,
+        HashSet[Type](ReferenceEqualityComparer.Instance),
+        inspectInterfaces: false,
+        out info
+    )
 
     private func TryInspectMissingInterfaceFromMetadata(
         definition Type,
         references ReferenceResolver?,
         out info MissingAssemblyReferenceInfo
+    ) bool -> TryInspectMissingHierarchyFromMetadata(
+        definition,
+        references,
+        HashSet[Type](ReferenceEqualityComparer.Instance),
+        inspectInterfaces: true,
+        out info
+    )
+
+    /// Traverses the reachable PE metadata hierarchy starting at [`definition`](paramref)
+    /// (visited-guarded) to recover the exact transitive missing base type or interface (#6425).
+    private func TryInspectMissingHierarchyFromMetadata(
+        definition Type,
+        references ReferenceResolver?,
+        visited HashSet[Type],
+        inspectInterfaces bool,
+        out info MissingAssemblyReferenceInfo
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
+        if !visited.Add(definition) {
+            return false
+        }
         if !TryOpenTypeDefinition(definition, out var peReader, out var reader, out var typeDef) {
             return false
         }
-        using let owned = peReader
-        for implHandle in typeDef.GetInterfaceImplementations() {
-            let impl = reader.GetInterfaceImplementation(implHandle)
-            if TryInspectEntityHandle(reader, impl.Interface, references, out info) {
+        let nextBaseTypes = List[Type]()
+        let nextInterfaces = List[Type]()
+        {
+            using let owned = peReader
+            if !typeDef.BaseType.IsNil {
+                if TryInspectEntityHandle(reader, typeDef.BaseType, references, out info) {
+                    return true
+                }
+                if TryResolveEntityHandleToType(
+                    reader,
+                    typeDef.BaseType,
+                    definition.Assembly,
+                    references,
+                    out var resolvedBase
+                ) {
+                    nextBaseTypes.Add(UnwrapDefinition(resolvedBase))
+                }
+            }
+            if inspectInterfaces {
+                for implHandle in typeDef.GetInterfaceImplementations() {
+                    let impl = reader.GetInterfaceImplementation(implHandle)
+                    if TryInspectEntityHandle(reader, impl.Interface, references, out info) {
+                        return true
+                    }
+                    if TryResolveEntityHandleToType(
+                        reader,
+                        impl.Interface,
+                        definition.Assembly,
+                        references,
+                        out var resolvedIface
+                    ) {
+                        nextInterfaces.Add(UnwrapDefinition(resolvedIface))
+                    }
+                }
+            }
+        }
+        for nextBase in nextBaseTypes {
+            if TryInspectMissingHierarchyFromMetadata(nextBase, references, visited, inspectInterfaces, out info) {
+                return true
+            }
+        }
+        for nextIface in nextInterfaces {
+            if TryInspectMissingHierarchyFromMetadata(nextIface, references, visited, true, out info) {
                 return true
             }
         }
         return false
+    }
+
+    private func TryResolveEntityHandleToType(
+        reader MetadataReader,
+        handle EntityHandle,
+        owningAssembly Assembly,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out resolved Type?
+    ) bool {
+        resolved = nil
+        if handle.IsNil {
+            return false
+        }
+        if handle.Kind == HandleKind.TypeDefinition {
+            let fullName = ReadTypeDefinitionFullName(reader, cast[TypeDefinitionHandle](handle))
+            if string.IsNullOrEmpty(fullName) {
+                return false
+            }
+            try {
+                resolved = owningAssembly.GetType(fullName)
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                resolved = nil
+            }
+            return resolved != nil
+        }
+        if handle.Kind == HandleKind.TypeReference {
+            return TryResolveTypeReferenceHandle(reader, cast[TypeReferenceHandle](handle), references, out resolved)
+        }
+        if handle.Kind == HandleKind.TypeSpecification {
+            let decoder = ExtensionReceiverDecoder(owningAssembly, references)
+            try {
+                let shape = reader.GetTypeSpecification(cast[TypeSpecificationHandle](handle))
+                    .DecodeSignature[ExtensionReceiverShape, int32](decoder, 0)
+                if shape.ResolvedType != nil {
+                    resolved = shape.ResolvedType
+                    return true
+                }
+            } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException { }
+        }
+        return false
+    }
+
+    private func ReadTypeDefinitionFullName(reader MetadataReader, handle TypeDefinitionHandle) string {
+        let segments = List[string]()
+        var current = handle
+        var depth = 0
+        while depth <= MetadataTypeNameReader.MaximumReferenceNesting {
+            depth++
+            let def = reader.GetTypeDefinition(current)
+            let name = reader.GetString(def.Name)
+            let enclosing = def.GetDeclaringType()
+            if !enclosing.IsNil {
+                segments.Add(name)
+                current = enclosing
+                continue
+            }
+            let ns = reader.GetString(def.Namespace)
+            segments.Add(
+                if string.IsNullOrEmpty(ns) {
+                    name
+                } else {
+                    ns + "." + name
+                }
+            )
+            segments.Reverse()
+            return string.Join("+", segments)
+        }
+        return string.Empty
+    }
+
+    private func TryResolveTypeReferenceHandle(
+        reader MetadataReader,
+        handle TypeReferenceHandle,
+        references ReferenceResolver?,
+        @NotNullWhen(true) out resolved Type?
+    ) bool {
+        resolved = nil
+        if references == nil || MetadataTypeNameReader.IsEnclosingChainTooDeep(reader, handle) {
+            return false
+        }
+        let segments = List[string]()
+        var current = handle
+        var rootScope EntityHandle = default(EntityHandle)
+        while true {
+            let typeRef = reader.GetTypeReference(current)
+            let name = reader.GetString(typeRef.Name)
+            let resolutionScope = typeRef.ResolutionScope
+            if resolutionScope.Kind == HandleKind.TypeReference {
+                segments.Add(name)
+                current = cast[TypeReferenceHandle](resolutionScope)
+                continue
+            }
+            let ns = reader.GetString(typeRef.Namespace)
+            segments.Add(
+                if string.IsNullOrEmpty(ns) {
+                    name
+                } else {
+                    ns + "." + name
+                }
+            )
+            rootScope = resolutionScope
+            break
+        }
+        if rootScope.Kind != HandleKind.AssemblyReference {
+            return false
+        }
+        segments.Reverse()
+        let fullName = string.Join("+", segments)
+        let asmRef = reader.GetAssemblyReference(cast[AssemblyReferenceHandle](rootScope))
+        let simpleName = reader.GetString(asmRef.Name)
+        return references.TryResolveAssemblyTypeReference(simpleName, fullName, out resolved)
+    }
+
+    private func HasExtensionAttributeInMetadata(
+        reader MetadataReader,
+        attributes CustomAttributeHandleCollection
+    ) bool {
+        for attrHandle in attributes {
+            let attr = reader.GetCustomAttribute(attrHandle)
+            if attr.Constructor.Kind == HandleKind.MemberReference {
+                let memberRef = reader.GetMemberReference(cast[MemberReferenceHandle](attr.Constructor))
+                if memberRef.Parent.Kind == HandleKind.TypeReference {
+                    let typeRef = reader.GetTypeReference(cast[TypeReferenceHandle](memberRef.Parent))
+                    if reader.StringComparer.Equals(typeRef.Name, "ExtensionAttribute") && reader.StringComparer.Equals(
+                        typeRef.Namespace,
+                        "System.Runtime.CompilerServices"
+                    ) {
+                        return true
+                    }
+                }
+            } else if attr.Constructor.Kind == HandleKind.MethodDefinition {
+                let ctorDef = reader.GetMethodDefinition(cast[MethodDefinitionHandle](attr.Constructor))
+                let declDef = reader.GetTypeDefinition(ctorDef.GetDeclaringType())
+                if reader.StringComparer.Equals(declDef.Name, "ExtensionAttribute") && reader.StringComparer.Equals(
+                    declDef.Namespace,
+                    "System.Runtime.CompilerServices"
+                ) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func ExtensionReceiverMatches(shape ExtensionReceiverShape, receiverClrType Type) bool {
+        switch shape.Kind {
+            case ExtensionReceiverKind.AnyGenericParameter {
+                return true
+            }
+            case ExtensionReceiverKind.ConcreteType {
+                return shape.ResolvedType != nil && ClrTypeUtilities.IsAssignableByName(
+                    shape.ResolvedType,
+                    receiverClrType
+                )
+            }
+            case ExtensionReceiverKind.GenericDefinition {
+                if shape.ResolvedType == nil {
+                    return false
+                }
+                let openDef = shape.ResolvedType
+                if receiverClrType.IsGenericType && ClrTypeUtilities.AreSame(
+                    receiverClrType.GetGenericTypeDefinition(),
+                    openDef
+                ) {
+                    return true
+                }
+                for var current Type? = ClrTypeUtilities.SafeGetBaseType(receiverClrType);
+                    current != nil;
+                    current = ClrTypeUtilities
+                    .SafeGetBaseType(current) {
+                    if current.IsGenericType && ClrTypeUtilities.AreSame(current.GetGenericTypeDefinition(), openDef) {
+                        return true
+                    }
+                }
+                for iface in ClrTypeUtilities.SafeGetInterfaces(receiverClrType) {
+                    if iface.IsGenericType && ClrTypeUtilities.AreSame(iface.GetGenericTypeDefinition(), openDef) {
+                        return true
+                    }
+                }
+                return false
+            }
+            default {
+                return false
+            }
+        }
     }
 
     private func TryOpenTypeDefinition(
@@ -473,14 +836,7 @@ internal shared class MissingAssemblyReferenceInspector {
         let fullName = string.Join("+", segments)
         let asmRef = reader.GetAssemblyReference(cast[AssemblyReferenceHandle](rootScope))
         let identity = AssemblyIdentity.FromReference(asmRef)
-        if references != nil &&
-            (
-            references.HasAssemblySimpleName(identity.Name) || references.TryResolveType(
-                fullName,
-                requireExternalVisibility: false,
-                out _
-            )
-        ) {
+        if references != nil && references.TryResolveAssemblyTypeReference(identity.Name, fullName, out _) {
             return false
         }
         info = MissingAssemblyReferenceInfo(fullName, identity.ToString())
@@ -584,5 +940,184 @@ internal shared class MissingAssemblyReferenceInspector {
             rawTypeKind uint8
         ) MissingAssemblyReferenceInfo? -> reader
             .GetTypeSpecification(handle).DecodeSignature[MissingAssemblyReferenceInfo?, int32](this, genericContext)
+    }
+
+    private enum ExtensionReceiverKind {
+        Unresolved,
+        AnyGenericParameter,
+        ConcreteType,
+        GenericDefinition
+    }
+
+    private data struct ExtensionReceiverShape(Kind ExtensionReceiverKind, ResolvedType Type?) { }
+
+    private class ExtensionReceiverDecoder : ISignatureTypeProvider[ExtensionReceiverShape, int32] {
+        private let owningAssembly Assembly
+        private let references ReferenceResolver?
+
+        init(owningAssembly Assembly, references ReferenceResolver?) {
+            this.owningAssembly = owningAssembly
+            this.references = references
+        }
+
+        func GetArrayType(elementType ExtensionReceiverShape, shape ArrayShape) ExtensionReceiverShape {
+            if elementType.Kind == ExtensionReceiverKind.ConcreteType && elementType.ResolvedType != nil {
+                try {
+                    return ExtensionReceiverShape(
+                        ExtensionReceiverKind.ConcreteType,
+                        elementType.ResolvedType.MakeArrayType(shape.Rank)
+                    )
+                } catch (Exception) { }
+            }
+            return ExtensionReceiverShape(ExtensionReceiverKind.Unresolved, nil)
+        }
+
+        func GetByReferenceType(elementType ExtensionReceiverShape) ExtensionReceiverShape -> elementType
+
+        func GetFunctionPointerType(
+            signature MethodSignature[ExtensionReceiverShape]
+        ) ExtensionReceiverShape -> ExtensionReceiverShape(ExtensionReceiverKind.Unresolved, nil)
+
+        func GetGenericInstantiation(
+            genericType ExtensionReceiverShape,
+            typeArguments ImmutableArray[ExtensionReceiverShape]
+        ) ExtensionReceiverShape {
+            let resolvedGeneric = genericType.ResolvedType
+            if resolvedGeneric == nil {
+                return ExtensionReceiverShape(ExtensionReceiverKind.Unresolved, nil)
+            }
+            let concreteArgs = [typeArguments.Length]Type
+            var allConcrete = true
+            for var i = 0; i < typeArguments.Length; i++ {
+                if typeArguments[i].Kind == ExtensionReceiverKind.ConcreteType && typeArguments[i].ResolvedType != nil {
+                    concreteArgs[i] = typeArguments[i].ResolvedType!!
+                } else {
+                    allConcrete = false
+                    break
+                }
+            }
+            if allConcrete && resolvedGeneric.IsGenericTypeDefinition {
+                try {
+                    return ExtensionReceiverShape(
+                        ExtensionReceiverKind.ConcreteType,
+                        resolvedGeneric.MakeGenericType(concreteArgs)
+                    )
+                } catch (Exception) { }
+            }
+            return ExtensionReceiverShape(ExtensionReceiverKind.GenericDefinition, resolvedGeneric)
+        }
+
+        func GetGenericMethodParameter(
+            genericContext int32,
+            index int32
+        ) ExtensionReceiverShape -> ExtensionReceiverShape(ExtensionReceiverKind.AnyGenericParameter, nil)
+
+        func GetGenericTypeParameter(
+            genericContext int32,
+            index int32
+        ) ExtensionReceiverShape -> ExtensionReceiverShape(ExtensionReceiverKind.AnyGenericParameter, nil)
+
+        func GetModifiedType(
+            modifier ExtensionReceiverShape,
+            unmodifiedType ExtensionReceiverShape,
+            isRequired bool
+        ) ExtensionReceiverShape -> unmodifiedType
+
+        func GetPinnedType(elementType ExtensionReceiverShape) ExtensionReceiverShape -> elementType
+
+        func GetPointerType(elementType ExtensionReceiverShape) ExtensionReceiverShape {
+            if elementType.Kind == ExtensionReceiverKind.ConcreteType && elementType.ResolvedType != nil {
+                try {
+                    return ExtensionReceiverShape(
+                        ExtensionReceiverKind.ConcreteType,
+                        elementType.ResolvedType.MakePointerType()
+                    )
+                } catch (Exception) { }
+            }
+            return ExtensionReceiverShape(ExtensionReceiverKind.Unresolved, nil)
+        }
+
+        func GetPrimitiveType(typeCode PrimitiveTypeCode) ExtensionReceiverShape {
+            let typeName = switch typeCode {
+                case PrimitiveTypeCode.Boolean: "System.Boolean"
+                case PrimitiveTypeCode.Char: "System.Char"
+                case PrimitiveTypeCode.SByte: "System.SByte"
+                case PrimitiveTypeCode.Byte: "System.Byte"
+                case PrimitiveTypeCode.Int16: "System.Int16"
+                case PrimitiveTypeCode.UInt16: "System.UInt16"
+                case PrimitiveTypeCode.Int32: "System.Int32"
+                case PrimitiveTypeCode.UInt32: "System.UInt32"
+                case PrimitiveTypeCode.Int64: "System.Int64"
+                case PrimitiveTypeCode.UInt64: "System.UInt64"
+                case PrimitiveTypeCode.IntPtr: "System.IntPtr"
+                case PrimitiveTypeCode.UIntPtr: "System.UIntPtr"
+                case PrimitiveTypeCode.Single: "System.Single"
+                case PrimitiveTypeCode.Double: "System.Double"
+                case PrimitiveTypeCode.String: "System.String"
+                case PrimitiveTypeCode.Object: "System.Object"
+                case PrimitiveTypeCode.Void: "System.Void"
+                default: string.Empty
+            }
+            if !string.IsNullOrEmpty(typeName) && references != nil && references.TryResolveType(
+                typeName,
+                requireExternalVisibility: false,
+                out var resolved
+            ) {
+                return ExtensionReceiverShape(ExtensionReceiverKind.ConcreteType, resolved)
+            }
+            return ExtensionReceiverShape(ExtensionReceiverKind.Unresolved, nil)
+        }
+
+        func GetSZArrayType(elementType ExtensionReceiverShape) ExtensionReceiverShape {
+            if elementType.Kind == ExtensionReceiverKind.ConcreteType && elementType.ResolvedType != nil {
+                try {
+                    return ExtensionReceiverShape(
+                        ExtensionReceiverKind.ConcreteType,
+                        elementType.ResolvedType.MakeArrayType()
+                    )
+                } catch (Exception) { }
+            }
+            return ExtensionReceiverShape(ExtensionReceiverKind.Unresolved, nil)
+        }
+
+        func GetTypeFromDefinition(
+            reader MetadataReader,
+            handle TypeDefinitionHandle,
+            rawTypeKind uint8
+        ) ExtensionReceiverShape {
+            let fullName = MissingAssemblyReferenceInspector.ReadTypeDefinitionFullName(reader, handle)
+            if !string.IsNullOrEmpty(fullName) {
+                try {
+                    if owningAssembly.GetType(fullName) is {} resolved {
+                        return ExtensionReceiverShape(ExtensionReceiverKind.ConcreteType, resolved)
+                    }
+                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) { }
+            }
+            return ExtensionReceiverShape(ExtensionReceiverKind.Unresolved, nil)
+        }
+
+        func GetTypeFromReference(
+            reader MetadataReader,
+            handle TypeReferenceHandle,
+            rawTypeKind uint8
+        ) ExtensionReceiverShape {
+            if MissingAssemblyReferenceInspector.TryResolveTypeReferenceHandle(
+                reader,
+                handle,
+                references,
+                out var resolved
+            ) {
+                return ExtensionReceiverShape(ExtensionReceiverKind.ConcreteType, resolved)
+            }
+            return ExtensionReceiverShape(ExtensionReceiverKind.Unresolved, nil)
+        }
+
+        func GetTypeFromSpecification(
+            reader MetadataReader,
+            genericContext int32,
+            handle TypeSpecificationHandle,
+            rawTypeKind uint8
+        ) ExtensionReceiverShape -> reader
+            .GetTypeSpecification(handle).DecodeSignature[ExtensionReceiverShape, int32](this, genericContext)
     }
 }

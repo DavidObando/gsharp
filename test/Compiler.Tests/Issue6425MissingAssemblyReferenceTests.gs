@@ -354,6 +354,234 @@ public shared class Program {
         Assert.DoesNotContain("GS0647", combined, StringComparison.Ordinal)
     }
 
+    @Fact
+    func LibraryHost_HiddenMethodOnDerivedOverBaseOverMissingBase_BindsWithoutThrowing() {
+        let source = `package Repro
+
+import DirectRef
+
+public shared class Probe {
+    public func Run() int32 {
+        let leaf = LeafDerivedOptions.Default
+        return leaf.Shadowed()
+    }
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "HiddenMethod.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        Assert.DoesNotContain(diagnostics, (d GSharpDiagnostic) -> d.IsError)
+    }
+
+    @Fact
+    func LibraryHost_ExtensionMethodWithMissingReturnType_ReportsLocatedGS0647_PreservingHealthyAndUnrelated() {
+        let source = `package Repro
+
+import System
+import DirectRef
+
+public shared class Probe {
+    public func MissingExt() object {
+        let h = Holder()
+        return h.Read()
+    }
+
+    public func HealthyExt() int32 {
+        let h = Holder()
+        return h.Read(5)
+    }
+
+    public func UnrelatedReceiver(s string) object -> s.Read()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ExtMissing.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(2, errors.Length)
+        let missing = Assert.Single(errors, (d GSharpDiagnostic) -> d.Id == "GS0647")
+        Assert.Equal(8, missing.Location.StartLine)
+        Assert.Contains("SyntaxToken", missing.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", missing.Message, StringComparison.Ordinal)
+        let unrelated = Assert.Single(errors, (d GSharpDiagnostic) -> d.Id == "GS0159")
+        Assert.Equal(16, unrelated.Location.StartLine)
+    }
+
+    @Fact
+    func LibraryHost_GenericWithMissingConstraint_ReportsLocatedGS0647() {
+        let source = `package Repro
+
+import DirectRef
+
+public shared class Probe {
+    public func UseClause(x GenericWithMissingConstraint[string]?) int32 -> 0
+
+    public func UseCtor() object -> GenericWithMissingConstraint[string]()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "MissingConstraint.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let gs0647 = diagnostics.Where((d GSharpDiagnostic) -> d.Id == "GS0647").ToArray()
+        Assert.Equal(2, gs0647.Length)
+        Assert.Contains(
+            gs0647,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 5 && d.Message.Contains(
+                "BaseOptions",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            gs0647,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 7 && d.Message.Contains(
+                "BaseOptions",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+        )
+    }
+
+    @Fact
+    func LibraryHost_TransitiveMissingInterface_NamesMissingInterfaceNotOuter() {
+        let source = `package Repro
+
+import DirectRef
+
+public class ImplOuter : IOuter {
+}
+
+public shared class Probe {
+    public func UseOuter(o IOuter) int32 -> o.MissingMember()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "TransitiveIface.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let gs0647 = diagnostics.Where((d GSharpDiagnostic) -> d.Id == "GS0647").ToArray()
+        Assert.Equal(2, gs0647.Length)
+        Assert.Contains(
+            gs0647,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 4 && d.Message.Contains(
+                "IBaseContract",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            gs0647,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 8 && d.Message.Contains(
+                "IBaseContract",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+        )
+        Assert.All(gs0647, (d GSharpDiagnostic) -> Assert.DoesNotContain("IOuter", d.Message, StringComparison.Ordinal))
+    }
+
+    @Fact
+    func LibraryHost_HomonymousTypeInUnrelatedAssembly_StillReportsMissingAssemblyGS0647() {
+        let bclReferences = ReferenceResolver
+            .HostTrustedPlatformAssemblyPaths()
+            .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+            .ToArray()
+        let otherDepPath = Path.Combine(scratchDir, "OtherDep6425.dll")
+        let otherDepComp = CSharpCompilation.Create(
+            "OtherDep6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`namespace MissingDep {
+    public struct SyntaxToken {
+        public int RawKind;
+    }
+}`)},
+            bclReferences,
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let stream = File.Create(otherDepPath)
+            let emitted = otherDepComp.Emit(stream)
+            Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+        }
+        let source = `package Repro
+
+import DirectRef
+
+public shared class Probe {
+    public func Run() object -> DerivedOptions.StaticMakeToken()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath, otherDepPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "Homonymous.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let missing = Assert.Single(diagnostics, (d GSharpDiagnostic) -> d.Id == "GS0647")
+        Assert.Equal(5, missing.Location.StartLine)
+        Assert.Contains("SyntaxToken", missing.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", missing.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func LibraryHost_OmittedThirdPartySystemPrefixedDependency_ReportsLocatedGS0647() {
+        let bclReferences = ReferenceResolver
+            .HostTrustedPlatformAssemblyPaths()
+            .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+            .ToArray()
+        let thirdPartySysPath = Path.Combine(scratchDir, "System.FakeThirdParty6425.dll")
+        let thirdPartyComp = CSharpCompilation.Create(
+            "System.FakeThirdParty6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`[assembly: System.Reflection.AssemblyVersion("4.5.0.0")]
+namespace System.FakeThirdParty {
+    public abstract class ThirdPartyBase { }
+}`)},
+            bclReferences,
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let stream = File.Create(thirdPartySysPath)
+            let emitted = thirdPartyComp.Emit(stream)
+            Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+        }
+        let consumerPath = Path.Combine(scratchDir, "ConsumerOfFakeSystem6425.dll")
+        let consumerComp = CSharpCompilation.Create(
+            "ConsumerOfFakeSystem6425",
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(`using System.FakeThirdParty;
+namespace ConsumerFakeSys {
+    public sealed class DerivedFromFakeSystem : ThirdPartyBase {
+        public static DerivedFromFakeSystem Default => new DerivedFromFakeSystem();
+    }
+}`)},
+            bclReferences.Append(MetadataReference.CreateFromFile(thirdPartySysPath)),
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        {
+            using let stream = File.Create(consumerPath)
+            let emitted = consumerComp.Emit(stream)
+            Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+        }
+        let source = `package Repro
+
+import ConsumerFakeSys
+
+public shared class Probe {
+    public func Run() int32 {
+        let d = DerivedFromFakeSystem.Default
+        return d.MissingMethod()
+    }
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{consumerPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "FakeSys.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let missing = Assert.Single(diagnostics, (d GSharpDiagnostic) -> d.Id == "GS0647")
+        Assert.Equal(7, missing.Location.StartLine)
+        Assert.Contains("ThirdPartyBase", missing.Message, StringComparison.Ordinal)
+        Assert.Contains("System.FakeThirdParty6425", missing.Message, StringComparison.Ordinal)
+    }
+
     shared {
         private func BuildTwoAssemblyFixture(directory string)(DepPath string, RefPath string) {
             let bclReferences = ReferenceResolver
@@ -406,10 +634,26 @@ namespace DirectRef {
     public class OpenDerivedOptions : BaseOptions {
         public int OwnValue => 5;
     }
+    public class MidDerivedOptions : BaseOptions {
+        public int Shadowed() => 1;
+    }
+    public sealed class LeafDerivedOptions : MidDerivedOptions {
+        public static LeafDerivedOptions Default => new LeafDerivedOptions();
+        public new int Shadowed() => 2;
+    }
     public sealed class ContractImpl : IBaseContract {
         public string ContractName => "ok";
         public int ContractMethod() => 3;
         public int OwnProp => 8;
+    }
+    public interface IIntermediate : IBaseContract {
+        int Mid();
+    }
+    public interface IOuter : IIntermediate {
+        int Outer();
+    }
+    public sealed class Holder {
+        public Holder() { }
     }
     public class Container {
         public BaseOptions Options => null!;
@@ -424,6 +668,8 @@ namespace DirectRef {
         public static int Kind(this SyntaxToken token) => 2;
         public static int Kind(this OtherNode other) => 3;
         public static int OwnExt(this DerivedOptions opts) => 4;
+        public static SyntaxToken Read(this Holder h) => default;
+        public static int Read(this Holder h, int x) => x;
         public static T Echo<T>(this T value) => value;
     }
     public class GenericWithMissingConstraint<T> where T : BaseOptions { }

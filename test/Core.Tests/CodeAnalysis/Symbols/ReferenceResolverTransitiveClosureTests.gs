@@ -148,6 +148,25 @@ public shared class Probe {
         Assert.Contains("HostFallbackDep6425", missing.Message, StringComparison.Ordinal)
     }
 
+    @Fact
+    func Issue6425_HostRuntimeFrameworkProvenance_ExcludesThirdPartySystemPrefixedPackage() {
+        let runtimeDir = Path.TrimEndingDirectorySeparator(
+            Path.GetFullPath(Path.GetDirectoryName(typeof(object).Assembly.Location)!!)
+        ) +
+            Path.DirectorySeparatorChar
+        let thirdPartyPath = Path.Combine(
+            scratchDir,
+            "packages",
+            "system.reactive",
+            "6.0.0",
+            "lib",
+            "net10.0",
+            "System.Reactive.dll"
+        )
+        Assert.False(ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(thirdPartyPath, runtimeDir))
+        Assert.True(ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(typeof(Console).Assembly.Location, runtimeDir))
+    }
+
     /// Synthesizes two assemblies on disk: `DepAsmB` defining
     /// `Dep.Marker`, and `LibAsmA` defining `Lib.Widget` with a
     /// static method `M(Dep.Marker)` so that LibAsmA carries an assembly

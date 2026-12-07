@@ -2739,7 +2739,7 @@ internal shared class ClrOverloadResolution {
             }
         }
         let Match = func (type Type, definition Type) Type? {
-            for var current Type? = type; current != nil; current = current!!.BaseType {
+            for var current Type? = type; current != nil; current = ClrTypeUtilities.SafeGetBaseType(current) {
                 if ClrTypeUtilities.AreSame(Definition(current), definition) {
                     return current
                 }
@@ -4329,7 +4329,7 @@ internal shared class ClrOverloadResolution {
 
     private func GetReceiverInferenceCarriers(type Type) List[Type] {
         let carriers = List[Type]()
-        for var current Type? = type; current != nil; current = current?.BaseType {
+        for var current Type? = type; current != nil; current = ClrTypeUtilities.SafeGetBaseType(current) {
             carriers.Add(current)
         }
         carriers.AddRange(ClrTypeUtilities.SafeGetInterfaces(type))
@@ -7793,7 +7793,9 @@ internal shared class ClrOverloadResolution {
             return false
         }
         let baseFullName = baseType.FullName
-        for var current Type? = derived.BaseType; current != nil; current = current!!.BaseType {
+        for var current Type? = ClrTypeUtilities.SafeGetBaseType(derived);
+            current != nil;
+            current = ClrTypeUtilities.SafeGetBaseType(current) {
             if current == baseType || current.FullName == baseFullName {
                 return true
             }
@@ -11183,7 +11185,10 @@ internal shared class ClrOverloadResolution {
                     matched = projected
                 }
             }
-            for var candidate Type? = definition.BaseType; candidate != nil; candidate = candidate!!.BaseType {
+            for var candidate Type? = ClrTypeUtilities.SafeGetBaseType(definition);
+                candidate != nil;
+                candidate = ClrTypeUtilities
+                .SafeGetBaseType(candidate) {
                 let projected Type? = Project(candidate)
                 if projected != nil {
                     if matched != nil && !ClrTypeUtilities.AreSame(matched, projected) {
