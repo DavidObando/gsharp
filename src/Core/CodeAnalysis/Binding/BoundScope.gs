@@ -92,6 +92,7 @@ partial class BoundScope {
     private var latestRichAnonymousObjectPlans Dictionary[StructSymbol, RichAnonymousObjectPlan]?
     private var structuralAdapterRegistry StructuralAdapterRegistry?
     private var independentBodyRoot bool
+    private var perPassStateBoundary bool
     // Derived alias views are published as one immutable snapshot each (see
     // AliasDerivedSnapshot), so readers on different threads never pair a value
     // with inputs it was not built from.
@@ -109,12 +110,32 @@ partial class BoundScope {
         }
     }
 
+    /// Creates a per-pass boundary child scope over a cached read-only declaration scope (#6426).
+    internal func CreateBodyPassBoundaryScope() BoundScope -> BoundScope(this){
+        perPassStateBoundary = true,
+        bindingServices = BindingServices(){
+            SourceNullableAnnotationErrors = GetBindingServices().SourceNullableAnnotationErrors
+        }
+    }
+
+    /// Updates this cached scope's import index in place after a single-tree repoint (#6426).
+    internal func RepointCachedImportTree(oldTree SyntaxTree, newTree SyntaxTree) {
+        let current = Volatile.Read(&cachedImportIndex)
+        if current != nil {
+            let updated = current.WithRepointedTree(oldTree, newTree)
+            Interlocked.CompareExchange(&cachedImportIndex, updated, current)
+        }
+    }
+
     private prop SynthesisParent BoundScope? {
         get {
             if independentBodyRoot {
                 throw System.InvalidOperationException(
                     "An independent body worker cannot access coordinator synthesis state."
                 )
+            }
+            if perPassStateBoundary {
+                return nil
             }
             return Parent
         }
@@ -2475,7 +2496,9 @@ partial class BoundScope {
     /// worker scope is its own root: it owns worker-local services and never reaches the
     /// coordinator's (ADR-0203 section 4).
     /// @returns The (cref:BindingServices) for this scope's chain.
-    internal func GetBindingServices() BindingServices -> if Parent != nil && !independentBodyRoot {
+    internal func GetBindingServices() BindingServices -> if Parent != nil &&
+        !independentBodyRoot &&
+        !perPassStateBoundary {
         Parent.GetBindingServices()
     } else {
         (
@@ -3726,6 +3749,11 @@ partial class BoundScope {
         let parentIndex = Parent?.GetImportIndex()
         if imports == nil {
             return parentIndex
+        }
+        // Under a non-retiring fork overlay, build an overlay-aware import index without mutating
+        // a shared declaration scope's cached index (#6426).
+        if SymbolMemberOverlayContext.Active != nil {
+            return VisibleImportIndex(parentIndex, imports!!.ToImmutable())
         }
         let cached = cachedImportIndex
         if cached != nil && cached.OwnCount == imports!!.Count && object.ReferenceEquals(cached.Parent, parentIndex) {

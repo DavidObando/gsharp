@@ -92,10 +92,12 @@ partial class Binder {
             compilerFeatureDeclDiagnostics ImmutableArray[Diagnostic],
             recordedBodyFailedCalls ConcurrentDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]?,
             hasRequiredConstructorPathCheck bool
-        ) IncrementalDeltaSnapshot {
-            let rendezvousByOrder = BuildByOrder(rendezvousPerBody)
-            let managedRefByOrder = BuildByOrder(managedRefPerBody)
-            let refStructByOrder = BuildByOrder(refStructPerBody)
+        ) IncrementalDeltaSnapshot? {
+            if !TryBuildAnalyzerMap(rendezvousPerBody, out var rendezvousDiags) ||
+                !TryBuildAnalyzerMap(managedRefPerBody, out var managedRefDiags) ||
+                !TryBuildAnalyzerMap(refStructPerBody, out var refStructDiags) {
+                return nil
+            }
             let nonEmptyFailedCalls = ImmutableDictionary
                 .CreateBuilder[FunctionSymbol, ImmutableArray[BoundErrorExpression]](ReferenceEqualityComparer.Instance)
             if recordedBodyFailedCalls != nil {
@@ -105,6 +107,11 @@ partial class Binder {
                     }
                 }
             }
+            let synthesisMembers = if SynthesisMembers.Count == 0 {
+                ImmutableHashSet[FunctionSymbol].Empty.WithComparer(ReferenceEqualityComparer.Instance)
+            } else {
+                ImmutableHashSet.CreateRange[FunctionSymbol](ReferenceEqualityComparer.Instance, SynthesisMembers)
+            }
             return IncrementalDeltaSnapshot(
                 Descriptors,
                 BodyDiagnosticsByOrder.ToImmutable(),
@@ -113,32 +120,44 @@ partial class Binder {
                 nativeDiagnostics,
                 hasAnySuspendingFunction,
                 suspensionDiagnostics,
-                rendezvousByOrder,
-                managedRefByOrder,
+                rendezvousDiags,
+                managedRefDiags,
                 managedRefNonBody.ToImmutableArray(),
-                refStructByOrder,
+                refStructDiags,
                 refStructNonBody.ToImmutableArray(),
                 compilerFeatureDeclDiagnostics,
-                SynthesisMembers.ToImmutableHashSet(ReferenceEqualityComparer.Instance),
+                synthesisMembers,
                 nonEmptyFailedCalls.ToImmutable(),
                 HasNullableSpecializationDuplicates,
                 hasRequiredConstructorPathCheck
             )
         }
 
-        private func BuildByOrder(
-            perBody Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]
-        ) ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]] {
+        private func TryBuildAnalyzerMap(
+            perBody Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]],
+            out result ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]]
+        ) bool {
             if perBody.Count == 0 {
-                return ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]].Empty
+                result = ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]].Empty.WithComparers(
+                    ReferenceEqualityComparer.Instance
+                )
+                return true
             }
-            let builder = ImmutableSortedDictionary.CreateBuilder[int32, ImmutableArray[Diagnostic]]()
+            let builder = ImmutableDictionary.CreateBuilder[FunctionSymbol, ImmutableArray[Diagnostic]](
+                ReferenceEqualityComparer.Instance
+            )
             for pair in perBody {
-                if !pair.Value.IsDefaultOrEmpty && Descriptors.TryGetValue(pair.Key, out var descriptor) {
-                    builder[descriptor.OrderIndex] = pair.Value
+                if pair.Value.IsDefaultOrEmpty {
+                    continue
                 }
+                if !Descriptors.ContainsKey(pair.Key) {
+                    result = ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]].Empty
+                    return false
+                }
+                builder[pair.Key] = pair.Value
             }
-            return builder.ToImmutable()
+            result = builder.ToImmutable()
+            return true
         }
     }
 
@@ -341,7 +360,9 @@ partial class Binder {
                 return nil
             }
             let baseDelta = baseProgram.DeltaSnapshot
-            if baseDelta == nil || baseDelta.HasNullableSpecializationDuplicates {
+            if baseDelta == nil ||
+                baseDelta.HasNullableSpecializationDuplicates ||
+                !baseDelta.FixedPhaseDiagnosticsByOrder.IsEmpty {
                 return nil
             }
             if CallCandidateRecorder.IsEnabled && !baseProgram.RecordedMemberGroups {
@@ -568,41 +589,38 @@ partial class Binder {
             }
 
             // RendezvousBatchAnalyzer (per-body pure).
-            let rendezvousByOrderBuilder = baseDelta.RendezvousDiagnosticsByOrder.ToBuilder()
+            let rendezvousBuilder = baseDelta.RendezvousDiagnostics.ToBuilder()
             for (member, body) in postSuspensionReboundBodies {
-                let order = dirtyOrderByFunction[member]
                 let rvDiags = RendezvousBatchAnalyzer.AnalyzeBody(body)
                 if rvDiags.IsDefaultOrEmpty {
-                    rendezvousByOrderBuilder.Remove(order)
+                    rendezvousBuilder.Remove(member)
                 } else {
-                    rendezvousByOrderBuilder[order] = rvDiags
+                    rendezvousBuilder[member] = rvDiags
                 }
             }
 
             // ManagedReferenceSafetyAnalyzer (per-body on dirty members).
-            let managedRefByOrderBuilder = baseDelta.ManagedRefBodyDiagnosticsByOrder.ToBuilder()
+            let managedRefBuilder = baseDelta.ManagedRefBodyDiagnostics.ToBuilder()
             let dirtyManagedRef = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
                 ReferenceEqualityComparer.Instance
             )
             ManagedReferenceSafetyAnalyzer.AnalyzeDeltaBodies(postSuspensionReboundBodies, dirtyManagedRef)
-            if dirtyManagedRef.Count > 0 && !baseDelta.ManagedRefBodyDiagnosticsByOrder.IsEmpty {
+            if dirtyManagedRef.Count > 0 && !baseDelta.ManagedRefBodyDiagnostics.IsEmpty {
                 // Fall back when both unchanged and dirty bodies report managed-ref diagnostics to avoid any
                 // cross-function initializer deduplication drift.
                 return nil
             }
             for (member, _) in postSuspensionReboundBodies {
-                let order = dirtyOrderByFunction[member]
                 if dirtyManagedRef.TryGetValue(member, out var mDiags) && !mDiags.IsDefaultOrEmpty {
-                    managedRefByOrderBuilder[order] = mDiags
+                    managedRefBuilder[member] = mDiags
                 } else {
-                    managedRefByOrderBuilder.Remove(order)
+                    managedRefBuilder.Remove(member)
                 }
             }
 
             // RefStructAsyncLivenessAnalyzer (per-body on dirty members).
-            let refStructByOrderBuilder = baseDelta.RefStructBodyDiagnosticsByOrder.ToBuilder()
+            let refStructBuilder = baseDelta.RefStructBodyDiagnostics.ToBuilder()
             for (member, body) in postSuspensionReboundBodies {
-                let order = dirtyOrderByFunction[member]
                 let existingForMember = dirtyDiagsByFunction[member]
                 let livenessDiags = RefStructAsyncLivenessAnalyzer.AnalyzeDeltaBody(
                     member,
@@ -611,9 +629,9 @@ partial class Binder {
                     parentScope.References
                 )
                 if livenessDiags.IsDefaultOrEmpty {
-                    refStructByOrderBuilder.Remove(order)
+                    refStructBuilder.Remove(member)
                 } else {
-                    refStructByOrderBuilder[order] = livenessDiags
+                    refStructBuilder[member] = livenessDiags
                 }
             }
 
@@ -633,9 +651,9 @@ partial class Binder {
             }
 
             let updatedBodyDiagsByOrder = bodyDiagsByOrderBuilder.ToImmutable()
-            let updatedRendezvousByOrder = rendezvousByOrderBuilder.ToImmutable()
-            let updatedManagedRefByOrder = managedRefByOrderBuilder.ToImmutable()
-            let updatedRefStructByOrder = refStructByOrderBuilder.ToImmutable()
+            let updatedRendezvousDiags = rendezvousBuilder.ToImmutable()
+            let updatedManagedRefDiags = managedRefBuilder.ToImmutable()
+            let updatedRefStructDiags = refStructBuilder.ToImmutable()
             let updatedNonEmptyFailedCalls = nonEmptyFailedCallsBuilder.ToImmutable()
 
             let finalDiagnostics = AssembleDeltaDiagnostics(
@@ -644,10 +662,10 @@ partial class Binder {
                 baseDelta.TopLevelDiagnostics,
                 baseDelta.NativeDiagnostics,
                 baseDelta.SuspensionDiagnostics,
-                updatedRendezvousByOrder,
-                updatedManagedRefByOrder,
+                updatedRendezvousDiags,
+                updatedManagedRefDiags,
                 baseDelta.ManagedRefNonBodyDiagnostics,
-                updatedRefStructByOrder,
+                updatedRefStructDiags,
                 baseDelta.RefStructNonBodyDiagnostics,
                 baseDelta.CompilerFeatureDeclDiagnostics
             )
@@ -688,10 +706,10 @@ partial class Binder {
                 baseDelta.NativeDiagnostics,
                 baseDelta.HasAnySuspendingFunction,
                 baseDelta.SuspensionDiagnostics,
-                updatedRendezvousByOrder,
-                updatedManagedRefByOrder,
+                updatedRendezvousDiags,
+                updatedManagedRefDiags,
                 baseDelta.ManagedRefNonBodyDiagnostics,
-                updatedRefStructByOrder,
+                updatedRefStructDiags,
                 baseDelta.RefStructNonBodyDiagnostics,
                 baseDelta.CompilerFeatureDeclDiagnostics,
                 baseDelta.SynthesisMembers,
@@ -700,30 +718,9 @@ partial class Binder {
                 baseDelta.HasRequiredConstructorPathCheck
             )
 
-            let reboundMap = Dictionary[FunctionSymbol, BoundBlockStatement](
-                postSuspensionReboundBodies.Count,
-                ReferenceEqualityComparer.Instance
-            )
-            for pair in postSuspensionReboundBodies {
-                reboundMap[pair.Key] = pair.Value
-            }
-            let lazyOrderedFactory = () -> {
-                if reboundMap.Count == 0 {
-                    return baseProgram.OrderedFunctions
-                }
-                let baseOrdered = baseProgram.OrderedFunctions
-                let builder = ImmutableArray.CreateBuilder[KeyValuePair[FunctionSymbol, BoundBlockStatement]](
-                    baseOrdered.Length
-                )
-                for pair in baseOrdered {
-                    if reboundMap.TryGetValue(pair.Key, out var updatedBody) {
-                        builder.Add(KeyValuePair[FunctionSymbol, BoundBlockStatement](pair.Key, updatedBody))
-                    } else {
-                        builder.Add(pair)
-                    }
-                }
-                return builder.MoveToImmutable()
-            }
+            // Sort directly from updatedFunctions without capturing baseProgram so superseded
+            // BoundPrograms remain GC-eligible and shifted declaration spans sort identically to fresh binds.
+            let lazyOrderedFactory = () -> BoundProgramOrder.SortFunctions(updatedFunctions)
 
             return BoundProgram(
                 globalScope.Package,
@@ -824,16 +821,63 @@ partial class Binder {
             }
         }
 
+        /// Binds and anchors a single reused sibling member body on demand for SemanticModel queries (#6426).
+        internal func BindSingleBodyForSemanticModel(
+            globalScope BoundGlobalScope,
+            references ReferenceResolver?,
+            program BoundProgram,
+            member FunctionSymbol
+        ) BoundBlockStatement? {
+            if program.DeltaSnapshot is not{} delta || !delta.Descriptors.TryGetValue(member, out var descriptor) {
+                return nil
+            }
+            let bodySyntax = descriptor.GetCurrentBodySyntax()
+            if bodySyntax == nil {
+                return nil
+            }
+            let parentScope = CreateBodyPassScope(
+                globalScope,
+                references,
+                default(BodyBindingOptions),
+                recordedBodyDiagnostics: nil,
+                recordedBodyFailedCalls: nil,
+                speculative: true
+            )
+            let (packageName, blockSyntax, owner, allPathsReturnLocation, convenienceCtor) = ResolveMemberBindArgs(
+                descriptor,
+                bodySyntax
+            )
+            let previousPackage = parentScope.SetCurrentDeclaringPackage(packageName)
+            let previousTree = parentScope.SetCurrentReferencingSyntaxTree(bodySyntax.SyntaxTree)
+            var result BodyBindResult
+            try {
+                result = BindAndLowerMemberBody(
+                    parentScope,
+                    member,
+                    bodySyntax,
+                    blockSyntax,
+                    owner,
+                    allPathsReturnLocation,
+                    convenienceCtor
+                )
+            } finally {
+                parentScope.SetCurrentDeclaringPackage(previousPackage)
+                parentScope.SetCurrentReferencingSyntaxTree(previousTree)
+            }
+            SyntaxAnchoringWalker.Anchor(result.Body, member.Declaration)
+            return result.Body
+        }
+
         private func AssembleDeltaDiagnostics(
             bodyDiags ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]],
             fixedPhaseDiags ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]],
             topLevelDiags ImmutableArray[Diagnostic],
             nativeDiags ImmutableArray[Diagnostic],
             suspensionDiags ImmutableArray[Diagnostic],
-            rendezvousDiags ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]],
-            managedRefBodyDiags ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]],
+            rendezvousDiags ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]],
+            managedRefBodyDiags ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]],
             managedRefNonBodyDiags ImmutableArray[Diagnostic],
-            refStructBodyDiags ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]],
+            refStructBodyDiags ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]],
             refStructNonBodyDiags ImmutableArray[Diagnostic],
             compilerFeatureDeclDiags ImmutableArray[Diagnostic]
         ) ImmutableArray[Diagnostic] {
@@ -878,18 +922,12 @@ partial class Binder {
             if !suspensionDiags.IsDefaultOrEmpty {
                 builder.AddRange(suspensionDiags)
             }
-            for pair in rendezvousDiags {
-                builder.AddRange(pair.Value)
-            }
-            for pair in managedRefBodyDiags {
-                builder.AddRange(pair.Value)
-            }
+            AppendSortedBySymbolSourceOrder(builder, rendezvousDiags)
+            AppendSortedBySymbolSourceOrder(builder, managedRefBodyDiags)
             if !managedRefNonBodyDiags.IsDefaultOrEmpty {
                 builder.AddRange(managedRefNonBodyDiags)
             }
-            for pair in refStructBodyDiags {
-                builder.AddRange(pair.Value)
-            }
+            AppendSortedBySymbolSourceOrder(builder, refStructBodyDiags)
             if !refStructNonBodyDiags.IsDefaultOrEmpty {
                 builder.AddRange(refStructNonBodyDiags)
             }
@@ -897,6 +935,36 @@ partial class Binder {
                 builder.AddRange(compilerFeatureDeclDiags)
             }
             return builder.ToImmutable()
+        }
+
+        private func AppendSortedBySymbolSourceOrder(
+            builder ImmutableArray[Diagnostic].Builder,
+            perBody ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]]
+        ) {
+            if perBody.IsEmpty {
+                return
+            }
+            if perBody.Count == 1 {
+                for pair in perBody {
+                    builder.AddRange(pair.Value)
+                }
+                return
+            }
+            let ordered = List[KeyValuePair[FunctionSymbol, ImmutableArray[Diagnostic]]](perBody.Count)
+            for pair in perBody {
+                ordered.Add(pair)
+            }
+            ordered.Sort(
+                (
+                    a KeyValuePair[FunctionSymbol, ImmutableArray[Diagnostic]],
+                    b KeyValuePair[FunctionSymbol, ImmutableArray[Diagnostic]]
+                ) -> SymbolSourceOrderComparer
+                    .Instance
+                    .Compare(a.Key, b.Key)
+            )
+            for pair in ordered {
+                builder.AddRange(pair.Value)
+            }
         }
     }
 }

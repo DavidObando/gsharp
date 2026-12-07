@@ -611,6 +611,7 @@ internal shared class IncrementalGlobalScopeReuse {
             }
         }
         treeIndex.RepointTree(previousTree, updatedTree)
+        $scope.RepointCachedParentScopeImports(previousTree, updatedTree)
         return true
     }
 

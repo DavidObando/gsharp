@@ -226,10 +226,10 @@ internal sealed class IncrementalDeltaSnapshot {
         nativeDiagnostics ImmutableArray[Diagnostic],
         hasAnySuspendingFunction bool,
         suspensionDiagnostics ImmutableArray[Diagnostic],
-        rendezvousDiagnosticsByOrder ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]],
-        managedRefBodyDiagnosticsByOrder ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]],
+        rendezvousDiagnostics ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]],
+        managedRefBodyDiagnostics ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]],
         managedRefNonBodyDiagnostics ImmutableArray[Diagnostic],
-        refStructBodyDiagnosticsByOrder ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]],
+        refStructBodyDiagnostics ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]],
         refStructNonBodyDiagnostics ImmutableArray[Diagnostic],
         compilerFeatureDeclDiagnostics ImmutableArray[Diagnostic],
         synthesisMembers ImmutableHashSet[FunctionSymbol],
@@ -244,10 +244,10 @@ internal sealed class IncrementalDeltaSnapshot {
         NativeDiagnostics = nativeDiagnostics
         HasAnySuspendingFunction = hasAnySuspendingFunction
         SuspensionDiagnostics = suspensionDiagnostics
-        RendezvousDiagnosticsByOrder = rendezvousDiagnosticsByOrder
-        ManagedRefBodyDiagnosticsByOrder = managedRefBodyDiagnosticsByOrder
+        RendezvousDiagnostics = rendezvousDiagnostics
+        ManagedRefBodyDiagnostics = managedRefBodyDiagnostics
         ManagedRefNonBodyDiagnostics = managedRefNonBodyDiagnostics
-        RefStructBodyDiagnosticsByOrder = refStructBodyDiagnosticsByOrder
+        RefStructBodyDiagnostics = refStructBodyDiagnostics
         RefStructNonBodyDiagnostics = refStructNonBodyDiagnostics
         CompilerFeatureDeclDiagnostics = compilerFeatureDeclDiagnostics
         SynthesisMembers = synthesisMembers
@@ -284,11 +284,11 @@ internal sealed class IncrementalDeltaSnapshot {
         get;
     }
 
-    internal prop RendezvousDiagnosticsByOrder ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]] {
+    internal prop RendezvousDiagnostics ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]] {
         get;
     }
 
-    internal prop ManagedRefBodyDiagnosticsByOrder ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]] {
+    internal prop ManagedRefBodyDiagnostics ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]] {
         get;
     }
 
@@ -296,7 +296,7 @@ internal sealed class IncrementalDeltaSnapshot {
         get;
     }
 
-    internal prop RefStructBodyDiagnosticsByOrder ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]] {
+    internal prop RefStructBodyDiagnostics ImmutableDictionary[FunctionSymbol, ImmutableArray[Diagnostic]] {
         get;
     }
 
@@ -329,8 +329,7 @@ internal sealed class IncrementalDeltaSnapshot {
         if !Descriptors.TryGetValue(member, out var descriptor) {
             return true
         }
-        let order = descriptor.OrderIndex
-        return BodyDiagnosticsByOrder.ContainsKey(order) || RendezvousDiagnosticsByOrder.ContainsKey(order) ||
-            ManagedRefBodyDiagnosticsByOrder.ContainsKey(order) || RefStructBodyDiagnosticsByOrder.ContainsKey(order)
+        return BodyDiagnosticsByOrder.ContainsKey(descriptor.OrderIndex) || RendezvousDiagnostics.ContainsKey(member) ||
+            ManagedRefBodyDiagnostics.ContainsKey(member) || RefStructBodyDiagnostics.ContainsKey(member)
     }
 }

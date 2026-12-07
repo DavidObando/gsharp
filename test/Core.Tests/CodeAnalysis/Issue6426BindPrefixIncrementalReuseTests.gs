@@ -677,6 +677,304 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         }
     }
 
+    /// Guard (#6426 review): a compilation with N top-level functions (not class methods) must also
+    /// stay O(1) per steady-state BindPrefix(previous) check in both work counters and allocations.
+    @Fact
+    func TopLevelFunctions_SteadyStateReuse_ScalesSubLinearlyInWorkAndAllocations() {
+        let small = MeasureTopLevelFunctionScaling(400)
+        let large = MeasureTopLevelFunctionScaling(4000)
+        let allocRatio = float64(large.MedianAllocBytes) / float64(Math.Max(1L, small.MedianAllocBytes))
+        let timeRatio = large.MedianMs / Math.Max(small.MedianMs, 1.0)
+        output.WriteLine(
+            "top-level function guard: N=400 alloc=${small.MedianAllocBytes} B (${small.MedianMs:F2} ms), " +
+                "N=4000 alloc=${large.MedianAllocBytes} B (${large.MedianMs:F2} ms), " +
+                "allocRatio=${allocRatio:F2}x, timeRatio=${timeRatio:F2}x"
+        )
+        Assert.Equal(403, small.Check2Reused)
+        Assert.Equal(1, small.Check2Rebound)
+        Assert.Equal(4003, large.Check2Reused)
+        Assert.Equal(1, large.Check2Rebound)
+        Assert.True(
+            allocRatio < 2.5,
+            "10x top-level function increase caused ${allocRatio:F2}x allocation growth (N=400: ${small.MedianAllocBytes} B, N=4000: ${large.MedianAllocBytes} B)"
+        )
+        Assert.True(
+            timeRatio < 4.0,
+            "10x top-level function increase caused ${timeRatio:F2}x wall-clock growth (N=400: ${small.MedianMs:F2} ms, N=4000: ${large.MedianMs:F2} ms)"
+        )
+    }
+
+    private func MeasureTopLevelFunctionScaling(topLevelCount int32) ScalingMeasurement {
+        let sb = StringBuilder()
+        sb.Append("package Repro\n\n")
+        for i in 0 ... topLevelCount {
+            sb.Append("func Top${i}(x int32) int32 {\n    return x + ${i}\n}\n\n")
+        }
+        let fillerTree = SyntaxTree.Parse(SourceText.From(sb.ToString(), "top_fillers.gs"))
+        let baseTree = SyntaxTree.Parse(SourceText.From(TargetSource, "workspace.gs"))
+        let compilation = Compilation(fillerTree, baseTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = compilation.GetDiagnostics()
+
+        let head = "    func TryGet(path string, @NotNullWhen(true) out project ProjectState?) bool {\n"
+        let bodyStart = TargetSource.IndexOf(head, StringComparison.Ordinal) + head.Length
+        let bodyEnd = TargetSource.IndexOf("    }\n\n    private func Normalize", StringComparison.Ordinal)
+        let lines = TargetSource.Substring(bodyStart, bodyEnd - bodyStart).Split('\n')
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+
+        var previous PrefixBindResult? = nil
+        var written = ""
+        var check = 0
+        var check2Ms = 0.0
+        var check2Reused = 0
+        var check2Rebound = 0
+        let steadyTimes = List[float64]()
+        let steadyAllocs = List[int64]()
+        for line in lines {
+            if line == "" {
+                continue
+            }
+            written = written + line + "\n"
+            let prefixText = TargetSource.Substring(0, bodyStart) + written
+            let full = prefixText + TargetSource.Substring(bodyStart + written.Length)
+            let tree = SyntaxTree.Parse(SourceText.From(full, "workspace.gs"))
+            var elapsedMs = 0.0
+            var allocatedBytes = 0L
+            var result PrefixBindResult
+            if previous != nil {
+                using let measurements = CompilationMeasurements.Start("issue6426-toplevel-guard")
+                let allocBefore = GC.GetAllocatedBytesForCurrentThread()
+                let sw = Stopwatch.StartNew()
+                let fork = compilation.Fork(baseTree, tree)
+                result = fork.BindPrefix(tree, prefixText.Length, options, previous, CancellationToken.None)
+                elapsedMs = sw.Elapsed.TotalMilliseconds
+                allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocBefore
+                AssertDeltaReuseCounters(measurements, 1L, "top-level N=${topLevelCount} check ${check + 1}")
+            } else {
+                let sw = Stopwatch.StartNew()
+                let fork = compilation.Fork(baseTree, tree)
+                result = fork.BindPrefix(tree, prefixText.Length, options)
+                elapsedMs = sw.Elapsed.TotalMilliseconds
+            }
+            check++
+            if check == 2 {
+                let report = Assert.IsType[IncrementalReuseReport](result.Compilation.IncrementalReuse)
+                Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+                check2Ms = elapsedMs
+                check2Reused = report.ReusedBodyCount
+                check2Rebound = report.ReboundBodyCount
+            } else if check >= 3 {
+                let report = Assert.IsType[IncrementalReuseReport](result.Compilation.IncrementalReuse)
+                Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+                Assert.Equal(topLevelCount + 3, report.ReusedBodyCount)
+                Assert.Equal(1, report.ReboundBodyCount)
+                steadyTimes.Add(elapsedMs)
+                steadyAllocs.Add(allocatedBytes)
+            }
+            previous = result
+        }
+        steadyTimes.Sort()
+        steadyAllocs.Sort()
+        return ScalingMeasurement(
+            check2Ms,
+            check2Reused,
+            check2Rebound,
+            steadyTimes[steadyTimes.Count / 2],
+            steadyAllocs[steadyAllocs.Count / 2]
+        )
+    }
+
+    /// Guard (#6426 review): after multiple reused cuts, SemanticModel queries inside an unchanged
+    /// diagnostic-free sibling method still resolve types, symbols, and locals; and a partial-class part
+    /// containing only `shared { init { ... } }` exposes locals declared before the cut in Scope.
+    @Fact
+    func SemanticModel_UnchangedSiblingBodyAndPartialSharedInit_MatchFreshBind() {
+        let source = "package Repro\n\n" +
+            "public class Target {\n" +
+            "    func Sibling(n int32) int32 {\n" +
+            "        let doubled = n * 2\n" +
+            "        return doubled + 1\n" +
+            "    }\n\n" +
+            "    func Edited(x int32) int32 {\n" +
+            "        let a = x + 1\n" +
+            "        let b = a + 2\n" +
+            "        let c = b + 3\n" +
+            "        return c\n" +
+            "    }\n" +
+            "}\n"
+        let baseTree = SyntaxTree.Parse(SourceText.From(source, "target.gs"))
+        let compilation = Compilation(baseTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = compilation.GetDiagnostics()
+
+        let editedBody = baseTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Edited")
+            .Body!!
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        var previous PrefixBindResult? = nil
+        var lastReused PrefixBindResult? = nil
+        var lastFresh PrefixBindResult? = nil
+        for stmt in editedBody.Statements {
+            let cut = stmt.Span.End
+            let tree = SyntaxTree.Parse(SourceText.From(source, "target.gs"))
+            let fork = compilation.Fork(baseTree, tree)
+            lastFresh = fork.BindPrefix(tree, cut, options)
+            let reused = if previous != nil {
+                fork.BindPrefix(tree, cut, options, previous, CancellationToken.None)
+            } else {
+                fork.BindPrefix(tree, cut, options)
+            }
+            previous = reused
+            lastReused = reused
+        }
+        let reusedResult = lastReused!!
+        let freshResult = lastFresh!!
+        let reusedModel = reusedResult.Compilation.GetSemanticModel(reusedResult.SyntaxTree)
+        let freshModel = freshResult.Compilation.GetSemanticModel(freshResult.SyntaxTree)
+        let reusedSibling = reusedResult
+            .SyntaxTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Sibling")
+        let freshSibling = freshResult
+            .SyntaxTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Sibling")
+        let reusedLocalDecl = reusedSibling.DescendantNodes().OfType[VariableDeclarationSyntax]().First()
+        let freshLocalDecl = freshSibling.DescendantNodes().OfType[VariableDeclarationSyntax]().First()
+        Assert.Equal(
+            freshModel.GetDeclaredSymbol(freshLocalDecl)?.Name,
+            reusedModel.GetDeclaredSymbol(reusedLocalDecl)?.Name
+        )
+        Assert.NotNull(reusedModel.GetDeclaredSymbol(reusedLocalDecl))
+        let reusedReturnExpr = reusedSibling.DescendantNodes().OfType[ReturnStatementSyntax]().First().Expression!!
+        let freshReturnExpr = freshSibling.DescendantNodes().OfType[ReturnStatementSyntax]().First().Expression!!
+        Assert.Equal(
+            freshModel.GetTypeInfo(freshReturnExpr).Type?.Name,
+            reusedModel.GetTypeInfo(reusedReturnExpr).Type?.Name
+        )
+        Assert.Equal("int32", reusedModel.GetTypeInfo(reusedReturnExpr).Type?.Name)
+
+        // Partial-class part containing only `shared { init { ... } }`: Scope must include locals before cut.
+        let part1 = SyntaxTree.Parse(
+            SourceText.From(
+                "package Repro\n\npartial class SharedHolder {\n    shared {\n        var Seed int32 = 0\n    }\n}\n",
+                "holder.part1.gs"
+            )
+        )
+        let part2Source = "package Repro\n\npartial class SharedHolder {\n    shared {\n        init {\n            let secret = 42\n            Seed = secret\n        }\n    }\n}\n"
+        let part2 = SyntaxTree.Parse(SourceText.From(part2Source, "holder.part2.gs"))
+        let partialComp = Compilation(part1, part2){IsLibrary = true}
+        let cutAfterSecret = part2Source.IndexOf("let secret = 42", StringComparison.Ordinal) + "let secret = 42".Length
+        let scopeResult = partialComp.BindPrefix(
+            part2,
+            cutAfterSecret,
+            PrefixBindOptions(PrefixRemainder.KeepDeclarations, includeScope: true)
+        )
+        Assert.Contains(scopeResult.Scope, (sym Symbol) -> sym.Name == "secret")
+    }
+
+    /// Guard (#6426 review): incremental DocumentationValidator must match cold-pass symbol sets
+    /// (secondary partial-class properties, abstract methods excluded), preserve GS0229-before-GS0228
+    /// phase order, keep diagnostics across sequential A-then-B edits, and never drop uncached tree
+    /// warnings across independent forks.
+    @Fact
+    func DocumentationValidator_IncrementalCache_PreservesParityOrderingSequentialAndForkCoverage() {
+        let part1 = SyntaxTree.Parse(
+            SourceText.From(
+                "package DocP\n\n/// Doc for type.\npublic partial class Widget {\n    /// Doc for M1.\n    /// @param wrong Mismatch.\n    public func M1(a int32) int32 {\n        return a\n    }\n}\n\n/// Doc for interface.\npublic interface IAbsBase {\n    func AbsM() int32;\n}\n",
+                "part1.gs"
+            )
+        )
+        let part2Source = "package DocP\n\npublic partial class Widget {\n    public prop UndocProp int32 { get { return 1 } }\n    public func UndocMethod() int32 {\n        return 2\n    }\n}\n"
+        let part2 = SyntaxTree.Parse(SourceText.From(part2Source, "part2.gs"))
+        let baseComp = Compilation(part1, part2){IsLibrary = true, WarnOnMissingDocumentation = true}
+        let _ = baseComp.GetDiagnostics()
+
+        // 1. Edit secondary partial-class part2: GS0229 must precede GS0228, UndocProp must still get GS0228,
+        // and abstract interface method AbsM (absent from program.Functions) must not gain a spurious diagnostic.
+        let part2Edited = SyntaxTree.Parse(SourceText.From(part2Source.Replace("return 2", "return 3"), "part2.gs"))
+        let forkPart2 = baseComp.Fork(part2, part2Edited)
+        let freshPart2 = Compilation(part1, part2Edited){IsLibrary = true, WarnOnMissingDocumentation = true}
+        let forkIds = forkPart2.GetDiagnostics().Select((d Diagnostic) -> "${d.Id}:${d.Message}").ToArray()
+        let freshIds = freshPart2.GetDiagnostics().Select((d Diagnostic) -> "${d.Id}:${d.Message}").ToArray()
+        Assert.Equal(freshIds, forkIds)
+        Assert.Contains(
+            forkIds,
+            (s string) -> s.StartsWith("GS0228:", StringComparison.Ordinal) && s.Contains("UndocProp")
+        )
+        let gs0229Idx = Array.FindIndex(forkIds, (s string) -> s.StartsWith("GS0229:", StringComparison.Ordinal))
+        let gs0228Idx = Array.FindIndex(forkIds, (s string) -> s.StartsWith("GS0228:", StringComparison.Ordinal))
+        Assert.True(
+            gs0229Idx >= 0 && gs0228Idx > gs0229Idx,
+            "Expected GS0229 before GS0228, got: ${string.Join(", ", forkIds)}"
+        )
+
+        // 2. Sequential edits: edit A (with unknown doc tag GS0231), query diagnostics, then edit B;
+        // A's GS0231 must not disappear.
+        let fileASource = "package DocSeq\n\n/// Doc for FA.\n/// @bogusTag unknown.\nfunc FA() int32 {\n    return 1\n}\n"
+        let fileBSource = "package DocSeq\n\nfunc FB() int32 {\n    return 2\n}\n"
+        let treeA1 = SyntaxTree.Parse(SourceText.From(fileASource, "a.gs"))
+        let treeB1 = SyntaxTree.Parse(SourceText.From(fileBSource, "b.gs"))
+        let seq0 = Compilation(treeA1, treeB1){IsLibrary = true}
+        let _ = seq0.GetDiagnostics()
+        let treeA2 = SyntaxTree.Parse(SourceText.From(fileASource.Replace("return 1", "return 10"), "a.gs"))
+        let seq1 = seq0.ReplaceSyntaxTree(treeA1, treeA2)
+        Assert.Contains(seq1.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0231")
+        let treeB2 = SyntaxTree.Parse(SourceText.From(fileBSource.Replace("return 2", "return 20"), "b.gs"))
+        let seq2 = seq1.ReplaceSyntaxTree(treeB1, treeB2)
+        Assert.Contains(seq2.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0231")
+
+        // 3. Independent forks without prior base GetDiagnostics: forkA edits A (cold validation), then
+        // independent forkB edits B — forkB must still report original A's GS0231.
+        let unprimed = Compilation(treeA1, treeB1){IsLibrary = true}
+        let forkA = unprimed.Fork(treeA1, treeA2)
+        Assert.Contains(forkA.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0231")
+        let forkB = unprimed.Fork(treeB1, treeB2)
+        Assert.Contains(forkB.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0231")
+    }
+
+    /// Guard (#6426 review): fixed-phase GS0219 diagnostics refresh spans when an earlier method grows,
+    /// and span-guided SyntaxTree.GetParent handles deep 20,000-level postfix chains without stack overflow.
+    @Fact
+    func FixedPhaseGS0219SpanRefresh_AndDeepPostfixGetParent_PreserveCorrectness() {
+        // 1. Growing a method before a ref struct with GS0219 must report GS0219 at the shifted span & new SourceText.
+        let baseSrc = "package RefP\n\nfunc Before() int32 {\n    return 1\n}\n\nref struct Holder(scoped Data readonly span[byte]) {\n}\n"
+        let editedSrc = "package RefP\n\nfunc Before() int32 {\n    let a = 1\n    let b = a + 2\n    return b\n}\n\nref struct Holder(scoped Data readonly span[byte]) {\n}\n"
+        let t1 = SyntaxTree.Parse(SourceText.From(baseSrc, "holder.gs"))
+        let t2 = SyntaxTree.Parse(SourceText.From(editedSrc, "holder.gs"))
+        let baseComp = Compilation(t1){IsLibrary = true}
+        let _ = baseComp.GetDiagnostics()
+        let fork = baseComp.Fork(t1, t2)
+        let fresh = Compilation(t2){IsLibrary = true}
+        let forkDiags = fork.GetDiagnostics()
+        let freshDiags = fresh.GetDiagnostics()
+        Assert.Contains(freshDiags, (d Diagnostic) -> d.Id == "GS0219")
+        Assert.Equal(freshDiags.Length, forkDiags.Length)
+        for var i = 0; i < freshDiags.Length; i++ {
+            Assert.Equal(freshDiags[i].Id, forkDiags[i].Id)
+            Assert.Equal(freshDiags[i].Location.Span.Start, forkDiags[i].Location.Span.Start)
+            Assert.Equal(freshDiags[i].Location.Span.Length, forkDiags[i].Location.Span.Length)
+            Assert.Same(t2.Text, forkDiags[i].Location.Text)
+        }
+
+        // 2. Deep 20,000-level postfix `!!` chain: GetParent must stay iterative and never stack-overflow.
+        let deepSb = StringBuilder(45000)
+        deepSb.Append("package Deep\nfunc F(x string?) string -> x")
+        for var i = 0; i < 20000; i++ {
+            deepSb.Append("!!")
+        }
+        deepSb.Append("\n")
+        let deepTree = SyntaxTree.Parse(SourceText.From(deepSb.ToString(), "deep.gs"))
+        let innermost = deepTree.Root.DescendantNodes().OfType[NameExpressionSyntax]().First()
+        let parent = deepTree.GetParent(innermost)
+        Assert.NotNull(parent)
+    }
+
     private func DescribeResult(result PrefixBindResult) string {
         let sb = StringBuilder()
         sb.Append("D=").Append(result.Diagnostics.Length).Append('\n')

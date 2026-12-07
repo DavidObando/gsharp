@@ -552,8 +552,56 @@ class BoundGlobalScope {
     /// `<>AnonymousType0`.
     internal prop AnonymousTypeCache AnonymousTypeCache?
 
+    private sealed class CachedBodyParentScopeBox {
+        internal init(declScope BoundScope, references ReferenceResolver?) {
+            DeclScope = declScope
+            References = references
+        }
+
+        internal prop DeclScope BoundScope {
+            get;
+        }
+
+        internal prop References ReferenceResolver? {
+            get;
+        }
+    }
+
     private var _treeIndex GlobalScopeTreeIndex?
     private var _treeIndexAliases Dictionary[SyntaxTree, SyntaxTree]?
+    private var _cachedBodyParentScope CachedBodyParentScopeBox?
+
+    /// Returns a cached read-only declaration lookup scope for body-binding passes (#6426).
+    internal func GetOrCreateCachedBodyParentScope(
+        effectiveRefs ReferenceResolver?,
+        factory() -> BoundScope
+    ) BoundScope {
+        let existing = System.Threading.Volatile.Read[CachedBodyParentScopeBox?](&_cachedBodyParentScope)
+        if existing != nil && object.ReferenceEquals(existing.References, effectiveRefs) {
+            return existing.DeclScope
+        }
+        let built = factory()
+        if existing == nil {
+            let box = CachedBodyParentScopeBox(built, effectiveRefs)
+            let winner = System.Threading.Interlocked.CompareExchange(&_cachedBodyParentScope, box, nil) ?? box
+            if object.ReferenceEquals(winner.References, effectiveRefs) {
+                return winner.DeclScope
+            }
+        }
+        return built
+    }
+
+    internal func ShareCachedBodyParentScopeFrom(other BoundGlobalScope) {
+        if System.Threading.Volatile.Read[CachedBodyParentScopeBox?](&other._cachedBodyParentScope) is {} existing {
+            System.Threading.Volatile.Write[CachedBodyParentScopeBox?](&_cachedBodyParentScope, existing)
+        }
+    }
+
+    internal func RepointCachedParentScopeImports(oldTree SyntaxTree, newTree SyntaxTree) {
+        if System.Threading.Volatile.Read[CachedBodyParentScopeBox?](&_cachedBodyParentScope) is {} cached {
+            cached.DeclScope.RepointCachedImportTree(oldTree, newTree)
+        }
+    }
 
     /// Returns the lazily built per-tree symbol index for this scope (#6426).
     internal func GetOrBuildTreeIndex() GlobalScopeTreeIndex {

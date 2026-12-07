@@ -501,8 +501,10 @@ internal shared class IncrementalForkPlanner {
         )
         let forkScope = baseScope.CreateForkCopy(relocatedDiags, baseScope.Functions, baseScope.FailedCalls)
         forkScope.AttachSharedTreeIndex(treeIndex, treeAliases)
-        let dirtyTrees = treePairs.Select((p TreePair) -> p.NewTree).ToImmutableHashSet(
-            ReferenceEqualityComparer.Instance
+        forkScope.ShareCachedBodyParentScopeFrom(baseScope)
+        let dirtyTrees = ImmutableHashSet.CreateRange[SyntaxTree](
+            ReferenceEqualityComparer.Instance,
+            treePairs.Select((p TreePair) -> p.NewTree)
         )
         return IncrementalForkPlan(
             IncrementalReuseReport(
@@ -797,8 +799,9 @@ internal shared class IncrementalForkPlanner {
 
         // Compute dependent bodies outside the edited trees.
         let dirtyMembersBuilder = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
-        let dirtyTrees = treePairs.Select((p TreePair) -> p.NewTree).ToImmutableHashSet(
-            ReferenceEqualityComparer.Instance
+        let dirtyTrees = ImmutableHashSet.CreateRange[SyntaxTree](
+            ReferenceEqualityComparer.Instance,
+            treePairs.Select((p TreePair) -> p.NewTree)
         )
 
         // 1. Private member edits: check only sibling partial parts and nested types of the owning struct.
@@ -847,7 +850,11 @@ internal shared class IncrementalForkPlanner {
             updatedDelegates,
             forkRefDelegateCache
         )
-        let dirtyMembers = dirtyMembersBuilder.ToImmutableHashSet(ReferenceEqualityComparer.Instance)
+        let dirtyMembers = if dirtyMembersBuilder.Count == 0 {
+            ImmutableHashSet[FunctionSymbol].Empty.WithComparer(ReferenceEqualityComparer.Instance)
+        } else {
+            ImmutableHashSet.CreateRange[FunctionSymbol](ReferenceEqualityComparer.Instance, dirtyMembersBuilder)
+        }
         let reportKind = if totalChangedMembers == 0 {
             IncrementalReuseKind.BodyOnlyReuse
         } else {

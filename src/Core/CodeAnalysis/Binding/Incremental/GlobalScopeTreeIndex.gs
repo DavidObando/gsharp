@@ -11,6 +11,7 @@ import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
+import System.Runtime.CompilerServices
 import SystemObject = System.Object
 
 /// Per-tree slice of declarations from a (cref:BoundGlobalScope) (#6426).
@@ -109,6 +110,37 @@ internal sealed class GlobalScopeTreeMembers {
     }
 }
 
+/// Cached per-tree documentation diagnostics partitioned by validation phase (#6426).
+internal sealed class TreeDocCacheEntry {
+    internal init(
+        blockDiags ImmutableArray[Diagnostic],
+        paramMatchDiags ImmutableArray[Diagnostic],
+        missingDocFuncDiags ImmutableArray[Diagnostic],
+        missingDocStructDiags ImmutableArray[Diagnostic]
+    ) {
+        BlockDiags = blockDiags
+        ParamMatchDiags = paramMatchDiags
+        MissingDocFuncDiags = missingDocFuncDiags
+        MissingDocStructDiags = missingDocStructDiags
+    }
+
+    internal prop BlockDiags ImmutableArray[Diagnostic] {
+        get;
+    }
+
+    internal prop ParamMatchDiags ImmutableArray[Diagnostic] {
+        get;
+    }
+
+    internal prop MissingDocFuncDiags ImmutableArray[Diagnostic] {
+        get;
+    }
+
+    internal prop MissingDocStructDiags ImmutableArray[Diagnostic] {
+        get;
+    }
+}
+
 /// Lazily built per-tree symbol index shared across incremental forks and prefix cuts (#6426).
 internal sealed class GlobalScopeTreeIndex {
     private let gate object = SystemObject()
@@ -119,20 +151,14 @@ internal sealed class GlobalScopeTreeIndex {
     private let partialInterfacesByPartKey Dictionary[(string, int32), InterfaceSymbol]
     private let partialStructs ImmutableArray[StructSymbol]
     private let partialInterfaces ImmutableArray[InterfaceSymbol]
-    private let docBlockDiagsByTree Dictionary[SyntaxTree, ImmutableArray[Diagnostic]] = Dictionary[
+    private let docCacheWarnFalse ConditionalWeakTable[SyntaxTree, TreeDocCacheEntry] = ConditionalWeakTable[
         SyntaxTree,
-        ImmutableArray[Diagnostic]
-    ](ReferenceEqualityComparer.Instance)
-    private let docSymbolDiagsWarnFalse Dictionary[SyntaxTree, ImmutableArray[Diagnostic]] = Dictionary[
+        TreeDocCacheEntry
+    ]()
+    private let docCacheWarnTrue ConditionalWeakTable[SyntaxTree, TreeDocCacheEntry] = ConditionalWeakTable[
         SyntaxTree,
-        ImmutableArray[Diagnostic]
-    ](ReferenceEqualityComparer.Instance)
-    private let docSymbolDiagsWarnTrue Dictionary[SyntaxTree, ImmutableArray[Diagnostic]] = Dictionary[
-        SyntaxTree,
-        ImmutableArray[Diagnostic]
-    ](ReferenceEqualityComparer.Instance)
-    private var hasDocCacheWarnFalse bool
-    private var hasDocCacheWarnTrue bool
+        TreeDocCacheEntry
+    ]()
 
     private init(
         byTree Dictionary[SyntaxTree, GlobalScopeTreeMembers],
@@ -213,9 +239,8 @@ internal sealed class GlobalScopeTreeIndex {
                 byTree.Remove(oldTree)
                 byTree[newTree] = bucket
             }
-            docBlockDiagsByTree.Remove(oldTree)
-            docSymbolDiagsWarnFalse.Remove(oldTree)
-            docSymbolDiagsWarnTrue.Remove(oldTree)
+            docCacheWarnFalse.Remove(oldTree)
+            docCacheWarnTrue.Remove(oldTree)
         }
     }
 
@@ -274,85 +299,22 @@ internal sealed class GlobalScopeTreeIndex {
         }
     }
 
-    internal func TryGetCachedDocDiagnostics(
-        trees ImmutableArray[SyntaxTree],
-        editedTreeSet HashSet[SyntaxTree],
-        warnOnMissingDocs bool,
-        out unchangedBlockDiags Dictionary[SyntaxTree, ImmutableArray[Diagnostic]],
-        out unchangedSymbolDiags ImmutableArray[Diagnostic]
-    ) bool {
-        lock gate {
-            let ready = if warnOnMissingDocs {
-                hasDocCacheWarnTrue
-            } else {
-                hasDocCacheWarnFalse
-            }
-            if !ready {
-                unchangedBlockDiags = Dictionary[SyntaxTree, ImmutableArray[Diagnostic]]()
-                unchangedSymbolDiags = ImmutableArray[Diagnostic].Empty
-                return false
-            }
-            let symMap = if warnOnMissingDocs {
-                docSymbolDiagsWarnTrue
-            } else {
-                docSymbolDiagsWarnFalse
-            }
-            unchangedBlockDiags = Dictionary[SyntaxTree, ImmutableArray[Diagnostic]](
-                docBlockDiagsByTree.Count,
-                ReferenceEqualityComparer.Instance
-            )
-            for pair in docBlockDiagsByTree {
-                if !editedTreeSet.Contains(pair.Key) {
-                    unchangedBlockDiags[pair.Key] = pair.Value
-                }
-            }
-            if symMap.Count == 0 {
-                unchangedSymbolDiags = ImmutableArray[Diagnostic].Empty
-                return true
-            }
-            let symBuilder = ImmutableArray.CreateBuilder[Diagnostic]()
-            for tree in trees {
-                if editedTreeSet.Contains(tree) {
-                    continue
-                }
-                if symMap.TryGetValue(tree, out var diags) {
-                    symBuilder.AddRange(diags)
-                }
-            }
-            unchangedSymbolDiags = symBuilder.ToImmutable()
-            return true
+    internal func TryGetTreeDocCache(tree SyntaxTree, warnOnMissingDocs bool, out entry TreeDocCacheEntry?) bool {
+        let cache = if warnOnMissingDocs {
+            docCacheWarnTrue
+        } else {
+            docCacheWarnFalse
         }
+        return cache.TryGetValue(tree, out entry)
     }
 
-    internal func StoreDocDiagnosticsCache(
-        warnOnMissingDocs bool,
-        blockDiagsByTree Dictionary[SyntaxTree, ImmutableArray[Diagnostic]],
-        symbolDiagsByTree Dictionary[SyntaxTree, ImmutableArray[Diagnostic]]
-    ) {
-        lock gate {
-            docBlockDiagsByTree.Clear()
-            for pair in blockDiagsByTree {
-                if !pair.Value.IsDefaultOrEmpty {
-                    docBlockDiagsByTree[pair.Key] = pair.Value
-                }
-            }
-            let targetSym = if warnOnMissingDocs {
-                docSymbolDiagsWarnTrue
-            } else {
-                docSymbolDiagsWarnFalse
-            }
-            targetSym.Clear()
-            for pair in symbolDiagsByTree {
-                if !pair.Value.IsDefaultOrEmpty {
-                    targetSym[pair.Key] = pair.Value
-                }
-            }
-            if warnOnMissingDocs {
-                hasDocCacheWarnTrue = true
-            } else {
-                hasDocCacheWarnFalse = true
-            }
+    internal func StoreTreeDocCache(tree SyntaxTree, warnOnMissingDocs bool, entry TreeDocCacheEntry) {
+        let cache = if warnOnMissingDocs {
+            docCacheWarnTrue
+        } else {
+            docCacheWarnFalse
         }
+        cache.AddOrUpdate(tree, entry)
     }
 
     private sealed class BucketBuilder {

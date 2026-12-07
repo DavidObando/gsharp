@@ -125,6 +125,7 @@ partial class SemanticModel {
         Symbol
     ] {
         index.Get(cancellationToken)
+        EnsureReusedBodyIndexedForSpan(TextSpan(position, 0), cancellationToken)
         let result = ImmutableArray.CreateBuilder[Symbol]()
         let seen = HashSet[string](StringComparer.Ordinal)
         AddScopedLocals(position, name, result, seen)

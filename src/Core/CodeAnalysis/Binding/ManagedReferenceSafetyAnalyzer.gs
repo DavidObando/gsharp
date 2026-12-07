@@ -997,6 +997,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         ) {
             Analyze(
                 functions,
+                BoundProgramOrder.SortFunctions(functions.ToImmutable()),
                 types,
                 interfaces,
                 diagnostics,
@@ -1008,6 +1009,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
 
         internal func Analyze(
             functions ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder,
+            orderedFunctions ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
             types ImmutableArray[StructSymbol],
             interfaces ImmutableArray[InterfaceSymbol],
             diagnostics DiagnosticBag,
@@ -1020,6 +1022,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             try {
                 AnalyzeCore(
                     functions,
+                    orderedFunctions,
                     types,
                     interfaces,
                     diagnostics,
@@ -1067,6 +1070,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
 
         private func AnalyzeCore(
             functions ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder,
+            orderedFunctions ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
             types ImmutableArray[StructSymbol],
             interfaces ImmutableArray[InterfaceSymbol],
             diagnostics DiagnosticBag,
@@ -1075,7 +1079,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             ref hasRequiredConstructorPathCheck bool
         ) {
             let analyzer = ManagedReferenceSafetyAnalyzer(diagnostics)
-            for (function, body) in functions {
+            for (function, body) in orderedFunctions {
                 let before = diagnostics.Count
                 analyzer.AnalyzeFunction(function, body)
                 if perBodyDiagnostics != nil && diagnostics.Count > before {

@@ -9401,7 +9401,7 @@ partial class Binder {
                 ReferenceEqualityComparer.Instance
             )
             RendezvousBatchAnalyzer.Run(
-                functionBodies,
+                orderedFunctions,
                 diagnostics,
                 if deltaRecorder != nil {
                     rendezvousPerBody
@@ -9424,6 +9424,7 @@ partial class Binder {
             let managedRefNonBody = List[Diagnostic]()
             ManagedReferenceSafetyAnalyzer.Analyze(
                 functionBodies,
+                orderedFunctions,
                 allStructs,
                 globalScope.Interfaces,
                 managedReferenceDiagnostics,
@@ -9556,12 +9557,26 @@ partial class Binder {
             recordedBodyFailedCalls ConcurrentDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]?,
             speculative bool
         ) BoundScope {
-            let parentScope = CreateParentScope(
-                globalScope,
-                references,
-                preprocessorSymbols: globalScope?.PreprocessorSymbols,
-                preserveLatestImportSyntaxTrees: true
-            )
+            let effectiveRefs = references ?? globalScope?.References
+            let parentScope = if globalScope != nil {
+                let sharedDeclScope = globalScope.GetOrCreateCachedBodyParentScope(
+                    effectiveRefs,
+                    () -> CreateParentScope(
+                        globalScope,
+                        effectiveRefs,
+                        preprocessorSymbols: globalScope.PreprocessorSymbols,
+                        preserveLatestImportSyntaxTrees: true
+                    )
+                )
+                sharedDeclScope.CreateBodyPassBoundaryScope()
+            } else {
+                CreateParentScope(
+                    globalScope,
+                    references,
+                    preprocessorSymbols: globalScope?.PreprocessorSymbols,
+                    preserveLatestImportSyntaxTrees: true
+                )
+            }
             if !globalScope.HasNativeProtocols {
                 parentScope.GetBindingServices().BodyBindingOptions = bodyOptions
             }

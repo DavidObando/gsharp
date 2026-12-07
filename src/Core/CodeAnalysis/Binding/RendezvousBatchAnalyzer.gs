@@ -140,15 +140,15 @@ internal shared class RendezvousBatchAnalyzer {
         bodies ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder,
         diagnostics ImmutableArray[Diagnostic].Builder
     ) {
-        Run(bodies, diagnostics, perBodyDiagnostics: nil)
+        Run(BoundProgramOrder.SortFunctions(bodies.ToImmutable()), diagnostics, perBodyDiagnostics: nil)
     }
 
     internal func Run(
-        bodies ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder,
+        orderedFunctions ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]],
         diagnostics ImmutableArray[Diagnostic].Builder,
         perBodyDiagnostics Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?
     ) {
-        for (function, body) in bodies {
+        for (function, body) in orderedFunctions {
             let bodyDiags = AnalyzeBody(body)
             if !bodyDiags.IsDefaultOrEmpty {
                 diagnostics.AddRange(bodyDiags)

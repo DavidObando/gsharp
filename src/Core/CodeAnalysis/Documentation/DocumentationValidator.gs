@@ -79,7 +79,7 @@ shared class DocumentationValidator {
         }
     }
 
-    /// Validates documentation incrementally over a body-only successor by caching unchanged trees' results (#6426).
+    /// Validates documentation incrementally over a body-only successor by caching per-tree phase results (#6426).
     internal func ValidateActiveIncremental(
         trees ImmutableArray[SyntaxTree],
         editedTrees ImmutableHashSet[SyntaxTree]?,
@@ -97,105 +97,122 @@ shared class DocumentationValidator {
                 editedSet.Add(e.Current)
             }
         }
-        if editedSet.Count > 0 && treeIndex.TryGetCachedDocDiagnostics(
-            trees,
-            editedSet,
-            warnOnMissingDocs,
-            out var unchangedBlockDiags,
-            out var unchangedSymbolDiags
-        ) {
-            for tree in trees {
-                if editedSet.Contains(tree) {
-                    let blocks = GetActiveBlocks(tree, activeCode)
-                    ValidateFloatingDocComments(tree, blocks, diagnostics)
-                    ValidateUnknownTags(blocks, diagnostics)
-                } else if unchangedBlockDiags.TryGetValue(tree, out var cachedBlocks) {
-                    diagnostics.AddRange(cachedBlocks)
-                }
-            }
-            if !unchangedSymbolDiags.IsDefaultOrEmpty {
-                diagnostics.AddRange(unchangedSymbolDiags)
-            }
-            for editedTree in editedSet {
-                let members = globalScope.GetTreeMembers(editedTree)
-                let editedFunctions = members.Functions
-                let editedStructs = members.Structs
-                ValidateParamMatches(editedFunctions, diagnostics)
-                if warnOnMissingDocs {
-                    ValidateMissingDocs(editedFunctions, editedStructs, diagnostics)
-                }
-            }
-            return
-        }
-
-        // Cold pass: compute per-tree doc diagnostics once and populate the shared cache on GlobalScopeTreeIndex.
-        let blockDiagsByTree = Dictionary[SyntaxTree, ImmutableArray[Diagnostic]](ReferenceEqualityComparer.Instance)
-        for tree in trees {
-            let treeBag = DiagnosticBag()
-            let blocks = GetActiveBlocks(tree, activeCode)
-            ValidateFloatingDocComments(tree, blocks, treeBag)
-            ValidateUnknownTags(blocks, treeBag)
-            let items = treeBag.ToImmutableArray()
-            if !items.IsEmpty {
-                diagnostics.AddRange(items)
-                if !editedSet.Contains(tree) {
-                    blockDiagsByTree[tree] = items
-                }
-            }
-        }
-        let symbolDiagsByTree = Dictionary[SyntaxTree, List[Diagnostic]](ReferenceEqualityComparer.Instance)
-        let addSymDiags = func (tree SyntaxTree?, bag DiagnosticBag) {
-            if bag.Count == 0 {
-                return
-            }
-            let items = bag.ToImmutableArray()
-            diagnostics.AddRange(items)
-            if tree != nil && !editedSet.Contains(tree) {
-                if !symbolDiagsByTree.TryGetValue(tree, out var list) {
-                    list = List[Diagnostic]()
-                    symbolDiagsByTree.Add(tree, list)
-                }
-                list.AddRange(items)
-            }
-        }
-        for function in program.Functions.Keys {
-            if function.Declaration is not{} decl {
+        let entries = [trees.Length]TreeDocCacheEntry
+        for var i = 0; i < trees.Length; i++ {
+            let tree = trees[i]
+            if !editedSet.Contains(tree) && treeIndex.TryGetTreeDocCache(tree, warnOnMissingDocs, out var cached) &&
+                cached != nil {
+                entries[i] = cached
                 continue
             }
-            let fnBag = DiagnosticBag()
-            ValidateSingleFunctionParamMatches(function, fnBag)
-            addSymDiags(decl.SyntaxTree, fnBag)
+            let computed = ComputeTreeDocCacheEntry(tree, globalScope, program, warnOnMissingDocs, activeCode)
+            treeIndex.StoreTreeDocCache(tree, warnOnMissingDocs, computed)
+            entries[i] = computed
+        }
+        // Emit in exact phase order matching ValidateActive:
+        // 1) per-tree block diagnostics (floating comments & unknown tags),
+        // 2) all parameter/type-parameter mismatch diagnostics (GS0229),
+        // 3) missing-documentation diagnostics on functions (GS0228),
+        // 4) missing-documentation diagnostics on types & properties (GS0228).
+        for var i = 0; i < entries.Length; i++ {
+            if !entries[i].BlockDiags.IsDefaultOrEmpty {
+                diagnostics.AddRange(entries[i].BlockDiags)
+            }
+        }
+        for var i = 0; i < entries.Length; i++ {
+            if !entries[i].ParamMatchDiags.IsDefaultOrEmpty {
+                diagnostics.AddRange(entries[i].ParamMatchDiags)
+            }
         }
         if warnOnMissingDocs {
-            for function in program.Functions.Keys {
-                if function.Declaration is {} decl &&
-                    function.Accessibility == Accessibility.Public &&
-                    function.GetDocumentation() == nil {
-                    let fnBag = DiagnosticBag()
-                    fnBag.ReportMissingDocumentation(decl.Location, function.Name)
-                    addSymDiags(decl.SyntaxTree, fnBag)
+            for var i = 0; i < entries.Length; i++ {
+                if !entries[i].MissingDocFuncDiags.IsDefaultOrEmpty {
+                    diagnostics.AddRange(entries[i].MissingDocFuncDiags)
                 }
             }
-            for type in program.Structs {
-                if type.Declaration is {} decl &&
+            for var i = 0; i < entries.Length; i++ {
+                if !entries[i].MissingDocStructDiags.IsDefaultOrEmpty {
+                    diagnostics.AddRange(entries[i].MissingDocStructDiags)
+                }
+            }
+        }
+    }
+
+    private func ComputeTreeDocCacheEntry(
+        tree SyntaxTree,
+        globalScope BoundGlobalScope,
+        program BoundProgram,
+        warnOnMissingDocs bool,
+        activeCode ConditionalCompilationMap?
+    ) TreeDocCacheEntry {
+        let blockBag = DiagnosticBag()
+        let blocks = GetActiveBlocks(tree, activeCode)
+        ValidateFloatingDocComments(tree, blocks, blockBag)
+        ValidateUnknownTags(blocks, blockBag)
+
+        let members = globalScope.GetTreeMembers(tree)
+        let paramBag = DiagnosticBag()
+        let missingFuncBag = DiagnosticBag()
+        let missingStructBag = DiagnosticBag()
+
+        // Match ValidateActive's symbol set: only functions present in program.Functions (excluding abstract
+        // interface/class methods absent from program.Functions) whose declaration lives in `tree`.
+        for function in members.Functions {
+            if !program.Functions.ContainsKey(function) {
+                continue
+            }
+            if function.Declaration is not{} decl || !object.ReferenceEquals(decl.SyntaxTree, tree) {
+                continue
+            }
+            ValidateSingleFunctionParamMatches(function, paramBag)
+            if warnOnMissingDocs &&
+                function.Accessibility == Accessibility.Public &&
+                function.GetDocumentation() == nil {
+                missingFuncBag.ReportMissingDocumentation(decl.Location, function.Name)
+            }
+        }
+
+        if warnOnMissingDocs {
+            // Include member-bearing partial aggregates so secondary partial-class parts report GS0228 on
+            // their own public properties without duplicating diagnostics from sibling partial files.
+            let seenStructs = HashSet[StructSymbol](ReferenceEqualityComparer.Instance)
+            for type in members.Structs.Concat(members.MemberBearingStructs) {
+                if !seenStructs.Add(type) {
+                    continue
+                }
+                if type.Declaration is {} decl && object.ReferenceEquals(decl.SyntaxTree, tree) &&
                     type.Accessibility == Accessibility.Public &&
                     type.GetDocumentation() == nil {
-                    let typeBag = DiagnosticBag()
-                    typeBag.ReportMissingDocumentation(decl.Location, type.Name)
-                    addSymDiags(decl.SyntaxTree, typeBag)
+                    missingStructBag.ReportMissingDocumentation(decl.Location, type.Name)
                 }
-                ValidateMissingPropertyDocsPerTree(type.Properties, addSymDiags)
-                ValidateMissingPropertyDocsPerTree(type.StaticProperties, addSymDiags)
+                ValidateMissingPropertyDocsForTree(type.Properties, tree, missingStructBag)
+                ValidateMissingPropertyDocsForTree(type.StaticProperties, tree, missingStructBag)
             }
         }
-        let frozenSymDiags = Dictionary[SyntaxTree, ImmutableArray[Diagnostic]](
-            symbolDiagsByTree.Count,
-            ReferenceEqualityComparer.Instance
+
+        return TreeDocCacheEntry(
+            blockBag.ToImmutableArray(),
+            paramBag.ToImmutableArray(),
+            missingFuncBag.ToImmutableArray(),
+            missingStructBag.ToImmutableArray()
         )
-        for pair in symbolDiagsByTree {
-            frozenSymDiags[pair.Key] = pair.Value.ToImmutableArray()
+    }
+
+    private func ValidateMissingPropertyDocsForTree(
+        properties ImmutableArray[PropertySymbol],
+        tree SyntaxTree,
+        diagnostics DiagnosticBag
+    ) {
+        if properties.IsDefaultOrEmpty {
+            return
         }
-        treeIndex.StoreDocDiagnosticsCache(warnOnMissingDocs, blockDiagsByTree, frozenSymDiags)
+        for property in properties {
+            if property.Declaration is {} decl && object.ReferenceEquals(decl.SyntaxTree, tree) &&
+                property.Accessibility == Accessibility.Public &&
+                property.GetDocumentation() == nil {
+                diagnostics.ReportMissingDocumentation(decl.Location, property.Name)
+            }
+        }
     }
 
     private func ValidateSingleFunctionParamMatches(function FunctionSymbol, diagnostics DiagnosticBag) {
@@ -219,21 +236,6 @@ shared class DocumentationValidator {
         for typeParameter in documentation.TypeParameters {
             if typeParameter.Name is {} typeParamName && !typeParameterNames.Contains(typeParamName) {
                 diagnostics.ReportDocParamMismatch(function.Declaration!!.Location, typeParamName, function.Name)
-            }
-        }
-    }
-
-    private func ValidateMissingPropertyDocsPerTree(
-        properties ImmutableArray[PropertySymbol],
-        addSymDiags(SyntaxTree?, DiagnosticBag) -> void
-    ) {
-        for property in properties {
-            if property.Declaration is {} decl &&
-                property.Accessibility == Accessibility.Public &&
-                property.GetDocumentation() == nil {
-                let bag = DiagnosticBag()
-                bag.ReportMissingDocumentation(decl.Location, property.Name)
-                addSymDiags(decl.SyntaxTree, bag)
             }
         }
     }

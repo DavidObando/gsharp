@@ -98,20 +98,23 @@ open class SyntaxTree {
         }
     }
 
-    private func FindParentBySpan(current SyntaxNode, target SyntaxNode, targetSpan TextSpan) SyntaxNode? {
-        let count = current.ChildCount
-        for var i = 0; i < count; i++ {
-            let child = current.GetChild(i)
-            if object.ReferenceEquals(child, target) {
-                return current
-            }
-            if child is SyntaxToken {
-                continue
-            }
-            let childSpan = child.Span
-            if childSpan.Start <= targetSpan.Start && targetSpan.End <= childSpan.End {
-                if FindParentBySpan(child, target, targetSpan) is {} found {
-                    return found
+    private func FindParentBySpan(root SyntaxNode, target SyntaxNode, targetSpan TextSpan) SyntaxNode? {
+        let pending = Stack[SyntaxNode]()
+        pending.Push(root)
+        while pending.Count > 0 {
+            let current = pending.Pop()
+            let count = current.ChildCount
+            for var i = count - 1; i >= 0; i-- {
+                let child = current.GetChild(i)
+                if object.ReferenceEquals(child, target) {
+                    return current
+                }
+                if child is SyntaxToken {
+                    continue
+                }
+                let childSpan = child.Span
+                if childSpan.Start <= targetSpan.Start && targetSpan.End <= childSpan.End {
+                    pending.Push(child)
                 }
             }
         }
