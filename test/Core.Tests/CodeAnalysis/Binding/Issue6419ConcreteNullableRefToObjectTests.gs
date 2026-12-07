@@ -25,6 +25,10 @@ open class Issue6419ConcreteNullableRefToObjectTests {
         let nullableException = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(Exception)))
         let nullableList = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(List[string])))
         let nullableSlice = NullableTypeSymbol.Get(SliceTypeSymbol.Get(TypeSymbol.String))
+        let nullableIntSlice = NullableTypeSymbol.Get(SliceTypeSymbol.Get(TypeSymbol.Int32))
+        let nullableArrowFn = NullableTypeSymbol.Get(
+            FunctionTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.Int32), TypeSymbol.Int32)
+        )
         let nullableAction = NullableTypeSymbol.Get(TypeSymbol.FromClrType(typeof(Action)))
         let delegateType = TypeSymbol.FromClrType(typeof(Delegate))
         let multicastType = TypeSymbol.FromClrType(typeof(MulticastDelegate))
@@ -48,7 +52,27 @@ open class Issue6419ConcreteNullableRefToObjectTests {
         Assert.False(listToObject.IsImplicit)
         Assert.True(listToObject.IsExplicit)
 
-        Assert.False(Conversion.Classify(nullableSlice, TypeSymbol.Object).IsImplicit)
+        let sliceToObject = Conversion.Classify(nullableSlice, TypeSymbol.Object)
+        Assert.False(sliceToObject.IsImplicit)
+        Assert.True(sliceToObject.IsExplicit)
+        Assert.False(Conversion.ClassifyCore(nullableSlice, TypeSymbol.Object, false, false).Exists)
+
+        let intSliceToObject = Conversion.Classify(nullableIntSlice, TypeSymbol.Object)
+        Assert.False(intSliceToObject.IsImplicit)
+        Assert.True(intSliceToObject.IsExplicit)
+
+        let arrowToObject = Conversion.Classify(nullableArrowFn, TypeSymbol.Object)
+        Assert.False(arrowToObject.IsImplicit)
+        Assert.True(arrowToObject.IsExplicit)
+
+        let arrowToDelegate = Conversion.Classify(nullableArrowFn, delegateType)
+        Assert.False(arrowToDelegate.IsImplicit)
+        Assert.True(arrowToDelegate.IsExplicit)
+        Assert.False(Conversion.ClassifyCore(nullableArrowFn, delegateType, false, false).Exists)
+
+        let arrowToMulticast = Conversion.Classify(nullableArrowFn, multicastType)
+        Assert.False(arrowToMulticast.IsImplicit)
+        Assert.True(arrowToMulticast.IsExplicit)
 
         let actionToDelegate = Conversion.Classify(nullableAction, delegateType)
         Assert.False(actionToDelegate.IsImplicit)
@@ -60,6 +84,7 @@ open class Issue6419ConcreteNullableRefToObjectTests {
 
         let seqToNonGeneric = Conversion.Classify(nullableSeq, nonGenericEnum)
         Assert.False(seqToNonGeneric.IsImplicit)
+        Assert.True(seqToNonGeneric.IsExplicit)
 
         let genericEnumToNonGeneric = Conversion.Classify(nullableGenericEnum, nonGenericEnum)
         Assert.False(genericEnumToNonGeneric.IsImplicit)
@@ -133,6 +158,23 @@ import System.Collections.Generic
 func Use(xs IEnumerable[int32]?) IEnumerable -> xs
 `
         AssertSingleError(enumSource, "GS0156", "xs", enumSource.LastIndexOf("-> xs") + 3)
+
+        let sliceSource = `package p
+func Use(xs []?string) object {
+    let o object = xs
+    return o
+}
+`
+        AssertSingleError(sliceSource, "GS0156", "xs", sliceSource.LastIndexOf("= xs") + 2)
+
+        let arrowDelegateSource = `package p
+import System
+func Use(f ((int32) -> int32)?) Delegate {
+    let d Delegate = f
+    return d
+}
+`
+        AssertSingleError(arrowDelegateSource, "GS0156", "f", arrowDelegateSource.LastIndexOf("= f") + 2)
     }
 
     @Fact
@@ -145,21 +187,27 @@ import System.Collections.Generic
 func TakeObject(o object) int32 -> 1
 func TakeNullableObject(o object?) int32 -> 1
 
-func Valid(s string?, x object?, n int32?, a Action?, xs IEnumerable[int32]?) int32 {
+func Valid(s string?, x object?, n int32?, a Action?, xs IEnumerable[int32]?, strs []?string, nums []?int32, f ((int32) -> int32)?, seq (sequence[int32])?) int32 {
     let o1 object? = s
     let o2 object = s!!
     let o3 object = cast[object](s)
     let o4 object = x!!
     let o5 object = n
+    let o6 object = cast[object](strs)
+    let o7 object = cast[object](nums)
+    let o8 object = cast[object](f)
     let d1 Delegate? = a
+    let d2 Delegate = cast[Delegate](f)
+    let d3 MulticastDelegate = cast[MulticastDelegate](f)
     let e1 IEnumerable? = xs
+    let e2 IEnumerable = cast[IEnumerable](seq)
     const NullText string? = nil
     let target object = "hi"
     let matchedNull = target is (cast[object?](nil))
     let matchedConst = target is (NullText)
     let a1 = TakeObject(s!!)
     let a2 = TakeNullableObject(s)
-    return a1 + a2 + (if matchedNull || matchedConst || o1 == nil || o2 == nil || o3 == nil || o4 == nil || o5 == nil || d1 == nil || e1 == nil { 0 } else { 1 })
+    return a1 + a2 + (if matchedNull || matchedConst || o1 == nil || o2 == nil || o3 == nil || o4 == nil || o5 == nil || o6 == nil || o7 == nil || o8 == nil || d1 == nil || d2 == nil || d3 == nil || e1 == nil || e2 == nil { 0 } else { 1 })
 }
 `
         Assert.Empty(EmittedOracle.Evaluate([]string{source}, EmittedOracleOptions{IsLibrary: true}).Diagnostics)

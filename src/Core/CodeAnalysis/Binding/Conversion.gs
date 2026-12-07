@@ -3287,16 +3287,15 @@ class Conversion {
             if IsCovariantArrayUpcast(from, to) {
                 return true
             }
-            // Issue #3843: the UPCAST direction of the same checked reference
+            // Issue #3843 / #6419: the UPCAST direction of the same checked reference
             // conversion, reached only when the source is reference-nullable and
-            // the target is not — `cast[Node](blockOrNil)`, the G# rendering of
-            // C# `(Node)node.Body`. Preserve inner nullability contracts on the
+            // the target is not — `cast[Node](blockOrNil)`, `cast[object](xs)`,
+            // `cast[Delegate](f)`. Preserve inner nullability contracts on the
             // probe so nullable-container upcasts cannot narrow inner arguments.
             if removesReferenceNullability &&
-                IsNominalReferenceShape(from) &&
-                IsNominalReferenceShape(to) &&
                 contractFrom != nil &&
                 contractTo != nil &&
+                ((IsNominalReferenceShape(from) && IsNominalReferenceShape(to)) || ProvesNominalReference(from, to)) &&
                 ClassifyCore(
                 contractFrom,
                 contractTo,

@@ -28,6 +28,8 @@ func ReturnObj(x object?) object -> x
 func ReturnDel(a Action?) Delegate -> a
 func ReturnEnum(xs IEnumerable[int32]?) IEnumerable -> xs
 func CallArg(s string?) { Take(s) }
+func AssignSlice(xs []?string) object { let o object = xs return o }
+func AssignArrowDelegate(f ((int32) -> int32)?) Delegate { let d Delegate = f return d }
 `
         let (exitCode, output) = TryCompileLibrary(source)
         Assert.NotEqual(0, exitCode)
@@ -36,6 +38,8 @@ func CallArg(s string?) { Take(s) }
         Assert.Contains("(9,39,9,40): error GS0156:", output)
         Assert.Contains("(10,56,10,58): error GS0156:", output)
         Assert.Contains("(11,32,11,33): error GS0154:", output)
+        Assert.Contains("(12,56,12,58): error GS0156:", output)
+        Assert.Contains("(13,77,13,78): error GS0156:", output)
     }
 
     @Fact
@@ -58,6 +62,11 @@ func BoxNullableInt(n int32?) object -> n
 func WidenToNullableObject(s string?) object? -> s
 func AssertToObject(s string?) object -> s!!
 func CastToObject(s string?) object -> cast[object](s)
+func CastSliceStr(xs []?string) object -> cast[object](xs)
+func CastSliceInt(xs []?int32) object -> cast[object](xs)
+func CastArrowDelegate(f ((int32) -> int32)?) Delegate -> cast[Delegate](f)
+func CastArrowMulticast(f ((int32) -> int32)?) MulticastDelegate -> cast[MulticastDelegate](f)
+func CastSeq(seq (sequence[int32])?) IEnumerable -> cast[IEnumerable](seq)
 func WidenAction(a Action?) Delegate? -> a
 func WidenEnum(xs IEnumerable[int32]?) IEnumerable? -> xs
 func CoercePlatform(present bool) object -> Api.Get(present)
@@ -69,11 +78,29 @@ func Main() {
     let nilInt int32? = nil
     let nilAct Action? = nil
     let nilSeq IEnumerable[int32]? = nil
+    let someStrs []?string = []string{"a", "b"}
+    let nilStrs []?string = nil
+    let someNums []?int32 = []int32{7, 8}
+    let nilNums []?int32 = nil
+    let someFn ((int32) -> int32)? = (x int32) -> x + 1
+    let nilFn ((int32) -> int32)? = nil
+    let someSeq (sequence[int32])? = []int32{9}
+    let nilSeqAlias (sequence[int32])? = nil
 
     Console.WriteLine(WidenToNullableObject(someStr) ?? "none")
     Console.WriteLine(WidenToNullableObject(nilStr) ?? "none")
     Console.WriteLine(AssertToObject(someStr))
     Console.WriteLine(CastToObject(nilStr) == nil)
+    Console.WriteLine((cast[[]string](CastSliceStr(someStrs))).Length)
+    Console.WriteLine(CastSliceStr(nilStrs) == nil)
+    Console.WriteLine((cast[[]int32](CastSliceInt(someNums)))[1])
+    Console.WriteLine(CastSliceInt(nilNums) == nil)
+    Console.WriteLine(CastArrowDelegate(someFn).DynamicInvoke(41))
+    Console.WriteLine(CastArrowDelegate(nilFn) == nil)
+    Console.WriteLine(CastArrowMulticast(someFn).DynamicInvoke(4))
+    Console.WriteLine(CastArrowMulticast(nilFn) == nil)
+    Console.WriteLine(CastSeq(someSeq) != nil)
+    Console.WriteLine(CastSeq(nilSeqAlias) == nil)
     Console.WriteLine(BoxNullableInt(someInt))
     Console.WriteLine(BoxNullableInt(nilInt) == nil)
     Console.WriteLine(WidenAction(nilAct) == nil)
@@ -94,6 +121,16 @@ func Main() {
                 "hi",
                 "none",
                 "hi",
+                "True",
+                "2",
+                "True",
+                "8",
+                "True",
+                "42",
+                "True",
+                "5",
+                "True",
+                "True",
                 "True",
                 "42",
                 "True",
