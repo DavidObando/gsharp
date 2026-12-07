@@ -484,6 +484,44 @@ public shared class P {
         Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 21)
     }
 
+    @Fact
+    func Round3Regressions_GenericExtensionIncompatibleReceiver_AndInferredArityGates() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+
+import System
+import DirectRef
+
+public shared class P {
+    public func HealthyIntOverGenericStringExt(n int32) int32 -> n.ConstrainedExtPair(1)
+    public func MissingStringGenericExt() int32 -> "hi".ConstrainedExtPair(1)
+    public func HealthyParamsOverConstrainedGeneric() int32 -> InferredArityHost.Take(1)
+    public func MatchingExpandedParamsConstrainedGeneric() int32 -> InferredArityHost.Take(1, 2)
+    public func HealthyNormalRecoveryOverExtraRequired() int32 -> InferredArityHost.Map((x int32) -> x)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round3.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        // Healthy calls must produce ZERO errors (0-based lines 6, 8, 10).
+        for healthyLine in[]int32{6, 8, 10} {
+            Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == healthyLine)
+        }
+        // Truly matching constrained calls report GS0647 (0-based lines 7, 9).
+        for missingLine in[]int32{7, 9} {
+            Assert.Contains(
+                errors,
+                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == missingLine && d.Message.Contains(
+                    "MissingDep6425",
+                    StringComparison.Ordinal
+                )
+            )
+        }
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -633,6 +671,16 @@ namespace DirectRef {
     }
     public class ProtectedMid : ProtectedRoot {
         protected static new SyntaxToken M() => default;
+    }
+    public static class ConstrainedGenericExtPair {
+        public static int ConstrainedExtPair(this int n, int x) => n + x;
+        public static int ConstrainedExtPair<T>(this string s, T x) where T : IBaseContract => s.Length;
+    }
+    public static class InferredArityHost {
+        public static int Take(params int[] xs) => xs.Length;
+        public static int Take<T>(T x, int required, params int[] xs) where T : IBaseContract => required;
+        public static int Map(System.Func<int, int> f) => f(1);
+        public static int Map<T>(System.Func<T, T> f, int required) where T : IBaseContract => required;
     }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;

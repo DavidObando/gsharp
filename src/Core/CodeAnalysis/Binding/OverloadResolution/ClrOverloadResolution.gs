@@ -6010,16 +6010,14 @@ internal shared class ClrOverloadResolution {
                     if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                         return
                     }
-                    let explicitMissingBox = if CandidateArityAcceptsCall(
+                    let explicitMissingBox = SelectMissingConstraintBox(
+                        gmi,
                         rawParameters,
                         ignoredTrailingParameters,
-                        argTypes.Count,
-                        expanded: false
-                    ) {
+                        argTypes,
+                        expanded: false,
                         missingArgHierarchy
-                    } else {
-                        default(MissingArgHierarchyBox?)
-                    }
+                    )
                     if !SatisfiesGenericConstraints(
                         gmi,
                         NormaliseErasedTypeArgsForConstraintCheck(explicitTypeArgsArray, constraintTypeArgSymbols),
@@ -6192,7 +6190,15 @@ internal shared class ClrOverloadResolution {
                 if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                     return
                 }
-                if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols, missingArgHierarchy) {
+                let inferredMissingBox = SelectMissingConstraintBox(
+                    mi,
+                    rawParameters,
+                    ignoredTrailingParameters,
+                    argTypes,
+                    expanded: false,
+                    missingArgHierarchy
+                )
+                if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols, inferredMissingBox) {
                     return
                 }
                 candidate = cast[T](cast[MethodBase](closed))
@@ -6653,16 +6659,14 @@ internal shared class ClrOverloadResolution {
                     0,
                     rawExpandedParams.Length
                 )
-                let expandedExplicitBox = if CandidateArityAcceptsCall(
+                let expandedExplicitBox = SelectMissingConstraintBox(
+                    gmi,
                     rawExpandedParams,
                     rawExpandedIgnored,
-                    argTypes.Count,
-                    expanded: true
-                ) {
+                    argTypes,
+                    expanded: true,
                     missingArgHierarchy
-                } else {
-                    default(MissingArgHierarchyBox?)
-                }
+                )
                 if !SatisfiesGenericConstraints(
                     gmi,
                     explicitTypeArgs.ToArray(),
@@ -6743,7 +6747,21 @@ internal shared class ClrOverloadResolution {
             if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                 return
             }
-            if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols, missingArgHierarchy) {
+            let rawExpandedInferredParams = rawCandidate.GetParameters()
+            let rawExpandedInferredIgnored = Math.Clamp(
+                trailingParameterCountToIgnore?(rawCandidate) ?? 0,
+                0,
+                rawExpandedInferredParams.Length
+            )
+            let expandedInferredBox = SelectMissingConstraintBox(
+                mi,
+                rawExpandedInferredParams,
+                rawExpandedInferredIgnored,
+                argTypes,
+                expanded: true,
+                missingArgHierarchy
+            )
+            if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols, expandedInferredBox) {
                 return
             }
             candidate = cast[T](cast[MethodBase](closed))
@@ -8865,6 +8883,46 @@ internal shared class ClrOverloadResolution {
         failedIndex = -1
         failedConstraint = nil
         return true
+    }
+
+    private func SelectMissingConstraintBox(
+        openMethod MethodInfo,
+        rawParameters[]ParameterInfo,
+        ignoredTrailing int32,
+        argTypes IReadOnlyList[Type?],
+        expanded bool,
+        missingArgHierarchy MissingArgHierarchyBox?
+    ) MissingArgHierarchyBox? {
+        if missingArgHierarchy == nil ||
+            !CandidateArityAcceptsCall(rawParameters, ignoredTrailing, argTypes.Count, expanded) {
+            return nil
+        }
+        // For imported `[Extension]` methods, skip recording missing constraints when
+        // parameter 0 (`this`) is a concrete non-generic type provably incompatible
+        // with a healthy receiver (e.g. `Healthy<T>(this string, T)` called on `int`) (#6425).
+        if rawParameters.Length > 0 &&
+            argTypes.Count > 0 &&
+            argTypes[0] is {} recvType &&
+            !recvType.ContainsGenericParameters &&
+            !ClrTypeUtilities.AreSame(recvType, typeof(object)) &&
+            openMethod.IsStatic &&
+            MemberLookup.HasExtensionAttribute(openMethod) {
+            let p0 = rawParameters[0].ParameterType
+            let p0Target = if p0.IsByRef {
+                p0.GetElementType()
+            } else {
+                p0
+            }
+            if p0Target != nil &&
+                !p0Target.ContainsGenericParameters &&
+                !p0Target.IsGenericParameter &&
+                !p0Target.IsInterface &&
+                ClassifyImplicit(p0Target, recvType) == ImplicitConversionKind.None &&
+                !HasHierarchyLoadFailure(recvType) {
+                return nil
+            }
+        }
+        return missingArgHierarchy
     }
 
     private func CandidateArityAcceptsCall(
