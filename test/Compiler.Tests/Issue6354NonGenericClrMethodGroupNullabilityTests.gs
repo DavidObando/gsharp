@@ -3098,6 +3098,320 @@ Console.WriteLine("after:" + Api.StaticEventHits.ToString() + ":" + handler.Hits
         }
     }
 
+    @Fact
+    func TwoAssemblyLoadContexts_OrdinaryNonGenericStaticAdapter_DoNotMergeAcrossContexts() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-two-alc-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let references = TrustedPlatformAssemblies().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+                .ToArray()
+            let prodSrc = `#nullable disable
+namespace AlcStaticProducer
+{
+    public static class CounterApi
+    {
+        public static string Tag = "unset";
+        public static string GetTag() => Tag;
+    }
+}
+`
+            let prodComp = CSharpCompilation.Create(
+                "AlcStaticProducer",
+                []SyntaxTree{CSharpSyntaxTree.ParseText(prodSrc)},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithNullableContextOptions(
+                    NullableContextOptions.Disable
+                )
+            )
+            let prodPath = Path.Combine(tempDir, "AlcStaticProducer.dll")
+            let emitRes = prodComp.Emit(prodPath)
+            Assert.True(emitRes.Success)
+
+            let factoryPath = Path.Combine(tempDir, "AlcFactoryLib.dll")
+            let factoryLog = Compile(tempDir, "AlcFactoryLib.gs", `package AlcFactory
+import System
+import AlcStaticProducer
+
+public class Factory {
+    shared {
+        public func SetTag(v string) {
+            CounterApi.Tag = v
+        }
+
+        public func MakeGetter() Func[string] -> CounterApi.GetTag
+    }
+}
+`, factoryPath, "/target:library", "/reference:" + prodPath)
+            Assert.DoesNotContain("error GS", factoryLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(factoryPath), "AlcFactoryLib must compile. Log:\n$factoryLog")
+            IlVerifier.Verify(factoryPath, []string{prodPath})
+
+            let appPath = Path.Combine(tempDir, "TwoAlcApp.dll")
+            let escapedProd = prodPath.Replace("\\", "\\\\")
+            let escapedFactory = factoryPath.Replace("\\", "\\\\")
+            let appLog = Compile(tempDir, "TwoAlcApp.gs", `package TwoAlcApp
+import System
+import System.Runtime.Loader
+
+class IsolatedContext : AssemblyLoadContext {
+    private let _prodPath string
+
+    public init(name string, prodPath string) : base(name, true) {
+        this._prodPath = prodPath
+    }
+
+    protected override func Load(assemblyName System.Reflection.AssemblyName) System.Reflection.Assembly? {
+        if assemblyName.Name == "AlcStaticProducer" {
+            return this.LoadFromAssemblyPath(this._prodPath)
+        }
+        return nil
+    }
+}
+
+let alc1 = IsolatedContext("ctx1", "` + escapedProd + `")
+let alc2 = IsolatedContext("ctx2", "` + escapedProd + `")
+let fAsm1 = alc1.LoadFromAssemblyPath("` + escapedFactory + `")
+let fAsm2 = alc2.LoadFromAssemblyPath("` + escapedFactory + `")
+let t1 = fAsm1.GetType("AlcFactory.Factory")!!
+let t2 = fAsm2.GetType("AlcFactory.Factory")!!
+t1.GetMethod("SetTag")!!.Invoke(nil, []object?{"ctx-one"})
+t2.GetMethod("SetTag")!!.Invoke(nil, []object?{"ctx-two"})
+let g1 = cast[Func[string]](t1.GetMethod("MakeGetter")!!.Invoke(nil, nil)!!)
+let g2 = cast[Func[string]](t2.GetMethod("MakeGetter")!!.Invoke(nil, nil)!!)
+let g1Again = cast[Func[string]](t1.GetMethod("MakeGetter")!!.Invoke(nil, nil)!!)
+Console.WriteLine("v1:" + g1() + "|v2:" + g2() + "|diff:" + (!object.Equals(g1, g2)).ToString() + "|same1:" + object.Equals(g1, g1Again).ToString())
+`, appPath, "/target:exe")
+            Assert.DoesNotContain("error GS", appLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "TwoAlcApp must compile. Log:\n$appLog")
+            IlVerifier.Verify(appPath)
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "TwoAlcApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"v1:ctx-one|v2:ctx-two|diff:True|same1:True"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func MulticastActionExtensionReceiver_DistinctInvocationLists_DoNotMergeAdapters() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-multicast-ext-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "MulticastExtApp.dll")
+            let log = Compile(tempDir, "MulticastExtApp.gs", `package MulticastExtApp
+import System
+import System.Collections.Generic
+import ObliviousNonGenericControl
+
+let events = List[string]()
+let a Action = () -> { events.Add("A") }
+let b Action = () -> { events.Add("B") }
+let common Action = () -> { events.Add("C") }
+let aPlus Action = cast[Action](Delegate.Combine(a, common)!!)
+let bPlus Action = cast[Action](Delegate.Combine(b, common)!!)
+
+let f1 Func[string] = aPlus.RunAction
+let f2 Func[string] = bPlus.RunAction
+let f1Again Func[string] = aPlus.RunAction
+let r1 = f1()
+let r2 = f2()
+Console.WriteLine(r1 + ":" + r2 + "|" + string.Join(",", events) + "|diff:" + (!object.Equals(f1, f2)).ToString() + "|same1:" + object.Equals(f1, f1Again).ToString())
+`, appPath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "MulticastExtApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "MulticastExtApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"ok:ok|A,C,B,C|diff:True|same1:True"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func MixedPlatformNilCheckAssemblies_BothLoadOrders_PreservePerAssemblyCheckContract() {
+        let tempDir = Path.Combine(
+            Path.GetTempPath(),
+            "gsharp-issue6354-mixed-nilcheck-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+
+            let offLibPath = Path.Combine(tempDir, "OffCheckPkg.dll")
+            let offLog = Compile(tempDir, "OffCheckPkg.gs", `package OffCheckPkg
+import System
+import ObliviousNonGenericControl
+
+public class OffFactory {
+    shared {
+        public func Make() Func[string, string] -> LegacyApi.ObliviousNull
+    }
+}
+`, offLibPath, "/target:library", "/platform-nil-checks:off", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", offLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(offLibPath), "OffCheckPkg must compile. Log:\n$offLog")
+            IlVerifier.Verify(offLibPath, []string{obliviousLibPath})
+
+            let onLibPath = Path.Combine(tempDir, "OnCheckPkg.dll")
+            let onLog = Compile(tempDir, "OnCheckPkg.gs", `package OnCheckPkg
+import System
+import ObliviousNonGenericControl
+
+public class OnFactory {
+    shared {
+        public func Make() Func[string, string] -> LegacyApi.ObliviousNull
+    }
+}
+`, onLibPath, "/target:library", "/platform-nil-checks:on", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", onLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(onLibPath), "OnCheckLib must compile. Log:\n$onLog")
+            IlVerifier.Verify(onLibPath, []string{obliviousLibPath})
+
+            let offFirstPath = Path.Combine(tempDir, "OffFirstApp.dll")
+            let offFirstLog = Compile(tempDir, "OffFirstApp.gs", `package OffFirstApp
+import System
+import OffCheckPkg
+import OnCheckPkg
+
+let offFn = OffFactory.Make()
+let onFn = OnFactory.Make()
+let offVal string? = offFn("x")
+var onThrew = false
+try {
+    let _ = onFn("x")
+} catch (ex NullReferenceException) {
+    onThrew = true
+}
+Console.WriteLine("off:" + (offVal == nil).ToString() + "|onThrew:" + onThrew.ToString() + "|diff:" + (!object.Equals(offFn, onFn)).ToString())
+`, offFirstPath, "/target:exe", "/reference:" + obliviousLibPath, "/reference:" + offLibPath, "/reference:" + onLibPath)
+            Assert.DoesNotContain("error GS", offFirstLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(offFirstPath), "OffFirstApp must compile. Log:\n$offFirstLog")
+            IlVerifier.Verify(offFirstPath, []string{obliviousLibPath, offLibPath, onLibPath})
+            let (exit1, out1) = RunDotnet(offFirstPath)
+            Assert.True(exit1 == 0, "OffFirstApp must run cleanly. Exit $exit1:\n$out1")
+            Assert.Equal([]string{"off:True|onThrew:True|diff:True"}, SplitLines(out1))
+
+            let onFirstPath = Path.Combine(tempDir, "OnFirstApp.dll")
+            let onFirstLog = Compile(tempDir, "OnFirstApp.gs", `package OnFirstApp
+import System
+import OffCheckPkg
+import OnCheckPkg
+
+let onFn = OnFactory.Make()
+let offFn = OffFactory.Make()
+var onThrew = false
+try {
+    let _ = onFn("x")
+} catch (ex NullReferenceException) {
+    onThrew = true
+}
+let offVal string? = offFn("x")
+Console.WriteLine("off:" + (offVal == nil).ToString() + "|onThrew:" + onThrew.ToString() + "|diff:" + (!object.Equals(offFn, onFn)).ToString())
+`, onFirstPath, "/target:exe", "/reference:" + obliviousLibPath, "/reference:" + offLibPath, "/reference:" + onLibPath)
+            Assert.DoesNotContain("error GS", onFirstLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(onFirstPath), "OnFirstApp must compile. Log:\n$onFirstLog")
+            IlVerifier.Verify(onFirstPath, []string{obliviousLibPath, offLibPath, onLibPath})
+            let (exit2, out2) = RunDotnet(onFirstPath)
+            Assert.True(exit2 == 0, "OnFirstApp must run cleanly. Exit $exit2:\n$out2")
+            Assert.Equal([]string{"off:True|onThrew:True|diff:True"}, SplitLines(out2))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func UserGenericInference_ByRefBetterMemberRanking_SelectsMoreSpecificOverload() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-byref-rank-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "ByRefRankGood.dll")
+            let goodLog = Compile(tempDir, "ByRefRankGood.gs", `package ByRefRankGood
+import System
+import NonGenericNullabilityControl
+
+func RunRef2[R](ref seed int32, text string, f (ref int32, string) -> R) R -> f(&seed, text)
+
+let h = PlainHolder()
+var n = 5
+let r1 string? = RunRef2(&n, "hi", h.PickByRef)
+let r2 string? = RunRef2(&n, "skip", h.PickByRef)
+Console.WriteLine((r1 ?? "<nil>") + "|" + (r2 ?? "<nil>") + "|" + n.ToString())
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "ByRefRankGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "ByRefRankGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"str:6:hi|<nil>|7"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "ByRefRankBad.dll")
+            let badLog = Compile(tempDir, "ByRefRankBad.gs", `package ByRefRankBad
+import System
+import NonGenericNullabilityControl
+
+func RunRef2[R](ref seed int32, text string, f (ref int32, string) -> R) R -> f(&seed, text)
+
+let h = PlainHolder()
+var n = 5
+let bad string = RunRef2(&n, "hi", h.PickByRef)
+`, badPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS", badLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(badPath), "ByRefRankBad must fail compilation. Log:\n$badLog")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func UserGenericInference_ByRefExtensionOverloads_FiltersUnrelatedReceiverTypes() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-byref-ext-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "ByRefExtGood.dll")
+            let goodLog = Compile(tempDir, "ByRefExtGood.gs", `package ByRefExtGood
+import System
+import NonGenericNullabilityControl
+
+func RunRef[R](ref seed int32, f (ref int32) -> R) R -> f(&seed)
+
+let alpha = AlphaReceiver()
+var n = 5
+let r1 string? = RunRef(&n, alpha.ReadRefExt)
+var z = -1
+let r2 string? = RunRef(&z, alpha.ReadRefExt)
+Console.WriteLine((r1 ?? "<nil>") + "|" + (r2 ?? "<nil>") + "|" + n.ToString())
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "ByRefExtGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "ByRefExtGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"alpha:6|<nil>|6"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "ByRefExtBad.dll")
+            let badLog = Compile(tempDir, "ByRefExtBad.gs", `package ByRefExtBad
+import System
+import NonGenericNullabilityControl
+
+func RunRef[R](ref seed int32, f (ref int32) -> R) R -> f(&seed)
+
+let alpha = AlphaReceiver()
+var n = 5
+let bad string = RunRef(&n, alpha.ReadRefExt)
+`, badPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS", badLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(badPath), "ByRefExtBad must fail compilation. Log:\n$badLog")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -3327,6 +3641,18 @@ public sealed class PlainHolder
         return value > 10 ? "ref:" + value : null;
     }
 
+    public string? PickByRef(ref int value, string text)
+    {
+        value += 1;
+        return text == "skip" ? null : "str:" + value + ":" + text;
+    }
+
+    public string? PickByRef(ref int value, object obj)
+    {
+        value += 100;
+        return "obj:" + value;
+    }
+
     public void AcceptNonNull(string value) { }
 
     public void HandleInstanceNonNull(string value)
@@ -3364,6 +3690,25 @@ public sealed class InterfaceHandler : IHandler
     public int Hits;
 
     public void Handle(string value) => Hits += value.Length;
+}
+
+public sealed class AlphaReceiver { }
+
+public sealed class BetaReceiver { }
+
+public static class ByRefReceiverExtensions
+{
+    public static string? ReadRefExt(this AlphaReceiver receiver, ref int value)
+    {
+        value += 1;
+        return value > 0 ? "alpha:" + value : null;
+    }
+
+    public static string? ReadRefExt(this BetaReceiver receiver, ref int value)
+    {
+        value += 100;
+        return "beta:" + value;
+    }
 }
 
 public class ReimplBase : IHandler
@@ -3593,6 +3938,15 @@ public class NestedOwnerBase
 public class ObliviousProtectedBase
 {
     protected string Echo(object value) => value?.ToString() == "RETURN_NULL" ? null : "echo:" + value;
+}
+
+public static class ObliviousActionExtensions
+{
+    public static string RunAction(this System.Action action)
+    {
+        action();
+        return "ok";
+    }
 }
 `
 

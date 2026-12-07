@@ -301,6 +301,28 @@ internal partial class OverloadResolver {
                 if candidateParams.Length != closedInputs.Length + offset {
                     continue
                 }
+                if closesExtensionReceiver {
+                    let receiverParam = candidateParams[0]
+                    if RefCapabilities.GetParameterRefKind(receiverParam) != RefKind.None ||
+                        ClrOverloadResolution.ClassifyImplicit(
+                        receiverParam.ParameterType,
+                        resolutionArguments[0]
+                    ) == ClrOverloadResolution
+                        .ImplicitConversionKind
+                        .None ||
+                        !ConversionClassifier.IsClrMethodGroupInputSlotCompatible(
+                        candidate,
+                        0,
+                        default(ImmutableArray[TypeSymbol?]),
+                        declaringOwnerType,
+                        closesExtensionReceiver,
+                        group.Receiver?.Type,
+                        closedInputArray,
+                        targetParameterRefKinds
+                    ) {
+                        continue
+                    }
+                }
                 var matches = true
                 for var i = 0; i < closedInputs.Length; i++ {
                     let param = candidateParams[i + offset]
@@ -323,6 +345,14 @@ internal partial class OverloadResolver {
                             matches = false
                             break
                         }
+                    } else if ClrOverloadResolution.ClassifyImplicit(
+                        param.ParameterType,
+                        resolutionArguments[i + offset]
+                    ) == ClrOverloadResolution
+                        .ImplicitConversionKind
+                        .None {
+                        matches = false
+                        break
                     }
                     if !ConversionClassifier.IsClrMethodGroupInputSlotCompatible(
                         candidate,
@@ -344,6 +374,36 @@ internal partial class OverloadResolver {
             }
             if matching.Count == 1 {
                 best = matching[0]
+            } else if matching.Count > 1 {
+                let byRefResolutionArgs = [resolutionArguments.Length]Type
+                for var i = 0; i < resolutionArguments.Length; i++ {
+                    byRefResolutionArgs[i] = resolutionArguments[i]
+                }
+                for var i = 0; i < closedInputs.Length; i++ {
+                    let expectedRefKind = if !targetParameterRefKinds.IsDefault && i < targetParameterRefKinds.Length {
+                        targetParameterRefKinds[i]
+                    } else if closedInputs[i] is ByRefTypeSymbol {
+                        RefKind.Ref
+                    } else {
+                        RefKind.None
+                    }
+                    if expectedRefKind != RefKind.None && !byRefResolutionArgs[i + offset].IsByRef {
+                        byRefResolutionArgs[i + offset] = byRefResolutionArgs[i + offset].MakeByRefType()
+                    }
+                }
+                best = ClrOverloadResolution.Resolve(
+                    matching,
+                    byRefResolutionArgs,
+                    projectTypeArgument: binderCtx.References?.MapClrTypeToReferences,
+                    symbolicArgTypes: symbolicMethodGroupArgs,
+                    trailingParameterCountToIgnore: (candidate MethodBase) -> if candidate is MethodInfo method &&
+                        ImportedFunctionSymbol.HasHiddenContextParameter(method) {
+                        1
+                    } else {
+                        0
+                    }
+                )
+                    .Best
             }
         } else {
             // #835/#3753: `IsSameAs` rather than reference identity — the

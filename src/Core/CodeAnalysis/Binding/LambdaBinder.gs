@@ -2271,6 +2271,7 @@ internal class LambdaBinder {
             } else {
                 0
             }
+            let emitNilChecks = NullabilityOptions.PlatformNilChecksEnabled
             for var i = 0; i < builtObservableParams.Length &&
                 i +
                 hiddenParamCount < literal.Function.Parameters.Length; i++ {
@@ -2279,7 +2280,8 @@ internal class LambdaBinder {
                     allTransparent = false
                     break
                 }
-                let extra = Conversion.Classify(builtObservableParams[i].Type, srcParamType).RequiresPlatformNilCheck
+                let extra = emitNilChecks && Conversion.Classify(builtObservableParams[i].Type, srcParamType)
+                    .RequiresPlatformNilCheck
                 anyExtraNilCheck |= extra
                 extraFlags.Add(
                     if extra {
@@ -2293,7 +2295,7 @@ internal class LambdaBinder {
                 if !IsRuntimeTransparentSlot(literal.Function.Type, adapterResultType) {
                     allTransparent = false
                 }
-                Conversion.Classify(literal.Function.Type, adapterResultType).RequiresPlatformNilCheck
+                emitNilChecks && Conversion.Classify(literal.Function.Type, adapterResultType).RequiresPlatformNilCheck
             } else {
                 false
             }
@@ -2956,7 +2958,9 @@ internal class LambdaBinder {
                 canonicalAdapterKey = string.Join("|", keyParts)
                 canonicalMethodTypeArgs = referencedMethodTps.ToImmutableArray()
             }
-            let retNilCheck = if methodReturnType != TypeSymbol.Void &&
+            let emitNilChecks = NullabilityOptions.PlatformNilChecksEnabled
+            let retNilCheck = if emitNilChecks &&
+                methodReturnType != TypeSymbol.Void &&
                 returnRefKind == RefKind.None &&
                 targetFunctionType.ReturnType != TypeSymbol.Void &&
                 Conversion.Classify(methodReturnType, targetFunctionType.ReturnType).RequiresPlatformNilCheck {
@@ -2967,7 +2971,7 @@ internal class LambdaBinder {
             let paramNilChecks = List[string](targetFunctionType.ParameterTypes.Length)
             for var i = 0; i < targetFunctionType.ParameterTypes.Length; i++ {
                 let pRefKind = methodRefKinds[i + parameterOffset]
-                let pNeedsCheck = pRefKind == RefKind.None && Conversion.Classify(
+                let pNeedsCheck = emitNilChecks && pRefKind == RefKind.None && Conversion.Classify(
                     targetFunctionType.ParameterTypes[i],
                     GetAdaptedParameterType(i + parameterOffset, methodParameters[i + parameterOffset])
                 )
@@ -2978,25 +2982,13 @@ internal class LambdaBinder {
             if innerParam != nil && innerDelegateType != nil {
                 runtimeInternContractKey = "I|$contractSlots"
             } else if method.IsStatic && !method.IsGenericMethodDefinition {
-                if staticContainerOwner != nil || method.IsGenericMethod {
-                    runtimeInternStaticMethod = method
-                    runtimeInternStaticOwner = staticContainerOwner
-                    runtimeInternStaticMethodArgs = group.SymbolicMethodTypeArguments
-                    runtimeInternContractKey = "SM|${if closesStaticReceiver { "CS1" } else { "CS0" }}|$contractSlots"
-                } else {
-                    let staticParts = List[string]{
-                        "S",
-                        FormatClrTypeKey(method.DeclaringType),
-                        "${method.Name}#${method.MetadataToken}",
-                        if closesStaticReceiver {
-                            "CS1"
-                        } else {
-                            "CS0"
-                        },
-                        contractSlots
-                    }
-                    runtimeInternContractKey = string.Join("|", staticParts)
-                }
+                // Tie every static adapter (generic and non-generic) to its
+                // ALC-scoped runtime MethodInfo so identical assemblies loaded
+                // into distinct AssemblyLoadContexts never merge adapters.
+                runtimeInternStaticMethod = method
+                runtimeInternStaticOwner = staticContainerOwner
+                runtimeInternStaticMethodArgs = group.SymbolicMethodTypeArguments
+                runtimeInternContractKey = "SM|${if closesStaticReceiver { "CS1" } else { "CS0" }}|$contractSlots"
             }
         }
         let adapter BoundExpression = BoundFunctionLiteralExpression(

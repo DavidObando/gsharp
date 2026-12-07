@@ -4453,9 +4453,14 @@ internal class ReflectionMetadataEmitter {
             let strEqualsRef = this.memberRefs.GetMethodReference(
                 stringType.GetMethod("Equals", []Type{stringType, stringType})!!
             )
+            let stringComparisonType = this.emitCtx.References.GetCoreType("System.StringComparison")
+            let strStartsWithRef = this.memberRefs.GetMethodReference(
+                stringType.GetMethod("StartsWith", []Type{stringType, stringComparisonType})!!
+            )
+            let innerPrefixStr = metadata.GetOrAddUserString("I|")
 
             let aLocalsBlob = BlobBuilder()
-            let aLocalsEncoder = BlobEncoder(aLocalsBlob).LocalVariableSignature(12)
+            let aLocalsEncoder = BlobEncoder(aLocalsBlob).LocalVariableSignature(13)
             aLocalsEncoder.AddVariable().Type().Object() // 0: target (adapted.Target)
             aLocalsEncoder.AddVariable().Type().Object() // 1: key
             this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), listKvpType) // 2: list
@@ -4468,10 +4473,12 @@ internal class ReflectionMetadataEmitter {
             aLocalsEncoder.AddVariable().Type().Object() // 9: existingTarget
             this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), delegateType) // 10: existingDel
             this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), delegateType) // 11: targetDel
+            aLocalsEncoder.AddVariable().Type().Boolean() // 12: isCompilerInner
             let aLocalsSig = metadata.AddStandaloneSignature(metadata.GetOrAddBlob(aLocalsBlob))
 
             let aControlFlow = ControlFlowBuilder()
             let ail = InstructionEncoder(BlobBuilder(), aControlFlow)
+            let aPopAndUseTarget = ail.DefineLabel()
             let aUseTargetAsKey = ail.DefineLabel()
             let aCheckNullKey = ail.DefineLabel()
             let aHaveKey = ail.DefineLabel()
@@ -4488,21 +4495,31 @@ internal class ReflectionMetadataEmitter {
             let aSkipExit = ail.DefineLabel()
             let aDone = ail.DefineLabel()
 
+            ail.LoadArgument(2)
+            ail.LoadString(innerPrefixStr)
+            ail.LoadConstantI4(cast[int32](StringComparison.Ordinal))
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(strStartsWithRef)
+            ail.StoreLocal(12)
+
             ail.LoadArgument(0)
             ail.OpCode(ILOpCode.Callvirt)
             ail.Token(getTargetRef)
             ail.StoreLocal(0)
+            ail.LoadLocal(12)
+            ail.Branch(ILOpCode.Brfalse, aUseTargetAsKey)
             ail.LoadLocal(0)
             ail.OpCode(ILOpCode.Isinst)
             ail.Token(delegateTypeRef)
             ail.OpCode(ILOpCode.Dup)
-            ail.Branch(ILOpCode.Brfalse, aUseTargetAsKey)
+            ail.Branch(ILOpCode.Brfalse, aPopAndUseTarget)
             ail.OpCode(ILOpCode.Callvirt)
             ail.Token(getTargetRef)
             ail.StoreLocal(1)
             ail.Branch(ILOpCode.Br, aCheckNullKey)
-            ail.MarkLabel(aUseTargetAsKey)
+            ail.MarkLabel(aPopAndUseTarget)
             ail.OpCode(ILOpCode.Pop)
+            ail.MarkLabel(aUseTargetAsKey)
             ail.LoadLocal(0)
             ail.StoreLocal(1)
             ail.MarkLabel(aCheckNullKey)
@@ -4570,6 +4587,8 @@ internal class ReflectionMetadataEmitter {
             ail.LoadLocal(9)
             ail.LoadLocal(0)
             ail.Branch(ILOpCode.Beq, aTargetMatched)
+            ail.LoadLocal(12)
+            ail.Branch(ILOpCode.Brfalse, aLoopStep)
             ail.LoadLocal(9)
             ail.OpCode(ILOpCode.Isinst)
             ail.Token(delegateTypeRef)
