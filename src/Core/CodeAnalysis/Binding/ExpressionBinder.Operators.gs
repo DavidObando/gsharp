@@ -946,11 +946,7 @@ internal partial class ExpressionBinder {
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
                 return BoundErrorExpression(syntax)
             }
-            Diagnostics.ReportConditionalNoCommonResultType(
-                syntax.Location,
-                whenTrue.Type?.Name ?? "?",
-                whenFalse.Type?.Name ?? "?"
-            )
+            ReportConditionalNoCommonResultTypeAtCut(syntax, whenTrue.Type?.Name ?? "?", whenFalse.Type?.Name ?? "?")
             return FailedConditional(condition, whenTrue, whenFalse)
         }
         RestoreExpressionNarrowingFrames(thenExit)
@@ -1013,7 +1009,7 @@ internal partial class ExpressionBinder {
         // exactly as the equivalent block body's if statement is.
         let elseSyntax = syntax.ElseExpression
         if elseSyntax == nil && !canBeVoid {
-            Diagnostics.ReportIfExpressionMissingElse(syntax.IfKeyword.Location)
+            ReportIfExpressionMissingElseAtCut(syntax, syntax.IfKeyword)
             return BoundErrorExpression(nil)
         }
         if syntax.Initializer is not StatementSyntax initializer {
@@ -1163,11 +1159,7 @@ internal partial class ExpressionBinder {
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
                 return BoundErrorExpression(syntax)
             }
-            Diagnostics.ReportConditionalNoCommonResultType(
-                syntax.Location,
-                whenTrue.Type?.Name ?? "?",
-                whenFalse.Type?.Name ?? "?"
-            )
+            ReportConditionalNoCommonResultTypeAtCut(syntax, whenTrue.Type?.Name ?? "?", whenFalse.Type?.Name ?? "?")
             return FailedConditional(condition, whenTrue, whenFalse)
         }
         RestoreExpressionNarrowingFrames(thenExit)
@@ -1587,8 +1579,30 @@ internal partial class ExpressionBinder {
         if canBeVoid {
             return BoundBlockExpression(syntax, statements, BoundLiteralExpression(syntax, value: 0, TypeSymbol.Void))
         }
+        // ADR-0225 D3: a trailing expression can follow in a block expression that is open at the cut.
+        let pushed = Diagnostics.PushPremiseIf(PrefixBindingContext.IsOpen(syntax), PrefixPremise.RestOfStatement)
         Diagnostics.ReportBlockExpressionMissingTrailingExpression(syntax.CloseBraceToken.Location)
+        Diagnostics.PopPremiseIf(pushed)
         return BoundErrorExpression(nil)
+    }
+
+    // ADR-0225 D3 (#6424): an `else` branch can follow an if-expression or if-let expression that is
+    // open at the cut, is the last construct before the cut, or ends right before a split `else` word.
+    private func ReportIfExpressionMissingElseAtCut(syntax SyntaxNode, ifKeyword SyntaxToken) {
+        let pushed = Diagnostics.PushPremiseIf(
+            PrefixBindingContext.IsOpen(syntax) || PrefixBindingContext.IsLastBeforeCut(syntax) ||
+                PrefixBindingContext.IsFollowedByPartialKeywordAtCut(syntax, "else"),
+            PrefixPremise.RestOfStatement
+        )
+        Diagnostics.ReportIfExpressionMissingElse(ifKeyword.Location)
+        Diagnostics.PopPremiseIf(pushed)
+    }
+
+    // ADR-0225 D3 (#6424): an open else-block or trailing branch can still change its result type.
+    private func ReportConditionalNoCommonResultTypeAtCut(syntax SyntaxNode, trueType string, falseType string) {
+        let pushed = Diagnostics.PushPremiseIf(PrefixBindingContext.IsOpen(syntax), PrefixPremise.RestOfStatement)
+        Diagnostics.ReportConditionalNoCommonResultType(syntax.Location, trueType, falseType)
+        Diagnostics.PopPremiseIf(pushed)
     }
 
     private func BindInBlockExpressionScope(bind() -> BoundExpression) BoundExpression {

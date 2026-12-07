@@ -419,6 +419,12 @@ internal sealed class PrefixCut {
         set;
     }
 
+    /// Gets or sets the span of the source token immediately before (cref:LastToken), or an empty span at 0.
+    internal prop PreviousToken TextSpan {
+        get;
+        set;
+    }
+
     /// Gets or sets a value that tells whether the last source token before the cut is a word (a name,
     /// a keyword or a number) that more text after the cut can extend.
     internal prop LastTokenIsWord bool {
@@ -6503,6 +6509,28 @@ internal shared class PrefixBindingContext {
             current = parent
         }
         return true
+    }
+
+    /// Returns a value that tells whether [`node`](paramref) ends immediately before the last source
+    /// token before the cut, that token ends directly at the cut (no trailing whitespace), and its text
+    /// is a non-empty proper prefix of [`keyword`](paramref) (#6424).
+    /// @param node A syntax node, or `null`.
+    /// @param keyword The expected following keyword, for example `"else"`.
+    /// @returns `true` when completing the split word at the cut supplies [`keyword`](paramref).
+    internal func IsFollowedByPartialKeywordAtCut(node SyntaxNode?, keyword string) bool {
+        if node == nil || node.SyntaxTree.Prefix is not{} cut {
+            return false
+        }
+        let last = cut.LastToken
+        if !cut.LastTokenIsWord ||
+            last.End != cut.Cut ||
+            last.Length == 0 ||
+            last.Length >= keyword.Length ||
+            cut.PreviousToken.Length == 0 ||
+            cut.PreviousToken.End != node.Span.End {
+            return false
+        }
+        return keyword.StartsWith(cut.Text.ToString(last), StringComparison.Ordinal)
     }
 
     /// Returns a value that tells whether [`node`](paramref) or one of its ancestors of kind
