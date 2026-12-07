@@ -1503,7 +1503,7 @@ partial class SemanticModel {
             staticQualifierTypes Dictionary[SyntaxNode, TypeSymbol?]
         ) SemanticModel
             .Index {
-            let partition = if tree.Prefix != nil {
+            let partition = if tree.Prefix != nil && compilation.CanUseTreeIndexFastPath {
                 BuildSingleTreePartitionForPrefix(compilation, tree, program, globalScope)
             } else {
                 GetOrBuildPartition_Locked(compilation, program, globalScope)

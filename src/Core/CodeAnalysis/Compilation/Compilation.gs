@@ -1338,6 +1338,11 @@ open class Compilation : IDisposable {
         return successor
     }
 
+    /// True when this compilation's per-tree declaration index matches its active syntax trees
+    /// (non-fork compilations and body-only forks with mapped tree aliases; false for member-level forks) (#6426).
+    internal prop CanUseTreeIndexFastPath bool -> !isForkCompilation ||
+        (PublishedGlobalScope ?? ReusedGlobalScope)?.HasMappedTreeIndex == true
+
     private func ApplyForkPlan(
         successor Compilation,
         baseScope BoundGlobalScope?,
@@ -1347,15 +1352,16 @@ open class Compilation : IDisposable {
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
         let plan = IncrementalForkPlanner.TryPlan(this, baseScope, oldTrees, newTrees)
         if plan.Succeeded {
+            let hasMappedIndex = plan.ForkGlobalScope?.HasMappedTreeIndex == true
             successor.isForkCompilation = true
-            successor.isBodyOnlyReuse = plan.Report.Kind == IncrementalReuseKind.BodyOnlyReuse
+            successor.isBodyOnlyReuse = plan.Report.Kind == IncrementalReuseKind.BodyOnlyReuse && hasMappedIndex
             successor.ReusedGlobalScope = plan.ForkGlobalScope
             successor.symbolOverlay = plan.Overlay
             successor.DirtyBodyTrees = plan.DirtyTrees
             successor.dirtyBodyMembers = plan.DirtyMembers
             successor.forkBaseCompilation = this
             successor.forkBaseProgram = PublishedBoundProgram
-            if plan.Report.Kind == IncrementalReuseKind.BodyOnlyReuse && baseScope != nil {
+            if successor.isBodyOnlyReuse && baseScope != nil {
                 successor.forkOriginScope = baseScope
                 let originMap = Dictionary[SyntaxTree, SyntaxTree](oldTrees.Length, ReferenceEqualityComparer.Instance)
                 for var i = 0; i < oldTrees.Length; i++ {
@@ -1840,6 +1846,9 @@ open class Compilation : IDisposable {
         }
         if !prefixCompilation.IsActive(node) {
             return true
+        }
+        if !prefixCompilation.CanUseTreeIndexFastPath {
+            return false
         }
         let declarations = prefixCompilation.GetGlobalScope(cancellationToken)
         let treeIndex = declarations.GetOrBuildTreeIndex()

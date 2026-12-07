@@ -627,6 +627,14 @@ class BoundGlobalScope {
         .Volatile
         .Read[GlobalScopeTreeIndex?](&_treeIndex)
 
+    /// True when this scope has a shared per-tree index and fork tree-alias table covering every
+    /// repointed tree (`BuildBodyOnlyPlan`), distinguishing it from member-level forks (#6426).
+    internal prop HasMappedTreeIndex bool -> System
+        .Threading
+        .Volatile
+        .Read[GlobalScopeTreeIndex?](&_treeIndex) != nil &&
+        _treeIndexAliases != nil
+
     internal func AttachSharedTreeIndex(index GlobalScopeTreeIndex, aliases Dictionary[SyntaxTree, SyntaxTree]? = nil) {
         System.Threading.Volatile.Write[GlobalScopeTreeIndex?](&_treeIndex, index)
         _treeIndexAliases = aliases

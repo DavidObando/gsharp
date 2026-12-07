@@ -1799,6 +1799,105 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         }
     }
 
+    /// Guard (#6426 review round 6, findings 1 & 2):
+    /// 1) When `BuildMemberLevelPlan` reports `BodyOnlyReuse` (e.g. changing `C.F` from `return 1` to
+    ///    `return 2` plus adding a trailing newline, with no mapped tree index), delta reuse must NOT
+    ///    run and the fork must rebind `C.F` to emit `return 2` identically to a fresh compilation.
+    /// 2) When a prefix edit adds or changes a class method on a member-level fork (no mapped tree index),
+    ///    both `SemanticModel` (method symbols, expression types, locals) and `OpenConstruct` (`Symbol`
+    ///    and return `ExpectedType`) must match a fresh `BindPrefix`.
+    @Fact
+    func MemberLevelForkWithoutMappedTreeIndex_RebindsChangedBody_AndPreservesPrefixSemanticModelAndOpenConstruct() {
+        // Sub-test A (Finding 1): change `C.F` from `return 1` to `return 2` and add a trailing newline.
+        let src1 = "package MlfP\n\npublic class C {\n    public func F() int32 {\n        return 1\n    }\n}\n"
+        let src2 = "package MlfP\n\npublic class C {\n    public func F() int32 {\n        return 2\n    }\n}\n\n"
+        let t1 = SyntaxTree.Parse(SourceText.From(src1, "c.gs"))
+        let t2 = SyntaxTree.Parse(SourceText.From(src2, "c.gs"))
+        let baseComp = Compilation(t1){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = baseComp.GetDiagnostics()
+
+        let fork = baseComp.Fork(t1, t2)
+        let fresh = Compilation(t2){IsLibrary = true}
+        let forkDiags = fork.GetDiagnostics()
+        let freshDiags = fresh.GetDiagnostics()
+        Assert.Equal(freshDiags.Length, forkDiags.Length)
+
+        let forkPe = MemoryStream()
+        let freshPe = MemoryStream()
+        Assert.True(fork.Emit(forkPe).Success)
+        Assert.True(fresh.Emit(freshPe).Success)
+        Assert.Equal(freshPe.ToArray(), forkPe.ToArray())
+
+        // Sub-test B (Finding 2): prefix check 2 adds a new class method so `ReplaceSyntaxTreeCore` creates a
+        // `MemberLevelReuse` fork (no mapped tree index) with `tree.Prefix != nil`. Both `OpenConstruct`
+        // (`Symbol` + return `ExpectedType`) and `SemanticModel` (method, local, expression types) must match fresh.
+        let mBaseSrc = "package MlfPrefix\n\npublic class Widget {\n    public func Existing() int32 {\n        return 1\n    }\n}\n"
+        let mAddedSrc = "package MlfPrefix\n\npublic class Widget {\n    public func Existing() int32 {\n        return 1\n    }\n\n    public func Added(n int32) string {\n        let localVal = n + 1\n        return localVal.ToString()\n    }\n}\n"
+        let mBaseTree = SyntaxTree.Parse(SourceText.From(mBaseSrc, "widget.gs"))
+        let mAddedTree = SyntaxTree.Parse(SourceText.From(mAddedSrc, "widget.gs"))
+        let mBaseComp = Compilation(mBaseTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = mBaseComp.GetDiagnostics()
+
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, includeScope: true)
+        let cut1 = mBaseSrc.IndexOf("return 1", StringComparison.Ordinal) + "return 1".Length
+        let t1Base = SyntaxTree.Parse(SourceText.From(mBaseSrc, "widget.gs"))
+        let r1 = mBaseComp.Fork(mBaseTree, t1Base).BindPrefix(t1Base, cut1, options)
+
+        let mFork = mBaseComp.Fork(mBaseTree, mAddedTree)
+        let cutAfterLocal = mAddedSrc.IndexOf("let localVal = n + 1", StringComparison.Ordinal) +
+            "let localVal = n + 1".Length
+        let forkRes = mFork.BindPrefix(mAddedTree, cutAfterLocal, options, r1, CancellationToken.None)
+        let freshRes = Compilation(mAddedTree){IsLibrary = true}.BindPrefix(mAddedTree, cutAfterLocal, options)
+
+        let mReport = Assert.IsType[IncrementalReuseReport](forkRes.Compilation.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, mReport.Kind)
+
+        // OpenConstruct must preserve the new method symbol and its return type (`string`).
+        Assert.Equal(DescribeResult(freshRes), DescribeResult(forkRes))
+        Assert.Contains(
+            forkRes.OpenConstructs,
+            (o OpenConstruct) -> o.Symbol?.Name == "Added" && o.ExpectedType?.Name == "string"
+        )
+        Assert.Contains(forkRes.Scope, (s Symbol) -> s.Name == "localVal")
+
+        // SemanticModel on the member-level fork prefix tree must resolve method, local, and expression types.
+        let forkModel = forkRes.Compilation.GetSemanticModel(forkRes.SyntaxTree)
+        let addedDecl = forkRes
+            .SyntaxTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Added")
+        Assert.Equal("Added", forkModel.GetDeclaredSymbol(addedDecl)?.Name)
+        let localDecl = addedDecl.DescendantNodes().OfType[VariableDeclarationSyntax]().First()
+        Assert.Equal("localVal", forkModel.GetDeclaredSymbol(localDecl)?.Name)
+        Assert.Equal("int32", forkModel.GetTypeInfo(localDecl.Initializer!!).Type?.Name)
+
+        // Also verify includeScope: false so TryLookupOpenConstructSymbolFast's fast-path guard is exercised directly.
+        let optionsNoScope = PrefixBindOptions(PrefixRemainder.KeepDeclarations, includeScope: false)
+        let t1NoScope = SyntaxTree.Parse(SourceText.From(mBaseSrc, "widget.gs"))
+        let r1NoScope = mBaseComp.Fork(mBaseTree, t1NoScope).BindPrefix(t1NoScope, cut1, optionsNoScope)
+        let forkResNoScope = mFork.BindPrefix(
+            mAddedTree,
+            cutAfterLocal,
+            optionsNoScope,
+            r1NoScope,
+            CancellationToken.None
+        )
+        let freshResNoScope = Compilation(mAddedTree){IsLibrary = true}.BindPrefix(
+            mAddedTree,
+            cutAfterLocal,
+            optionsNoScope
+        )
+        let mReportNoScope = Assert.IsType[IncrementalReuseReport](forkResNoScope.Compilation.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, mReportNoScope.Kind)
+        Assert.Equal(DescribeResult(freshResNoScope), DescribeResult(forkResNoScope))
+        Assert.Contains(
+            forkResNoScope.OpenConstructs,
+            (o OpenConstruct) -> o.Symbol?.Name == "Added" && o.ExpectedType?.Name == "string"
+        )
+    }
+
     private func DescribeResult(result PrefixBindResult) string {
         let sb = StringBuilder()
         sb.Append("D=").Append(result.Diagnostics.Length).Append('\n')
