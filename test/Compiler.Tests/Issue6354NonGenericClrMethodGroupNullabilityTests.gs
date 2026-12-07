@@ -2498,6 +2498,260 @@ Console.WriteLine(
         }
     }
 
+    @Fact
+    func LinqSelect_PathGetDirectoryName_InfersNullableResultAndOfTypeFiltersNulls() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_getdir_").FullName
+        try {
+            let exePath = Path.Combine(tempDir, "SelectGetDir.dll")
+            let log = Compile(tempDir, "SelectGetDir.gs", `package P
+import System
+import System.Collections.Generic
+import System.IO
+import System.Linq
+
+let paths = Dictionary[string, int32]()
+paths["/"] = 1
+paths["/alpha/beta.gs"] = 2
+let dirs IEnumerable[string] = paths.Keys
+    .Select(Path.GetDirectoryName)
+    .OfType[string]()
+let list = dirs.ToList()
+Console.WriteLine("count:" + list.Count.ToString())
+for d in list {
+    Console.WriteLine("dir:" + d.Replace('\\', '/'))
+}
+`, exePath, "/target:exe")
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "SelectGetDir must compile. Log:\n$log")
+            IlVerifier.Verify(exePath)
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "SelectGetDir must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"count:1", "dir:/alpha"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func LinqSelect_PathGetFileNameWithoutExtension_NarrowsNonNullInputViaNotNullIfNotNull() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_fname_").FullName
+        try {
+            let exePath = Path.Combine(tempDir, "SelectFileName.dll")
+            let log = Compile(tempDir, "SelectFileName.gs", `package P
+import System
+import System.Collections.Generic
+import System.IO
+import System.Linq
+
+let files = []string{"/a/Core.gs", "/b/Binder.gs"}
+let names IEnumerable[string] = files.Select(Path.GetFileNameWithoutExtension)
+for n in names {
+    Console.WriteLine("name:" + n)
+}
+`, exePath, "/target:exe")
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "SelectFileName must compile. Log:\n$log")
+            IlVerifier.Verify(exePath)
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "SelectFileName must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"name:Core", "name:Binder"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func LinqSelect_PathGetFileNameWithoutExtension_NullableInputStaysNullableAndRejectsNonNullSink() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_fnamenull_").FullName
+        try {
+            let badPath = Path.Combine(tempDir, "BadNullableSelect.dll")
+            let badLog = Compile(tempDir, "BadNullableSelect.gs", `package P
+import System.Collections.Generic
+import System.IO
+import System.Linq
+
+let files = []string?{"/a/Core.gs", nil}
+let bad IEnumerable[string] = files.Select(Path.GetFileNameWithoutExtension)
+`, badPath, "/target:exe")
+            Assert.Contains("error GS0155:", badLog, StringComparison.Ordinal)
+            Assert.False(
+                File.Exists(badPath),
+                "Nullable input Select(Path.GetFileNameWithoutExtension) must not assign to IEnumerable[string]."
+            )
+
+            let goodPath = Path.Combine(tempDir, "GoodNullableSelect.dll")
+            let goodLog = Compile(tempDir, "GoodNullableSelect.gs", `package P
+import System
+import System.Collections.Generic
+import System.IO
+import System.Linq
+
+let files = []string?{"/a/Core.gs", nil}
+let names IEnumerable[string?] = files.Select(Path.GetFileNameWithoutExtension)
+for n in names {
+    Console.WriteLine(n ?? "<nil>")
+}
+`, goodPath, "/target:exe")
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "GoodNullableSelect must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath)
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "GoodNullableSelect must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"Core", "<nil>"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func DirectMethodGroup_NotNullIfNotNull_AcceptsNonNullAndRejectsNullableAndObliviousInput() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_ninn_dir_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "DirectNinnGood.dll")
+            let goodLog = Compile(tempDir, "DirectNinnGood.gs", `package P
+import System
+import System.IO
+
+let fn Func[string, string] = Path.GetFileNameWithoutExtension
+let widen Func[string, string?] = Path.GetFileNameWithoutExtension
+Console.WriteLine(fn("/tmp/demo.gs"))
+Console.WriteLine(widen("/tmp/other.gs") ?? "<nil>")
+`, goodPath, "/target:exe")
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "DirectNinnGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath)
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "DirectNinnGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"demo", "other"}, SplitLines(output))
+
+            let badNullablePath = Path.Combine(tempDir, "DirectNinnBadNull.dll")
+            let badNullableLog = Compile(tempDir, "DirectNinnBadNull.gs", `package P
+import System
+import System.IO
+
+let bad Func[string?, string] = Path.GetFileNameWithoutExtension
+`, badNullablePath, "/target:exe")
+            Assert.Contains("error GS0218:", badNullableLog, StringComparison.Ordinal)
+            Assert.False(
+                File.Exists(badNullablePath),
+                "Func[string?, string] = Path.GetFileNameWithoutExtension must be rejected."
+            )
+
+            // An oblivious (string!) element in List[string!] may be null at runtime and
+            // Path.GetFileNameWithoutExtension accepts string? without throwing, so narrowing
+            // TResult to non-null string would leak null into IEnumerable[string].
+            let badOblivPath = Path.Combine(tempDir, "DirectNinnBadObliv.dll")
+            let badOblivLog = Compile(tempDir, "DirectNinnBadObliv.gs", `package P
+import System.Collections.Generic
+import System.IO
+import System.Linq
+import ObliviousNonGenericControl
+
+let badObliv IEnumerable[string] = LegacyApi.GetLegacyList().Select(Path.GetFileNameWithoutExtension)
+`, badOblivPath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.Contains("error GS0155:", badOblivLog, StringComparison.Ordinal)
+            Assert.False(
+                File.Exists(badOblivPath),
+                "Oblivious-input Select(Path.GetFileNameWithoutExtension) must not narrow to IEnumerable[string]."
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ReducedExtensionMethodGroup_NotNullIfNotNull_NarrowsNonNullReceiverAndRejectsNullableReceiver() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_extninn_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "ExtNinnGood.dll")
+            let goodLog = Compile(tempDir, "ExtNinnGood.gs", `package P
+import System
+import NonGenericNullabilityControl
+
+let ok Func[string] = "hi".ConditionalEcho
+let maybe string? = nil
+let okNull Func[string?] = maybe.ConditionalEcho
+Console.WriteLine(ok())
+Console.WriteLine(okNull() ?? "<nil>")
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "ExtNinnGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "ExtNinnGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"echo:hi", "<nil>"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "ExtNinnBad.dll")
+            let badLog = Compile(tempDir, "ExtNinnBad.gs", `package P
+import System
+import NonGenericNullabilityControl
+
+let maybe string? = nil
+let bad Func[string] = maybe.ConditionalEcho
+`, badPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS0218:", badLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(badPath), "Nullable receiver must not satisfy [NotNullIfNotNull] non-null return.")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func LinqSelect_InstanceClrMethodGroupReturningNullable_InfersNullableSequenceAndUserGenericMapMatches() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_instsel_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "InstSelectGood.dll")
+            let goodLog = Compile(tempDir, "InstSelectGood.gs", `package P
+import System
+import System.Collections.Generic
+import System.Linq
+import NonGenericNullabilityControl
+
+func UserMap[T, R](xs IEnumerable[T], f (T) -> R) IEnumerable[R] {
+    let outList = List[R]()
+    for x in xs {
+        outList.Add(f(x))
+    }
+    return outList
+}
+
+let h = PlainHolder()
+let input = []string{"a", "skip", "b"}
+let clrSeq IEnumerable[string] = input.Select(h.MaybeTransform).OfType[string]()
+let userSeq IEnumerable[string] = UserMap(input, h.MaybeTransform).OfType[string]()
+Console.WriteLine("clr:" + string.Join(",", clrSeq))
+Console.WriteLine("usr:" + string.Join(",", userSeq))
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "InstSelectGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "InstSelectGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"clr:ok:a,ok:b", "usr:ok:a,ok:b"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "InstSelectBad.dll")
+            let badLog = Compile(tempDir, "InstSelectBad.gs", `package P
+import System.Collections.Generic
+import System.Linq
+import NonGenericNullabilityControl
+
+let h = PlainHolder()
+let input = []string{"a", "skip"}
+let bad IEnumerable[string] = input.Select(h.MaybeTransform)
+`, badPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS0155:", badLog, StringComparison.Ordinal)
+            Assert.False(
+                File.Exists(badPath),
+                "Instance nullable method group in Select must infer IEnumerable[string?], rejecting IEnumerable[string]."
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -2687,6 +2941,9 @@ public static class Api
 public static class StringExtensions
 {
     public static string? MaybeSuffix(this string value) => null;
+
+    [return: NotNullIfNotNull(nameof(self))]
+    public static string? ConditionalEcho(this string? self) => self == null ? null : "echo:" + self;
 }
 
 public sealed class PlainHolder
@@ -2704,6 +2961,8 @@ public sealed class PlainHolder
     public static PlainHolder Make(string tag) => new PlainHolder(tag);
 
     public string? GetMaybe() => null;
+
+    public string? MaybeTransform(string value) => value == "skip" ? null : "ok:" + value;
 
     public void AcceptNonNull(string value) { }
 

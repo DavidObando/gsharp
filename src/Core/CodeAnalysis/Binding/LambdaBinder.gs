@@ -2428,7 +2428,7 @@ internal class LambdaBinder {
             }
             return paramType
         }
-        let methodReturnType = if method.ReturnType.IsSameAs(typeof(Void)) {
+        let declaredMethodReturnType = if method.ReturnType.IsSameAs(typeof(Void)) {
             TypeSymbol.Void
         } else if openMethodForSymbolic != nil {
             if declaringOwnerType != nil {
@@ -2447,6 +2447,22 @@ internal class LambdaBinder {
             ClrNullability.GetReturnTypeSymbol(method)
         }
         let returnRefKind = RefCapabilities.GetReturnRefKind(method)
+        let methodReturnType = if returnRefKind == RefKind.None && declaredMethodReturnType != TypeSymbol.Void {
+            ConditionalReturnNarrowing.ApplyForParameterTypes(
+                method,
+                ConditionalReturnNarrowing.BuildMethodGroupInputTypes(
+                    if closesStaticReceiver {
+                        group.Receiver?.Type
+                    } else {
+                        default(TypeSymbol?)
+                    },
+                    targetFunctionType.ParameterTypes
+                ),
+                declaredMethodReturnType
+            )
+        } else {
+            declaredMethodReturnType
+        }
         var requiresPlatformNilCheck = false
         if closesStaticReceiver && group.Receiver is {} staticReceiver && methodParameters.Length > 0 {
             let receiverTargetType = GetAdaptedParameterType(0, methodParameters[0])

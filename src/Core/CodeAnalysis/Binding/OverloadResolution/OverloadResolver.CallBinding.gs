@@ -105,20 +105,54 @@ internal partial class OverloadResolver {
             if method == nil || method.ContainsGenericParameters {
                 return false
             }
-            // ADR-0193 Phase 2: read through the funnel, then taken bare. A
-            // method group's signature feeds type inference, which has always
-            // seen the erased shapes here; inferring from the declared
-            // nullability instead is a Phase 4 change (issue #4363).
+            let declaringOwnerType TypeSymbol? = if parameterOffset == 0 {
+                let rawOwner = clrGroup.Receiver?.Type ?? clrGroup.DeclaringTypeSymbol
+                if rawOwner is ByRefTypeSymbol byRefOwner {
+                    byRefOwner.PointeeType
+                } else {
+                    rawOwner
+                }
+            } else {
+                default(TypeSymbol?)
+            }
             let methodParameters = ImportedFunctionSymbol.GetLogicalParameters(method, out _)
             parameters = [delegateArity]TypeSymbol
             for var i = 0; i < parameters!!.Length; i++ {
-                parameters!![i] = ClrNullability.GetParameterTypeSymbol(methodParameters[i + parameterOffset])
-                    .StripToBareShape()
+                let paramIndex = i + parameterOffset
+                var paramType = if declaringOwnerType != nil {
+                    MemberLookup.GetClrMethodParameterTypeSymbol(declaringOwnerType, method, paramIndex)
+                } else {
+                    ClrNullability.GetParameterTypeSymbol(methodParameters[paramIndex])
+                }
+                if !methodParameters[paramIndex].ParameterType.IsByRef && ClrNullability.HasAllowNull(
+                    methodParameters[paramIndex]
+                ) {
+                    paramType = NullabilityImportRule.ApplyAllowNullInput(paramType)
+                }
+                parameters!![i] = paramType
             }
-            returnType = if method.ReturnType.IsSameAs(typeof(Void)) {
+            let declaredReturn = if method.ReturnType.IsSameAs(typeof(Void)) {
                 TypeSymbol.Void
+            } else if declaringOwnerType != nil {
+                MemberLookup.GetClrMethodReturnTypeSymbol(declaringOwnerType, method)
             } else {
-                ClrNullability.GetReturnTypeSymbol(method).StripToBareShape()
+                ClrNullability.GetReturnTypeSymbol(method)
+            }
+            returnType = if declaredReturn != TypeSymbol.Void && !method.ReturnType.IsByRef {
+                ConditionalReturnNarrowing.ApplyForParameterTypes(
+                    method,
+                    ConditionalReturnNarrowing.BuildMethodGroupInputTypes(
+                        if parameterOffset == 1 {
+                            clrGroup.Receiver?.Type
+                        } else {
+                            default(TypeSymbol?)
+                        },
+                        ImmutableArray.CreateRange[TypeSymbol](parameters!!)
+                    ),
+                    declaredReturn
+                )
+            } else {
+                declaredReturn
             }
             return true
         }
@@ -236,9 +270,37 @@ internal partial class OverloadResolver {
             best.ReturnType.IsSameAs(typeof(Void)) {
             return nil
         }
-        // ADR-0193 Phase 2: read through the funnel and taken bare, as the
-        // method-group signature above is.
-        return ClrNullability.GetReturnTypeSymbol(best).StripToBareShape()
+        let declaringOwnerType TypeSymbol? = if !closesExtensionReceiver {
+            let rawOwner = group.Receiver?.Type ?? group.DeclaringTypeSymbol
+            if rawOwner is ByRefTypeSymbol byRefOwner {
+                byRefOwner.PointeeType
+            } else {
+                rawOwner
+            }
+        } else {
+            default(TypeSymbol?)
+        }
+        let declaredReturn = if declaringOwnerType != nil {
+            MemberLookup.GetClrMethodReturnTypeSymbol(declaringOwnerType, best)
+        } else {
+            ClrNullability.GetReturnTypeSymbol(best)
+        }
+        return if !best.ReturnType.IsByRef {
+            ConditionalReturnNarrowing.ApplyForParameterTypes(
+                best,
+                ConditionalReturnNarrowing.BuildMethodGroupInputTypes(
+                    if closesExtensionReceiver {
+                        group.Receiver?.Type
+                    } else {
+                        default(TypeSymbol?)
+                    },
+                    ImmutableArray.CreateRange[TypeSymbol](closedInputs)
+                ),
+                declaredReturn
+            )
+        } else {
+            declaredReturn
+        }
     }
 
     private func TryResolveImplicitInheritedTypeArguments(

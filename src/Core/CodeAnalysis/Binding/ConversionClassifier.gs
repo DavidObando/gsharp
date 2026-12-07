@@ -2645,7 +2645,11 @@ internal class ConversionClassifier {
                     // Invoke signature, the same way it already does for a
                     // user-defined generic function's method-group argument.
                     let isMethodGroupTarget = (argument is BoundMethodGroupExpression or BoundClrMethodGroupExpression)
-                    var effectiveTargetType = targetType
+                    var effectiveTargetType = if isMethodGroupTarget {
+                        rejectionTargetType
+                    } else {
+                        targetType
+                    }
                     var parameterConversion = Conversion.Classify(argument.Type, effectiveTargetType)
                     if !parameterConversion.Exists && !object.ReferenceEquals(
                         rejectionTargetType,
@@ -3612,7 +3616,20 @@ internal class ConversionClassifier {
                                 resolvedMethod = nil
                             }
                         } else {
-                            if !IsSlotConversionSafe(symbolicReturn, targetFunctionForSymbols.ReturnType) {
+                            let effectiveInputTypes = ConditionalReturnNarrowing.BuildMethodGroupInputTypes(
+                                if closesExtensionReceiver {
+                                    group.Receiver?.Type
+                                } else {
+                                    default(TypeSymbol?)
+                                },
+                                targetFunctionForSymbols.ParameterTypes
+                            )
+                            let effectiveReturn = ConditionalReturnNarrowing.ApplyForParameterTypes(
+                                selectedMethod,
+                                effectiveInputTypes,
+                                symbolicReturn
+                            )
+                            if !IsSlotConversionSafe(effectiveReturn, targetFunctionForSymbols.ReturnType) {
                                 resolvedMethod = nil
                             }
                         }

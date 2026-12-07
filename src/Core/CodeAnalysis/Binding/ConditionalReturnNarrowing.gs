@@ -97,6 +97,88 @@ internal shared class ConditionalReturnNarrowing {
         return declaredReturn
     }
 
+    /// Builds the method-parameter-order input type vector for a CLR method group
+    /// (prepending the reduced extension receiver type at slot 0 when present).
+    /// @param receiverType The reduced extension receiver's static type, or `nil` for non-extension groups.
+    /// @param delegateParameterTypes The delegate's input parameter types.
+    /// @returns The input types aligned with the CLR method's parameter list.
+    internal func BuildMethodGroupInputTypes(
+        receiverType TypeSymbol?,
+        delegateParameterTypes ImmutableArray[TypeSymbol]
+    ) ImmutableArray[TypeSymbol] {
+        if receiverType == nil {
+            return delegateParameterTypes
+        }
+        let count = 1 +
+            (
+            if delegateParameterTypes.IsDefault {
+                0
+            } else {
+                delegateParameterTypes.Length
+            }
+        )
+        let builder = ImmutableArray.CreateBuilder[TypeSymbol](count)
+        builder.Add(receiverType)
+        if !delegateParameterTypes.IsDefaultOrEmpty {
+            for paramType in delegateParameterTypes {
+                builder.Add(paramType)
+            }
+        }
+        return builder.MoveToImmutable()
+    }
+
+    /// Applies `[return: NotNullIfNotNull]` for an imported method given the
+    /// static input types supplied to its parameters (including the reduced
+    /// extension receiver at slot 0 when present). Unlike direct call-site
+    /// narrowing where a platform-typed argument has already been coerced,
+    /// a `PlatformTypeSymbol` (`T!`) delegate input is NOT treated as proven
+    /// non-null here because the callee parameter may be `T?` and accept `nil`
+    /// without a runtime check.
+    /// @param method The imported method.
+    /// @param inputParameterTypes The static input types in method-parameter order.
+    /// @param declaredReturn The declared (reader-derived) return type.
+    /// @returns The narrowed return type when the post-condition holds; otherwise [`declaredReturn`](paramref).
+    internal func ApplyForParameterTypes(
+        method MethodInfo?,
+        inputParameterTypes ImmutableArray[TypeSymbol],
+        declaredReturn TypeSymbol
+    ) TypeSymbol {
+        if method == nil || declaredReturn is not NullableTypeSymbol nullableReturn {
+            return declaredReturn
+        }
+        if inputParameterTypes.IsDefaultOrEmpty {
+            return declaredReturn
+        }
+        let names = ClrNullability.GetNotNullIfNotNullParameters(method)
+        if names.Count == 0 {
+            return declaredReturn
+        }
+        let parameters = method.GetParameters()
+        for name in names {
+            for var i = 0; i < parameters.Length && i < inputParameterTypes.Length; i++ {
+                if !string.Equals(parameters[i].Name, name, StringComparison.Ordinal) {
+                    continue
+                }
+                if !(parameters[i].IsOut && !parameters[i].IsIn) && IsStrictlyNonNullInputType(inputParameterTypes[i]) {
+                    return nullableReturn.UnderlyingType
+                }
+                break
+            }
+        }
+        return declaredReturn
+    }
+
+    private func IsStrictlyNonNullInputType(type TypeSymbol?) bool {
+        var current = type
+        while current is ByRefTypeSymbol byRef {
+            current = byRef.PointeeType
+        }
+        if current == nil || current == TypeSymbol.Error || current is PlatformTypeSymbol {
+            return false
+        }
+        return Binder.SatisfiesNotNullConstraint(current)
+    }
+
     private func IsKnownNonNull(argument BoundExpression) bool {
         var argument = argument
         if StatementBinder.IsNilLiteral(argument) {
