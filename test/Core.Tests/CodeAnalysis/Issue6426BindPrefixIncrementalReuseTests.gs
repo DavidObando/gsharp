@@ -1520,6 +1520,215 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         Assert.Equal("<>AnonymousType1", reusedType!!.Name)
     }
 
+    /// Guard (#6426 review round 4, findings 1 & 2):
+    /// 1) Early delta bailout (e.g. existing GS0219 elsewhere) disables body reuse when cross-body
+    ///    call-effect dependencies exist so callers never retain obsolete narrowing.
+    /// 2) Adding a call from `Touch` to a pure `Leaf` (summary stays equivalent) still retains the
+    ///    `Leaf -> Touch` edge so a subsequent write in `Leaf` invalidates `Use`.
+    @Fact
+    func EarlyDeltaBailoutAndPureTransitiveCalleeEdge_InvalidateCallersCorrectly() {
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+
+        // Sub-test A (Finding 1): existing GS0219 in another file forces early delta exit before
+        // dependency expansion; editing `Touch` to write `b.Item = nil` must still invalidate `Use`.
+        let refErrSrc = "package EarlyP\n\nref struct BadRef(scoped Data readonly span[byte]) {\n}\n"
+        let useSrc = "package EarlyP\n\nclass Box {\n    var Item string? = nil\n}\n\n" +
+            "func Use(ref s string?, b Box) int32 {\n    if s != nil {\n        Touch(b)\n        return s.Length\n    }\n    return 0\n}\n"
+        let touchPrefix = "package EarlyP\n\nfunc Touch(b Box) {\n"
+        let touchTail = "}\n\nfunc Other(v int32) int32 {\n    let a = v + 1\n    return a\n}\n"
+        let refErrTree = SyntaxTree.Parse(SourceText.From(refErrSrc, "badref.gs"))
+        let useTree = SyntaxTree.Parse(SourceText.From(useSrc, "use.gs"))
+        let baseTouchSrc = touchPrefix + "    let x = 1\n" + touchTail
+        let baseTouchTree = SyntaxTree.Parse(SourceText.From(baseTouchSrc, "touch.gs"))
+        let compA = Compilation(refErrTree, useTree, baseTouchTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = compA.GetDiagnostics()
+
+        let tA1 = SyntaxTree.Parse(SourceText.From(baseTouchSrc, "touch.gs"))
+        let cutA1 = baseTouchSrc.IndexOf("let a = v + 1", StringComparison.Ordinal) + "let a = v + 1".Length
+        let rA1 = compA.Fork(baseTouchTree, tA1).BindPrefix(tA1, cutA1, options)
+        Assert.Contains(rA1.Diagnostics, (d ClassifiedDiagnostic) -> d.Diagnostic.Id == "GS0219")
+        Assert.DoesNotContain(
+            rA1.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+
+        let srcA2 = touchPrefix + "    let x = 1\n    b.Item = nil\n" + touchTail
+        let cutA2 = srcA2.IndexOf("let a = v + 1", StringComparison.Ordinal) + "let a = v + 1".Length
+        let tA2 = SyntaxTree.Parse(SourceText.From(srcA2, "touch.gs"))
+        let forkA2 = compA.Fork(baseTouchTree, tA2)
+        let rA2 = forkA2.BindPrefix(tA2, cutA2, options, rA1, CancellationToken.None)
+        let freshA2 = forkA2.BindPrefix(tA2, cutA2, options)
+        Assert.Equal(DescribeResult(freshA2), DescribeResult(rA2))
+        Assert.Contains(
+            rA2.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+
+        // Sub-test B (Finding 2): Check 2 edits `Touch` to call pure `Leaf` (summary stays empty),
+        // then Check 3 edits `Leaf` to write `b.Item = nil` -> `Use` MUST invalidate via `Leaf -> Touch -> Use`.
+        let chainUseSrc = "package ChainP\n\nclass Box {\n    var Item string? = nil\n}\n\n" +
+            "func Use(ref s string?, b Box) int32 {\n    if s != nil {\n        Touch(b)\n        return s.Length\n    }\n    return 0\n}\n"
+        let chainPrefix = "package ChainP\n\nfunc Touch(b Box) {\n"
+        let chainMid = "}\n\nfunc Leaf(b Box) {\n"
+        let chainTail = "}\n\nfunc Other(v int32) int32 {\n    let a = v + 1\n    return a\n}\n"
+        let chainUseTree = SyntaxTree.Parse(SourceText.From(chainUseSrc, "chain_use.gs"))
+        let chainBaseSrc = chainPrefix + "    let x = 1\n" + chainMid + "    let y = 1\n" + chainTail
+        let chainBaseTree = SyntaxTree.Parse(SourceText.From(chainBaseSrc, "chain_edit.gs"))
+        let compB = Compilation(chainUseTree, chainBaseTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = compB.GetDiagnostics()
+
+        let tB1 = SyntaxTree.Parse(SourceText.From(chainBaseSrc, "chain_edit.gs"))
+        let cutB1 = chainBaseSrc.IndexOf("let a = v + 1", StringComparison.Ordinal) + "let a = v + 1".Length
+        let rB1 = compB.Fork(chainBaseTree, tB1).BindPrefix(tB1, cutB1, options)
+        Assert.DoesNotContain(
+            rB1.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+
+        // Check 2: `Touch` starts calling pure `Leaf(b)` — summary unchanged, `Leaf -> Touch` edge recorded.
+        let srcB2 = chainPrefix + "    Leaf(b)\n" + chainMid + "    let y = 1\n" + chainTail
+        let cutB2 = srcB2.IndexOf("let a = v + 1", StringComparison.Ordinal) + "let a = v + 1".Length
+        let tB2 = SyntaxTree.Parse(SourceText.From(srcB2, "chain_edit.gs"))
+        let forkB2 = compB.Fork(chainBaseTree, tB2)
+        let rB2 = forkB2.BindPrefix(tB2, cutB2, options, rB1, CancellationToken.None)
+        Assert.DoesNotContain(
+            rB2.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+
+        // Check 3: `Leaf` adds `b.Item = nil` -> `Use` MUST invalidate and report Length error.
+        let srcB3 = chainPrefix + "    Leaf(b)\n" + chainMid + "    b.Item = nil\n" + chainTail
+        let cutB3 = srcB3.IndexOf("let a = v + 1", StringComparison.Ordinal) + "let a = v + 1".Length
+        let tB3 = SyntaxTree.Parse(SourceText.From(srcB3, "chain_edit.gs"))
+        let forkB3 = compB.Fork(chainBaseTree, tB3)
+        let rB3 = forkB3.BindPrefix(tB3, cutB3, options, rB2, CancellationToken.None)
+        let freshB3 = forkB3.BindPrefix(tB3, cutB3, options)
+        Assert.Equal(DescribeResult(freshB3), DescribeResult(rB3))
+        Assert.Contains(
+            rB3.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+    }
+
+    /// Guard (#6426 review round 4, findings 3, 4 & 5):
+    /// 3) Call-effect queries inside `shared { init { ... } }` record their consumer so editing a pure
+    ///    callee to write nullable storage invalidates the static initializer.
+    /// 4) Member-level forks run `DocumentationValidator.ValidateActive` so newly added public class
+    ///    methods receive `GS0228` / `GS0229` diagnostics.
+    /// 5) On-demand `BindStaticInitializersForSemanticModel` seeds `BodyPassAnonymousTypeCache` so
+    ///    anonymous shapes inside `shared { init }` keep exact `<>AnonymousTypeN` identities.
+    @Fact
+    func StaticInitCallEffectsAndAnonIdentity_AndMemberLevelForkDocs_MatchFreshBind() {
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+
+        // Sub-test A (Finding 3): `shared { init }` narrows a ref parameter across `Touch(b)` in another file.
+        let initFileSrc = "package SiEff\n\nclass Box {\n    var Item string? = nil\n}\n\n" +
+            "class InitHost {\n    shared {\n        var Val int32 = 0\n" +
+            "        init {\n            let b = Box()\n            let fn = func(ref s string?) int32 {\n                if s != nil {\n                    Touch(b)\n                    return s.Length\n                }\n                return 0\n            }\n            var v string? = \"ok\"\n            Val = fn(ref v)\n        }\n    }\n}\n"
+        let touchPrefix = "package SiEff\n\nfunc Touch(b Box) {\n"
+        let touchTail = "}\n\nfunc Other(v int32) int32 {\n    let a = v + 1\n    return a\n}\n"
+        let initTree = SyntaxTree.Parse(SourceText.From(initFileSrc, "init_host.gs"))
+        let touchBaseSrc = touchPrefix + "    let x = 1\n" + touchTail
+        let touchBaseTree = SyntaxTree.Parse(SourceText.From(touchBaseSrc, "si_touch.gs"))
+        let compA = Compilation(initTree, touchBaseTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = compA.GetDiagnostics()
+
+        let tA1 = SyntaxTree.Parse(SourceText.From(touchBaseSrc, "si_touch.gs"))
+        let cutA1 = touchBaseSrc.IndexOf("let a = v + 1", StringComparison.Ordinal) + "let a = v + 1".Length
+        let rA1 = compA.Fork(touchBaseTree, tA1).BindPrefix(tA1, cutA1, options)
+        Assert.DoesNotContain(
+            rA1.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+
+        let srcA2 = touchPrefix + "    b.Item = nil\n" + touchTail
+        let cutA2 = srcA2.IndexOf("let a = v + 1", StringComparison.Ordinal) + "let a = v + 1".Length
+        let tA2 = SyntaxTree.Parse(SourceText.From(srcA2, "si_touch.gs"))
+        let forkA2 = compA.Fork(touchBaseTree, tA2)
+        let rA2 = forkA2.BindPrefix(tA2, cutA2, options, rA1, CancellationToken.None)
+        let freshA2 = forkA2.BindPrefix(tA2, cutA2, options)
+        Assert.Equal(DescribeResult(freshA2), DescribeResult(rA2))
+        Assert.Contains(
+            rA2.Diagnostics,
+            (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
+        )
+
+        // Sub-test B (Finding 4): member-level fork adding new public class methods must report GS0228 / GS0229.
+        let docSrc1 = "package DocFork\n\n/// Host docs.\npublic class DocHost {\n    /// Existing docs.\n    public func Existing() int32 {\n        return 1\n    }\n}\n"
+        let docSrc2 = "package DocFork\n\n/// Host docs.\npublic class DocHost {\n    /// Existing docs.\n    public func Existing() int32 {\n        return 1\n    }\n\n    public func AddedUndoc() int32 {\n        return 2\n    }\n\n    /// Added bad param.\n    /// @param bogus Wrong.\n    public func AddedBadParam(x int32) int32 {\n        return x\n    }\n}\n"
+        let docT1 = SyntaxTree.Parse(SourceText.From(docSrc1, "doc_host.gs"))
+        let docT2 = SyntaxTree.Parse(SourceText.From(docSrc2, "doc_host.gs"))
+        let docBase = Compilation(docT1){IsLibrary = true, WarnOnMissingDocumentation = true}
+        Assert.Empty(docBase.GetDiagnostics())
+
+        let docFork = docBase.Fork(docT1, docT2)
+        let docFresh = Compilation(docT2){IsLibrary = true, WarnOnMissingDocumentation = true}
+        let docReport = Assert.IsType[IncrementalReuseReport](docFork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.MemberLevelReuse, docReport.Kind)
+        let forkDocIds = docFork.GetDiagnostics().Select((d Diagnostic) -> "${d.Id}:${d.Message}").ToArray()
+        let freshDocIds = docFresh.GetDiagnostics().Select((d Diagnostic) -> "${d.Id}:${d.Message}").ToArray()
+        Assert.Equal(freshDocIds, forkDocIds)
+        Assert.Contains(forkDocIds, (s string) -> s.StartsWith("GS0228:", StringComparison.Ordinal))
+        Assert.Contains(forkDocIds, (s string) -> s.StartsWith("GS0229:", StringComparison.Ordinal))
+
+        // Sub-test C (Finding 5): on-demand `shared { init }` SemanticModel rebind preserves `<>AnonymousType1`.
+        let anonInitSrc = "package AnonSi\n\npublic class Target {\n" +
+            "    func Sibling() int32 {\n        let a = object { let X = 1 }\n        return a.X\n    }\n\n" +
+            "    shared {\n        var Val int32 = 0\n        init {\n            let b = object { let Y = \"hi\" }\n            Val = b.Y.Length\n        }\n    }\n\n" +
+            "    func Edited(x int32) int32 {\n        let p = x + 1\n        let q = p + 2\n        return q\n    }\n}\n"
+        let anonInitBase = SyntaxTree.Parse(SourceText.From(anonInitSrc, "anonsi.gs"))
+        let anonInitComp = Compilation(anonInitBase){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = anonInitComp.GetDiagnostics()
+        let anonEdited = anonInitBase
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Edited")
+            .Body!!
+        var anonPrev PrefixBindResult? = nil
+        var anonReused PrefixBindResult? = nil
+        var anonFresh PrefixBindResult? = nil
+        for stmt in anonEdited.Statements {
+            let cut = stmt.Span.End
+            let tree = SyntaxTree.Parse(SourceText.From(anonInitSrc, "anonsi.gs"))
+            let fork = anonInitComp.Fork(anonInitBase, tree)
+            anonFresh = fork.BindPrefix(tree, cut, options)
+            let reused = if anonPrev != nil {
+                fork.BindPrefix(tree, cut, options, anonPrev, CancellationToken.None)
+            } else {
+                fork.BindPrefix(tree, cut, options)
+            }
+            anonPrev = reused
+            anonReused = reused
+        }
+        let reusedInitModel = anonReused!!.Compilation.GetSemanticModel(anonReused!!.SyntaxTree)
+        let freshInitModel = anonFresh!!.Compilation.GetSemanticModel(anonFresh!!.SyntaxTree)
+        let reusedInitAnon = anonReused!!
+            .SyntaxTree
+            .Root
+            .DescendantNodes()
+            .OfType[StaticInitializerBlockSyntax]()
+            .First()
+            .DescendantNodes()
+            .OfType[AnonymousClassExpressionSyntax]()
+            .First()
+        let freshInitAnon = anonFresh!!
+            .SyntaxTree
+            .Root
+            .DescendantNodes()
+            .OfType[StaticInitializerBlockSyntax]()
+            .First()
+            .DescendantNodes()
+            .OfType[AnonymousClassExpressionSyntax]()
+            .First()
+        let reusedInitType = reusedInitModel.GetTypeInfo(reusedInitAnon).Type
+        let freshInitType = freshInitModel.GetTypeInfo(freshInitAnon).Type
+        Assert.NotNull(reusedInitType)
+        Assert.NotNull(freshInitType)
+        Assert.Equal(freshInitType!!.Name, reusedInitType!!.Name)
+        Assert.Equal("<>AnonymousType1", reusedInitType!!.Name)
+    }
+
     private func DescribeResult(result PrefixBindResult) string {
         let sb = StringBuilder()
         sb.Append("D=").Append(result.Diagnostics.Length).Append('\n')

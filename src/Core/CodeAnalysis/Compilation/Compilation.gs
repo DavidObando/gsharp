@@ -1002,7 +1002,9 @@ open class Compilation : IDisposable {
         using let overlayScope = EnterSymbolOverlay()
         let documentationDiagnostics = DiagnosticBag()
         using let documentationValidationPhase = CompilationMeasurements.BeginPhase("documentation.validation")
-        if (PublishedGlobalScope ?? ReusedGlobalScope) is {} activeScope && !activeScope.HasNativeProtocols {
+        if (PublishedGlobalScope ?? ReusedGlobalScope) is {} activeScope &&
+            !activeScope.HasNativeProtocols &&
+            (!isForkCompilation || isBodyOnlyReuse) {
             DocumentationValidator.ValidateActiveIncremental(
                 SyntaxTrees,
                 if isBodyOnlyReuse {

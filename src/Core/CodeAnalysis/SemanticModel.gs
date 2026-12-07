@@ -359,6 +359,7 @@ partial class SemanticModel {
                     let stmts = Binder.BindStaticInitializersForSemanticModel(
                         globalScope,
                         compilation.References,
+                        program,
                         targetStruct!!
                     )
                     if !stmts.IsDefaultOrEmpty {

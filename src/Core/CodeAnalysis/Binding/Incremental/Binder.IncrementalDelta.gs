@@ -359,16 +359,25 @@ partial class Binder {
             out expandedFallbackDirty ImmutableHashSet[FunctionSymbol]?
         ) BoundProgram? {
             expandedFallbackDirty = nil
-            if !bodyOptions.IsBodyOnlyDelta || globalScope.HasNativeProtocols {
+            if !bodyOptions.IsBodyOnlyDelta {
                 return nil
             }
+            let conservativeDisableReuse = ImmutableHashSet[FunctionSymbol].Empty.WithComparer(
+                ReferenceEqualityComparer.Instance
+            )
             let baseProgram = bodyOptions.BaseProgram
-            if baseProgram == nil {
+            let baseDelta = baseProgram?.DeltaSnapshot
+            // Before dependency expansion completes, any early bailout on a body-only delta whose
+            // prior program has unknown or non-empty cross-body dependencies must disable body reuse
+            // in the fallback pass so callers cannot retain obsolete narrowing (#6426).
+            let needsConservativeFallback = baseDelta == nil || !baseDelta.CallEffects.IsEmpty
+            if needsConservativeFallback {
+                expandedFallbackDirty = conservativeDisableReuse
+            }
+            if globalScope.HasNativeProtocols || baseProgram == nil || baseDelta == nil {
                 return nil
             }
-            let baseDelta = baseProgram.DeltaSnapshot
-            if baseDelta == nil ||
-                baseDelta.HasNullableSpecializationDuplicates ||
+            if baseDelta.HasNullableSpecializationDuplicates ||
                 !baseDelta.FixedPhaseDiagnosticsByOrder.IsEmpty ||
                 !baseDelta.ManagedRefNonBodyDiagnostics.IsDefaultOrEmpty ||
                 !baseDelta.RefStructNonBodyDiagnostics.IsDefaultOrEmpty ||
@@ -438,6 +447,12 @@ partial class Binder {
                 speculative: false
             )
 
+            // Attach the recorder BEFORE dependency probing so newly discovered callee edges (e.g.
+            // `Touch` starting to call a pure `Leaf` without changing `Touch`'s summary) are retained
+            // in the updated snapshot (#6426).
+            let deltaCallEffectRecorder = CallEffectQueryRecorder()
+            parentScope.GetBindingServices().CallEffectQueryRecorder = deltaCallEffectRecorder
+
             // Expand cross-body effect/narrowing/return-proof/callable-field dependents BEFORE checking
             // synthesis/delta bailouts so any fallback full pass still rebinds invalidated callers (#6426).
             let initialDirtyCount = dirtyList.Count
@@ -455,9 +470,7 @@ partial class Binder {
                 refreshedWrittenFields,
                 refreshedNonNullReturns
             ) {
-                expandedFallbackDirty = ImmutableHashSet[FunctionSymbol].Empty.WithComparer(
-                    ReferenceEqualityComparer.Instance
-                )
+                expandedFallbackDirty = conservativeDisableReuse
                 return nil
             }
             if dirtyList.Count > initialDirtyCount {
@@ -466,6 +479,8 @@ partial class Binder {
                     addedBuilder.Add(dirtyList[i].Function)
                 }
                 expandedFallbackDirty = addedBuilder.ToImmutable()
+            } else {
+                expandedFallbackDirty = nil
             }
 
             // Sort dirty members in deterministic bind order.
@@ -481,9 +496,6 @@ partial class Binder {
                     return nil
                 }
             }
-
-            let deltaCallEffectRecorder = CallEffectQueryRecorder()
-            parentScope.GetBindingServices().CallEffectQueryRecorder = deltaCallEffectRecorder
 
             let anonCache = parentScope.GetAnonymousTypeCache()
             let refDelCache = parentScope.GetSynthesizedRefDelegateCache()
@@ -934,6 +946,7 @@ partial class Binder {
         internal func BindStaticInitializersForSemanticModel(
             globalScope BoundGlobalScope,
             references ReferenceResolver?,
+            program BoundProgram,
             structSym StructSymbol
         ) ImmutableArray[BoundStatement] {
             let structDeclaration = structSym.Declaration
@@ -951,6 +964,14 @@ partial class Binder {
                 recordedBodyFailedCalls: nil,
                 speculative: true
             )
+            // Seed with the bound program's synthesized type/delegate caches so on-demand static-init
+            // rebinding resolves the exact same `<>AnonymousTypeN` / `<>RefDelegateN` symbols (#6426).
+            if program.BodyPassAnonymousTypeCache is {} progAnonCache {
+                parentScope.InstallAnonymousTypeCache(progAnonCache.CreateBodyPassCopy())
+            }
+            if program.BodyPassRefDelegateCache is {} progRefDelCache {
+                parentScope.InstallSynthesizedRefDelegateCache(progRefDelCache.CreateSpeculativeCopy())
+            }
             let previousPackage = parentScope.SetCurrentDeclaringPackage(structSym.PackageName)
             let previousTree = parentScope.SetCurrentReferencingSyntaxTree(structDeclaration.SyntaxTree)
             try {

@@ -10391,6 +10391,9 @@ partial class Binder {
             )
             let previousPackage = parentScope.SetCurrentDeclaringPackage(structSym.PackageName)
             let previousTree = parentScope.SetCurrentReferencingSyntaxTree(structDeclaration.SyntaxTree)
+            let services = parentScope.GetBindingServices()
+            let previousConsumer = services.CurrentCallEffectConsumer
+            services.CurrentCallEffectConsumer = context
             try {
                 let binder = Binder(parentScope, context)
                 // Issue #4285: merged partial static-initializer blocks share
@@ -10443,6 +10446,7 @@ partial class Binder {
                     structSym.SetStaticInitializerStatements(lowered.Statements)
                 }
             } finally {
+                services.CurrentCallEffectConsumer = previousConsumer
                 parentScope.SetCurrentDeclaringPackage(previousPackage)
                 parentScope.SetCurrentReferencingSyntaxTree(previousTree)
             }
