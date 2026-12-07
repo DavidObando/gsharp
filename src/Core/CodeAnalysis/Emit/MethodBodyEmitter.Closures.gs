@@ -1053,15 +1053,20 @@ internal partial class MethodBodyEmitter {
     private func EmitInternAdaptedIfNeeded(literal BoundFunctionLiteralExpression, delegateTypeHandle EntityHandle) {
         if literal.RuntimeInternContractKey is {} contractKey {
             if literal.RuntimeInternStaticMethod is {} staticMethod {
+                let normalizedStaticOwner = if literal.RuntimeInternStaticOwner is {} rawStaticOwner {
+                    MemberLookup.GetClrMemberDeclaringTypeSymbol(rawStaticOwner, staticMethod)
+                } else {
+                    nil
+                }
                 let staticMethodRef = this
                     .outer
                     .memberRefs
                     .GetMethodEntityHandle(
                     staticMethod,
                     literal.RuntimeInternStaticMethodTypeArguments,
-                    literal.RuntimeInternStaticOwner
+                    normalizedStaticOwner
                 )
-                this.EmitMethodInfoLiteral(staticMethod, literal.RuntimeInternStaticOwner, staticMethodRef)
+                this.EmitMethodInfoLiteral(staticMethod, normalizedStaticOwner, staticMethodRef)
             } else {
                 this.il.OpCode(ILOpCode.Ldnull)
             }
@@ -1175,21 +1180,19 @@ internal partial class MethodBodyEmitter {
             throw InvalidOperationException(
             "CLR method group '${methodGroup.MethodName}' has no resolved target delegate type."
         )
-        var delegateType Type? = nil
-        var delegateCtorHandle EntityHandle
-        if delegateTypeSymbol is DelegateTypeSymbol namedDelegate {
-            delegateCtorHandle = this.outer.userTokens.ResolveDelegateCtorToken(namedDelegate)
-        } else if delegateTypeSymbol is FunctionTypeSymbol fnType &&
-            (fnType.ClrType == nil || this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(fnType)) {
-            delegateCtorHandle = this.outer.memberRefs.GetFunctionDelegateCtorRef(fnType)
+        let isSymbolicDelegate = delegateTypeSymbol is DelegateTypeSymbol ||
+            (
+            delegateTypeSymbol is FunctionTypeSymbol fnType &&
+                (fnType.ClrType == nil || this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(fnType))
+        )
+        let delegateType Type? = if isSymbolicDelegate {
+            nil
         } else {
             let hostDelegate = delegateTypeSymbol.ClrType ??
                 throw InvalidOperationException(
                 "CLR method group '${methodGroup.MethodName}' has no resolved target delegate type."
             )
-            let resolvedClrDelegate = this.outer.signatures.ResolveTargetDelegateClrType(hostDelegate)
-            delegateType = resolvedClrDelegate
-            delegateCtorHandle = this.outer.memberRefs.GetDelegateCtorReference(resolvedClrDelegate)
+            this.outer.signatures.ResolveTargetDelegateClrType(hostDelegate)
         }
         let containingOwner TypeSymbol? = if method.IsStatic {
             methodGroup.DeclaringTypeSymbol
@@ -1248,6 +1251,13 @@ internal partial class MethodBodyEmitter {
                 this.il.OpCode(ILOpCode.Ldftn)
                 this.il.Token(methodRef)
             }
+        }
+        let delegateCtorHandle = if delegateTypeSymbol is DelegateTypeSymbol namedDelegate {
+            this.outer.userTokens.ResolveDelegateCtorToken(namedDelegate)
+        } else if delegateTypeSymbol is FunctionTypeSymbol symbolicFnType && isSymbolicDelegate {
+            this.outer.memberRefs.GetFunctionDelegateCtorRef(symbolicFnType)
+        } else {
+            this.outer.memberRefs.GetDelegateCtorReference(delegateType!!)
         }
         this.il.OpCode(ILOpCode.Newobj)
         this.il.Token(delegateCtorHandle)

@@ -381,11 +381,11 @@ internal class SynthesizedRefDelegateCache {
             type TypeSymbol?,
             tpSlots Dictionary[TypeParameterSymbol, int32]?
         ) {
-            if tpSlots == nil || type == nil {
+            if type == nil {
                 FunctionTypeSymbol.AppendIdentityKey(sb, type)
                 return
             }
-            if type is TypeParameterSymbol tp && tpSlots.TryGetValue(tp, out var slot) {
+            if tpSlots != nil && type is TypeParameterSymbol tp && tpSlots.TryGetValue(tp, out var slot) {
                 sb.Append("!pos").Append(slot)
                 return
             }
@@ -416,7 +416,33 @@ internal class SynthesizedRefDelegateCache {
                 sb.Append(')')
                 return
             }
-            if TypeSymbol.ContainsTypeParameter(type) {
+            let isRecursiveComposite = switch type {
+                case NullableTypeSymbol,
+                PlatformTypeSymbol,
+                NullabilityAnnotatedTypeSymbol,
+                ByRefTypeSymbol,
+                PointerTypeSymbol,
+                PinnedTypeSymbol,
+                SliceTypeSymbol,
+                ArrayTypeSymbol,
+                RectangularArrayTypeSymbol,
+                MapTypeSymbol,
+                SequenceTypeSymbol,
+                AsyncSequenceTypeSymbol,
+                ChannelTypeSymbol,
+                TupleTypeSymbol,
+                FunctionPointerTypeSymbol: true
+                case fn is FunctionTypeSymbol: fn.Parameters.IsDefaultOrEmpty ||
+                    (tpSlots != nil && TypeSymbol.ContainsTypeParameter(fn))
+                case st is StructSymbol: !st.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                    !st.TypeArguments.IsDefaultOrEmpty
+                case iface is InterfaceSymbol: !iface.EnclosingTypeArguments.IsDefaultOrEmpty ||
+                    !iface.TypeArguments.IsDefaultOrEmpty
+                case en is EnumSymbol: !en.EnclosingTypeArguments.IsDefaultOrEmpty
+                case del is DelegateTypeSymbol: !del.TypeArguments.IsDefaultOrEmpty
+                default: tpSlots != nil && TypeSymbol.ContainsTypeParameter(type)
+            }
+            if isRecursiveComposite {
                 FunctionTypeSymbol.AppendStructuralKey(
                     sb,
                     type,

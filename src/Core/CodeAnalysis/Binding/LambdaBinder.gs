@@ -2058,13 +2058,14 @@ internal class LambdaBinder {
             adapterParameters.Add(adapterParameter)
             observableParameters.Add(adapterParameter)
             let adapterRead = BoundVariableExpression(nil, adapterParameter)
+            let paramConversion = Conversion.Classify(adapterParameterType, original.Type)
             let bindConvertedLocal = (
                 useExactTargetParameterType && !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
                     adapterParameterType,
                     original.Type
                 )
             ) ||
-                Conversion.Classify(adapterParameterType, original.Type).RequiresPlatformNilCheck ||
+                paramConversion.RequiresPlatformNilCheck ||
                 conversions.HasUserDefinedImplicitConversion(adapterParameterType, original.Type) ||
                 (original.RefKind == RefKind.None && nestedCaptures.Contains(original))
             if bindConvertedLocal {
@@ -2076,7 +2077,8 @@ internal class LambdaBinder {
                     )
                         .Location,
                     adapterRead,
-                    original.Type
+                    original.Type,
+                    allowExplicit: paramConversion.RequiresPlatformNilCheck && paramConversion.IsExplicit
                 )
                 let declaringSyntax = original.DeclaringSyntax ?? Invariant.Required(
                     literal.Syntax,

@@ -2311,6 +2311,116 @@ Console.WriteLine("val:" + f())
         }
     }
 
+    @Fact
+    func StaticGenericAdapter_CollectibleTypeArgumentAlc_UnloadsWithoutSubsequentConversion() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_alcalive_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let tpa = TrustedPlatformAssemblies().Select(
+                (path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path))
+            )
+                .ToArray()
+            let tagPath = Path.Combine(tempDir, "CollectibleTag.dll")
+            let tagComp = CSharpCompilation.Create(
+                "CollectibleTag",
+                []SyntaxTree{CSharpSyntaxTree.ParseText("namespace TagNs { public sealed class Tag {} }")},
+                tpa,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            )
+            Assert.True(tagComp.Emit(tagPath).Success)
+            let exePath = Path.Combine(tempDir, "CollectibleStaticUnload.dll")
+            let escapedTagPath = tagPath.Replace("\\", "\\\\")
+            let log = Compile(tempDir, "CollectibleStaticUnload.gs", `package P
+import System
+import System.IO
+import System.Reflection
+import System.Runtime.CompilerServices
+import System.Runtime.Loader
+import ObliviousNonGenericControl
+
+public class StaticFactory {
+    shared {
+        public func Make[T]() Func[string] {
+            return LegacyStaticBox[T].Get
+        }
+    }
+}
+
+@MethodImpl(MethodImplOptions.NoInlining)
+func RunInCollectibleAlc(tagDllPath string) (WeakRef WeakReference, Result string) {
+    let alc = AssemblyLoadContext("TagAlc", isCollectible: true)
+    let weak = WeakReference(alc, trackResurrection: true)
+    let bytes = File.ReadAllBytes(tagDllPath)
+    using let ms = MemoryStream(bytes)
+    let asm = alc.LoadFromStream(ms)
+    let tagType = asm.GetType("TagNs.Tag")!!
+    let makeMethod = typeof(StaticFactory).GetMethod("Make")!!.MakeGenericMethod([]Type{tagType})
+    let del = cast[Func[string]](makeMethod.Invoke(nil, nil)!!)
+    let res = del()
+    alc.Unload()
+    return (weak, res)
+}
+
+let (weakAlc, res) = RunInCollectibleAlc("` + escapedTagPath + `")
+for var i = 0; i < 20 && weakAlc.IsAlive; i++ {
+    GC.Collect()
+    GC.WaitForPendingFinalizers()
+    GC.Collect()
+}
+Console.WriteLine("res:" + res)
+Console.WriteLine("unloaded:" + (!weakAlc.IsAlive).ToString())
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "CollectibleStaticUnload must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "CollectibleStaticUnload must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"res:Tag", "unloaded:True"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func InheritedStaticGenericMethod_BaseAndDerivedViews_EqualAndUnsubscribe() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_statinh_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "InheritedStaticOwner.dll")
+            let log = Compile(tempDir, "InheritedStaticOwner.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+func MakeBase[T]() Func[string] {
+    return LegacyStaticBase[T].GetBase
+}
+
+func MakeDerived[T]() Func[string] {
+    return LegacyStaticDerived[T].GetBase
+}
+
+let ev = LegacyFuncEvent()
+let dBase = MakeBase[int32]()
+let dDerived = MakeDerived[int32]()
+let dConcrete Func[string] = LegacyStaticBase[int32].GetBase
+Console.WriteLine("bd-eq:" + dBase.Equals(dDerived).ToString())
+Console.WriteLine("dc-eq:" + dDerived.Equals(dConcrete).ToString())
+ev.OnGet += dDerived
+Console.WriteLine("before:" + (ev.Raise() ?? "none"))
+ev.OnGet -= dBase
+Console.WriteLine("after:" + (ev.Raise() ?? "none"))
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "InheritedStaticOwner must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "InheritedStaticOwner must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"bd-eq:True", "dc-eq:True", "before:base:Int32", "after:none"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -2728,6 +2838,15 @@ public static class LegacyStaticBox<T>
     public static string Get() => typeof(T).Name;
 
     public static T GetValue() => (T)(object)"variant-ok";
+}
+
+public class LegacyStaticBase<T>
+{
+    public static string GetBase() => "base:" + typeof(T).Name;
+}
+
+public class LegacyStaticDerived<T> : LegacyStaticBase<T>
+{
 }
 
 public sealed class LegacyFuncEvent

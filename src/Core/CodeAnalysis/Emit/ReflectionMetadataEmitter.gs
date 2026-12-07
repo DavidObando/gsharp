@@ -4045,10 +4045,10 @@ internal class ReflectionMetadataEmitter {
         let weakRefDelType = weakRefDef.MakeGenericType([]Type{delegateType})
         let listWeakRefType = listDef.MakeGenericType([]Type{weakRefDelType})
         let cwtType = cwtDef.MakeGenericType([]Type{objectType, listWeakRefType})
-        let metaKvpType = kvpDef.MakeGenericType([]Type{objectType, stringType})
-        let kvpType = kvpDef.MakeGenericType([]Type{weakRefDelType, metaKvpType})
+        let kvpType = kvpDef.MakeGenericType([]Type{weakRefDelType, stringType})
         let listKvpType = listDef.MakeGenericType([]Type{kvpType})
         let cwtAdaptedType = cwtDef.MakeGenericType([]Type{objectType, listKvpType})
+        let cwtIdentitiesType = cwtDef.MakeGenericType([]Type{delegateType, objectType})
 
         let fieldList = MetadataTokens.FieldDefinitionHandle(metadata.GetRowCount(TableIndex.Field) + 1)
         let methodList = MetadataTokens.MethodDefinitionHandle(metadata.GetRowCount(TableIndex.MethodDef) + 1)
@@ -4078,6 +4078,13 @@ internal class ReflectionMetadataEmitter {
             metadata.GetOrAddString("s_adaptedTable"),
             metadata.GetOrAddBlob(adaptedTableFieldSig)
         )
+        let adaptedIdentitiesFieldSig = BlobBuilder()
+        this.signatures.EncodeClrType(BlobEncoder(adaptedIdentitiesFieldSig).FieldSignature(), cwtIdentitiesType)
+        let adaptedIdentitiesField = metadata.AddFieldDefinition(
+            FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.InitOnly,
+            metadata.GetOrAddString("s_adaptedIdentities"),
+            metadata.GetOrAddBlob(adaptedIdentitiesFieldSig)
+        )
         let nullFieldSig = BlobBuilder()
         BlobEncoder(nullFieldSig).FieldSignature().Object()
         let nullField = metadata.AddFieldDefinition(
@@ -4092,6 +4099,9 @@ internal class ReflectionMetadataEmitter {
         if !this.emitCtx.MetadataOnly {
             let cwtCtor = this.memberRefs.GetCtorReference(cwtType.GetConstructor(Type.EmptyTypes)!!)
             let cwtAdaptedCtor = this.memberRefs.GetCtorReference(cwtAdaptedType.GetConstructor(Type.EmptyTypes)!!)
+            let cwtIdentitiesCtor = this.memberRefs.GetCtorReference(
+                cwtIdentitiesType.GetConstructor(Type.EmptyTypes)!!
+            )
             let objCtor = this.memberRefs.GetCtorReference(objectType.GetConstructor(Type.EmptyTypes)!!)
             let cctorIl = InstructionEncoder(BlobBuilder())
             cctorIl.OpCode(ILOpCode.Newobj)
@@ -4102,6 +4112,10 @@ internal class ReflectionMetadataEmitter {
             cctorIl.Token(cwtAdaptedCtor)
             cctorIl.OpCode(ILOpCode.Stsfld)
             cctorIl.Token(adaptedTableField)
+            cctorIl.OpCode(ILOpCode.Newobj)
+            cctorIl.Token(cwtIdentitiesCtor)
+            cctorIl.OpCode(ILOpCode.Stsfld)
+            cctorIl.Token(adaptedIdentitiesField)
             cctorIl.OpCode(ILOpCode.Newobj)
             cctorIl.Token(objCtor)
             cctorIl.OpCode(ILOpCode.Stsfld)
@@ -4306,16 +4320,17 @@ internal class ReflectionMetadataEmitter {
                 listKvpType.GetMethod("RemoveAt", []Type{int32Type})!!
             )
             let listKvpAddRef = this.memberRefs.GetMethodReference(listKvpType.GetMethod("Add", []Type{kvpType})!!)
-            let metaKvpCtorRef = this.memberRefs.GetCtorReference(
-                metaKvpType.GetConstructor([]Type{objectType, stringType})!!
-            )
-            let metaKvpGetKeyRef = this.memberRefs.GetMethodReference(metaKvpType.GetProperty("Key")!!.GetMethod!!)
-            let metaKvpGetValueRef = this.memberRefs.GetMethodReference(metaKvpType.GetProperty("Value")!!.GetMethod!!)
             let kvpCtorRef = this.memberRefs.GetCtorReference(
-                kvpType.GetConstructor([]Type{weakRefDelType, metaKvpType})!!
+                kvpType.GetConstructor([]Type{weakRefDelType, stringType})!!
             )
             let kvpGetKeyRef = this.memberRefs.GetMethodReference(kvpType.GetProperty("Key")!!.GetMethod!!)
             let kvpGetValueRef = this.memberRefs.GetMethodReference(kvpType.GetProperty("Value")!!.GetMethod!!)
+            let identitiesTryGetRef = this.memberRefs.GetMethodReference(
+                cwtIdentitiesType.GetMethod("TryGetValue", []Type{delegateType, objectType.MakeByRefType()})!!
+            )
+            let identitiesAddRef = this.memberRefs.GetMethodReference(
+                cwtIdentitiesType.GetMethod("Add", []Type{delegateType, objectType})!!
+            )
             let objGetTypeRef = this.memberRefs.GetMethodReference(objectType.GetMethod("GetType", Type.EmptyTypes)!!)
             let objStaticEqualsRef = this.memberRefs.GetMethodReference(
                 objectType.GetMethod("Equals", []Type{objectType, objectType})!!
@@ -4334,7 +4349,7 @@ internal class ReflectionMetadataEmitter {
             this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), kvpType) // 5: entry
             this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), delegateType) // 6: existing
             this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), delegateType) // 7: result
-            this.signatures.EncodeClrType(aLocalsEncoder.AddVariable().Type(), metaKvpType) // 8: meta
+            aLocalsEncoder.AddVariable().Type().Object() // 8: existingIdentity
             let aLocalsSig = metadata.AddStandaloneSignature(metadata.GetOrAddBlob(aLocalsBlob))
 
             let aControlFlow = ControlFlowBuilder()
@@ -4348,6 +4363,7 @@ internal class ReflectionMetadataEmitter {
             let aLoopStep = ail.DefineLabel()
             let aLoopCond = ail.DefineLabel()
             let aCheckResult = ail.DefineLabel()
+            let aAddEntry = ail.DefineLabel()
             let aLeaveDone = ail.DefineLabel()
             let aFinallyStart = ail.DefineLabel()
             let aSkipExit = ail.DefineLabel()
@@ -4435,16 +4451,21 @@ internal class ReflectionMetadataEmitter {
             ail.Branch(ILOpCode.Bne_un, aLoopStep)
             ail.LoadLocalAddress(5)
             ail.Call(kvpGetValueRef)
-            ail.StoreLocal(8)
-            ail.LoadLocalAddress(8)
-            ail.Call(metaKvpGetKeyRef)
-            ail.LoadArgument(1)
-            ail.Call(objStaticEqualsRef)
-            ail.Branch(ILOpCode.Brfalse, aLoopStep)
-            ail.LoadLocalAddress(8)
-            ail.Call(metaKvpGetValueRef)
             ail.LoadArgument(2)
             ail.Call(strEqualsRef)
+            ail.Branch(ILOpCode.Brfalse, aLoopStep)
+            ail.OpCode(ILOpCode.Ldnull)
+            ail.StoreLocal(8)
+            ail.OpCode(ILOpCode.Ldsfld)
+            ail.Token(adaptedIdentitiesField)
+            ail.LoadLocal(6)
+            ail.LoadLocalAddress(8)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(identitiesTryGetRef)
+            ail.OpCode(ILOpCode.Pop)
+            ail.LoadLocal(8)
+            ail.LoadArgument(1)
+            ail.Call(objStaticEqualsRef)
             ail.Branch(ILOpCode.Brfalse, aLoopStep)
             ail.LoadLocal(6)
             ail.StoreLocal(7)
@@ -4481,14 +4502,20 @@ internal class ReflectionMetadataEmitter {
             ail.MarkLabel(aCheckResult)
             ail.LoadLocal(7)
             ail.Branch(ILOpCode.Brtrue, aLeaveDone)
+            ail.LoadArgument(1)
+            ail.Branch(ILOpCode.Brfalse, aAddEntry)
+            ail.OpCode(ILOpCode.Ldsfld)
+            ail.Token(adaptedIdentitiesField)
+            ail.LoadArgument(0)
+            ail.LoadArgument(1)
+            ail.OpCode(ILOpCode.Callvirt)
+            ail.Token(identitiesAddRef)
+            ail.MarkLabel(aAddEntry)
             ail.LoadLocal(2)
             ail.LoadArgument(0)
             ail.OpCode(ILOpCode.Newobj)
             ail.Token(weakRefCtorRef)
-            ail.LoadArgument(1)
             ail.LoadArgument(2)
-            ail.OpCode(ILOpCode.Newobj)
-            ail.Token(metaKvpCtorRef)
             ail.OpCode(ILOpCode.Newobj)
             ail.Token(kvpCtorRef)
             ail.OpCode(ILOpCode.Callvirt)
