@@ -600,6 +600,14 @@ open partial class TypeSymbol : Symbol {
         /// definition, distinct from an already-known in-scope G#
         /// (cref:TypeParameterSymbol).
         internal func ContainsUnresolvedClrGenericParameter(type TypeSymbol?) bool {
+            var visited HashSet[TypeSymbol]? = nil
+            return ContainsUnresolvedClrGenericParameterCore(type, ref visited)
+        }
+
+        private func ContainsUnresolvedClrGenericParameterCore(
+            type TypeSymbol?,
+            ref visited HashSet[TypeSymbol]?
+        ) bool {
             if type == nil {
                 return false
             }
@@ -608,34 +616,40 @@ open partial class TypeSymbol : Symbol {
                 return false
             }
             if bare is ByRefTypeSymbol byRef {
-                return ContainsUnresolvedClrGenericParameter(byRef.PointeeType)
+                return ContainsUnresolvedClrGenericParameterCore(byRef.PointeeType, ref visited)
             }
             if bare is PointerTypeSymbol ptr {
-                return ContainsUnresolvedClrGenericParameter(ptr.PointeeType)
+                return ContainsUnresolvedClrGenericParameterCore(ptr.PointeeType, ref visited)
             }
             if bare.ClrType is {ContainsGenericParameters: true} {
                 return true
             }
-            for elem in bare.GetElementPositions() {
-                if ContainsUnresolvedClrGenericParameter(elem) {
+            if bare is FunctionPointerTypeSymbol fp {
+                let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                visited = seen
+                if !seen.Add(bare) {
+                    return false
+                }
+                for p in fp.ParameterTypes {
+                    if ContainsUnresolvedClrGenericParameterCore(p, ref visited) {
+                        return true
+                    }
+                }
+                return ContainsUnresolvedClrGenericParameterCore(fp.ReturnType, ref visited)
+            }
+            let elements = bare.GetElementPositions()
+            if elements.IsDefaultOrEmpty {
+                return false
+            }
+            let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+            visited = seen
+            if !seen.Add(bare) {
+                return false
+            }
+            for elem in elements {
+                if ContainsUnresolvedClrGenericParameterCore(elem, ref visited) {
                     return true
                 }
-            }
-            if bare is FunctionTypeSymbol fn {
-                for p in fn.ParameterTypes {
-                    if ContainsUnresolvedClrGenericParameter(p) {
-                        return true
-                    }
-                }
-                return ContainsUnresolvedClrGenericParameter(fn.ReturnType)
-            }
-            if bare is FunctionPointerTypeSymbol fp {
-                for p in fp.ParameterTypes {
-                    if ContainsUnresolvedClrGenericParameter(p) {
-                        return true
-                    }
-                }
-                return ContainsUnresolvedClrGenericParameter(fp.ReturnType)
             }
             return false
         }

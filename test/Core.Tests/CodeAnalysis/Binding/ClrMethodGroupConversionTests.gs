@@ -20,6 +20,42 @@ import Xunit
 /// signature.
 open class ClrMethodGroupConversionTests {
     @Fact
+    func ContainsUnresolvedClrGenericParameter_DeepNestedFunctionAndDag_CompletesInLinearTime() {
+        var nested TypeSymbol = TypeSymbol.String
+        for var i = 0; i < 28; i++ {
+            nested = FunctionTypeSymbol.Get(System.Collections.Immutable.ImmutableArray[TypeSymbol].Empty, nested)
+        }
+        var dag TypeSymbol = TypeSymbol.String
+        for var i = 0; i < 8; i++ {
+            dag = FunctionTypeSymbol.Get(System.Collections.Immutable.ImmutableArray.Create(dag, dag), dag)
+        }
+        let openClrArg = typeof(Func[object, object]).GetGenericTypeDefinition().GetGenericArguments()[0]
+        let openClrSym = TypeSymbol.FromClrTypeWithoutNullability(openClrArg, NullabilityFreeReason.TypeStructure)
+        let nestedOpenFn = FunctionTypeSymbol.Get(
+            System.Collections.Immutable.ImmutableArray.Create(openClrSym),
+            TypeSymbol.String
+        )
+        let nestedOpenFnPtr = FunctionPointerTypeSymbol.Get(
+            System.Runtime.InteropServices.CallingConvention.Cdecl,
+            System.Collections.Immutable.ImmutableArray.Create(openClrSym),
+            TypeSymbol.String
+        )
+        let inScopeTp = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+        let inScopeFn = FunctionTypeSymbol.Get(
+            System.Collections.Immutable.ImmutableArray.Create[TypeSymbol](inScopeTp),
+            inScopeTp
+        )
+        let sw = System.Diagnostics.Stopwatch.StartNew()
+        Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(nested))
+        Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(dag))
+        Assert.True(TypeSymbol.ContainsUnresolvedClrGenericParameter(nestedOpenFn))
+        Assert.True(TypeSymbol.ContainsUnresolvedClrGenericParameter(nestedOpenFnPtr))
+        Assert.False(TypeSymbol.ContainsUnresolvedClrGenericParameter(inScopeFn))
+        sw.Stop()
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), "Expected linear traversal, took ${sw.Elapsed}.")
+    }
+
+    @Fact
     func StaticMethodGroup_ToFunc_SelectsOverloadAndInvokes() {
         // Int32.Parse(string) is selected by the Func[string, int32] target.
         let result = Evaluate(`
