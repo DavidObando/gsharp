@@ -522,6 +522,63 @@ public shared class P {
         }
     }
 
+    @Fact
+    func Round4Regressions_StaticCompoundBarrier_ShadowedEvent_MethodGroupCapture_AndRecursiveGeneric() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+
+import System
+import DirectRef
+
+public shared class P {
+    public func StaticCompoundBlocked() {
+        StaticExtHost.P += 1
+        GenericStaticExtHost[int32].P += 1
+        StaticExtHost.P++
+    }
+
+    public func ShadowedEventBlocked(d EventShadowDerived, b EventShadowBase) {
+        d.E += () -> { }
+        b.E += () -> { }
+    }
+
+    public func MethodGroupCaptureBlocked(leaf ShadowingMissingLeaf) Func[int32] -> leaf.Shadowed
+
+    public func MethodGroupUnshadowedOverload(leaf ShadowingMissingLeaf) Func[int32, int32] -> leaf.Shadowed
+
+    public func RecursiveGenericTerminatesCleanly(n RecursiveNode[int32]) int32 -> n.DoesNotExist()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round4.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        // 0-based lines that MUST report GS0647:
+        // 7: StaticExtHost.P += 1
+        // 8: GenericStaticExtHost[int32].P += 1
+        // 9: StaticExtHost.P++
+        // 13: d.E += () -> { }
+        // 17: leaf.Shadowed -> Func[int32]
+        for expectedLine in[]int32{7, 8, 9, 13, 17} {
+            Assert.Contains(
+                errors,
+                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == expectedLine && d.Message.Contains(
+                    "MissingDep6425",
+                    StringComparison.Ordinal
+                )
+            )
+        }
+        // Healthy lines must have ZERO errors (0-based lines 14 and 19).
+        for healthyLine in[]int32{14, 19} {
+            Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == healthyLine)
+        }
+        // Recursive generic failed lookup terminates with GS0159 (NOT stack overflow, NOT GS0647) (line 21).
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Id == "GS0159" && d.Location.StartLine == 21)
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == 21)
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -555,6 +612,7 @@ namespace MissingDep {
     public struct SyntaxToken {
         public int RawKind;
     }
+    public delegate void MissingHandler();
 }`, bclReferences)
         let refPath = EmitCSharp("DirectRef6425", `using MissingDep;
 [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
@@ -682,6 +740,14 @@ namespace DirectRef {
         public static int Map(System.Func<int, int> f) => f(1);
         public static int Map<T>(System.Func<T, T> f, int required) where T : IBaseContract => required;
     }
+    public class EventShadowBase {
+        public event System.Action E;
+    }
+    public sealed class EventShadowDerived : EventShadowBase {
+        public new event MissingHandler E;
+    }
+    public interface IMarker<T> { }
+    public sealed class RecursiveNode<T> : IMarker<RecursiveNode<RecursiveNode<T>>> { }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;
     }

@@ -1795,7 +1795,24 @@ internal class MemberLookup {
             includeInternal bool = false,
             canAccessInternals((Type?) -> bool)? = nil,
             isFamilyAccessible((Type?) -> bool)? = nil
+        ) EventInfo? -> SafeGetEventIncludingSelfAndInterfacesCore(
+            clrType,
+            name,
+            out _,
+            includeInternal,
+            canAccessInternals,
+            isFamilyAccessible
+        )
+
+        internal func SafeGetEventIncludingSelfAndInterfacesCore(
+            clrType Type?,
+            name string,
+            out blockedByUnavailable bool,
+            includeInternal bool = false,
+            canAccessInternals((Type?) -> bool)? = nil,
+            isFamilyAccessible((Type?) -> bool)? = nil
         ) EventInfo? {
+            blockedByUnavailable = false
             if clrType == nil {
                 return nil
             }
@@ -1805,22 +1822,35 @@ internal class MemberLookup {
             )
             for var current Type? = clrType; current != nil; current = ClrTypeUtilities.SafeGetBaseType(current) {
                 let eventInfo = ClrTypeUtilities.SafeGetEvent(current, name, declaredFlags)
-                if eventInfo == nil {
-                    continue
-                }
-                let eventIncludeInternal = if canAccessInternals != nil {
-                    canAccessInternals(eventInfo.DeclaringType)
+                let levelIncludeInternal = if canAccessInternals != nil {
+                    canAccessInternals(current)
                 } else {
-                    includeInternal && object.ReferenceEquals(eventInfo.DeclaringType?.Assembly, clrType.Assembly)
+                    includeInternal && object.ReferenceEquals(current.Assembly, clrType.Assembly)
                 }
-                let eventFromDerived = isFamilyAccessible != nil && isFamilyAccessible(eventInfo.DeclaringType)
-                let visible = if eventFromDerived {
-                    ClrMemberVisibility.IsVisibleFromDerived(eventInfo, eventIncludeInternal)
-                } else {
-                    ClrMemberVisibility.IsVisible(eventInfo, eventIncludeInternal)
+                let levelFromDerived = isFamilyAccessible != nil && isFamilyAccessible(current)
+                if eventInfo != nil {
+                    let visible = if levelFromDerived {
+                        ClrMemberVisibility.IsVisibleFromDerived(eventInfo, levelIncludeInternal)
+                    } else {
+                        ClrMemberVisibility.IsVisible(eventInfo, levelIncludeInternal)
+                    }
+                    if visible {
+                        return eventInfo
+                    }
                 }
-                if visible {
-                    return eventInfo
+                for unavailableEvent in ClrTypeUtilities.GetUnavailableDeclaredEvents(current, declaredFlags) {
+                    if !ClrTypeUtilities.EmittedMemberNameMatches(unavailableEvent, name) {
+                        continue
+                    }
+                    let unavailableVisible = if levelFromDerived {
+                        ClrMemberVisibility.IsVisibleFromDerived(unavailableEvent, levelIncludeInternal)
+                    } else {
+                        ClrMemberVisibility.IsVisible(unavailableEvent, levelIncludeInternal)
+                    }
+                    if unavailableVisible {
+                        blockedByUnavailable = true
+                        return nil
+                    }
                 }
             }
             let interfaceFlags = ClrMemberVisibility.Widen(
@@ -1828,17 +1858,21 @@ internal class MemberLookup {
                 includeInternal || canAccessInternals != nil
             )
             for iface in ClrTypeUtilities.SafeGetInterfaces(clrType) {
-                let eventInfo = ClrTypeUtilities.SafeGetEvent(iface, name, interfaceFlags)
-                if eventInfo == nil {
-                    continue
-                }
-                let eventIncludeInternal = if canAccessInternals != nil {
-                    canAccessInternals(eventInfo.DeclaringType)
+                let ifaceIncludeInternal = if canAccessInternals != nil {
+                    canAccessInternals(iface)
                 } else {
-                    includeInternal && object.ReferenceEquals(eventInfo.DeclaringType?.Assembly, clrType.Assembly)
+                    includeInternal && object.ReferenceEquals(iface.Assembly, clrType.Assembly)
                 }
-                if ClrMemberVisibility.IsVisible(eventInfo, eventIncludeInternal) {
+                let eventInfo = ClrTypeUtilities.SafeGetEvent(iface, name, interfaceFlags)
+                if eventInfo != nil && ClrMemberVisibility.IsVisible(eventInfo, ifaceIncludeInternal) {
                     return eventInfo
+                }
+                for unavailableEvent in ClrTypeUtilities.GetUnavailableDeclaredEvents(iface, interfaceFlags) {
+                    if ClrTypeUtilities.EmittedMemberNameMatches(unavailableEvent, name) &&
+                        ClrMemberVisibility.IsVisible(unavailableEvent, ifaceIncludeInternal) {
+                        blockedByUnavailable = true
+                        return nil
+                    }
                 }
             }
             return nil

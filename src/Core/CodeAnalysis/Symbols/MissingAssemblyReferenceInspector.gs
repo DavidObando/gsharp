@@ -21,6 +21,8 @@ internal data struct MissingAssemblyReferenceInfo(TypeName string, AssemblyName 
 /// Inspects imported CLR PE metadata to locate the exact missing type and assembly identity
 /// when binding encounters an unreferenced transitive assembly (#6425).
 internal shared class MissingAssemblyReferenceInspector {
+    private const MaxHierarchyTraversalDepth int32 = 64
+
     /// Finds a missing assembly reference along [`type`](paramref)'s base-class chain,
     /// implemented interfaces, or generic arguments.
     internal func TryFindMissingHierarchyReference(
@@ -34,6 +36,8 @@ internal shared class MissingAssemblyReferenceInspector {
             type,
             references,
             HashSet[Type](ReferenceEqualityComparer.Instance),
+            HashSet[Type](ReferenceEqualityComparer.Instance),
+            depth: 0,
             out info
         )
     }
@@ -739,14 +743,26 @@ internal shared class MissingAssemblyReferenceInspector {
         type Type,
         references ReferenceResolver?,
         visited HashSet[Type],
+        visitedHierarchyDefs HashSet[Type],
+        depth int32,
         out info MissingAssemblyReferenceInfo
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
+        if depth >= MaxHierarchyTraversalDepth {
+            return false
+        }
         var current Type? = type
         while current != nil && visited.Add(current) {
             if current.IsArray || current.IsByRef || current.IsPointer {
                 return current.GetElementType() is {} elem &&
-                    TryFindMissingHierarchyReferenceCore(elem, references, visited, out info)
+                    TryFindMissingHierarchyReferenceCore(
+                    elem,
+                    references,
+                    visited,
+                    visitedHierarchyDefs,
+                    depth + 1,
+                    out info
+                )
             }
             if current.IsGenericParameter {
                 return false
@@ -769,12 +785,25 @@ internal shared class MissingAssemblyReferenceInspector {
                     }
                 }
                 for arg in args {
-                    if TryFindMissingHierarchyReferenceCore(arg, references, visited, out info) {
+                    if TryFindMissingHierarchyReferenceCore(
+                        arg,
+                        references,
+                        visited,
+                        visitedHierarchyDefs,
+                        depth + 1,
+                        out info
+                    ) {
                         return true
                     }
                 }
             }
             let definition = UnwrapDefinition(current)
+            // Expand each open type definition's base/interface closure at most once so
+            // recursive generic metadata such as `class Node<T> : IMarker<Node<Node<T>>>`
+            // terminates cleanly instead of expanding deeper constructed instantiations (#6425).
+            if !visitedHierarchyDefs.Add(definition) {
+                return false
+            }
             var baseType Type? = nil
             try {
                 baseType = current.BaseType
@@ -784,6 +813,7 @@ internal shared class MissingAssemblyReferenceInspector {
                     references,
                     HashSet[Type](ReferenceEqualityComparer.Instance),
                     false,
+                    depth: 0,
                     out info
                 ) {
                     return true
@@ -812,6 +842,7 @@ internal shared class MissingAssemblyReferenceInspector {
                     references,
                     HashSet[Type](ReferenceEqualityComparer.Instance),
                     true,
+                    depth: 0,
                     out info
                 ) {
                     return true
@@ -823,7 +854,14 @@ internal shared class MissingAssemblyReferenceInspector {
                 return false
             }
             for iface in interfaces {
-                if TryFindMissingHierarchyReferenceCore(iface, references, visited, out info) {
+                if TryFindMissingHierarchyReferenceCore(
+                    iface,
+                    references,
+                    visited,
+                    visitedHierarchyDefs,
+                    depth + 1,
+                    out info
+                ) {
                     return true
                 }
             }
@@ -837,10 +875,11 @@ internal shared class MissingAssemblyReferenceInspector {
         references ReferenceResolver?,
         visited HashSet[Type],
         inspectInterfaces bool,
+        depth int32,
         out info MissingAssemblyReferenceInfo
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
-        if !visited.Add(definition) ||
+        if depth >= MaxHierarchyTraversalDepth || !visited.Add(definition) ||
             !TryOpenTypeDefinition(definition, out var peReader, out var reader, out var typeDef) {
             return false
         }
@@ -881,7 +920,14 @@ internal shared class MissingAssemblyReferenceInspector {
             }
         }
         for nextBase in nextBaseTypes {
-            if TryInspectMissingHierarchyFromMetadata(nextBase, references, visited, inspectInterfaces, out info) {
+            if TryInspectMissingHierarchyFromMetadata(
+                nextBase,
+                references,
+                visited,
+                inspectInterfaces,
+                depth + 1,
+                out info
+            ) {
                 return true
             }
         }
@@ -891,6 +937,7 @@ internal shared class MissingAssemblyReferenceInspector {
                 references,
                 visited,
                 inspectInterfaces: true,
+                depth + 1,
                 out info
             ) {
                 return true

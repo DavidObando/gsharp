@@ -3693,12 +3693,36 @@ internal partial class ExpressionBinder {
             $scope.CreateImportedClassSymbol(clrReceiverType, memberNameSyntax, symbolicContainerType)
         )
         if !importedClass.TryLookupMember(memberName, ne: nil, out var staticMember) {
-            return TryBindImportedStaticExtensionPropertyCompoundAssignment(
+            if TryReportMissingAssemblyReferenceForMember(
+                memberNameSyntax.IdentifierToken.Location,
+                importedClass.ClassType,
+                memberName,
+                isStatic: true,
+                checkHierarchy: false,
+                canAccessProtectedOf: importedClass.IsFamilyAccessible
+            ) {
+                let _ = BindExpression(syntax.Value)
+                return BoundErrorExpression(nil)
+            }
+            if TryBindImportedStaticExtensionPropertyCompoundAssignment(
                 importedClass,
                 memberNameSyntax,
                 syntax,
                 baseOpSyntaxKind
-            )
+            ) is {} staticExtCompound {
+                return staticExtCompound
+            }
+            if TryReportMissingAssemblyReferenceForMember(
+                memberNameSyntax.IdentifierToken.Location,
+                importedClass.ClassType,
+                memberName,
+                isStatic: true,
+                canAccessProtectedOf: importedClass.IsFamilyAccessible
+            ) {
+                let _ = BindExpression(syntax.Value)
+                return BoundErrorExpression(nil)
+            }
+            return nil
         }
         if !TryGetWritableClrMember(
             staticMember,

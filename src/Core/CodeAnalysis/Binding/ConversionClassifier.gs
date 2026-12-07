@@ -3606,6 +3606,26 @@ internal class ConversionClassifier {
                 }
             }
             if resolvedMethod != nil {
+                if !closesExtensionReceiver &&
+                    group.DeclaringType != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                    group.DeclaringType,
+                    group.MethodName,
+                    isStatic: resolvedMethod.IsStatic,
+                    binderCtx.References,
+                    out var missingGroupRef,
+                    canAccessInternalsOf: (t Type?) -> t != nil && binderCtx.CanAccessInternalMembers(t.Assembly),
+                    callArgCount: invokeParameterTypes.Length,
+                    checkHierarchy: false,
+                    maxLevel: resolvedMethod.DeclaringType
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        diagnosticLocation,
+                        missingGroupRef.TypeName,
+                        missingGroupRef.AssemblyName
+                    )
+                    return BoundErrorExpression(nil)
+                }
                 let resolved = BoundClrMethodGroupExpression(
                     group.Syntax,
                     group.Receiver,
@@ -3633,6 +3653,25 @@ internal class ConversionClassifier {
                     }
                 }
                 return resolved
+            }
+            if !closesExtensionReceiver &&
+                group.DeclaringType != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                group.DeclaringType,
+                group.MethodName,
+                isStatic: group.Receiver == nil,
+                binderCtx.References,
+                out var missingFailedGroupRef,
+                canAccessInternalsOf: (t Type?) -> t != nil && binderCtx.CanAccessInternalMembers(t.Assembly),
+                callArgCount: invokeParameterTypes.Length,
+                checkHierarchy: true
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    diagnosticLocation,
+                    missingFailedGroupRef.TypeName,
+                    missingFailedGroupRef.AssemblyName
+                )
+                return BoundErrorExpression(nil)
             }
         }
         Diagnostics.ReportCannotConvertMethodGroup(
