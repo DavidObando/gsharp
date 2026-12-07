@@ -900,6 +900,145 @@ public class Consumer {
         )
     }
 
+    @Fact
+    func StaticShadowWithMissingReturnType_HidesBaseStaticMethodAndReportsGS0647() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func CallShadowedStatic() object -> StaticShadowLeaf.M()
+
+    public func CallHealthyBaseStatic() int32 -> StaticShadowBase.M()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "StaticShadowMissing.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let error = Assert.Single(errors)
+        Assert.Equal("GS0647", error.Id)
+        Assert.Equal(3, error.Location.StartLine)
+        Assert.Contains("SyntaxToken", error.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", error.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ParameterizedShadowAndIndexer_WithMissingReturnType_HideBaseMembersAndReportGS0647() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func CallShadowedInt() object {
+        let leaf = ParamShadowLeaf.Default
+        return leaf.Shadowed(5)
+    }
+
+    public func CallUnshadowedString() int32 {
+        let leaf = ParamShadowLeaf.Default
+        return leaf.Shadowed("ok")
+    }
+
+    public func ReadShadowedIntIndexer() object {
+        let leaf = ParamShadowLeaf.Default
+        return leaf[0]
+    }
+
+    public func ReadUnshadowedStringIndexer() int32 {
+        let leaf = ParamShadowLeaf.Default
+        return leaf["ok"]
+    }
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ParamShadowAndIndexer.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(2, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 5 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 15 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+        )
+    }
+
+    @Fact
+    func ExtensionMethod_SliceInvariance_RectCovariance_Contravariance_AndDependentTypeParams() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+import System
+import System.Collections.Generic
+
+public class Consumer {
+    public func SliceCovarianceDisallowed(xs[]string) object -> xs.ReadObjects()
+
+    public func SliceExactMatch(xs[]object) object -> xs.ReadObjects()
+
+    public func RectCovarianceAllowed(g[,]string) object -> g.ReadObjectGrid()
+
+    public func RectValueTypeDisallowed(g[,]int32) object -> g.ReadObjectGrid()
+
+    public func ContravariantMatch(c IComparer[object]) object -> c.ReadStringComparer()
+
+    public func ContravariantValueTypeDisallowed(c IComparer[object]) object -> c.ReadIntComparer()
+
+    public func DependentTupleMatch(t Tuple[string, object]) object -> t.ReadDependentTuple()
+
+    public func DependentTupleMismatch(t Tuple[object, string]) object -> t.ReadDependentTuple()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ExtVarianceAndDependent.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(8, errors.Length)
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 5 && d.Id == "GS0159")
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 7 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 9 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 11 && d.Id == "GS0159")
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 13 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 15 && d.Id == "GS0159")
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 17 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 19 && d.Id == "GS0159")
+    }
+
     shared {
         private func BuildTwoAssemblyFixture(directory string)(DepPath string, RefPath string) {
             let bclReferences = ReferenceResolver
@@ -955,6 +1094,9 @@ namespace DirectRef {
     public class MidDerivedOptions : BaseOptions {
         public int Shadowed() => 1;
         public int Shadowed(int x) => x;
+        public int Shadowed(string s) => s.Length;
+        public int this[int i] => i;
+        public int this[string s] => s.Length;
     }
     public sealed class LeafDerivedOptions : MidDerivedOptions {
         public static LeafDerivedOptions Default => new LeafDerivedOptions();
@@ -963,6 +1105,17 @@ namespace DirectRef {
     public sealed class ShadowingMissingLeaf : MidDerivedOptions {
         public static ShadowingMissingLeaf Default => new ShadowingMissingLeaf();
         public new SyntaxToken Shadowed() => default;
+    }
+    public sealed class ParamShadowLeaf : MidDerivedOptions {
+        public static ParamShadowLeaf Default => new ParamShadowLeaf();
+        public new SyntaxToken Shadowed(int x) => default;
+        public new SyntaxToken this[int i] => default;
+    }
+    public class StaticShadowBase {
+        public static int M() => 1;
+    }
+    public sealed class StaticShadowLeaf : StaticShadowBase {
+        public new static SyntaxToken M() => default;
     }
     public abstract class AbstractWithPublicCtor {
         public AbstractWithPublicCtor() { }
@@ -1019,6 +1172,11 @@ namespace DirectRef {
         public static SyntaxToken ReadCollectionOfInt<T>(this T value) where T : System.Collections.Generic.ICollection<int> => default;
         public static SyntaxToken ReadDictOfEnumerableObject<T>(this System.Collections.Generic.Dictionary<System.Collections.Generic.IEnumerable<object>, T> d) => default;
         public static SyntaxToken ReadNew<T>(this T value) where T : new() => default;
+        public static SyntaxToken ReadObjects(this object[] values) => default;
+        public static SyntaxToken ReadObjectGrid(this object[,] grid) => default;
+        public static SyntaxToken ReadStringComparer(this System.Collections.Generic.IComparer<string> c) => default;
+        public static SyntaxToken ReadIntComparer(this System.Collections.Generic.IComparer<int> c) => default;
+        public static SyntaxToken ReadDependentTuple<T, U>(this System.Tuple<T, U> pair) where T : U => default;
         public static int TakeClassExt<T>(this Holder h) where T : class => 3;
         public static T Echo<T>(this T value) => value;
     }

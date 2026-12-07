@@ -2528,7 +2528,7 @@ internal partial class ExpressionBinder {
             ) {
                 return multiExtIdx
             }
-            if ReportClrIndexerResolutionFailure(multiOutcome, targetLocation) {
+            if ReportClrIndexerResolutionFailure(multiOutcome, targetLocation, multiClrTarget) {
                 return FailedMultiIndexError(target, multiClrArguments)
             }
             preBoundMultiArguments = multiClrArguments
@@ -2552,6 +2552,10 @@ internal partial class ExpressionBinder {
                 out _
             ) {
                 return fallbackMultiExtIdx
+            }
+            if target.Type.ClrType is {} multiMissingClr &&
+                TryReportMissingAssemblyReferenceForMember(targetLocation, multiMissingClr, "Item", isStatic: false) {
+                return FailedMultiIndexError(target, extMultiArgs)
             }
             Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
             return FailedMultiIndexError(target, extMultiArgs)
@@ -3052,8 +3056,12 @@ internal partial class ExpressionBinder {
         if boundIndex != nil && ReportUnresolvedTargetlessValues(boundIndex, indexSyntax.Location) {
             return BoundErrorExpression.WithFailedOperands(target, boundIndex)
         }
-        if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location) &&
+        if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location, target.Type.ClrType) &&
             target.Type != TypeSymbol.Error {
+            if target.Type.ClrType is {} singleMissingClr &&
+                TryReportMissingAssemblyReferenceForMember(targetLocation, singleMissingClr, "Item", isStatic: false) {
+                return BoundErrorExpression.WithFailedOperands(target, cachedBoundIndexArg)
+            }
             Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
         }
         return BoundErrorExpression.WithFailedOperands(target, cachedBoundIndexArg)
@@ -4522,16 +4530,33 @@ internal partial class ExpressionBinder {
         if cachedIndexValue != nil && ReportUnresolvedTargetlessValues(cachedIndexValue, indexSyntax.Location) {
             return BoundErrorExpression(nil)
         }
-        if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location) &&
+        if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location, targetType.ClrType) &&
             targetType != TypeSymbol.Error {
+            if targetType.ClrType is {} writeMissingClr &&
+                TryReportMissingAssemblyReferenceForMember(
+                diagnosticLocation,
+                writeMissingClr,
+                "Item",
+                isStatic: false
+            ) {
+                return BoundErrorExpression(nil)
+            }
             Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
         }
         return BoundErrorExpression(nil)
     }
 
-    private func ReportClrIndexerResolutionFailure(outcome ClrIndexerResolutionOutcome, location TextLocation) bool {
+    private func ReportClrIndexerResolutionFailure(
+        outcome ClrIndexerResolutionOutcome,
+        location TextLocation,
+        targetClrType Type? = nil
+    ) bool {
         switch outcome {
             case ClrIndexerResolutionOutcome.NoneApplicable {
+                if targetClrType != nil &&
+                    TryReportMissingAssemblyReferenceForMember(location, targetClrType, "Item", isStatic: false) {
+                    return true
+                }
                 Diagnostics.ReportNoApplicableOverload(location, "this[]")
                 return true
             }

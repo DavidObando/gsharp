@@ -219,7 +219,15 @@ internal shared class MissingAssemblyReferenceInspector {
                     definition.Assembly,
                     references,
                     bindings,
-                    exactMatch: false
+                    ReceiverMatchDirection.Covariant,
+                    allowBinding: true
+                ) &&
+                    AllMetadataGenericConstraintsSatisfied(
+                    bindings,
+                    genericParams,
+                    reader,
+                    definition.Assembly,
+                    references
                 ) {
                     info = missingInSig
                     return true
@@ -676,8 +684,8 @@ internal shared class MissingAssemblyReferenceInspector {
             if (methodDef.Attributes & MethodAttributes.HideBySig) == 0 {
                 return true
             }
-            let decoder = ExtensionReceiverDecoder(defType.Assembly, nil)
-            let sig = methodDef.DecodeSignature[ExtensionReceiverShape, int32](decoder, 0)
+            let decoder = MetadataParamSignatureDecoder(defType.Assembly)
+            let sig = methodDef.DecodeSignature[MetadataParamShape, int32](decoder, 0)
             if sig.GenericParameterCount != candidateGenericArity ||
                 sig.ParameterTypes.Length != candidateParams.Length {
                 return false
@@ -685,7 +693,7 @@ internal shared class MissingAssemblyReferenceInspector {
             for var i = 0; i < candidateParams.Length; i++ {
                 let expected = sig.ParameterTypes[i]
                 let actualType = candidateParams[i].ParameterType
-                if !ParameterShapeMatchesCandidateType(expected, actualType) {
+                if !MetadataParamMatchesCandidateType(expected, actualType) {
                     return false
                 }
             }
@@ -715,13 +723,13 @@ internal shared class MissingAssemblyReferenceInspector {
                 return false
             }
             let propDef = reader.GetPropertyDefinition(MetadataTokens.PropertyDefinitionHandle(token))
-            let decoder = ExtensionReceiverDecoder(defType.Assembly, nil)
-            let sig = propDef.DecodeSignature[ExtensionReceiverShape, int32](decoder, 0)
+            let decoder = MetadataParamSignatureDecoder(defType.Assembly)
+            let sig = propDef.DecodeSignature[MetadataParamShape, int32](decoder, 0)
             if sig.ParameterTypes.Length != candidateIndexParams.Length {
                 return false
             }
             for var i = 0; i < candidateIndexParams.Length; i++ {
-                if !ParameterShapeMatchesCandidateType(sig.ParameterTypes[i], candidateIndexParams[i].ParameterType) {
+                if !MetadataParamMatchesCandidateType(sig.ParameterTypes[i], candidateIndexParams[i].ParameterType) {
                     return false
                 }
             }
@@ -731,37 +739,70 @@ internal shared class MissingAssemblyReferenceInspector {
         }
     }
 
-    private func ParameterShapeMatchesCandidateType(shape ExtensionReceiverShape, actualType Type) bool {
+    private func MetadataParamMatchesCandidateType(shape MetadataParamShape, actualType Type) bool {
         switch shape.Kind {
-            case ExtensionReceiverKind.ConcreteType {
-                return shape.ResolvedType != nil && ClrTypeUtilities.AreSame(shape.ResolvedType, actualType)
+            case ParamSigKind.NamedType {
+                if string.IsNullOrEmpty(shape.FullName) {
+                    return false
+                }
+                if actualType.HasElementType || actualType.IsGenericParameter || actualType.IsConstructedGenericType {
+                    return false
+                }
+                if !string.Equals(actualType.FullName, shape.FullName, StringComparison.Ordinal) {
+                    return false
+                }
+                let actualAsm = actualType.Assembly.GetName().Name
+                if string.IsNullOrEmpty(shape.AssemblyName) {
+                    return IsCoreOrBclAssemblyName(actualAsm)
+                }
+                if string.Equals(actualAsm, shape.AssemblyName, StringComparison.OrdinalIgnoreCase) {
+                    return true
+                }
+                return IsCoreFacadeAssemblyName(shape.AssemblyName) && IsCoreOrBclAssemblyName(actualAsm)
             }
-            case ExtensionReceiverKind.GenericMethodParameter {
-                return actualType.IsGenericMethodParameter &&
-                    actualType.GenericParameterPosition == shape.GenericParameterIndex
+            case ParamSigKind.ByRef {
+                let elem = actualType.GetElementType()
+                return actualType.IsByRef &&
+                    elem != nil &&
+                    !shape.TypeArguments.IsDefaultOrEmpty &&
+                    MetadataParamMatchesCandidateType(shape.TypeArguments[0], elem)
             }
-            case ExtensionReceiverKind.AnyGenericParameter {
-                return actualType.IsGenericParameter
+            case ParamSigKind.Pointer {
+                let elem = actualType.GetElementType()
+                return actualType.IsPointer &&
+                    elem != nil &&
+                    !shape.TypeArguments.IsDefaultOrEmpty &&
+                    MetadataParamMatchesCandidateType(shape.TypeArguments[0], elem)
             }
-            case ExtensionReceiverKind.SZArray {
+            case ParamSigKind.SZArray {
                 let elem = actualType.GetElementType()
                 return actualType.IsSZArray &&
                     elem != nil &&
                     !shape.TypeArguments.IsDefaultOrEmpty &&
-                    ParameterShapeMatchesCandidateType(shape.TypeArguments[0], elem)
+                    MetadataParamMatchesCandidateType(shape.TypeArguments[0], elem)
             }
-            case ExtensionReceiverKind.MultiDimArray {
+            case ParamSigKind.MultiDimArray {
                 let elem = actualType.GetElementType()
                 return actualType.IsArray && !actualType.IsSZArray && actualType.GetArrayRank() == shape.ArrayRank &&
                     elem != nil &&
                     !shape.TypeArguments.IsDefaultOrEmpty &&
-                    ParameterShapeMatchesCandidateType(shape.TypeArguments[0], elem)
+                    MetadataParamMatchesCandidateType(shape.TypeArguments[0], elem)
             }
-            case ExtensionReceiverKind.GenericInstantiation {
-                if shape.ResolvedType == nil ||
-                    !actualType.IsGenericType ||
-                    actualType.IsGenericTypeDefinition ||
-                    !ClrTypeUtilities.AreSame(actualType.GetGenericTypeDefinition(), shape.ResolvedType) {
+            case ParamSigKind.GenericInstantiation {
+                if !actualType.IsGenericType || actualType.IsGenericTypeDefinition || shape.TypeArguments.IsDefault {
+                    return false
+                }
+                let openDef = actualType.GetGenericTypeDefinition()
+                if !string.Equals(openDef.FullName, shape.FullName, StringComparison.Ordinal) {
+                    return false
+                }
+                let openAsm = openDef.Assembly.GetName().Name
+                if !string.IsNullOrEmpty(shape.AssemblyName) && !string.Equals(
+                    openAsm,
+                    shape.AssemblyName,
+                    StringComparison.OrdinalIgnoreCase
+                ) &&
+                    !(IsCoreFacadeAssemblyName(shape.AssemblyName) && IsCoreOrBclAssemblyName(openAsm)) {
                     return false
                 }
                 let actualArgs = actualType.GetGenericArguments()
@@ -769,17 +810,45 @@ internal shared class MissingAssemblyReferenceInspector {
                     return false
                 }
                 for var i = 0; i < actualArgs.Length; i++ {
-                    if !ParameterShapeMatchesCandidateType(shape.TypeArguments[i], actualArgs[i]) {
+                    if !MetadataParamMatchesCandidateType(shape.TypeArguments[i], actualArgs[i]) {
                         return false
                     }
                 }
                 return true
+            }
+            case ParamSigKind.GenericMethodParameter {
+                return actualType.IsGenericMethodParameter &&
+                    actualType.GenericParameterPosition == shape.GenericParameterIndex
+            }
+            case ParamSigKind.GenericTypeParameter {
+                return actualType.IsGenericTypeParameter &&
+                    actualType.GenericParameterPosition == shape.GenericParameterIndex
             }
             default {
                 return false
             }
         }
     }
+
+    private func IsCoreFacadeAssemblyName(name string?) bool -> !string.IsNullOrEmpty(name) &&
+        (
+        string.Equals(name, "System.Runtime", StringComparison.OrdinalIgnoreCase) || string.Equals(
+            name,
+            "mscorlib",
+            StringComparison.OrdinalIgnoreCase
+        ) ||
+            string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase) || string.Equals(
+            name,
+            "System.Private.CoreLib",
+            StringComparison.OrdinalIgnoreCase
+        )
+    )
+
+    private func IsCoreOrBclAssemblyName(name string?) bool -> !string.IsNullOrEmpty(name) &&
+        (
+        IsCoreFacadeAssemblyName(name) || name.StartsWith("System.", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name, "System", StringComparison.OrdinalIgnoreCase)
+    )
 
     private func TryDecodeEntityHandleToShape(
         reader MetadataReader,
@@ -951,6 +1020,33 @@ internal shared class MissingAssemblyReferenceInspector {
         return false
     }
 
+    private enum ReceiverMatchDirection {
+        Covariant,
+        Exact,
+        Contravariant
+    }
+
+    private func FlipDirection(direction ReceiverMatchDirection) ReceiverMatchDirection -> switch direction {
+        case ReceiverMatchDirection.Covariant: ReceiverMatchDirection.Contravariant
+        case ReceiverMatchDirection.Contravariant: ReceiverMatchDirection.Covariant
+        default: ReceiverMatchDirection.Exact
+    }
+
+    private func MatchesConcreteType(
+        expectedType Type,
+        candidateType Type,
+        direction ReceiverMatchDirection
+    ) bool -> switch direction {
+        case ReceiverMatchDirection.Exact: ClrTypeUtilities.AreSame(expectedType, candidateType)
+        case ReceiverMatchDirection.Covariant: ClrTypeUtilities.IsAssignableByName(expectedType, candidateType)
+        case ReceiverMatchDirection.Contravariant: !ClrTypeUtilities.SafeIsValueType(expectedType) &&
+            !ClrTypeUtilities.SafeIsValueType(candidateType) && ClrTypeUtilities.IsAssignableByName(
+            candidateType,
+            expectedType
+        )
+        default: false
+    }
+
     private func ExtensionReceiverMatches(
         shape ExtensionReceiverShape,
         receiverClrType Type,
@@ -959,31 +1055,23 @@ internal shared class MissingAssemblyReferenceInspector {
         owningAssembly Assembly,
         references ReferenceResolver?,
         bindings Dictionary[int32, Type],
-        exactMatch bool
+        direction ReceiverMatchDirection,
+        allowBinding bool
     ) bool {
         switch shape.Kind {
             case ExtensionReceiverKind.GenericMethodParameter {
                 let index = shape.GenericParameterIndex
                 if bindings.TryGetValue(index, out var bound) {
-                    return ClrTypeUtilities.AreSame(bound, receiverClrType)
+                    return if allowBinding {
+                        ClrTypeUtilities.AreSame(bound, receiverClrType)
+                    } else {
+                        MatchesConcreteType(bound, receiverClrType, direction)
+                    }
                 }
-                let tentativeBindings = Dictionary[int32, Type](bindings)
-                tentativeBindings[index] = receiverClrType
-                if !SatisfiesMetadataGenericParameterConstraints(
-                    index,
-                    receiverClrType,
-                    methodGenericParams,
-                    reader,
-                    owningAssembly,
-                    references,
-                    tentativeBindings
-                ) {
-                    return false
+                if !allowBinding {
+                    return true
                 }
-                bindings.Clear()
-                for kv in tentativeBindings {
-                    bindings[kv.Key] = kv.Value
-                }
+                bindings[index] = receiverClrType
                 return true
             }
             case ExtensionReceiverKind.AnyGenericParameter {
@@ -993,13 +1081,10 @@ internal shared class MissingAssemblyReferenceInspector {
                 if shape.ResolvedType == nil {
                     return false
                 }
-                return if exactMatch {
-                    ClrTypeUtilities.AreSame(shape.ResolvedType, receiverClrType)
-                } else {
-                    ClrTypeUtilities.IsAssignableByName(shape.ResolvedType, receiverClrType)
-                }
+                return MatchesConcreteType(shape.ResolvedType, receiverClrType, direction)
             }
             case ExtensionReceiverKind.SZArray {
+                // G# disallows implicit slice covariance (`[]T` is invariant, Conversion.gs:2041-2060).
                 if !receiverClrType.IsSZArray || shape.TypeArguments.IsDefaultOrEmpty {
                     return false
                 }
@@ -1013,18 +1098,29 @@ internal shared class MissingAssemblyReferenceInspector {
                     owningAssembly,
                     references,
                     bindings,
-                    exactMatch: exactMatch || ClrTypeUtilities.SafeIsValueType(element)
+                    ReceiverMatchDirection.Exact,
+                    allowBinding
                 )
             }
             case ExtensionReceiverKind.MultiDimArray {
+                // G# allows rectangular-array reference-type covariance (Conversion.gs:2237-2262).
                 if !receiverClrType.IsArray ||
                     receiverClrType.IsSZArray ||
                     receiverClrType.GetArrayRank() != shape.ArrayRank || shape.TypeArguments.IsDefaultOrEmpty {
                     return false
                 }
                 let element = receiverClrType.GetElementType()
-                return element != nil &&
-                    ExtensionReceiverMatches(
+                if element == nil {
+                    return false
+                }
+                let elemDirection = if direction == ReceiverMatchDirection.Exact || ClrTypeUtilities.SafeIsValueType(
+                    element
+                ) {
+                    ReceiverMatchDirection.Exact
+                } else {
+                    direction
+                }
+                return ExtensionReceiverMatches(
                     shape.TypeArguments[0],
                     element,
                     methodGenericParams,
@@ -1032,7 +1128,8 @@ internal shared class MissingAssemblyReferenceInspector {
                     owningAssembly,
                     references,
                     bindings,
-                    exactMatch: true
+                    elemDirection,
+                    allowBinding
                 )
             }
             case ExtensionReceiverKind.GenericInstantiation {
@@ -1049,11 +1146,12 @@ internal shared class MissingAssemblyReferenceInspector {
                     owningAssembly,
                     references,
                     bindings,
-                    exactMatch
+                    direction,
+                    allowBinding
                 ) {
                     return true
                 }
-                if exactMatch {
+                if direction != ReceiverMatchDirection.Covariant {
                     return false
                 }
                 for var current Type? = ClrTypeUtilities.SafeGetBaseType(receiverClrType);
@@ -1069,7 +1167,8 @@ internal shared class MissingAssemblyReferenceInspector {
                         owningAssembly,
                         references,
                         bindings,
-                        exactMatch: false
+                        ReceiverMatchDirection.Covariant,
+                        allowBinding
                     ) {
                         return true
                     }
@@ -1084,7 +1183,8 @@ internal shared class MissingAssemblyReferenceInspector {
                         owningAssembly,
                         references,
                         bindings,
-                        exactMatch: false
+                        ReceiverMatchDirection.Covariant,
+                        allowBinding
                     ) {
                         return true
                     }
@@ -1106,7 +1206,8 @@ internal shared class MissingAssemblyReferenceInspector {
         owningAssembly Assembly,
         references ReferenceResolver?,
         bindings Dictionary[int32, Type],
-        exactMatch bool
+        direction ReceiverMatchDirection,
+        allowBinding bool
     ) bool {
         if !candidate.IsGenericType || candidate.IsGenericTypeDefinition {
             return false
@@ -1129,9 +1230,17 @@ internal shared class MissingAssemblyReferenceInspector {
             } else {
                 GenericParameterAttributes.None
             }
-            let slotExact = exactMatch ||
-                variance != GenericParameterAttributes.Covariant ||
-                ClrTypeUtilities.SafeIsValueType(actualArgs[i])
+            let slotDirection = if direction == ReceiverMatchDirection.Exact || ClrTypeUtilities.SafeIsValueType(
+                actualArgs[i]
+            ) {
+                ReceiverMatchDirection.Exact
+            } else if variance == GenericParameterAttributes.Covariant {
+                direction
+            } else if variance == GenericParameterAttributes.Contravariant {
+                FlipDirection(direction)
+            } else {
+                ReceiverMatchDirection.Exact
+            }
             if !ExtensionReceiverMatches(
                 expectedArgs[i],
                 actualArgs[i],
@@ -1140,20 +1249,53 @@ internal shared class MissingAssemblyReferenceInspector {
                 owningAssembly,
                 references,
                 snapshot,
-                exactMatch: slotExact
+                slotDirection,
+                allowBinding
             ) {
                 return false
             }
         }
-        bindings.Clear()
-        for kv in snapshot {
-            bindings[kv.Key] = kv.Value
+        if allowBinding {
+            bindings.Clear()
+            for kv in snapshot {
+                bindings[kv.Key] = kv.Value
+            }
+        }
+        return true
+    }
+
+    private func AllMetadataGenericConstraintsSatisfied(
+        bindings Dictionary[int32, Type],
+        methodGenericParams GenericParameterHandleCollection,
+        reader MetadataReader,
+        owningAssembly Assembly,
+        references ReferenceResolver?
+    ) bool {
+        if bindings.Count == 0 {
+            return true
+        }
+        var idx = 0
+        for gpHandle in methodGenericParams {
+            if bindings.TryGetValue(idx, out var boundType) {
+                if !SatisfiesMetadataGenericParameterConstraints(
+                    gpHandle,
+                    boundType,
+                    methodGenericParams,
+                    reader,
+                    owningAssembly,
+                    references,
+                    bindings
+                ) {
+                    return false
+                }
+            }
+            idx++
         }
         return true
     }
 
     private func SatisfiesMetadataGenericParameterConstraints(
-        parameterIndex int32,
+        gpHandle GenericParameterHandle,
         candidate Type,
         methodGenericParams GenericParameterHandleCollection,
         reader MetadataReader,
@@ -1161,18 +1303,6 @@ internal shared class MissingAssemblyReferenceInspector {
         references ReferenceResolver?,
         bindings Dictionary[int32, Type]
     ) bool {
-        if parameterIndex < 0 || parameterIndex >= methodGenericParams.Count {
-            return true
-        }
-        var gpHandle = default(GenericParameterHandle)
-        var idx = 0
-        for h in methodGenericParams {
-            if idx == parameterIndex {
-                gpHandle = h
-                break
-            }
-            idx++
-        }
         if gpHandle.IsNil {
             return true
         }
@@ -1220,7 +1350,8 @@ internal shared class MissingAssemblyReferenceInspector {
                     owningAssembly,
                     references,
                     bindings,
-                    exactMatch: false
+                    ReceiverMatchDirection.Covariant,
+                    allowBinding: false
                 ) {
                     return false
                 }
@@ -1632,5 +1763,185 @@ internal shared class MissingAssemblyReferenceInspector {
             rawTypeKind uint8
         ) ExtensionReceiverShape -> reader
             .GetTypeSpecification(handle).DecodeSignature[ExtensionReceiverShape, int32](this, genericContext)
+    }
+
+    private enum ParamSigKind {
+        Unknown,
+        NamedType,
+        ByRef,
+        Pointer,
+        SZArray,
+        MultiDimArray,
+        GenericInstantiation,
+        GenericMethodParameter,
+        GenericTypeParameter
+    }
+
+    private data struct MetadataParamShape(
+        Kind ParamSigKind,
+        FullName string? = nil,
+        AssemblyName string? = nil,
+        TypeArguments ImmutableArray[MetadataParamShape] = default(ImmutableArray[MetadataParamShape]),
+        ArrayRank int32 = 0,
+        GenericParameterIndex int32 = -1
+    ) { }
+
+    private class MetadataParamSignatureDecoder : ISignatureTypeProvider[MetadataParamShape, int32] {
+        private let owningAssembly Assembly
+
+        init(owningAssembly Assembly) {
+            this.owningAssembly = owningAssembly
+        }
+
+        func GetArrayType(elementType MetadataParamShape, shape ArrayShape) MetadataParamShape -> MetadataParamShape(
+            ParamSigKind.MultiDimArray,
+            TypeArguments: ImmutableArray.Create(elementType),
+            ArrayRank: shape.Rank
+        )
+
+        func GetByReferenceType(elementType MetadataParamShape) MetadataParamShape -> MetadataParamShape(
+            ParamSigKind.ByRef,
+            TypeArguments: ImmutableArray.Create(elementType)
+        )
+
+        func GetFunctionPointerType(
+            signature MethodSignature[MetadataParamShape]
+        ) MetadataParamShape -> MetadataParamShape(ParamSigKind.Unknown)
+
+        func GetGenericInstantiation(
+            genericType MetadataParamShape,
+            typeArguments ImmutableArray[MetadataParamShape]
+        ) MetadataParamShape {
+            if genericType.Kind != ParamSigKind.NamedType || string.IsNullOrEmpty(genericType.FullName) {
+                return MetadataParamShape(ParamSigKind.Unknown)
+            }
+            return MetadataParamShape(
+                ParamSigKind.GenericInstantiation,
+                FullName: genericType.FullName,
+                AssemblyName: genericType.AssemblyName,
+                TypeArguments: typeArguments
+            )
+        }
+
+        func GetGenericMethodParameter(genericContext int32, index int32) MetadataParamShape -> MetadataParamShape(
+            ParamSigKind.GenericMethodParameter,
+            GenericParameterIndex: index
+        )
+
+        func GetGenericTypeParameter(genericContext int32, index int32) MetadataParamShape -> MetadataParamShape(
+            ParamSigKind.GenericTypeParameter,
+            GenericParameterIndex: index
+        )
+
+        func GetModifiedType(
+            modifier MetadataParamShape,
+            unmodifiedType MetadataParamShape,
+            isRequired bool
+        ) MetadataParamShape -> unmodifiedType
+
+        func GetPinnedType(elementType MetadataParamShape) MetadataParamShape -> elementType
+
+        func GetPointerType(elementType MetadataParamShape) MetadataParamShape -> MetadataParamShape(
+            ParamSigKind.Pointer,
+            TypeArguments: ImmutableArray.Create(elementType)
+        )
+
+        func GetPrimitiveType(typeCode PrimitiveTypeCode) MetadataParamShape {
+            let typeName = switch typeCode {
+                case PrimitiveTypeCode.Boolean: "System.Boolean"
+                case PrimitiveTypeCode.Char: "System.Char"
+                case PrimitiveTypeCode.SByte: "System.SByte"
+                case PrimitiveTypeCode.Byte: "System.Byte"
+                case PrimitiveTypeCode.Int16: "System.Int16"
+                case PrimitiveTypeCode.UInt16: "System.UInt16"
+                case PrimitiveTypeCode.Int32: "System.Int32"
+                case PrimitiveTypeCode.UInt32: "System.UInt32"
+                case PrimitiveTypeCode.Int64: "System.Int64"
+                case PrimitiveTypeCode.UInt64: "System.UInt64"
+                case PrimitiveTypeCode.IntPtr: "System.IntPtr"
+                case PrimitiveTypeCode.UIntPtr: "System.UIntPtr"
+                case PrimitiveTypeCode.Single: "System.Single"
+                case PrimitiveTypeCode.Double: "System.Double"
+                case PrimitiveTypeCode.String: "System.String"
+                case PrimitiveTypeCode.Object: "System.Object"
+                case PrimitiveTypeCode.Void: "System.Void"
+                default: string.Empty
+            }
+            if string.IsNullOrEmpty(typeName) {
+                return MetadataParamShape(ParamSigKind.Unknown)
+            }
+            return MetadataParamShape(ParamSigKind.NamedType, FullName: typeName, AssemblyName: nil)
+        }
+
+        func GetSZArrayType(elementType MetadataParamShape) MetadataParamShape -> MetadataParamShape(
+            ParamSigKind.SZArray,
+            TypeArguments: ImmutableArray.Create(elementType),
+            ArrayRank: 1
+        )
+
+        func GetTypeFromDefinition(
+            reader MetadataReader,
+            handle TypeDefinitionHandle,
+            rawTypeKind uint8
+        ) MetadataParamShape {
+            let fullName = MissingAssemblyReferenceInspector.ReadTypeDefinitionFullName(reader, handle)
+            if string.IsNullOrEmpty(fullName) {
+                return MetadataParamShape(ParamSigKind.Unknown)
+            }
+            return MetadataParamShape(
+                ParamSigKind.NamedType,
+                FullName: fullName,
+                AssemblyName: owningAssembly.GetName().Name
+            )
+        }
+
+        func GetTypeFromReference(
+            reader MetadataReader,
+            handle TypeReferenceHandle,
+            rawTypeKind uint8
+        ) MetadataParamShape {
+            if MetadataTypeNameReader.IsEnclosingChainTooDeep(reader, handle) {
+                return MetadataParamShape(ParamSigKind.Unknown)
+            }
+            let segments = List[string]()
+            var current = handle
+            var rootScope EntityHandle = default(EntityHandle)
+            while true {
+                let typeRef = reader.GetTypeReference(current)
+                let name = reader.GetString(typeRef.Name)
+                let resolutionScope = typeRef.ResolutionScope
+                if resolutionScope.Kind == HandleKind.TypeReference {
+                    segments.Add(name)
+                    current = cast[TypeReferenceHandle](resolutionScope)
+                    continue
+                }
+                let ns = reader.GetString(typeRef.Namespace)
+                segments.Add(
+                    if string.IsNullOrEmpty(ns) {
+                        name
+                    } else {
+                        ns + "." + name
+                    }
+                )
+                rootScope = resolutionScope
+                break
+            }
+            if rootScope.Kind != HandleKind.AssemblyReference {
+                return MetadataParamShape(ParamSigKind.Unknown)
+            }
+            segments.Reverse()
+            let fullName = string.Join("+", segments)
+            let asmRef = reader.GetAssemblyReference(cast[AssemblyReferenceHandle](rootScope))
+            let asmName = reader.GetString(asmRef.Name)
+            return MetadataParamShape(ParamSigKind.NamedType, FullName: fullName, AssemblyName: asmName)
+        }
+
+        func GetTypeFromSpecification(
+            reader MetadataReader,
+            genericContext int32,
+            handle TypeSpecificationHandle,
+            rawTypeKind uint8
+        ) MetadataParamShape -> reader
+            .GetTypeSpecification(handle).DecodeSignature[MetadataParamShape, int32](this, genericContext)
     }
 }

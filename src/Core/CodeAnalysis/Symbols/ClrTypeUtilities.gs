@@ -1267,7 +1267,10 @@ shared class ClrTypeUtilities {
         MemberCache[FieldInfo].Clear()
         MemberCache[EventInfo].Clear()
         MemberCache[ConstructorInfo].Clear()
-        UnavailableDeclaredMethodCache.Clear()
+        UnavailableMemberCache[MethodInfo].Clear()
+        UnavailableMemberCache[PropertyInfo].Clear()
+        UnavailableMemberCache[FieldInfo].Clear()
+        UnavailableMemberCache[EventInfo].Clear()
     }
 
     /// Issue #2863: decides whether [`accessor`](paramref) overrides an
@@ -1929,39 +1932,64 @@ shared class ClrTypeUtilities {
         )
     }
 
-    private let UnavailableDeclaredMethodCache ConditionalWeakTable[
-        Type,
-        ConcurrentDictionary[BindingFlags, []MethodInfo]
-    ] = ConditionalWeakTable[Type, ConcurrentDictionary[BindingFlags, []MethodInfo]]()
+    private shared class UnavailableMemberCache[TMember MemberInfo] {
+        internal let Cache ConditionalWeakTable[
+            Type,
+            ConcurrentDictionary[BindingFlags, []TMember]
+        ] = ConditionalWeakTable[Type, ConcurrentDictionary[BindingFlags, []TMember]]()
 
-    /// Returns declared methods on [`type`](paramref) whose signatures could not
-    /// be loaded (e.g. due to an unreferenced dependency assembly) so hierarchy
-    /// walks can preserve C# hiding semantics (#6425).
-    internal func GetUnavailableDeclaredMethods(type Type?, flags BindingFlags)[]MethodInfo {
+        internal func Clear() -> Cache.Clear()
+    }
+
+    private func GetUnavailableDeclared[TMember MemberInfo](
+        type Type?,
+        flags BindingFlags,
+        getDeclared(Type, BindingFlags) -> []TMember
+    )[]TMember {
         if type == nil || IsTypeBuilderInstantiation(type) {
-            return Array.Empty[MethodInfo]()
+            return Array.Empty[TMember]()
         }
-        let bucket = UnavailableDeclaredMethodCache.GetOrCreateValue(type)
+        let bucket = UnavailableMemberCache[TMember].Cache.GetOrCreateValue(type)
         let keyFlags = flags | BindingFlags.DeclaredOnly
         if bucket.TryGetValue(keyFlags, out var cached) {
             return cached
         }
-        var declared[]MethodInfo
+        var declared[]TMember
         try {
-            declared = type.GetMethods(keyFlags)
+            declared = getDeclared(type, keyFlags)
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-            return bucket.GetOrAdd(keyFlags, Array.Empty[MethodInfo]())
+            return bucket.GetOrAdd(keyFlags, Array.Empty[TMember]())
         }
-        var missing List[MethodInfo]? = nil
+        var missing List[TMember]? = nil
         for m in declared {
             if !CanLoadSignature(m) {
-                missing ??= List[MethodInfo]()
+                missing ??= List[TMember]()
                 missing.Add(m)
             }
         }
-        let computed = missing?.ToArray() ?? Array.Empty[MethodInfo]()
+        let computed = missing?.ToArray() ?? Array.Empty[TMember]()
         return bucket.GetOrAdd(keyFlags, computed)
     }
+
+    /// Returns declared methods on [`type`](paramref) whose signatures could not
+    /// be loaded (e.g. due to an unreferenced dependency assembly) so hierarchy
+    /// walks can preserve C# hiding semantics (#6425).
+    internal func GetUnavailableDeclaredMethods(type Type?, flags BindingFlags)[]MethodInfo -> GetUnavailableDeclared[
+        MethodInfo
+    ](type, flags, (t Type, f BindingFlags) -> t.GetMethods(f))
+
+    internal func GetUnavailableDeclaredProperties(
+        type Type?,
+        flags BindingFlags
+    )[]PropertyInfo -> GetUnavailableDeclared[PropertyInfo](type, flags, (t Type, f BindingFlags) -> t.GetProperties(f))
+
+    internal func GetUnavailableDeclaredFields(type Type?, flags BindingFlags)[]FieldInfo -> GetUnavailableDeclared[
+        FieldInfo
+    ](type, flags, (t Type, f BindingFlags) -> t.GetFields(f))
+
+    internal func GetUnavailableDeclaredEvents(type Type?, flags BindingFlags)[]EventInfo -> GetUnavailableDeclared[
+        EventInfo
+    ](type, flags, (t Type, f BindingFlags) -> t.GetEvents(f))
 
     private func SafeGetMember[TMember MemberInfo](
         type Type?,
