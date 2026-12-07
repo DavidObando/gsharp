@@ -50,14 +50,19 @@ internal partial class OverloadResolver {
             }
             closedInputs[i] = closedInput
         }
+        let targetParameterRefKinds = ConversionClassifier.GetMethodGroupTargetRefKinds(
+            parameterType,
+            target.ParameterTypes.Length,
+            out var targetReturnRefKind
+        )
         if !hasUnboundInput {
-            let targetParameterRefKinds = ConversionClassifier.GetMethodGroupTargetRefKinds(
-                parameterType,
-                closedInputs.Length,
-                out _
-            )
             let selectedReturn TypeSymbol? = if argument is BoundClrMethodGroupExpression clrGroup {
-                ResolveClrMethodGroupReturn(clrGroup, closedInputs, targetParameterRefKinds)
+                ResolveClrMethodGroupReturn(
+                    clrGroup,
+                    closedInputs,
+                    targetParameterRefKinds,
+                    expectedReturnRefKind: targetReturnRefKind
+                )
             } else {
                 ResolveUserMethodGroupReturn(cast[BoundMethodGroupExpression](argument), closedInputs)
             }
@@ -70,7 +75,8 @@ internal partial class OverloadResolver {
             argument,
             target.ParameterTypes.Length,
             out var candidateParameters,
-            out var candidateReturn
+            out var candidateReturn,
+            expectedReturnRefKind: targetReturnRefKind
         ) {
             return
         }
@@ -84,7 +90,8 @@ internal partial class OverloadResolver {
         argument BoundExpression,
         delegateArity int32,
         @NotNullWhen(true) out parameters[]?TypeSymbol,
-        @NotNullWhen(true) out returnType TypeSymbol?
+        @NotNullWhen(true) out returnType TypeSymbol?,
+        expectedReturnRefKind RefKind = RefKind.None
     ) bool {
         parameters = nil
         returnType = nil
@@ -92,6 +99,9 @@ internal partial class OverloadResolver {
             var method MethodInfo? = nil
             var parameterOffset = 0
             for possibleMethod in clrGroup.Candidates {
+                if possibleMethod.IsGenericMethodDefinition {
+                    continue
+                }
                 let candidateOffset = if clrGroup.Receiver != nil && possibleMethod.IsStatic {
                     1
                 } else {
@@ -107,7 +117,9 @@ internal partial class OverloadResolver {
                 method = possibleMethod
                 parameterOffset = candidateOffset
             }
-            if method == nil || method.ContainsGenericParameters {
+            if method == nil || method.ContainsGenericParameters || RefCapabilities.GetReturnRefKind(
+                method
+            ) != expectedReturnRefKind {
                 return false
             }
             let declaringOwnerType TypeSymbol? = if parameterOffset == 0 {
@@ -226,7 +238,8 @@ internal partial class OverloadResolver {
         group BoundClrMethodGroupExpression,
         closedInputs[]TypeSymbol,
         targetParameterRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind]),
-        allowVoid bool = false
+        allowVoid bool = false,
+        expectedReturnRefKind RefKind = RefKind.None
     ) TypeSymbol? {
         if group.Candidates.IsDefaultOrEmpty {
             return nil
@@ -334,6 +347,9 @@ internal partial class OverloadResolver {
                 if !allowVoid &&
                     !(deferGenericChecks && candidate.ReturnType.ContainsGenericParameters) &&
                     candidate.ReturnType.IsSameAs(typeof(Void)) {
+                    continue
+                }
+                if RefCapabilities.GetReturnRefKind(candidate) != expectedReturnRefKind {
                     continue
                 }
                 let candidateParams = ImportedFunctionSymbol.GetLogicalParameters(candidate, out _)
@@ -486,10 +502,13 @@ internal partial class OverloadResolver {
         if best == nil {
             return nil
         }
+        if RefCapabilities.GetReturnRefKind(best) != expectedReturnRefKind {
+            return nil
+        }
         if best.ReturnType.IsSameAs(typeof(Void)) {
             return TypeSymbol.Void
         }
-        let declaredReturn TypeSymbol = if best.IsGenericMethod {
+        let rawDeclaredReturn TypeSymbol = if best.IsGenericMethod {
             let recoveredArgs = MemberLookup.BuildSymbolicMethodTypeArgs(
                 best,
                 ImmutableArray[TypeSymbol].Empty,
@@ -528,6 +547,11 @@ internal partial class OverloadResolver {
             MemberLookup.GetClrMethodReturnTypeSymbol(declaringOwnerType, best)
         } else {
             ClrNullability.GetReturnTypeSymbol(best)
+        }
+        let declaredReturn = if rawDeclaredReturn is ByRefTypeSymbol byRefRet {
+            byRefRet.PointeeType
+        } else {
+            rawDeclaredReturn
         }
         return if !best.ReturnType.IsByRef {
             ConditionalReturnNarrowing.ApplyForParameterTypes(best, symbolicMethodGroupArgs, declaredReturn)

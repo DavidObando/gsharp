@@ -1068,16 +1068,17 @@ internal partial class OverloadResolver {
             let targetParameterRefKinds = ConversionClassifier.GetMethodGroupTargetRefKinds(
                 paramType,
                 closedInputs.Length,
-                out _
+                out var targetReturnRefKind
             )
             if ResolveClrMethodGroupReturn(
                 clrGroup,
                 closedInputs,
                 targetParameterRefKinds,
-                allowVoid: target.ReturnType == TypeSymbol.Void
+                allowVoid: target.ReturnType == TypeSymbol.Void,
+                expectedReturnRefKind: targetReturnRefKind
             ) is {} selectedReturn {
                 return target.ReturnType == TypeSymbol.Void || TypeSymbol.ContainsTypeParameter(target.ReturnType) ||
-                    Conversion.Classify(selectedReturn, target.ReturnType).IsImplicit
+                    ConversionClassifier.IsClrMethodGroupSlotConversionSafe(selectedReturn, target.ReturnType)
             }
             return false
         }

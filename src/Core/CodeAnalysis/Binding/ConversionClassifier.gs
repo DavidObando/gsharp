@@ -8580,14 +8580,11 @@ internal class ConversionClassifier {
             // context closure, here silently degrading a by-ref target signature
             // to all-by-value rather than failing loudly. Both now read the ref
             // kinds through the same load-context-tolerant helper.
-            if bareTarget?.ClrType == nil || !ClrTypeUtilities.IsDelegateType(bareTarget.ClrType) {
+            let delegateClr Type? = bareTarget?.ClrType ?? (bareTarget as ImportedTypeSymbol)?.OpenDefinition
+            if delegateClr == nil || !ClrTypeUtilities.IsDelegateType(delegateClr) {
                 return ImmutableArray.CreateRange(Enumerable.Repeat(RefKind.None, parameterCount))
             }
-            return DelegateRefKindUtilities.GetDelegateParameterRefKinds(
-                bareTarget.ClrType,
-                parameterCount,
-                out returnRefKind
-            )
+            return DelegateRefKindUtilities.GetDelegateParameterRefKinds(delegateClr, parameterCount, out returnRefKind)
         }
 
         // ADR-0062: an inner ref-kind modifier on a conditional ref-argument branch

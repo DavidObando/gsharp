@@ -3657,6 +3657,264 @@ Console.WriteLine("n:" + n.ToString())
         }
     }
 
+    @Fact
+    func StaticAndClosedStaticClonedAdapters_SurviveOriginalGC_AndUnsubscribeViaConcreteMethodGroup() {
+        let tempDir = Path.Combine(
+            Path.GetTempPath(),
+            "gsharp-issue6354-static-clone-gc-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "StaticCloneGcApp.dll")
+            let log = Compile(tempDir, "StaticCloneGcApp.gs", `package StaticCloneGcApp
+import System
+import System.Runtime.CompilerServices
+import ObliviousNonGenericControl
+
+func MakeStatic[T]() Func[T, string] -> LegacyApi.ObliviousEchoObj
+
+func MakeClosedStatic[T](s string) Func[T, string] -> s.LegacyExtObj
+
+@MethodImpl(MethodImplOptions.NoInlining)
+func SubscribeStaticClone(ev LegacyGenericEvent[string]) WeakReference {
+    let orig = MakeStatic[string]()
+    // Open static delegates in CoreCLR point their internal _target at this,
+    // so MemberwiseClone() retains orig; rebinding via CreateDelegate produces
+    // an equal independent delegate copy so orig is actually collected.
+    let copy = cast[Func[string, string]](Delegate.CreateDelegate(orig.GetType(), orig.Method))
+    ev.OnVal += copy
+    return WeakReference(orig)
+}
+
+@MethodImpl(MethodImplOptions.NoInlining)
+func SubscribeClosedStaticClone(ev LegacyGenericEvent[string], s string) WeakReference {
+    let orig = MakeClosedStatic[string](s)
+    let cloned = cast[Func[string, string]](orig.Clone())
+    ev.OnVal += cloned
+    return WeakReference(orig)
+}
+
+let ev1 = LegacyGenericEvent[string]()
+let origRef1 = SubscribeStaticClone(ev1)
+let ev2 = LegacyGenericEvent[string]()
+let recv = "hello"
+let origRef2 = SubscribeClosedStaticClone(ev2, recv)
+
+for var i = 0; i < 10 && (origRef1.IsAlive || origRef2.IsAlive); i++ {
+    GC.Collect()
+    GC.WaitForPendingFinalizers()
+    GC.Collect()
+}
+
+let before1 = ev1.Raise("hi") ?? "none"
+let concrete1 Func[string, string] = LegacyApi.ObliviousEchoObj
+ev1.OnVal -= concrete1
+let after1 = ev1.Raise("hi") ?? "none"
+
+let before2 = ev2.Raise("world") ?? "none"
+let concrete2 Func[string, string] = recv.LegacyExtObj
+ev2.OnVal -= concrete2
+let after2 = ev2.Raise("world") ?? "none"
+
+Console.WriteLine(
+    "sOrig:" + origRef1.IsAlive.ToString() + "|sBefore:" + before1 + "|sAfter:" + after1 +
+        "|csOrig:" + origRef2.IsAlive.ToString() + "|csBefore:" + before2 + "|csAfter:" + after2
+)
+`, appPath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "StaticCloneGcApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "StaticCloneGcApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{"sOrig:False|sBefore:obj:hi|sAfter:none|csOrig:False|csBefore:hello:world|csAfter:none"},
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func CollectibleLibraryAdapter_UnloadsEvenWhenSurvivingHostAdapterSharesInnerDelegate() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_libunload_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let pluginPath = Path.Combine(tempDir, "CollectibleAdapterPlugin.dll")
+            let pluginLog = Compile(tempDir, "CollectibleAdapterPlugin.gs", `package CollectibleAdapterPlugin
+import System
+import ObliviousNonGenericControl
+
+public class PluginFactory {
+    shared {
+        public func InvokeOnce(holder LegacyHolder) string {
+            let f Func[string, string] = holder.EchoObj
+            return f("from-plugin")
+        }
+    }
+}
+`, pluginPath, "/target:library", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", pluginLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(pluginPath), "CollectibleAdapterPlugin must compile. Log:\n$pluginLog")
+            IlVerifier.Verify(pluginPath, []string{obliviousLibPath})
+
+            let hostPath = Path.Combine(tempDir, "HostSurvivingInnerApp.dll")
+            let escapedPluginPath = pluginPath.Replace("\\", "\\\\")
+            let hostLog = Compile(tempDir, "HostSurvivingInnerApp.gs", `package HostSurvivingInnerApp
+import System
+import System.IO
+import System.Reflection
+import System.Runtime.CompilerServices
+import System.Runtime.Loader
+import ObliviousNonGenericControl
+
+delegate HostEchoDelegate(s string) string;
+
+@MethodImpl(MethodImplOptions.NoInlining)
+func RunPluginInCollectibleAlc(pluginDllPath string, holder LegacyHolder) (WeakRef WeakReference, Result string) {
+    let alc = AssemblyLoadContext("PluginAlc", isCollectible: true)
+    let weak = WeakReference(alc, trackResurrection: true)
+    let bytes = File.ReadAllBytes(pluginDllPath)
+    using let ms = MemoryStream(bytes)
+    let asm = alc.LoadFromStream(ms)
+    let factoryType = asm.GetType("CollectibleAdapterPlugin.PluginFactory")!!
+    let invokeMethod = factoryType.GetMethod("InvokeOnce")!!
+    let res = cast[string](invokeMethod.Invoke(nil, []object?{holder})!!)
+    alc.Unload()
+    return (weak, res)
+}
+
+let holder = LegacyHolder()
+let hostDel HostEchoDelegate = holder.EchoObj
+let (weakAlc, pluginRes) = RunPluginInCollectibleAlc("` + escapedPluginPath + `", holder)
+for var i = 0; i < 20 && weakAlc.IsAlive; i++ {
+    GC.Collect()
+    GC.WaitForPendingFinalizers()
+    GC.Collect()
+}
+let hostRes = hostDel("from-host")
+Console.WriteLine("plugin:" + pluginRes + "|host:" + hostRes + "|unloaded:" + (!weakAlc.IsAlive).ToString())
+`, hostPath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", hostLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(hostPath), "HostSurvivingInnerApp must compile. Log:\n$hostLog")
+            IlVerifier.Verify(hostPath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(hostPath)
+            Assert.True(exitCode == 0, "HostSurvivingInnerApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{"plugin:inst-obj:from-plugin|host:inst-obj:from-host|unloaded:True"},
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func OverloadResolution_CompetingObjectReturnDelegates_RejectsNullableToNonNullWithoutAmbiguity() {
+        let tempDir = Path.Combine(
+            Path.GetTempPath(),
+            "gsharp-issue6354-obj-ret-overload-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "ObjRetOverloadApp.dll")
+            let log = Compile(tempDir, "ObjRetOverloadApp.gs", `package ObjRetOverloadApp
+import System
+import NonGenericNullabilityControl
+
+delegate NonNullObjectCallback(s string) object;
+delegate NullableObjectCallback(s string) object?;
+
+func Pick(f NonNullObjectCallback) string -> "non-null:" + f("x").ToString()
+func Pick(f NullableObjectCallback) string -> "nullable:" + (f("x") == nil).ToString()
+
+Console.WriteLine(Pick(Api.NonGenericEcho))
+`, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "ObjRetOverloadApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "ObjRetOverloadApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"nullable:True"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func SingleSignatureFallback_SkipsOpenGenericMethodDefinition_AndInfersConcreteOverload() {
+        let tempDir = Path.Combine(
+            Path.GetTempPath(),
+            "gsharp-issue6354-single-sig-gen-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "SingleSigGenApp.dll")
+            let log = Compile(tempDir, "SingleSigGenApp.gs", `package SingleSigGenApp
+import System
+import NonGenericNullabilityControl
+
+func Keep[T, R](f (T) -> R) (T) -> R -> f
+
+let fn = Keep(Api.MixOverload)
+Console.WriteLine("len:" + fn("abcd").ToString())
+`, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "SingleSigGenApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "SingleSigGenApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"len:4"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ByRefReturnClrMethodGroup_PeelsPointeeTypeAndValidatesReturnRefKindDuringInference() {
+        let tempDir = Path.Combine(
+            Path.GetTempPath(),
+            "gsharp-issue6354-byref-ret-infer-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "ByRefRetInferGood.dll")
+            let goodLog = Compile(tempDir, "ByRefRetInferGood.gs", `package ByRefRetInferGood
+import System
+import NonGenericNullabilityControl
+
+func InvokeRefGetter[R](idx int32, f RefReturnGetter[R]) R -> f(idx)
+
+let value string = InvokeRefGetter(0, Api.GetRefSlot)
+Console.WriteLine("slot:" + value)
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "ByRefRetInferGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "ByRefRetInferGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"slot:slot0"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "ByRefRetInferBad.dll")
+            let badLog = Compile(tempDir, "ByRefRetInferBad.gs", `package ByRefRetInferBad
+import System
+import NonGenericNullabilityControl
+
+func InvokeValueGetter[R](idx int32, f Func[int32, R]) R -> f(idx)
+
+let bad = InvokeValueGetter(0, Api.GetRefSlot)
+`, badPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS", badLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(badPath), "ByRefRetInferBad must fail compilation. Log:\n$badLog")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -3781,6 +4039,8 @@ namespace NonGenericNullabilityControl;
 
 public delegate string NonNullCsDelegate(string value);
 
+public delegate ref R RefReturnGetter<R>(int index);
+
 public delegate string RefIntToString(ref int value);
 
 public delegate void MutateNonNull(ref string value);
@@ -3830,6 +4090,14 @@ public static class Api
     public static List<T> WrapList<T>(T value) => new List<T> { value };
 
     public static void ClearValue<T>(ref T value) => value = default!;
+
+    public static int MixOverload(string value) => value.Length;
+
+    public static U MixOverload<U>(U value) => value;
+
+    private static string s_slot0 = "slot0";
+
+    public static ref string GetRefSlot(int index) => ref s_slot0;
 
     public static void TakeNonNullList(List<string> items) { }
 
@@ -4098,6 +4366,8 @@ public static class LegacyExtensions
     public static string Legacy<T>(this T value) => null;
 
     public static string LegacyNonNull<T>(this T value) => "ok:" + value;
+
+    public static string LegacyExtObj(this string receiver, object value) => value == null ? null : receiver + ":" + value;
 }
 
 public sealed class LegacyHolder
