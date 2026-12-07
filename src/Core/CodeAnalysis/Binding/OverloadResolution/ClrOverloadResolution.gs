@@ -66,6 +66,16 @@ internal shared class ClrOverloadResolution {
         TaskShaped
     }
 
+    private class MissingArgHierarchyBox {
+        internal var First Type? = nil
+
+        internal func Record(argType Type) {
+            if First == nil {
+                First = argType
+            }
+        }
+    }
+
     /// Result of resolving a candidate set.
     /// @typeparam T Candidate kind ((cref:MethodInfo) or (cref:ConstructorInfo)).
     struct Result[T MethodBase] {
@@ -75,7 +85,8 @@ internal shared class ClrOverloadResolution {
             ambiguous ImmutableArray[T],
             parameterMapping ImmutableArray[int32],
             isExpanded bool,
-            missingAssemblyReference MissingAssemblyReferenceInfo? = nil
+            missingAssemblyReference MissingAssemblyReferenceInfo? = nil,
+            missingArgumentHierarchyType Type? = nil
         ) {
             Outcome = outcome
             Best = best
@@ -83,6 +94,7 @@ internal shared class ClrOverloadResolution {
             ParameterMapping = parameterMapping
             IsExpanded = isExpanded
             MissingAssemblyReference = missingAssemblyReference
+            MissingArgumentHierarchyType = missingArgumentHierarchyType
         }
 
         /// Gets the resolution outcome.
@@ -127,16 +139,24 @@ internal shared class ClrOverloadResolution {
             get;
         }
 
+        /// Gets the first type argument whose base/interface hierarchy failed to load
+        /// during generic constraint validation when no candidate applied (#6425).
+        internal prop MissingArgumentHierarchyType Type? {
+            get;
+        }
+
         shared {
-            internal func NoneApplicable(missingAssemblyReference MissingAssemblyReferenceInfo? = nil) Result[
-                T
-            ] -> Result[T](
+            internal func NoneApplicable(
+                missingAssemblyReference MissingAssemblyReferenceInfo? = nil,
+                missingArgumentHierarchyType Type? = nil
+            ) Result[T] -> Result[T](
                 ResolutionOutcome.NoneApplicable,
                 default(T?),
                 ImmutableArray[T].Empty,
                 default(ImmutableArray[int32]),
                 false,
-                missingAssemblyReference
+                missingAssemblyReference,
+                missingArgumentHierarchyType
             )
 
             internal func Single(best T) Result[T] -> Result[T](
@@ -803,6 +823,7 @@ internal shared class ClrOverloadResolution {
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ]()
         var firstMissingRef MissingAssemblyReferenceInfo? = nil
+        let missingArgHierarchy = MissingArgHierarchyBox()
         // Materialize the candidate set so we can run both the normal-form pass
         // and (if necessary) a second params-expansion pass without re-querying
         // the underlying enumerable.
@@ -846,7 +867,8 @@ internal shared class ClrOverloadResolution {
                     openLiteralArgumentCheck,
                     symbolicArgTypes,
                     symbolicArgumentConversionClassifier,
-                    trailingParameterCountToIgnore
+                    trailingParameterCountToIgnore,
+                    missingArgHierarchy
                 )
             } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(ex, out var unprojectableInfo) {
                 firstMissingRef ??= unprojectableInfo
@@ -888,7 +910,8 @@ internal shared class ClrOverloadResolution {
                         openLiteralArgumentCheck,
                         symbolicArgTypes,
                         symbolicArgumentConversionClassifier,
-                        trailingParameterCountToIgnore
+                        trailingParameterCountToIgnore,
+                        missingArgHierarchy
                     )
                 } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(
                     ex,
@@ -902,7 +925,7 @@ internal shared class ClrOverloadResolution {
             }
         }
         if applicable.Count == 0 {
-            return Result[T].NoneApplicable(firstMissingRef)
+            return Result[T].NoneApplicable(firstMissingRef, missingArgHierarchy.First)
         }
         if HasCandidateWithoutDelegateRefKindMismatch(applicable) {
             let refKindMatched = List[
@@ -5850,7 +5873,8 @@ internal shared class ClrOverloadResolution {
         symbolicArgumentConversionClassifier(
             (int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ImplicitConversionKind?
         )? = nil,
-        trailingParameterCountToIgnore((MethodBase) -> int32)? = nil
+        trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
+        missingArgHierarchy MissingArgHierarchyBox? = nil
     ) {
         {
             // Stream F follow-up: when the candidate is an open generic method
@@ -5971,7 +5995,8 @@ internal shared class ClrOverloadResolution {
                     if !SatisfiesGenericConstraints(
                         gmi,
                         NormaliseErasedTypeArgsForConstraintCheck(explicitTypeArgsArray, constraintTypeArgSymbols),
-                        constraintTypeArgSymbols
+                        constraintTypeArgSymbols,
+                        missingArgHierarchy
                     ) {
                         return
                     }
@@ -6139,7 +6164,7 @@ internal shared class ClrOverloadResolution {
                 if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                     return
                 }
-                if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols) {
+                if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols, missingArgHierarchy) {
                     return
                 }
                 candidate = cast[T](cast[MethodBase](closed))
@@ -6548,7 +6573,8 @@ internal shared class ClrOverloadResolution {
         symbolicArgumentConversionClassifier(
             (int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ImplicitConversionKind?
         )? = nil,
-        trailingParameterCountToIgnore((MethodBase) -> int32)? = nil
+        trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
+        missingArgHierarchy MissingArgHierarchyBox? = nil
     ) {
         var candidate = rawCandidate
         var paramTypeRewrite((Type) -> Type)? = nil
@@ -6593,7 +6619,12 @@ internal shared class ClrOverloadResolution {
                 if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                     return
                 }
-                if !SatisfiesGenericConstraints(gmi, explicitTypeArgs.ToArray(), resolvedTypeArgSymbols) {
+                if !SatisfiesGenericConstraints(
+                    gmi,
+                    explicitTypeArgs.ToArray(),
+                    resolvedTypeArgSymbols,
+                    missingArgHierarchy
+                ) {
                     return
                 }
                 candidate = cast[T](cast[MethodBase](closed))
@@ -6668,7 +6699,7 @@ internal shared class ClrOverloadResolution {
             if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                 return
             }
-            if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols) {
+            if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols, missingArgHierarchy) {
                 return
             }
             candidate = cast[T](cast[MethodBase](closed))
@@ -8173,7 +8204,8 @@ internal shared class ClrOverloadResolution {
     internal func SatisfiesGenericConstraints(
         openMethod MethodInfo?,
         typeArgs[]?Type,
-        typeArgSymbols ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
+        typeArgSymbols ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
+        missingArgHierarchy MissingArgHierarchyBox? = nil
     ) bool {
         if openMethod == nil || typeArgs == nil {
             return true
@@ -8184,7 +8216,14 @@ internal shared class ClrOverloadResolution {
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return true
         }
-        return SatisfiesDeclaredConstraints(typeParams, typeArgs, typeArgSymbols, out _, out _)
+        return SatisfiesDeclaredConstraints(
+            typeParams,
+            typeArgs,
+            typeArgSymbols,
+            out _,
+            out _,
+            missingArgHierarchy: missingArgHierarchy
+        )
     }
 
     internal func SatisfiesGenericTypeConstraints(
@@ -8316,7 +8355,8 @@ internal shared class ClrOverloadResolution {
         typeArgSymbols ImmutableArray[TypeSymbol?],
         out failedIndex int32,
         out failedConstraint Type?,
-        startIndex int32 = 0
+        startIndex int32 = 0,
+        missingArgHierarchy MissingArgHierarchyBox? = nil
     ) bool {
         failedIndex = -1
         failedConstraint = nil
@@ -8388,7 +8428,11 @@ internal shared class ClrOverloadResolution {
             if (special & GenericParameterAttributes.ReferenceTypeConstraint) != 0 {
                 // `where T : class` — arg must be a reference type (not a
                 // value type, not Nullable<T>).
-                if argValueTypeLoadFailed || argIsValueType || argIsUserValueType {
+                if argValueTypeLoadFailed {
+                    missingArgHierarchy?.Record(arg)
+                    return false
+                }
+                if argIsValueType || argIsUserValueType {
                     return false
                 }
                 if parameterNullability == ReferenceNullabilityKind.NotNull &&
@@ -8410,8 +8454,11 @@ internal shared class ClrOverloadResolution {
                 // `where T : struct` — arg must be a non-nullable value type.
                 // A user struct/enum (erased to `object`) satisfies this even
                 // though `arg.IsValueType` is false for the placeholder.
-                if !argIsUserValueType &&
-                    (argValueTypeLoadFailed || !argIsValueType || NullableLifting.IsValueTypeNullableClr(arg)) {
+                if !argIsUserValueType && argValueTypeLoadFailed {
+                    missingArgHierarchy?.Record(arg)
+                    return false
+                }
+                if !argIsUserValueType && (!argIsValueType || NullableLifting.IsValueTypeNullableClr(arg)) {
                     return false
                 }
             }
@@ -8421,6 +8468,7 @@ internal shared class ClrOverloadResolution {
                 // constructor. Value types always satisfy this implicitly;
                 // reference types require an actual ctor.
                 if argValueTypeLoadFailed {
+                    missingArgHierarchy?.Record(arg)
                     return false
                 }
                 if argIsValueType && !argIsUserValueType {
@@ -8730,17 +8778,33 @@ internal shared class ClrOverloadResolution {
                 }
                 try {
                     if !ClrTypeUtilities.IsAssignableByName(constraint, arg) {
+                        if HasHierarchyLoadFailure(arg) {
+                            missingArgHierarchy?.Record(arg)
+                        }
                         return false
                     }
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                    // Conservative — treat as satisfied on load failure.
-
+                    missingArgHierarchy?.Record(arg)
+                    return false
                 }
             }
         }
         failedIndex = -1
         failedConstraint = nil
         return true
+    }
+
+    private func HasHierarchyLoadFailure(type Type) bool {
+        try {
+            var cur Type? = type
+            while cur != nil {
+                cur = cur.BaseType
+            }
+            let _ = type.GetInterfaces()
+            return false
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
     }
 
     private func GetDeclaredGenericParameterNullability(param Type) ReferenceNullabilityKind {

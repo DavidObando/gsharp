@@ -324,6 +324,8 @@ class ImportedClassSymbol : Symbol {
         out isAmbiguous,
         out ambiguousMethods,
         out isExpanded,
+        out _,
+        out _,
         explicitTypeArgs,
         typeArgSymbols,
         projectTypeArgument,
@@ -340,6 +342,8 @@ class ImportedClassSymbol : Symbol {
         out isAmbiguous bool,
         out ambiguousMethods ImmutableArray[MethodInfo],
         out isExpanded bool,
+        out missingAssemblyReference MissingAssemblyReferenceInfo?,
+        out missingArgumentHierarchyType Type?,
         explicitTypeArgs[]?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         projectTypeArgument((Type) -> Type)? = nil,
@@ -357,6 +361,8 @@ class ImportedClassSymbol : Symbol {
         isAmbiguous = false
         ambiguousMethods = ImmutableArray[MethodInfo].Empty
         isExpanded = false
+        missingAssemblyReference = nil
+        missingArgumentHierarchyType = nil
         let nameMatches = List[MethodInfo]()
         for method in FindNearestNamedMemberLevel(text).Methods {
             if method.IsStatic && IsVisibleToCurrentCompilation(method) {
@@ -673,6 +679,8 @@ class ImportedClassSymbol : Symbol {
                 return false
             }
             default {
+                missingAssemblyReference = result.MissingAssemblyReference
+                missingArgumentHierarchyType = result.MissingArgumentHierarchyType
                 return false
             }
         }

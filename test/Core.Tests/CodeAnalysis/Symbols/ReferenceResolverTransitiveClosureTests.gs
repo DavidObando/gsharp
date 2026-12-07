@@ -212,6 +212,56 @@ public shared class Probe {
                 runtimeIsSeparateFromApp: false
             )
         )
+        // Arbitrary paths with a `shared` or `packs` segment must NOT be misclassified as .NET framework packs.
+        let arbitrarySharedPath = Path.Combine(scratchDir, "shared", "my-app", "System.Reactive.dll")
+        let arbitraryPacksPath = Path.Combine(scratchDir, "packs", "my-app", "1.0.0", "System.Reactive.dll")
+        Assert.False(ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(arbitrarySharedPath, runtimeDir))
+        Assert.False(ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(arbitraryPacksPath, runtimeDir))
+        // Self-contained bundled Microsoft.* framework assemblies (e.g. Microsoft.CSharp.dll) remain allowed
+        // and visible in WithReferences, while third-party/SDK Microsoft.* packages (e.g. Microsoft.CodeAnalysis.dll)
+        // stay excluded.
+        let realRuntimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
+        let realMsCSharpPath = Path.Combine(realRuntimeDir, "Microsoft.CSharp.dll")
+        Assert.True(File.Exists(realMsCSharpPath))
+        let msCSharpCopy = Path.Combine(selfContainedDir, "Microsoft.CSharp.dll")
+        File.Copy(realMsCSharpPath, msCSharpCopy)
+        let mscorlibCopy = Path.Combine(selfContainedDir, "mscorlib.dll")
+        File.Copy(Path.Combine(realRuntimeDir, "mscorlib.dll"), mscorlibCopy)
+        let sysRuntimeCopy = Path.Combine(selfContainedDir, "System.Runtime.dll")
+        File.Copy(Path.Combine(realRuntimeDir, "System.Runtime.dll"), sysRuntimeCopy)
+        let roslynCopy = Path.Combine(selfContainedDir, "Microsoft.CodeAnalysis.dll")
+        File.Copy(typeof(Microsoft.CodeAnalysis.Compilation).Assembly.Location, roslynCopy)
+        Assert.True(
+            ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(
+                msCSharpCopy,
+                selfContainedPrefix,
+                runtimeIsSeparateFromApp: false
+            )
+        )
+        Assert.False(
+            ReferenceResolver.IsHostRuntimeFrameworkAssemblyPath(
+                roslynCopy,
+                selfContainedPrefix,
+                runtimeIsSeparateFromApp: false
+            )
+        )
+        let (libPath, _) = BuildLibraryWithMissingDependency()
+        using let selfContainedResolver = ReferenceResolver.WithReferences(
+            []string{libPath},
+            []string{coreLibCopy, mscorlibCopy, sysRuntimeCopy, consoleCopy, msCSharpCopy, roslynCopy}
+        )
+        Assert.Contains(
+            selfContainedResolver.Assemblies,
+            (a Assembly) -> string.Equals(a.GetName().Name, "Microsoft.CSharp", StringComparison.OrdinalIgnoreCase)
+        )
+        Assert.DoesNotContain(
+            selfContainedResolver.Assemblies,
+            (a Assembly) -> string.Equals(
+                a.GetName().Name,
+                "Microsoft.CodeAnalysis",
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
     }
 
     /// Synthesizes two assemblies on disk: `DepAsmB` defining

@@ -1557,13 +1557,31 @@ internal class MemberLookup {
                 // Issues #2614 / #2638: an aggregate metadata walk may return a
                 // usable but incomplete set. Always probe each declaration level
                 // and union accessible methods without duplicating inherited slots.
+                var unavailableMoreDerived List[MemberInfo]? = nil
                 for var current Type? = clrType; current != nil; current = GetBaseTypeSafe(current!!) {
                     for m in ClrTypeUtilities.SafeGetMethods(
                         current,
                         BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
                     ) {
-                        if ClrTypeUtilities.EmittedMemberNameMatches(m, n) && !IsMethodHiddenByExisting(result, m) {
+                        if ClrTypeUtilities.EmittedMemberNameMatches(m, n) &&
+                            !IsMethodHiddenByExisting(result, m) &&
+                            (
+                            unavailableMoreDerived == nil ||
+                                !MissingAssemblyReferenceInspector.IsHiddenByUnavailableDerivedMember(
+                                unavailableMoreDerived,
+                                m
+                            )
+                        ) {
                             result.Add(m)
+                        }
+                    }
+                    for um in ClrTypeUtilities.GetUnavailableDeclaredMethods(
+                        current,
+                        BindingFlags.Public | BindingFlags.Instance
+                    ) {
+                        if ClrTypeUtilities.EmittedMemberNameMatches(um, n) {
+                            unavailableMoreDerived ??= List[MemberInfo]()
+                            unavailableMoreDerived.Add(um)
                         }
                     }
                     // Issue #3679 / #4467: an `internal` or `protected internal`
@@ -1577,8 +1595,26 @@ internal class MemberLookup {
                         BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
                     ) {
                         if ClrMemberVisibility.IsVisible(m, includeInternal: true) &&
-                            ClrTypeUtilities.EmittedMemberNameMatches(m, n) && !IsMethodHiddenByExisting(result, m) {
+                            ClrTypeUtilities.EmittedMemberNameMatches(m, n) &&
+                            !IsMethodHiddenByExisting(result, m) &&
+                            (
+                            unavailableMoreDerived == nil ||
+                                !MissingAssemblyReferenceInspector.IsHiddenByUnavailableDerivedMember(
+                                unavailableMoreDerived,
+                                m
+                            )
+                        ) {
                             result.Add(m)
+                        }
+                    }
+                    for um in ClrTypeUtilities.GetUnavailableDeclaredMethods(
+                        current,
+                        BindingFlags.NonPublic | BindingFlags.Instance
+                    ) {
+                        if ClrMemberVisibility.IsVisible(um, includeInternal: true) &&
+                            ClrTypeUtilities.EmittedMemberNameMatches(um, n) {
+                            unavailableMoreDerived ??= List[MemberInfo]()
+                            unavailableMoreDerived.Add(um)
                         }
                     }
                 }

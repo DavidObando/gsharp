@@ -561,6 +561,254 @@ internal shared class MissingAssemblyReferenceInspector {
         return false
     }
 
+    internal func IsHiddenByUnavailableDerivedMember(
+        unavailableDerived IReadOnlyList[MemberInfo],
+        candidate MemberInfo
+    ) bool {
+        if unavailableDerived.Count == 0 {
+            return false
+        }
+        let candidateDeclaring = candidate.DeclaringType
+        if candidate is FieldInfo || candidate is EventInfo {
+            for existing in unavailableDerived {
+                if !string.Equals(existing.Name, candidate.Name, StringComparison.Ordinal) {
+                    continue
+                }
+                if !IsMoreDerivedDeclaration(existing.DeclaringType, candidateDeclaring) {
+                    continue
+                }
+                return true
+            }
+            return false
+        }
+        if candidate is MethodInfo candidateMethod {
+            var candidateGenericArity int32
+            var candidateParams[]ParameterInfo
+            try {
+                candidateGenericArity = candidateMethod.GetGenericArguments().Length
+                candidateParams = candidateMethod.GetParameters()
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                return false
+            }
+            for existing in unavailableDerived {
+                if existing is not MethodInfo existingMethod || !string.Equals(
+                    existingMethod.Name,
+                    candidateMethod.Name,
+                    StringComparison.Ordinal
+                ) {
+                    continue
+                }
+                if !IsMoreDerivedDeclaration(existingMethod.DeclaringType, candidateDeclaring) {
+                    continue
+                }
+                if UnavailableMethodHidesCandidate(existingMethod, candidateGenericArity, candidateParams) {
+                    return true
+                }
+            }
+            return false
+        }
+        if candidate is PropertyInfo candidateProp {
+            var candidateIndexParams[]ParameterInfo
+            try {
+                candidateIndexParams = candidateProp.GetIndexParameters()
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                return false
+            }
+            for existing in unavailableDerived {
+                if existing is not PropertyInfo existingProp || !string.Equals(
+                    existingProp.Name,
+                    candidateProp.Name,
+                    StringComparison.Ordinal
+                ) {
+                    continue
+                }
+                if !IsMoreDerivedDeclaration(existingProp.DeclaringType, candidateDeclaring) {
+                    continue
+                }
+                if UnavailablePropertyHidesCandidate(existingProp, candidateIndexParams) {
+                    return true
+                }
+            }
+            return false
+        }
+        return false
+    }
+
+    private func IsMoreDerivedDeclaration(derivedDeclaring Type?, candidateDeclaring Type?) bool {
+        if derivedDeclaring == nil || candidateDeclaring == nil {
+            return true
+        }
+        if ClrTypeUtilities.AreSame(derivedDeclaring, candidateDeclaring) {
+            return false
+        }
+        for var cur Type? = ClrTypeUtilities.SafeGetBaseType(derivedDeclaring);
+            cur != nil;
+            cur = ClrTypeUtilities.SafeGetBaseType(cur) {
+            if ClrTypeUtilities.AreSame(cur, candidateDeclaring) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func UnavailableMethodHidesCandidate(
+        unavailableMethod MethodInfo,
+        candidateGenericArity int32,
+        candidateParams[]ParameterInfo
+    ) bool {
+        let declaringType = unavailableMethod.DeclaringType
+        if declaringType == nil {
+            return false
+        }
+        let defType = UnwrapDefinition(declaringType)
+        if !TryOpenTypeDefinition(defType, out var peReader, out var reader, out _) {
+            return false
+        }
+        using let owned = peReader
+        try {
+            let token = unavailableMethod.MetadataToken
+            let row = token & 0x00FFFFFF
+            if (token & 0xFF000000) != 0x06000000 || row <= 0 || row > reader.MethodDefinitions.Count {
+                return false
+            }
+            let methodHandle = MetadataTokens.MethodDefinitionHandle(token)
+            let methodDef = reader.GetMethodDefinition(methodHandle)
+            if (methodDef.Attributes & MethodAttributes.HideBySig) == 0 {
+                return true
+            }
+            let decoder = ExtensionReceiverDecoder(defType.Assembly, nil)
+            let sig = methodDef.DecodeSignature[ExtensionReceiverShape, int32](decoder, 0)
+            if sig.GenericParameterCount != candidateGenericArity ||
+                sig.ParameterTypes.Length != candidateParams.Length {
+                return false
+            }
+            for var i = 0; i < candidateParams.Length; i++ {
+                let expected = sig.ParameterTypes[i]
+                let actualType = candidateParams[i].ParameterType
+                if !ParameterShapeMatchesCandidateType(expected, actualType) {
+                    return false
+                }
+            }
+            return true
+        } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+            return false
+        }
+    }
+
+    private func UnavailablePropertyHidesCandidate(
+        unavailableProperty PropertyInfo,
+        candidateIndexParams[]ParameterInfo
+    ) bool {
+        let declaringType = unavailableProperty.DeclaringType
+        if declaringType == nil {
+            return false
+        }
+        let defType = UnwrapDefinition(declaringType)
+        if !TryOpenTypeDefinition(defType, out var peReader, out var reader, out _) {
+            return false
+        }
+        using let owned = peReader
+        try {
+            let token = unavailableProperty.MetadataToken
+            let row = token & 0x00FFFFFF
+            if (token & 0xFF000000) != 0x17000000 || row <= 0 || row > reader.PropertyDefinitions.Count {
+                return false
+            }
+            let propDef = reader.GetPropertyDefinition(MetadataTokens.PropertyDefinitionHandle(token))
+            let decoder = ExtensionReceiverDecoder(defType.Assembly, nil)
+            let sig = propDef.DecodeSignature[ExtensionReceiverShape, int32](decoder, 0)
+            if sig.ParameterTypes.Length != candidateIndexParams.Length {
+                return false
+            }
+            for var i = 0; i < candidateIndexParams.Length; i++ {
+                if !ParameterShapeMatchesCandidateType(sig.ParameterTypes[i], candidateIndexParams[i].ParameterType) {
+                    return false
+                }
+            }
+            return true
+        } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+            return false
+        }
+    }
+
+    private func ParameterShapeMatchesCandidateType(shape ExtensionReceiverShape, actualType Type) bool {
+        switch shape.Kind {
+            case ExtensionReceiverKind.ConcreteType {
+                return shape.ResolvedType != nil && ClrTypeUtilities.AreSame(shape.ResolvedType, actualType)
+            }
+            case ExtensionReceiverKind.GenericMethodParameter {
+                return actualType.IsGenericMethodParameter &&
+                    actualType.GenericParameterPosition == shape.GenericParameterIndex
+            }
+            case ExtensionReceiverKind.AnyGenericParameter {
+                return actualType.IsGenericParameter
+            }
+            case ExtensionReceiverKind.SZArray {
+                let elem = actualType.GetElementType()
+                return actualType.IsSZArray &&
+                    elem != nil &&
+                    !shape.TypeArguments.IsDefaultOrEmpty &&
+                    ParameterShapeMatchesCandidateType(shape.TypeArguments[0], elem)
+            }
+            case ExtensionReceiverKind.MultiDimArray {
+                let elem = actualType.GetElementType()
+                return actualType.IsArray && !actualType.IsSZArray && actualType.GetArrayRank() == shape.ArrayRank &&
+                    elem != nil &&
+                    !shape.TypeArguments.IsDefaultOrEmpty &&
+                    ParameterShapeMatchesCandidateType(shape.TypeArguments[0], elem)
+            }
+            case ExtensionReceiverKind.GenericInstantiation {
+                if shape.ResolvedType == nil ||
+                    !actualType.IsGenericType ||
+                    actualType.IsGenericTypeDefinition ||
+                    !ClrTypeUtilities.AreSame(actualType.GetGenericTypeDefinition(), shape.ResolvedType) {
+                    return false
+                }
+                let actualArgs = actualType.GetGenericArguments()
+                if actualArgs.Length != shape.TypeArguments.Length {
+                    return false
+                }
+                for var i = 0; i < actualArgs.Length; i++ {
+                    if !ParameterShapeMatchesCandidateType(shape.TypeArguments[i], actualArgs[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
+            default {
+                return false
+            }
+        }
+    }
+
+    private func TryDecodeEntityHandleToShape(
+        reader MetadataReader,
+        handle EntityHandle,
+        owningAssembly Assembly,
+        references ReferenceResolver?,
+        out shape ExtensionReceiverShape
+    ) bool {
+        shape = ExtensionReceiverShape(ExtensionReceiverKind.Unresolved, nil)
+        if handle.IsNil {
+            return false
+        }
+        if handle.Kind == HandleKind.TypeSpecification {
+            let decoder = ExtensionReceiverDecoder(owningAssembly, references)
+            try {
+                shape = reader.GetTypeSpecification(cast[TypeSpecificationHandle](handle))
+                    .DecodeSignature[ExtensionReceiverShape, int32](decoder, 0)
+                return shape.Kind != ExtensionReceiverKind.Unresolved
+            } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+                return false
+            }
+        }
+        if TryResolveEntityHandleToType(reader, handle, owningAssembly, references, out var resolved) {
+            shape = ExtensionReceiverShape(ExtensionReceiverKind.ConcreteType, resolved)
+            return true
+        }
+        return false
+    }
+
     private func TryResolveEntityHandleToType(
         reader MetadataReader,
         handle EntityHandle,
@@ -719,17 +967,23 @@ internal shared class MissingAssemblyReferenceInspector {
                 if bindings.TryGetValue(index, out var bound) {
                     return ClrTypeUtilities.AreSame(bound, receiverClrType)
                 }
+                let tentativeBindings = Dictionary[int32, Type](bindings)
+                tentativeBindings[index] = receiverClrType
                 if !SatisfiesMetadataGenericParameterConstraints(
                     index,
                     receiverClrType,
                     methodGenericParams,
                     reader,
                     owningAssembly,
-                    references
+                    references,
+                    tentativeBindings
                 ) {
                     return false
                 }
-                bindings[index] = receiverClrType
+                bindings.Clear()
+                for kv in tentativeBindings {
+                    bindings[kv.Key] = kv.Value
+                }
                 return true
             }
             case ExtensionReceiverKind.AnyGenericParameter {
@@ -794,7 +1048,8 @@ internal shared class MissingAssemblyReferenceInspector {
                     reader,
                     owningAssembly,
                     references,
-                    bindings
+                    bindings,
+                    exactMatch
                 ) {
                     return true
                 }
@@ -813,7 +1068,8 @@ internal shared class MissingAssemblyReferenceInspector {
                         reader,
                         owningAssembly,
                         references,
-                        bindings
+                        bindings,
+                        exactMatch: false
                     ) {
                         return true
                     }
@@ -827,7 +1083,8 @@ internal shared class MissingAssemblyReferenceInspector {
                         reader,
                         owningAssembly,
                         references,
-                        bindings
+                        bindings,
+                        exactMatch: false
                     ) {
                         return true
                     }
@@ -848,7 +1105,8 @@ internal shared class MissingAssemblyReferenceInspector {
         reader MetadataReader,
         owningAssembly Assembly,
         references ReferenceResolver?,
-        bindings Dictionary[int32, Type]
+        bindings Dictionary[int32, Type],
+        exactMatch bool
     ) bool {
         if !candidate.IsGenericType || candidate.IsGenericTypeDefinition {
             return false
@@ -871,9 +1129,9 @@ internal shared class MissingAssemblyReferenceInspector {
             } else {
                 GenericParameterAttributes.None
             }
-            let slotExact = variance != GenericParameterAttributes.Covariant || ClrTypeUtilities.SafeIsValueType(
-                actualArgs[i]
-            )
+            let slotExact = exactMatch ||
+                variance != GenericParameterAttributes.Covariant ||
+                ClrTypeUtilities.SafeIsValueType(actualArgs[i])
             if !ExtensionReceiverMatches(
                 expectedArgs[i],
                 actualArgs[i],
@@ -900,7 +1158,8 @@ internal shared class MissingAssemblyReferenceInspector {
         methodGenericParams GenericParameterHandleCollection,
         reader MetadataReader,
         owningAssembly Assembly,
-        references ReferenceResolver?
+        references ReferenceResolver?,
+        bindings Dictionary[int32, Type]
     ) bool {
         if parameterIndex < 0 || parameterIndex >= methodGenericParams.Count {
             return true
@@ -934,6 +1193,9 @@ internal shared class MissingAssemblyReferenceInspector {
         if (special & GenericParameterAttributes.DefaultConstructorConstraint) != 0 &&
             (special & GenericParameterAttributes.NotNullableValueTypeConstraint) == 0 &&
             !isValueType {
+            if candidate.IsAbstract {
+                return false
+            }
             try {
                 let ctor = candidate.GetConstructor(Type.EmptyTypes)
                 if ctor == nil || !ctor.IsPublic {
@@ -943,14 +1205,23 @@ internal shared class MissingAssemblyReferenceInspector {
         }
         for constraintHandle in gp.GetConstraints() {
             let constraint = reader.GetGenericParameterConstraint(constraintHandle)
-            if TryResolveEntityHandleToType(
+            if TryDecodeEntityHandleToShape(
                 reader,
                 constraint.Type,
                 owningAssembly,
                 references,
-                out var resolvedConstraint
+                out var constraintShape
             ) {
-                if !ClrTypeUtilities.IsAssignableByName(resolvedConstraint, candidate) {
+                if !ExtensionReceiverMatches(
+                    constraintShape,
+                    candidate,
+                    methodGenericParams,
+                    reader,
+                    owningAssembly,
+                    references,
+                    bindings,
+                    exactMatch: false
+                ) {
                     return false
                 }
             }

@@ -1267,6 +1267,7 @@ shared class ClrTypeUtilities {
         MemberCache[FieldInfo].Clear()
         MemberCache[EventInfo].Clear()
         MemberCache[ConstructorInfo].Clear()
+        UnavailableDeclaredMethodCache.Clear()
     }
 
     /// Issue #2863: decides whether [`accessor`](paramref) overrides an
@@ -1871,6 +1872,7 @@ shared class ClrTypeUtilities {
                     }
                     let partial = List[TMember]()
                     let moreDerived = List[TMember]()
+                    let unavailableMoreDerived = List[MemberInfo]()
                     for var current Type? = type; current != nil; current = SafeGetBaseType(current) {
                         var declared[]TMember
                         try {
@@ -1879,29 +1881,86 @@ shared class ClrTypeUtilities {
                             continue
                         }
                         let levelAdded = List[TMember](declared.Length)
+                        let levelUnavailable = List[MemberInfo]()
                         for member in declared {
                             if !CanLoadSignature(member) {
+                                levelUnavailable.Add(member)
                                 continue
                             }
                             if moreDerived.Count > 0 && IsMemberHiddenByMoreDerived(moreDerived, member) {
+                                continue
+                            }
+                            if unavailableMoreDerived.Count > 0 &&
+                                MissingAssemblyReferenceInspector.IsHiddenByUnavailableDerivedMember(
+                                unavailableMoreDerived,
+                                member
+                            ) {
                                 continue
                             }
                             partial.Add(member)
                             levelAdded.Add(member)
                         }
                         moreDerived.AddRange(levelAdded)
+                        unavailableMoreDerived.AddRange(levelUnavailable)
                     }
                     return partial.ToArray()
                 }
                 let usable = List[TMember](all.Length)
+                var unavailable List[MemberInfo]? = nil
                 for member in all {
                     if CanLoadSignature(member) {
                         usable.Add(member)
+                    } else {
+                        unavailable ??= List[MemberInfo]()
+                        unavailable.Add(member)
                     }
+                }
+                if unavailable != nil && usable.Count > 0 {
+                    let filtered = List[TMember](usable.Count)
+                    for member in usable {
+                        if !MissingAssemblyReferenceInspector.IsHiddenByUnavailableDerivedMember(unavailable, member) {
+                            filtered.Add(member)
+                        }
+                    }
+                    return filtered.ToArray()
                 }
                 return usable.ToArray()
             }
         )
+    }
+
+    private let UnavailableDeclaredMethodCache ConditionalWeakTable[
+        Type,
+        ConcurrentDictionary[BindingFlags, []MethodInfo]
+    ] = ConditionalWeakTable[Type, ConcurrentDictionary[BindingFlags, []MethodInfo]]()
+
+    /// Returns declared methods on [`type`](paramref) whose signatures could not
+    /// be loaded (e.g. due to an unreferenced dependency assembly) so hierarchy
+    /// walks can preserve C# hiding semantics (#6425).
+    internal func GetUnavailableDeclaredMethods(type Type?, flags BindingFlags)[]MethodInfo {
+        if type == nil || IsTypeBuilderInstantiation(type) {
+            return Array.Empty[MethodInfo]()
+        }
+        let bucket = UnavailableDeclaredMethodCache.GetOrCreateValue(type)
+        let keyFlags = flags | BindingFlags.DeclaredOnly
+        if bucket.TryGetValue(keyFlags, out var cached) {
+            return cached
+        }
+        var declared[]MethodInfo
+        try {
+            declared = type.GetMethods(keyFlags)
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return bucket.GetOrAdd(keyFlags, Array.Empty[MethodInfo]())
+        }
+        var missing List[MethodInfo]? = nil
+        for m in declared {
+            if !CanLoadSignature(m) {
+                missing ??= List[MethodInfo]()
+                missing.Add(m)
+            }
+        }
+        let computed = missing?.ToArray() ?? Array.Empty[MethodInfo]()
+        return bucket.GetOrAdd(keyFlags, computed)
     }
 
     private func SafeGetMember[TMember MemberInfo](

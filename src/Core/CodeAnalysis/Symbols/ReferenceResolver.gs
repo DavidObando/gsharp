@@ -3960,9 +3960,37 @@ class ReferenceResolver : IDisposable {
                 }
             }
             if userHasNonBcl && !SuppliesDownlevelCoreLibrary(paths, resolver) {
+                var fallbackCoreLibDir string? = nil
+                var fallbackSelfContainedNames IReadOnlySet[string]? = nil
+                var fallbackSelfContainedChecked = false
                 for host in fallbackHostPaths {
                     if !IsBclOrRuntimeAssemblyPath(host) {
-                        continue
+                        if !fallbackSelfContainedChecked {
+                            fallbackSelfContainedChecked = true
+                            for candidate in hostPaths {
+                                if string.Equals(
+                                    Path.GetFileNameWithoutExtension(candidate),
+                                    "System.Private.CoreLib",
+                                    StringComparison.OrdinalIgnoreCase
+                                ) {
+                                    fallbackCoreLibDir = NormalizeDirectoryPrefix(Path.GetDirectoryName(candidate))
+                                    break
+                                }
+                            }
+                            if !string.IsNullOrEmpty(fallbackCoreLibDir) {
+                                fallbackSelfContainedNames = TryReadSelfContainedRuntimeAssemblyNames(
+                                    fallbackCoreLibDir
+                                )
+                            }
+                        }
+                        if !IsHostRuntimeFrameworkAssemblyPath(
+                            host,
+                            fallbackCoreLibDir,
+                            runtimeIsSeparateFromApp: false,
+                            selfContainedRuntimeNames: fallbackSelfContainedNames
+                        ) {
+                            continue
+                        }
                     }
                     try {
                         let asm Assembly? = resolver.LoadFromPath(mlc, host)
@@ -5125,21 +5153,17 @@ class ReferenceResolver : IDisposable {
                 IsUnderSharedFrameworkOrReferencePackDirectory(assemblyPath)
         }
 
-        /// Issue #2345 follow-up: reports whether [`assemblyPath`](paramref)
+        /// Issue #2345 / #6425: reports whether [`assemblyPath`](paramref)
         /// physically resides under a dotnet shared-framework directory (e.g.
         /// `dotnet/shared/Microsoft.NETCore.App/<version>/...`) or a
         /// reference-pack directory (e.g.
         /// `dotnet/packs/Microsoft.NETCore.App.Ref/<version>/ref/<tfm>/...`).
-        /// Both are well-known, install-location-independent segments of the
-        /// dotnet SDK/runtime layout contract (present verbatim on Windows, Linux,
-        /// and macOS regardless of where `DOTNET_ROOT` points), so matching a
-        /// literal `shared` or `packs` path *segment* — rather than
-        /// searching for a specific root — reliably distinguishes genuine
-        /// framework/runtime assemblies from same-named third-party NuGet
-        /// packages, whose cache layout (`packages/<id>/<version>/lib/<tfm>/...`)
-        /// never contains either segment.
+        /// Validates the standard `<shared|packs>/<FrameworkOrPack>/<Version>/...`
+        /// directory layout so arbitrary application paths containing a segment
+        /// named `shared` or `packs` (e.g. `/srv/shared/my-app/System.Reactive.dll`)
+        /// are not misclassified as .NET framework assemblies.
         /// @param assemblyPath Absolute or relative path to the candidate assembly.
-        /// @returns `true` when a `shared` or `packs` path segment is present.
+        /// @returns `true` when the path matches a dotnet shared-framework or reference-pack layout.
         private func IsUnderSharedFrameworkOrReferencePackDirectory(assemblyPath string) bool {
             var fullPath string
             try {
@@ -5151,16 +5175,57 @@ class ReferenceResolver : IDisposable {
             } catch (PathTooLongException) {
                 return false
             }
-            let normalized = fullPath.Replace('\\', '/')
-            for segment in normalized.Split('/', StringSplitOptions.RemoveEmptyEntries) {
-                if segment.Equals("shared", StringComparison.OrdinalIgnoreCase) || segment.Equals(
-                    "packs",
-                    StringComparison.OrdinalIgnoreCase
-                ) {
+            let segments = fullPath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries)
+            for var i = 0; i + 3 < segments.Length; i++ {
+                let seg = segments[i]
+                let pack = segments[i + 1]
+                let version = segments[i + 2]
+                if version.Length == 0 || !char.IsDigit(version[0]) {
+                    continue
+                }
+                if seg.Equals("shared", StringComparison.OrdinalIgnoreCase) && IsSharedFrameworkDirectoryName(pack) {
+                    return true
+                }
+                if seg.Equals("packs", StringComparison.OrdinalIgnoreCase) && IsReferencePackDirectoryName(pack) {
                     return true
                 }
             }
             return false
+        }
+
+        private func IsSharedFrameworkDirectoryName(segment string) bool -> segment.StartsWith(
+            "Microsoft.",
+            StringComparison.OrdinalIgnoreCase
+        ) &&
+            segment.EndsWith(".App", StringComparison.OrdinalIgnoreCase)
+
+        private func IsReferencePackDirectoryName(segment string) bool -> (
+            segment.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) &&
+                (
+                segment.EndsWith(".Ref", StringComparison.OrdinalIgnoreCase) || segment.StartsWith(
+                    "Microsoft.NETFramework.ReferenceAssemblies",
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
+        ) ||
+            segment.StartsWith("NETStandard.Library.Ref", StringComparison.OrdinalIgnoreCase)
+
+        private func IsCandidateFrameworkAssemblySimpleName(simple string) bool {
+            if string.IsNullOrEmpty(simple) {
+                return false
+            }
+            return simple.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || simple.Equals(
+                "System",
+                StringComparison.OrdinalIgnoreCase
+            ) ||
+                simple.Equals("mscorlib", StringComparison.OrdinalIgnoreCase) || simple.Equals(
+                "netstandard",
+                StringComparison.OrdinalIgnoreCase
+            ) ||
+                simple.Equals("WindowsBase", StringComparison.OrdinalIgnoreCase) || simple.StartsWith(
+                "Microsoft.",
+                StringComparison.OrdinalIgnoreCase
+            )
         }
 
         private func GetHostTrustedPlatformAssemblies() IReadOnlyList[string] {
@@ -5177,21 +5242,24 @@ class ReferenceResolver : IDisposable {
             return paths
         }
 
-        // Standard .NET runtime/BCL public key tokens for self-contained host fallback provenance (#6425).
+        // Core .NET runtime/BCL public key tokens for self-contained host fallback provenance (#6425).
+        // Intentionally excludes 31bf3856ad364e35 (used by Microsoft NuGet packages such as
+        // Microsoft.CodeAnalysis and Microsoft.Extensions.*) so third-party/SDK packages bundled
+        // next to a self-contained app are not admitted as implicit runtime assemblies.
         private let FrameworkPublicKeyTokens ImmutableHashSet[string] = ImmutableHashSet.Create[string](
             StringComparer.OrdinalIgnoreCase,
             "7cec85d7bea7798e",
             "b03f5f7f11d50a3a",
             "cc7b13ffcd2ddd51",
-            "b77a5c561934e089",
-            "31bf3856ad364e35"
+            "b77a5c561934e089"
         )
 
         // Restrict the implicit host fallback to runtime/framework assemblies so third-party
         // host assemblies — including packages named `System.*` (e.g. System.Reactive) or
         // `Microsoft.*` (e.g. Roslyn in cs2gs or test runners) — do not leak into a
         // compilation that omitted them, while keeping bundled runtime/BCL assemblies
-        // available on self-contained hosts where runtimeDir == AppContext.BaseDirectory (#6425).
+        // (including Microsoft.CSharp / Microsoft.VisualBasic.Core) available on self-contained
+        // hosts where runtimeDir == AppContext.BaseDirectory (#6425).
         private func GetHostBclTrustedPlatformAssemblies() IReadOnlyList[string] {
             let runtimeDir = NormalizeDirectoryPrefix(Path.GetDirectoryName(typeof(object).Assembly.Location))
             let appBaseDir = NormalizeDirectoryPrefix(AppContext.BaseDirectory)
@@ -5232,7 +5300,11 @@ class ReferenceResolver : IDisposable {
             runtimeIsSeparateFromApp bool = true,
             selfContainedRuntimeNames IReadOnlySet[string]? = nil
         ) bool {
-            if !IsBclOrRuntimeAssemblyPath(assemblyPath) {
+            if string.IsNullOrEmpty(assemblyPath) {
+                return false
+            }
+            let simpleName = Path.GetFileNameWithoutExtension(assemblyPath)
+            if !IsCandidateFrameworkAssemblySimpleName(simpleName) {
                 return false
             }
             var fullPath string
@@ -5262,8 +5334,7 @@ class ReferenceResolver : IDisposable {
             }
             // Self-contained host: runtime and app assemblies share one folder.
             // Prefer the runtime-pack manifest from deps.json when present; otherwise
-            // verify a standard .NET framework strong-name public key token.
-            let simpleName = Path.GetFileNameWithoutExtension(fullPath)
+            // verify a standard .NET runtime/BCL strong-name public key token.
             if selfContainedRuntimeNames != nil {
                 return selfContainedRuntimeNames.Contains(simpleName)
             }

@@ -728,6 +728,178 @@ public shared class Probe {
         Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 19 && d.Id == "GS0159")
     }
 
+    @Fact
+    func DerivedWithUnavailableShadow_HidesBaseMethodAndReportsMissingAssemblyReference() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func CallShadowed() object {
+        let leaf = ShadowingMissingLeaf.Default
+        return leaf.Shadowed()
+    }
+
+    public func CallUnshadowedOverload() int32 {
+        let leaf = ShadowingMissingLeaf.Default
+        return leaf.Shadowed(5)
+    }
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "UnavailableShadow.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let error = Assert.Single(errors)
+        Assert.Equal("GS0647", error.Id)
+        Assert.Equal(5, error.Location.StartLine)
+        Assert.Contains("SyntaxToken", error.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", error.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func StaticAndInstanceGenericCalls_WithUnprojectableArgument_ReportMissingAssemblyReference() {
+        let (depPath, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func StaticCall() object {
+        let o = DerivedOptions.Default
+        return Holder.EchoStatic(o.GetToken())
+    }
+
+    public func InstanceCall(h Holder) object {
+        let o = DerivedOptions.Default
+        return h.EchoInstance(o.GetToken())
+    }
+}
+`
+        // Simulate a host fallback assembly that exists in hostPaths but not in explicit references
+        // so ProjectClrType throws InvalidOperationException during overload resolution.
+        let hostPaths = ReferenceResolver.HostTrustedPlatformAssemblyPaths().Append(depPath).ToArray()
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath}, hostPaths)
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "UnprojectableStaticInstance.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(2, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 5 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 10 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+        )
+    }
+
+    @Fact
+    func GenericMethodsWithClassConstraint_TypeArgWithMissingBase_ReportMissingAssemblyReference() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func StaticCall() int32 -> Holder.TakeClass[DerivedOptions]()
+
+    public func InstanceCall(h Holder) int32 -> h.TakeClassInstance[DerivedOptions]()
+
+    public func ExtensionCall(h Holder) int32 -> h.TakeClassExt[DerivedOptions]()
+
+    public func HealthyCall(h Holder) int32 -> Holder.TakeClass[string]() + h.TakeClassInstance[string]() + h.TakeClassExt[string]()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ClassConstraintMissingBase.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(3, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 3 && d.Id == "GS0647" && d.Message.Contains(
+                "BaseOptions",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 5 && d.Id == "GS0647" && d.Message.Contains(
+                "BaseOptions",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 7 && d.Id == "GS0647" && d.Message.Contains(
+                "BaseOptions",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+        )
+    }
+
+    @Fact
+    func ExtensionMethod_ConstructedConstraint_InvariantNestedVariance_AndAbstractNewConstraint() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+import System.Collections.Generic
+
+public class Consumer {
+    public func ConstructedConstraintMatch(items List[int32]) object -> items.ReadCollectionOfInt()
+
+    public func ConstructedConstraintMismatch(items List[string]) object -> items.ReadCollectionOfInt()
+
+    public func InvariantNestedVarianceMismatch(d Dictionary[IEnumerable[string], int32]) object -> d.ReadDictOfEnumerableObject()
+
+    public func InvariantNestedVarianceMatch(d Dictionary[IEnumerable[object], int32]) object -> d.ReadDictOfEnumerableObject()
+
+    public func AbstractNewConstraintMismatch(a AbstractWithPublicCtor) object -> a.ReadNew()
+
+    public func ConcreteNewConstraintMatch(c ConcreteWithPublicCtor) object -> c.ReadNew()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ExtConstraintVarianceNew.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        let errors = diagnostics.Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(6, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 4 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 6 && d.Id == "GS0159")
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 8 && d.Id == "GS0159")
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 10 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 12 && d.Id == "GS0159")
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 14 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
     shared {
         private func BuildTwoAssemblyFixture(directory string)(DepPath string, RefPath string) {
             let bclReferences = ReferenceResolver
@@ -782,10 +954,21 @@ namespace DirectRef {
     }
     public class MidDerivedOptions : BaseOptions {
         public int Shadowed() => 1;
+        public int Shadowed(int x) => x;
     }
     public sealed class LeafDerivedOptions : MidDerivedOptions {
         public static LeafDerivedOptions Default => new LeafDerivedOptions();
         public new int Shadowed() => 2;
+    }
+    public sealed class ShadowingMissingLeaf : MidDerivedOptions {
+        public static ShadowingMissingLeaf Default => new ShadowingMissingLeaf();
+        public new SyntaxToken Shadowed() => default;
+    }
+    public abstract class AbstractWithPublicCtor {
+        public AbstractWithPublicCtor() { }
+    }
+    public sealed class ConcreteWithPublicCtor {
+        public ConcreteWithPublicCtor() { }
     }
     public sealed class ContractImpl : IBaseContract {
         public string ContractName => "ok";
@@ -802,6 +985,10 @@ namespace DirectRef {
         public Holder() { }
         public static int ConstrainedStatic<T>() where T : BaseOptions => 1;
         public int ConstrainedInstance<T>() where T : BaseOptions => 2;
+        public static T EchoStatic<T>(T value) => value;
+        public T EchoInstance<T>(T value) => value;
+        public static int TakeClass<T>() where T : class => 1;
+        public int TakeClassInstance<T>() where T : class => 2;
     }
     public sealed class OptionalMissingCtor {
         public OptionalMissingCtor(int n, BaseOptions? opt = null) { }
@@ -829,6 +1016,10 @@ namespace DirectRef {
         public static SyntaxToken ReadDict<T>(this System.Collections.Generic.Dictionary<int, T> d) => default;
         public static SyntaxToken ReadArray<T>(this T[] values) => default;
         public static SyntaxToken ReadGrid<T>(this T[,] grid) => default;
+        public static SyntaxToken ReadCollectionOfInt<T>(this T value) where T : System.Collections.Generic.ICollection<int> => default;
+        public static SyntaxToken ReadDictOfEnumerableObject<T>(this System.Collections.Generic.Dictionary<System.Collections.Generic.IEnumerable<object>, T> d) => default;
+        public static SyntaxToken ReadNew<T>(this T value) where T : new() => default;
+        public static int TakeClassExt<T>(this Holder h) where T : class => 3;
         public static T Echo<T>(this T value) => value;
     }
     public class GenericWithMissingConstraint<T> where T : BaseOptions { }
