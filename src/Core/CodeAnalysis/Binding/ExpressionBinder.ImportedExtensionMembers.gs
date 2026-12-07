@@ -1566,11 +1566,24 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out result BoundExpression?
     ) bool {
         result = nil
+        let targetType = GetStaticExtensionTargetType(classSymbol)
         let rawCandidates = this.memberLookup.CollectImportedStaticExtensionMethods(methodName)
         if rawCandidates.Count == 0 {
+            if TryReportMissingUnavailableExtensionBlockMember(
+                ce.Location,
+                classSymbol.ClassType,
+                targetType,
+                methodName,
+                isStatic: true,
+                isProperty: false,
+                callArgCount: arguments.Length,
+                explicitTypeArgCount: explicitTypeArgs?.Length ?? 0
+            ) {
+                result = BoundErrorExpression(ce)
+                return true
+            }
             return false
         }
-        let targetType = GetStaticExtensionTargetType(classSymbol)
         let argTypes = [arguments.Length]Type?
         for var i = 0; i < arguments.Length; i++ {
             if arguments[i] is BoundDefaultExpression{Type: var defType} && defType == TypeSymbol.Error {
@@ -1783,6 +1796,19 @@ internal partial class ExpressionBinder {
                 staticExtArgMissing.TypeName,
                 staticExtArgMissing.AssemblyName
             )
+            result = BoundErrorExpression(ce)
+            return true
+        }
+        if TryReportMissingUnavailableExtensionBlockMember(
+            ce.Location,
+            classSymbol.ClassType,
+            targetType,
+            methodName,
+            isStatic: true,
+            isProperty: false,
+            callArgCount: arguments.Length,
+            explicitTypeArgCount: explicitTypeArgs?.Length ?? 0
+        ) {
             result = BoundErrorExpression(ce)
             return true
         }
@@ -3172,6 +3198,75 @@ internal partial class ExpressionBinder {
             }
         }
         return true
+    }
+
+    private func TryReportMissingUnavailableExtensionBlockMember(
+        location TextLocation,
+        receiverClrType Type?,
+        receiverSymbol TypeSymbol,
+        memberName string,
+        isStatic bool,
+        isProperty bool,
+        callArgCount int32,
+        explicitTypeArgCount int32,
+        exactArityOnly bool = false
+    ) bool {
+        if receiverClrType == nil || string.IsNullOrEmpty(memberName) {
+            return false
+        }
+        for holderType in this.memberLookup.GetImportedExtensionClasses() {
+            let blockMembers = binderCtx.References.GetExtensionBlockMembers(holderType)
+            if blockMembers.UnavailableMembers.IsEmpty {
+                continue
+            }
+            let allowInternal = binderCtx.CanAccessInternalMembers(holderType.Assembly)
+            for member in blockMembers.UnavailableMembers {
+                if member.IsStatic != isStatic || member.IsProperty != isProperty {
+                    continue
+                }
+                if !ClrTypeUtilities.EmittedMemberNameMatches(member.SkeletonMember, memberName) {
+                    continue
+                }
+                let isAccessible = if member.SkeletonMember is MethodInfo skeletonMethod {
+                    ClrMemberVisibility.IsVisible(skeletonMethod, allowInternal)
+                } else if member.SkeletonMember is PropertyInfo skeletonProp {
+                    ClrMemberVisibility.IsVisible(skeletonProp, allowInternal)
+                } else {
+                    false
+                }
+                if !isAccessible {
+                    continue
+                }
+                if !TryMatchStaticExtensionReceiver(
+                    member.GroupingType,
+                    member.MarkerMethod,
+                    receiverClrType,
+                    receiverSymbol,
+                    out _,
+                    out _,
+                    out _,
+                    out _
+                ) {
+                    continue
+                }
+                if MissingAssemblyReferenceInspector.TryFindMissingExtensionBlockMemberReference(
+                    member,
+                    $scope.References,
+                    callArgCount,
+                    explicitTypeArgCount,
+                    exactArityOnly,
+                    out var missingExtBlockMember
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        location,
+                        missingExtBlockMember.TypeName,
+                        missingExtBlockMember.AssemblyName
+                    )
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private func StaticExtensionArityAcceptsCall(impl MethodInfo, argCount int32) bool {

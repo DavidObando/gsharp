@@ -2157,8 +2157,9 @@ internal partial class ExpressionBinder {
             methodName,
             out var importedBaseClr
         )
+        let transitiveClrBases = MemberLookup.GetTransitiveClrBaseInterfaces(interfaceSymbol)
         if candidates.Count == 0 || importedBaseClr == nil {
-            for baseIfaceClr in MemberLookup.GetTransitiveClrBaseInterfaces(interfaceSymbol) {
+            for baseIfaceClr in transitiveClrBases {
                 if TryReportMissingAssemblyReferenceForMember(
                     ce.Location,
                     baseIfaceClr,
@@ -2173,6 +2174,24 @@ internal partial class ExpressionBinder {
                 }
             }
             return false
+        }
+        // Check all imported base interfaces before accepting any surviving overload so an
+        // unavailable member on a sibling interface (e.g. `IBroken.M(string)`) is not
+        // masked by `IHealthy.M(object)` (#6425).
+        for baseIfaceClr in transitiveClrBases {
+            if TryReportMissingAssemblyReferenceForMember(
+                ce.Location,
+                baseIfaceClr,
+                methodName,
+                isStatic: false,
+                callArgCount: arguments.Length,
+                explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                checkHierarchy: false,
+                includeDataMembers: true
+            ) {
+                result = BoundErrorExpression(nil)
+                return true
+            }
         }
         return TryResolveAndBindClrInstanceCall(
             receiver,
@@ -2889,6 +2908,19 @@ internal partial class ExpressionBinder {
         )
             .ToList()
         if candidates.Count == 0 {
+            if TryReportMissingUnavailableExtensionBlockMember(
+                ce.Location,
+                receiverClrType,
+                receiver.Type,
+                methodName,
+                isStatic: false,
+                isProperty: false,
+                callArgCount: arguments.Length,
+                explicitTypeArgCount: explicitTypeArgs?.Length ?? 0
+            ) {
+                result = BoundErrorExpression(ce)
+                return true
+            }
             return false
         }
         var hasDeferredInferenceArgument = false
@@ -3169,6 +3201,19 @@ internal partial class ExpressionBinder {
                 missingExtOverload.TypeName,
                 missingExtOverload.AssemblyName
             )
+            result = BoundErrorExpression(ce)
+            return true
+        }
+        if TryReportMissingUnavailableExtensionBlockMember(
+            ce.Location,
+            receiverClrType,
+            receiver.Type,
+            methodName,
+            isStatic: false,
+            isProperty: false,
+            callArgCount: arguments.Length,
+            explicitTypeArgCount: explicitTypeArgs?.Length ?? 0
+        ) {
             result = BoundErrorExpression(ce)
             return true
         }

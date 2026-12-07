@@ -1192,6 +1192,59 @@ public shared class P {
         }
     }
 
+    @Fact
+    func Round14Regressions_AllThreeReviewFindings() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+
+import DirectRef
+
+public interface Both : IHealthyMulti, IBrokenMulti { }
+
+public shared class P {
+    public func MultiInterfaceShadow(b Both) int32 -> b.M("x")
+    public func StaticExtBlockShadow() int32 -> ExtBlockHost.M("x")
+    public func InstanceExtBlockShadow(h ExtBlockHost) int32 -> h.M("x")
+    public func HealthyUnrelatedExtBlock(u UnrelatedExtBlockHost) int32 -> u.M("x")
+    public func DerivedInstanceBlocksBaseStatic() int32 -> StaticHiddenByInstanceDerived.M()
+    public func GrandDerivedInstanceBlocksBaseStatic() int32 -> StaticHiddenByInstanceGrandDerived.M()
+    public func PrivateInstanceDoesNotBlockBaseStatic() int32 -> StaticNotHiddenByPrivateInstanceDerived.M()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round14.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        let dump = string.Join(
+            Environment.NewLine,
+            errors.Select((d GSharpDiagnostic) -> d.Id + " L" + d.Location.StartLine.ToString() + ": " + d.Message)
+        )
+        // Healthy lines MUST have ZERO errors:
+        // 10: u.M("x") on UnrelatedExtBlockHost (unrelated receiver block must not trigger GS0647)
+        // 13: StaticNotHiddenByPrivateInstanceDerived.M() (private instance M does not block Base.static M)
+        for healthyLine in[]int32{10, 13} {
+            Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == healthyLine)
+        }
+        // Broken lines MUST report GS0647:
+        // 7: b.M("x") on Both : IHealthyMulti, IBrokenMulti (nonempty candidates; IBrokenMulti.M(string) beats IHealthyMulti.M(object))
+        // 8: ExtBlockHost.M("x") static extension block (MissingToken M(string) beats int M(object))
+        // 9: h.M("x") instance extension block (MissingToken M(string) beats int M(object))
+        // 11: StaticHiddenByInstanceDerived.M() (public instance M(): MissingToken hides Base.static M())
+        // 12: StaticHiddenByInstanceGrandDerived.M() (inherited public instance M(): MissingToken hides Base.static M())
+        for expectedLine in[]int32{7, 8, 9, 11, 12} {
+            Assert.True(
+                errors.Any(
+                    (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                        d.Location.StartLine == expectedLine &&
+                        d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+                ),
+                "Missing GS0647 on line " + expectedLine.ToString() + ":\n" + dump
+            )
+        }
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -1560,6 +1613,41 @@ namespace DirectRef {
     }
     public sealed class DerivedOptionsBag : System.Collections.Generic.List<DerivedOptions> { }
     public sealed class SelfBag : System.Collections.Generic.List<SelfBag> { }
+    public interface IHealthyMulti {
+        int M(object o);
+    }
+    public interface IBrokenMulti {
+        SyntaxToken M(string s);
+    }
+    public sealed class ExtBlockHost { }
+    public sealed class UnrelatedExtBlockHost { }
+    public static class ExtBlockShadow1 {
+        extension(ExtBlockHost) {
+            public static SyntaxToken M(string s) => default;
+            public static int M(object o) => 1;
+        }
+    }
+    public static class ExtBlockShadow2 {
+        extension(ExtBlockHost h) {
+            public SyntaxToken M(string s) => default;
+            public int M(object o) => 1;
+        }
+    }
+    public static class ExtBlockUnrelated {
+        extension(UnrelatedExtBlockHost u) {
+            public int M(string s) => 2;
+        }
+    }
+    public class StaticHiddenByInstanceBase {
+        public static int M() => 1;
+    }
+    public class StaticHiddenByInstanceDerived : StaticHiddenByInstanceBase {
+        public new SyntaxToken M() => default;
+    }
+    public sealed class StaticHiddenByInstanceGrandDerived : StaticHiddenByInstanceDerived { }
+    public sealed class StaticNotHiddenByPrivateInstanceDerived : StaticHiddenByInstanceBase {
+        private new SyntaxToken M() => default;
+    }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;
     }

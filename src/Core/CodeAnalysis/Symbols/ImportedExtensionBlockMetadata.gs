@@ -109,6 +109,38 @@ internal class ImportedStaticExtensionMethod {
     internal prop MetadataToken int32
 }
 
+/// Describes an unloadable C# 14/15 extension-block member whose skeleton metadata
+/// references a missing assembly (#6425).
+internal class ImportedUnavailableExtensionBlockMember {
+    internal init(
+        name string,
+        holderType Type,
+        groupingType Type,
+        markerMethod MethodInfo,
+        skeletonMember MemberInfo,
+        isStatic bool,
+        isProperty bool
+    ) {
+        Name = name
+        HolderType = holderType
+        GroupingType = groupingType
+        MarkerMethod = markerMethod
+        SkeletonMember = skeletonMember
+        IsStatic = isStatic
+        IsProperty = isProperty
+        MetadataToken = skeletonMember.MetadataToken
+    }
+
+    internal prop Name string
+    internal prop HolderType Type
+    internal prop GroupingType Type
+    internal prop MarkerMethod MethodInfo
+    internal prop SkeletonMember MemberInfo
+    internal prop IsStatic bool
+    internal prop IsProperty bool
+    internal prop MetadataToken int32
+}
+
 /// Holds the C# 14/15 extension-block members declared by one imported static class (#6335).
 internal class ImportedExtensionBlockMembers {
     internal init(
@@ -119,7 +151,10 @@ internal class ImportedExtensionBlockMembers {
         instanceIndexers ImmutableArray[ImportedExtensionIndexer],
         staticMethods ImmutableDictionary[string, ImmutableArray[ImportedStaticExtensionMethod]],
         allStaticMethods ImmutableArray[ImportedStaticExtensionMethod],
-        extraInstanceMethods ImmutableArray[MethodInfo]
+        extraInstanceMethods ImmutableArray[MethodInfo],
+        unavailableMembers ImmutableArray[ImportedUnavailableExtensionBlockMember] = default(
+            ImmutableArray[ImportedUnavailableExtensionBlockMember]
+        )
     ) {
         InstanceProperties = instanceProperties
         AllInstanceProperties = allInstanceProperties
@@ -129,6 +164,11 @@ internal class ImportedExtensionBlockMembers {
         StaticMethods = staticMethods
         AllStaticMethods = allStaticMethods
         ExtraInstanceMethods = extraInstanceMethods
+        UnavailableMembers = if unavailableMembers.IsDefault {
+            ImmutableArray[ImportedUnavailableExtensionBlockMember].Empty
+        } else {
+            unavailableMembers
+        }
     }
 
     internal prop InstanceProperties ImmutableDictionary[string, ImmutableArray[ImportedExtensionProperty]]
@@ -139,12 +179,14 @@ internal class ImportedExtensionBlockMembers {
     internal prop StaticMethods ImmutableDictionary[string, ImmutableArray[ImportedStaticExtensionMethod]]
     internal prop AllStaticMethods ImmutableArray[ImportedStaticExtensionMethod]
     internal prop ExtraInstanceMethods ImmutableArray[MethodInfo]
+    internal prop UnavailableMembers ImmutableArray[ImportedUnavailableExtensionBlockMember]
 
     internal prop IsEmpty bool -> AllInstanceProperties.IsEmpty &&
         AllStaticProperties.IsEmpty &&
         InstanceIndexers.IsEmpty &&
         AllStaticMethods.IsEmpty &&
-        ExtraInstanceMethods.IsEmpty
+        ExtraInstanceMethods.IsEmpty &&
+        UnavailableMembers.IsEmpty
 
     shared {
         internal let Empty ImportedExtensionBlockMembers = ImportedExtensionBlockMembers(
@@ -378,6 +420,7 @@ internal shared class ImportedExtensionBlockMetadata {
         let staticMethodsByName = Dictionary[string, List[ImportedStaticExtensionMethod]](StringComparer.Ordinal)
         let allStaticMethods = ImmutableArray.CreateBuilder[ImportedStaticExtensionMethod]()
         let extraInstanceMethods = ImmutableArray.CreateBuilder[MethodInfo]()
+        let unavailableMembers = ImmutableArray.CreateBuilder[ImportedUnavailableExtensionBlockMember]()
         let seenExtraTokens = HashSet[int32]()
         for grouping in groupingTypes {
             try {
@@ -498,6 +541,54 @@ internal shared class ImportedExtensionBlockMetadata {
                         extraInstanceMethods.Add(impl)
                     }
                 }
+                for unavailableMethod in ClrTypeUtilities.GetUnavailableDeclaredMethods(grouping, AllDeclared).OrderBy(
+                    (m MethodInfo) -> m.MetadataToken
+                ) {
+                    if unavailableMethod.IsSpecialName {
+                        continue
+                    }
+                    let markerName = TryReadStringAttribute(unavailableMethod, ExtensionMarkerAttributeFullName)
+                    if markerName == nil || !markerMethods.TryGetValue(markerName, out var markerMethod) {
+                        continue
+                    }
+                    unavailableMembers.Add(
+                        ImportedUnavailableExtensionBlockMember(
+                            unavailableMethod.Name,
+                            holderType,
+                            grouping,
+                            markerMethod,
+                            unavailableMethod,
+                            isStatic: unavailableMethod.IsStatic,
+                            isProperty: false
+                        )
+                    )
+                }
+                for unavailableProp in ClrTypeUtilities.GetUnavailableDeclaredProperties(grouping, AllDeclared).OrderBy(
+                    (p PropertyInfo) -> p.MetadataToken
+                ) {
+                    let skelGet MethodInfo? = unavailableProp.GetGetMethod(nonPublic: true)
+                    let skelSet MethodInfo? = unavailableProp.GetSetMethod(nonPublic: true)
+                    let primaryAccessor MethodInfo? = skelGet ?? skelSet
+                    if primaryAccessor == nil {
+                        continue
+                    }
+                    let markerName = TryReadStringAttribute(unavailableProp, ExtensionMarkerAttributeFullName) ??
+                        TryReadStringAttribute(primaryAccessor, ExtensionMarkerAttributeFullName)
+                    if markerName == nil || !markerMethods.TryGetValue(markerName, out var markerMethod) {
+                        continue
+                    }
+                    unavailableMembers.Add(
+                        ImportedUnavailableExtensionBlockMember(
+                            unavailableProp.Name,
+                            holderType,
+                            grouping,
+                            markerMethod,
+                            unavailableProp,
+                            isStatic: primaryAccessor.IsStatic,
+                            isProperty: true
+                        )
+                    )
+                }
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
                 continue
             }
@@ -510,7 +601,8 @@ internal shared class ImportedExtensionBlockMetadata {
             instanceIndexers.ToImmutable(),
             FreezeStaticMethodMap(staticMethodsByName),
             allStaticMethods.ToImmutable(),
-            extraInstanceMethods.ToImmutable()
+            extraInstanceMethods.ToImmutable(),
+            unavailableMembers.ToImmutable()
         )
     }
 

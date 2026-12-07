@@ -3049,6 +3049,16 @@ internal partial class ExpressionBinder {
                     explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
                     canAccessProtectedOf: classSymbol.IsFamilyAccessible,
                     includeDataMembers: true
+                ) ||
+                    TryReportMissingAssemblyReferenceForMember(
+                    ce.Location,
+                    classSymbol.ClassType,
+                    methodName,
+                    isStatic: false,
+                    callArgCount: -1,
+                    checkHierarchy: false,
+                    canAccessProtectedOf: classSymbol.IsFamilyAccessible,
+                    includeDataMembers: true
                 ) {
                     return BoundErrorExpression(nil)
                 }

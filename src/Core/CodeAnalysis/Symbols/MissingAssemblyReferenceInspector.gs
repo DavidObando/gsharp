@@ -23,6 +23,64 @@ internal data struct MissingAssemblyReferenceInfo(TypeName string, AssemblyName 
 internal shared class MissingAssemblyReferenceInspector {
     private const MaxHierarchyTraversalDepth int32 = 64
 
+    /// Inspects an unloadable C# 14/15 extension-block skeleton member (method or property)
+    /// against its declaring grouping type's PE metadata (#6425).
+    internal func TryFindMissingExtensionBlockMemberReference(
+        member ImportedUnavailableExtensionBlockMember,
+        references ReferenceResolver?,
+        callArgCount int32,
+        explicitTypeArgCount int32,
+        exactArityOnly bool,
+        out info MissingAssemblyReferenceInfo
+    ) bool {
+        info = default(MissingAssemblyReferenceInfo)
+        if !TryOpenTypeDefinition(UnwrapDefinition(member.GroupingType), out var peReader, out var reader, out _) {
+            return false
+        }
+        using let _ = peReader
+        let scanner = MissingTypeSignatureScanner(references)
+        let row = member.MetadataToken & 0x00FFFFFF
+        try {
+            if member.IsProperty {
+                if (member.MetadataToken & 0xFF000000) != 0x17000000 || row <= 0 || row > reader.GetTableRowCount(
+                    TableIndex.Property
+                ) {
+                    return false
+                }
+                let propDef = reader.GetPropertyDefinition(MetadataTokens.PropertyDefinitionHandle(row))
+                let sig = propDef.DecodeSignature[MissingAssemblyReferenceInfo?, int32](scanner, 0)
+                if callArgCount < 0 {
+                    return sig.ParameterTypes.Length == 0 && TryFirstMissing(sig, out info)
+                }
+                if sig.ParameterTypes.Length > 0 &&
+                    IndexerArityAcceptsCall(reader, propDef.GetAccessors(), sig.ParameterTypes.Length, callArgCount) &&
+                    TryFirstMissing(sig, out info) {
+                    return true
+                }
+                return false
+            }
+            if (member.MetadataToken & 0xFF000000) != 0x06000000 || row <= 0 || row > reader.GetTableRowCount(
+                TableIndex.MethodDef
+            ) {
+                return false
+            }
+            let methodDef = reader.GetMethodDefinition(MetadataTokens.MethodDefinitionHandle(row))
+            return TryInspectMethodMissingAndArity(
+                reader,
+                methodDef,
+                scanner,
+                references,
+                callArgCount,
+                explicitTypeArgCount,
+                parameterOffset: 0,
+                exactArityOnly: exactArityOnly,
+                out info
+            )
+        } catch (ex Exception) when ex is BadImageFormatException || ex is InvalidOperationException {
+            return false
+        }
+    }
+
     /// Inspects raw PE metadata to determine whether [`property`](paramref) is an indexed
     /// property (parameter count > 0) without resolving parameter or return types (#6425).
     internal func IsIndexedPropertyInMetadata(property PropertyInfo?) bool {
@@ -123,7 +181,11 @@ internal shared class MissingAssemblyReferenceInspector {
         }
         let includeInterfaces = !isStatic &&
             !isConstructor &&
-            (effectiveMaxLevel == nil || (type.IsInterface && !ClrTypeUtilities.AreSame(type, effectiveMaxLevel)))
+            (
+            effectiveMaxLevel == nil ||
+                effectiveMaxLevel.IsInterface ||
+                (type.IsInterface && !ClrTypeUtilities.AreSame(type, effectiveMaxLevel))
+        )
         for level in CollectHierarchyLevels(type, includeInterfaces, effectiveMaxLevel) {
             let allowInternal = canAccessInternalsOf?(level) ?? false
             let allowProtected = canAccessProtectedOf?(level) ?? false

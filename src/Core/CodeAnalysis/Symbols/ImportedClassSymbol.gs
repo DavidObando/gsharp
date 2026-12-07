@@ -879,14 +879,18 @@ class ImportedClassSymbol : Symbol {
         callArgCount int32,
         explicitTypeArgCount int32
     ) bool {
-        var hasUnavailableMethod = false
+        var hasUnavailableStaticMethod = false
         for method in ClrTypeUtilities.GetUnavailableDeclaredMethods(type, flags) {
             if ClrTypeUtilities.EmittedMemberNameMatches(method, name) && IsVisibleToCurrentCompilation(method) {
-                hasUnavailableMethod = true
-                break
+                // Any accessible derived instance method stops lookup at this level,
+                // mirroring loadable `FindNearestNamedMemberLevel` semantics (#6425).
+                if !method.IsStatic {
+                    return true
+                }
+                hasUnavailableStaticMethod = true
             }
         }
-        if hasUnavailableMethod {
+        if hasUnavailableStaticMethod {
             if callArgCount < 0 {
                 return true
             }
