@@ -3191,11 +3191,25 @@ internal partial class ExpressionBinder {
             ) {
                 return BoundErrorExpression(nil)
             }
+            let staticFailArgClrTypes = [arguments.Length]Type?
+            let staticFailArgIsNull = [arguments.Length]bool
+            for var i = 0; i < arguments.Length; i++ {
+                staticFailArgClrTypes[i] = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
+                staticFailArgIsNull[i] = arguments[i].Type == TypeSymbol.Null
+            }
             if TryReportMissingAssemblyReferenceForMember(
                 ce.Location,
                 classSymbol.ClassType,
                 methodName,
-                isStatic: true
+                isStatic: true,
+                argumentTypes: staticFailArgClrTypes,
+                argumentNames: if argumentNames.IsDefault {
+                    default(IReadOnlyList[string?]?)
+                } else {
+                    cast[IReadOnlyList[string?]](argumentNames)
+                },
+                explicitTypeArgs: explicitTypeArgs,
+                argIsNullLiteral: staticFailArgIsNull
             ) {
                 return BoundErrorExpression(nil)
             }
@@ -4584,8 +4598,10 @@ internal partial class ExpressionBinder {
         // cannot silently hijack the broken instance call.
         if !hasUnresolvedTypeArguments {
             let preExtArgClrTypes = [arguments.Length]Type?
+            let preExtArgIsNull = [arguments.Length]bool
             for var i = 0; i < arguments.Length; i++ {
                 preExtArgClrTypes[i] = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
+                preExtArgIsNull[i] = arguments[i].Type == TypeSymbol.Null
             }
             let preExtArgNames IReadOnlyList[string?]? = if argumentNames.IsDefault {
                 default(IReadOnlyList[string?]?)
@@ -4597,7 +4613,8 @@ internal partial class ExpressionBinder {
                 preExtArgClrTypes,
                 preExtArgNames,
                 explicitTypeArgs,
-                $scope.References
+                $scope.References,
+                argIsNullLiteral: preExtArgIsNull
             ) &&
                 MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
                 instanceMissingConstraintMethod,
@@ -4619,7 +4636,8 @@ internal partial class ExpressionBinder {
                     preExtArgClrTypes,
                     preExtArgNames,
                     explicitTypeArgs,
-                    $scope.References
+                    $scope.References,
+                    argIsNullLiteral: preExtArgIsNull
                 )
             ) &&
                 MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
@@ -4642,7 +4660,8 @@ internal partial class ExpressionBinder {
                 explicitTypeArgs,
                 CanAccessInternalsOf,
                 $scope.References,
-                out var missingApplicableInstRef
+                out var missingApplicableInstRef,
+                argIsNullLiteral: preExtArgIsNull
             ) {
                 Diagnostics.ReportMissingAssemblyReference(
                     ce.Location,
@@ -4834,24 +4853,37 @@ internal partial class ExpressionBinder {
         ) {
             return BoundErrorExpression(nil)
         }
-        if TryReportMissingAssemblyReferenceForMember(ce.Location, clrType, methodName, isStatic: false) {
-            return BoundErrorExpression(nil)
-        }
         let missingExtArgClrTypes = [arguments.Length]Type?
+        let missingExtArgIsNull = [arguments.Length]bool
         for var i = 0; i < arguments.Length; i++ {
             missingExtArgClrTypes[i] = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
+            missingExtArgIsNull[i] = arguments[i].Type == TypeSymbol.Null
+        }
+        let missingCallArgNames IReadOnlyList[string?]? = if argumentNames.IsDefault {
+            default(IReadOnlyList[string?]?)
+        } else {
+            cast[IReadOnlyList[string?]](argumentNames)
+        }
+        if TryReportMissingAssemblyReferenceForMember(
+            ce.Location,
+            clrType,
+            methodName,
+            isStatic: false,
+            argumentTypes: missingExtArgClrTypes,
+            argumentNames: missingCallArgNames,
+            explicitTypeArgs: explicitTypeArgs,
+            argIsNullLiteral: missingExtArgIsNull
+        ) {
+            return BoundErrorExpression(nil)
         }
         if this.memberLookup.TryFindMissingImportedExtensionMethod(
             clrType,
             methodName,
             out var missingExtRef,
             argumentTypes: missingExtArgClrTypes,
-            argumentNames: if argumentNames.IsDefault {
-                default(IReadOnlyList[string?]?)
-            } else {
-                cast[IReadOnlyList[string?]](argumentNames)
-            },
-            explicitTypeArgs: explicitTypeArgs
+            argumentNames: missingCallArgNames,
+            explicitTypeArgs: explicitTypeArgs,
+            argIsNullLiteral: missingExtArgIsNull
         ) {
             Diagnostics.ReportMissingAssemblyReference(ce.Location, missingExtRef.TypeName, missingExtRef.AssemblyName)
             return BoundErrorExpression(nil)

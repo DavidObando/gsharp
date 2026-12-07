@@ -530,7 +530,8 @@ internal class MemberLookup {
         out info MissingAssemblyReferenceInfo,
         argumentTypes IReadOnlyList[Type?]? = nil,
         argumentNames IReadOnlyList[string?]? = nil,
-        explicitTypeArgs IReadOnlyList[Type]? = nil
+        explicitTypeArgs IReadOnlyList[Type]? = nil,
+        argIsNullLiteral IReadOnlyList[bool]? = nil
     ) bool {
         info = default(MissingAssemblyReferenceInfo)
         if receiverClrType == nil || string.IsNullOrEmpty(methodName) {
@@ -546,7 +547,8 @@ internal class MemberLookup {
                 out info,
                 argumentTypes: argumentTypes,
                 argumentNames: argumentNames,
-                explicitTypeArgs: explicitTypeArgs
+                explicitTypeArgs: explicitTypeArgs,
+                argIsNullLiteral: argIsNullLiteral
             ) {
                 return true
             }
@@ -1079,25 +1081,31 @@ internal class MemberLookup {
             }
         }
         // Issue #2525 / #6425: hide only along an actual declaration ancestry edge,
-        // including consumer-accessible unavailable derived indexers (never private or
-        // non-friend internal declarations).
+        // including consumer-accessible unavailable derived indexers across the full
+        // reachable class hierarchy (never private or non-friend internal declarations).
         var accessibleUnavailableIndexers List[MemberInfo]? = nil
+        let visitedIndexerLevels = HashSet[Type](ReferenceEqualityComparer.Instance)
         for declaringType in declaringTypes {
-            let levelIncludeInternal = this.binderCtx.CanAccessInternalMembers(declaringType.Assembly)
-            let levelFlags = ClrMemberVisibility.Widen(
-                BindingFlags.Public | BindingFlags.Instance,
-                levelIncludeInternal || fromDerivedType
-            )
-            for unavailableProp in ClrTypeUtilities.GetUnavailableDeclaredProperties(declaringType, levelFlags) {
-                let isVisibleUnavailable = if fromDerivedType {
-                    ClrMemberVisibility.GetDerivedVisibleGetter(unavailableProp, levelIncludeInternal) != nil ||
-                        ClrMemberVisibility.GetDerivedVisibleSetter(unavailableProp, levelIncludeInternal) != nil
-                } else {
-                    ClrMemberVisibility.IsVisible(unavailableProp, levelIncludeInternal)
+            for var level Type? = declaringType; level != nil; level = ClrTypeUtilities.SafeGetBaseType(level) {
+                if !visitedIndexerLevels.Add(level) {
+                    break
                 }
-                if isVisibleUnavailable {
-                    accessibleUnavailableIndexers ??= List[MemberInfo]()
-                    accessibleUnavailableIndexers.Add(unavailableProp)
+                let levelIncludeInternal = this.binderCtx.CanAccessInternalMembers(level.Assembly)
+                let levelFlags = ClrMemberVisibility.Widen(
+                    BindingFlags.Public | BindingFlags.Instance,
+                    levelIncludeInternal || fromDerivedType
+                )
+                for unavailableProp in ClrTypeUtilities.GetUnavailableDeclaredProperties(level, levelFlags) {
+                    let isVisibleUnavailable = if fromDerivedType {
+                        ClrMemberVisibility.GetDerivedVisibleGetter(unavailableProp, levelIncludeInternal) != nil ||
+                            ClrMemberVisibility.GetDerivedVisibleSetter(unavailableProp, levelIncludeInternal) != nil
+                    } else {
+                        ClrMemberVisibility.IsVisible(unavailableProp, levelIncludeInternal)
+                    }
+                    if isVisibleUnavailable {
+                        accessibleUnavailableIndexers ??= List[MemberInfo]()
+                        accessibleUnavailableIndexers.Add(unavailableProp)
+                    }
                 }
             }
         }

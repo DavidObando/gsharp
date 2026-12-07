@@ -1792,6 +1792,190 @@ public class Consumer {
         )
     }
 
+    @Fact
+    func UnavailableInstanceProperty_BeatsSameNamedImportedExtensionProperty() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func ReadShadowedPropWithExtensionPresent(leaf PropFieldLeaf) object -> leaf.P
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "PropVsExtensionProp.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let error = Assert.Single(errors)
+        Assert.Equal("GS0647", error.Id)
+        Assert.Equal(3, error.Location.StartLine)
+        Assert.Contains("SyntaxToken", error.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", error.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func PrivateUnavailableMember_AndWrongArityCallToUnavailableMethod_KeepOrdinaryDiagnostics() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func PrivatePropKeepsGS0158(h PrivateAndArityHost) object -> h.Secret
+
+    public func WrongArityKeepsGS0159(h PrivateAndArityHost) object -> h.TakeOne(1, 2)
+
+    public func MatchingCallReportsGS0647(h PrivateAndArityHost) object -> h.TakeOne(1)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "PrivateAndArityDiagnostics.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(3, errors.Length)
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 3 && d.Id == "GS0158")
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 5 && d.Id == "GS0159")
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 7 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
+    @Fact
+    func UnavailableInstanceIndexer_BeatsSameNamedExtensionIndexer_WhenApplicable() {
+        let (depPath, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let extIndexerPath = CompileCSharp15Fixture(scratchDir, "ExtIndexer6425", `namespace DirectRef {
+    public static class ParamShadowLeafIndexExtensions {
+        extension(ParamShadowLeaf leaf) {
+            public int this[int i] { get => 1; set { } }
+            public int this[bool b] => 2;
+            public int this[int a, int b] => 3;
+        }
+    }
+}`, []string{depPath, directRefPath})
+        let source = `import DirectRef
+
+public class Consumer {
+    public func SingleIndexRead(leaf ParamShadowLeaf) object -> leaf[0]
+
+    public func SingleIndexWrite(leaf ParamShadowLeaf) {
+        leaf[0] = 1
+    }
+
+    public func MultiIndexRead(leaf ParamShadowLeaf) object -> leaf[0, 1]
+
+    public func IncompatibleIndexAllowsExtensionIndexer(leaf ParamShadowLeaf) int32 -> leaf[true]
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath, extIndexerPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "IndexerVsExtensionIndexer.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(3, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 3 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 6 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 9 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
+    @Fact
+    func AmbiguousSplitAndOptionalParamTieBreak_AgainstUnavailableOverload_ReportGS0647() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func AmbiguousSplitReportsGS0647(h OverloadPriorityHost) object -> h.Split("x", "y")
+
+    public func FewerParamsUnavailWins(h OverloadPriorityHost) object -> h.OptHealthy("x")
+
+    public func FewerParamsHealthyStrictlyWins(h OverloadPriorityHost) int32 -> h.OptUnavail("x")
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "AmbiguousSplitAndOptional.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(2, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 3 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 5 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
+    @Fact
+    func NilArgument_DoesNotLetUnavailableValueTypeInstanceMethodBlockObjectExtension() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func NilBindsObjectExtension(h InstanceVsExtHost) int32 -> h.ReadInt(nil)
+
+    public func IntReportsGS0647(h InstanceVsExtHost) object -> h.ReadInt(5)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "NilPreExtApplicability.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let error = Assert.Single(errors)
+        Assert.Equal("GS0647", error.Id)
+        Assert.Equal(5, error.Location.StartLine)
+        Assert.Contains("SyntaxToken", error.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func IntermediateBaseFriendInternalUnavailableIndexer_HidesBasePublicIndexer() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func Read(leaf DeepIndexerLeaf) object -> leaf[0]
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let friendTree = GSharpSyntaxTree.Parse(SourceText.From(source, "DeepIndexerFriend.gs"))
+        let friendComp = GSharpCompilation(resolver, friendTree){IsLibrary = true, AssemblyName = "FriendConsumer6425"}
+        let friendErrors = friendComp.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let friendError = Assert.Single(friendErrors)
+        Assert.Equal("GS0647", friendError.Id)
+        Assert.Equal(3, friendError.Location.StartLine)
+        Assert.Contains("SyntaxToken", friendError.Message, StringComparison.Ordinal)
+        let nonFriendTree = GSharpSyntaxTree.Parse(SourceText.From(source, "DeepIndexerNonFriend.gs"))
+        let nonFriendComp = GSharpCompilation(resolver, nonFriendTree){
+            IsLibrary = true,
+            AssemblyName = "NonFriendConsumer6425"
+        }
+        let nonFriendErrors = nonFriendComp.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Empty(nonFriendErrors)
+    }
+
     shared {
         private func BuildTwoAssemblyFixture(directory string)(DepPath string, RefPath string) {
             let bclReferences = ReferenceResolver
@@ -1863,7 +2047,8 @@ namespace DirectRef {
     public sealed class ParamShadowLeaf : MidDerivedOptions {
         public static ParamShadowLeaf Default => new ParamShadowLeaf();
         public new SyntaxToken Shadowed(int x) => default;
-        public new SyntaxToken this[int i] => default;
+        public new SyntaxToken this[int i] { get => default; set { } }
+        public SyntaxToken this[int a, int b] => default;
     }
     public class StaticShadowBase {
         public static int M() => 1;
@@ -1875,7 +2060,19 @@ namespace DirectRef {
         public SyntaxToken Read() => default;
         public SyntaxToken ReadStr(string s) => default;
         public SyntaxToken ReadRef(ref int n) => default;
+        public SyntaxToken ReadInt(int x) => default;
     }
+    public sealed class PrivateAndArityHost {
+        private SyntaxToken Secret => default;
+        public SyntaxToken TakeOne(int x) => default;
+    }
+    public class DeepIndexerBase {
+        public int this[int i] => i;
+    }
+    public class DeepIndexerMid : DeepIndexerBase {
+        internal new SyntaxToken this[int i] => default;
+    }
+    public sealed class DeepIndexerLeaf : DeepIndexerMid { }
     public class StaticScopeBase {
         public static SyntaxToken M(string s) => default;
     }
@@ -1911,6 +2108,12 @@ namespace DirectRef {
         public static SyntaxToken SM(string s) => default;
         public int N(object x) => 1;
         public SyntaxToken N(int x) => default;
+        public int Split(object a, string b) => 1;
+        public SyntaxToken Split(string a, object b) => default;
+        public int OptHealthy(string s, int x = 0) => 1;
+        public SyntaxToken OptHealthy(string s) => default;
+        public int OptUnavail(string s) => 1;
+        public SyntaxToken OptUnavail(string s, int x = 0) => default;
     }
     public class IndexerBase {
         public int this[int i] => i;
@@ -2010,15 +2213,19 @@ namespace DirectRef {
         public static int ReadRanked(this Holder h, object x) => 1;
         public static SyntaxToken ReadRanked(this Holder h, string x) => default;
         public static int ReadRef(this InstanceVsExtHost h, ref int n) => n;
+        public static int ReadInt(this InstanceVsExtHost h, object? x) => 1;
         public static SyntaxToken ReadDependentTuple<T, U>(this System.Tuple<T, U> pair) where T : U => default;
         public static int TakeClassExt<T>(this Holder h) where T : class => 3;
         public static T Echo<T>(this T value) => value;
+        extension(PropFieldLeaf leaf) {
+            public int P => 99;
+        }
     }
     public class GenericWithMissingConstraint<T> where T : BaseOptions { }
     public class Standalone {
         public static int Add(int a, int b) => a + b;
     }
-}`)},
+}`, CSharpParseOptions.Default.WithLanguageVersion(LanguageVersion.Preview))},
                 bclReferences.Append(MetadataReference.CreateFromFile(depPath)),
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
             )
@@ -2028,6 +2235,82 @@ namespace DirectRef {
                 Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
             }
             return (depPath, refPath)
+        }
+
+        private func CompileCSharp15Fixture(
+            directory string,
+            assemblyName string,
+            source string,
+            extraReferences[]string
+        ) string {
+            let srcPath = Path.Combine(directory, assemblyName + ".cs")
+            let outPath = Path.Combine(directory, assemblyName + ".dll")
+            let rspPath = Path.Combine(directory, assemblyName + ".rsp")
+            File.WriteAllText(srcPath, source)
+            let rsp = System.Text.StringBuilder()
+            rsp.AppendLine("/nologo")
+            rsp.AppendLine("/target:library")
+            rsp.AppendLine("/langversion:15")
+            rsp.AppendLine("/nullable:enable")
+            rsp.AppendLine("/deterministic")
+            rsp.AppendLine("/out:\"" + outPath + "\"")
+            for reference in ReferenceResolver.HostTrustedPlatformAssemblyPaths() {
+                rsp.AppendLine("/r:\"" + reference + "\"")
+            }
+            for extra in extraReferences {
+                rsp.AppendLine("/r:\"" + extra + "\"")
+            }
+            rsp.AppendLine("\"" + srcPath + "\"")
+            File.WriteAllText(rspPath, rsp.ToString())
+            let cscDll = FindCSharp15Compiler()
+            let psi = System
+                .Diagnostics
+                .ProcessStartInfo("dotnet", "\"" + cscDll + "\" @\"" + rspPath + "\""){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                WorkingDirectory = directory
+            }
+            using let proc = System.Diagnostics.Process.Start(psi)!!
+            let stdoutTask = proc.StandardOutput.ReadToEndAsync()
+            let stderrTask = proc.StandardError.ReadToEndAsync()
+            Assert.True(proc.WaitForExit(30000), "csc.dll timed out")
+            let output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult()
+            Assert.True(proc.ExitCode == 0 && File.Exists(outPath), "C# 15 fixture failed:\n" + output)
+            return outPath
+        }
+
+        private func FindCSharp15Compiler() string {
+            let psi = System
+                .Diagnostics
+                .ProcessStartInfo("dotnet", "--list-sdks"){
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false
+            }
+            using let proc = System.Diagnostics.Process.Start(psi)!!
+            let output = proc.StandardOutput.ReadToEnd()
+            Assert.True(proc.WaitForExit(15000))
+            var bestPath string? = nil
+            for rawLine in output.Split('\n') {
+                let line = rawLine.Trim()
+                let bracket = line.IndexOf('[')
+                let close = line.LastIndexOf(']')
+                if bracket <= 0 || close <= bracket {
+                    continue
+                }
+                let version = line.Substring(0, bracket).Trim()
+                let sdkRoot = line.Substring(bracket + 1, close - bracket - 1).Trim()
+                let candidate = Path.Combine(sdkRoot, version, "Roslyn", "bincore", "csc.dll")
+                if File.Exists(candidate) {
+                    if version.StartsWith("11.", StringComparison.Ordinal) {
+                        return candidate
+                    }
+                    bestPath = candidate
+                }
+            }
+            Assert.True(bestPath != nil, "Could not locate csc.dll from `dotnet --list-sdks`:\n" + output)
+            return bestPath!!
         }
 
         private func RunDriver(args[]string)(ExitCode int32, Stdout string, Stderr string) {
