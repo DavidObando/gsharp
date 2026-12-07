@@ -539,6 +539,183 @@ namespace Data6422R2
         }
     }
 
+    @Fact
+    func Round3ReviewRegressions_FactoryReceiverAndConstraintEnvironment_CompileVerifyAndRun() {
+        let libSource = `#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Lib6422R3
+{
+    public sealed class Consumer<T>
+    {
+        public Consumer(IEnumerable<T>? initial = null) { }
+
+        public string Consume(IEnumerable<T> values)
+            => string.Join(",", values.Select(v => v == null ? "nil" : v.ToString()));
+
+        public U Identity<U>(U values) where U : IEnumerable<T> => values;
+    }
+
+    public static class Helpers
+    {
+        public static int CountNulls<S, E>(S values, IEnumerable<E> hint) where S : IEnumerable<E>
+        {
+            IEnumerable<E> seq = values;
+            return seq.Count(v => v == null);
+        }
+    }
+}
+`
+        let appSourceCs = `using System;
+using System.Collections.Generic;
+using System.Linq;
+using Lib6422R3;
+
+namespace Microsoft.EntityFrameworkCore
+{
+    public abstract class DbContext { }
+    public abstract class DbSet<TEntity> : IQueryable<TEntity> where TEntity : class
+    {
+        public abstract Type ElementType { get; }
+        public abstract System.Linq.Expressions.Expression Expression { get; }
+        public abstract IQueryProvider Provider { get; }
+        public abstract IEnumerator<TEntity> GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+}
+
+namespace Data6422R3
+{
+    using Microsoft.EntityFrameworkCore;
+
+    public class Author
+    {
+        public string Name { get; set; }
+    }
+
+    public class Book
+    {
+        public ICollection<Author> Authors { get; } = new List<Author>();
+
+        private static Consumer<string> GetConsumer() => new Consumer<string>(new string[] { null });
+
+        public string FactoryReceiverConsume =>
+            GetConsumer().Consume(Authors.Select(a => a.Name));
+
+        public int SiblingHintCountNulls()
+        {
+            var hint = new List<string> { null };
+            return Helpers.CountNulls(Authors.Select(a => a.Name), hint);
+        }
+
+        public string ReceiverConstrainedIdentity =>
+            string.Join(",", GetConsumer().Identity(Authors.Select(a => a.Name)).Select(v => v ?? "nil"));
+    }
+
+    public class BooksDbContext : DbContext
+    {
+        public DbSet<Author> Authors { get; set; }
+        public DbSet<Book> Books { get; set; }
+    }
+
+    public static class Runner
+    {
+        public static string Run()
+        {
+            var book = new Book();
+            book.Authors.Add(new Author { Name = null });
+            book.Authors.Add(new Author { Name = "Ada" });
+            return $"{book.FactoryReceiverConsume}/{book.SiblingHintCountNulls()}/{book.ReceiverConstrainedIdentity}";
+        }
+    }
+}
+`
+        let libProject = LoadProject(libSource, "Lib6422R3", NullableContextOptions.Enable, nil)
+        let libDoc = Assert.Single(libProject.Documents)
+        let libCtx = TranslationContext(libProject.Compilation, libDoc.SemanticModel, libDoc.FilePath)
+        let libPrinted = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(libDoc, libCtx))
+        Assert.DoesNotContain(
+            libCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+
+        let libRef = EmitPeReference(libProject)
+        let appProject = LoadProject(
+            appSourceCs,
+            "Data6422R3",
+            NullableContextOptions.Disable,
+            []MetadataReference{libRef}
+        )
+        let appDoc = Assert.Single(appProject.Documents)
+        let appCtx = TranslationContext(
+            appProject.Compilation,
+            appDoc.SemanticModel,
+            appDoc.FilePath,
+            siblingCompilations: []CSharpCompilation{libProject.Compilation}
+        )
+        let appPrinted = GSharpPrinter.Print(CSharpToGSharpTranslator().TranslateDocument(appDoc, appCtx))
+        Assert.DoesNotContain(
+            appCtx.Diagnostics,
+            (d TranslationDiagnostic) -> d.Severity == TranslationSeverity.Unsupported
+        )
+        Assert.Contains("func GetConsumer() Consumer[string?]", appPrinted, StringComparison.Ordinal)
+        Assert.DoesNotContain("a.Name!!", appPrinted, StringComparison.Ordinal)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6422-r3", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let libGs = Path.Combine(workDir, "Lib6422R3.gs")
+            let libDll = Path.Combine(workDir, "Lib6422R3.dll")
+            let appGs = Path.Combine(workDir, "Data6422R3.gs")
+            let appDll = Path.Combine(workDir, "Data6422R3.dll")
+            File.WriteAllText(libGs, libPrinted)
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:library",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Lib6422R3",
+                    "/out:" + libDll,
+                    libGs
+                },
+                libPrinted
+            )
+            let libVerified = IlVerifyRunner().Verify(libDll)
+            Assert.True(libVerified.Status == IlVerifyStatus.Passed, libVerified.Output)
+            Assert.Empty(libVerified.Errors)
+
+            let fullAppSource = appPrinted +
+                Environment.NewLine +
+                "Console.WriteLine(Runner.Run())" +
+                Environment.NewLine
+            File.WriteAllText(appGs, fullAppSource)
+            LiteralConstructionRuntimeParity.RunDotnet(
+                []string{
+                    LiteralConstructionRuntimeParity.FindCompiler(),
+                    "/target:exe",
+                    "/targetframework:net10.0",
+                    "/assemblyname:Data6422R3",
+                    "/reference:" + libDll,
+                    "/out:" + appDll,
+                    appGs
+                },
+                fullAppSource
+            )
+            let appVerified = IlVerifyRunner().Verify(appDll)
+            Assert.True(appVerified.Status == IlVerifyStatus.Passed, appVerified.Output)
+            Assert.Empty(appVerified.Errors)
+
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullAppSource))
+                .Trim()
+            Assert.Equal("nil,Ada/1/nil,Ada", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
     shared {
         private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
             let peStream = MemoryStream()

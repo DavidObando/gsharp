@@ -4691,16 +4691,7 @@ partial class CSharpToGSharpTranslator {
                                 outerInvOp.Instance != nil &&
                                 enclosingTp.TypeParameterKind == TypeParameterKind.Type &&
                                 outerInvOp.TargetMethod.ContainingType is {} ownerType &&
-                                MemberReceiver(outerCall) is {} receiverExpr &&
-                                model.GetSymbolInfo(Unparenthesize(receiverExpr)).Symbol is {} recvSym &&
-                                (
-                                recvSym is ILocalSymbol ||
-                                    recvSym is IFieldSymbol ||
-                                    recvSym is IPropertySymbol ||
-                                    recvSym is IParameterSymbol
-                            ) &&
-                                StorageType(recvSym) is {} recvType &&
-                                SameContainerShape(recvType, ownerType) {
+                                MemberReceiver(outerCall) is {} receiverExpr {
                                 let flatOwnerParams = FlatTypeArguments(ownerType.OriginalDefinition)
                                 var ownerIdx = -1
                                 for var i = 0; i < flatOwnerParams.Count; i++ {
@@ -4711,10 +4702,31 @@ partial class CSharpToGSharpTranslator {
                                 }
                                 if ownerIdx >= 0 {
                                     let mappedRecvPos = JoinPosition(IndexPosition(ownerIdx), tpSuffix)
-                                    if this.StorageSinkRejectsPosition(recvSym, recvType, mappedRecvPos, model, flow) {
-                                        return true
+                                    let recvKnown = this.KnownNonReentrantPositions(receiverExpr, model, flow)
+                                    if recvKnown.Nullable.Contains(mappedRecvPos) {
+                                        continue
                                     }
-                                    continue
+                                    if model.GetSymbolInfo(Unparenthesize(receiverExpr)).Symbol is {} recvSym &&
+                                        (
+                                        recvSym is ILocalSymbol ||
+                                            recvSym is IFieldSymbol ||
+                                            recvSym is IPropertySymbol ||
+                                            recvSym is IParameterSymbol ||
+                                            recvSym is IMethodSymbol
+                                    ) &&
+                                        StorageType(recvSym) is {} recvType &&
+                                        SameContainerShape(recvType, ownerType) {
+                                        if this.StorageSinkRejectsPosition(
+                                            recvSym,
+                                            recvType,
+                                            mappedRecvPos,
+                                            model,
+                                            flow
+                                        ) {
+                                            return true
+                                        }
+                                        continue
+                                    }
                                 }
                             }
                             if this.StorageSinkRejectsPosition(outerParam, boundParamType, pos, model, flow) {
@@ -4737,6 +4749,15 @@ partial class CSharpToGSharpTranslator {
                             candidateBindings.Add((kv.Key, p))
                         }
                     }
+                    this.SeedKnownOuterCallEnvironment(
+                        outerCall,
+                        outerInvOp,
+                        outerCtorOp,
+                        whole,
+                        model,
+                        flow,
+                        outerBindings
+                    )
                     var outerOpenReturn ITypeSymbol? = nil
                     var outerBoundReturn ITypeSymbol? = nil
                     if outerInvOp != nil && outerInvOp.TargetMethod.IsGenericMethod {
@@ -4750,6 +4771,7 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         return false
                     }
+                    let forwardedBindings = TypeParameterMap()
                     for (candidateTp, candidatePos) in candidateBindings {
                         if !outerBindings.TryGetValue(candidateTp, out var refinedSet) || !refinedSet.Nullable.Contains(
                             candidatePos
@@ -4761,12 +4783,15 @@ partial class CSharpToGSharpTranslator {
                             !IsPromotablePosition(boundArg, candidatePos, includeOblivious: true) {
                             return true
                         }
+                        let survived = ObliviousPositionSet()
+                        survived.Nullable.Add(candidatePos)
+                        AddTypeParameterPositions(forwardedBindings, candidateTp, survived)
                     }
                     if outerOpenReturn == nil || outerBoundReturn == nil || !MentionsTypeParameter(outerOpenReturn) {
                         return false
                     }
                     let outerSubstituted = ObliviousPositionSet()
-                    Substitute(outerOpenReturn, outerBindings, "", outerSubstituted)
+                    Substitute(outerOpenReturn, forwardedBindings, "", outerSubstituted)
                     let nextPositions = HashSet[string](System.StringComparer.Ordinal)
                     for p in outerSubstituted.Nullable {
                         if p.Length > 0 {
@@ -4884,6 +4909,158 @@ partial class CSharpToGSharpTranslator {
                 !IsPromotablePosition(keyType, pos, includeOblivious: true) ||
                 IsFrozenDelegatePosition(flow.FrozenDelegates, key, pos) ||
                 !MetadataGroupMembersAdmitPosition(flow, key, pos)
+        }
+
+        private func SeedKnownOuterCallEnvironment(
+            outerCall ExpressionSyntax,
+            outerInvOp IInvocationOperation?,
+            outerCtorOp IObjectCreationOperation?,
+            currentArgSyntax ExpressionSyntax,
+            model SemanticModel,
+            flow ObliviousContainerFlow,
+            bindings Dictionary[ITypeParameterSymbol, ObliviousPositionSet]
+        ) {
+            if outerInvOp != nil &&
+                outerInvOp.Instance != nil &&
+                outerInvOp.TargetMethod.ContainingType is {} ownerType &&
+                MemberReceiver(outerCall) is {} receiverExpr {
+                let recvKnown = this.KnownNonReentrantPositions(receiverExpr, model, flow)
+                if !recvKnown.IsEmpty {
+                    Unify(
+                        ownerType.OriginalDefinition,
+                        model.GetTypeInfo(receiverExpr).Type,
+                        recvKnown,
+                        bindings,
+                        this.context.Compilation,
+                        this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                    )
+                }
+            }
+            let args = if outerInvOp != nil {
+                outerInvOp.Arguments
+            } else if outerCtorOp != nil {
+                outerCtorOp.Arguments
+            } else {
+                System.Collections.Immutable.ImmutableArray[IArgumentOperation].Empty
+            }
+            let siblings = this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            for sibArg in args {
+                if sibArg.Parameter is not{} sibParam ||
+                    sibArg.ArgumentKind == ArgumentKind.DefaultValue ||
+                    !MentionsTypeParameter(sibParam.OriginalDefinition.Type) {
+                    continue
+                }
+                if sibArg.Syntax.Span.Contains(currentArgSyntax.Span) || currentArgSyntax.Span.Contains(
+                    sibArg.Syntax.Span
+                ) {
+                    continue
+                }
+                let sibExpr ExpressionSyntax? = ArgumentValueSyntax(sibArg.Value)
+                if sibExpr == nil {
+                    continue
+                }
+                let known = this.KnownNonReentrantPositions(sibExpr, model, flow)
+                if !known.IsEmpty {
+                    Unify(
+                        sibParam.OriginalDefinition.Type,
+                        StoredValueType(sibExpr, model),
+                        known,
+                        bindings,
+                        this.context.Compilation,
+                        siblings
+                    )
+                }
+            }
+        }
+
+        // Reads already-known nullable positions for [`expr`](paramref) from Roslyn
+        // annotations, sealed/collected storage, memoized entries, and literal nulls
+        // without re-entering generic call inference.
+        private func KnownNonReentrantPositions(
+            expr ExpressionSyntax,
+            model SemanticModel,
+            flow ObliviousContainerFlow
+        ) ObliviousPositionSet {
+            let known = ObliviousPositionSet()
+            var current ExpressionSyntax = expr
+            while true {
+                if current is ParenthesizedExpressionSyntax p {
+                    current = p.Expression
+                } else if current is CheckedExpressionSyntax c {
+                    current = c.Expression
+                } else if current is PostfixUnaryExpressionSyntax s && s.IsKind(
+                    SyntaxKind.SuppressNullableWarningExpression
+                ) {
+                    current = s.Operand
+                } else {
+                    break
+                }
+            }
+            if current is AwaitExpressionSyntax awaitExpr {
+                let awaited = this.KnownNonReentrantPositions(awaitExpr.Expression, model, flow)
+                known.UnionWith(Subtree(awaited, "0"))
+                return known
+            }
+            let exprType ITypeSymbol? = model.GetTypeInfo(current).Type
+            if exprType != nil {
+                CollectAnnotatedPositions(exprType, "", known.Nullable)
+                if exprType.IsReferenceType &&
+                    exprType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    known.Nullable.Add("")
+                }
+            }
+            if let memo = flow.Memo {
+                if memo.TryGetValue(current, out var memoized) && memoized != nil {
+                    known.UnionWith(memoized)
+                }
+            }
+            if ArgumentStorageSymbol(current, model) is {} sym {
+                if this.EffectiveDeclaredPositions(flow, sym, model.Compilation) is {} declared {
+                    known.Nullable.UnionWith(declared)
+                }
+                if flow.Inferred.TryGetValue(sym.OriginalDefinition, out var inferred) {
+                    known.UnionWith(inferred)
+                }
+                if StorageType(UnreducedDefinition(sym)) is {} symType {
+                    CollectAnnotatedPositions(symType, "", known.Nullable)
+                }
+                if sym is IPropertySymbol efProp && this.IsObliviousEfEntityProperty(efProp, model.Compilation) {
+                    known.Nullable.Add("")
+                }
+                if sym is IMethodSymbol iterMethod && this.IsPromotedSourceIteratorMethod(iterMethod) {
+                    known.Nullable.Add("0")
+                }
+            }
+            if current is ImplicitArrayCreationExpressionSyntax implArr && implArr.Initializer != nil {
+                for elem in implArr.Initializer.Expressions {
+                    if Unparenthesize(elem) is LiteralExpressionSyntax lit && lit.IsKind(
+                        SyntaxKind.NullLiteralExpression
+                    ) {
+                        known.Nullable.Add("0")
+                    } else if Unparenthesize(elem) is CastExpressionSyntax castLit &&
+                        Unparenthesize(castLit.Expression) is LiteralExpressionSyntax castNull &&
+                        castNull.IsKind(SyntaxKind.NullLiteralExpression) {
+                        known.Nullable.Add("0")
+                    }
+                }
+            } else if current is ArrayCreationExpressionSyntax{Initializer: {} arrInit} {
+                for elem in arrInit.Expressions {
+                    if Unparenthesize(elem) is LiteralExpressionSyntax lit && lit.IsKind(
+                        SyntaxKind.NullLiteralExpression
+                    ) {
+                        known.Nullable.Add("0")
+                    }
+                }
+            } else if current is CollectionExpressionSyntax colExpr {
+                for elem in colExpr.Elements {
+                    if elem is ExpressionElementSyntax exprElem &&
+                        Unparenthesize(exprElem.Expression) is LiteralExpressionSyntax lit &&
+                        lit.IsKind(SyntaxKind.NullLiteralExpression) {
+                        known.Nullable.Add("0")
+                    }
+                }
+            }
+            return known
         }
 
         private func CollectObliviousContainerFlow(compilation Compilation) ObliviousContainerFlow {
