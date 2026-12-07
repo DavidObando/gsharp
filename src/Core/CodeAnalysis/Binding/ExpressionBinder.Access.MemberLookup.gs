@@ -912,6 +912,14 @@ internal partial class ExpressionBinder {
                         if TryBindImportedStaticExtensionPropertyRead(classSymbol, ne, out var staticExtProp) {
                             return staticExtProp
                         }
+                        if TryReportMissingAssemblyReferenceForMember(
+                            ne.IdentifierToken.Location,
+                            classSymbol.ClassType,
+                            ne.IdentifierToken.ValueText,
+                            isStatic: true
+                        ) {
+                            return BoundErrorExpression(nil)
+                        }
                         return BindExtensionMethodGroupOrError(receiver, ne)
                     }
                     // Lookup admits a property when either accessor is
@@ -1387,7 +1395,13 @@ internal partial class ExpressionBinder {
                     // between them again (#3693 / #3702). The getter gate is
                     // the visible one — a `{ private get; … }` property is not
                     // readable here however the property itself was found.
-                    let prop PropertyInfo? = SafeGetVisibleInstanceProperty(clrReceiverType, memberName)
+                    SafeLookupVisibleInstancePropertyOrField(
+                        clrReceiverType,
+                        memberName,
+                        out var prop,
+                        out var fld,
+                        out var blockedByUnavailable
+                    )
                     if prop != nil && prop.GetIndexParameters().Length == 0 && GetVisibleGetter(prop) != nil {
                         // Issue #504 follow-up: properties with NRT
                         // annotations (e.g. `DirectoryInfo.Parent` is
@@ -1417,7 +1431,6 @@ internal partial class ExpressionBinder {
                             ApplyMemberNarrowing(BoundClrPropertyAccessExpression(nil, receiver!!, prop, propType))
                         )
                     }
-                    let fld FieldInfo? = SafeGetVisibleInstanceField(clrReceiverType, memberName)
                     if fld != nil {
                         let fieldType = NormalizeImportedSemanticAggregate(
                             MemberLookup.GetClrFieldTypeSymbol(clrInstanceReceiverType, fld),
@@ -1435,6 +1448,15 @@ internal partial class ExpressionBinder {
                                 fieldType
                             )
                         )
+                    }
+                    if blockedByUnavailable &&
+                        TryReportMissingAssemblyReferenceForMember(
+                        ne.IdentifierToken.Location,
+                        clrReceiverType,
+                        memberName,
+                        isStatic: false
+                    ) {
+                        return BoundErrorExpression(nil)
                     }
                     // Issue #337: an instance member name that resolves to a
                     // method (not a field/property) is a method group bound to
@@ -1710,8 +1732,66 @@ internal partial class ExpressionBinder {
                 )
                 return
             }
+            if TryReportMissingAssemblyReferenceForMember(
+                memberNameSyntax.Location,
+                receiver.Type?.ClrType,
+                memberName,
+                isStatic: false
+            ) {
+                return
+            }
         }
         Diagnostics.ReportUnableToFindMember(memberNameSyntax.Location, memberName, properties)
+    }
+
+    private func TryReportMissingAssemblyReferenceForMember(
+        location TextLocation,
+        type Type?,
+        memberName string,
+        isStatic bool,
+        callArgCount int32 = -1,
+        explicitTypeArgCount int32 = 0,
+        checkHierarchy bool = true,
+        maxLevel Type? = nil
+    ) bool {
+        if type != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+            type,
+            memberName,
+            isStatic,
+            $scope.References,
+            out var missing,
+            canAccessInternalsOf: CanAccessInternalsOf,
+            callArgCount: callArgCount,
+            explicitTypeArgCount: explicitTypeArgCount,
+            checkHierarchy: checkHierarchy,
+            maxLevel: maxLevel
+        ) {
+            Diagnostics.ReportMissingAssemblyReference(location, missing.TypeName, missing.AssemblyName)
+            return true
+        }
+        return false
+    }
+
+    private func TryReportMissingApplicableInstanceIndexer(
+        location TextLocation,
+        target BoundExpression,
+        clrType Type?,
+        indexArgCount int32,
+        maxLevel Type? = nil
+    ) bool {
+        if clrType != nil && MissingAssemblyReferenceInspector.TryFindMissingIndexerReference(
+            clrType,
+            indexArgCount,
+            CanAccessInternalsOf,
+            fromDerivedType: IsFamilyAccessibleClrMember(clrType, target),
+            $scope.References,
+            out var missingIdxRef,
+            maxLevel: maxLevel
+        ) {
+            Diagnostics.ReportMissingAssemblyReference(location, missingIdxRef.TypeName, missingIdxRef.AssemblyName)
+            return true
+        }
+        return false
     }
 
     private func IsSourceInstanceMemberAccessible(
@@ -2415,6 +2495,15 @@ internal partial class ExpressionBinder {
             if multiOutcome == ClrIndexerResolutionOutcome.Resolved &&
                 multiClrIndexer != nil &&
                 GetVisibleGetter(multiClrIndexer, fromDerivedType: allowProtectedMultiIndexer) != nil {
+                if TryReportMissingApplicableInstanceIndexer(
+                    targetLocation,
+                    target,
+                    multiClrTarget,
+                    multiClrArguments.Length,
+                    maxLevel: multiClrIndexer.DeclaringType
+                ) {
+                    return FailedMultiIndexError(target, multiClrArguments)
+                }
                 let elementType = if target.Type is ImportedTypeSymbol importedTarget {
                     MapErasedIndexerElementType(importedTarget, multiClrIndexer)
                 } else {
@@ -2483,6 +2572,14 @@ internal partial class ExpressionBinder {
                 ReportClrIndexerResolutionFailure(multiOutcome, targetLocation) {
                 return FailedMultiIndexError(target, multiClrArguments)
             }
+            if TryReportMissingApplicableInstanceIndexer(
+                targetLocation,
+                target,
+                multiClrTarget,
+                multiClrArguments.Length
+            ) {
+                return FailedMultiIndexError(target, multiClrArguments)
+            }
             if TryBindImportedExtensionIndexerRead(
                 target,
                 ExtractIndexLocations(indexSyntaxes),
@@ -2493,7 +2590,12 @@ internal partial class ExpressionBinder {
             ) {
                 return multiExtIdx
             }
-            if ReportClrIndexerResolutionFailure(multiOutcome, targetLocation) {
+            if ReportClrIndexerResolutionFailure(
+                multiOutcome,
+                targetLocation,
+                multiClrTarget,
+                multiClrArguments.Length
+            ) {
                 return FailedMultiIndexError(target, multiClrArguments)
             }
             preBoundMultiArguments = multiClrArguments
@@ -2508,6 +2610,14 @@ internal partial class ExpressionBinder {
                 }
                 builder.MoveToImmutable()
             }
+            if TryReportMissingApplicableInstanceIndexer(
+                targetLocation,
+                target,
+                target.Type.ClrType,
+                extMultiArgs.Length
+            ) {
+                return FailedMultiIndexError(target, extMultiArgs)
+            }
             if TryBindImportedExtensionIndexerRead(
                 target,
                 ExtractIndexLocations(indexSyntaxes),
@@ -2517,6 +2627,16 @@ internal partial class ExpressionBinder {
                 out _
             ) {
                 return fallbackMultiExtIdx
+            }
+            if target.Type.ClrType is {} multiMissingClr &&
+                TryReportMissingAssemblyReferenceForMember(
+                targetLocation,
+                multiMissingClr,
+                "Item",
+                isStatic: false,
+                callArgCount: extMultiArgs.Length
+            ) {
+                return FailedMultiIndexError(target, extMultiArgs)
             }
             Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
             return FailedMultiIndexError(target, extMultiArgs)
@@ -2954,6 +3074,15 @@ internal partial class ExpressionBinder {
                 fromDerivedType: allowProtectedIndexer
             )
             if outcome == ClrIndexerResolutionOutcome.Resolved {
+                if TryReportMissingApplicableInstanceIndexer(
+                    indexSyntax.Location,
+                    target,
+                    clrTarget,
+                    1,
+                    maxLevel: idxProp!!.DeclaringType
+                ) {
+                    return BoundErrorExpression.WithFailedOperands(target, cachedBoundIndexArg)
+                }
                 // A successful CLR indexer resolution establishes a non-null property.
                 if GetVisibleGetter(idxProp!!, fromDerivedType: allowProtectedIndexer) == nil {
                     if GetVisibleGetter(idxProp!!, fromDerivedType: true) != nil &&
@@ -3002,23 +3131,38 @@ internal partial class ExpressionBinder {
             }
             clrIndexerOutcome = outcome
         }
-        if clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
-            TryBindImportedExtensionIndexerRead(
-            target,
-            ImmutableArray.Create(indexSyntax.Location),
-            ImmutableArray.Create(BoundIndexArg()),
-            targetLocation,
-            out var importedExtIndexerRead,
-            out _,
-            capturedReceiverAddress
-        ) {
-            return importedExtIndexerRead
+        if clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous {
+            let singleIndexArg = BoundIndexArg()
+            if TryReportMissingApplicableInstanceIndexer(indexSyntax.Location, target, target.Type.ClrType, 1) {
+                return BoundErrorExpression.WithFailedOperands(target, singleIndexArg)
+            }
+            if TryBindImportedExtensionIndexerRead(
+                target,
+                ImmutableArray.Create(indexSyntax.Location),
+                ImmutableArray.Create(singleIndexArg),
+                targetLocation,
+                out var importedExtIndexerRead,
+                out _,
+                capturedReceiverAddress
+            ) {
+                return importedExtIndexerRead
+            }
         }
         if boundIndex != nil && ReportUnresolvedTargetlessValues(boundIndex, indexSyntax.Location) {
             return BoundErrorExpression.WithFailedOperands(target, boundIndex)
         }
-        if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location) &&
+        if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location, target.Type.ClrType, 1) &&
             target.Type != TypeSymbol.Error {
+            if target.Type.ClrType is {} singleMissingClr &&
+                TryReportMissingAssemblyReferenceForMember(
+                targetLocation,
+                singleMissingClr,
+                "Item",
+                isStatic: false,
+                callArgCount: 1
+            ) {
+                return BoundErrorExpression.WithFailedOperands(target, cachedBoundIndexArg)
+            }
             Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
         }
         return BoundErrorExpression.WithFailedOperands(target, cachedBoundIndexArg)
@@ -4331,6 +4475,18 @@ internal partial class ExpressionBinder {
                 fromDerivedType: allowProtectedIndexer
             )
             if outcome == ClrIndexerResolutionOutcome.Resolved {
+                if TryReportMissingApplicableInstanceIndexer(
+                    indexSyntax.Location,
+                    target,
+                    clrTarget,
+                    1,
+                    maxLevel: idxProp!!.DeclaringType
+                ) {
+                    if valueSyntax != nil {
+                        let _ = BindExpression(valueSyntax)
+                    }
+                    return BoundErrorExpression(nil)
+                }
                 // A successful CLR indexer resolution establishes a non-null property.
                 let convertedIdxArgs = BindClrIndexerArguments(
                     targetType,
@@ -4468,35 +4624,67 @@ internal partial class ExpressionBinder {
                 blockStringBuiltInExtensionWrite = true
             }
         }
-        if !blockStringBuiltInExtensionWrite &&
-            clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous &&
-            TryBindImportedExtensionIndexerWrite(
-            target,
-            ImmutableArray.Create(indexSyntax.Location),
-            ImmutableArray.Create(BindIndexValue()),
-            valueSyntax,
-            boundValueOverride,
-            diagnosticLocation,
-            isReadOnlyReceiver,
-            capturedReceiverAddress,
-            out var importedExtIndexerWrite,
-            out _
-        ) {
-            return importedExtIndexerWrite
+        if !blockStringBuiltInExtensionWrite && clrIndexerOutcome != ClrIndexerResolutionOutcome.Ambiguous {
+            let writeIndexArg = BindIndexValue()
+            if TryReportMissingApplicableInstanceIndexer(indexSyntax.Location, target, targetType.ClrType, 1) {
+                if valueSyntax != nil {
+                    let _ = BindExpression(valueSyntax)
+                }
+                return BoundErrorExpression(nil)
+            }
+            if TryBindImportedExtensionIndexerWrite(
+                target,
+                ImmutableArray.Create(indexSyntax.Location),
+                ImmutableArray.Create(writeIndexArg),
+                valueSyntax,
+                boundValueOverride,
+                diagnosticLocation,
+                isReadOnlyReceiver,
+                capturedReceiverAddress,
+                out var importedExtIndexerWrite,
+                out _
+            ) {
+                return importedExtIndexerWrite
+            }
         }
         if cachedIndexValue != nil && ReportUnresolvedTargetlessValues(cachedIndexValue, indexSyntax.Location) {
             return BoundErrorExpression(nil)
         }
-        if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location) &&
+        if !ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location, targetType.ClrType, 1) &&
             targetType != TypeSymbol.Error {
+            if targetType.ClrType is {} writeMissingClr &&
+                TryReportMissingAssemblyReferenceForMember(
+                diagnosticLocation,
+                writeMissingClr,
+                "Item",
+                isStatic: false,
+                callArgCount: 1
+            ) {
+                return BoundErrorExpression(nil)
+            }
             Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
         }
         return BoundErrorExpression(nil)
     }
 
-    private func ReportClrIndexerResolutionFailure(outcome ClrIndexerResolutionOutcome, location TextLocation) bool {
+    private func ReportClrIndexerResolutionFailure(
+        outcome ClrIndexerResolutionOutcome,
+        location TextLocation,
+        targetClrType Type? = nil,
+        indexArgCount int32 = -1
+    ) bool {
         switch outcome {
             case ClrIndexerResolutionOutcome.NoneApplicable {
+                if targetClrType != nil &&
+                    TryReportMissingAssemblyReferenceForMember(
+                    location,
+                    targetClrType,
+                    "Item",
+                    isStatic: false,
+                    callArgCount: indexArgCount
+                ) {
+                    return true
+                }
                 Diagnostics.ReportNoApplicableOverload(location, "this[]")
                 return true
             }

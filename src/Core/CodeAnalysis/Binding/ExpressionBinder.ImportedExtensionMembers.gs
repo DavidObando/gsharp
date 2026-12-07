@@ -2891,13 +2891,13 @@ internal partial class ExpressionBinder {
             return false
         }
         // Walk base classes from most-derived to System.Object.
-        var cur Type? = targetClrType.BaseType
+        var cur Type? = ClrTypeUtilities.SafeGetBaseType(targetClrType)
         while cur != nil {
             Array.Clear(bindings, 0, bindings.Length)
             if UnifyStaticExtensionPattern(pattern, cur, bindings) {
                 return true
             }
-            cur = cur.BaseType
+            cur = ClrTypeUtilities.SafeGetBaseType(cur)
         }
         // Check implemented interfaces, requiring a unique consistent binding across all matching interfaces.
         let patternDef = if pattern.IsGenericType && !pattern.IsGenericTypeDefinition {

@@ -7994,7 +7994,7 @@ internal class ConversionClassifier {
         }
 
         private func GetClrParameterTargetType(argumentType TypeSymbol, parameter ParameterInfo) TypeSymbol {
-            if !parameter.ParameterType.IsValueType &&
+            if !ClrTypeUtilities.SafeIsValueType(parameter.ParameterType) &&
                 argumentType is NullableTypeSymbol nullable &&
                 (
                 NullableLifting.IsValueTypeNullable(nullable) || NullableLifting.IsUserValueTypeNullable(nullable) ||
@@ -8636,7 +8636,8 @@ internal class ConversionClassifier {
             }
             // `nil` is only valid for a reference-compatible or nullable parameter type.
             if value == nil {
-                if parameterType is NullableTypeSymbol || (parameterType.ClrType is Type ct && !ct.IsValueType) {
+                if parameterType is NullableTypeSymbol ||
+                    (parameterType.ClrType is Type ct && !ClrTypeUtilities.SafeIsValueType(ct)) {
                     if expressionType != TypeSymbol.Null && !Conversion.Classify(expressionType, parameterType)
                         .IsImplicit {
                         reason = "the default value of type '${expressionType.Name}' is not implicitly convertible to parameter type '${parameterType.Name}'."

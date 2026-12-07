@@ -35,6 +35,17 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         name
     )
 
+    /// Reports that an imported type or member depends on a type from an unreferenced assembly (#6425).
+    /// @param location The source location of the offending expression or declaration.
+    /// @param typeName The missing type name.
+    /// @param assemblyName The missing assembly identity.
+    internal func ReportMissingAssemblyReference(location TextLocation, typeName string, assemblyName string) -> Report(
+        location,
+        DiagnosticDescriptors.MissingAssemblyReference,
+        typeName,
+        assemblyName
+    )
+
     /// Issue #2455: reports that a bare simple type name collides between two
     /// or more different top-level packages that are EACH visible via an
     /// explicit `import` somewhere in the compilation, so its identity

@@ -1575,6 +1575,18 @@ internal partial class ExpressionBinder {
                 return true
             }
         }
+        if noApplicableOverload &&
+            conversionTarget?.ClrType is {} failedCtorClr &&
+            TryReportMissingAssemblyReferenceForMember(
+            syntax.Identifier.Location,
+            failedCtorClr,
+            ".ctor",
+            isStatic: false,
+            callArgCount: syntax.Arguments.Count
+        ) {
+            result = BoundErrorExpression(syntax)
+            return true
+        }
         if syntax.TypeArgumentList == nil {
             result = nil
             return false
@@ -2242,10 +2254,8 @@ internal partial class ExpressionBinder {
             // `ldloca/initobj/ldloc`. Reference types (and anything with no
             // declared parameterless ctor) still fall through to the generic
             // "no overload" diagnostic.
-            if syntax.Arguments.Count == 0 &&
-                argumentNames.IsDefault &&
-                clrType.IsValueType &&
-                !clrType.IsEnum &&
+            if syntax.Arguments.Count == 0 && argumentNames.IsDefault && ClrTypeUtilities.SafeIsValueType(clrType) &&
+                !ClrTypeUtilities.SafeIsEnum(clrType) &&
                 !clrType.IsPrimitive &&
                 !(
                 ImportedAssemblySemantics.TryGetTypeSemantics(clrType, out var zeroSemantics) && zeroSemantics.IsData
@@ -2307,6 +2317,18 @@ internal partial class ExpressionBinder {
             noApplicableOverload = true
             boundArgumentsOnFailure = boundArguments.MoveToImmutable()
             return false
+        }
+        if TryReportMissingAssemblyReferenceForMember(
+            syntax.Identifier.Location,
+            clrType,
+            ".ctor",
+            isStatic: false,
+            callArgCount: syntax.Arguments.Count,
+            checkHierarchy: false,
+            maxLevel: clrType
+        ) {
+            result = BoundErrorExpression(syntax)
+            return true
         }
         let ctorParameters = bestCtor.GetParameters()
         let ctorRawArgs = RebindInlineOutConstructorArguments(

@@ -41,12 +41,14 @@ shared class NullableLifting {
     }
 
     internal func TryMakeNullableClrType(underlying Type?) Type? {
-        if underlying is not{IsValueType: true} valueType || ClrTypeUtilities.IsByRefLike(valueType) ||
-            ClrTypeUtilities.AreSame(valueType, typeof(void)) || IsValueTypeNullableClr(valueType) {
+        if underlying == nil || !ClrTypeUtilities.SafeIsValueType(underlying) || ClrTypeUtilities.IsByRefLike(
+            underlying
+        ) ||
+            ClrTypeUtilities.AreSame(underlying, typeof(void)) || IsValueTypeNullableClr(underlying) {
             return nil
         }
         try {
-            return typeof(Nullable[_]).MakeGenericType(valueType)
+            return typeof(Nullable[_]).MakeGenericType(underlying)
         } catch (ArgumentException) {
             return nil
         }
@@ -114,7 +116,8 @@ shared class NullableLifting {
     ) Type? {
         if typeSymbol is NullableTypeSymbol nullable {
             let innerVt = nullable.UnderlyingType?.ClrType
-            if innerVt?.IsValueType == true && TryConstructNullable(references, innerVt, out var nullableClr) {
+            if ClrTypeUtilities.SafeIsValueType(innerVt) &&
+                TryConstructNullable(references, innerVt!!, out var nullableClr) {
                 return nullableClr
             }
         }
@@ -142,7 +145,7 @@ shared class NullableLifting {
         if nullable?.UnderlyingType is TupleTypeSymbol {
             return true
         }
-        if nullable?.UnderlyingType?.ClrType is {IsValueType: true} {
+        if ClrTypeUtilities.SafeIsValueType(nullable?.UnderlyingType?.ClrType) {
             return true
         }
         // Issue #814 / ADR-0084 §L5: `T?` over an open type parameter
@@ -199,8 +202,9 @@ shared class NullableLifting {
         return IsUserValueTypeNullable(nullable) ||
             (nullable?.UnderlyingType is TupleTypeSymbol and {ClrType: nil}) ||
             (
-            nullable?.UnderlyingType is ImportedTypeSymbol imported &&
-                imported.OpenDefinition?.IsValueType == true &&
+            nullable?.UnderlyingType is ImportedTypeSymbol imported && ClrTypeUtilities.SafeIsValueType(
+                imported.OpenDefinition
+            ) &&
                 !imported.TypeArguments.IsDefaultOrEmpty
         ) ||
             (nullable?.UnderlyingType is TypeParameterSymbol tp && tp.HasValueTypeConstraint)

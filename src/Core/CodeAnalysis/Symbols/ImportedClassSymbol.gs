@@ -324,6 +324,9 @@ class ImportedClassSymbol : Symbol {
         out isAmbiguous,
         out ambiguousMethods,
         out isExpanded,
+        out _,
+        out _,
+        out _,
         explicitTypeArgs,
         typeArgSymbols,
         projectTypeArgument,
@@ -340,6 +343,9 @@ class ImportedClassSymbol : Symbol {
         out isAmbiguous bool,
         out ambiguousMethods ImmutableArray[MethodInfo],
         out isExpanded bool,
+        out missingAssemblyReference MissingAssemblyReferenceInfo?,
+        out missingArgumentHierarchyType Type?,
+        out missingConstraintMethod MethodInfo?,
         explicitTypeArgs[]?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         projectTypeArgument((Type) -> Type)? = nil,
@@ -357,6 +363,9 @@ class ImportedClassSymbol : Symbol {
         isAmbiguous = false
         ambiguousMethods = ImmutableArray[MethodInfo].Empty
         isExpanded = false
+        missingAssemblyReference = nil
+        missingArgumentHierarchyType = nil
+        missingConstraintMethod = nil
         let nameMatches = List[MethodInfo]()
         for method in FindNearestNamedMemberLevel(text).Methods {
             if method.IsStatic && IsVisibleToCurrentCompilation(method) {
@@ -673,6 +682,9 @@ class ImportedClassSymbol : Symbol {
                 return false
             }
             default {
+                missingAssemblyReference = result.MissingAssemblyReference
+                missingArgumentHierarchyType = result.MissingArgumentHierarchyType
+                missingConstraintMethod = result.MissingConstraintMethod
                 return false
             }
         }
@@ -844,11 +856,37 @@ class ImportedClassSymbol : Symbol {
                 !properties.IsEmpty ||
                 !fields.IsEmpty ||
                 declaresEvent ||
-                DeclaresVisibleNestedType(current, name) {
+                DeclaresVisibleNestedType(current, name) ||
+                DeclaresUnavailableVisibleMember(current, name, Flags) {
                 return NamedMemberLevel(methods, properties, fields)
             }
         }
         return NamedMemberLevel.Empty
+    }
+
+    private func DeclaresUnavailableVisibleMember(type Type, name string, flags BindingFlags) bool {
+        for method in ClrTypeUtilities.GetUnavailableDeclaredMethods(type, flags) {
+            if string.Equals(method.Name, name, StringComparison.Ordinal) && IsVisibleToCurrentCompilation(method) {
+                return true
+            }
+        }
+        for property in ClrTypeUtilities.GetUnavailableDeclaredProperties(type, flags) {
+            if string.Equals(property.Name, name, StringComparison.Ordinal) && IsVisibleToCurrentCompilation(property) {
+                return true
+            }
+        }
+        for field in ClrTypeUtilities.GetUnavailableDeclaredFields(type, flags) {
+            if string.Equals(field.Name, name, StringComparison.Ordinal) && IsVisibleToCurrentCompilation(field) {
+                return true
+            }
+        }
+        for eventInfo in ClrTypeUtilities.GetUnavailableDeclaredEvents(type, flags) {
+            if string.Equals(eventInfo.Name, name, StringComparison.Ordinal) &&
+                IsVisibleToCurrentCompilation(eventInfo) {
+                return true
+            }
+        }
+        return false
     }
 
     private func DeclaresVisibleNestedType(type Type, name string) bool {

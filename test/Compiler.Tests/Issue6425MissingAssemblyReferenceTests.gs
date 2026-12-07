@@ -1,0 +1,512 @@
+// <copyright file="Issue6425MissingAssemblyReferenceTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Compiler.Tests
+
+import GSharp.Compiler
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
+import System
+import System.Collections.Generic
+import System.IO
+import System.Linq
+import Xunit
+import GSharpCompilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
+import GSharpDiagnostic = GSharp.Core.CodeAnalysis.Diagnostic
+import GSharpSyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
+
+/// Tests for issue #6425: when a referenced assembly depends on types in an
+/// unreferenced assembly, binding must report located GS0647 diagnostics
+/// (mirroring Roslyn's CS0012) and continue binding the rest of the compilation
+/// rather than throwing out of GetDiagnostics() or aborting gsc with GS9997.
+@Collection("ConsoleOutput")
+open class Issue6425MissingAssemblyReferenceTests : IDisposable {
+    private let scratchDir string
+
+    init() {
+        scratchDir = Path.Combine(AppContext.BaseDirectory, "gs6425-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(scratchDir)
+    }
+
+    func Dispose() {
+        try {
+            if Directory.Exists(scratchDir) {
+                Directory.Delete(scratchDir, recursive: true)
+            }
+        } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        GC.SuppressFinalize(this)
+    }
+
+    @Fact
+    func LibraryHost_MissingBaseType_ExtensionFallback_ReportsLocatedGS0647_AndBindsRestOfCompilation() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Repro
+
+import DirectRef
+
+public shared class Program {
+    public func Trigger() int32 {
+        let o = DerivedOptions.Default
+        return o.Kind()
+    }
+
+    public func UnrelatedGood() int32 -> Standalone.Add(2, 3)
+
+    public func UnrelatedError() int32 -> unknownIdentifier
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "Repro.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        Assert.NotEmpty(diagnostics)
+        Assert.DoesNotContain(diagnostics, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        let missing = Assert.Single(diagnostics, (d GSharpDiagnostic) -> d.Id == "GS0647")
+        Assert.Equal("Repro.gs", missing.Location.FileName)
+        Assert.Equal(7, missing.Location.StartLine)
+        Assert.Contains("BaseOptions", missing.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", missing.Message, StringComparison.Ordinal)
+        // Rest of the compilation still binds normally.
+        let other = Assert.Single(diagnostics, (d GSharpDiagnostic) -> d.Id != "GS0647")
+        Assert.Equal(12, other.Location.StartLine)
+    }
+
+    @Fact
+    func LibraryHost_RoslynCSharpWithoutCommon_ReportsLocatedGS0647_AndNeverThrows() {
+        let csharpDllPath = typeof(CSharpParseOptions).Assembly.Location
+        let source = `package Repro
+
+import System
+import Microsoft.CodeAnalysis.CSharp
+
+public shared class Probe {
+    public func ParseOptionsKind() object {
+        let o = CSharpParseOptions.Default
+        return o.Kind()
+    }
+
+    public func TokenFactory() object {
+        let t = SyntaxFactory.Identifier("x")
+        return t.ToString()
+    }
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{csharpDllPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "RoslynRepro.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        Assert.NotEmpty(diagnostics)
+        Assert.DoesNotContain(diagnostics, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        let gs0647 = diagnostics.Where((d GSharpDiagnostic) -> d.Id == "GS0647").ToArray()
+        Assert.NotEmpty(gs0647)
+        Assert.Contains(
+            gs0647,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 8 && d.Message.Contains(
+                "ParseOptions",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("Microsoft.CodeAnalysis", StringComparison.Ordinal)
+        )
+        Assert.Contains(
+            gs0647,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 12 && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            ) &&
+                d.Message.Contains("Microsoft.CodeAnalysis", StringComparison.Ordinal)
+        )
+    }
+
+    @Fact
+    func Driver_MissingBaseType_ReportsLocatedGS0647_NotGS9997_AndUntouchedCodeStillCompiles() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let badSourcePath = Path.Combine(scratchDir, "Repro.gs")
+        let badOutPath = Path.Combine(scratchDir, "Repro.dll")
+        File.WriteAllText(badSourcePath, `package Repro
+
+import System
+import DirectRef
+
+public shared class Program {
+    public func Main(args[]string) int32 {
+        let o = DerivedOptions.Default
+        let k = o.Kind()
+        Console.WriteLine(k)
+        return 0
+    }
+}
+`)
+        let (exitCode, stdout, stderr) = RunDriver([]string{badSourcePath, "/r:" + refPath, "/out:" + badOutPath})
+        let combined = stdout + stderr
+        Assert.NotEqual(0, exitCode)
+        Assert.DoesNotContain("GS9997", combined, StringComparison.Ordinal)
+        Assert.Contains("GS0647", combined, StringComparison.Ordinal)
+        Assert.Contains("Repro.gs(9,", combined, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", combined, StringComparison.Ordinal)
+
+        // Healthy code that does not touch the missing dependency still compiles cleanly.
+        let goodSourcePath = Path.Combine(scratchDir, "Healthy.gs")
+        let goodOutPath = Path.Combine(scratchDir, "Healthy.dll")
+        File.WriteAllText(goodSourcePath, `package Healthy
+
+import DirectRef
+
+public shared class Program {
+    public func Run() int32 -> Standalone.Add(1, 2)
+}
+`)
+        let (goodExit, goodOut, goodErr) = RunDriver(
+            []string{goodSourcePath, "/target:library", "/r:" + refPath, "/out:" + goodOutPath}
+        )
+        let goodCombined = goodOut + goodErr
+        Assert.Equal(0, goodExit)
+        Assert.True(File.Exists(goodOutPath), goodCombined)
+        Assert.DoesNotContain("GS0647", goodCombined, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9997", goodCombined, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func TransitiveMissingInterface_TypeForwarder_AndHomonymousAssembly_ReportExactMissingAssembly() {
+        let bclRefs = BclMetadataReferences()
+        // 1. Transitive missing interface: IOuter : IIntermediate : IMissing -> names IMissing.
+        let deepMissingPath = EmitCSharp(
+            "DeepMissing6425",
+            "namespace DeepMissing { public interface IMissing { int Go(); } }",
+            bclRefs
+        )
+        let midPath = EmitCSharp(
+            "MidIface6425",
+            "using DeepMissing; namespace MidIface { public interface IIntermediate : IMissing { } }",
+            bclRefs.Append(MetadataReference.CreateFromFile(deepMissingPath))
+        )
+        let outerPath = EmitCSharp(
+            "OuterIface6425",
+            "using MidIface; namespace OuterIface { public interface IOuter : IIntermediate { } }",
+            bclRefs.Append(MetadataReference.CreateFromFile(deepMissingPath)).Append(
+                MetadataReference.CreateFromFile(midPath)
+            )
+        )
+        using let ifaceResolver = ReferenceResolver.WithReferences([]string{midPath, outerPath})
+        let ifaceSource = `package Probe
+import OuterIface
+public shared class P {
+    public func UseOuter(o IOuter) int32 -> o.MissingMember()
+}
+`
+        let ifaceDiags = GSharpCompilation(
+            ifaceResolver,
+            GSharpSyntaxTree.Parse(SourceText.From(ifaceSource, "Iface.gs"))
+        ){IsLibrary = true}.GetDiagnostics()
+        let ifaceMissing = Assert.Single(ifaceDiags, (d GSharpDiagnostic) -> d.Id == "GS0647")
+        Assert.Equal(3, ifaceMissing.Location.StartLine)
+        Assert.Contains("IMissing", ifaceMissing.Message, StringComparison.Ordinal)
+        Assert.Contains("DeepMissing6425", ifaceMissing.Message, StringComparison.Ordinal)
+
+        // 2. Type-forwarded missing type: Facade forwards ForwardedToken to Impl -> reports Impl, not Facade.
+        let implPath = EmitCSharp(
+            "ForwardImpl6425",
+            "[assembly: System.Reflection.AssemblyVersion(\"4.0.0.0\")] namespace Fwd { public struct ForwardedToken { } }",
+            bclRefs
+        )
+        let facadePath = EmitCSharp(
+            "ForwardFacade6425",
+            "[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof(Fwd.ForwardedToken))]",
+            bclRefs.Append(MetadataReference.CreateFromFile(implPath))
+        )
+        let fwdConsumerPath = EmitCSharp(
+            "ForwardConsumer6425",
+            "using Fwd; namespace FwdUse { public sealed class Api { public static ForwardedToken Make() => default; } }",
+            bclRefs.Append(MetadataReference.CreateFromFile(facadePath)).Append(
+                MetadataReference.CreateFromFile(implPath)
+            )
+        )
+        using let fwdResolver = ReferenceResolver.WithReferences([]string{facadePath, fwdConsumerPath})
+        let fwdSource = `package Probe
+import FwdUse
+public shared class P {
+    public func Call() object -> Api.Make()
+}
+`
+        let fwdDiags = GSharpCompilation(fwdResolver, GSharpSyntaxTree.Parse(SourceText.From(fwdSource, "Fwd.gs"))){
+            IsLibrary = true
+        }.GetDiagnostics()
+        let fwdMissing = Assert.Single(fwdDiags, (d GSharpDiagnostic) -> d.Id == "GS0647")
+        Assert.Equal(3, fwdMissing.Location.StartLine)
+        Assert.Contains("ForwardedToken", fwdMissing.Message, StringComparison.Ordinal)
+        Assert.Contains("ForwardImpl6425", fwdMissing.Message, StringComparison.Ordinal)
+
+        // 3. Homonymous type in an unrelated assembly must NOT mask MissingDep6425.
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let homonymousPath = EmitCSharp(
+            "OtherDep6425",
+            "namespace MissingDep { public struct SyntaxToken { public int RawKind; } }",
+            bclRefs
+        )
+        using let homResolver = ReferenceResolver.WithReferences([]string{refPath, homonymousPath})
+        let homSource = `package Probe
+import DirectRef
+public shared class P {
+    public func Run() object -> DerivedOptions.StaticMakeToken()
+}
+`
+        let homDiags = GSharpCompilation(homResolver, GSharpSyntaxTree.Parse(SourceText.From(homSource, "Hom.gs"))){
+            IsLibrary = true
+        }.GetDiagnostics()
+        let homMissing = Assert.Single(homDiags, (d GSharpDiagnostic) -> d.Id == "GS0647")
+        Assert.Contains("SyntaxToken", homMissing.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", homMissing.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func AccessibleUnloadableMembers_ReportGS0647_WhileWrongArityAndPrivateKeepOrdinaryDiagnostics() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+
+import DirectRef
+
+public shared class P {
+    public func MissingProp(leaf PropFieldLeaf) object -> leaf.P
+    public func MissingField(leaf PropFieldLeaf) object -> leaf.F
+    public func PrivateShadowKeepsBase(leaf PropFieldLeaf) int32 -> leaf.PrivHidden
+    public func PrivatePropKeepsGS0158(h PrivateAndArityHost) object -> h.Secret
+    public func WrongArityKeepsGS0159(h PrivateAndArityHost) object -> h.TakeOne(1, 2)
+    public func MatchingArityReportsGS0647(h PrivateAndArityHost) object -> h.TakeOne(1)
+    public func MatchingOptionalCtor() object -> OptionalMissingCtor(1)
+    public func StructZeroInit() StructWithMissingCtor -> StructWithMissingCtor()
+    public func MissingIndexerRead(leaf ParamShadowLeaf) object -> leaf[0]
+    public func MissingIndexerWrite(leaf ParamShadowLeaf) {
+        leaf[0] = nil
+    }
+    public func MissingExtRead(h Holder) object -> h.ReadMissing()
+    public func WrongArityExtKeepsGS0159(h Holder) object -> h.ReadMissing(1, 2)
+    public func HealthyExtWorks(h Holder) int32 -> h.HealthyExt()
+    public func UnloadableInstanceBeatsExt(h InstanceVsExtHost) object -> h.Read()
+    public func DifferentArityAllowsExt(h InstanceVsExtHost) int32 -> h.Read(5)
+    public func DerivedShadowBeatsBase(leaf ShadowingMissingLeaf) object -> leaf.Shadowed()
+    public func UnshadowedBaseOverload(leaf ShadowingMissingLeaf) int32 -> leaf.Shadowed(5)
+    public func OwnMethodWorks() int32 -> DerivedOptions.Default.OwnMethod()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Members.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        // 0-based lines that MUST report GS0647:
+        for expectedLine in[]int32{5, 6, 10, 11, 13, 15, 17, 20, 22} {
+            Assert.Contains(
+                errors,
+                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == expectedLine && d.Message.Contains(
+                    "MissingDep6425",
+                    StringComparison.Ordinal
+                )
+            )
+        }
+        // Private property -> GS0158 (NOT GS0647).
+        Assert.Contains(errors, (d GSharpDiagnostic) -> d.Id == "GS0158" && d.Location.StartLine == 8)
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == 8)
+        // Wrong-arity calls to unloadable instance & extension methods -> GS0159 (NOT GS0647).
+        for wrongArityLine in[]int32{9, 18} {
+            Assert.Contains(errors, (d GSharpDiagnostic) -> d.Id == "GS0159" && d.Location.StartLine == wrongArityLine)
+            Assert.DoesNotContain(
+                errors,
+                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == wrongArityLine
+            )
+        }
+        // Healthy lines must have ZERO errors.
+        for healthyLine in[]int32{7, 12, 19, 21, 23, 24} {
+            Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == healthyLine)
+        }
+    }
+
+    @Fact
+    func FriendAssemblyInternalUnloadableShadow_BlocksBaseForFriend_AndNotForNonFriend() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+import DirectRef
+public shared class P {
+    public func Call(leaf InternalShadowLeaf) object -> leaf.M()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "Friend.gs"))
+        let friendComp = GSharpCompilation(resolver, tree){IsLibrary = true, AssemblyName = "FriendConsumer6425"}
+        let friendMissing = Assert.Single(
+            friendComp.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError),
+            (d GSharpDiagnostic) -> d.Id == "GS0647"
+        )
+        Assert.Equal(3, friendMissing.Location.StartLine)
+
+        let nonFriendComp = GSharpCompilation(resolver, tree){IsLibrary = true, AssemblyName = "OtherConsumer6425"}
+        Assert.Empty(nonFriendComp.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError))
+    }
+
+    @Fact
+    func GenericConstraints_AndTypeArgumentsWithMissingBase_ReportLocatedGS0647() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+
+import System
+import DirectRef
+
+public class BadClass : OpenDerivedOptions { }
+public interface BadIface : IDerivedContract { }
+
+public shared class P {
+    public func TypeConstraint(x GenericWithMissingConstraint[string]?) int32 -> 0
+    public func WeakRefOverMissingBase(w WeakReference[DerivedOptions]?) int32 -> 0
+    public func StaticConstraint() int32 -> Holder.ConstrainedStatic[string]()
+    public func InstanceConstraint(h Holder) int32 -> h.ConstrainedInstance[string]()
+    public func ExtConstraint(h Holder) int32 -> h.ConstrainedExt[string]()
+    public func ClassConstraintMissingBase(h Holder) int32 -> Holder.TakeClass[DerivedOptions]()
+    public func HealthyClassConstraint(h Holder) int32 -> Holder.TakeClass[string]()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Generics.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        for expectedLine in[]int32{5, 6, 9, 10, 11, 12, 13, 14} {
+            Assert.Contains(
+                errors,
+                (d GSharpDiagnostic) -> d.Id == "GS0647" && d.Location.StartLine == expectedLine && d.Message.Contains(
+                    "MissingDep6425",
+                    StringComparison.Ordinal
+                )
+            )
+        }
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == 15)
+    }
+
+    private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
+        .HostTrustedPlatformAssemblyPaths()
+        .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+        .ToArray()
+
+    private func EmitCSharp(assemblyName string, source string, references IEnumerable[MetadataReference]) string {
+        let outputPath = Path.Combine(scratchDir, assemblyName + ".dll")
+        let comp = CSharpCompilation.Create(
+            assemblyName,
+            []Microsoft.CodeAnalysis.SyntaxTree{CSharpSyntaxTree.ParseText(source)},
+            references,
+            CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        )
+        using let stream = File.Create(outputPath)
+        let emitted = comp.Emit(stream)
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
+        return outputPath
+    }
+
+    private func BuildTwoAssemblyFixture(directory string)(DepPath string, RefPath string) {
+        let bclReferences = BclMetadataReferences()
+        let depPath = EmitCSharp("MissingDep6425", `[assembly: System.Reflection.AssemblyVersion("2.3.4.0")]
+namespace MissingDep {
+    public abstract class BaseOptions {
+        public int BaseProp => 42;
+        public int BaseMethod() => 7;
+    }
+    public interface IBaseContract {
+        int ContractMethod();
+    }
+    public struct SyntaxToken {
+        public int RawKind;
+    }
+}`, bclReferences)
+        let refPath = EmitCSharp("DirectRef6425", `using MissingDep;
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("FriendConsumer6425")]
+namespace DirectRef {
+    public sealed class DerivedOptions : BaseOptions {
+        public static DerivedOptions Default => new DerivedOptions();
+        public int OwnProp => 10;
+        public int OwnMethod() => 20;
+        public static SyntaxToken StaticMakeToken() => default;
+    }
+    public class OpenDerivedOptions : BaseOptions { }
+    public interface IDerivedContract : IBaseContract { }
+    public class MidDerivedOptions : BaseOptions {
+        public int Shadowed() => 1;
+        public int Shadowed(int x) => x;
+        public int this[int i] => i;
+    }
+    public sealed class ShadowingMissingLeaf : MidDerivedOptions {
+        public new SyntaxToken Shadowed() => default;
+    }
+    public sealed class ParamShadowLeaf : MidDerivedOptions {
+        public new SyntaxToken this[int i] { get => default; set { } }
+    }
+    public sealed class InstanceVsExtHost {
+        public SyntaxToken Read() => default;
+    }
+    public sealed class PrivateAndArityHost {
+        private SyntaxToken Secret => default;
+        public SyntaxToken TakeOne(int x) => default;
+    }
+    public class InternalShadowBase {
+        public int M() => 1;
+    }
+    public sealed class InternalShadowLeaf : InternalShadowBase {
+        internal new SyntaxToken M() => default;
+    }
+    public class PropFieldBase {
+        public int P { get; set; }
+        public int F;
+        public int PrivHidden => 1;
+    }
+    public sealed class PropFieldLeaf : PropFieldBase {
+        public new SyntaxToken P { get; set; }
+        public new SyntaxToken F;
+        private new SyntaxToken PrivHidden => default;
+    }
+    public sealed class OptionalMissingCtor {
+        public OptionalMissingCtor(int x, SyntaxToken token = default) { }
+    }
+    public struct StructWithMissingCtor {
+        public StructWithMissingCtor(SyntaxToken token) { }
+    }
+    public sealed class GenericWithMissingConstraint<T> where T : IBaseContract { }
+    public sealed class Holder {
+        public static int ConstrainedStatic<T>() where T : IBaseContract => 1;
+        public int ConstrainedInstance<T>() where T : IBaseContract => 2;
+        public static int TakeClass<T>() where T : class => 3;
+    }
+    public static class HolderExtensions {
+        public static SyntaxToken ReadMissing(this Holder h) => default;
+        public static int HealthyExt(this Holder h) => 9;
+        public static int Read(this InstanceVsExtHost h) => 1;
+        public static int Read(this InstanceVsExtHost h, int x) => x;
+        public static int ConstrainedExt<T>(this Holder h) where T : IBaseContract => 4;
+    }
+    public static class Standalone {
+        public static int Add(int a, int b) => a + b;
+    }
+}`, bclReferences.Append(MetadataReference.CreateFromFile(depPath)))
+        return (depPath, refPath)
+    }
+
+    private func RunDriver(args[]string)(ExitCode int32, Stdout string, Stderr string) {
+        using let outWriter = StringWriter()
+        using let errWriter = StringWriter()
+        let prevOut = Console.Out
+        let prevErr = Console.Error
+        Console.SetOut(outWriter)
+        Console.SetError(errWriter)
+        var exitCode int32
+        try {
+            exitCode = Program.Main(args)
+        } finally {
+            Console.SetOut(prevOut)
+            Console.SetError(prevErr)
+        }
+        return (exitCode, outWriter.ToString(), errWriter.ToString())
+    }
+}

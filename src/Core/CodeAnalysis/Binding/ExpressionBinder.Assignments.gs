@@ -779,6 +779,15 @@ internal partial class ExpressionBinder {
             }
             instanceMember ??= SafeGetVisibleInstanceField(clrReceiverType, propertyName)
             if instanceMember == nil {
+                if TryReportMissingAssemblyReferenceForMember(
+                    memberIdentifier.Location,
+                    clrReceiverType,
+                    propertyName,
+                    isStatic: false
+                ) {
+                    let _ = BindExpression(valueSyntax)
+                    return nil
+                }
                 Diagnostics.ReportUnableToFindMember(
                     memberIdentifier.Location,
                     propertyName,
@@ -1130,6 +1139,14 @@ internal partial class ExpressionBinder {
                 ) {
                     return staticExtWrite
                 }
+                if TryReportMissingAssemblyReferenceForMember(
+                    syntax.FieldIdentifier.Location,
+                    importedClass.ClassType,
+                    syntax.FieldIdentifier.ValueText,
+                    isStatic: true
+                ) {
+                    return BoundErrorExpression(nil)
+                }
                 let importedReceiverType = importedClass.ConstructedReceiver ?? importedClass.SymbolicReceiver
                 Diagnostics.ReportUnableToFindMember(
                     syntax.FieldIdentifier.Location,
@@ -1317,6 +1334,15 @@ internal partial class ExpressionBinder {
                     fieldName,
                     assignmentReceiver,
                     syntax.FieldIdentifier.Location
+                ) {
+                    let _ = BindExpression(syntax.Value)
+                    return BoundErrorExpression(nil)
+                }
+                if TryReportMissingAssemblyReferenceForMember(
+                    syntax.FieldIdentifier.Location,
+                    clrReceiverType,
+                    fieldName,
+                    isStatic: false
                 ) {
                     let _ = BindExpression(syntax.Value)
                     return BoundErrorExpression(nil)
@@ -5431,6 +5457,15 @@ internal partial class ExpressionBinder {
                     fieldName,
                     receiver,
                     syntax.FieldIdentifier.Location
+                ) {
+                    let _ = BindExpression(syntax.Value)
+                    return BoundErrorExpression(nil)
+                }
+                if TryReportMissingAssemblyReferenceForMember(
+                    syntax.FieldIdentifier.Location,
+                    clrReceiverType,
+                    fieldName,
+                    isStatic: false
                 ) {
                     let _ = BindExpression(syntax.Value)
                     return BoundErrorExpression(nil)

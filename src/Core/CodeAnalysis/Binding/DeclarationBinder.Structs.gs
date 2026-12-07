@@ -1242,6 +1242,18 @@ internal partial class DeclarationBinder {
                     }
                     if resolved.ClrType != nil {
                         let clrType = resolved.ClrType
+                        if MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                            clrType,
+                            $scope.References,
+                            out var missingBaseRef
+                        ) {
+                            Diagnostics.ReportMissingAssemblyReference(
+                                baseLocation,
+                                missingBaseRef.TypeName,
+                                missingBaseRef.AssemblyName
+                            )
+                            continue
+                        }
                         if clrType.IsGenericTypeDefinition {
                             Diagnostics.ReportWrongTypeArgumentCount(
                                 baseLocation,

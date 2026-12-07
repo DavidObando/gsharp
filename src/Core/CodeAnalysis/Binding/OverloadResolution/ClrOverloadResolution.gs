@@ -66,6 +66,21 @@ internal shared class ClrOverloadResolution {
         TaskShaped
     }
 
+    private class MissingArgHierarchyBox {
+        internal var First Type? = nil
+        internal var MissingConstraintMethod MethodInfo? = nil
+
+        internal func Record(argType Type) {
+            First ??= argType
+        }
+
+        internal func RecordMissingConstraint(method MethodInfo?) {
+            if MissingConstraintMethod == nil && method != nil {
+                MissingConstraintMethod = method
+            }
+        }
+    }
+
     /// Result of resolving a candidate set.
     /// @typeparam T Candidate kind ((cref:MethodInfo) or (cref:ConstructorInfo)).
     struct Result[T MethodBase] {
@@ -74,13 +89,19 @@ internal shared class ClrOverloadResolution {
             best T?,
             ambiguous ImmutableArray[T],
             parameterMapping ImmutableArray[int32],
-            isExpanded bool
+            isExpanded bool,
+            missingAssemblyReference MissingAssemblyReferenceInfo? = nil,
+            missingArgumentHierarchyType Type? = nil,
+            missingConstraintMethod MethodInfo? = nil
         ) {
             Outcome = outcome
             Best = best
             Ambiguous = ambiguous
             ParameterMapping = parameterMapping
             IsExpanded = isExpanded
+            MissingAssemblyReference = missingAssemblyReference
+            MissingArgumentHierarchyType = missingArgumentHierarchyType
+            MissingConstraintMethod = missingConstraintMethod
         }
 
         /// Gets the resolution outcome.
@@ -119,13 +140,35 @@ internal shared class ClrOverloadResolution {
             get;
         }
 
+        /// Gets the first missing assembly reference encountered while evaluating candidates (#6425).
+        prop MissingAssemblyReference MissingAssemblyReferenceInfo? {
+            get;
+        }
+
+        /// Gets the first type argument whose hierarchy failed to load during generic constraint checks (#6425).
+        internal prop MissingArgumentHierarchyType Type? {
+            get;
+        }
+
+        /// Gets the first generic method candidate whose declared constraint failed to load (#6425).
+        internal prop MissingConstraintMethod MethodInfo? {
+            get;
+        }
+
         shared {
-            internal func NoneApplicable() Result[T] -> Result[T](
+            internal func NoneApplicable(
+                missingAssemblyReference MissingAssemblyReferenceInfo? = nil,
+                missingArgumentHierarchyType Type? = nil,
+                missingConstraintMethod MethodInfo? = nil
+            ) Result[T] -> Result[T](
                 ResolutionOutcome.NoneApplicable,
                 default(T?),
                 ImmutableArray[T].Empty,
                 default(ImmutableArray[int32]),
-                false
+                false,
+                missingAssemblyReference,
+                missingArgumentHierarchyType,
+                missingConstraintMethod
             )
 
             internal func Single(best T) Result[T] -> Result[T](
@@ -426,7 +469,7 @@ internal shared class ClrOverloadResolution {
                 return ImplicitConversionKind.NullableWrap
             }
             // Any reference type (class, interface, array, delegate, string)
-            if !t.IsValueType {
+            if !ClrTypeUtilities.SafeIsValueType(t) {
                 return ImplicitConversionKind.Reference
             }
             return ImplicitConversionKind.None
@@ -458,7 +501,7 @@ internal shared class ClrOverloadResolution {
             return ImplicitConversionKind.NumericWidening
         }
         if string.Equals(target.FullName, "System.Object", StringComparison.Ordinal) {
-            return if source.IsValueType {
+            return if ClrTypeUtilities.SafeIsValueType(source) {
                 ImplicitConversionKind.Boxing
             } else {
                 ImplicitConversionKind.Reference
@@ -530,8 +573,8 @@ internal shared class ClrOverloadResolution {
                         return ImplicitConversionKind.Reference
                     }
                 }
-            } catch (InvalidOperationException) {
-                // MLC cross-context paths throw; fall through to user-defined lookup.
+            } catch (ex Exception) when IsMetadataLoadFailure(ex) || ex is InvalidOperationException {
+                // MLC cross-context or missing-assembly paths throw; fall through to safe walks (#6425).
 
             }
         }
@@ -559,8 +602,12 @@ internal shared class ClrOverloadResolution {
         // Cross-context base-class walk (#610): covers inheritance across
         // reflection contexts (e.g. an MLC-loaded subclass passed to a
         // parameter typed as its live-runtime base class or vice versa).
-        if !source.IsValueType && !target.IsValueType && !target.IsInterface {
-            for var baseType Type? = source.BaseType; baseType != nil; baseType = baseType!!.BaseType {
+        if !ClrTypeUtilities.SafeIsValueType(source) && !ClrTypeUtilities.SafeIsValueType(target) &&
+            !target.IsInterface {
+            for var baseType Type? = ClrTypeUtilities.SafeGetBaseType(source);
+                baseType != nil;
+                baseType = ClrTypeUtilities
+                .SafeGetBaseType(baseType) {
                 if ClrTypeUtilities.AreSame(baseType, target) {
                     return ImplicitConversionKind.Reference
                 }
@@ -787,6 +834,8 @@ internal shared class ClrOverloadResolution {
         let applicable = List[
             (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
         ]()
+        var firstMissingRef MissingAssemblyReferenceInfo? = nil
+        let missingArgHierarchy = MissingArgHierarchyBox()
         // Materialize the candidate set so we can run both the normal-form pass
         // and (if necessary) a second params-expansion pass without re-querying
         // the underlying enumerable.
@@ -830,8 +879,12 @@ internal shared class ClrOverloadResolution {
                     openLiteralArgumentCheck,
                     symbolicArgTypes,
                     symbolicArgumentConversionClassifier,
-                    trailingParameterCountToIgnore
+                    trailingParameterCountToIgnore,
+                    missingArgHierarchy
                 )
+            } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(ex, out var unprojectableInfo) {
+                firstMissingRef ??= unprojectableInfo
+                continue
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                 continue
             }
@@ -869,15 +922,28 @@ internal shared class ClrOverloadResolution {
                         openLiteralArgumentCheck,
                         symbolicArgTypes,
                         symbolicArgumentConversionClassifier,
-                        trailingParameterCountToIgnore
+                        trailingParameterCountToIgnore,
+                        missingArgHierarchy
                     )
+                } catch (ex Exception) when ReferenceResolver.TryGetUnprojectableClrType(
+                    ex,
+                    out var expandedUnprojectableInfo
+                ) {
+                    firstMissingRef ??= expandedUnprojectableInfo
+                    continue
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                     continue
                 }
             }
         }
-        if applicable.Count == 0 {
-            return Result[T].NoneApplicable()
+        if applicable.Count == 0 ||
+            missingArgHierarchy.MissingConstraintMethod != nil ||
+            missingArgHierarchy.First != nil {
+            return Result[T].NoneApplicable(
+                firstMissingRef,
+                missingArgHierarchy.First,
+                missingArgHierarchy.MissingConstraintMethod
+            )
         }
         if HasCandidateWithoutDelegateRefKindMismatch(applicable) {
             let refKindMatched = List[
@@ -2714,7 +2780,7 @@ internal shared class ClrOverloadResolution {
             }
         }
         let Match = func (type Type, definition Type) Type? {
-            for var current Type? = type; current != nil; current = current!!.BaseType {
+            for var current Type? = type; current != nil; current = ClrTypeUtilities.SafeGetBaseType(current) {
                 if ClrTypeUtilities.AreSame(Definition(current), definition) {
                     return current
                 }
@@ -4304,7 +4370,7 @@ internal shared class ClrOverloadResolution {
 
     private func GetReceiverInferenceCarriers(type Type) List[Type] {
         let carriers = List[Type]()
-        for var current Type? = type; current != nil; current = current?.BaseType {
+        for var current Type? = type; current != nil; current = ClrTypeUtilities.SafeGetBaseType(current) {
             carriers.Add(current)
         }
         carriers.AddRange(ClrTypeUtilities.SafeGetInterfaces(type))
@@ -5825,7 +5891,8 @@ internal shared class ClrOverloadResolution {
         symbolicArgumentConversionClassifier(
             (int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ImplicitConversionKind?
         )? = nil,
-        trailingParameterCountToIgnore((MethodBase) -> int32)? = nil
+        trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
+        missingArgHierarchy MissingArgHierarchyBox? = nil
     ) {
         {
             // Stream F follow-up: when the candidate is an open generic method
@@ -5943,10 +6010,21 @@ internal shared class ClrOverloadResolution {
                     if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                         return
                     }
+                    let explicitMissingBox = if CandidateArityAcceptsCall(
+                        rawParameters,
+                        ignoredTrailingParameters,
+                        argTypes.Count,
+                        expanded: false
+                    ) {
+                        missingArgHierarchy
+                    } else {
+                        default(MissingArgHierarchyBox?)
+                    }
                     if !SatisfiesGenericConstraints(
                         gmi,
                         NormaliseErasedTypeArgsForConstraintCheck(explicitTypeArgsArray, constraintTypeArgSymbols),
-                        constraintTypeArgSymbols
+                        constraintTypeArgSymbols,
+                        explicitMissingBox
                     ) {
                         return
                     }
@@ -6114,7 +6192,7 @@ internal shared class ClrOverloadResolution {
                 if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                     return
                 }
-                if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols) {
+                if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols, missingArgHierarchy) {
                     return
                 }
                 candidate = cast[T](cast[MethodBase](closed))
@@ -6523,7 +6601,8 @@ internal shared class ClrOverloadResolution {
         symbolicArgumentConversionClassifier(
             (int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ImplicitConversionKind?
         )? = nil,
-        trailingParameterCountToIgnore((MethodBase) -> int32)? = nil
+        trailingParameterCountToIgnore((MethodBase) -> int32)? = nil,
+        missingArgHierarchy MissingArgHierarchyBox? = nil
     ) {
         var candidate = rawCandidate
         var paramTypeRewrite((Type) -> Type)? = nil
@@ -6568,7 +6647,28 @@ internal shared class ClrOverloadResolution {
                 if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                     return
                 }
-                if !SatisfiesGenericConstraints(gmi, explicitTypeArgs.ToArray(), resolvedTypeArgSymbols) {
+                let rawExpandedParams = rawCandidate.GetParameters()
+                let rawExpandedIgnored = Math.Clamp(
+                    trailingParameterCountToIgnore?(rawCandidate) ?? 0,
+                    0,
+                    rawExpandedParams.Length
+                )
+                let expandedExplicitBox = if CandidateArityAcceptsCall(
+                    rawExpandedParams,
+                    rawExpandedIgnored,
+                    argTypes.Count,
+                    expanded: true
+                ) {
+                    missingArgHierarchy
+                } else {
+                    default(MissingArgHierarchyBox?)
+                }
+                if !SatisfiesGenericConstraints(
+                    gmi,
+                    explicitTypeArgs.ToArray(),
+                    resolvedTypeArgSymbols,
+                    expandedExplicitBox
+                ) {
                     return
                 }
                 candidate = cast[T](cast[MethodBase](closed))
@@ -6643,7 +6743,7 @@ internal shared class ClrOverloadResolution {
             if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                 return
             }
-            if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols) {
+            if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols, missingArgHierarchy) {
                 return
             }
             candidate = cast[T](cast[MethodBase](closed))
@@ -7768,7 +7868,9 @@ internal shared class ClrOverloadResolution {
             return false
         }
         let baseFullName = baseType.FullName
-        for var current Type? = derived.BaseType; current != nil; current = current!!.BaseType {
+        for var current Type? = ClrTypeUtilities.SafeGetBaseType(derived);
+            current != nil;
+            current = ClrTypeUtilities.SafeGetBaseType(current) {
             if current == baseType || current.FullName == baseFullName {
                 return true
             }
@@ -8146,7 +8248,8 @@ internal shared class ClrOverloadResolution {
     internal func SatisfiesGenericConstraints(
         openMethod MethodInfo?,
         typeArgs[]?Type,
-        typeArgSymbols ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
+        typeArgSymbols ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
+        missingArgHierarchy MissingArgHierarchyBox? = nil
     ) bool {
         if openMethod == nil || typeArgs == nil {
             return true
@@ -8157,7 +8260,15 @@ internal shared class ClrOverloadResolution {
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return true
         }
-        return SatisfiesDeclaredConstraints(typeParams, typeArgs, typeArgSymbols, out _, out _)
+        return SatisfiesDeclaredConstraints(
+            typeParams,
+            typeArgs,
+            typeArgSymbols,
+            out _,
+            out _,
+            missingArgHierarchy: missingArgHierarchy,
+            constraintOwnerMethod: openMethod
+        )
     }
 
     internal func SatisfiesGenericTypeConstraints(
@@ -8289,7 +8400,9 @@ internal shared class ClrOverloadResolution {
         typeArgSymbols ImmutableArray[TypeSymbol?],
         out failedIndex int32,
         out failedConstraint Type?,
-        startIndex int32 = 0
+        startIndex int32 = 0,
+        missingArgHierarchy MissingArgHierarchyBox? = nil,
+        constraintOwnerMethod MethodInfo? = nil
     ) bool {
         failedIndex = -1
         failedConstraint = nil
@@ -8342,10 +8455,30 @@ internal shared class ClrOverloadResolution {
                 unwrappedArgSymbol.IsClass == true &&
                 unwrappedArgSymbol.ClrType == nil
             let parameterNullability = GetDeclaredGenericParameterNullability(param)
+            var argIsValueType = false
+            var argValueTypeLoadFailed = false
+            if (
+                special & (
+                    GenericParameterAttributes.ReferenceTypeConstraint |
+                    GenericParameterAttributes.NotNullableValueTypeConstraint |
+                    GenericParameterAttributes.DefaultConstructorConstraint
+                )
+            ) != 0 &&
+                !argIsUserValueType {
+                try {
+                    argIsValueType = arg.IsValueType
+                } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                    argValueTypeLoadFailed = true
+                }
+            }
             if (special & GenericParameterAttributes.ReferenceTypeConstraint) != 0 {
                 // `where T : class` — arg must be a reference type (not a
                 // value type, not Nullable<T>).
-                if arg.IsValueType || argIsUserValueType {
+                if argValueTypeLoadFailed {
+                    missingArgHierarchy?.Record(arg)
+                    return false
+                }
+                if argIsValueType || argIsUserValueType {
                     return false
                 }
                 if parameterNullability == ReferenceNullabilityKind.NotNull &&
@@ -8367,7 +8500,11 @@ internal shared class ClrOverloadResolution {
                 // `where T : struct` — arg must be a non-nullable value type.
                 // A user struct/enum (erased to `object`) satisfies this even
                 // though `arg.IsValueType` is false for the placeholder.
-                if !argIsUserValueType && (!arg.IsValueType || NullableLifting.IsValueTypeNullableClr(arg)) {
+                if !argIsUserValueType && argValueTypeLoadFailed {
+                    missingArgHierarchy?.Record(arg)
+                    return false
+                }
+                if !argIsUserValueType && (!argIsValueType || NullableLifting.IsValueTypeNullableClr(arg)) {
                     return false
                 }
             }
@@ -8376,7 +8513,11 @@ internal shared class ClrOverloadResolution {
                 // `where T : new()` — arg must have a public parameterless
                 // constructor. Value types always satisfy this implicitly;
                 // reference types require an actual ctor.
-                if arg.IsValueType && !argIsUserValueType {
+                if argValueTypeLoadFailed {
+                    missingArgHierarchy?.Record(arg)
+                    return false
+                }
+                if argIsValueType && !argIsUserValueType {
                     try {
                         let ctor ConstructorInfo? = arg.GetConstructor(Type.EmptyTypes)
                         if ctor != nil &&
@@ -8389,7 +8530,7 @@ internal shared class ClrOverloadResolution {
                             return false
                         }
                     } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
-                } else if !arg.IsValueType && !argIsUserValueType {
+                } else if !argIsValueType && !argIsUserValueType {
                     let unwrappedArgSymbol = if argSymbol is NullableTypeSymbol nullableArg &&
                         !NullableLifting.IsAnyValueTypeNullable(nullableArg) {
                         nullableArg.UnderlyingType
@@ -8436,7 +8577,9 @@ internal shared class ClrOverloadResolution {
             try {
                 typeConstraints = param.GetGenericParameterConstraints()
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                continue
+                // A missing constraint assembly prevents proving the bound (#6425).
+                missingArgHierarchy?.RecordMissingConstraint(constraintOwnerMethod)
+                return false
             }
             for var c = 0; c < typeConstraints.Length; c++ {
                 var constraint Type? = typeConstraints[c]
@@ -8682,17 +8825,57 @@ internal shared class ClrOverloadResolution {
                 }
                 try {
                     if !ClrTypeUtilities.IsAssignableByName(constraint, arg) {
+                        if HasHierarchyLoadFailure(arg) {
+                            missingArgHierarchy?.Record(arg)
+                        }
                         return false
                     }
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                    // Conservative — treat as satisfied on load failure.
-
+                    missingArgHierarchy?.Record(arg)
+                    return false
                 }
             }
         }
         failedIndex = -1
         failedConstraint = nil
         return true
+    }
+
+    private func CandidateArityAcceptsCall(
+        parameters[]ParameterInfo,
+        ignoredTrailing int32,
+        argCount int32,
+        expanded bool
+    ) bool {
+        let effectiveCount = parameters.Length - ignoredTrailing
+        if effectiveCount < 0 {
+            return false
+        }
+        var required = 0
+        for var i = 0; i < effectiveCount; i++ {
+            let p = parameters[i]
+            let isLast = i == effectiveCount - 1
+            if expanded && isLast && IsParamsArrayParameter(p) {
+                return argCount >= required
+            }
+            if !p.IsOptional && !p.HasDefaultValue {
+                required++
+            }
+        }
+        return !expanded && argCount >= required && argCount <= effectiveCount
+    }
+
+    private func HasHierarchyLoadFailure(type Type) bool {
+        try {
+            var cur Type? = type
+            while cur != nil {
+                cur = cur.BaseType
+            }
+            let _ = type.GetInterfaces()
+            return false
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
     }
 
     private func GetDeclaredGenericParameterNullability(param Type) ReferenceNullabilityKind {
@@ -11106,10 +11289,10 @@ internal shared class ClrOverloadResolution {
                     MatchesOpenDefinition(current.GetGenericTypeDefinition(), openDefinition, openDefName) {
                     return current
                 }
-                current = current.BaseType
+                current = ClrTypeUtilities.SafeGetBaseType(current)
             }
-        } catch (NotSupportedException) {
-            // TypeBuilderInstantiation (cross-context constructed generics) may
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            // TypeBuilderInstantiation or missing base assembly may
             // throw on BaseType traversal; fall through to interface walk.
 
         }
@@ -11158,7 +11341,10 @@ internal shared class ClrOverloadResolution {
                     matched = projected
                 }
             }
-            for var candidate Type? = definition.BaseType; candidate != nil; candidate = candidate!!.BaseType {
+            for var candidate Type? = ClrTypeUtilities.SafeGetBaseType(definition);
+                candidate != nil;
+                candidate = ClrTypeUtilities
+                .SafeGetBaseType(candidate) {
                 let projected Type? = Project(candidate)
                 if projected != nil {
                     if matched != nil && !ClrTypeUtilities.AreSame(matched, projected) {

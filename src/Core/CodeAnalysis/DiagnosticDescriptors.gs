@@ -2683,6 +2683,11 @@ internal shared class DiagnosticDescriptors {
         DiagnosticSeverity.Error,
         "'MethodImplOptions.Async' (0x2000) cannot be applied manually with '@MethodImpl'; only the compiler's Runtime Async emitter may set this flag."
     )
+    internal let MissingAssemblyReference DiagnosticDescriptor = DiagnosticDescriptor(
+        "GS0647",
+        DiagnosticSeverity.Error,
+        "The type '{0}' is defined in an assembly that is not referenced. You must add a reference to assembly '{1}'."
+    )
     internal let FatalCompilerIOError DiagnosticDescriptor = DiagnosticDescriptor(
         "GS9997",
         DiagnosticSeverity.Error,

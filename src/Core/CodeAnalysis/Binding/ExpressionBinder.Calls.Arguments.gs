@@ -3004,11 +3004,62 @@ internal partial class ExpressionBinder {
                 return true
             }
             default {
+                if resolution.MissingAssemblyReference is {} missingExtRef {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        missingExtRef.TypeName,
+                        missingExtRef.AssemblyName
+                    )
+                    result = BoundErrorExpression(ce)
+                    return true
+                }
+                if resolution.MissingConstraintMethod != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                    resolution.MissingConstraintMethod,
+                    $scope.References,
+                    out var extConstraintMissing
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        extConstraintMissing.TypeName,
+                        extConstraintMissing.AssemblyName
+                    )
+                    result = BoundErrorExpression(ce)
+                    return true
+                }
+                if resolution.MissingArgumentHierarchyType != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                    resolution.MissingArgumentHierarchyType,
+                    $scope.References,
+                    out var extArgMissing
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        extArgMissing.TypeName,
+                        extArgMissing.AssemblyName
+                    )
+                    result = BoundErrorExpression(ce)
+                    return true
+                }
                 return false
             }
         }
         if resolution.Best is not{} best {
             return false
+        }
+        if this.memberLookup.TryFindMissingImportedExtensionMethod(
+            methodName,
+            arguments.Length,
+            explicitTypeArgs?.Length ?? 0,
+            out var missingExtOverload
+        ) {
+            Diagnostics.ReportMissingAssemblyReference(
+                ce.Location,
+                missingExtOverload.TypeName,
+                missingExtOverload.AssemblyName
+            )
+            result = BoundErrorExpression(ce)
+            return true
         }
         let declaringType Type? = best.DeclaringType
         if declaringType == nil {
