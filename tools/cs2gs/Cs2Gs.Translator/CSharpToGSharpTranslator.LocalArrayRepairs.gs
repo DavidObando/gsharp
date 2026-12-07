@@ -1061,7 +1061,8 @@ partial class CSharpToGSharpTranslator {
                 sourceElement.TypeKind == TypeKind.Error ||
                 sourceElement.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
                 !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(sourceElement) ||
-                this.ObliviousValuePositions(expression)?.Nullable.Contains("0") == true {
+                this.ObliviousValuePositions(expression)?.Nullable.Contains("0") == true ||
+                this.ImmutableArrayExpressionAlreadyEmitsNullableElement(unwrapped) {
                 return false
             }
             if targetType is not INamedTypeSymbol targetNamed || !SymbolEqualityComparer.Default.Equals(
@@ -1109,6 +1110,94 @@ partial class CSharpToGSharpTranslator {
             return true
         }
 
+        // An oblivious `Select(x => cond ? null : x.Name).ToImmutableArray()`
+        // already infers `ImmutableArray[T?]` in emitted G# (and an omitted-type-clause
+        // `let` initialized from it inherits that `ImmutableArray[T?]`). Wrapping it in
+        // `ImmutableArray[T?].CastUp[T](...)` fails with GS0154.
+        private func ImmutableArrayExpressionAlreadyEmitsNullableElement(expression ExpressionSyntax?) bool {
+            var current ExpressionSyntax? = Unparenthesize(expression)
+            if current is IdentifierNameSyntax &&
+                this.context.GetSymbolInfo(current).Symbol is ILocalSymbol local &&
+                !this.state.EmittedLocalTypeClauses.Contains(local) &&
+                !this.IsLocalReassigned(local) &&
+                local
+                .DeclaringSyntaxReferences
+                .FirstOrDefault()
+                ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {} initValue}} {
+                current = Unparenthesize(initValue)
+            }
+            if current is not InvocationExpressionSyntax toImmutableInv ||
+                this.context.GetSymbolInfo(toImmutableInv).Symbol is not IMethodSymbol toImmutableSym {
+                return false
+            }
+            let toImmutableOrig = toImmutableSym.ReducedFrom ?? toImmutableSym
+            if toImmutableOrig.Name != "ToImmutableArray" ||
+                toImmutableOrig.ContainingType?.ToDisplayString() != "System.Collections.Immutable.ImmutableArray" {
+                return false
+            }
+            let sourceSeq ExpressionSyntax? = if toImmutableSym.ReducedFrom != nil &&
+                toImmutableInv.Expression is MemberAccessExpressionSyntax memberAccess {
+                Unparenthesize(memberAccess.Expression)
+            } else if toImmutableInv.ArgumentList.Arguments.Count == 1 {
+                Unparenthesize(toImmutableInv.ArgumentList.Arguments[0].Expression)
+            } else {
+                default(ExpressionSyntax?)
+            }
+            if sourceSeq is not InvocationExpressionSyntax selectInv ||
+                this.context.GetSymbolInfo(selectInv).Symbol is not IMethodSymbol selectSym {
+                return false
+            }
+            let selectOrig = selectSym.ReducedFrom ?? selectSym
+            if selectOrig.Name != "Select" || selectOrig.ContainingType?.ToDisplayString() is not(
+                "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions"
+            ) {
+                return false
+            }
+            let lambdaArgIndex = if selectSym.ReducedFrom != nil {
+                0
+            } else {
+                1
+            }
+            if selectInv.ArgumentList.Arguments.Count <= lambdaArgIndex {
+                return false
+            }
+            if Unparenthesize(
+                selectInv.ArgumentList.Arguments[lambdaArgIndex].Expression
+            ) is not AnonymousFunctionExpressionSyntax selectorLambda {
+                return false
+            }
+            if selectorLambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword) {
+                return false
+            }
+            for resultExpr in GetLambdaResultExpressions(selectorLambda) {
+                if ExpressionHasSyntacticNullArm(resultExpr) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func ExpressionHasSyntacticNullArm(expression ExpressionSyntax?) bool {
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped == nil {
+                return false
+            }
+            if IsNullOrDefaultLiteral(unwrapped) {
+                return true
+            }
+            if unwrapped is ConditionalExpressionSyntax cond {
+                return ExpressionHasSyntacticNullArm(cond.WhenTrue) || ExpressionHasSyntacticNullArm(cond.WhenFalse)
+            }
+            if unwrapped is SwitchExpressionSyntax sw {
+                for arm in sw.Arms {
+                    if ExpressionHasSyntacticNullArm(arm.Expression) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
         /// Zero-copy `Unsafe.As[[]?object?](parameters)` bridge for
         /// `MethodBase.Invoke(..., object?[]? parameters, ...)` when `parameters` is
         /// a non-nullable-element (or derived-element) 1D reference array. Preserves
@@ -1124,10 +1213,15 @@ partial class CSharpToGSharpTranslator {
             if targetParameter == nil || targetType == nil {
                 return false
             }
-            if targetParameter.ContainingSymbol is not IMethodSymbol method ||
-                method.Name != "Invoke" ||
-                method.ContainingType?.ToDisplayString() != "System.Reflection.MethodBase" ||
-                targetParameter.Name != "parameters" {
+            if targetParameter.ContainingSymbol is not IMethodSymbol method {
+                return false
+            }
+            let isMethodBaseInvoke = method.Name == "Invoke" &&
+                method.ContainingType?.ToDisplayString() == "System.Reflection.MethodBase" &&
+                targetParameter.Name == "parameters"
+            let isActivatorCreateInstance = method.Name == "CreateInstance" &&
+                method.ContainingType?.ToDisplayString() == "System.Activator" && targetParameter.Name == "args"
+            if !isMethodBaseInvoke && !isActivatorCreateInstance {
                 return false
             }
             if targetType is not IArrayTypeSymbol targetArray ||

@@ -1,0 +1,718 @@
+// <copyright file="Issue6427GSharpCSharpNightlyTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package Cs2Gs.Tests
+
+import Cs2Gs.CodeModel.Printing
+import Cs2Gs.Pipeline
+import Cs2Gs.ProjectLoading
+import Cs2Gs.Translator
+import Cs2Gs.Translator.Loading
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.IO
+import System.Linq
+import System.Text
+import Xunit
+
+/// Issue #6427: regression coverage for the gsharp-csharp nightly failures:
+/// 1. IlVerifyRunner shadow composition when an assembly combines an
+///    unmanaged-constraint BadTypeSpec reference, a filter-in-finally
+///    StackUnderflow, and a type-scoped AllowUnsafeIl pointer fixture
+///    (test/Core.Tests).
+/// 2. CSharpTypeMapper isolation when ObliviousContainerFlow inspects
+///    anonymous-object creations in a sibling compilation so imported
+///    namespace homonym qualification stays intact (test/LanguageServer.Tests).
+/// 3. TryBridgeImmutableArrayToNullableElement skipping redundant CastUp
+///    when an omitted-type-clause local already infers ImmutableArray[T?]
+///    from Enumerable.Select or ImmutableArrayExtensions.Select
+///    (tools/cs2gs/Cs2Gs.Translator).
+/// 4. ComputeFrozenContainers + method-group ResultSinkRejectsPromotion
+///    keeping oblivious .Select(this.MethodGroup).ToList() containers
+///    non-null when flowing into fixed non-null external IReadOnlyList[T]
+///    sinks (tools/cs2gs/Cs2Gs.Translator).
+@Collection("IlVerifyPipeline")
+open class Issue6427GSharpCSharpNightlyTests {
+    @Fact
+    func IlVerifyRunner_ChainsFilterInFinallyShadow_WhenUnsafeFixtureErrorAlsoRemains() {
+        if !IlVerifyRunner.IsEnabled || !IlVerifyRunner().EnsureToolAvailable() {
+            return
+        }
+        let workDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "pipeline-tests",
+            "issue6427-ilverify",
+            Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(workDir)
+        try {
+            let depSource = `namespace Dep6427
+{
+    public static class UnmanagedApi
+    {
+        public static int SizeOf<T>(T value) where T : unmanaged => 1;
+    }
+}
+`
+            let appSource = `using System;
+using System.IO;
+using Dep6427;
+
+namespace App6427
+{
+    public unsafe struct UnsafePointerFixture
+    {
+        public int* Pointer { get; set; }
+    }
+
+    public static class Runner
+    {
+        public static int TouchUnmanaged() => UnmanagedApi.SizeOf(42);
+
+        public static void Cleanup(string path, Func<string, string> hook)
+        {
+            try
+            {
+                if (hook != null) hook(path);
+            }
+            finally
+            {
+                try
+                {
+                    if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+    }
+}
+`
+            let depDll = Path.Combine(workDir, "Dep6427.dll")
+            let appDll = Path.Combine(workDir, "App6427.dll")
+            EmitCSharpAssembly(depSource, "Dep6427", depDll, Array.Empty[MetadataReference](), allowUnsafe: false)
+            EmitCSharpAssembly(
+                appSource,
+                "App6427",
+                appDll,
+                []MetadataReference{MetadataReference.CreateFromFile(depDll)},
+                allowUnsafe: true
+            )
+
+            let result = IlVerifyRunner().Verify(appDll, []string{depDll})
+            // The unmanaged-constraint BadTypeSpec and filter-in-finally
+            // StackUnderflow must both be shadow-verified away, leaving only
+            // the allow-listed UnsafePointerFixture UnmanagedPointer error.
+            Assert.NotEmpty(result.Errors)
+            Assert.DoesNotContain(
+                result.Errors,
+                (e IlVerifyError) -> string.Equals(e.Code, "StackUnderflow", StringComparison.Ordinal)
+            )
+            Assert.DoesNotContain(
+                result.Errors,
+                (e IlVerifyError) -> string.Equals(e.Code, "BadTypeSpec", StringComparison.Ordinal)
+            )
+            Assert.Contains(
+                result.Errors,
+                (e IlVerifyError) -> string.Equals(e.Code, "UnmanagedPointer", StringComparison.Ordinal) &&
+                    (e.Method ?? string.Empty).Contains("UnsafePointerFixture", StringComparison.Ordinal)
+            )
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func AnonymousTypeInSiblingCompilation_DoesNotCorruptImportedHomonymQualification() {
+        let coreSource = `using System.Linq;
+
+namespace CoreNs6427
+{
+    public sealed class Diagnostic
+    {
+        public string Id { get; }
+        public Diagnostic(string id) { Id = id; }
+    }
+
+    public static class AnonHelper
+    {
+        public static int CountPairs(int[] xs)
+        {
+            var pairs = xs.Select(x => new { Left = x, Right = x + 1 }).ToList();
+            return pairs.Count;
+        }
+    }
+}
+`
+        let protoSource = `using System.Collections.Generic;
+
+namespace ProtoNs6427
+{
+    public sealed class Diagnostic
+    {
+        public string Code { get; }
+        public Diagnostic(string code) { Code = code; }
+    }
+
+    public sealed class ProbeResult
+    {
+        public IReadOnlyList<Diagnostic> Diagnostics { get; }
+        public ProbeResult(IReadOnlyList<Diagnostic> diagnostics) { Diagnostics = diagnostics; }
+        public static ProbeResult Create() => new ProbeResult(new[] { new Diagnostic("TESTLSA01") });
+    }
+}
+`
+        let consumerSource = `using System;
+using System.Linq;
+using CoreNs6427;
+
+namespace Consumer6427
+{
+    public static class Runner
+    {
+        public static string Run()
+        {
+            var bound = ProtoNs6427.ProbeResult.Create();
+            var hit = bound.Diagnostics.Any(d => d.Code == "TESTLSA01");
+            var coreDiag = new CoreNs6427.Diagnostic("GS0001");
+            return hit + "|" + coreDiag.Id + "|" + AnonHelper.CountPairs(new[] { 1, 2 });
+        }
+    }
+}
+`
+        let coreProject = LoadProject(coreSource, "Core6427", NullableContextOptions.Disable, nil)
+        let coreRef = EmitPeReference(coreProject)
+        let protoProject = LoadProject(protoSource, "Proto6427", NullableContextOptions.Disable, nil)
+        let protoRef = EmitPeReference(protoProject)
+        let consumerProject = LoadProject(
+            consumerSource,
+            "Consumer6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{coreRef, protoRef}
+        )
+
+        let siblings = []CSharpCompilation{
+            coreProject.Compilation,
+            protoProject.Compilation,
+            consumerProject.Compilation
+        }
+        let corePrinted = TranslateSingle(coreProject, siblings)
+        let protoPrinted = TranslateSingle(protoProject, siblings)
+        let consumerPrinted = TranslateSingle(consumerProject, siblings)
+
+        Assert.Contains("(d ProtoNs6427.Diagnostic)", consumerPrinted, StringComparison.Ordinal)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-homonym", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let coreDll = CompileLibrary(workDir, "Core6427", corePrinted, Array.Empty[string]())
+            let protoDll = CompileLibrary(workDir, "Proto6427", protoPrinted, Array.Empty[string]())
+            let fullConsumer = consumerPrinted +
+                Environment.NewLine +
+                "Console.WriteLine(Runner.Run())" +
+                Environment.NewLine
+            let appDll = CompileExe(workDir, "Consumer6427", fullConsumer, []string{coreDll, protoDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{coreDll, protoDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullConsumer))
+                .Trim()
+            Assert.Equal("True|GS0001|2", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func SelectToImmutableArrayWithNullArm_DoesNotEmitRedundantCastUp() {
+        let sinkSource = `#nullable enable
+using System.Collections.Immutable;
+using System.Linq;
+
+namespace Sink6427
+{
+    public static class TupleApi
+    {
+        public static string JoinNames(ImmutableArray<string?> names)
+            => string.Join(",", names.Select(n => n ?? "<nil>"));
+    }
+}
+`
+        let appSource = `using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using Sink6427;
+
+namespace App6427Imm
+{
+    public sealed class FieldItem
+    {
+        public bool IsImplicit { get; }
+        public string Name { get; }
+        public FieldItem(bool isImplicit, string name) { IsImplicit = isImplicit; Name = name; }
+    }
+
+    public static class Runner
+    {
+        public static string Run()
+        {
+            ImmutableArray<FieldItem> immItems = ImmutableArray.Create(
+                new FieldItem(false, "Alpha"),
+                new FieldItem(true, "Ignored"),
+                new FieldItem(false, "Beta"));
+            ImmutableArray<string> fromImm = immItems
+                .Select(e => e.IsImplicit ? null : e.Name)
+                .ToImmutableArray();
+
+            IEnumerable<FieldItem> seqItems = immItems;
+            ImmutableArray<string> fromSeq = seqItems
+                .Select(e => e.IsImplicit ? null : e.Name)
+                .ToImmutableArray();
+
+            return TupleApi.JoinNames(fromImm) + "|" + TupleApi.JoinNames(fromSeq);
+        }
+    }
+}
+`
+        let sinkProject = LoadProject(sinkSource, "Sink6427", NullableContextOptions.Enable, nil)
+        let sinkRef = EmitPeReference(sinkProject)
+        let appProject = LoadProject(
+            appSource,
+            "App6427Imm",
+            NullableContextOptions.Disable,
+            []MetadataReference{sinkRef}
+        )
+
+        let siblings = []CSharpCompilation{sinkProject.Compilation, appProject.Compilation}
+        let sinkPrinted = TranslateSingle(sinkProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        Assert.DoesNotContain(".CastUp[", appPrinted, StringComparison.Ordinal)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-imm", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let sinkDll = CompileLibrary(workDir, "Sink6427", sinkPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "App6427Imm", fullApp, []string{sinkDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{sinkDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("Alpha,<nil>,Beta|Alpha,<nil>,Beta", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func MethodGroupSelectToList_FlowingToFixedExternalContainerSinks_CompilesVerifiesAndRuns() {
+        let modelSource = `using System.Collections.Generic;
+using System.Linq;
+
+namespace Model6427
+{
+    public sealed class Node
+    {
+        public string Text { get; }
+        public Node(string text) { Text = text; }
+    }
+
+    public sealed class TypeNode
+    {
+        public IReadOnlyList<Node> BaseArgs { get; }
+        public TypeNode(IReadOnlyList<Node> baseArgs) { BaseArgs = baseArgs; }
+    }
+
+    public sealed class IndexNode
+    {
+        public IReadOnlyList<Node> Indices { get; }
+        public IndexNode(IReadOnlyList<Node> indices) { Indices = indices; }
+    }
+
+    public sealed class AllocNode
+    {
+        public IReadOnlyList<Node> Dimensions { get; }
+        public AllocNode(IReadOnlyList<Node> dimensions) { Dimensions = dimensions; }
+    }
+
+    public sealed class StackNode
+    {
+        public IReadOnlyList<Node> Elements { get; }
+        public StackNode(IReadOnlyList<Node> elements) { Elements = elements; }
+    }
+}
+`
+        let translatorSource = `using System;
+using System.Collections.Generic;
+using System.Linq;
+using Model6427;
+
+namespace Translator6427
+{
+    public sealed class Builder
+    {
+        private Node MapNode(string raw)
+        {
+            if (raw == "none") return null;
+            return new Node(raw);
+        }
+
+        private List<Node> MapBaseArgs(string[] inputs)
+        {
+            if (inputs == null) return null;
+            return inputs.Select(this.MapNode).ToList();
+        }
+
+        private List<Node> MapIndices(string[] inputs)
+        {
+            return inputs.Select(this.MapNode).ToList();
+        }
+
+        public string BuildAll(string[] inputs)
+        {
+            List<Node> baseArgs = this.MapBaseArgs(inputs);
+            var typeNode = new TypeNode(baseArgs);
+
+            var indexNode = new IndexNode(this.MapIndices(inputs));
+
+            IReadOnlyList<Node> dimensions;
+            if (inputs.Length == 0)
+            {
+                dimensions = new List<Node>();
+            }
+            else
+            {
+                dimensions = inputs.Select(this.MapNode).ToList();
+            }
+            var allocNode = new AllocNode(dimensions);
+
+            List<Node> elements = null;
+            if (inputs.Length > 0)
+            {
+                elements = inputs.Select(this.MapNode).ToList();
+            }
+            var stackNode = new StackNode(elements);
+
+            return string.Join(",", typeNode.BaseArgs.Select(n => n.Text)) + "|" +
+                string.Join(",", indexNode.Indices.Select(n => n.Text)) + "|" +
+                string.Join(",", allocNode.Dimensions.Select(n => n.Text)) + "|" +
+                string.Join(",", stackNode.Elements.Select(n => n.Text));
+        }
+    }
+}
+`
+        let modelProject = LoadProject(modelSource, "Model6427", NullableContextOptions.Disable, nil)
+        let modelRef = EmitPeReference(modelProject)
+        let translatorProject = LoadProject(
+            translatorSource,
+            "Translator6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{modelRef}
+        )
+
+        let siblings = []CSharpCompilation{modelProject.Compilation, translatorProject.Compilation}
+        let modelPrinted = TranslateSingle(modelProject, siblings)
+        let translatorPrinted = TranslateSingle(translatorProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-containers", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let modelDll = CompileLibrary(workDir, "Model6427", modelPrinted, Array.Empty[string]())
+            let fullApp = translatorPrinted +
+                Environment.NewLine +
+                "Console.WriteLine(Builder().BuildAll([]string{\"a\", \"b\"}))" +
+                Environment.NewLine
+            let appDll = CompileExe(workDir, "Translator6427", fullApp, []string{modelDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{modelDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("a,b|a,b|a,b|a,b", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func CompilerAndTranslatorRegressionShapes_CompileVerifyAndRun() {
+        let modelSource = `using System.Collections.Generic;
+using System.Linq;
+
+namespace Sink6427Extra
+{
+    public static class Consumer
+    {
+        public static string JoinArgs(IReadOnlyList<string> args) => string.Join(",", args);
+        public static string JoinSeq(IEnumerable<string> args) => string.Join(",", args);
+    }
+}
+`
+        let appSource = `using System;
+using System.Collections.Generic;
+using System.Linq;
+using Sink6427Extra;
+
+namespace App6427Extra
+{
+    public sealed class Box
+    {
+        public string Value { get; }
+        public Box(string value) { Value = value ?? "<nil>"; }
+    }
+
+    public static class Runner
+    {
+        private static string MaybeNull(bool flag) => flag ? "ok" : null;
+
+        private static string[] GetNames() => new[] { "alpha", "beta" };
+
+        private static string TakeParams(params string[] items) => string.Join(":", items);
+        private static string ForwardArray(string[] arguments) => Consumer.JoinArgs(arguments);
+        private static string ForwardParams(params string[] args) => Consumer.JoinArgs(args);
+        private static string TakeArray(string[] args) => string.Join(":", args);
+        private static string FilterWithOptFlag(string optFlag)
+        {
+            var filtered2 = new[] { "x", optFlag, null, "y" }.Where(x => x is not null).ToArray();
+            return TakeArray(filtered2);
+        }
+
+        private static IEnumerable<object[]> YieldRows(bool empty)
+        {
+            if (empty)
+            {
+                yield return new object[] { null };
+                yield break;
+            }
+            yield return new object[] { "row" };
+        }
+
+        public static string Run()
+        {
+            // 1. Array.ConvertAll[Type, string?] with explicitly typed lambda parameter
+            var typeNames = string.Join(
+                ",",
+                Array.ConvertAll(new[] { typeof(Box) }, t => t.FullName));
+
+            // 2. Activator.CreateInstance(Type, object[])
+            object[] ctorArgs = new object[] { "created" };
+            var box = (Box)Activator.CreateInstance(typeof(Box), ctorArgs);
+
+            // 3. params string[] receiving both []string array and nullable expanded arg
+            string[] arrRefs = new[] { "r1", "r2" };
+            var p1 = TakeParams(arrRefs);
+            var p2 = TakeParams(MaybeNull(true));
+
+            // 4. .Where(x => x is not null).ToArray() on widened array into var local -> non-null sink
+            var filtered = new[] { "a", null, "b" }
+                .Where(x => x is not null)
+                .ToArray();
+            var fOut = Consumer.JoinArgs(filtered) + "/" + Consumer.JoinSeq(filtered);
+
+            // 5. Conditional expression with non-literal []string and literal arm -> string.Join
+            var attrs = false ? GetNames() : new[] { "<none>" };
+            var aOut = string.Join(",", attrs);
+
+            // 6. Iterator yielding []object? { null }
+            var yOut = YieldRows(true).First()[0] == null ? "nil" : "val";
+
+            // 7. var/string[] + array param + params flowing into external IReadOnlyList<string> AND anonymous DTO (Issues #4790/#4792/#4801)
+            string compiler = MaybeNull(true);
+            string[] cliArgs = new[] { compiler, "--flag" }.Concat(new[] { "end" }).ToArray();
+            var cOut = Consumer.JoinArgs(cliArgs);
+            var anonDto = new { Argv = cliArgs };
+            var arrFwd = ForwardArray(new[] { compiler, "arr" });
+            var paramsFwd = ForwardParams(compiler, "prm");
+
+            // 8. Implicit array widened by nullable parameter -> .Where(x => x is not null).ToArray() -> string[] (Issue #2920)
+            var f2Out = FilterWithOptFlag(null);
+
+            return (typeNames.Contains("Box") ? "T" : "F") + "|" +
+                box.Value + "|" + p1 + "|" + p2 + "|" + fOut + "|" + aOut + "|" + yOut + "|" + cOut + ":" + anonDto.Argv.Length + "|" + arrFwd + "|" + paramsFwd + "|" + f2Out;
+        }
+    }
+}
+`
+        let modelProject = LoadProject(modelSource, "Sink6427Extra", NullableContextOptions.Disable, nil)
+        let modelRef = EmitPeReference(modelProject)
+        let appProject = LoadProject(
+            appSource,
+            "App6427Extra",
+            NullableContextOptions.Disable,
+            []MetadataReference{modelRef}
+        )
+
+        let siblings = []CSharpCompilation{modelProject.Compilation, appProject.Compilation}
+        let modelPrinted = TranslateSingle(modelProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-extra", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let modelDll = CompileLibrary(workDir, "Sink6427Extra", modelPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "App6427Extra", fullApp, []string{modelDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{modelDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("T|created|r1:r2|ok|a,b/a,b|<none>|nil|ok,--flag,end:3|ok,arr|ok,prm|x:y", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    shared {
+        private func EmitCSharpAssembly(
+            source string,
+            assemblyName string,
+            outputPath string,
+            extraReferences IReadOnlyList[MetadataReference],
+            allowUnsafe bool
+        ) {
+            let tree = CSharpSyntaxTree.ParseText(source)
+            let references = CSharpProjectLoader.RuntimeReferences().Concat(extraReferences).ToList()
+            let compilation = CSharpCompilation.Create(
+                assemblyName,
+                []SyntaxTree{tree},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe)
+            )
+            let emit = compilation.Emit(outputPath)
+            Assert.True(
+                emit.Success,
+                "C# emit failed for $assemblyName: " + string.Join(Environment.NewLine, emit.Diagnostics)
+            )
+        }
+
+        private func EmitPeReference(project LoadedCSharpProject) MetadataReference {
+            let peStream = MemoryStream()
+            let emitResult = project.Compilation.Emit(peStream)
+            Assert.True(
+                emitResult.Success,
+                "PE emit must succeed: " + string.Join(Environment.NewLine, emitResult.Diagnostics)
+            )
+            return MetadataReference.CreateFromImage(peStream.ToArray())
+        }
+
+        private func LoadProject(
+            source string,
+            assemblyName string,
+            nullable NullableContextOptions,
+            extraReferences IReadOnlyList[MetadataReference]?
+        ) LoadedCSharpProject {
+            let references IReadOnlyList[MetadataReference] = if extraReferences == nil {
+                CSharpProjectLoader.RuntimeReferences()
+            } else {
+                cast[IReadOnlyList[MetadataReference]](
+                    CSharpProjectLoader.RuntimeReferences().Concat(extraReferences).ToList()
+                )
+            }
+            let baseProject = CSharpProjectLoader.LoadInMemory(
+                [](string, source string){(assemblyName + ".cs", source)},
+                references,
+                assemblyName
+            )
+            let project = if nullable == NullableContextOptions.Disable {
+                baseProject
+            } else {
+                let enabledComp = baseProject.Compilation.WithOptions(
+                    baseProject.Compilation.Options.WithNullableContextOptions(nullable)
+                )
+                let doc = Assert.Single(baseProject.Documents)
+                let tree = doc.SyntaxTree
+                LoadedCSharpProject(
+                    enabledComp,
+                    []LoadedDocument{LoadedDocument(doc.FilePath, tree, enabledComp.GetSemanticModel(tree))},
+                    enabledComp.GetDiagnostics()
+                )
+            }
+            Assert.True(
+                project.BoundWithoutErrors,
+                "$assemblyName should bind with no C# errors: " + string.Join(
+                    Environment.NewLine,
+                    project.ErrorDiagnostics
+                )
+            )
+            return project
+        }
+
+        private func TranslateSingle(project LoadedCSharpProject, siblings IReadOnlyList[CSharpCompilation]) string {
+            let doc = Assert.Single(project.Documents)
+            let ctx = TranslationContext(
+                project.Compilation,
+                doc.SemanticModel,
+                doc.FilePath,
+                siblingCompilations: siblings,
+                repositoryCompilations: siblings
+            )
+            let unit = CSharpToGSharpTranslator().TranslateDocument(doc, ctx)
+            return GSharpPrinter.Print(unit)
+        }
+
+        private func CompileLibrary(
+            workDir string,
+            name string,
+            source string,
+            referenceDlls IReadOnlyList[string]
+        ) string {
+            let gsPath = Path.Combine(workDir, name + ".gs")
+            let dllPath = Path.Combine(workDir, name + ".dll")
+            File.WriteAllText(gsPath, source)
+            let args = List[string]{
+                LiteralConstructionRuntimeParity.FindCompiler(),
+                "/target:library",
+                "/targetframework:net10.0",
+                "/assemblyname:" + name,
+                "/out:" + dllPath
+            }
+            for r in referenceDlls {
+                args.Add("/reference:" + r)
+            }
+            args.Add(gsPath)
+            LiteralConstructionRuntimeParity.RunDotnet(args.ToArray(), source)
+            return dllPath
+        }
+
+        private func CompileExe(
+            workDir string,
+            name string,
+            source string,
+            referenceDlls IReadOnlyList[string]
+        ) string {
+            let gsPath = Path.Combine(workDir, name + ".gs")
+            let dllPath = Path.Combine(workDir, name + ".dll")
+            File.WriteAllText(gsPath, source)
+            let args = List[string]{
+                LiteralConstructionRuntimeParity.FindCompiler(),
+                "/target:exe",
+                "/targetframework:net10.0",
+                "/assemblyname:" + name,
+                "/out:" + dllPath
+            }
+            for r in referenceDlls {
+                args.Add("/reference:" + r)
+            }
+            args.Add(gsPath)
+            LiteralConstructionRuntimeParity.RunDotnet(args.ToArray(), source)
+            return dllPath
+        }
+    }
+}

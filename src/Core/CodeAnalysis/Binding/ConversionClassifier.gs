@@ -2647,10 +2647,8 @@ internal class ConversionClassifier {
                     let isMethodGroupTarget = (argument is BoundMethodGroupExpression or BoundClrMethodGroupExpression)
                     var effectiveTargetType = targetType
                     var parameterConversion = Conversion.Classify(argument.Type, effectiveTargetType)
-                    if !parameterConversion.Exists && !object.ReferenceEquals(
-                        rejectionTargetType,
-                        effectiveTargetType
-                    ) {
+                    if !object.ReferenceEquals(rejectionTargetType, effectiveTargetType) &&
+                        (!parameterConversion.Exists || argument is BoundFunctionLiteralExpression) {
                         let projectedConversion = Conversion.Classify(argument.Type, rejectionTargetType)
                         if projectedConversion.Exists {
                             effectiveTargetType = rejectionTargetType

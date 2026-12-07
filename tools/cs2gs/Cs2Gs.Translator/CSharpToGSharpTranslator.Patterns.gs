@@ -4081,6 +4081,13 @@ partial class CSharpToGSharpTranslator {
             if symbol == nil {
                 return false
             }
+            let flow = this.ObliviousContainerFlowState()
+            let unreduced = UnreducedDefinition(symbol)
+            let sigKey ISymbol? = SignatureKey(flow, unreduced, this.context.Compilation)
+            if IsFrozenContainerPosition(flow.FrozenContainers, unreduced, position) ||
+                (sigKey != nil && IsFrozenContainerPosition(flow.FrozenContainers, sigKey, position)) {
+                return false
+            }
             if this.RefStorageArrayIsNullable(symbol, position) {
                 return true
             }

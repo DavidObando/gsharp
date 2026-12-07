@@ -1354,7 +1354,37 @@ partial class CSharpToGSharpTranslator {
                             targetSymbol: nil,
                             includePromotedValue: true
                         )
-                        return this.AssertFlowNarrowedNullableReference(value, translated, propertyType)!!
+                        var result = this.AssertFlowNarrowedNullableReference(value, translated, propertyType)!!
+                        if propertyType is ArrayTypeReference{Rank: 1, ElementType: {IsNullable: true}} propArrayType &&
+                            property.Type is IArrayTypeSymbol{Rank: 1} csArrayType &&
+                            csArrayType.ElementType.IsReferenceType &&
+                            !this.IsWithinExpressionTreeLambda(value) &&
+                            !IsNullOrDefaultLiteral(value) &&
+                            !(
+                            value is Microsoft.CodeAnalysis.CSharp.Syntax.ArrayCreationExpressionSyntax ||
+                                value is ImplicitArrayCreationExpressionSyntax ||
+                                value is CollectionExpressionSyntax
+                        ) &&
+                            !this.ArrayExpressionHasNullableElement(value) &&
+                            this
+                            .ObliviousPositionsOf(value, this.context.SemanticModel, this.ObliviousContainerFlowState())
+                            ?.Nullable
+                            .Contains("0") != true &&
+                            this
+                            .context
+                            .Compilation
+                            .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeType {
+                            let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, value.GetLocation())
+                            result = Cs2Gs
+                                .CodeModel
+                                .Ast
+                                .InvocationExpression(
+                                Cs2Gs.CodeModel.Ast.MemberAccessExpression(unsafeReceiver, "As"),
+                                []GExpression{result},
+                                []GTypeReference{propArrayType}
+                            )
+                        }
+                        return result
                     }
                 )
                     .ToList()
