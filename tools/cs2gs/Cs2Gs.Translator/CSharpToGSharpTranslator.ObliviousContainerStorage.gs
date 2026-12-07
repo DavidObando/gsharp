@@ -2105,7 +2105,7 @@ partial class CSharpToGSharpTranslator {
             if positions.Contains("0") &&
                 literalType is IArrayTypeSymbol &&
                 this.IsConditionalArmWithNonNullArraySibling(literal, activeModel, activeFlow) &&
-                !this.ElementLiteralHasOwnNullableElement(literal, activeModel) {
+                !this.ElementLiteralHasOwnNullableElement(literal, activeModel, activeFlow) {
                 positions.Remove("0")
             }
             if literalType != nil && activeModel.Compilation is CSharpCompilation csharpCompilation {
@@ -2157,7 +2157,11 @@ partial class CSharpToGSharpTranslator {
                 this.ObliviousPositionsOf(siblingArm, activeModel, activeFlow)?.Nullable.Contains("0") != true
         }
 
-        private func ElementLiteralHasOwnNullableElement(literal ExpressionSyntax, model SemanticModel) bool {
+        private func ElementLiteralHasOwnNullableElement(
+            literal ExpressionSyntax,
+            model SemanticModel,
+            flow ObliviousContainerFlow? = nil
+        ) bool {
             let initSyntax InitializerExpressionSyntax? = switch literal {
                 case explicitArr is ArrayCreationExpressionSyntax: explicitArr.Initializer
                 case implicitArr is ImplicitArrayCreationExpressionSyntax: implicitArr.Initializer
@@ -2165,7 +2169,7 @@ partial class CSharpToGSharpTranslator {
                 default: default(InitializerExpressionSyntax?)
             }
             if initSyntax != nil {
-                let flow = this.ObliviousContainerFlowState()
+                let activeFlow = flow ?? this.ObliviousContainerFlowState()
                 for el in initSyntax.Expressions {
                     let unwrapped = Unparenthesize(el)
                     let elSym ISymbol? = if unwrapped != nil {
@@ -2173,7 +2177,7 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         default(ISymbol?)
                     }
-                    if this.IsNullPreservingElementExpression(el, model) || this.IsNullDataRowRead(el) ||
+                    if this.IsNullPreservingElementExpression(el, model) || this.IsNullDataRowRead(el, model) ||
                         model
                         .GetTypeInfo(el)
                         .Type
@@ -2181,7 +2185,7 @@ partial class CSharpToGSharpTranslator {
                         .CodeAnalysis
                         .NullableAnnotation
                         .Annotated ||
-                        this.ObliviousPositionsOf(el, model, flow)?.Nullable.Contains("") == true ||
+                        this.ObliviousPositionsOf(el, model, activeFlow)?.Nullable.Contains("") == true ||
                         (elSym != nil && this.ShouldPromoteToNullableReference(elSym)) ||
                         (
                         model.SyntaxTree == this.context.SemanticModel.SyntaxTree &&
@@ -6166,14 +6170,13 @@ partial class CSharpToGSharpTranslator {
                     let destNamed = cast[INamedTypeSymbol](destType)
                     let destElem = destNamed.TypeArguments[0]
                     // Do not freeze a `params T[]` parameter solely for an external
-                    // `IEnumerable<T>` consumer: `TryBridgeObliviousNullableSequenceArgument`
-                    // lazily narrows `[]T?` at that call site so early-return null paths
+                    // covariant sequence consumer (`IEnumerable<T>`, `IReadOnlyCollection<T>`,
+                    // `IReadOnlyList<T>`): `TryBridgeObliviousNullableSequenceArgument`
+                    // narrows `[]T?` at that call site so early-return null paths
                     // (e.g. `if (xs[0] == null) return xs.Length; return External.Count(xs);`)
                     // never get forced into throwing `!!` assertions at callers.
                     if srcUnreduced is IParameterSymbol{IsParams: true} &&
-                        destNamed
-                        .OriginalDefinition
-                        .SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T {
+                        IsCovariantOneArgReferenceSequence(destType) {
                         continue
                     }
                     if destElem.IsReferenceType &&
@@ -8837,6 +8840,14 @@ partial class CSharpToGSharpTranslator {
                     }
                     this.AddLiteralElementPositions(element, false, model, flow, positions)
                 }
+            }
+            if seedNullElement && !positions.Nullable.Contains("0") && this.IsConditionalArmWithNonNullArraySibling(
+                literal,
+                model,
+                flow
+            ) &&
+                this.ElementLiteralHasOwnNullableElement(literal, model, flow) {
+                positions.Nullable.Add("0")
             }
             if literal is CollectionExpressionSyntax collection {
                 for element in collection.Elements {

@@ -531,7 +531,16 @@ partial class CSharpToGSharpTranslator {
             translated = nil
             if !this.IsObliviousCompilation() || this.IsWithinExpressionTreeLambda(argument.Expression) ||
                 targetType == nil ||
-                !TryGetNonNullSequenceTargetElementType(targetType, out var targetElementType) {
+                !TryGetNonNullSequenceTargetElementType(
+                targetType,
+                out var targetElementType,
+                out var needsMaterializedArray
+            ) {
+                return false
+            }
+            if needsMaterializedArray &&
+                targetParameter != nil &&
+                IsObliviousContainerStorageCandidate(UnreducedDefinition(targetParameter), this.context.Compilation) {
                 return false
             }
             if targetParameter != nil && this.ObliviousContainerPositions(targetParameter)?.Contains("0") == true {
@@ -583,14 +592,25 @@ partial class CSharpToGSharpTranslator {
                     targetParameter,
                     targetElementType
                 )
+                if needsMaterializedArray {
+                    let enumerableType = this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
+                    let enumerableReceiver GExpression = if enumerableType != nil {
+                        this.StaticQualifierReceiver(enumerableType, argument.Expression.GetLocation())
+                    } else {
+                        IdentifierExpression("Enumerable")
+                    }
+                    translated = InvocationExpression(
+                        MemberAccessExpression(enumerableReceiver, "ToArray"),
+                        []GExpression{translated!!}
+                    )
+                }
                 return true
             }
             // Shape 2: `source.Where(p => <null-excluding predicate>)` over an oblivious
             // nullable-element sequence passed to a non-null `IEnumerable[T]` parameter.
-            if argExpr is InvocationExpressionSyntax whereCall && this.IsNullExcludingWhereOverNullableSequence(
-                whereCall,
-                out var sequenceElementType
-            ) {
+            if !needsMaterializedArray &&
+                argExpr is InvocationExpressionSyntax whereCall &&
+                this.IsNullExcludingWhereOverNullableSequence(whereCall, out var sequenceElementType) {
                 let nonNullElement = this.typeMapper.Map(
                     sequenceElementType!!.WithNullableAnnotation(
                         Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
@@ -856,13 +876,21 @@ partial class CSharpToGSharpTranslator {
 
             private func TryGetNonNullSequenceTargetElementType(
                 targetType ITypeSymbol,
-                out elementType ITypeSymbol?
+                out elementType ITypeSymbol?,
+                out needsMaterializedArray bool
             ) bool {
                 elementType = nil
+                needsMaterializedArray = false
                 if targetType is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} named {
                     return false
                 }
-                if named.OriginalDefinition.SpecialType != SpecialType.System_Collections_Generic_IEnumerable_T {
+                let special = named.OriginalDefinition.SpecialType
+                if special == SpecialType.System_Collections_Generic_IEnumerable_T {
+                    needsMaterializedArray = false
+                } else if special == SpecialType.System_Collections_Generic_IReadOnlyCollection_T ||
+                    special == SpecialType.System_Collections_Generic_IReadOnlyList_T {
+                    needsMaterializedArray = true
+                } else {
                     return false
                 }
                 let elem = named.TypeArguments[0]

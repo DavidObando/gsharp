@@ -970,6 +970,280 @@ namespace ParamsExtEnum6427
         }
     }
 
+    @Fact
+    func TwoFileConditionalArrayLiteralWithNullableCall_DoesNotThrowCrossTreeSemanticModelError() {
+        const helperSource = `using System;
+
+namespace TwoFileCond6427
+{
+    public static class Helper
+    {
+        private static string Missing() => null;
+
+        public static string[] Pick(bool flag)
+        {
+            var xs = flag ? Environment.GetCommandLineArgs() : new[] { Missing() };
+            return xs;
+        }
+    }
+}
+`
+        const callerSource = `using System;
+
+namespace TwoFileCond6427
+{
+    public static class Caller
+    {
+        public static string Run()
+        {
+            var a = Helper.Pick(false);
+            var b = Helper.Pick(true);
+            return (a[0] == null ? "nil" : "non-nil") + "|" + (b[0] == null ? "nil" : "non-nil");
+        }
+    }
+}
+`
+        let parseOptions = CSharpParseOptions.Default
+        let helperTree = CSharpSyntaxTree.ParseText(helperSource, parseOptions, "/virtual/TwoFileCond6427/Helper.cs")
+        let callerTree = CSharpSyntaxTree.ParseText(callerSource, parseOptions, "/virtual/TwoFileCond6427/Caller.cs")
+        let refs = CSharpProjectLoader.RuntimeReferences()
+        let comp = CSharpCompilation.Create(
+            "TwoFileCond6427",
+            []SyntaxTree{helperTree, callerTree},
+            refs,
+            CSharpCompilationOptions(
+                OutputKind.DynamicallyLinkedLibrary,
+                nullableContextOptions: NullableContextOptions.Disable
+            )
+        )
+        let helperModel = comp.GetSemanticModel(helperTree)
+        let callerModel = comp.GetSemanticModel(callerTree)
+        let repo = []CSharpCompilation{comp}
+
+        // Translating Caller first forces the compilation-wide oblivious flow scan to inspect
+        // Helper's conditional array literal while `this.context` is bound to Caller's tree.
+        let printedCaller = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument(callerTree.FilePath, callerTree, callerModel),
+                TranslationContext(comp, callerModel, callerTree.FilePath, repo, repo)
+            )
+        )
+        let printedHelper = GSharpPrinter.Print(
+            CSharpToGSharpTranslator().TranslateDocument(
+                LoadedDocument(helperTree.FilePath, helperTree, helperModel),
+                TranslationContext(comp, helperModel, helperTree.FilePath, repo, repo)
+            )
+        )
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-two-file-cond", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let helperFile = Path.Combine(workDir, "Helper.gs")
+            let callerFile = Path.Combine(workDir, "Caller.gs")
+            let mainFile = Path.Combine(workDir, "Main.gs")
+            File.WriteAllText(helperFile, printedHelper)
+            File.WriteAllText(callerFile, printedCaller)
+            File.WriteAllText(mainFile, `package TwoFileCond6427
+import System
+Console.WriteLine(Caller.Run())
+`)
+            let outputPath = Path.Combine(workDir, "TwoFileCond6427.dll")
+            let args = List[string]{
+                "exec",
+                GscInvoker.Resolve(nil, "Release", AppContext.BaseDirectory)!!,
+                "/target:exe",
+                "/targetframework:net10.0",
+                "/out:" + outputPath,
+                helperFile,
+                callerFile,
+                mainFile
+            }
+            LiteralConstructionRuntimeParity.RunDotnet(args.ToArray(), printedHelper + "\n" + printedCaller)
+            let verified = IlVerifyRunner().Verify(outputPath, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{outputPath}, printedHelper))
+                .Trim()
+            Assert.Equal("nil|non-nil", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ImmutableArraySelectDefaultString_StillBridgesWithCastUp() {
+        const source = `#nullable enable
+using System;
+using System.Collections.Immutable;
+using System.Linq;
+
+namespace ImmutableDefaultStr6427
+{
+    public static class Runner
+    {
+        private static string Consume(ImmutableArray<string?> items) =>
+            items.Length == 0 ? "0" : items.Length + ":" + (items[0] ?? "nil");
+
+        public static string Run()
+        {
+            ImmutableArray<string> emptyValues = Enumerable.Select<int, string>(Array.Empty<int>(), _ => default(string)).ToImmutableArray();
+            bool keep = true;
+            ImmutableArray<string> values = Enumerable.Select<int, string>(new[] { 1 }, _ => keep ? "ok" : default(string)).ToImmutableArray();
+            return Consume(emptyValues) + "|" + Consume(values);
+        }
+    }
+}
+`
+        let project = LoadProject(source, "ImmutableDefaultStr6427", NullableContextOptions.Enable, nil)
+        let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+        Assert.Contains("CastUp", printed, StringComparison.Ordinal)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-imm-default-str", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "ImmutableDefaultStr6427", fullApp, Array.Empty[string]())
+            let verified = IlVerifyRunner().Verify(appDll, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("0|1:ok", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ParamsEarlyReturnOnNullBeforeExternalReadOnlyList_PreservesNullAtRuntime() {
+        const externalSource = `#nullable enable
+using System.Collections.Generic;
+
+namespace ExtReadOnly6427
+{
+    public static class External
+    {
+        public static int CountReadOnlyList(IReadOnlyList<string> items) => items.Count;
+        public static int CountReadOnlyCollection(IReadOnlyCollection<string> items) => items.Count;
+    }
+}
+`
+        const appSource = `using System;
+using ExtReadOnly6427;
+
+namespace ParamsExtReadOnly6427
+{
+    public static class Runner
+    {
+        private static string MaybeNull(bool flag) => flag ? "ok" : null;
+
+        private static int CountList(params string[] xs)
+        {
+            if (xs[0] == null)
+            {
+                return xs.Length;
+            }
+            return External.CountReadOnlyList(xs);
+        }
+
+        private static int CountCollection(params string[] xs)
+        {
+            if (xs[0] == null)
+            {
+                return xs.Length;
+            }
+            return External.CountReadOnlyCollection(xs);
+        }
+
+        public static string Run() =>
+            CountList(MaybeNull(false), "x") + "|" + CountList("a", "b", "c") + "|" +
+            CountCollection(MaybeNull(false), "x") + "|" + CountCollection("a", "b", "c");
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtReadOnly6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "ParamsExtReadOnly6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-params-ext-ro", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "ExtReadOnly6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "ParamsExtReadOnly6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("2|3|2|3", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ParenthesizedConditionalArrayLiteralArm_PreservesNullWithoutThrowing() {
+        const source = `using System;
+
+namespace CondParenArm6427
+{
+    public static class Runner
+    {
+        private static string Missing() => null;
+
+        private static string PickFalse(bool flag)
+        {
+            var xs = flag ? Environment.GetCommandLineArgs() : (new[] { Missing() });
+            return xs[0] == null ? "nil" : "non-nil";
+        }
+
+        private static string PickTrue(bool flag)
+        {
+            var xs = flag ? (new[] { Missing() }) : Environment.GetCommandLineArgs();
+            return xs[0] == null ? "nil" : "non-nil";
+        }
+
+        public static string Run() => PickFalse(false) + "|" + PickFalse(true) + "|" + PickTrue(true) + "|" + PickTrue(false);
+    }
+}
+`
+        let project = LoadProject(source, "CondParenArm6427", NullableContextOptions.Disable, nil)
+        let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-cond-paren", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CondParenArm6427", fullApp, Array.Empty[string]())
+            let verified = IlVerifyRunner().Verify(appDll, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("nil|non-nil|nil|non-nil", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
     shared {
         private func EmitCSharpAssembly(
             source string,

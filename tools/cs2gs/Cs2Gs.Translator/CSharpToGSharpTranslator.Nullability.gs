@@ -1354,24 +1354,6 @@ partial class CSharpToGSharpTranslator {
             if elementTypeSymbol.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
                 return MakeNullable(elementType)
             }
-            if literal != nil && this.IsConditionalArmWithNonNullArraySibling(literal) &&
-                this.ElementLiteralHasOwnNullableElement(literal, this.context.SemanticModel) {
-                let (condSink, condPos) = this.ResolveArrayStorageSink(literal)
-                let condSinkAllowsWiden = condSink == nil ||
-                    (
-                    condSink is ILocalSymbol condLocal &&
-                        IsImplicitlyTypedLocal(condLocal) &&
-                        !IsFrozenContainerPosition(
-                        this.ObliviousContainerFlowState().FrozenContainers,
-                        UnreducedDefinition(condSink),
-                        condPos
-                    )
-                ) ||
-                    this.ObliviousContainerPositions(condSink)?.Contains(condPos) == true
-                if condSinkAllowsWiden {
-                    return MakeNullable(elementType)
-                }
-            }
             if literal != nil &&
                 !(
                 this.IsConditionalArmWithNonNullArraySibling(literal) && !this.ElementLiteralHasOwnNullableElement(
@@ -1560,8 +1542,16 @@ partial class CSharpToGSharpTranslator {
         // fixpoint rewrites ~50 files across the corpus (an array literal's
         // element type is load-bearing for what the literal converts to), which
         // is its own decision.
-        private func IsNullDataRowRead(expression ExpressionSyntax?) bool {
-            let symbol ISymbol? = this.context.GetSymbolInfo(expression).Symbol
+        private func IsNullDataRowRead(expression ExpressionSyntax?, model SemanticModel? = nil) bool {
+            let symbol ISymbol? = if model != nil {
+                if expression != nil {
+                    model.GetSymbolInfo(expression).Symbol
+                } else {
+                    default(ISymbol?)
+                }
+            } else {
+                this.context.GetSymbolInfo(expression).Symbol
+            }
             return symbol is IParameterSymbol && ObliviousNullabilityAnalyzer.HasNullDataRowArgument(symbol) &&
                 this.ShouldPromoteToNullableReference(symbol)
         }

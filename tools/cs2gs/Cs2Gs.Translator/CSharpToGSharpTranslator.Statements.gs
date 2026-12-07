@@ -7085,14 +7085,18 @@ partial class CSharpToGSharpTranslator {
                 .context
                 .Compilation
                 .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeType {
-                if whenFalse is ArrayLiteralExpression{ElementType: {IsNullable: true} falseElem} &&
+                let unwrappedTrue = UnwrapTranslatedValue(whenTrue)
+                let unwrappedFalse = UnwrapTranslatedValue(whenFalse)
+                if unwrappedFalse is ArrayLiteralExpression{ElementType: {IsNullable: true} falseElem} &&
                     whenTrue != nil &&
-                    !(whenTrue is ArrayLiteralExpression) &&
+                    !(unwrappedTrue is ArrayLiteralExpression) &&
                     trueType is IArrayTypeSymbol{Rank: 1} trueArr &&
                     trueArr.ElementType.IsReferenceType &&
                     trueArr.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
                     trueArr.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                    !this.ArrayExpressionHasNullableElement(conditional.WhenTrue) &&
+                    !this.ArrayExpressionHasNullableElement(
+                    Unparenthesize(conditional.WhenTrue) ?? conditional.WhenTrue
+                ) &&
                     this
                     .ObliviousPositionsOf(
                     conditional.WhenTrue,
@@ -7107,14 +7111,16 @@ partial class CSharpToGSharpTranslator {
                         []GExpression{whenTrue},
                         []GTypeReference{ArrayTypeReference(falseElem, 1)}
                     )
-                } else if whenTrue is ArrayLiteralExpression{ElementType: {IsNullable: true} trueElem} &&
+                } else if unwrappedTrue is ArrayLiteralExpression{ElementType: {IsNullable: true} trueElem} &&
                     whenFalse != nil &&
-                    !(whenFalse is ArrayLiteralExpression) &&
+                    !(unwrappedFalse is ArrayLiteralExpression) &&
                     falseType is IArrayTypeSymbol{Rank: 1} falseArr &&
                     falseArr.ElementType.IsReferenceType &&
                     falseArr.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
                     falseArr.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                    !this.ArrayExpressionHasNullableElement(conditional.WhenFalse) &&
+                    !this.ArrayExpressionHasNullableElement(
+                    Unparenthesize(conditional.WhenFalse) ?? conditional.WhenFalse
+                ) &&
                     this
                     .ObliviousPositionsOf(
                     conditional.WhenFalse,

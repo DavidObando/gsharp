@@ -1191,10 +1191,17 @@ partial class CSharpToGSharpTranslator {
             if unwrapped.IsKind(SyntaxKind.NullLiteralExpression) {
                 return true
             }
-            if unwrapped is DefaultExpressionSyntax || unwrapped.IsKind(SyntaxKind.DefaultLiteralExpression) {
-                let defaultType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).Type ??
-                    this.context.GetTypeInfo(unwrapped).ConvertedType
-                return defaultType == nil || !ObliviousNullabilityAnalyzer.IsNonNullableValueType(defaultType)
+            // Typed `default(string)` emits G# `default(string)` (non-null `string`),
+            // so only an explicitly nullable `default(T?)` or nullable-targeted bare
+            // `default` yields `ImmutableArray[T?]` without needing `CastUp`.
+            if unwrapped is DefaultExpressionSyntax defaultExpr {
+                return defaultExpr.Type is NullableTypeSyntax
+            }
+            if unwrapped.IsKind(SyntaxKind.DefaultLiteralExpression) {
+                let convertedType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).ConvertedType
+                return convertedType != nil &&
+                    convertedType.IsReferenceType &&
+                    convertedType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
             }
             if unwrapped is ConditionalExpressionSyntax cond {
                 return this.ExpressionHasSyntacticNullArm(cond.WhenTrue) || this.ExpressionHasSyntacticNullArm(
