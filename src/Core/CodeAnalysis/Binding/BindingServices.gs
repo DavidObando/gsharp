@@ -295,8 +295,20 @@ internal class ForkBodyReuseCounter {
         System.Threading.Interlocked.Increment(&reused)
     }
 
+    internal func AddReused(count int32) {
+        if count > 0 {
+            System.Threading.Interlocked.Add(&reused, count)
+        }
+    }
+
     internal func IncrementRebound() {
         System.Threading.Interlocked.Increment(&rebound)
+    }
+
+    internal func AddRebound(count int32) {
+        if count > 0 {
+            System.Threading.Interlocked.Add(&rebound, count)
+        }
     }
 }
 
@@ -307,15 +319,21 @@ internal class ForkBodyReuseCounter {
 /// @param DirtyMembers Specific member symbols outside dirty trees that must be re-bound (#6270).
 /// @param IsFork True when binding a non-retiring fork that must not mutate base symbols or caches.
 /// @param ReuseCounter Optional counter tracking reused and rebound member bodies.
+/// @param IsBodyOnlyDelta True when declarations are unchanged and delta body binding may run (#6426).
+/// @param DirtyMembersOnly True when only [`DirtyMembers`](paramref) need rebinding, ignoring [`DirtyTrees`](paramref) (#6426).
 internal data struct BodyBindingOptions(
     Cache BoundBodyCache?,
     DirtyTrees ImmutableHashSet[SyntaxTree]?,
     BaseProgram BoundProgram? = nil,
     DirtyMembers ImmutableHashSet[FunctionSymbol]? = nil,
     IsFork bool = false,
-    ReuseCounter ForkBodyReuseCounter? = nil
+    ReuseCounter ForkBodyReuseCounter? = nil,
+    IsBodyOnlyDelta bool = false,
+    DirtyMembersOnly bool = false
 ) {
-    func IsDirty(tree SyntaxTree?) bool -> DirtyTrees != nil && tree != nil && DirtyTrees.Contains(tree)
+    func IsDirty(tree SyntaxTree?) bool -> !DirtyMembersOnly && DirtyTrees != nil && tree != nil && DirtyTrees.Contains(
+        tree
+    )
 
     func IsDirty(tree SyntaxTree?, member FunctionSymbol?) bool -> IsDirty(tree) ||
         (DirtyMembers != nil && member != nil && DirtyMembers.Contains(member))

@@ -1338,6 +1338,83 @@ partial class SemanticModel {
             return result
         }
 
+        /// Pairs the type-clause identifiers of declarations in a single tree slice (#6426).
+        private func RecordTreeTypeClauses(
+            members GlobalScopeTreeMembers,
+            tree SyntaxTree,
+            record(SyntaxToken, TypeSymbol) -> void
+        ) {
+            let filtered = (token SyntaxToken, named TypeSymbol) -> {
+                if object.ReferenceEquals(token.SyntaxTree, tree) {
+                    record(token, named)
+                }
+            }
+            for function in members.Functions {
+                RecordFunctionTypeClauses(function, filtered)
+            }
+            for typeAlias in members.TypeAliases {
+                if typeAlias.Declaration is {} aliasDeclaration {
+                    RecordTypeClause(aliasDeclaration.AliasedType, typeAlias.Target, filtered)
+                }
+            }
+            for declaredDelegate in members.Delegates {
+                if declaredDelegate.Declaration is {} delegateDeclaration {
+                    RecordTypeClause(delegateDeclaration.ReturnType, declaredDelegate.ReturnType, filtered)
+                    RecordParameterTypeClauses(
+                        delegateDeclaration.Parameters.ToArray(),
+                        declaredDelegate.Parameters,
+                        filtered
+                    )
+                }
+            }
+            for declaredInterface in members.MemberBearingInterfaces {
+                if declaredInterface.Declaration is {} interfaceDeclaration {
+                    let interfaceFields = declaredInterface.StaticFields.Concat(declaredInterface.ConstFields).ToArray()
+                    for staticField in interfaceDeclaration.StaticFields {
+                        RecordFieldTypeClause(staticField, interfaceFields, filtered)
+                    }
+                }
+            }
+            let seenStructs = HashSet[StructSymbol](ReferenceEqualityComparer.Instance)
+            for aggregate in members.Structs.Concat(members.MemberBearingStructs) {
+                if !seenStructs.Add(aggregate) || aggregate.Declaration is not{} declaration {
+                    continue
+                }
+                if declaration.PrimaryConstructorParameters is {} primaryParameters {
+                    RecordParameterTypeClauses(
+                        primaryParameters.ToArray(),
+                        aggregate.PrimaryConstructorParameters,
+                        filtered
+                    )
+                }
+                let fieldSymbols = aggregate
+                    .Fields
+                    .Concat(aggregate.StaticFields)
+                    .Concat(aggregate.ConstFields)
+                    .ToArray()
+                for field in declaration.Fields {
+                    RecordFieldTypeClause(field, fieldSymbols, filtered)
+                }
+                if declaration.SharedBlock is {} sharedBlock {
+                    for field in sharedBlock.Fields {
+                        RecordFieldTypeClause(field, fieldSymbols, filtered)
+                    }
+                }
+                for constructor in aggregate.ExplicitConstructors {
+                    if constructor.Declaration is {} constructorDeclaration && object.ReferenceEquals(
+                        constructorDeclaration.SyntaxTree,
+                        tree
+                    ) {
+                        RecordParameterTypeClauses(
+                            constructorDeclaration.Parameters.ToArray(),
+                            constructor.Parameters,
+                            filtered
+                        )
+                    }
+                }
+            }
+        }
+
         /// Pairs the type-clause identifiers of every declaration in [`globalScope`](paramref)
         /// with the types they name, invoking [`record`](paramref) once per token across the compilation.
         private func RecordAllTypeClauses(globalScope BoundGlobalScope, record(SyntaxToken, TypeSymbol) -> void) {

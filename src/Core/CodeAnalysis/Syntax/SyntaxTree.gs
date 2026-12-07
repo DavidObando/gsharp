@@ -68,17 +68,54 @@ open class SyntaxTree {
     /// for the tree's lifetime; trees are immutable, so it never invalidates.
     /// @param node A node belonging to this tree.
     /// @returns The parent node, or null for the root.
+    private var parentLookupCount int32
+
     func GetParent(node SyntaxNode) SyntaxNode? {
         var index = Volatile.Read(&parents)
-        if index == nil {
-            let built = BuildParentIndex()
-            index = Interlocked.CompareExchange(&parents, built, nil) ?? built
+        if index != nil {
+            return if index.TryGetValue(node, out var parent) {
+                parent
+            } else {
+                default(SyntaxNode?)
+            }
         }
+        if object.ReferenceEquals(node, Root) {
+            return nil
+        }
+        // Avoid allocating a full parent dictionary for trees queried only a handful of times
+        // (e.g. prefix-bind GetOpenConstruct on a large file, #6426).
+        if Interlocked.Increment(&parentLookupCount) <= 16 {
+            if FindParentBySpan(Root, node, node.Span) is {} found {
+                return found
+            }
+        }
+        let built = BuildParentIndex()
+        index = Interlocked.CompareExchange(&parents, built, nil) ?? built
         return if index.TryGetValue(node, out var parent) {
             parent
         } else {
             default(SyntaxNode?)
         }
+    }
+
+    private func FindParentBySpan(current SyntaxNode, target SyntaxNode, targetSpan TextSpan) SyntaxNode? {
+        let count = current.ChildCount
+        for var i = 0; i < count; i++ {
+            let child = current.GetChild(i)
+            if object.ReferenceEquals(child, target) {
+                return current
+            }
+            if child is SyntaxToken {
+                continue
+            }
+            let childSpan = child.Span
+            if childSpan.Start <= targetSpan.Start && targetSpan.End <= childSpan.End {
+                if FindParentBySpan(child, target, targetSpan) is {} found {
+                    return found
+                }
+            }
+        }
+        return nil
     }
 
     /// Gets the attached documentation text for a declaration node, or `null`
@@ -111,6 +148,7 @@ open class SyntaxTree {
     }
 
     private func BuildParentIndex() Dictionary[SyntaxNode, SyntaxNode] {
+        CompilationMeasurements.Count("syntax.parent-index-builds")
         let index = Dictionary[SyntaxNode, SyntaxNode](ReferenceEqualityComparer.Instance)
         let pending = Stack[SyntaxNode]()
         pending.Push(Root)

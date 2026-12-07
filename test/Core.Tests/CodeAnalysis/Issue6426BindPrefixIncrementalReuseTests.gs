@@ -1,0 +1,716 @@
+// <copyright file="Issue6426BindPrefixIncrementalReuseTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import GSharp.Tests
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.Diagnostics
+import System.IO
+import System.Linq
+import System.Text
+import System.Threading
+import Xunit
+import Xunit.Abstractions
+
+/// ADR-0225 D6.6 / #6426: BindPrefix with `previous` reuses unchanged bodies immediately on the first
+/// reuse (check 2), scales O(edited member) instead of O(all bodies in compilation), never falls back to
+/// FullRebind/OverlayMappingFailed on successive cuts in partial classes (including src/Core Binder.gs),
+/// and preserves exact diagnostic/classification/scope parity with a fresh BindPrefix.
+open class Issue6426BindPrefixIncrementalReuseTests {
+    private let output ITestOutputHelper
+
+    init(output ITestOutputHelper) {
+        this.output = output
+    }
+
+    private const TargetSource string = "package Repro\n\n" +
+        "import System\n" +
+        "import System.IO\n" +
+        "import System.Collections.Generic\n" +
+        "import System.Diagnostics.CodeAnalysis\n\n" +
+        "public class ProjectState {\n" +
+        "    public prop AssemblyName string? -> nil\n" +
+        "}\n\n" +
+        "open class Workspace {\n" +
+        "    private let projects Dictionary[string, ProjectState] = Dictionary[string, ProjectState]()\n\n" +
+        "    func TryGet(path string, @NotNullWhen(true) out project ProjectState?) bool {\n" +
+        "        project = nil\n" +
+        "        if string.IsNullOrEmpty(path) {\n" +
+        "            return false\n" +
+        "        }\n" +
+        "        let name = Path.GetFileNameWithoutExtension(path)\n" +
+        "        if string.IsNullOrEmpty(name) {\n" +
+        "            return false\n" +
+        "        }\n" +
+        "        for candidate in projects.Values {\n" +
+        "            let candidateName = Normalize(candidate.AssemblyName)\n" +
+        "            if string.IsNullOrEmpty(candidateName) {\n" +
+        "                continue\n" +
+        "            }\n" +
+        "            if string.Equals(candidateName, name, StringComparison.OrdinalIgnoreCase) {\n" +
+        "                project = candidate\n" +
+        "                return true\n" +
+        "            }\n" +
+        "        }\n" +
+        "        return false\n" +
+        "    }\n\n" +
+        "    private func Normalize(s string?) string? {\n" +
+        "        return s\n" +
+        "    }\n\n" +
+        "    func Other() int32 {\n" +
+        "        return 1\n" +
+        "    }\n" +
+        "}\n"
+
+    private func BuildFiller(index int32, methods int32) string {
+        let sb = StringBuilder()
+        sb.Append("package Repro\n\npublic class Filler${index} {\n")
+        for m in 0 ... methods {
+            sb.Append(
+                "    func M${m}(x int32) int32 {\n        var y = x + ${m}\n        if y > 10 {\n            y = y - 1\n        }\n        return y\n    }\n\n"
+            )
+        }
+        sb.Append("}\n")
+        return sb.ToString()
+    }
+
+    /// Bug 1: Check 2 (first BindPrefix call passing `previous`) must immediately reuse all unchanged
+    /// bodies from check 1 instead of rebinding every body in the compilation.
+    @Fact
+    func FirstReuseWithPrevious_ReusesUnchangedBodiesImmediately() {
+        let fillerCount = 50
+        let methodsPerFiller = 40
+        let trees = List[SyntaxTree](fillerCount + 1)
+        for i in 0 ... fillerCount {
+            trees.Add(SyntaxTree.Parse(SourceText.From(BuildFiller(i, methodsPerFiller), "filler${i}.gs")))
+        }
+        let baseTree = SyntaxTree.Parse(SourceText.From(TargetSource, "workspace.gs"))
+        trees.Add(baseTree)
+
+        let compilation = Compilation(trees.ToArray()){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = compilation.GetDiagnostics()
+
+        let head = "    func TryGet(path string, @NotNullWhen(true) out project ProjectState?) bool {\n"
+        let bodyStart = TargetSource.IndexOf(head, StringComparison.Ordinal) + head.Length
+        let bodyEnd = TargetSource.IndexOf("    }\n\n    private func Normalize", StringComparison.Ordinal)
+        let lines = TargetSource.Substring(bodyStart, bodyEnd - bodyStart).Split('\n')
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+
+        var previous PrefixBindResult? = nil
+        var written = ""
+        var check = 0
+        for line in lines {
+            if line == "" {
+                continue
+            }
+            written = written + line + "\n"
+            let prefixText = TargetSource.Substring(0, bodyStart) + written
+            let full = prefixText + TargetSource.Substring(bodyStart + written.Length)
+            let tree = SyntaxTree.Parse(SourceText.From(full, "workspace.gs"))
+            let fork = compilation.Fork(baseTree, tree)
+            let result = if previous != nil {
+                fork.BindPrefix(tree, prefixText.Length, options, previous, CancellationToken.None)
+            } else {
+                fork.BindPrefix(tree, prefixText.Length, options)
+            }
+            check++
+            if check >= 2 {
+                let report = Assert.IsType[IncrementalReuseReport](result.Compilation.IncrementalReuse)
+                output.WriteLine(
+                    "check ${check}: kind=${report.Kind} miss=${report.MissReason} reused=${report.ReusedBodyCount} rebound=${report.ReboundBodyCount}"
+                )
+                Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+                Assert.Equal(IncrementalReuseMissReason.None, report.MissReason)
+                Assert.True(
+                    report.ReusedBodyCount >= fillerCount * methodsPerFiller,
+                    "check ${check} expected >= ${fillerCount * methodsPerFiller} reused bodies, got reused=${report.ReusedBodyCount} rebound=${report.ReboundBodyCount}"
+                )
+                Assert.True(
+                    report.ReboundBodyCount <= 2,
+                    "check ${check} expected <= 2 rebound bodies, got reused=${report.ReusedBodyCount} rebound=${report.ReboundBodyCount}"
+                )
+            }
+            previous = result
+            if check >= 4 {
+                break
+            }
+        }
+        Assert.Equal(4, check)
+    }
+
+    /// Bug 3 (synthetic): successive cuts in a member of a partial class must never fall back to
+    /// FullRebind/OverlayMappingFailed on alternate checks.
+    @Fact
+    func PartialClass_SuccessiveCuts_NeverFallbackToOverlayMappingFailed() {
+        let part1Source = "package Repro\n\n" +
+            "partial class Engine {\n" +
+            "    func OtherPart(x int32) int32 {\n" +
+            "        return x + 1\n" +
+            "    }\n" +
+            "}\n"
+        let part2Source = "package Repro\n\n" +
+            "partial class Engine {\n" +
+            "    func Compute(n int32) int32 {\n" +
+            "        var sum = 0\n" +
+            "        let a = OtherPart(n)\n" +
+            "        sum = sum + a\n" +
+            "        let b = Helper(sum)\n" +
+            "        sum = sum + b\n" +
+            "        if sum > 10 {\n" +
+            "            sum = sum - 5\n" +
+            "        }\n" +
+            "        let c = sum * 2\n" +
+            "        return c\n" +
+            "    }\n\n" +
+            "    private func Helper(v int32) int32 {\n" +
+            "        return v * 3\n" +
+            "    }\n" +
+            "}\n"
+
+        let part1Tree = SyntaxTree.Parse(SourceText.From(part1Source, "engine.part1.gs"))
+        let baseTree = SyntaxTree.Parse(SourceText.From(part2Source, "engine.part2.gs"))
+        let fillerTrees = List[SyntaxTree]()
+        fillerTrees.Add(part1Tree)
+        for i in 0 ... 20 {
+            fillerTrees.Add(SyntaxTree.Parse(SourceText.From(BuildFiller(i, 20), "filler${i}.gs")))
+        }
+        fillerTrees.Add(baseTree)
+
+        let compilation = Compilation(fillerTrees.ToArray()){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = compilation.GetDiagnostics()
+
+        let head = "    func Compute(n int32) int32 {\n"
+        let bodyStart = part2Source.IndexOf(head, StringComparison.Ordinal) + head.Length
+        let bodyEnd = part2Source.IndexOf("    }\n\n    private func Helper", StringComparison.Ordinal)
+        let lines = part2Source.Substring(bodyStart, bodyEnd - bodyStart).Split('\n')
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+
+        var previous PrefixBindResult? = nil
+        var written = ""
+        var check = 0
+        for line in lines {
+            if line == "" {
+                continue
+            }
+            written = written + line + "\n"
+            let prefixText = part2Source.Substring(0, bodyStart) + written
+            let full = prefixText + part2Source.Substring(bodyStart + written.Length)
+            let tree = SyntaxTree.Parse(SourceText.From(full, "engine.part2.gs"))
+            let fork = compilation.Fork(baseTree, tree)
+            let fresh = fork.BindPrefix(tree, prefixText.Length, options)
+            var reused PrefixBindResult
+            if previous != nil {
+                using let measurements = CompilationMeasurements.Start("issue6426-partial")
+                reused = fork.BindPrefix(tree, prefixText.Length, options, previous, CancellationToken.None)
+                AssertDeltaReuseCounters(measurements, 1L, "partial check ${check + 1}")
+            } else {
+                reused = fork.BindPrefix(tree, prefixText.Length, options)
+            }
+            check++
+            if check >= 2 {
+                let report = Assert.IsType[IncrementalReuseReport](reused.Compilation.IncrementalReuse)
+                output.WriteLine(
+                    "partial check ${check}: kind=${report.Kind} miss=${report.MissReason} detail=${report.MissDetail} reused=${report.ReusedBodyCount} rebound=${report.ReboundBodyCount}"
+                )
+                Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+                Assert.Equal(IncrementalReuseMissReason.None, report.MissReason)
+                Assert.True(report.ReusedBodyCount >= 400)
+                Assert.Equal(1, report.ReboundBodyCount)
+            }
+            Assert.Equal(DescribeResult(fresh), DescribeResult(reused))
+            previous = reused
+        }
+        Assert.True(check >= 8)
+    }
+
+    /// Deterministic CI-safe anti-regression guard (#6426): compares N=400 vs N=4,000 filler bodies
+    /// (10x scale) on exact work counters and per-check thread allocations, proving steady-state
+    /// BindPrefix(previous) is O(edited member) in both CPU work and managed allocations.
+    @Fact
+    func SteadyStateReuse_AllocationsAndWorkCounters_AreIndependentOfFillerCount() {
+        let small = MeasureSyntheticScaling(10, 40)
+        let large = MeasureSyntheticScaling(100, 40)
+        let allocRatio = float64(large.MedianAllocBytes) / float64(Math.Max(1L, small.MedianAllocBytes))
+        let timeRatio = large.MedianMs / Math.Max(small.MedianMs, 1.0)
+        output.WriteLine(
+            "allocation/counter guard: N=400 alloc=${small.MedianAllocBytes} B (${small.MedianMs:F2} ms), " +
+                "N=4000 alloc=${large.MedianAllocBytes} B (${large.MedianMs:F2} ms), " +
+                "allocRatio=${allocRatio:F2}x, timeRatio=${timeRatio:F2}x"
+        )
+        // Check 2 (first call with previous) must immediately reuse every unchanged body and rebind only 1.
+        Assert.Equal(403, small.Check2Reused)
+        Assert.Equal(1, small.Check2Rebound)
+        Assert.Equal(4003, large.Check2Reused)
+        Assert.Equal(1, large.Check2Rebound)
+        // 10x more filler bodies must stay near O(1) in allocated bytes (< 2.5x ratio, < 2 MiB/check).
+        Assert.True(
+            allocRatio < 2.5,
+            "10x filler increase caused ${allocRatio:F2}x allocation growth (N=400: ${small.MedianAllocBytes} B, N=4000: ${large.MedianAllocBytes} B)"
+        )
+        Assert.True(
+            large.MedianAllocBytes < 2L * 1024L * 1024L,
+            "N=4000 steady-state allocated ${large.MedianAllocBytes} B (expected < 2 MiB)"
+        )
+        // Generous CI-safe wall-clock ratio ceiling: 10x more bodies must stay strongly sub-linear.
+        Assert.True(
+            timeRatio < 4.0,
+            "10x filler increase caused ${timeRatio:F2}x wall-clock growth (N=400: ${small.MedianMs:F2} ms, N=4000: ${large.MedianMs:F2} ms)"
+        )
+    }
+
+    /// Bug 2: steady-state BindPrefix(previous) across 2,000 vs 8,000 vs 16,000 filler bodies must
+    /// stay O(edited member) (sub-linear / flat in filler body count, well under 100 ms even at 16,000 bodies).
+    @Fact
+    func SteadyStateReuse_ScalesSubLinearlyWithFillerBodyCount() {
+        let m2000 = MeasureSyntheticScaling(50, 40)
+        let m8000 = MeasureSyntheticScaling(200, 40)
+        let m16000 = MeasureSyntheticScaling(400, 40)
+        output.WriteLine(
+            "scaling steady-state median ms: 2000=${m2000.MedianMs:F2} ms (check2=${m2000.Check2Ms:F2} ms, alloc=${m2000.MedianAllocBytes} B), " +
+                "8000=${m8000.MedianMs:F2} ms (check2=${m8000.Check2Ms:F2} ms, alloc=${m8000.MedianAllocBytes} B), " +
+                "16000=${m16000.MedianMs:F2} ms (check2=${m16000.Check2Ms:F2} ms, alloc=${m16000.MedianAllocBytes} B)"
+        )
+        // Check 2 must reuse immediately at all scales, rebinding only the single open member.
+        Assert.Equal(2003, m2000.Check2Reused)
+        Assert.Equal(1, m2000.Check2Rebound)
+        Assert.Equal(8003, m8000.Check2Reused)
+        Assert.Equal(1, m8000.Check2Rebound)
+        Assert.Equal(16003, m16000.Check2Reused)
+        Assert.Equal(1, m16000.Check2Rebound)
+        // Steady-state at 16,000 bodies must stay well under 100 ms (pre-fix was ~275 ms at ~17 us/body).
+        Assert.True(
+            m16000.MedianMs < 100.0,
+            "16,000-body steady-state check took ${m16000.MedianMs:F2} ms (expected < 100 ms)"
+        )
+    }
+
+    private data struct ScalingMeasurement(
+        Check2Ms float64,
+        Check2Reused int32,
+        Check2Rebound int32,
+        MedianMs float64,
+        MedianAllocBytes int64
+    )
+
+    private func AssertDeltaReuseCounters(
+        measurements CompilationMeasurements,
+        expectedDeltaChecks int64,
+        context string
+    ) {
+        Assert.Equal(expectedDeltaChecks, measurements.GetCounter("bodies.delta-fast-path"))
+        Assert.True(
+            measurements.GetCounter("bodies.full-program-passes") == 0L,
+            "${context}: expected 0 full-program passes, got ${measurements.GetCounter("bodies.full-program-passes")}"
+        )
+        Assert.True(
+            measurements.GetCounter("bodies.whole-program-analyzer-sweeps") == 0L,
+            "${context}: expected 0 whole-program analyzer sweeps, got ${measurements.GetCounter("bodies.whole-program-analyzer-sweeps")}"
+        )
+        Assert.True(
+            measurements.GetCounter("emit.function-sorts") == 0L,
+            "${context}: expected 0 eager OrderedFunctions sorts, got ${measurements.GetCounter("emit.function-sorts")}"
+        )
+        Assert.True(
+            measurements.GetCounter("binding.body-cacheability-walks") == 0L,
+            "${context}: expected 0 body-cacheability walks, got ${measurements.GetCounter("binding.body-cacheability-walks")}"
+        )
+        Assert.True(
+            measurements.GetCounter("semantic-model.partition-builds") == 0L,
+            "${context}: expected 0 SemanticModel partition builds, got ${measurements.GetCounter("semantic-model.partition-builds")}"
+        )
+        Assert.True(
+            measurements.GetCounter("syntax.parent-index-builds") <= 1L,
+            "${context}: expected <= 1 SyntaxTree parent-index build (edited tree only), got ${measurements.GetCounter("syntax.parent-index-builds")}"
+        )
+    }
+
+    private func MeasureSyntheticScaling(fillerCount int32, methodsPerFiller int32) ScalingMeasurement {
+        let trees = List[SyntaxTree](fillerCount + 1)
+        for i in 0 ... fillerCount {
+            trees.Add(SyntaxTree.Parse(SourceText.From(BuildFiller(i, methodsPerFiller), "filler${i}.gs")))
+        }
+        let baseTree = SyntaxTree.Parse(SourceText.From(TargetSource, "workspace.gs"))
+        trees.Add(baseTree)
+
+        let compilation = Compilation(trees.ToArray()){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = compilation.GetDiagnostics()
+
+        let head = "    func TryGet(path string, @NotNullWhen(true) out project ProjectState?) bool {\n"
+        let bodyStart = TargetSource.IndexOf(head, StringComparison.Ordinal) + head.Length
+        let bodyEnd = TargetSource.IndexOf("    }\n\n    private func Normalize", StringComparison.Ordinal)
+        let lines = TargetSource.Substring(bodyStart, bodyEnd - bodyStart).Split('\n')
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+
+        var previous PrefixBindResult? = nil
+        var written = ""
+        var check = 0
+        var check2Ms = 0.0
+        var check2Reused = 0
+        var check2Rebound = 0
+        let steadyTimes = List[float64]()
+        let steadyAllocs = List[int64]()
+        for line in lines {
+            if line == "" {
+                continue
+            }
+            written = written + line + "\n"
+            let prefixText = TargetSource.Substring(0, bodyStart) + written
+            let full = prefixText + TargetSource.Substring(bodyStart + written.Length)
+            let tree = SyntaxTree.Parse(SourceText.From(full, "workspace.gs"))
+            let isReuseCheck = previous != nil
+            var elapsedMs = 0.0
+            var allocatedBytes = 0L
+            var result PrefixBindResult
+            if isReuseCheck {
+                using let measurements = CompilationMeasurements.Start("issue6426-guard")
+                let allocBefore = GC.GetAllocatedBytesForCurrentThread()
+                let sw = Stopwatch.StartNew()
+                let fork = compilation.Fork(baseTree, tree)
+                result = fork.BindPrefix(tree, prefixText.Length, options, previous, CancellationToken.None)
+                elapsedMs = sw.Elapsed.TotalMilliseconds
+                allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocBefore
+                AssertDeltaReuseCounters(
+                    measurements,
+                    1L,
+                    "synthetic N=${fillerCount * methodsPerFiller} check ${check + 1}"
+                )
+            } else {
+                let sw = Stopwatch.StartNew()
+                let fork = compilation.Fork(baseTree, tree)
+                result = fork.BindPrefix(tree, prefixText.Length, options)
+                elapsedMs = sw.Elapsed.TotalMilliseconds
+            }
+            check++
+            if check == 2 {
+                let report = Assert.IsType[IncrementalReuseReport](result.Compilation.IncrementalReuse)
+                Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+                Assert.Equal(IncrementalReuseMissReason.None, report.MissReason)
+                check2Ms = elapsedMs
+                check2Reused = report.ReusedBodyCount
+                check2Rebound = report.ReboundBodyCount
+            } else if check >= 3 {
+                let report = Assert.IsType[IncrementalReuseReport](result.Compilation.IncrementalReuse)
+                Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+                Assert.Equal(IncrementalReuseMissReason.None, report.MissReason)
+                Assert.Equal(fillerCount * methodsPerFiller + 3, report.ReusedBodyCount)
+                Assert.Equal(1, report.ReboundBodyCount)
+                steadyTimes.Add(elapsedMs)
+                steadyAllocs.Add(allocatedBytes)
+            }
+            previous = result
+        }
+        steadyTimes.Sort()
+        steadyAllocs.Sort()
+        let median = steadyTimes[steadyTimes.Count / 2]
+        let medianAlloc = steadyAllocs[steadyAllocs.Count / 2]
+        return ScalingMeasurement(check2Ms, check2Reused, check2Rebound, median, medianAlloc)
+    }
+
+    /// Bug 1 + Bug 2 + Bug 3 on real src/Core: replay Binder.gs `BindNonNullableTypeClause` across
+    /// 12 statement cuts with balanced host text. Asserts 0 OverlayMappingFailed fallbacks, immediate
+    /// reuse on check 2, steady-state <= 100 ms, and exact parity on sampled cuts.
+    @Fact
+    func RealSrcCore_BinderBindNonNullableTypeClause_ReusesEveryCutWithinBudget() {
+        let root = RepositoryRootMarker.Locate()
+        Assert.NotNull(root)
+        let coreDir = Path.Combine(root!!, "src", "Core")
+        let files = Directory.GetFiles(coreDir, "*.gs", SearchOption.AllDirectories)
+        Array.Sort(files, StringComparer.Ordinal)
+
+        let trees = List[SyntaxTree](files.Length)
+        var binderTree SyntaxTree? = nil
+        var binderSource = ""
+        var boundScopeTree SyntaxTree? = nil
+        var boundScopeSource = ""
+        for file in files {
+            let text = File.ReadAllText(file)
+            let tree = SyntaxTree.Parse(SourceText.From(text, file))
+            trees.Add(tree)
+            if file.EndsWith(Path.Combine("CodeAnalysis", "Binding", "Binder.gs"), StringComparison.OrdinalIgnoreCase) {
+                binderTree = tree
+                binderSource = text
+            } else if file.EndsWith(
+                Path.Combine("CodeAnalysis", "Binding", "BoundScope.gs"),
+                StringComparison.OrdinalIgnoreCase
+            ) {
+                boundScopeTree = tree
+                boundScopeSource = text
+            }
+        }
+        Assert.NotNull(binderTree)
+        Assert.NotNull(boundScopeTree)
+
+        let extraRefNames = []string{
+            "System.Reflection.MetadataLoadContext.dll",
+            "Microsoft.VisualStudio.Validation.dll",
+            "Gsharp.Runtime.Values.dll",
+            "Gsharp.Runtime.Channels.dll"
+        }
+        let extraRefs = List[string]()
+        for name in extraRefNames {
+            let candidate = Path.Combine(AppContext.BaseDirectory, name)
+            if File.Exists(candidate) {
+                extraRefs.Add(candidate)
+            }
+        }
+        let refs = if extraRefs.Count > 0 {
+            ReferenceResolver.WithRuntimeReferences(extraRefs)
+        } else {
+            ReferenceResolver.Default()
+        }
+        let compilation = Compilation(refs, trees.ToArray()){IsLibrary = true, IncrementalBodyReuse = true}
+        let baseSw = Stopwatch.StartNew()
+        let baseDiags = compilation.GetDiagnostics()
+        output.WriteLine(
+            "src/Core base bind: ${baseSw.Elapsed.TotalMilliseconds:F1} ms; ${baseDiags.Length} diags (${baseDiags.Count((d Diagnostic) -> d.IsError)} errors)"
+        )
+        let binderDiags = baseDiags
+            .Where(
+            (d Diagnostic) -> d.Location.FileName != nil && d.Location.FileName!!.EndsWith(
+                "Binder.gs",
+                StringComparison.OrdinalIgnoreCase
+            )
+        )
+            .Take(5)
+            .ToList()
+        for bd in binderDiags {
+            output.WriteLine("  base Binder.gs diag: ${bd.Id} ${bd.Severity} @${bd.Location.Span.Start}: ${bd.Message}")
+        }
+
+        let targetMethod = binderTree!!
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "BindNonNullableTypeClause")
+        let targetBody = targetMethod.Body!!
+        let statements = targetBody.Statements.Take(12).ToList()
+        Assert.Equal(12, statements.Count)
+
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        var previous PrefixBindResult? = nil
+        var check = 0
+        var overlayFailures = 0
+        let steadyTimes = List[float64]()
+        for stmt in statements {
+            let cut = stmt.Span.End
+            let tree = SyntaxTree.Parse(SourceText.From(binderSource, binderTree!!.Text.FileName))
+            var forkMs = 0.0
+            var bindMs = 0.0
+            var forkWasBound = false
+            var result PrefixBindResult
+            if previous != nil {
+                using let measurements = CompilationMeasurements.Start("issue6426-src-core-binder")
+                let forkSw = Stopwatch.StartNew()
+                let fork = compilation.Fork(binderTree!!, tree)
+                forkMs = forkSw.Elapsed.TotalMilliseconds
+                let bindSw = Stopwatch.StartNew()
+                result = fork.BindPrefix(tree, cut, options, previous, CancellationToken.None)
+                bindMs = bindSw.Elapsed.TotalMilliseconds
+                forkWasBound = fork.PublishedBoundProgram != nil
+                AssertDeltaReuseCounters(measurements, 1L, "src/Core Binder.gs check ${check + 1}")
+            } else {
+                let forkSw = Stopwatch.StartNew()
+                let fork = compilation.Fork(binderTree!!, tree)
+                forkMs = forkSw.Elapsed.TotalMilliseconds
+                let bindSw = Stopwatch.StartNew()
+                result = fork.BindPrefix(tree, cut, options)
+                bindMs = bindSw.Elapsed.TotalMilliseconds
+                forkWasBound = fork.PublishedBoundProgram != nil
+            }
+            let elapsedMs = forkMs + bindMs
+            check++
+            let report = result.Compilation.IncrementalReuse
+            output.WriteLine(
+                "src/Core Binder.gs check ${check}: total=${elapsedMs:F1} ms (fork=${forkMs:F1} ms, bindPrefix=${bindMs:F1} ms, forkBound=${forkWasBound}); kind=${report?.Kind} miss=${report?.MissReason} reused=${report?.ReusedBodyCount} rebound=${report?.ReboundBodyCount}"
+            )
+            if check >= 2 {
+                let nonNullReport = Assert.IsType[IncrementalReuseReport](report)
+                if nonNullReport.MissReason == IncrementalReuseMissReason.OverlayMappingFailed {
+                    overlayFailures++
+                }
+                Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, nonNullReport.Kind)
+                Assert.Equal(IncrementalReuseMissReason.None, nonNullReport.MissReason)
+                Assert.True(
+                    nonNullReport.ReusedBodyCount >= 8000,
+                    "check ${check}: expected >= 8000 reused bodies, got ${nonNullReport.ReusedBodyCount}"
+                )
+                Assert.Equal(1, nonNullReport.ReboundBodyCount)
+                if check >= 3 {
+                    steadyTimes.Add(elapsedMs)
+                }
+            }
+            previous = result
+        }
+        Assert.Equal(0, overlayFailures)
+        steadyTimes.Sort()
+        let medianMs = steadyTimes[steadyTimes.Count / 2]
+        output.WriteLine("src/Core Binder.gs steady-state median: ${medianMs:F1} ms")
+        // Binder.gs is a 14,000-line partial file with a 920-line target method; pre-fix was 15,356 ms on
+        // check 2 and 25,000+ ms on alternate FullRebind/OverlayMappingFailed checks.
+        Assert.True(
+            medianMs <= 1000.0,
+            "src/Core Binder.gs steady-state median ${medianMs:F1} ms exceeded 1000 ms CI ceiling"
+        )
+
+        // Also verify BoundScope.gs (non-partial src/Core file from issue #6426: pre-fix check 2 rebound
+        // all bodies in ~15 s and steady-state was ~1.05 s).
+        let boundScopeMethod = boundScopeTree!!
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Body != nil && f.Body.Statements.Length >= 8)
+        let bsStatements = boundScopeMethod.Body!!.Statements.Take(8).ToList()
+        var bsPrev PrefixBindResult? = nil
+        var bsCheck = 0
+        let bsSteadyTimes = List[float64]()
+        for stmt in bsStatements {
+            let cut = stmt.Span.End
+            let tree = SyntaxTree.Parse(SourceText.From(boundScopeSource, boundScopeTree!!.Text.FileName))
+            var elapsedMs = 0.0
+            var result PrefixBindResult
+            if bsPrev != nil {
+                using let measurements = CompilationMeasurements.Start("issue6426-src-core-boundscope")
+                let sw = Stopwatch.StartNew()
+                let fork = compilation.Fork(boundScopeTree!!, tree)
+                result = fork.BindPrefix(tree, cut, options, bsPrev, CancellationToken.None)
+                elapsedMs = sw.Elapsed.TotalMilliseconds
+                AssertDeltaReuseCounters(measurements, 1L, "src/Core BoundScope.gs check ${bsCheck + 1}")
+            } else {
+                let sw = Stopwatch.StartNew()
+                let fork = compilation.Fork(boundScopeTree!!, tree)
+                result = fork.BindPrefix(tree, cut, options)
+                elapsedMs = sw.Elapsed.TotalMilliseconds
+            }
+            bsCheck++
+            let r = result.Compilation.IncrementalReuse
+            output.WriteLine(
+                "src/Core BoundScope.gs check ${bsCheck}: ${elapsedMs:F1} ms; kind=${r?.Kind} miss=${r?.MissReason} reused=${r?.ReusedBodyCount} rebound=${r?.ReboundBodyCount}"
+            )
+            if bsCheck >= 2 {
+                let nonNull = Assert.IsType[IncrementalReuseReport](r)
+                Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, nonNull.Kind)
+                Assert.Equal(IncrementalReuseMissReason.None, nonNull.MissReason)
+                Assert.True(nonNull.ReusedBodyCount >= 8000)
+                Assert.Equal(1, nonNull.ReboundBodyCount)
+                if bsCheck >= 3 {
+                    bsSteadyTimes.Add(elapsedMs)
+                }
+            }
+            bsPrev = result
+        }
+        bsSteadyTimes.Sort()
+        let bsMedianMs = bsSteadyTimes[bsSteadyTimes.Count / 2]
+        output.WriteLine("src/Core BoundScope.gs steady-state median: ${bsMedianMs:F1} ms")
+        Assert.True(
+            bsMedianMs <= 250.0,
+            "src/Core BoundScope.gs steady-state median ${bsMedianMs:F1} ms exceeded 250 ms CI ceiling"
+        )
+    }
+
+    /// Parity: when the open member grows/shrinks (shifting later member spans) and other members in the
+    /// edited file carry diagnostics or warnings, BindPrefix with `previous` must match a fresh uncached
+    /// BindPrefix byte-for-byte in diagnostics, classifications, reasons, open constructs, and scope.
+    @Fact
+    func Parity_EditedMemberGrowthAndSiblingDiagnostics_MatchesFreshBindExactly() {
+        let baseSource = "package Repro\n\n" +
+            "public class Target {\n" +
+            "    func Before() int32 {\n" +
+            "        let unused = 1\n" +
+            "        return 2\n" +
+            "    }\n\n" +
+            "    func Edited(x int32) int32 {\n" +
+            "        var total = x\n" +
+            "        return total\n" +
+            "    }\n\n" +
+            "    func After() int32 {\n" +
+            "        let bad int32 = \"wrong\"\n" +
+            "        return bad\n" +
+            "    }\n" +
+            "}\n"
+
+        let fillerTrees = List[SyntaxTree]()
+        for i in 0 ... 10 {
+            fillerTrees.Add(SyntaxTree.Parse(SourceText.From(BuildFiller(i, 10), "filler${i}.gs")))
+        }
+        let baseTree = SyntaxTree.Parse(SourceText.From(baseSource, "target.gs"))
+        fillerTrees.Add(baseTree)
+
+        let compilation = Compilation(fillerTrees.ToArray()){IsLibrary = true, IncrementalBodyReuse = true}
+        let _ = compilation.GetDiagnostics()
+
+        let edits = []string{
+            "        var total = x\n",
+            "        var total = x\n        total = total + 1\n",
+            "        var total = x\n        total = total + 1\n        let bad string = 42\n",
+            "        var total = x\n        total = total + 1\n        total = total * 2\n        return total\n"
+        }
+        let head = "    func Edited(x int32) int32 {\n"
+        let bodyStart = baseSource.IndexOf(head, StringComparison.Ordinal) + head.Length
+        let bodyEnd = baseSource.IndexOf("    }\n\n    func After", StringComparison.Ordinal)
+        let prefixHeader = baseSource.Substring(0, bodyStart)
+        let suffixTail = baseSource.Substring(bodyEnd)
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, true)
+
+        var previous PrefixBindResult? = nil
+        for edit in edits {
+            let full = prefixHeader + edit + suffixTail
+            let cut = prefixHeader.Length + edit.Length
+            let tree = SyntaxTree.Parse(SourceText.From(full, "target.gs"))
+            let fork = compilation.Fork(baseTree, tree)
+            let fresh = fork.BindPrefix(tree, cut, options)
+            let reused = if previous != nil {
+                fork.BindPrefix(tree, cut, options, previous, CancellationToken.None)
+            } else {
+                fork.BindPrefix(tree, cut, options)
+            }
+            Assert.Equal(DescribeResult(fresh), DescribeResult(reused))
+            previous = reused
+        }
+    }
+
+    private func DescribeResult(result PrefixBindResult) string {
+        let sb = StringBuilder()
+        sb.Append("D=").Append(result.Diagnostics.Length).Append('\n')
+        for d in result.Diagnostics {
+            sb
+                .Append(d.Finality)
+                .Append('|')
+                .Append(d.Reason)
+                .Append('|')
+                .Append(d.Diagnostic.Id)
+                .Append('|')
+                .Append(d.Diagnostic.Severity)
+                .Append('|')
+                .Append(d.Diagnostic.Location.Span.Start)
+                .Append(':')
+                .Append(d.Diagnostic.Location.Span.Length)
+                .Append('|')
+                .Append(d.Diagnostic.Message)
+                .Append('\n')
+        }
+        sb.Append("O=").Append(result.OpenConstructs.Length).Append('\n')
+        for o in result.OpenConstructs {
+            sb
+                .Append(o.Kind)
+                .Append('|')
+                .Append(o.Symbol?.Name ?? "")
+                .Append('|')
+                .Append(o.ExpectedType?.Name ?? "")
+                .Append('\n')
+        }
+        sb.Append("S=").Append(result.Scope.Length).Append('\n')
+        for s in result.Scope.OrderBy((sym Symbol) -> sym.Name, StringComparer.Ordinal) {
+            sb.Append(s.Kind).Append(':').Append(s.Name).Append('\n')
+        }
+        return sb.ToString()
+    }
+}

@@ -273,10 +273,7 @@ class BoundProgram {
     /// the whole-program analyses (ADR-0227 D4, issue #6128). A member that no body bind produced,
     /// such as a P/Invoke stub or a rich anonymous plan's method, has no entry. `null` for a
     /// program that a pass other than (cref:Binder.BindProgram(BoundGlobalScope, ReferenceResolver?)) built.
-    internal prop BodyDiagnostics System
-        .Collections
-        .Concurrent
-        .ConcurrentDictionary[FunctionSymbol, ImmutableArray[Diagnostic]]? {
+    internal prop BodyDiagnostics IReadOnlyDictionary[FunctionSymbol, ImmutableArray[Diagnostic]]? {
         get;
         init;
     }
@@ -291,6 +288,17 @@ class BoundProgram {
         init {
             orderedFunctions = Lazy[ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]]](() -> value)
         }
+    }
+
+    internal prop OrderedFunctionsFactory() -> ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]] {
+        init {
+            orderedFunctions = Lazy[ImmutableArray[KeyValuePair[FunctionSymbol, BoundBlockStatement]]](value)
+        }
+    }
+
+    internal prop DeltaSnapshot IncrementalDeltaSnapshot? {
+        get;
+        init;
     }
 
     /// Gets the synthesized or explicit entry-point function for this program,
@@ -414,10 +422,7 @@ class BoundProgram {
 
     /// Gets the failed-call records collected while binding each member body when
     /// (cref:Compilation.Compilation.RecordMemberGroups) is enabled, keyed by member (#6269).
-    internal prop BodyFailedCalls System
-        .Collections
-        .Concurrent
-        .ConcurrentDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]? {
+    internal prop BodyFailedCalls IReadOnlyDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]? {
         get;
         init;
     }

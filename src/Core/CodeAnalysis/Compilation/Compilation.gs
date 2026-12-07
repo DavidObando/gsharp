@@ -77,12 +77,19 @@ open class Compilation : IDisposable {
     private var symbolOverlay SymbolMemberOverlay?
     private var forkBaseCompilation Compilation?
     private var forkBaseProgram BoundProgram?
+    private var reusedBaseProgram BoundProgram?
+    private var forkOriginScope BoundGlobalScope?
+    private var forkOriginOldTreeByNewTree Dictionary[SyntaxTree, SyntaxTree]?
     private var isForkCompilation bool
+    private var isBodyOnlyReuse bool
+    private var dirtyMembersOnly bool
     // Set when a non-retiring fork shares this compilation's symbol graph; prevents later
     // ReplaceSyntaxTree calls from mutating shared symbols in place (#6269).
     private var sharedWithForks bool
     private var dirtyBodyMembers ImmutableHashSet[FunctionSymbol]?
     private var identifierBodyIndex IdentifierBodyIndex?
+
+    internal prop CurrentSymbolOverlay SymbolMemberOverlay? -> Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
 
     /// Initializes a new instance of the (cref:Compilation) class.
     /// @param syntaxTrees The syntax trees.
@@ -139,9 +146,14 @@ open class Compilation : IDisposable {
             dirtyBodyMembers = nil
             Volatile.Write[SymbolMemberOverlay?](&this.symbolOverlay, nil)
             Volatile.Write[BoundProgram?](&this.forkBaseProgram, nil)
+            Volatile.Write[BoundProgram?](&this.reusedBaseProgram, nil)
             Volatile.Write[Compilation?](&this.forkBaseCompilation, nil)
+            Volatile.Write[BoundGlobalScope?](&this.forkOriginScope, nil)
+            forkOriginOldTreeByNewTree = nil
             Volatile.Write[IdentifierBodyIndex?](&this.identifierBodyIndex, nil)
             isForkCompilation = false
+            isBodyOnlyReuse = false
+            dirtyMembersOnly = false
             Volatile.Write[DiagnosticSuppressionMap?](&this.diagnosticSuppressions, nil)
             Volatile.Write[DiagnosticList?](&this.declarationDiagnostics, nil)
             Volatile.Write[DiagnosticList?](&this.bodyDiagnostics, nil)
@@ -631,7 +643,8 @@ open class Compilation : IDisposable {
             let generation = Volatile.Read(&this.bindingGeneration)
             // The declaration bind takes the gate itself, so it must finish before this thread holds it.
             let declarations = GetGlobalScope(cancellationToken)
-            var baseProgram BoundProgram? = Volatile.Read[BoundProgram?](&this.forkBaseProgram)
+            var baseProgram BoundProgram? = Volatile.Read[BoundProgram?](&this.forkBaseProgram) ??
+                Volatile.Read[BoundProgram?](&this.reusedBaseProgram)
             if isForkCompilation && baseProgram == nil {
                 if Volatile.Read[Compilation?](&this.forkBaseCompilation) is {} baseComp {
                     baseProgram = baseComp.TryGetBoundProgramForFork(cancellationToken)
@@ -667,7 +680,9 @@ open class Compilation : IDisposable {
                         baseProgram,
                         dirtyBodyMembers,
                         isForkCompilation,
-                        reuseCounter
+                        reuseCounter,
+                        IsBodyOnlyDelta: isBodyOnlyReuse,
+                        DirtyMembersOnly: dirtyMembersOnly
                     ),
                     WorkBudget
                 )
@@ -684,6 +699,7 @@ open class Compilation : IDisposable {
                 Diagnostic.StampPhase(bp.Diagnostics, DiagnosticPhase.Body)
                 Volatile.Write[BoundProgram?](&this.boundProgram, bp)
                 Volatile.Write[BoundProgram?](&this.forkBaseProgram, nil)
+                Volatile.Write[BoundProgram?](&this.reusedBaseProgram, nil)
                 Volatile.Write[Compilation?](&this.forkBaseCompilation, nil)
                 return bp
             } finally {
@@ -980,14 +996,30 @@ open class Compilation : IDisposable {
         using let overlayScope = EnterSymbolOverlay()
         let documentationDiagnostics = DiagnosticBag()
         using let documentationValidationPhase = CompilationMeasurements.BeginPhase("documentation.validation")
-        DocumentationValidator.ValidateActive(
-            SyntaxTrees,
-            program.Functions.Keys.ToImmutableArray(),
-            program.Structs,
-            documentationDiagnostics,
-            WarnOnMissingDocumentation,
-            ConditionalCompilation
-        )
+        if (PublishedGlobalScope ?? ReusedGlobalScope) is {} activeScope && !activeScope.HasNativeProtocols {
+            DocumentationValidator.ValidateActiveIncremental(
+                SyntaxTrees,
+                if isBodyOnlyReuse {
+                    DirtyBodyTrees
+                } else {
+                    default(ImmutableHashSet[SyntaxTree]?)
+                },
+                activeScope,
+                program,
+                documentationDiagnostics,
+                WarnOnMissingDocumentation,
+                ConditionalCompilation
+            )
+        } else {
+            DocumentationValidator.ValidateActive(
+                SyntaxTrees,
+                program.Functions.Keys.ToImmutableArray(),
+                program.Structs,
+                documentationDiagnostics,
+                WarnOnMissingDocumentation,
+                ConditionalCompilation
+            )
+        }
         // #6177: documentation comments are checked with the declarations.
         Diagnostic.StampPhase(documentationDiagnostics.ToImmutableArray(), DiagnosticPhase.Declaration)
         return documentationDiagnostics
@@ -1015,7 +1047,17 @@ open class Compilation : IDisposable {
     /// @param oldTree A tree of this compilation.
     /// @param newTree The tree that replaces it.
     /// @returns The successor compilation.
-    func ReplaceSyntaxTree(oldTree SyntaxTree, newTree SyntaxTree) Compilation {
+    func ReplaceSyntaxTree(oldTree SyntaxTree, newTree SyntaxTree) Compilation -> ReplaceSyntaxTreeCore(
+        oldTree,
+        newTree,
+        allowPartialInPlaceRepoint: false
+    )
+
+    private func ReplaceSyntaxTreeCore(
+        oldTree SyntaxTree,
+        newTree SyntaxTree,
+        allowPartialInPlaceRepoint bool
+    ) Compilation {
         ThrowIfDisposed()
         ArgumentNullException.ThrowIfNull(oldTree, paramName: "oldTree")
         ArgumentNullException.ThrowIfNull(newTree, paramName: "newTree")
@@ -1030,6 +1072,8 @@ open class Compilation : IDisposable {
         buildGate.Wait()
         var declarationsForFork BoundGlobalScope? = nil
         var shouldTryForkReuse = false
+        var originScopeForChainedFork BoundGlobalScope? = nil
+        var originOldTreeForChainedFork SyntaxTree? = nil
         var immediateMiss IncrementalReuseReport? = nil
         try {
             if Submission != nil {
@@ -1066,7 +1110,8 @@ open class Compilation : IDisposable {
                 if !isForkCompilation && !sharedWithForks && IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(
                     declarations,
                     oldTree,
-                    newTree
+                    newTree,
+                    allowPartialTypes: allowPartialInPlaceRepoint
                 ) {
                     successor.ReusedGlobalScope = declarations
                     // The successor shares this compilation's mutable symbols, so one gate must order
@@ -1079,6 +1124,8 @@ open class Compilation : IDisposable {
                         dirty = pending.Remove(oldTree).Add(newTree)
                     }
                     successor.DirtyBodyTrees = dirty
+                    successor.isBodyOnlyReuse = true
+                    successor.reusedBaseProgram = boundProgram ?? Volatile.Read[BoundProgram?](&this.reusedBaseProgram)
                     successor.incrementalReuse = IncrementalReuseReport(
                         IncrementalReuseKind.BodyOnlyReuse,
                         IncrementalReuseMissReason.None,
@@ -1101,6 +1148,14 @@ open class Compilation : IDisposable {
                     sharedWithForks = true
                     declarationsForFork = declarations
                     shouldTryForkReuse = true
+                } else if isBodyOnlyReuse && Volatile.Read[BoundGlobalScope?](
+                    &this.forkOriginScope
+                ) is {} savedOriginScope &&
+                    forkOriginOldTreeByNewTree is {} savedOriginMap &&
+                    savedOriginMap.Count == 1 &&
+                    savedOriginMap.TryGetValue(oldTree, out var savedOriginOldTree) {
+                    originScopeForChainedFork = savedOriginScope
+                    originOldTreeForChainedFork = savedOriginOldTree
                 } else {
                     immediateMiss = IncrementalReuseReport(
                         IncrementalReuseKind.FullRebind,
@@ -1124,6 +1179,8 @@ open class Compilation : IDisposable {
                 ImmutableArray.Create(oldTree),
                 ImmutableArray.Create(newTree)
             )
+        } else if originScopeForChainedFork != nil && originOldTreeForChainedFork != nil {
+            ApplyForkPlanFromOrigin(successor, originScopeForChainedFork, originOldTreeForChainedFork, newTree)
         }
         return successor
     }
@@ -1283,12 +1340,52 @@ open class Compilation : IDisposable {
         let plan = IncrementalForkPlanner.TryPlan(this, baseScope, oldTrees, newTrees)
         if plan.Succeeded {
             successor.isForkCompilation = true
+            successor.isBodyOnlyReuse = plan.Report.Kind == IncrementalReuseKind.BodyOnlyReuse
             successor.ReusedGlobalScope = plan.ForkGlobalScope
             successor.symbolOverlay = plan.Overlay
             successor.DirtyBodyTrees = plan.DirtyTrees
             successor.dirtyBodyMembers = plan.DirtyMembers
             successor.forkBaseCompilation = this
             successor.forkBaseProgram = PublishedBoundProgram
+            if plan.Report.Kind == IncrementalReuseKind.BodyOnlyReuse && baseScope != nil {
+                successor.forkOriginScope = baseScope
+                let originMap = Dictionary[SyntaxTree, SyntaxTree](oldTrees.Length, ReferenceEqualityComparer.Instance)
+                for var i = 0; i < oldTrees.Length; i++ {
+                    originMap[newTrees[i]] = oldTrees[i]
+                }
+                successor.forkOriginOldTreeByNewTree = originMap
+            }
+        }
+        successor.incrementalReuse = plan.Report
+    }
+
+    /// Re-plans a single-level body-only fork directly from the unmutated origin scope (#6426).
+    private func ApplyForkPlanFromOrigin(
+        successor Compilation,
+        originScope BoundGlobalScope,
+        originOldTree SyntaxTree,
+        newTree SyntaxTree
+    ) {
+        using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
+        let plan = IncrementalForkPlanner.TryPlanBodyOnlyFromOrigin(
+            originScope,
+            References,
+            ImmutableArray.Create(originOldTree),
+            ImmutableArray.Create(newTree)
+        )
+        if plan.Succeeded {
+            successor.isForkCompilation = true
+            successor.isBodyOnlyReuse = true
+            successor.ReusedGlobalScope = plan.ForkGlobalScope
+            successor.symbolOverlay = plan.Overlay
+            successor.DirtyBodyTrees = plan.DirtyTrees
+            successor.dirtyBodyMembers = plan.DirtyMembers
+            successor.forkBaseCompilation = this
+            successor.forkBaseProgram = PublishedBoundProgram
+            successor.forkOriginScope = originScope
+            let originMap = Dictionary[SyntaxTree, SyntaxTree](1, ReferenceEqualityComparer.Instance)
+            originMap[newTree] = originOldTree
+            successor.forkOriginOldTreeByNewTree = originMap
         }
         successor.incrementalReuse = plan.Report
     }
@@ -1478,31 +1575,55 @@ open class Compilation : IDisposable {
         )
         var successor Compilation
         if previous != nil && CanReusePrefixBind(previous, index, options) {
+            let prevComp = previous.Compilation
+            let prevProgram = prevComp.PublishedBoundProgram
+            let prevScope = prevComp.PublishedGlobalScope ?? prevComp.ReusedGlobalScope
+            let prevBodySpans = Binder.SnapshotPrefixBodySpans(
+                prevScope,
+                previous.SyntaxTree,
+                prevComp.CurrentSymbolOverlay,
+                prevProgram
+            )
             // The successor reuses the previous declarations when the prefix trees differ only in
             // member bodies, and binds from scratch otherwise.
-            successor = previous.Compilation.ReplaceSyntaxTree(previous.SyntaxTree, prefixTree)
-            // Both prefix trees have the host's text, so a member body that did not change has the same
-            // spans and the same diagnostics: the body cache can serve it. The open body changed, so its
-            // hash misses and it binds again. Fork compilations (#6269) reuse base bodies directly by
-            // `DirtyBodyTrees` without content hashing, so they must keep `prefixTree` dirty.
-            if !successor.isForkCompilation && successor.ReusedGlobalScope != nil && object.ReferenceEquals(
-                previous.SyntaxTree.Text,
-                prefixTree.Text
-            ) &&
-                successor.DirtyBodyTrees is {} dirty {
-                successor.DirtyBodyTrees = dirty.Remove(prefixTree)
+            successor = prevComp.ReplaceSyntaxTreeCore(
+                previous.SyntaxTree,
+                prefixTree,
+                allowPartialInPlaceRepoint: true
+            )
+            if successor.isBodyOnlyReuse && successor.ReusedGlobalScope is {} reusedScope && prevProgram != nil {
+                if Binder.ComputeDirtyPrefixMembers(
+                    reusedScope,
+                    previous.SyntaxTree,
+                    prefixTree,
+                    prevBodySpans,
+                    successor.CurrentSymbolOverlay,
+                    prevProgram,
+                    RecordMemberGroups
+                ) is {} dirtyMembers {
+                    successor.dirtyBodyMembers = dirtyMembers
+                    successor.dirtyMembersOnly = true
+                }
             }
-            // A chain keeps a body cache, so that the next cut can reuse the bodies of this one. A bind
-            // without a previous result does not pay for one.
-            if !successor.IncrementalBodyReuse {
-                successor.IncrementalBodyReuse = true
+            // Fallback for chains that cannot use the delta program snapshot (e.g. native protocols):
+            // keep the legacy body-cache reuse path intact.
+            if successor.reusedBaseProgram == nil && successor.forkBaseProgram == nil {
+                if !successor.isForkCompilation && successor.ReusedGlobalScope != nil && object.ReferenceEquals(
+                    previous.SyntaxTree.Text,
+                    prefixTree.Text
+                ) &&
+                    successor.DirtyBodyTrees is {} dirty {
+                    successor.DirtyBodyTrees = dirty.Remove(prefixTree)
+                }
+                if !successor.IncrementalBodyReuse {
+                    successor.IncrementalBodyReuse = true
+                }
             }
         } else {
             successor = CreateSuccessor(SyntaxTrees.SetItem(index, prefixTree), shareBodyCache: false)
         }
         let diagnostics = successor.GetDiagnostics(cancellationToken)
         let classified = ImmutableArray.CreateBuilder[ClassifiedDiagnostic](diagnostics.Length)
-        let model = successor.GetSemanticModel(prefixTree)
         let classifier = PrefixDiagnosticClassifier(
             this,
             tree,
@@ -1514,14 +1635,28 @@ open class Compilation : IDisposable {
         for diagnostic in diagnostics {
             classified.Add(classifier.Classify(diagnostic))
         }
+        var model SemanticModel? = nil
+        let getModel = () -> {
+            if model == nil {
+                model = successor.GetSemanticModel(prefixTree)
+            }
+            return model
+        }
         let openConstructs = ImmutableArray.CreateBuilder[OpenConstruct]()
         for token in prefixCut.SealedTokens {
-            if GetOpenConstruct(prefixTree, model, token, cancellationToken) is {} construct {
+            if GetOpenConstruct(
+                successor,
+                prefixTree,
+                getModel,
+                token,
+                allowFastLookup: !options.IncludeScope,
+                cancellationToken
+            ) is {} construct {
                 openConstructs.Add(construct)
             }
         }
         let symbolsInScope = if options.IncludeScope {
-            model.LookupSymbols(cut, cancellationToken: cancellationToken)
+            getModel().LookupSymbols(cut, cancellationToken: cancellationToken)
         } else {
             ImmutableArray[Symbol].Empty
         }
@@ -1598,9 +1733,11 @@ open class Compilation : IDisposable {
 
     // ADR-0225: the construct that a sealed token closes. A body of a declaration reports the declaration.
     private func GetOpenConstruct(
+        prefixCompilation Compilation,
         prefixTree SyntaxTree,
-        model SemanticModel,
+        getModel() -> SemanticModel,
         token SyntaxToken,
+        allowFastLookup bool,
         cancellationToken CancellationToken
     ) OpenConstruct? {
         var owner = prefixTree.GetParent(token)
@@ -1609,6 +1746,7 @@ open class Compilation : IDisposable {
         }
         if owner is BlockStatementSyntax && prefixTree.GetParent(owner) is {} parent {
             if parent is FunctionLiteralExpressionSyntax || parent is LambdaExpressionSyntax {
+                let model = getModel()
                 // The semantic model does not index a function literal. A literal that initializes a local
                 // gets its function and return type from the bound declaration; another literal gets neither.
                 var literalReturn TypeSymbol? = nil
@@ -1626,17 +1764,124 @@ open class Compilation : IDisposable {
                 }
                 return OpenConstruct(parent.Kind, literalFunction, literalReturn)
             }
-            if model.GetDeclaredSymbol(parent, cancellationToken) != nil {
-                owner = parent
+            if allowFastLookup &&
+                TryLookupOpenConstructSymbolFast(
+                prefixCompilation,
+                prefixTree,
+                parent,
+                cancellationToken,
+                out var fastParentSymbol
+            ) {
+                if fastParentSymbol != nil {
+                    let parentExpectedType = if fastParentSymbol is FunctionSymbol parentFn {
+                        parentFn.Type
+                    } else {
+                        default(TypeSymbol?)
+                    }
+                    return OpenConstruct(parent.Kind, fastParentSymbol, parentExpectedType)
+                }
+            } else if getModel().GetDeclaredSymbol(parent, cancellationToken) is {} parentSymbol {
+                let parentExpectedType = if parentSymbol is FunctionSymbol parentFn {
+                    parentFn.Type
+                } else {
+                    default(TypeSymbol?)
+                }
+                return OpenConstruct(parent.Kind, parentSymbol, parentExpectedType)
             }
         }
-        let symbol = model.GetDeclaredSymbol(owner, cancellationToken)
+        var symbol Symbol?
+        if allowFastLookup &&
+            TryLookupOpenConstructSymbolFast(
+            prefixCompilation,
+            prefixTree,
+            owner,
+            cancellationToken,
+            out var fastOwnerSymbol
+        ) {
+            symbol = fastOwnerSymbol
+        } else {
+            symbol = getModel().GetDeclaredSymbol(owner, cancellationToken)
+        }
         let expectedType = if symbol is FunctionSymbol function {
             function.Type
         } else {
             default(TypeSymbol?)
         }
         return OpenConstruct(owner.Kind, symbol, expectedType)
+    }
+
+    // Resolves the declared symbol for a member or type declaration in [`prefixTree`](paramref) without
+    // building a full SemanticModel index when `IncludeScope` is false (#6426).
+    private func TryLookupOpenConstructSymbolFast(
+        prefixCompilation Compilation,
+        prefixTree SyntaxTree,
+        node SyntaxNode,
+        cancellationToken CancellationToken,
+        out symbol Symbol?
+    ) bool {
+        symbol = nil
+        if !(
+            node is FunctionDeclarationSyntax or
+                StructDeclarationSyntax or
+                InterfaceDeclarationSyntax or
+                ConstructorDeclarationSyntax or
+                DeinitDeclarationSyntax or
+                PropertyDeclarationSyntax
+        ) {
+            return false
+        }
+        if !prefixCompilation.IsActive(node) {
+            return true
+        }
+        let declarations = prefixCompilation.GetGlobalScope(cancellationToken)
+        let treeIndex = declarations.GetOrBuildTreeIndex()
+        let members = declarations.GetTreeMembers(prefixTree)
+        using let overlayScope = prefixCompilation.EnterSymbolOverlay()
+        if node is FunctionDeclarationSyntax fnDecl {
+            for fn in members.Functions {
+                if object.ReferenceEquals(fn.Declaration, fnDecl) {
+                    symbol = prefixCompilation.MaterializeSymbolForCaller(fn)
+                    return true
+                }
+            }
+            return true
+        }
+        if node is StructDeclarationSyntax structDecl {
+            if treeIndex.TryGetStructForPart(structDecl, out var structSym) && structSym != nil {
+                symbol = prefixCompilation.MaterializeSymbolForCaller(structSym)
+                return true
+            }
+            for s in members.Structs {
+                if s.Declaration is {} decl &&
+                    (
+                    object.ReferenceEquals(decl, structDecl) || object.ReferenceEquals(
+                        decl.Identifier,
+                        structDecl.Identifier
+                    )
+                ) {
+                    symbol = prefixCompilation.MaterializeSymbolForCaller(s)
+                    return true
+                }
+            }
+            return false
+        }
+        if node is InterfaceDeclarationSyntax ifaceDecl {
+            if treeIndex.TryGetInterfaceForPart(ifaceDecl, out var ifaceSym) && ifaceSym != nil {
+                symbol = prefixCompilation.MaterializeSymbolForCaller(ifaceSym)
+                return true
+            }
+            for i in members.Interfaces {
+                if object.ReferenceEquals(i.Declaration, ifaceDecl) || object.ReferenceEquals(
+                    i.Declaration.Identifier,
+                    ifaceDecl.Identifier
+                ) {
+                    symbol = prefixCompilation.MaterializeSymbolForCaller(i)
+                    return true
+                }
+            }
+            return false
+        }
+        return false
     }
 
     // Builds a compilation over [`trees`](paramref) with this compilation's options (ADR-0212 §8).
@@ -1682,9 +1927,22 @@ open class Compilation : IDisposable {
     /// reports exactly what gsc does. Errors are never suppressed.
     /// @param diagnostics Diagnostics produced for this compilation.
     /// @returns The diagnostics that remain visible.
-    func ApplySourceSuppressions(diagnostics ImmutableArray[Diagnostic]) ImmutableArray[
-        Diagnostic
-    ] -> DiagnosticSuppressions.FilterCompilerDiagnostics(diagnostics)
+    func ApplySourceSuppressions(diagnostics ImmutableArray[Diagnostic]) ImmutableArray[Diagnostic] {
+        if diagnostics.IsDefaultOrEmpty {
+            return diagnostics
+        }
+        var hasNonError = false
+        for diagnostic in diagnostics {
+            if !diagnostic.IsError {
+                hasNonError = true
+                break
+            }
+        }
+        if !hasNonError {
+            return diagnostics
+        }
+        return DiagnosticSuppressions.FilterCompilerDiagnostics(diagnostics)
+    }
 
     /// Returns a (cref:SemanticModel) answering semantic queries for
     /// [`syntaxTree`](paramref) (ADR-0169). Models are cached per tree;

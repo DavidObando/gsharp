@@ -1,0 +1,902 @@
+// <copyright file="Binder.IncrementalDelta.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.CodeAnalysis.Binding
+
+import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding.Suspension
+import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import System
+import System.Collections.Concurrent
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.Linq
+
+partial class Binder {
+    /// Captures member bind order and per-analyzer diagnostics during a full (cref:BindProgram) (#6426).
+    internal sealed class DeltaSnapshotRecorder {
+        private var nextOrder int32
+        internal let Descriptors Dictionary[FunctionSymbol, MemberBindDescriptor] = Dictionary[
+            FunctionSymbol,
+            MemberBindDescriptor
+        ](ReferenceEqualityComparer.Instance)
+        internal let BodyDiagnosticsByOrder ImmutableSortedDictionary[
+            int32,
+            ImmutableArray[Diagnostic]
+        ].Builder = ImmutableSortedDictionary.CreateBuilder[int32, ImmutableArray[Diagnostic]]()
+        internal let FixedPhaseDiagnosticsByOrder ImmutableSortedDictionary[
+            int32,
+            ImmutableArray[Diagnostic]
+        ].Builder = ImmutableSortedDictionary.CreateBuilder[int32, ImmutableArray[Diagnostic]]()
+        internal let SynthesisMembers HashSet[FunctionSymbol] = HashSet[FunctionSymbol](
+            ReferenceEqualityComparer.Instance
+        )
+        internal var HasNullableSpecializationDuplicates bool
+
+        internal func RecordMember(
+            function FunctionSymbol,
+            kind MemberBindKind,
+            bodyDiagnostics ImmutableArray[Diagnostic],
+            synthesized bool,
+            owner StructSymbol? = nil,
+            constructor ConstructorSymbol? = nil,
+            property PropertySymbol? = nil,
+            ev EventSymbol? = nil,
+            isInferredRichAnonymousReturn bool = false
+        ) {
+            let order = nextOrder
+            nextOrder++
+            Descriptors[function] = MemberBindDescriptor(
+                function,
+                kind,
+                order,
+                owner,
+                constructor,
+                property,
+                ev,
+                isInferredRichAnonymousReturn
+            )
+            if !bodyDiagnostics.IsDefaultOrEmpty {
+                BodyDiagnosticsByOrder[order] = bodyDiagnostics
+                if function.NullableSequenceSpecialization != NullableSequenceSpecializationKind.None {
+                    HasNullableSpecializationDuplicates = true
+                }
+            }
+            if synthesized {
+                SynthesisMembers.Add(function)
+            }
+        }
+
+        internal func RecordFixedPhaseDiagnostics(slice ImmutableArray[Diagnostic]) {
+            let order = nextOrder
+            nextOrder++
+            if !slice.IsDefaultOrEmpty {
+                FixedPhaseDiagnosticsByOrder[order] = slice
+            }
+        }
+
+        internal func Build(
+            topLevelDiagnostics ImmutableArray[Diagnostic],
+            nativeDiagnostics ImmutableArray[Diagnostic],
+            hasAnySuspendingFunction bool,
+            suspensionDiagnostics ImmutableArray[Diagnostic],
+            rendezvousPerBody Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]],
+            managedRefPerBody Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]],
+            managedRefNonBody List[Diagnostic],
+            refStructPerBody Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]],
+            refStructNonBody List[Diagnostic],
+            compilerFeatureDeclDiagnostics ImmutableArray[Diagnostic],
+            recordedBodyFailedCalls ConcurrentDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]?,
+            hasRequiredConstructorPathCheck bool
+        ) IncrementalDeltaSnapshot {
+            let rendezvousByOrder = BuildByOrder(rendezvousPerBody)
+            let managedRefByOrder = BuildByOrder(managedRefPerBody)
+            let refStructByOrder = BuildByOrder(refStructPerBody)
+            let nonEmptyFailedCalls = ImmutableDictionary
+                .CreateBuilder[FunctionSymbol, ImmutableArray[BoundErrorExpression]](ReferenceEqualityComparer.Instance)
+            if recordedBodyFailedCalls != nil {
+                for pair in recordedBodyFailedCalls {
+                    if !pair.Value.IsDefaultOrEmpty {
+                        nonEmptyFailedCalls[pair.Key] = pair.Value
+                    }
+                }
+            }
+            return IncrementalDeltaSnapshot(
+                Descriptors,
+                BodyDiagnosticsByOrder.ToImmutable(),
+                FixedPhaseDiagnosticsByOrder.ToImmutable(),
+                topLevelDiagnostics,
+                nativeDiagnostics,
+                hasAnySuspendingFunction,
+                suspensionDiagnostics,
+                rendezvousByOrder,
+                managedRefByOrder,
+                managedRefNonBody.ToImmutableArray(),
+                refStructByOrder,
+                refStructNonBody.ToImmutableArray(),
+                compilerFeatureDeclDiagnostics,
+                SynthesisMembers.ToImmutableHashSet(ReferenceEqualityComparer.Instance),
+                nonEmptyFailedCalls.ToImmutable(),
+                HasNullableSpecializationDuplicates,
+                hasRequiredConstructorPathCheck
+            )
+        }
+
+        private func BuildByOrder(
+            perBody Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]
+        ) ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]] {
+            if perBody.Count == 0 {
+                return ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]].Empty
+            }
+            let builder = ImmutableSortedDictionary.CreateBuilder[int32, ImmutableArray[Diagnostic]]()
+            for pair in perBody {
+                if !pair.Value.IsDefaultOrEmpty && Descriptors.TryGetValue(pair.Key, out var descriptor) {
+                    builder[descriptor.OrderIndex] = pair.Value
+                }
+            }
+            return builder.ToImmutable()
+        }
+    }
+
+    shared {
+        /// Snapshots the body spans of [`tree`](paramref)'s body functions before an in-place repoint (#6426).
+        internal func SnapshotPrefixBodySpans(
+            globalScope BoundGlobalScope?,
+            tree SyntaxTree,
+            overlay SymbolMemberOverlay?,
+            program BoundProgram?
+        ) Dictionary[FunctionSymbol, TextSpan]? {
+            if globalScope == nil || program == nil {
+                return nil
+            }
+            let delta = program.DeltaSnapshot
+            if delta == nil {
+                return nil
+            }
+            let treeMembers = globalScope.GetTreeMembers(tree)
+            let spans = Dictionary[FunctionSymbol, TextSpan](
+                treeMembers.BodyFunctions.Length,
+                ReferenceEqualityComparer.Instance
+            )
+            using let overlayScope = SymbolMemberOverlayContext.Enter(overlay)
+            for member in treeMembers.BodyFunctions {
+                if !delta.Descriptors.TryGetValue(member, out var descriptor) {
+                    return nil
+                }
+                if descriptor.GetCurrentBodySyntax() is {} body {
+                    spans[member] = body.Span
+                }
+            }
+            return spans
+        }
+
+        /// Computes the minimal set of dirty body functions inside an edited prefix tree (#6426).
+        /// Returns `null` if exact per-member filtering cannot be applied safely.
+        internal func ComputeDirtyPrefixMembers(
+            globalScope BoundGlobalScope,
+            previousTree SyntaxTree,
+            newTree SyntaxTree,
+            previousBodySpans Dictionary[FunctionSymbol, TextSpan]?,
+            newOverlay SymbolMemberOverlay?,
+            previousProgram BoundProgram?,
+            recordMemberGroups bool
+        ) ImmutableHashSet[FunctionSymbol]? {
+            if previousProgram == nil || previousBodySpans == nil {
+                return nil
+            }
+            let prevDelta = previousProgram.DeltaSnapshot
+            if prevDelta == nil {
+                return nil
+            }
+            if previousTree.Text == nil || newTree.Text == nil {
+                return nil
+            }
+            let treeMembers = globalScope.GetTreeMembers(newTree)
+            let prevCut = previousTree.Prefix
+            let newCut = newTree.Prefix
+            let sameSourceText = object.ReferenceEquals(previousTree.Text, newTree.Text)
+            if !treeMembers.StaticInitializerStructs.IsDefaultOrEmpty {
+                if !StaticInitializersUnchanged(previousTree, newTree, prevCut, newCut, sameSourceText, prevDelta) {
+                    return nil
+                }
+            }
+            let dirty = ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
+
+            using let overlayScope = SymbolMemberOverlayContext.Enter(newOverlay)
+            for member in treeMembers.BodyFunctions {
+                if !prevDelta.Descriptors.TryGetValue(member, out var descriptor) {
+                    return nil
+                }
+                let newBody = descriptor.GetCurrentBodySyntax()
+                if !previousBodySpans.TryGetValue(member, out var prevSpan) ||
+                    newBody == nil ||
+                    !previousProgram.Functions.ContainsKey(member) {
+                    dirty.Add(member)
+                    continue
+                }
+                // Always rebind any body that is open at either the previous or current cut so semantic
+                // queries, open constructs, scope lookups, and provisional-call tracking bind fresh.
+                if IsSpanTouchedByCut(prevSpan, prevCut) || IsOpenOrTouchedByCut(newBody, newCut) {
+                    dirty.Add(member)
+                    continue
+                }
+                // Compare body text directly without allocating substrings.
+                if !HaveSameBodyText(previousTree.Text, prevSpan, newTree.Text, newBody.Span, sameSourceText) {
+                    dirty.Add(member)
+                    continue
+                }
+                // If this unchanged member produced any diagnostic in the previous program, reuse is only
+                // sound when the SourceText reference and exact span are identical (Classifier checks
+                // ReferenceEquals(location.Text, prefixCut.Text)).
+                let sameTextAndSpan = sameSourceText &&
+                    prevSpan.Start == newBody.Span.Start &&
+                    prevSpan.Length == newBody.Span.Length
+                if !sameTextAndSpan && prevDelta.MemberHasAnyDiagnostic(member) {
+                    dirty.Add(member)
+                    continue
+                }
+                if recordMemberGroups && !sameTextAndSpan && prevDelta.NonEmptyFailedCalls.ContainsKey(member) {
+                    dirty.Add(member)
+                    continue
+                }
+            }
+            return dirty.ToImmutable()
+        }
+
+        private func StaticInitializersUnchanged(
+            previousTree SyntaxTree,
+            newTree SyntaxTree,
+            prevCut PrefixCut?,
+            newCut PrefixCut?,
+            sameSourceText bool,
+            prevDelta IncrementalDeltaSnapshot
+        ) bool {
+            let prevBlocks = SyntaxTreeDeclarationScan.Get(previousTree).StaticInitializers
+            let newBlocks = SyntaxTreeDeclarationScan.Get(newTree).StaticInitializers
+            if prevBlocks.Count != newBlocks.Count {
+                return false
+            }
+            for var i = 0; i < prevBlocks.Count; i++ {
+                let prevBody = prevBlocks[i].Body
+                let newBody = newBlocks[i].Body
+                if prevBody == nil || newBody == nil {
+                    if prevBody != nil || newBody != nil {
+                        return false
+                    }
+                    continue
+                }
+                if IsOpenOrTouchedByCut(prevBody, prevCut) || IsOpenOrTouchedByCut(newBody, newCut) {
+                    return false
+                }
+                if !HaveSameBodyText(previousTree.Text, prevBody.Span, newTree.Text, newBody.Span, sameSourceText) {
+                    return false
+                }
+                if (!sameSourceText || prevBody.Span.Start != newBody.Span.Start) &&
+                    !prevDelta.FixedPhaseDiagnosticsByOrder.IsEmpty {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func IsSpanTouchedByCut(span TextSpan, cut PrefixCut?) bool {
+            if cut == nil {
+                return false
+            }
+            return span.End == cut.Cut || (span.Start <= cut.Cut && cut.Cut <= span.End)
+        }
+
+        private func IsOpenOrTouchedByCut(body StatementSyntax, cut PrefixCut?) bool {
+            if cut == nil {
+                return false
+            }
+            let span = body.Span
+            if span.End == cut.Cut || (span.Start <= cut.Cut && cut.Cut <= span.End) {
+                return true
+            }
+            return PrefixBindingContext.IsOpen(body)
+        }
+
+        private func HaveSameBodyText(
+            leftText SourceText,
+            leftSpan TextSpan,
+            rightText SourceText,
+            rightSpan TextSpan,
+            sameText bool
+        ) bool {
+            if leftSpan.Length != rightSpan.Length {
+                return false
+            }
+            if sameText && leftSpan.Start == rightSpan.Start {
+                return true
+            }
+            let len = leftSpan.Length
+            let leftStart = leftSpan.Start
+            let rightStart = rightSpan.Start
+            for var i = 0; i < len; i++ {
+                if leftText[leftStart + i] != rightText[rightStart + i] {
+                    return false
+                }
+            }
+            return true
+        }
+
+        /// Fast O(dirty members) body-only delta bind over [`bodyOptions`](paramref)'s base program (#6426).
+        /// Returns `null` when any precondition fails so (cref:BindProgram) seamlessly runs the full bind.
+        internal func TryBindProgramDelta(
+            globalScope BoundGlobalScope,
+            references ReferenceResolver?,
+            bodyOptions BodyBindingOptions,
+            workBudget CompilationWorkBudget?
+        ) BoundProgram? {
+            if !bodyOptions.IsBodyOnlyDelta || globalScope.HasNativeProtocols {
+                return nil
+            }
+            let baseProgram = bodyOptions.BaseProgram
+            if baseProgram == nil {
+                return nil
+            }
+            let baseDelta = baseProgram.DeltaSnapshot
+            if baseDelta == nil || baseDelta.HasNullableSpecializationDuplicates {
+                return nil
+            }
+            if CallCandidateRecorder.IsEnabled && !baseProgram.RecordedMemberGroups {
+                return nil
+            }
+            // Collect the exact set of dirty members to rebind.
+            let dirtyList = List[MemberBindDescriptor]()
+            let dirtySet = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+            if bodyOptions.DirtyMembersOnly {
+                if bodyOptions.DirtyMembers is {} dirtyMembersOnlySet {
+                    var e = dirtyMembersOnlySet.GetEnumerator()
+                    while e.MoveNext() {
+                        let member = e.Current
+                        if dirtySet.Add(member) {
+                            if !baseDelta.Descriptors.TryGetValue(member, out var descriptor) {
+                                return nil
+                            }
+                            dirtyList.Add(descriptor)
+                        }
+                    }
+                }
+            } else {
+                if bodyOptions.DirtyTrees is {} dirtyTreeSet {
+                    var e = dirtyTreeSet.GetEnumerator()
+                    while e.MoveNext() {
+                        let dirtyTree = e.Current
+                        let members = globalScope.GetTreeMembers(dirtyTree)
+                        if !members.StaticInitializerStructs.IsDefaultOrEmpty {
+                            return nil
+                        }
+                        for member in members.BodyFunctions {
+                            if dirtySet.Add(member) {
+                                if !baseDelta.Descriptors.TryGetValue(member, out var descriptor) {
+                                    return nil
+                                }
+                                dirtyList.Add(descriptor)
+                            }
+                        }
+                    }
+                }
+                if bodyOptions.DirtyMembers is {} dirtyMemberSet {
+                    var e = dirtyMemberSet.GetEnumerator()
+                    while e.MoveNext() {
+                        let member = e.Current
+                        if dirtySet.Add(member) {
+                            if !baseDelta.Descriptors.TryGetValue(member, out var descriptor) {
+                                return nil
+                            }
+                            dirtyList.Add(descriptor)
+                        }
+                    }
+                }
+            }
+
+            // Sort dirty members in deterministic bind order.
+            dirtyList.Sort((a MemberBindDescriptor, b MemberBindDescriptor) -> a.OrderIndex.CompareTo(b.OrderIndex))
+
+            for descriptor in dirtyList {
+                if descriptor.IsInferredRichAnonymousReturn || baseDelta.SynthesisMembers.Contains(
+                    descriptor.Function
+                ) ||
+                    (
+                    baseDelta.HasRequiredConstructorPathCheck && descriptor.Kind == MemberBindKind.ExplicitConstructor
+                ) {
+                    return nil
+                }
+            }
+
+            let parentScope = CreateBodyPassScope(
+                globalScope,
+                references,
+                bodyOptions,
+                recordedBodyDiagnostics: nil,
+                recordedBodyFailedCalls: nil,
+                speculative: false
+            )
+
+            let anonCache = parentScope.GetAnonymousTypeCache()
+            let refDelCache = parentScope.GetSynthesizedRefDelegateCache()
+            let adapterReg = parentScope.GetStructuralAdapterRegistry()
+            let anonBefore = anonCache.Symbols.Count
+            let refDelBefore = refDelCache.Symbols.Count
+            let adapterBefore = adapterReg.Types.Count + adapterReg.MethodBodies.Count
+
+            let reboundBodies = List[KeyValuePair[FunctionSymbol, BoundBlockStatement]](dirtyList.Count)
+            let updatedBodyDiags = List[KeyValuePair[FunctionSymbol, ImmutableArray[Diagnostic]]](dirtyList.Count)
+            let updatedBodyFailedCalls = List[KeyValuePair[FunctionSymbol, ImmutableArray[BoundErrorExpression]]](
+                dirtyList.Count
+            )
+            let bodyDiagsByOrderBuilder = baseDelta.BodyDiagnosticsByOrder.ToBuilder()
+            let nonEmptyFailedCallsBuilder = baseDelta.NonEmptyFailedCalls.ToBuilder()
+            let dirtyOrderByFunction = Dictionary[FunctionSymbol, int32](
+                dirtyList.Count,
+                ReferenceEqualityComparer.Instance
+            )
+            let dirtyDiagsByFunction = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
+                dirtyList.Count,
+                ReferenceEqualityComparer.Instance
+            )
+            var dirtyReportedCompilerFeature = false
+
+            for descriptor in dirtyList {
+                let member = descriptor.Function
+                if member.NullableSequenceSpecialization != NullableSequenceSpecializationKind.None {
+                    return nil
+                }
+                let bodySyntax = descriptor.GetCurrentBodySyntax()
+                if bodySyntax == nil {
+                    return nil
+                }
+                if (
+                    descriptor.Kind == MemberBindKind.TopLevelFunction ||
+                        descriptor.Kind == MemberBindKind.StructMethod ||
+                        descriptor.Kind == MemberBindKind.StructStaticMethod
+                ) &&
+                    HasInferredRichAnonymousReturn(member, parentScope) {
+                    return nil
+                }
+                if descriptor.Kind == MemberBindKind.StructMethod &&
+                    descriptor.Owner != nil &&
+                    parentScope.GetLatestRichAnonymousObjectPlans().TryGetValue(descriptor.Owner!!, out var richPlan) &&
+                    richPlan.MethodBodies.ContainsKey(member) {
+                    return nil
+                }
+
+                let (packageName, blockSyntax, owner, allPathsReturnLocation, convenienceCtor) = ResolveMemberBindArgs(
+                    descriptor,
+                    bodySyntax
+                )
+                let previousPackage = parentScope.SetCurrentDeclaringPackage(packageName)
+                let previousTree = parentScope.SetCurrentReferencingSyntaxTree(bodySyntax.SyntaxTree)
+                var bindResult BodyBindResult
+                var recordedFailedCalls = ImmutableArray[BoundErrorExpression].Empty
+                try {
+                    let bodyFailedCalls = CallCandidateRecorder.BeginBody()
+                    try {
+                        bindResult = BindAndLowerMemberBody(
+                            parentScope,
+                            member,
+                            bodySyntax,
+                            blockSyntax,
+                            owner,
+                            allPathsReturnLocation,
+                            convenienceCtor
+                        )
+                    } finally {
+                        recordedFailedCalls = CallCandidateRecorder.EndBody(bodyFailedCalls)
+                    }
+                } finally {
+                    parentScope.SetCurrentDeclaringPackage(previousPackage)
+                    parentScope.SetCurrentReferencingSyntaxTree(previousTree)
+                }
+
+                // If binding this dirty body synthesized any anonymous type, ref-kind delegate, or structural
+                // adapter, fall back to a full bind so ordinals and emitted metadata stay byte-identical.
+                if anonCache.Symbols.Count > anonBefore ||
+                    refDelCache.Symbols.Count > refDelBefore ||
+                    adapterReg.Types.Count +
+                    adapterReg.MethodBodies.Count > adapterBefore {
+                    return nil
+                }
+
+                SyntaxAnchoringWalker.Anchor(bindResult.Body, member.Declaration)
+                reboundBodies.Add(KeyValuePair[FunctionSymbol, BoundBlockStatement](member, bindResult.Body))
+                updatedBodyDiags.Add(
+                    KeyValuePair[FunctionSymbol, ImmutableArray[Diagnostic]](member, bindResult.Diagnostics)
+                )
+                dirtyOrderByFunction[member] = descriptor.OrderIndex
+                dirtyDiagsByFunction[member] = bindResult.Diagnostics
+                if bindResult.Diagnostics.IsEmpty {
+                    bodyDiagsByOrderBuilder.Remove(descriptor.OrderIndex)
+                } else {
+                    bodyDiagsByOrderBuilder[descriptor.OrderIndex] = bindResult.Diagnostics
+                    for d in bindResult.Diagnostics {
+                        if d.Id == DiagnosticDescriptors.UnsupportedCompilerFeatureRequired.Id {
+                            dirtyReportedCompilerFeature = true
+                        }
+                    }
+                }
+                if CallCandidateRecorder.IsEnabled {
+                    updatedBodyFailedCalls.Add(
+                        KeyValuePair[FunctionSymbol, ImmutableArray[BoundErrorExpression]](member, recordedFailedCalls)
+                    )
+                    if recordedFailedCalls.IsDefaultOrEmpty {
+                        nonEmptyFailedCallsBuilder.Remove(member)
+                    } else {
+                        nonEmptyFailedCallsBuilder[member] = recordedFailedCalls
+                    }
+                }
+                if bodyOptions.Cache != nil && !bodyOptions.IsFork {
+                    bodyOptions.Cache.Store(
+                        member,
+                        bodySyntax,
+                        bindResult.Body,
+                        bindResult.Diagnostics,
+                        recordedFailedCalls
+                    )
+                }
+            }
+
+            // Run incremental whole-program analyses only on the rebound bodies.
+            let deltaSuspensionDiags = ImmutableArray.CreateBuilder[Diagnostic]()
+            let inferenceBinders = Dictionary[FunctionSymbol, Binder]()
+            if !SuspensionInference.TryRunDelta(
+                reboundBodies,
+                globalScope.EntryPoint,
+                parentScope.References,
+                baseDelta.HasAnySuspendingFunction,
+                deltaSuspensionDiags,
+                (container FunctionSymbol, group BoundMethodGroupExpression) -> {
+                    if !inferenceBinders.TryGetValue(container, out var inferenceBinder) {
+                        inferenceBinder = Binder(parentScope, container)
+                        inferenceBinders.Add(container, inferenceBinder)
+                    }
+                    return inferenceBinder.Lambdas.CreateUserMethodGroupAdapter(group)
+                },
+                out var postSuspensionReboundBodies
+            ) {
+                return nil
+            }
+            if deltaSuspensionDiags.Count > 0 {
+                // Any suspension diagnostic in a rebound body is rare; run full bind to keep exact ordering.
+                return nil
+            }
+
+            // RendezvousBatchAnalyzer (per-body pure).
+            let rendezvousByOrderBuilder = baseDelta.RendezvousDiagnosticsByOrder.ToBuilder()
+            for (member, body) in postSuspensionReboundBodies {
+                let order = dirtyOrderByFunction[member]
+                let rvDiags = RendezvousBatchAnalyzer.AnalyzeBody(body)
+                if rvDiags.IsDefaultOrEmpty {
+                    rendezvousByOrderBuilder.Remove(order)
+                } else {
+                    rendezvousByOrderBuilder[order] = rvDiags
+                }
+            }
+
+            // ManagedReferenceSafetyAnalyzer (per-body on dirty members).
+            let managedRefByOrderBuilder = baseDelta.ManagedRefBodyDiagnosticsByOrder.ToBuilder()
+            let dirtyManagedRef = Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]](
+                ReferenceEqualityComparer.Instance
+            )
+            ManagedReferenceSafetyAnalyzer.AnalyzeDeltaBodies(postSuspensionReboundBodies, dirtyManagedRef)
+            if dirtyManagedRef.Count > 0 && !baseDelta.ManagedRefBodyDiagnosticsByOrder.IsEmpty {
+                // Fall back when both unchanged and dirty bodies report managed-ref diagnostics to avoid any
+                // cross-function initializer deduplication drift.
+                return nil
+            }
+            for (member, _) in postSuspensionReboundBodies {
+                let order = dirtyOrderByFunction[member]
+                if dirtyManagedRef.TryGetValue(member, out var mDiags) && !mDiags.IsDefaultOrEmpty {
+                    managedRefByOrderBuilder[order] = mDiags
+                } else {
+                    managedRefByOrderBuilder.Remove(order)
+                }
+            }
+
+            // RefStructAsyncLivenessAnalyzer (per-body on dirty members).
+            let refStructByOrderBuilder = baseDelta.RefStructBodyDiagnosticsByOrder.ToBuilder()
+            for (member, body) in postSuspensionReboundBodies {
+                let order = dirtyOrderByFunction[member]
+                let existingForMember = dirtyDiagsByFunction[member]
+                let livenessDiags = RefStructAsyncLivenessAnalyzer.AnalyzeDeltaBody(
+                    member,
+                    body,
+                    existingForMember,
+                    parentScope.References
+                )
+                if livenessDiags.IsDefaultOrEmpty {
+                    refStructByOrderBuilder.Remove(order)
+                } else {
+                    refStructByOrderBuilder[order] = livenessDiags
+                }
+            }
+
+            // CompilerFeatureRequiredAnalyzer declaration initializers: if a dirty body reported
+            // UnsupportedCompilerFeatureRequired at a location that also exists in decl initializers, fall back.
+            if dirtyReportedCompilerFeature && !baseDelta.CompilerFeatureDeclDiagnostics.IsDefaultOrEmpty {
+                return nil
+            }
+
+            // Replay unchanged members' failed calls when CallCandidateRecorder is enabled.
+            if CallCandidateRecorder.IsEnabled && !baseDelta.NonEmptyFailedCalls.IsEmpty {
+                for pair in baseDelta.NonEmptyFailedCalls {
+                    if !dirtySet.Contains(pair.Key) {
+                        CallCandidateRecorder.ReplayFailedCalls(pair.Value)
+                    }
+                }
+            }
+
+            let updatedBodyDiagsByOrder = bodyDiagsByOrderBuilder.ToImmutable()
+            let updatedRendezvousByOrder = rendezvousByOrderBuilder.ToImmutable()
+            let updatedManagedRefByOrder = managedRefByOrderBuilder.ToImmutable()
+            let updatedRefStructByOrder = refStructByOrderBuilder.ToImmutable()
+            let updatedNonEmptyFailedCalls = nonEmptyFailedCallsBuilder.ToImmutable()
+
+            let finalDiagnostics = AssembleDeltaDiagnostics(
+                updatedBodyDiagsByOrder,
+                baseDelta.FixedPhaseDiagnosticsByOrder,
+                baseDelta.TopLevelDiagnostics,
+                baseDelta.NativeDiagnostics,
+                baseDelta.SuspensionDiagnostics,
+                updatedRendezvousByOrder,
+                updatedManagedRefByOrder,
+                baseDelta.ManagedRefNonBodyDiagnostics,
+                updatedRefStructByOrder,
+                baseDelta.RefStructNonBodyDiagnostics,
+                baseDelta.CompilerFeatureDeclDiagnostics
+            )
+
+            let updatedFunctions = if postSuspensionReboundBodies.Count == 0 {
+                baseProgram.Functions
+            } else {
+                baseProgram.Functions.SetItems(postSuspensionReboundBodies)
+            }
+            let updatedBodyDiagnosticsMap = RootBackedReadOnlyDictionary[
+                FunctionSymbol,
+                ImmutableArray[Diagnostic]
+            ].WithUpdates(baseProgram.BodyDiagnostics, updatedBodyDiags, ReferenceEqualityComparer.Instance)
+            let updatedBodyFailedCallsMap = if CallCandidateRecorder.IsEnabled {
+                RootBackedReadOnlyDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]].WithUpdates(
+                    baseProgram.BodyFailedCalls,
+                    updatedBodyFailedCalls,
+                    ReferenceEqualityComparer.Instance
+                )
+            } else {
+                default(IReadOnlyDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]?)
+            }
+
+            let reusedCount = Math.Max(0, baseDelta.Descriptors.Count - dirtyList.Count)
+            bodyOptions.ReuseCounter?.AddReused(reusedCount)
+            bodyOptions.ReuseCounter?.AddRebound(dirtyList.Count)
+            CompilationMeasurements.Count("bodies.delta-fast-path")
+            if reusedCount > 0 {
+                CompilationMeasurements.Count("bodies.cache-hits", int64(reusedCount))
+                bodyOptions.Cache?.RecordExternalHits(int64(reusedCount))
+            }
+
+            let nextSnapshot = IncrementalDeltaSnapshot(
+                baseDelta.Descriptors,
+                updatedBodyDiagsByOrder,
+                baseDelta.FixedPhaseDiagnosticsByOrder,
+                baseDelta.TopLevelDiagnostics,
+                baseDelta.NativeDiagnostics,
+                baseDelta.HasAnySuspendingFunction,
+                baseDelta.SuspensionDiagnostics,
+                updatedRendezvousByOrder,
+                updatedManagedRefByOrder,
+                baseDelta.ManagedRefNonBodyDiagnostics,
+                updatedRefStructByOrder,
+                baseDelta.RefStructNonBodyDiagnostics,
+                baseDelta.CompilerFeatureDeclDiagnostics,
+                baseDelta.SynthesisMembers,
+                updatedNonEmptyFailedCalls,
+                baseDelta.HasNullableSpecializationDuplicates,
+                baseDelta.HasRequiredConstructorPathCheck
+            )
+
+            let reboundMap = Dictionary[FunctionSymbol, BoundBlockStatement](
+                postSuspensionReboundBodies.Count,
+                ReferenceEqualityComparer.Instance
+            )
+            for pair in postSuspensionReboundBodies {
+                reboundMap[pair.Key] = pair.Value
+            }
+            let lazyOrderedFactory = () -> {
+                if reboundMap.Count == 0 {
+                    return baseProgram.OrderedFunctions
+                }
+                let baseOrdered = baseProgram.OrderedFunctions
+                let builder = ImmutableArray.CreateBuilder[KeyValuePair[FunctionSymbol, BoundBlockStatement]](
+                    baseOrdered.Length
+                )
+                for pair in baseOrdered {
+                    if reboundMap.TryGetValue(pair.Key, out var updatedBody) {
+                        builder.Add(KeyValuePair[FunctionSymbol, BoundBlockStatement](pair.Key, updatedBody))
+                    } else {
+                        builder.Add(pair)
+                    }
+                }
+                return builder.MoveToImmutable()
+            }
+
+            return BoundProgram(
+                globalScope.Package,
+                globalScope.Packages,
+                finalDiagnostics,
+                updatedFunctions,
+                globalScope.EntryPoint,
+                baseProgram.Statement,
+                baseProgram.Structs,
+                baseProgram.Interfaces,
+                baseProgram.Enums,
+                baseProgram.Globals,
+                baseProgram.Delegates
+            ){
+                OrderedFunctionsFactory = lazyOrderedFactory,
+                BodyDiagnostics = updatedBodyDiagnosticsMap,
+                BodyFailedCalls = updatedBodyFailedCallsMap,
+                RecordedMemberGroups = CallCandidateRecorder.IsEnabled,
+                DeltaSnapshot = nextSnapshot,
+                Imports = globalScope.Imports,
+                FriendAssemblies = globalScope.FriendAssemblies,
+                AssemblyAttributes = globalScope.AssemblyAttributes,
+                ModuleAttributes = globalScope.ModuleAttributes,
+                ConsumerAssemblyName = parentScope.ConsumerAssemblyName,
+                HasExplicitConsumerAssemblyName = parentScope.HasExplicitConsumerAssemblyName,
+                NativeProtocols = baseProgram.NativeProtocols
+            }
+        }
+
+        private func ResolveMemberBindArgs(descriptor MemberBindDescriptor, bodySyntax StatementSyntax)(
+            PackageName string?,
+            BlockSyntax BlockStatementSyntax?,
+            Owner StructSymbol?,
+            AllPathsReturnLocation TextLocation?,
+            ConvenienceConstructor ConstructorSymbol?
+        ) {
+            let member = descriptor.Function
+            switch descriptor.Kind {
+                case MemberBindKind.TopLevelFunction {
+                    let decl = member.Declaration!!
+                    let retLoc = if member.Type != TypeSymbol.Void {
+                        decl.Identifier.Location
+                    } else {
+                        default(TextLocation?)
+                    }
+                    return (member.Package?.Name, decl.Body, nil, retLoc, nil)
+                }
+                case MemberBindKind.StructMethod, MemberBindKind.StructStaticMethod {
+                    let decl = member.Declaration!!
+                    let retLoc = if member.Type != TypeSymbol.Void {
+                        decl.Identifier.Location
+                    } else {
+                        default(TextLocation?)
+                    }
+                    return (
+                        descriptor.Owner?.PackageName ?? member.Package?.Name,
+                        decl.Body,
+                        descriptor.Owner,
+                        retLoc,
+                        nil
+                    )
+                }
+                case MemberBindKind.InterfaceMethod,
+                MemberBindKind.InterfaceStaticMethod,
+                MemberBindKind.InterfacePrivateMethod,
+                MemberBindKind
+                    .InterfaceStaticPrivateMethod {
+                    let decl = member.Declaration!!
+                    let retLoc = if member.Type != TypeSymbol.Void {
+                        decl.Identifier.Location
+                    } else {
+                        default(TextLocation?)
+                    }
+                    return (member.Package?.Name, decl.Body, nil, retLoc, nil)
+                }
+                case MemberBindKind.InterfacePropertyGetter {
+                    let block = cast[BlockStatementSyntax](bodySyntax)
+                    return (member.Package?.Name, block, nil, block.OpenBraceToken.Location, nil)
+                }
+                case MemberBindKind.InterfacePropertySetter {
+                    let block = cast[BlockStatementSyntax](bodySyntax)
+                    return (member.Package?.Name, block, nil, nil, nil)
+                }
+                case MemberBindKind.ExplicitConstructor {
+                    let block = cast[BlockStatementSyntax](bodySyntax)
+                    return (descriptor.Owner?.PackageName, block, descriptor.Owner, nil, descriptor.Constructor)
+                }
+                case MemberBindKind.Deinitializer {
+                    return (descriptor.Owner?.PackageName, nil, descriptor.Owner, nil, nil)
+                }
+                case MemberBindKind.StructPropertyGetter, MemberBindKind.StructStaticPropertyGetter {
+                    let block = cast[BlockStatementSyntax](bodySyntax)
+                    return (descriptor.Owner?.PackageName, nil, descriptor.Owner, block.OpenBraceToken.Location, nil)
+                }
+                default {
+                    return (descriptor.Owner?.PackageName, nil, descriptor.Owner, nil, nil)
+                }
+            }
+        }
+
+        private func AssembleDeltaDiagnostics(
+            bodyDiags ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]],
+            fixedPhaseDiags ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]],
+            topLevelDiags ImmutableArray[Diagnostic],
+            nativeDiags ImmutableArray[Diagnostic],
+            suspensionDiags ImmutableArray[Diagnostic],
+            rendezvousDiags ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]],
+            managedRefBodyDiags ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]],
+            managedRefNonBodyDiags ImmutableArray[Diagnostic],
+            refStructBodyDiags ImmutableSortedDictionary[int32, ImmutableArray[Diagnostic]],
+            refStructNonBodyDiags ImmutableArray[Diagnostic],
+            compilerFeatureDeclDiags ImmutableArray[Diagnostic]
+        ) ImmutableArray[Diagnostic] {
+            let builder = ImmutableArray.CreateBuilder[Diagnostic]()
+            // Merge bodyDiags and fixedPhaseDiags in exact ascending OrderIndex order.
+            if fixedPhaseDiags.IsEmpty {
+                for pair in bodyDiags {
+                    builder.AddRange(pair.Value)
+                }
+            } else if bodyDiags.IsEmpty {
+                for pair in fixedPhaseDiags {
+                    builder.AddRange(pair.Value)
+                }
+            } else {
+                let merged = List[KeyValuePair[int32, ImmutableArray[Diagnostic]]](
+                    bodyDiags.Count + fixedPhaseDiags.Count
+                )
+                for pair in bodyDiags {
+                    merged.Add(pair)
+                }
+                for pair in fixedPhaseDiags {
+                    merged.Add(pair)
+                }
+                merged.Sort(
+                    (
+                        a KeyValuePair[int32, ImmutableArray[Diagnostic]],
+                        b KeyValuePair[int32, ImmutableArray[Diagnostic]]
+                    ) -> a
+                        .Key
+                        .CompareTo(b.Key)
+                )
+                for pair in merged {
+                    builder.AddRange(pair.Value)
+                }
+            }
+            if !topLevelDiags.IsDefaultOrEmpty {
+                builder.AddRange(topLevelDiags)
+            }
+            if !nativeDiags.IsDefaultOrEmpty {
+                builder.AddRange(nativeDiags)
+            }
+            if !suspensionDiags.IsDefaultOrEmpty {
+                builder.AddRange(suspensionDiags)
+            }
+            for pair in rendezvousDiags {
+                builder.AddRange(pair.Value)
+            }
+            for pair in managedRefBodyDiags {
+                builder.AddRange(pair.Value)
+            }
+            if !managedRefNonBodyDiags.IsDefaultOrEmpty {
+                builder.AddRange(managedRefNonBodyDiags)
+            }
+            for pair in refStructBodyDiags {
+                builder.AddRange(pair.Value)
+            }
+            if !refStructNonBodyDiags.IsDefaultOrEmpty {
+                builder.AddRange(refStructNonBodyDiags)
+            }
+            if !compilerFeatureDeclDiags.IsDefaultOrEmpty {
+                builder.AddRange(compilerFeatureDeclDiags)
+            }
+            return builder.ToImmutable()
+        }
+    }
+}

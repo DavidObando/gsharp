@@ -168,7 +168,8 @@ internal shared class IncrementalForkPlanner {
         }
 
         let effectiveRefs = baseCompilation.References ?? baseScope.References
-        let hasSuspendingInBase = HasAnySuspendingFunction(baseScope)
+        let treeIndex = baseScope.GetOrBuildTreeIndex()
+        let hasSuspendingInBase = treeIndex.HasAnySuspendingFunction
         let checkSuspensionSyntax = hasSuspendingInBase ||
             (effectiveRefs != nil && ChannelRuntimeBinder(effectiveRefs).IsAvailable)
 
@@ -186,7 +187,11 @@ internal shared class IncrementalForkPlanner {
                     changedTreeCount
                 )
             }
-            if HasConditionalInclusion(oldTree) || HasConditionalInclusion(newTree) {
+            let oldScan = SyntaxTreeDeclarationScan.Get(oldTree)
+            let newScan = SyntaxTreeDeclarationScan.Get(newTree)
+            oldScan.EnsureBodyFacts()
+            newScan.EnsureBodyFacts()
+            if oldScan.HasConditionalInclusion || newScan.HasConditionalInclusion {
                 return Miss(
                     IncrementalReuseMissReason.ConditionalInclusionPresent,
                     "An edited syntax tree contains conditional inclusion annotations.",
@@ -202,29 +207,33 @@ internal shared class IncrementalForkPlanner {
                     changedTreeCount
                 )
             }
-            if ContainsTopLevelStatementsOrRichAnonymous(oldTree) ||
-                ContainsTopLevelStatementsOrRichAnonymous(newTree) {
+            if oldScan.HasTopLevelStatements ||
+                oldScan.HasRichAnonymous ||
+                newScan.HasTopLevelStatements ||
+                newScan.HasRichAnonymous {
                 return Miss(
                     IncrementalReuseMissReason.UnsupportedConstruct,
                     "An edited syntax tree contains top-level statements or rich anonymous objects.",
                     changedTreeCount
                 )
             }
-            if checkSuspensionSyntax && (ContainsSuspensionSyntax(oldTree) || ContainsSuspensionSyntax(newTree)) {
+            if checkSuspensionSyntax && (oldScan.HasSuspensionSyntax || newScan.HasSuspensionSyntax) {
                 return Miss(
                     IncrementalReuseMissReason.SuspensionOrCrossBodyEffectChanged,
                     "An edited syntax tree contains suspension constructs.",
                     changedTreeCount
                 )
             }
-            if ChangesAsyncIteratorYieldClassification(oldTree, newTree) {
+            if oldScan.HasAsyncSequenceYieldFunction || newScan.HasAsyncSequenceYieldFunction {
                 return Miss(
                     IncrementalReuseMissReason.SuspensionOrCrossBodyEffectChanged,
                     "An edited syntax tree changes async-iterator yield classification.",
                     changedTreeCount
                 )
             }
-            if oldTree.Diagnostics.Any((d Diagnostic) -> d.IsError) {
+            let oldBodies = oldScan.OuterBodySpans
+            let newBodies = newScan.OuterBodySpans
+            if HasParseErrorOutsideBodies(oldTree, oldBodies) {
                 return Miss(
                     IncrementalReuseMissReason.DeclarationErrorInEditedTree,
                     "The base syntax tree has parse errors.",
@@ -238,8 +247,6 @@ internal shared class IncrementalForkPlanner {
                     changedTreeCount
                 )
             }
-            let oldBodies = CollectOuterBodySpansInNode(oldTree.Root)
-            let newBodies = CollectOuterBodySpansInNode(newTree.Root)
             let oldSkeleton = IncrementalGlobalScopeReuse.BuildSkeleton(oldTree.Text, oldBodies)
             let newSkeleton = IncrementalGlobalScopeReuse.BuildSkeleton(newTree.Text, newBodies)
             let isBodyOnly = oldBodies.Count == newBodies.Count && string.Equals(
@@ -262,15 +269,132 @@ internal shared class IncrementalForkPlanner {
         }
 
         if allBodyOnly {
-            return BuildBodyOnlyPlan(baseCompilation.SyntaxTrees, baseScope, treePairs)
+            return BuildBodyOnlyPlan(baseScope, treeIndex, treePairs)
         }
         return BuildMemberLevelPlan(baseCompilation, baseScope, effectiveRefs, oldTreeSet, treePairs)
     }
 
+    /// Attempts a single-level body-only fork plan from an existing fork's unmutated origin scope (#6426).
+    internal func TryPlanBodyOnlyFromOrigin(
+        originScope BoundGlobalScope?,
+        references ReferenceResolver?,
+        oldTrees ImmutableArray[SyntaxTree],
+        newTrees ImmutableArray[SyntaxTree]
+    ) IncrementalForkPlan {
+        let changedTreeCount = oldTrees.Length
+        if originScope == nil || originScope.ConditionalCompilation == nil {
+            return Miss(
+                IncrementalReuseMissReason.BaseNotBound,
+                "The base compilation has no bound global scope.",
+                changedTreeCount
+            )
+        }
+        if originScope.Previous != nil || originScope.HasNativeProtocols {
+            return Miss(
+                IncrementalReuseMissReason.NativeProtocolsPresent,
+                "Compilations with native protocols bind from scratch.",
+                changedTreeCount
+            )
+        }
+        let effectiveRefs = references ?? originScope.References
+        let treeIndex = originScope.GetOrBuildTreeIndex()
+        let hasSuspendingInBase = treeIndex.HasAnySuspendingFunction
+        let checkSuspensionSyntax = hasSuspendingInBase ||
+            (effectiveRefs != nil && ChannelRuntimeBinder(effectiveRefs).IsAvailable)
+
+        let treePairs = List[TreePair](changedTreeCount)
+        for var i = 0; i < changedTreeCount; i++ {
+            let oldTree = oldTrees[i]
+            let newTree = newTrees[i]
+            if oldTree.Text == nil || newTree.Text == nil {
+                return Miss(
+                    IncrementalReuseMissReason.UnsupportedConstruct,
+                    "An edited syntax tree has no source text.",
+                    changedTreeCount
+                )
+            }
+            let oldScan = SyntaxTreeDeclarationScan.Get(oldTree)
+            let newScan = SyntaxTreeDeclarationScan.Get(newTree)
+            oldScan.EnsureBodyFacts()
+            newScan.EnsureBodyFacts()
+            if oldScan.HasConditionalInclusion || newScan.HasConditionalInclusion {
+                return Miss(
+                    IncrementalReuseMissReason.ConditionalInclusionPresent,
+                    "An edited syntax tree contains conditional inclusion annotations.",
+                    changedTreeCount
+                )
+            }
+            let ccDiag = DiagnosticBag()
+            originScope.ConditionalCompilation!!.Validate(newTree, ccDiag)
+            if ccDiag.Any((d Diagnostic) -> d.IsError) {
+                return Miss(
+                    IncrementalReuseMissReason.ConditionalInclusionPresent,
+                    "An edited syntax tree has conditional compilation errors.",
+                    changedTreeCount
+                )
+            }
+            if oldScan.HasTopLevelStatements ||
+                oldScan.HasRichAnonymous ||
+                newScan.HasTopLevelStatements ||
+                newScan.HasRichAnonymous {
+                return Miss(
+                    IncrementalReuseMissReason.UnsupportedConstruct,
+                    "An edited syntax tree contains top-level statements or rich anonymous objects.",
+                    changedTreeCount
+                )
+            }
+            if checkSuspensionSyntax && (oldScan.HasSuspensionSyntax || newScan.HasSuspensionSyntax) {
+                return Miss(
+                    IncrementalReuseMissReason.SuspensionOrCrossBodyEffectChanged,
+                    "An edited syntax tree contains suspension constructs.",
+                    changedTreeCount
+                )
+            }
+            if oldScan.HasAsyncSequenceYieldFunction || newScan.HasAsyncSequenceYieldFunction {
+                return Miss(
+                    IncrementalReuseMissReason.SuspensionOrCrossBodyEffectChanged,
+                    "An edited syntax tree changes async-iterator yield classification.",
+                    changedTreeCount
+                )
+            }
+            let oldBodies = oldScan.OuterBodySpans
+            let newBodies = newScan.OuterBodySpans
+            if HasParseErrorOutsideBodies(oldTree, oldBodies) {
+                return Miss(
+                    IncrementalReuseMissReason.DeclarationErrorInEditedTree,
+                    "The base syntax tree has parse errors.",
+                    changedTreeCount
+                )
+            }
+            if HasDeclarationErrorInScope(originScope, oldTree) {
+                return Miss(
+                    IncrementalReuseMissReason.DeclarationErrorInEditedTree,
+                    "The base syntax tree contributed a declaration-level error.",
+                    changedTreeCount
+                )
+            }
+            let oldSkeleton = IncrementalGlobalScopeReuse.BuildSkeleton(oldTree.Text, oldBodies)
+            let newSkeleton = IncrementalGlobalScopeReuse.BuildSkeleton(newTree.Text, newBodies)
+            if oldBodies.Count != newBodies.Count || !string.Equals(
+                oldSkeleton,
+                newSkeleton,
+                StringComparison.Ordinal
+            ) {
+                return Miss(
+                    IncrementalReuseMissReason.OverlayMappingFailed,
+                    "Declaration skeleton changed across chained fork replacement.",
+                    changedTreeCount
+                )
+            }
+            treePairs.Add(TreePair(oldTree, newTree, oldBodies, newBodies, isBodyOnly: true))
+        }
+        return BuildBodyOnlyPlan(originScope, treeIndex, treePairs)
+    }
+
     // ---- Path 1: Non-mutating body-only fork (#6269) ----
     private func BuildBodyOnlyPlan(
-        baseTrees ImmutableArray[SyntaxTree],
         baseScope BoundGlobalScope,
+        treeIndex GlobalScopeTreeIndex,
         treePairs List[TreePair]
     ) IncrementalForkPlan {
         let syntaxMap = Dictionary[SyntaxNode, SyntaxNode](ReferenceEqualityComparer.Instance)
@@ -291,27 +415,32 @@ internal shared class IncrementalForkPlanner {
             List[(OldPart InterfaceDeclarationSyntax, NewPart InterfaceDeclarationSyntax)]
         ](ReferenceEqualityComparer.Instance)
         let spanMapsByOldTree = Dictionary[SyntaxTree, BodyGapSpanMap](ReferenceEqualityComparer.Instance)
-
-        let structLookup = BuildStructPartLookup(baseTrees, baseScope)
-        let interfaceLookup = BuildInterfacePartLookup(baseTrees, baseScope)
+        let treeAliases = Dictionary[SyntaxTree, SyntaxTree](treePairs.Count, ReferenceEqualityComparer.Instance)
 
         for pair in treePairs {
             let oldTree = pair.OldTree
             let newTree = pair.NewTree
+            treeAliases[newTree] = oldTree
             spanMapsByOldTree[oldTree] = BodyGapSpanMap(pair.OldBodies, pair.NewBodies)
 
-            if !TryBuildPositionalMap[ImportSyntax](oldTree, newTree, out var importMap) ||
-                !TryBuildPositionalMap[FunctionDeclarationSyntax](oldTree, newTree, out var functionMap) ||
-                !TryBuildPositionalMap[StructDeclarationSyntax](oldTree, newTree, out var structMap) ||
-                !TryBuildPositionalMap[InterfaceDeclarationSyntax](oldTree, newTree, out var interfaceMap) ||
-                !TryBuildPositionalMap[ConstructorDeclarationSyntax](oldTree, newTree, out var constructorMap) ||
-                !TryBuildPositionalMap[DeinitDeclarationSyntax](oldTree, newTree, out var deinitMap) ||
-                !TryBuildPositionalMap[FieldDeclarationSyntax](oldTree, newTree, out var fieldMap) ||
-                !TryBuildPositionalMap[PropertyDeclarationSyntax](oldTree, newTree, out var propertyMap) ||
-                !TryBuildPositionalMap[EventDeclarationSyntax](oldTree, newTree, out var eventMap) ||
-                !TryBuildPositionalMap[EnumDeclarationSyntax](oldTree, newTree, out var enumMap) ||
-                !TryBuildPositionalMap[DelegateDeclarationSyntax](oldTree, newTree, out var delegateMap) ||
-                !TryBuildPositionalMap[TypeAliasDeclarationSyntax](oldTree, newTree, out var typeAliasMap) {
+            let oldScan = SyntaxTreeDeclarationScan.Get(oldTree)
+            let newScan = SyntaxTreeDeclarationScan.Get(newTree)
+            if !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Imports, newScan.Imports, out var importMap) ||
+                !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Functions, newScan.Functions, out var functionMap) ||
+                !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Structs, newScan.Structs, out var structMap) ||
+                !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Interfaces, newScan.Interfaces, out var interfaceMap) ||
+                !SyntaxTreeDeclarationScan.TryBuildMap(
+                oldScan.Constructors,
+                newScan.Constructors,
+                out var constructorMap
+            ) ||
+                !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Deinits, newScan.Deinits, out var deinitMap) ||
+                !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Fields, newScan.Fields, out var fieldMap) ||
+                !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Properties, newScan.Properties, out var propertyMap) ||
+                !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Events, newScan.Events, out var eventMap) ||
+                !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Enums, newScan.Enums, out var enumMap) ||
+                !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.Delegates, newScan.Delegates, out var delegateMap) ||
+                !SyntaxTreeDeclarationScan.TryBuildMap(oldScan.TypeAliases, newScan.TypeAliases, out var typeAliasMap) {
                 return Miss(
                     IncrementalReuseMissReason.OverlayMappingFailed,
                     "Declaration counts differed across body-only trees.",
@@ -320,7 +449,7 @@ internal shared class IncrementalForkPlanner {
             }
 
             if !MapBodyOnlyTreeSymbols(
-                baseScope,
+                treeIndex,
                 oldTree,
                 importMap,
                 functionMap,
@@ -334,8 +463,6 @@ internal shared class IncrementalForkPlanner {
                 enumMap,
                 delegateMap,
                 typeAliasMap,
-                structLookup,
-                interfaceLookup,
                 syntaxMap,
                 propertyAccessors,
                 eventAccessors,
@@ -373,6 +500,7 @@ internal shared class IncrementalForkPlanner {
             Dictionary[StructSymbol, StructMethodOverlay](ReferenceEqualityComparer.Instance)
         )
         let forkScope = baseScope.CreateForkCopy(relocatedDiags, baseScope.Functions, baseScope.FailedCalls)
+        forkScope.AttachSharedTreeIndex(treeIndex, treeAliases)
         let dirtyTrees = treePairs.Select((p TreePair) -> p.NewTree).ToImmutableHashSet(
             ReferenceEqualityComparer.Instance
         )
@@ -2059,7 +2187,7 @@ internal shared class IncrementalForkPlanner {
 
     // ---- Body-only symbol mapping helpers ----
     private func MapBodyOnlyTreeSymbols(
-        baseScope BoundGlobalScope,
+        treeIndex GlobalScopeTreeIndex,
         oldTree SyntaxTree,
         importMap Dictionary[ImportSyntax, ImportSyntax],
         functionMap Dictionary[FunctionDeclarationSyntax, FunctionDeclarationSyntax],
@@ -2073,8 +2201,6 @@ internal shared class IncrementalForkPlanner {
         enumMap Dictionary[EnumDeclarationSyntax, EnumDeclarationSyntax],
         delegateMap Dictionary[DelegateDeclarationSyntax, DelegateDeclarationSyntax],
         typeAliasMap Dictionary[TypeAliasDeclarationSyntax, TypeAliasDeclarationSyntax],
-        structLookup Dictionary[StructDeclarationSyntax, StructSymbol],
-        interfaceLookup Dictionary[InterfaceDeclarationSyntax, InterfaceSymbol],
         syntaxMap Dictionary[SyntaxNode, SyntaxNode],
         propertyAccessors Dictionary[PropertySymbol, (BlockStatementSyntax?, BlockStatementSyntax?)],
         eventAccessors Dictionary[EventSymbol, (BlockStatementSyntax?, BlockStatementSyntax?, BlockStatementSyntax?)],
@@ -2087,7 +2213,8 @@ internal shared class IncrementalForkPlanner {
             List[(OldPart InterfaceDeclarationSyntax, NewPart InterfaceDeclarationSyntax)]
         ]
     ) bool {
-        for imp in baseScope.Imports {
+        let members = treeIndex.GetMembers(oldTree)
+        for imp in members.Imports {
             if imp.Declaration is {} decl && object.ReferenceEquals(decl.SyntaxTree, oldTree) {
                 if !importMap.TryGetValue(decl, out var updated) {
                     return false
@@ -2095,7 +2222,7 @@ internal shared class IncrementalForkPlanner {
                 syntaxMap[decl] = updated
             }
         }
-        for fn in EnumerateAllFunctions(baseScope) {
+        for fn in members.Functions {
             if fn.Declaration is {} decl && object.ReferenceEquals(decl.SyntaxTree, oldTree) {
                 if !functionMap.TryGetValue(decl, out var updated) {
                     return false
@@ -2107,7 +2234,7 @@ internal shared class IncrementalForkPlanner {
         for pair in structMap {
             let oldPart = pair.Key
             let newPart = pair.Value
-            if !structLookup.TryGetValue(oldPart, out var structSym) {
+            if !treeIndex.TryGetStructForPart(oldPart, out var structSym) || structSym == nil {
                 continue
             }
             if structSym.Declaration is {} baseDecl {
@@ -2132,7 +2259,7 @@ internal shared class IncrementalForkPlanner {
         for pair in interfaceMap {
             let oldPart = pair.Key
             let newPart = pair.Value
-            if !interfaceLookup.TryGetValue(oldPart, out var ifaceSym) {
+            if !treeIndex.TryGetInterfaceForPart(oldPart, out var ifaceSym) || ifaceSym == nil {
                 continue
             }
             if ifaceSym.Declaration.PartialPartLocations.Length > 1 {
@@ -2145,7 +2272,7 @@ internal shared class IncrementalForkPlanner {
                 syntaxMap[ifaceSym.Declaration] = newPart
             }
         }
-        for enumSym in baseScope.Enums {
+        for enumSym in members.Enums {
             if object.ReferenceEquals(enumSym.Declaration.SyntaxTree, oldTree) {
                 if !enumMap.TryGetValue(enumSym.Declaration, out var updated) {
                     return false
@@ -2153,7 +2280,7 @@ internal shared class IncrementalForkPlanner {
                 syntaxMap[enumSym.Declaration] = updated
             }
         }
-        for delSym in baseScope.Delegates {
+        for delSym in members.Delegates {
             if delSym.Declaration is {} decl && object.ReferenceEquals(decl.SyntaxTree, oldTree) {
                 if !delegateMap.TryGetValue(decl, out var updated) {
                     return false
@@ -2162,7 +2289,7 @@ internal shared class IncrementalForkPlanner {
                 MapParameterSyntaxes(delSym.Parameters, updated.Parameters, nil, syntaxMap)
             }
         }
-        for aliasSym in baseScope.DeclaredTypeAliases {
+        for aliasSym in members.TypeAliases {
             if aliasSym.Declaration is {} decl && object.ReferenceEquals(decl.SyntaxTree, oldTree) {
                 if !typeAliasMap.TryGetValue(decl, out var updated) {
                     return false
@@ -2170,7 +2297,7 @@ internal shared class IncrementalForkPlanner {
                 syntaxMap[decl] = updated
             }
         }
-        for structSym in baseScope.Structs {
+        for structSym in members.MemberBearingStructs {
             for field in structSym.Fields.Concat(structSym.StaticFields).Concat(structSym.ConstFields) {
                 let decl SyntaxNode? = field.Declaration
                 if decl == nil || !object.ReferenceEquals(decl.SyntaxTree, oldTree) {
@@ -2239,7 +2366,7 @@ internal shared class IncrementalForkPlanner {
                 }
             }
         }
-        for ifaceSym in baseScope.Interfaces {
+        for ifaceSym in members.MemberBearingInterfaces {
             for field in ifaceSym.StaticFields.Concat(ifaceSym.ConstFields) {
                 if field.Declaration is FieldDeclarationSyntax fieldDecl && object.ReferenceEquals(
                     fieldDecl.SyntaxTree,
@@ -2601,101 +2728,106 @@ internal shared class IncrementalForkPlanner {
             if structSym.Declaration is not{} oldMerged || parts.Count == 0 {
                 continue
             }
-            let byOldPart = Dictionary[StructDeclarationSyntax, StructDeclarationSyntax](
-                ReferenceEqualityComparer.Instance
-            )
-            let byOldLoc = Dictionary[(string, int32), (NewIdLoc TextLocation, NewExtent TextLocation)]()
-            for (oldPart, newPart) in parts {
-                byOldPart[oldPart] = newPart
-                if oldPart.Identifier is {} oldId && newPart.Identifier is {} newId {
-                    let key = (oldId.Location.FileName ?? string.Empty, oldId.Span.Start)
-                    byOldLoc[key] = (newId.Location, newPart.Location)
-                }
-            }
-            var newPrimaryTree = oldMerged.SyntaxTree
-            var newPrimaryIdentifier = oldMerged.Identifier
-            for (oldPart, newPart) in parts {
-                if object.ReferenceEquals(oldMerged.SyntaxTree, oldPart.SyntaxTree) &&
-                    oldMerged.Identifier is {} mergedId &&
-                    oldPart.Identifier is {} partId &&
-                    mergedId.Span.Start == partId.Span.Start {
-                    newPrimaryTree = newPart.SyntaxTree
-                    newPrimaryIdentifier = newPart.Identifier
-                    break
-                }
-            }
-            let updatedPartLocations = ImmutableArray.CreateBuilder[TextLocation](oldMerged.PartialPartLocations.Length)
-            let updatedPartExtents = ImmutableArray.CreateBuilder[TextLocation](oldMerged.PartialPartExtents.Length)
-            for var i = 0; i < oldMerged.PartialPartLocations.Length; i++ {
-                let loc = oldMerged.PartialPartLocations[i]
-                let key = (loc.FileName ?? string.Empty, loc.Span.Start)
-                if byOldLoc.TryGetValue(key, out var replacement) {
-                    updatedPartLocations.Add(replacement.NewIdLoc)
-                    if i < oldMerged.PartialPartExtents.Length {
-                        updatedPartExtents.Add(replacement.NewExtent)
-                    }
-                } else {
-                    updatedPartLocations.Add(loc)
-                    if i < oldMerged.PartialPartExtents.Length {
-                        updatedPartExtents.Add(oldMerged.PartialPartExtents[i])
-                    }
-                }
-            }
-            let updatedDocSource = if oldMerged.DocumentationSource is {} docSource && byOldPart.TryGetValue(
-                docSource,
-                out var newDocSource
-            ) {
-                newDocSource
-            } else {
-                oldMerged.DocumentationSource
-            }
-            let updatedSharedBlock = UpdateMergedSharedBlock(oldMerged.SharedBlock, parts)
-            let updatedMerged = StructDeclarationSyntax(
-                newPrimaryTree,
-                oldMerged.AccessibilityModifier,
-                oldMerged.TypeKeyword,
-                newPrimaryIdentifier,
-                oldMerged.DataKeyword,
-                oldMerged.InlineKeyword,
-                oldMerged.OpenModifier,
-                oldMerged.StructKeyword,
-                oldMerged.PrimaryConstructorOpenParenthesisToken,
-                oldMerged.PrimaryConstructorParameters,
-                oldMerged.PrimaryConstructorCloseParenthesisToken,
-                oldMerged.BaseColonToken,
-                oldMerged.BaseTypeIdentifier,
-                oldMerged.AdditionalBaseTypeIdentifiers,
-                oldMerged.OpenBraceToken,
-                oldMerged.Fields,
-                oldMerged.Properties,
-                oldMerged.Events,
-                oldMerged.Methods,
-                oldMerged.CloseBraceToken
-            ){
-                BaseTypeClauses = oldMerged.BaseTypeClauses,
-                SharedBlock = updatedSharedBlock,
-                BaseConstructorOpenParenthesisToken = oldMerged.BaseConstructorOpenParenthesisToken,
-                BaseConstructorArguments = oldMerged.BaseConstructorArguments,
-                BaseConstructorCloseParenthesisToken = oldMerged.BaseConstructorCloseParenthesisToken,
-                Constructors = oldMerged.Constructors,
-                Deinitializer = oldMerged.Deinitializer,
-                NestedTypes = oldMerged.NestedTypes,
-                TypeParameterList = oldMerged.TypeParameterList,
-                RefModifier = oldMerged.RefModifier,
-                AbstractModifier = oldMerged.AbstractModifier,
-                SharedModifier = oldMerged.SharedModifier,
-                SharedInitializers = oldMerged.SharedInitializers,
-                UnsafeModifier = oldMerged.UnsafeModifier,
-                PartialModifier = oldMerged.PartialModifier,
-                SealedKeyword = oldMerged.SealedKeyword,
-                PartialPartLocations = updatedPartLocations.MoveToImmutable(),
-                PartialPartExtents = updatedPartExtents.ToImmutable(),
-                PartialTypeParameterLists = oldMerged.PartialTypeParameterLists,
-                DocumentationSource = updatedDocSource
-            }
-            updatedMerged.WithAnnotations(oldMerged.Annotations)
-            syntaxMap[oldMerged] = updatedMerged
+            syntaxMap[oldMerged] = BuildUpdatedPartialStructDeclaration(oldMerged, parts)
         }
+    }
+
+    internal func BuildUpdatedPartialStructDeclaration(
+        oldMerged StructDeclarationSyntax,
+        parts List[(OldPart StructDeclarationSyntax, NewPart StructDeclarationSyntax)]
+    ) StructDeclarationSyntax {
+        let byOldPart = Dictionary[StructDeclarationSyntax, StructDeclarationSyntax](ReferenceEqualityComparer.Instance)
+        let byOldLoc = Dictionary[(string, int32), (NewIdLoc TextLocation, NewExtent TextLocation)]()
+        for (oldPart, newPart) in parts {
+            byOldPart[oldPart] = newPart
+            if oldPart.Identifier is {} oldId && newPart.Identifier is {} newId {
+                let key = (oldId.Location.FileName ?? string.Empty, oldId.Span.Start)
+                byOldLoc[key] = (newId.Location, newPart.Location)
+            }
+        }
+        var newPrimaryTree = oldMerged.SyntaxTree
+        var newPrimaryIdentifier = oldMerged.Identifier
+        for (oldPart, newPart) in parts {
+            if object.ReferenceEquals(oldMerged.SyntaxTree, oldPart.SyntaxTree) &&
+                oldMerged.Identifier is {} mergedId &&
+                oldPart.Identifier is {} partId &&
+                mergedId.Span.Start == partId.Span.Start {
+                newPrimaryTree = newPart.SyntaxTree
+                newPrimaryIdentifier = newPart.Identifier
+                break
+            }
+        }
+        let updatedPartLocations = ImmutableArray.CreateBuilder[TextLocation](oldMerged.PartialPartLocations.Length)
+        let updatedPartExtents = ImmutableArray.CreateBuilder[TextLocation](oldMerged.PartialPartExtents.Length)
+        for var i = 0; i < oldMerged.PartialPartLocations.Length; i++ {
+            let loc = oldMerged.PartialPartLocations[i]
+            let key = (loc.FileName ?? string.Empty, loc.Span.Start)
+            if byOldLoc.TryGetValue(key, out var replacement) {
+                updatedPartLocations.Add(replacement.NewIdLoc)
+                if i < oldMerged.PartialPartExtents.Length {
+                    updatedPartExtents.Add(replacement.NewExtent)
+                }
+            } else {
+                updatedPartLocations.Add(loc)
+                if i < oldMerged.PartialPartExtents.Length {
+                    updatedPartExtents.Add(oldMerged.PartialPartExtents[i])
+                }
+            }
+        }
+        let updatedDocSource = if oldMerged.DocumentationSource is {} docSource && byOldPart.TryGetValue(
+            docSource,
+            out var newDocSource
+        ) {
+            newDocSource
+        } else {
+            oldMerged.DocumentationSource
+        }
+        let updatedSharedBlock = UpdateMergedSharedBlock(oldMerged.SharedBlock, parts)
+        let updatedMerged = StructDeclarationSyntax(
+            newPrimaryTree,
+            oldMerged.AccessibilityModifier,
+            oldMerged.TypeKeyword,
+            newPrimaryIdentifier,
+            oldMerged.DataKeyword,
+            oldMerged.InlineKeyword,
+            oldMerged.OpenModifier,
+            oldMerged.StructKeyword,
+            oldMerged.PrimaryConstructorOpenParenthesisToken,
+            oldMerged.PrimaryConstructorParameters,
+            oldMerged.PrimaryConstructorCloseParenthesisToken,
+            oldMerged.BaseColonToken,
+            oldMerged.BaseTypeIdentifier,
+            oldMerged.AdditionalBaseTypeIdentifiers,
+            oldMerged.OpenBraceToken,
+            oldMerged.Fields,
+            oldMerged.Properties,
+            oldMerged.Events,
+            oldMerged.Methods,
+            oldMerged.CloseBraceToken
+        ){
+            BaseTypeClauses = oldMerged.BaseTypeClauses,
+            SharedBlock = updatedSharedBlock,
+            BaseConstructorOpenParenthesisToken = oldMerged.BaseConstructorOpenParenthesisToken,
+            BaseConstructorArguments = oldMerged.BaseConstructorArguments,
+            BaseConstructorCloseParenthesisToken = oldMerged.BaseConstructorCloseParenthesisToken,
+            Constructors = oldMerged.Constructors,
+            Deinitializer = oldMerged.Deinitializer,
+            NestedTypes = oldMerged.NestedTypes,
+            TypeParameterList = oldMerged.TypeParameterList,
+            RefModifier = oldMerged.RefModifier,
+            AbstractModifier = oldMerged.AbstractModifier,
+            SharedModifier = oldMerged.SharedModifier,
+            SharedInitializers = oldMerged.SharedInitializers,
+            UnsafeModifier = oldMerged.UnsafeModifier,
+            PartialModifier = oldMerged.PartialModifier,
+            SealedKeyword = oldMerged.SealedKeyword,
+            PartialPartLocations = updatedPartLocations.MoveToImmutable(),
+            PartialPartExtents = updatedPartExtents.ToImmutable(),
+            PartialTypeParameterLists = oldMerged.PartialTypeParameterLists,
+            DocumentationSource = updatedDocSource
+        }
+        updatedMerged.WithAnnotations(oldMerged.Annotations)
+        return updatedMerged
     }
 
     private func UpdateMergedSharedBlock(
@@ -2757,76 +2889,83 @@ internal shared class IncrementalForkPlanner {
             if parts.Count == 0 {
                 continue
             }
-            let byOldPart = Dictionary[InterfaceDeclarationSyntax, InterfaceDeclarationSyntax](
-                ReferenceEqualityComparer.Instance
-            )
-            let byOldLoc = Dictionary[(string, int32), (NewIdLoc TextLocation, NewExtent TextLocation)]()
-            for (oldPart, newPart) in parts {
-                byOldPart[oldPart] = newPart
-                let key = (oldPart.Identifier.Location.FileName ?? string.Empty, oldPart.Identifier.Span.Start)
-                byOldLoc[key] = (newPart.Identifier.Location, newPart.Location)
-            }
-            var newPrimaryTree = oldMerged.SyntaxTree
-            var newPrimaryIdentifier = oldMerged.Identifier
-            for (oldPart, newPart) in parts {
-                if object.ReferenceEquals(oldMerged.SyntaxTree, oldPart.SyntaxTree) &&
-                    oldMerged.Identifier.Span.Start == oldPart.Identifier.Span.Start {
-                    newPrimaryTree = newPart.SyntaxTree
-                    newPrimaryIdentifier = newPart.Identifier
-                    break
-                }
-            }
-            let updatedPartLocations = ImmutableArray.CreateBuilder[TextLocation](oldMerged.PartialPartLocations.Length)
-            let updatedPartExtents = ImmutableArray.CreateBuilder[TextLocation](oldMerged.PartialPartExtents.Length)
-            for var i = 0; i < oldMerged.PartialPartLocations.Length; i++ {
-                let loc = oldMerged.PartialPartLocations[i]
-                let key = (loc.FileName ?? string.Empty, loc.Span.Start)
-                if byOldLoc.TryGetValue(key, out var replacement) {
-                    updatedPartLocations.Add(replacement.NewIdLoc)
-                    if i < oldMerged.PartialPartExtents.Length {
-                        updatedPartExtents.Add(replacement.NewExtent)
-                    }
-                } else {
-                    updatedPartLocations.Add(loc)
-                    if i < oldMerged.PartialPartExtents.Length {
-                        updatedPartExtents.Add(oldMerged.PartialPartExtents[i])
-                    }
-                }
-            }
-            let updatedDocSource = if oldMerged.DocumentationSource is {} docSource && byOldPart.TryGetValue(
-                docSource,
-                out var newDocSource
-            ) {
-                newDocSource
-            } else {
-                oldMerged.DocumentationSource
-            }
-            let updatedMerged = InterfaceDeclarationSyntax(
-                newPrimaryTree,
-                oldMerged.AccessibilityModifier,
-                oldMerged.TypeKeyword,
-                newPrimaryIdentifier,
-                oldMerged.TypeParameterList,
-                oldMerged.SealedKeyword,
-                oldMerged.InterfaceKeyword,
-                oldMerged.OpenBraceToken,
-                oldMerged.Properties,
-                oldMerged.Events,
-                oldMerged.Methods,
-                oldMerged.CloseBraceToken
-            ){
-                BaseColonToken = oldMerged.BaseColonToken,
-                BaseTypeClauses = oldMerged.BaseTypeClauses,
-                StaticFields = oldMerged.StaticFields,
-                PartialModifier = oldMerged.PartialModifier,
-                PartialPartLocations = updatedPartLocations.MoveToImmutable(),
-                PartialPartExtents = updatedPartExtents.ToImmutable(),
-                PartialTypeParameterLists = oldMerged.PartialTypeParameterLists,
-                DocumentationSource = updatedDocSource
-            }
-            updatedMerged.WithAnnotations(oldMerged.Annotations)
-            syntaxMap[oldMerged] = updatedMerged
+            syntaxMap[oldMerged] = BuildUpdatedPartialInterfaceDeclaration(oldMerged, parts)
         }
+    }
+
+    internal func BuildUpdatedPartialInterfaceDeclaration(
+        oldMerged InterfaceDeclarationSyntax,
+        parts List[(OldPart InterfaceDeclarationSyntax, NewPart InterfaceDeclarationSyntax)]
+    ) InterfaceDeclarationSyntax {
+        let byOldPart = Dictionary[InterfaceDeclarationSyntax, InterfaceDeclarationSyntax](
+            ReferenceEqualityComparer.Instance
+        )
+        let byOldLoc = Dictionary[(string, int32), (NewIdLoc TextLocation, NewExtent TextLocation)]()
+        for (oldPart, newPart) in parts {
+            byOldPart[oldPart] = newPart
+            let key = (oldPart.Identifier.Location.FileName ?? string.Empty, oldPart.Identifier.Span.Start)
+            byOldLoc[key] = (newPart.Identifier.Location, newPart.Location)
+        }
+        var newPrimaryTree = oldMerged.SyntaxTree
+        var newPrimaryIdentifier = oldMerged.Identifier
+        for (oldPart, newPart) in parts {
+            if object.ReferenceEquals(oldMerged.SyntaxTree, oldPart.SyntaxTree) &&
+                oldMerged.Identifier.Span.Start == oldPart.Identifier.Span.Start {
+                newPrimaryTree = newPart.SyntaxTree
+                newPrimaryIdentifier = newPart.Identifier
+                break
+            }
+        }
+        let updatedPartLocations = ImmutableArray.CreateBuilder[TextLocation](oldMerged.PartialPartLocations.Length)
+        let updatedPartExtents = ImmutableArray.CreateBuilder[TextLocation](oldMerged.PartialPartExtents.Length)
+        for var i = 0; i < oldMerged.PartialPartLocations.Length; i++ {
+            let loc = oldMerged.PartialPartLocations[i]
+            let key = (loc.FileName ?? string.Empty, loc.Span.Start)
+            if byOldLoc.TryGetValue(key, out var replacement) {
+                updatedPartLocations.Add(replacement.NewIdLoc)
+                if i < oldMerged.PartialPartExtents.Length {
+                    updatedPartExtents.Add(replacement.NewExtent)
+                }
+            } else {
+                updatedPartLocations.Add(loc)
+                if i < oldMerged.PartialPartExtents.Length {
+                    updatedPartExtents.Add(oldMerged.PartialPartExtents[i])
+                }
+            }
+        }
+        let updatedDocSource = if oldMerged.DocumentationSource is {} docSource && byOldPart.TryGetValue(
+            docSource,
+            out var newDocSource
+        ) {
+            newDocSource
+        } else {
+            oldMerged.DocumentationSource
+        }
+        let updatedMerged = InterfaceDeclarationSyntax(
+            newPrimaryTree,
+            oldMerged.AccessibilityModifier,
+            oldMerged.TypeKeyword,
+            newPrimaryIdentifier,
+            oldMerged.TypeParameterList,
+            oldMerged.SealedKeyword,
+            oldMerged.InterfaceKeyword,
+            oldMerged.OpenBraceToken,
+            oldMerged.Properties,
+            oldMerged.Events,
+            oldMerged.Methods,
+            oldMerged.CloseBraceToken
+        ){
+            BaseColonToken = oldMerged.BaseColonToken,
+            BaseTypeClauses = oldMerged.BaseTypeClauses,
+            StaticFields = oldMerged.StaticFields,
+            PartialModifier = oldMerged.PartialModifier,
+            PartialPartLocations = updatedPartLocations.MoveToImmutable(),
+            PartialPartExtents = updatedPartExtents.ToImmutable(),
+            PartialTypeParameterLists = oldMerged.PartialTypeParameterLists,
+            DocumentationSource = updatedDocSource
+        }
+        updatedMerged.WithAnnotations(oldMerged.Annotations)
+        return updatedMerged
     }
 
     // ---- Diagnostic relocation for declaration-level warnings (#6269) ----
@@ -3243,6 +3382,20 @@ internal shared class IncrementalForkPlanner {
                 }
                 case staticInit is StaticInitializerBlockSyntax when staticInit.Body != nil {
                     raw.Add(staticInit.Body.Span)
+                }
+            }
+        }
+        // ADR-0225 D6.6 / #6426: the open body of a prefix tree ends at the cut. Extend its span across
+        // the text removed after the cut so successive cuts in one body produce identical skeletons.
+        if root.SyntaxTree.Prefix is {} prefixCut {
+            let removedEnd = if prefixCut.Remainder == PrefixRemainder.Nothing || !prefixCut.HasKeptText {
+                root.SyntaxTree.Text.Length
+            } else {
+                prefixCut.KeptStart
+            }
+            for var i = 0; i < raw.Count; i++ {
+                if raw[i].End == prefixCut.Cut && removedEnd > prefixCut.Cut {
+                    raw[i] = TextSpan.FromBounds(raw[i].Start, removedEnd)
                 }
             }
         }

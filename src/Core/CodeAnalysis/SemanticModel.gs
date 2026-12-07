@@ -1042,6 +1042,145 @@ partial class SemanticModel {
             return built
         }
 
+        private func BuildSingleTreePartitionForPrefix(
+            compilation Compilation,
+            tree SyntaxTree,
+            program BoundProgram,
+            globalScope BoundGlobalScope
+        ) CompilationTreePartition {
+            let treeIndex = globalScope.GetOrBuildTreeIndex()
+            let members = globalScope.GetTreeMembers(tree)
+            let bucket = TreeBucket()
+            let recordSymbol = func (symbol Symbol) {
+                for declaration in symbol.DeclaringSyntaxNodes {
+                    if object.ReferenceEquals(declaration.SyntaxTree, tree) {
+                        bucket.DeclaredBySyntax.Add((declaration, symbol))
+                    }
+                }
+                if symbol is TypeAliasSymbol{Declaration: {} aliasDeclaration} && object.ReferenceEquals(
+                    aliasDeclaration.SyntaxTree,
+                    tree
+                ) {
+                    bucket.DeclaredBySyntax.Add((aliasDeclaration, symbol))
+                }
+                if symbol is EventSymbol{Declaration: {} eventDeclaration} &&
+                    !eventDeclaration.Identifier.IsMissing &&
+                    object.ReferenceEquals(eventDeclaration.Identifier.SyntaxTree, tree) {
+                    bucket.DeclaredBySyntax.Add((eventDeclaration.Identifier, symbol))
+                }
+            }
+            let seenFunctions = HashSet[FunctionSymbol](ReferenceEqualityComparer.Instance)
+            for fn in members.Functions.Concat(members.BodyFunctions) {
+                if seenFunctions.Add(fn) {
+                    recordSymbol(fn)
+                    for p in fn.Parameters {
+                        recordSymbol(p)
+                    }
+                }
+            }
+            for variable in members.Variables {
+                recordSymbol(variable)
+            }
+            for enumSym in members.Enums {
+                recordSymbol(enumSym)
+            }
+            for delSym in members.Delegates {
+                recordSymbol(delSym)
+            }
+            for aliasSym in members.TypeAliases {
+                recordSymbol(aliasSym)
+            }
+            let seenInterfaces = HashSet[InterfaceSymbol](ReferenceEqualityComparer.Instance)
+            for ifaceSym in members.Interfaces.Concat(members.MemberBearingInterfaces) {
+                if seenInterfaces.Add(ifaceSym) {
+                    recordSymbol(ifaceSym)
+                    for prop in ifaceSym.Properties {
+                        recordSymbol(prop)
+                        for p in prop.Parameters {
+                            recordSymbol(p)
+                        }
+                    }
+                    for ev in ifaceSym.Events {
+                        recordSymbol(ev)
+                    }
+                    if ifaceSym.Declaration is {} ifaceDecl && object.ReferenceEquals(
+                        ifaceDecl.Identifier.SyntaxTree,
+                        tree
+                    ) {
+                        bucket.StructsByIdentifier.Add((ifaceDecl.Identifier, ifaceSym))
+                    }
+                }
+            }
+            let seenStructs = HashSet[StructSymbol](ReferenceEqualityComparer.Instance)
+            for structSym in members.Structs.Concat(members.MemberBearingStructs) {
+                if seenStructs.Add(structSym) {
+                    SymbolContainment.AnchorMembers(structSym)
+                    recordSymbol(structSym)
+                    for prop in structSym.Properties.Concat(structSym.StaticProperties) {
+                        recordSymbol(prop)
+                        for p in prop.Parameters {
+                            recordSymbol(p)
+                        }
+                    }
+                    for ev in structSym.Events.Concat(structSym.StaticEvents) {
+                        recordSymbol(ev)
+                    }
+                    if structSym.Declaration is {} structDecl {
+                        if object.ReferenceEquals(structDecl.Identifier.SyntaxTree, tree) {
+                            bucket.StructsByIdentifier.Add((structDecl.Identifier, structSym))
+                        }
+                        if !structSym.StaticInitializerStatements.IsDefaultOrEmpty {
+                            bucket.StaticInitializerStructs.Add(structSym)
+                        }
+                    }
+                }
+            }
+            for imp in members.Imports {
+                if imp.Declaration is {} impDecl && object.ReferenceEquals(impDecl.SyntaxTree, tree) {
+                    bucket.DeclaredBySyntax.Add((impDecl, imp))
+                }
+            }
+            let packagesByName = Dictionary[string, PackageSymbol](StringComparer.Ordinal)
+            for package_ in globalScope.Packages {
+                if package_.Declaration != nil {
+                    packagesByName.TryAdd(package_.Name, package_)
+                }
+            }
+            SemanticModel.RecordTreeTypeClauses(
+                members,
+                tree,
+                (token SyntaxToken, named TypeSymbol) -> bucket.TypeClauseTokens.Add((token, named))
+            )
+            for fn in seenFunctions {
+                if program.Functions.TryGetValue(fn, out var body) {
+                    if body.Syntax is {} bodySyntax && !object.ReferenceEquals(bodySyntax.SyntaxTree, tree) {
+                        continue
+                    }
+                    bucket.Functions.Add((fn, body))
+                }
+            }
+            let unanchoredFunctions = List[(Function FunctionSymbol, Body BoundBlockStatement)]()
+            if globalScope.EntryPoint is {} entry && entry.Declaration == nil && program.Functions.TryGetValue(
+                entry,
+                out var entryBody
+            ) {
+                unanchoredFunctions.Add((entry, entryBody))
+            }
+            let partialStructs = List[StructSymbol](treeIndex.PartialStructs)
+            let partialInterfaces = List[InterfaceSymbol](treeIndex.PartialInterfaces)
+            let trees = Dictionary[SyntaxTree, TreeBucket](1, ReferenceEqualityComparer.Instance)
+            trees.Add(tree, bucket)
+            return CompilationTreePartition(
+                compilation.BindingGeneration,
+                globalScope,
+                packagesByName,
+                trees,
+                unanchoredFunctions,
+                partialStructs,
+                partialInterfaces
+            )
+        }
+
         private func BuildIndex_Locked(
             compilation Compilation,
             tree SyntaxTree,
@@ -1054,7 +1193,11 @@ partial class SemanticModel {
             staticQualifierTypes Dictionary[SyntaxNode, TypeSymbol?]
         ) SemanticModel
             .Index {
-            let partition = GetOrBuildPartition_Locked(compilation, program, globalScope)
+            let partition = if tree.Prefix != nil {
+                BuildSingleTreePartitionForPrefix(compilation, tree, program, globalScope)
+            } else {
+                GetOrBuildPartition_Locked(compilation, program, globalScope)
+            }
             let hasBucket = partition.Trees.TryGetValue(tree, out var bucket)
             let typeClauseTokens = Dictionary[SyntaxToken, TypeSymbol](ReferenceEqualityComparer.Instance)
             let failedCalls = Dictionary[SyntaxNode, BoundErrorExpression](ReferenceEqualityComparer.Instance)
@@ -1145,6 +1288,12 @@ partial class SemanticModel {
             if hasBucket {
                 for declaredStruct in bucket.StaticInitializerStructs {
                     for statement in declaredStruct.StaticInitializerStatements {
+                        if tree.Prefix != nil && statement.Syntax is {} stmtSyntax && !object.ReferenceEquals(
+                            stmtSyntax.SyntaxTree,
+                            tree
+                        ) {
+                            continue
+                        }
                         walker.Visit(statement)
                     }
                 }

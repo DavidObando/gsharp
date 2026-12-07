@@ -140,20 +140,43 @@ internal shared class RendezvousBatchAnalyzer {
         bodies ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder,
         diagnostics ImmutableArray[Diagnostic].Builder
     ) {
-        for body in bodies.Values {
-            let walker = RendezvousBatchAnalyzer.Walker()
-            walker.Visit(body)
-            for (name, location) in walker.Findings {
-                let descriptor = DiagnosticDescriptors.BatchOnRendezvousChannel
-                diagnostics.Add(
-                    Diagnostic(
-                        location,
-                        descriptor.Id,
-                        descriptor.Severity,
-                        string.Format(CultureInfo.InvariantCulture, descriptor.MessageFormat, name)
-                    )
-                )
+        Run(bodies, diagnostics, perBodyDiagnostics: nil)
+    }
+
+    internal func Run(
+        bodies ImmutableDictionary[FunctionSymbol, BoundBlockStatement].Builder,
+        diagnostics ImmutableArray[Diagnostic].Builder,
+        perBodyDiagnostics Dictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?
+    ) {
+        for (function, body) in bodies {
+            let bodyDiags = AnalyzeBody(body)
+            if !bodyDiags.IsDefaultOrEmpty {
+                diagnostics.AddRange(bodyDiags)
+                if perBodyDiagnostics != nil {
+                    perBodyDiagnostics[function] = bodyDiags
+                }
             }
         }
+    }
+
+    internal func AnalyzeBody(body BoundBlockStatement) ImmutableArray[Diagnostic] {
+        let walker = RendezvousBatchAnalyzer.Walker()
+        walker.Visit(body)
+        if walker.Findings.Count == 0 {
+            return ImmutableArray[Diagnostic].Empty
+        }
+        let builder = ImmutableArray.CreateBuilder[Diagnostic](walker.Findings.Count)
+        for (name, location) in walker.Findings {
+            let descriptor = DiagnosticDescriptors.BatchOnRendezvousChannel
+            builder.Add(
+                Diagnostic(
+                    location,
+                    descriptor.Id,
+                    descriptor.Severity,
+                    string.Format(CultureInfo.InvariantCulture, descriptor.MessageFormat, name)
+                )
+            )
+        }
+        return builder.MoveToImmutable()
     }
 }

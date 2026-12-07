@@ -115,6 +115,9 @@ internal class SymbolMemberOverlay {
     private let originalByMaterialized ConcurrentDictionary[Symbol, Symbol] = ConcurrentDictionary[Symbol, Symbol](
         ReferenceEqualityComparer.Instance
     )
+    private let needsTypeMemo Dictionary[TypeSymbol, bool] = Dictionary[TypeSymbol, bool](
+        ReferenceEqualityComparer.Instance
+    )
 
     private sealed class StateMachineBox {
         internal init(value object?) {
@@ -202,6 +205,12 @@ internal class SymbolMemberOverlay {
         return nil
     }
 
+    private func ClearNeedsTypeMemo() {
+        lock materializeGate {
+            needsTypeMemo.Clear()
+        }
+    }
+
     internal func SetStructInstanceMethods(
         structSymbol StructSymbol,
         updatedInstanceMethods ImmutableArray[FunctionSymbol],
@@ -214,6 +223,7 @@ internal class SymbolMemberOverlay {
             fallbackStaticMethods
         }
         structMethods[target] = StructMethodOverlay(updatedInstanceMethods, staticMethods)
+        ClearNeedsTypeMemo()
     }
 
     internal func SetStructStaticMethods(
@@ -228,6 +238,7 @@ internal class SymbolMemberOverlay {
             fallbackInstanceMethods
         }
         structMethods[target] = StructMethodOverlay(instanceMethods, updatedStaticMethods)
+        ClearNeedsTypeMemo()
     }
 
     internal func TryGetStaticInitializerStatements(structSymbol StructSymbol)(
@@ -246,6 +257,7 @@ internal class SymbolMemberOverlay {
         } else {
             statements
         }
+        ClearNeedsTypeMemo()
     }
 
     internal func TryGetStructStaticFieldInitializers(structSymbol StructSymbol)(
@@ -263,6 +275,7 @@ internal class SymbolMemberOverlay {
         initializers ImmutableDictionary[FieldSymbol, BoundExpression]
     ) {
         structStaticFieldInitializers[structSymbol] = initializers
+        ClearNeedsTypeMemo()
     }
 
     internal func TryGetStructInstanceFieldInitializers(structSymbol StructSymbol)(
@@ -280,6 +293,7 @@ internal class SymbolMemberOverlay {
         initializers ImmutableDictionary[FieldSymbol, BoundExpression]
     ) {
         structInstanceFieldInitializers[structSymbol] = initializers
+        ClearNeedsTypeMemo()
     }
 
     internal func TryGetInterfaceStaticFieldInitializers(ifaceSymbol InterfaceSymbol)(
@@ -297,6 +311,7 @@ internal class SymbolMemberOverlay {
         initializers ImmutableDictionary[FieldSymbol, BoundExpression]
     ) {
         interfaceStaticFieldInitializers[ifaceSymbol] = initializers
+        ClearNeedsTypeMemo()
     }
 
     internal func TryGetStateMachineType(function FunctionSymbol)(HasValue bool, Value object?) {
@@ -995,7 +1010,32 @@ internal class SymbolMemberOverlay {
         if type == nil {
             return false
         }
-        let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+        if needsTypeMemo.TryGetValue(type, out var cached) {
+            return cached
+        }
+        if visited == nil {
+            let seen = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+            let result = NeedsTypeMaterializationCore(type, seen)
+            if result {
+                needsTypeMemo[type] = true
+            } else {
+                for visitedType in seen {
+                    needsTypeMemo[visitedType] = false
+                }
+            }
+            return result
+        }
+        let result = NeedsTypeMaterializationCore(type, visited)
+        if result {
+            needsTypeMemo[type] = true
+        }
+        return result
+    }
+
+    private func NeedsTypeMaterializationCore(type TypeSymbol, seen HashSet[TypeSymbol]) bool {
+        if needsTypeMemo.TryGetValue(type, out var cached) {
+            return cached
+        }
         if !seen.Add(type) {
             return false
         }

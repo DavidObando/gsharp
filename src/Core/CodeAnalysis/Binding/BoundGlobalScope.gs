@@ -552,6 +552,38 @@ class BoundGlobalScope {
     /// `<>AnonymousType0`.
     internal prop AnonymousTypeCache AnonymousTypeCache?
 
+    private var _treeIndex GlobalScopeTreeIndex?
+    private var _treeIndexAliases Dictionary[SyntaxTree, SyntaxTree]?
+
+    /// Returns the lazily built per-tree symbol index for this scope (#6426).
+    internal func GetOrBuildTreeIndex() GlobalScopeTreeIndex {
+        let existing = System.Threading.Volatile.Read[GlobalScopeTreeIndex?](&_treeIndex)
+        if existing != nil {
+            return existing
+        }
+        let built = GlobalScopeTreeIndex.Build(this)
+        return System.Threading.Interlocked.CompareExchange(&_treeIndex, built, nil) ?? built
+    }
+
+    /// Returns the declaration slice for [`tree`](paramref), resolving fork tree aliases when present (#6426).
+    internal func GetTreeMembers(tree SyntaxTree) GlobalScopeTreeMembers {
+        let index = GetOrBuildTreeIndex()
+        if _treeIndexAliases is {} aliases && aliases.TryGetValue(tree, out var originTree) {
+            return index.GetMembers(originTree)
+        }
+        return index.GetMembers(tree)
+    }
+
+    internal prop ExistingTreeIndex GlobalScopeTreeIndex? -> System
+        .Threading
+        .Volatile
+        .Read[GlobalScopeTreeIndex?](&_treeIndex)
+
+    internal func AttachSharedTreeIndex(index GlobalScopeTreeIndex, aliases Dictionary[SyntaxTree, SyntaxTree]? = nil) {
+        System.Threading.Volatile.Write[GlobalScopeTreeIndex?](&_treeIndex, index)
+        _treeIndexAliases = aliases
+    }
+
     /// Creates a shallow fork copy that shares immutable declaration tables with this scope
     /// while isolating mutable caches and replacing functions, delegates, and diagnostics (#6269, #6270).
     internal func CreateForkCopy(
