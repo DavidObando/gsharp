@@ -4132,6 +4132,148 @@ Console.WriteLine("res:" + res + "|tagUnloaded:" + (!weakTag.IsAlive).ToString()
         }
     }
 
+    @Fact
+    func SamePackageGenericAndNonGenericLexicalOwners_ProtectedNestedClrMethod_BothDiscoveryOrders_DoNotCollide() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-lexical-arity-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let order1Path = Path.Combine(tempDir, "OrderGenericFirst.dll")
+            let order1Log = Compile(tempDir, "OrderGenericFirst.gs", `package OrderGenericFirst
+import System
+import ObliviousNonGenericControl
+
+class Sub[T] : NestedOwnerBase {
+    public func GetFunc() Func[string] -> NestedOwnerBase.Secret.Get
+}
+
+class Sub : NestedOwnerBase {
+    public func GetFunc() Func[string] -> NestedOwnerBase.Secret.Get
+}
+
+let f1 = Sub[int32]().GetFunc()
+let f2 = Sub().GetFunc()
+Console.WriteLine(f1() + "|" + f2())
+`, order1Path, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", order1Log, StringComparison.Ordinal)
+            Assert.True(File.Exists(order1Path), "OrderGenericFirst must compile. Log:\n$order1Log")
+            IlVerifier.Verify(order1Path, []string{obliviousLibPath})
+            let (exit1, out1) = RunDotnet(order1Path)
+            Assert.True(exit1 == 0, "OrderGenericFirst must run cleanly. Exit $exit1:\n$out1")
+            Assert.Equal([]string{"secret-ok|secret-ok"}, SplitLines(out1))
+
+            let order2Path = Path.Combine(tempDir, "OrderNonGenericFirst.dll")
+            let order2Log = Compile(tempDir, "OrderNonGenericFirst.gs", `package OrderNonGenericFirst
+import System
+import ObliviousNonGenericControl
+
+class Sub : NestedOwnerBase {
+    public func GetFunc() Func[string] -> NestedOwnerBase.Secret.Get
+}
+
+class Sub[T] : NestedOwnerBase {
+    public func GetFunc() Func[string] -> NestedOwnerBase.Secret.Get
+}
+
+let f1 = Sub().GetFunc()
+let f2 = Sub[int32]().GetFunc()
+Console.WriteLine(f1() + "|" + f2())
+`, order2Path, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", order2Log, StringComparison.Ordinal)
+            Assert.True(File.Exists(order2Path), "OrderNonGenericFirst must compile. Log:\n$order2Log")
+            IlVerifier.Verify(order2Path, []string{obliviousLibPath})
+            let (exit2, out2) = RunDotnet(order2Path)
+            Assert.True(exit2 == 0, "OrderNonGenericFirst must run cleanly. Exit $exit2:\n$out2")
+            Assert.Equal([]string{"secret-ok|secret-ok"}, SplitLines(out2))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ConstructedGenericOwner_InstanceGenericMethod_PropagatesOwnerNullabilityToCallbackNarrowing() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-mapper-owner-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "MapperOwnerGood.dll")
+            let goodLog = Compile(tempDir, "MapperOwnerGood.gs", `package MapperOwnerGood
+import System
+import System.IO
+import NonGenericNullabilityControl
+
+let nonNullMapper = Mapper[string]("notes.txt")
+let stem string = nonNullMapper.Map(Path.GetFileNameWithoutExtension)
+
+let nullableMapper = Mapper[string?](nil)
+let maybeStem string? = nullableMapper.Map(Path.GetFileNameWithoutExtension)
+
+Console.WriteLine("stem:" + stem + "|nil:" + (maybeStem == nil).ToString())
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "MapperOwnerGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "MapperOwnerGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"stem:notes|nil:True"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "MapperOwnerBad.dll")
+            let badLog = Compile(tempDir, "MapperOwnerBad.gs", `package MapperOwnerBad
+import System
+import System.IO
+import NonGenericNullabilityControl
+
+let nullableMapper = Mapper[string?](nil)
+let bad string = nullableMapper.Map(Path.GetFileNameWithoutExtension)
+`, badPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS", badLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(badPath), "MapperOwnerBad must fail compilation. Log:\n$badLog")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func DeepGenericDagType_StaticGenericAdapter_AnchorsInLinearTimeWithoutHanging() {
+        let tempDir = Path.Combine(Path.GetTempPath(), "gsharp-issue6354-deep-dag-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(tempDir)
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let appPath = Path.Combine(tempDir, "DeepDagApp.dll")
+            let log = Compile(tempDir, "DeepDagApp.gs", `package DeepDagApp
+import System
+import System.Reflection
+import ObliviousNonGenericControl
+
+public class Pair[A, B] {}
+
+public class DagFactory {
+    shared {
+        public func Make[T]() Func[string] -> LegacyStaticBox[T].Get
+    }
+}
+
+var cur Type = typeof(int32)
+let pairDef = typeof(Pair[int32, int32]).GetGenericTypeDefinition()
+for var i = 0; i < 28; i++ {
+    cur = pairDef.MakeGenericType([]Type{cur, cur})
+}
+let makeMethod = typeof(DagFactory).GetMethod("Make")!!.MakeGenericMethod([]Type{cur})
+let del = cast[Func[string]](makeMethod.Invoke(nil, nil)!!)
+let res = del()
+Console.WriteLine("ok:" + res.StartsWith("Pair", StringComparison.Ordinal).ToString())
+`, appPath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "DeepDagApp must compile. Log:\n$log")
+            IlVerifier.Verify(appPath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "DeepDagApp must run cleanly in linear time. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"ok:True"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -4528,6 +4670,15 @@ public class ProtectedBase
     protected void HandleProtected(string value) => ProtectedHits += value.Length;
 
     protected static void HandleProtectedStatic(string value) => ProtectedStaticHits += value.Length;
+}
+
+public sealed class Mapper<T>
+{
+    private readonly T _value;
+
+    public Mapper(T value) => _value = value;
+
+    public R Map<R>(Func<T, R> f) => f(_value);
 }
 
 public sealed class Box<T>

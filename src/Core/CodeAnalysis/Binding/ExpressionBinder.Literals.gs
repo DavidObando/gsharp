@@ -1653,7 +1653,8 @@ internal partial class ExpressionBinder {
         receiverArgCount int32,
         isExpanded bool = false,
         argumentNames IReadOnlyList[string?]? = nil,
-        parameterMapping ImmutableArray[int32] = default(ImmutableArray[int32])
+        parameterMapping ImmutableArray[int32] = default(ImmutableArray[int32]),
+        declaringTypeSymbol TypeSymbol? = nil
     ) ImmutableArray[TypeSymbol] -> this
         .RefineSymbolicArgsForMethodGroups(
         resolved,
@@ -1663,7 +1664,8 @@ internal partial class ExpressionBinder {
         isExpanded,
         argumentNames,
         parameterMapping,
-        out _
+        out _,
+        declaringTypeSymbol
     )
 
     /// Issue #4133 (hot-core translation guard finding): overload that also
@@ -1690,7 +1692,8 @@ internal partial class ExpressionBinder {
         isExpanded bool,
         argumentNames IReadOnlyList[string?]?,
         parameterMapping ImmutableArray[int32],
-        out methodGroupSlots ImmutableArray[bool]
+        out methodGroupSlots ImmutableArray[bool],
+        declaringTypeSymbol TypeSymbol? = nil
     ) ImmutableArray[TypeSymbol] {
         methodGroupSlots = default(ImmutableArray[bool])
         if symbolicArgs.IsDefaultOrEmpty || arguments.IsDefaultOrEmpty {
@@ -1813,7 +1816,19 @@ internal partial class ExpressionBinder {
             }
             var targetParameterTypes = default(ImmutableArray[TypeSymbol])
             var symbolicTarget TypeSymbol? = nil
-            if !partialMethodTypeArgs.IsDefaultOrEmpty && parameterIndex < openParameters.Length {
+            let ownerType TypeSymbol? = if declaringTypeSymbol is ByRefTypeSymbol byRefOwner {
+                byRefOwner.PointeeType
+            } else {
+                declaringTypeSymbol
+            }
+            if ownerType != nil {
+                symbolicTarget = MemberLookup.GetClrMethodParameterTypeSymbol(
+                    ownerType,
+                    resolved,
+                    parameterIndex,
+                    partialMethodTypeArgs
+                )
+            } else if !partialMethodTypeArgs.IsDefaultOrEmpty && parameterIndex < openParameters.Length {
                 symbolicTarget = MemberLookup.GetClrOpenParameterTypeSymbol(
                     openParameters[parameterIndex],
                     openMethod.DeclaringType,

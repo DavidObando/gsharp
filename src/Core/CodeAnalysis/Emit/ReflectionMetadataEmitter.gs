@@ -5420,6 +5420,11 @@ internal class ReflectionMetadataEmitter {
                 listObjType.GetMethod("Contains", []Type{objectType})!!
             )
             let listObjAddRef = this.memberRefs.GetMethodReference(listObjType.GetMethod("Add", []Type{objectType})!!)
+            let hashSetObjCtorRef = this.memberRefs.GetCtorReference(hashSetObjType.GetConstructor(Type.EmptyTypes)!!)
+            let hashSetObjTypeRef = this.memberRefs.GetTypeHandleForMember(hashSetObjType)
+            let hashSetAddRef = this.memberRefs.GetMethodReference(
+                hashSetObjType.GetMethod("Add", []Type{objectType})!!
+            )
 
             let fLocalsBlob = BlobBuilder()
             let fLocalsEncoder = BlobEncoder(fLocalsBlob).LocalVariableSignature(3)
@@ -5442,6 +5447,11 @@ internal class ReflectionMetadataEmitter {
             fil.OpCode(ILOpCode.Ret)
 
             fil.MarkLabel(fNotNull)
+            fil.LoadArgument(2)
+            fil.LoadArgument(0)
+            fil.OpCode(ILOpCode.Callvirt)
+            fil.Token(hashSetAddRef)
+            fil.Branch(ILOpCode.Brfalse, fDone)
             fil.LoadArgument(0)
             fil.OpCode(ILOpCode.Callvirt)
             fil.Token(typeHasElementTypeRef)
@@ -5450,6 +5460,7 @@ internal class ReflectionMetadataEmitter {
             fil.OpCode(ILOpCode.Callvirt)
             fil.Token(typeGetElementTypeRef)
             fil.LoadArgument(1)
+            fil.LoadArgument(2)
             fil.Call(this.delegateInternFindCollectibleHandle)
 
             fil.MarkLabel(fCheckGeneric)
@@ -5470,6 +5481,7 @@ internal class ReflectionMetadataEmitter {
             fil.LoadLocal(2)
             fil.OpCode(ILOpCode.Ldelem_ref)
             fil.LoadArgument(1)
+            fil.LoadArgument(2)
             fil.Call(this.delegateInternFindCollectibleHandle)
             fil.LoadLocal(2)
             fil.LoadConstantI4(1)
@@ -5537,14 +5549,9 @@ internal class ReflectionMetadataEmitter {
             let anchorsAddRef = this.memberRefs.GetMethodReference(
                 cwtAnchorsType.GetMethod("Add", []Type{objectType, objectType})!!
             )
-            let hashSetObjCtorRef = this.memberRefs.GetCtorReference(hashSetObjType.GetConstructor(Type.EmptyTypes)!!)
-            let hashSetObjTypeRef = this.memberRefs.GetTypeHandleForMember(hashSetObjType)
-            let hashSetAddRef = this.memberRefs.GetMethodReference(
-                hashSetObjType.GetMethod("Add", []Type{objectType})!!
-            )
 
             let rLocalsBlob = BlobBuilder()
-            let rLocalsEncoder = BlobEncoder(rLocalsBlob).LocalVariableSignature(11)
+            let rLocalsEncoder = BlobEncoder(rLocalsBlob).LocalVariableSignature(12)
             this.signatures.EncodeClrType(rLocalsEncoder.AddVariable().Type(), assemblyType) // 0: asm
             this.signatures.EncodeClrType(rLocalsEncoder.AddVariable().Type(), typeArrayType) // 1: margs
             rLocalsEncoder.AddVariable().Type().Int32() // 2: i
@@ -5556,6 +5563,7 @@ internal class ReflectionMetadataEmitter {
             rLocalsEncoder.AddVariable().Type().Object() // 8: nodeObj
             this.signatures.EncodeClrType(rLocalsEncoder.AddVariable().Type(), objectArrayType) // 9: nodeArr
             rLocalsEncoder.AddVariable().Type().Object() // 10: keyObj
+            this.signatures.EncodeClrType(rLocalsEncoder.AddVariable().Type(), hashSetObjType) // 11: visitedTypes
             let rLocalsSig = metadata.AddStandaloneSignature(metadata.GetOrAddBlob(rLocalsBlob))
 
             let rControlFlow = ControlFlowBuilder()
@@ -5588,6 +5596,9 @@ internal class ReflectionMetadataEmitter {
             ril.OpCode(ILOpCode.Newobj)
             ril.Token(listObjCtorRef)
             ril.StoreLocal(6)
+            ril.OpCode(ILOpCode.Newobj)
+            ril.Token(hashSetObjCtorRef)
+            ril.StoreLocal(11)
 
             // Collect adapter method's own module assembly if collectible.
             ril.LoadArgument(1)
@@ -5625,6 +5636,7 @@ internal class ReflectionMetadataEmitter {
             ril.LoadLocal(2)
             ril.OpCode(ILOpCode.Ldelem_ref)
             ril.LoadLocal(6)
+            ril.LoadLocal(11)
             ril.Call(this.delegateInternFindCollectibleHandle)
             ril.LoadLocal(2)
             ril.LoadConstantI4(1)
@@ -5643,9 +5655,11 @@ internal class ReflectionMetadataEmitter {
             ril.OpCode(ILOpCode.Callvirt)
             ril.Token(methodGetDeclaringTypeRef)
             ril.LoadLocal(6)
+            ril.LoadLocal(11)
             ril.Call(this.delegateInternFindCollectibleHandle)
             ril.LoadArgument(0)
             ril.LoadLocal(6)
+            ril.LoadLocal(11)
             ril.Call(this.delegateInternFindCollectibleHandle)
 
             // Also collect any collectible assemblies from runtimeIdentity when it is a MethodInfo.
@@ -5695,6 +5709,7 @@ internal class ReflectionMetadataEmitter {
             ril.LoadLocal(2)
             ril.OpCode(ILOpCode.Ldelem_ref)
             ril.LoadLocal(6)
+            ril.LoadLocal(11)
             ril.Call(this.delegateInternFindCollectibleHandle)
             ril.LoadLocal(2)
             ril.LoadConstantI4(1)
@@ -5713,6 +5728,7 @@ internal class ReflectionMetadataEmitter {
             ril.OpCode(ILOpCode.Callvirt)
             ril.Token(methodGetDeclaringTypeRef)
             ril.LoadLocal(6)
+            ril.LoadLocal(11)
             ril.Call(this.delegateInternFindCollectibleHandle)
 
             ril.MarkLabel(rCheckEmpty)
@@ -5930,11 +5946,12 @@ internal class ReflectionMetadataEmitter {
         )
         let findCollectibleSig = BlobBuilder()
         BlobEncoder(findCollectibleSig).MethodSignature(isInstanceMethod: false).Parameters(
-            2,
+            3,
             (r ReturnTypeEncoder) -> r.Void(),
             (ps ParametersEncoder) -> {
                 this.signatures.EncodeClrType(ps.AddParameter().Type(), typeType)
                 this.signatures.EncodeClrType(ps.AddParameter().Type(), listObjType)
+                this.signatures.EncodeClrType(ps.AddParameter().Type(), hashSetObjType)
             }
         )
         let emittedFindCollectible = metadata.AddMethodDefinition(

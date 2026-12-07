@@ -6079,7 +6079,8 @@ internal class LambdaBinder {
                     } else {
                         ""
                     }
-                    return "S(${structSym.PackageName}|$owner|[$enclosingArgs]|${structSym.Name}`${structSym.TypeArguments.Length}<$args>)"
+                    let declaredArity = (structSym.Definition ?? structSym).TypeParameters.Length
+                    return "S(${structSym.PackageName}|$owner|[$enclosingArgs]|${structSym.Name}`$declaredArity<$args>)"
                 }
                 case ifaceSym is InterfaceSymbol {
                     let owner = if ifaceSym.ContainingType is {} ownerType {
@@ -6097,7 +6098,8 @@ internal class LambdaBinder {
                     } else {
                         ""
                     }
-                    return "I(${ifaceSym.PackageName}|$owner|[$enclosingArgs]|${ifaceSym.Name}`${ifaceSym.TypeArguments.Length}<$args>)"
+                    let declaredArity = (ifaceSym.Definition ?? ifaceSym).TypeParameters.Length
+                    return "I(${ifaceSym.PackageName}|$owner|[$enclosingArgs]|${ifaceSym.Name}`$declaredArity<$args>)"
                 }
                 case enumSym is EnumSymbol {
                     let owner = if enumSym.ContainingType is {} ownerType {
@@ -6110,7 +6112,8 @@ internal class LambdaBinder {
                     } else {
                         ""
                     }
-                    return "E(${enumSym.PackageName}|$owner|[$enclosingArgs]|${enumSym.Name})"
+                    let declaredArity = (enumSym.Definition ?? enumSym).TypeParameters.Length
+                    return "E(${enumSym.PackageName}|$owner|[$enclosingArgs]|${enumSym.Name}`$declaredArity)"
                 }
                 case tp is TypeParameterSymbol {
                     if methodTpSlots != nil && methodTpSlots.TryGetValue(tp, out var slot) {
@@ -6129,7 +6132,8 @@ internal class LambdaBinder {
                     } else {
                         ""
                     }
-                    return "D(${delSym.PackageName}|$owner|${delSym.Name}`${delSym.TypeArguments.Length}<$args>)"
+                    let declaredArity = (delSym.Definition ?? delSym).TypeParameters.Length
+                    return "D(${delSym.PackageName}|$owner|${delSym.Name}`$declaredArity<$args>)"
                 }
                 case fnPtr is FunctionPointerTypeSymbol {
                     let sb = System.Text.StringBuilder()

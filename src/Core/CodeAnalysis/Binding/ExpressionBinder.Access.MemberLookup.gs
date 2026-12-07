@@ -6376,7 +6376,8 @@ internal partial class ExpressionBinder {
                 isExpanded: isExpanded,
                 argumentNames: clrArgumentNames,
                 parameterMapping: default(ImmutableArray[int32]),
-                methodGroupSlots: out var recoverMethodGroupSlots
+                methodGroupSlots: out var recoverMethodGroupSlots,
+                declaringTypeSymbol: constraintType
             )
             // Issue #4133 (hot-core translation guard finding): see
             // MergeMethodGroupArgumentSlots's doc.
@@ -6442,7 +6443,8 @@ internal partial class ExpressionBinder {
             isExpanded: resolution.IsExpanded,
             argumentNames: clrArgumentNames,
             parameterMapping: resolution.ParameterMapping,
-            methodGroupSlots: out var finalMethodGroupSlots
+            methodGroupSlots: out var finalMethodGroupSlots,
+            declaringTypeSymbol: constraintType
         )
         // Issue #4133 (hot-core translation guard finding): see
         // MergeMethodGroupArgumentSlots's doc.
