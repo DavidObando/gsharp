@@ -1662,7 +1662,7 @@ internal partial class ExpressionBinder {
                 }
             }
             partialMethodTypeArgs = ImmutableArray.Create(
-                MemberLookup.InferSymbolicMethodTypeArguments(openMethod, orderedPartial.MoveToImmutable(), isExpanded)
+                MemberLookup.InferSymbolicMethodTypeArguments(openMethod, orderedPartial.ToImmutable(), isExpanded)
             )
         }
         var refined ImmutableArray[TypeSymbol].Builder? = nil
