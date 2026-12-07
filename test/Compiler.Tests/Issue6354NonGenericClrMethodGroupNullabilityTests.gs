@@ -2421,6 +2421,83 @@ Console.WriteLine("after:" + (ev.Raise() ?? "none"))
         }
     }
 
+    @Fact
+    func ChannelProjectionErasedConversions_ChannelVsReaderWriter_DoNotCollideInEitherOrder() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_chanproj_").FullName
+        try {
+            let channelsPath = typeof(System.Threading.Channels.Channel).Assembly.Location
+            let chanLibPath = Path.Combine(tempDir, "ChanInternLib.dll")
+            let tpa = TrustedPlatformAssemblies()
+                .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
+                .Append(cast[MetadataReference](MetadataReference.CreateFromFile(channelsPath)))
+                .ToArray()
+            let chanComp = CSharpCompilation.Create("ChanInternLib", []SyntaxTree{CSharpSyntaxTree.ParseText(`#nullable disable
+using System.Threading.Channels;
+namespace ChanInternTest;
+public sealed class ChanHolder
+{
+    public Channel<int> MakeChannel(object x) => Channel.CreateUnbounded<int>();
+}`)}, tpa, CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            let emitRes = chanComp.Emit(chanLibPath)
+            Assert.True(emitRes.Success, string.Join("\n", emitRes.Diagnostics))
+            let exePath = Path.Combine(tempDir, "ChanProjectionIntern.dll")
+            let log = Compile(tempDir, "ChanProjectionIntern.gs", `package P
+import System
+import System.Threading.Channels
+import ChanInternTest
+
+let h1 = ChanHolder()
+let ch1 (string) -> object = cast[(string) -> Channel[int32]](h1.MakeChannel)
+let rd1 (string) -> object = cast[(string) -> ChannelReader[int32]](cast[(string) -> Channel[int32]](h1.MakeChannel))
+let wr1 (string) -> object = cast[(string) -> ChannelWriter[int32]](cast[(string) -> Channel[int32]](h1.MakeChannel))
+Console.WriteLine(
+    "o1:" +
+        (ch1("a") is Channel[int32]).ToString() +
+        ":" +
+        (rd1("a") is ChannelReader[int32]).ToString() +
+        ":" +
+        (wr1("a") is ChannelWriter[int32]).ToString() +
+        ":" +
+        ch1.Equals(rd1).ToString() +
+        ":" +
+        ch1.Equals(wr1).ToString() +
+        ":" +
+        rd1.Equals(wr1).ToString()
+)
+
+let h2 = ChanHolder()
+let rd2 (string) -> object = cast[(string) -> ChannelReader[int32]](cast[(string) -> Channel[int32]](h2.MakeChannel))
+let wr2 (string) -> object = cast[(string) -> ChannelWriter[int32]](cast[(string) -> Channel[int32]](h2.MakeChannel))
+let ch2 (string) -> object = cast[(string) -> Channel[int32]](h2.MakeChannel)
+Console.WriteLine(
+    "o2:" +
+        (ch2("a") is Channel[int32]).ToString() +
+        ":" +
+        (rd2("a") is ChannelReader[int32]).ToString() +
+        ":" +
+        (wr2("a") is ChannelWriter[int32]).ToString() +
+        ":" +
+        ch2.Equals(rd2).ToString() +
+        ":" +
+        ch2.Equals(wr2).ToString() +
+        ":" +
+        rd2.Equals(wr2).ToString()
+)
+`, exePath, "/target:exe", "/reference:" + channelsPath, "/reference:" + chanLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "ChanProjectionIntern must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{channelsPath, chanLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "ChanProjectionIntern must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{"o1:True:True:True:False:False:False", "o2:True:True:True:False:False:False"},
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 

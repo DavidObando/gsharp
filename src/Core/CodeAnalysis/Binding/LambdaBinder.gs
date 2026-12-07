@@ -2238,24 +2238,30 @@ internal class LambdaBinder {
                 if conversions.HasUserDefinedImplicitConversion(fromType, toType) {
                     return false
                 }
+                if ChannelTypeSymbol.TryGetChannelShape(
+                    fromType,
+                    out _,
+                    out var fromDirection,
+                    out var fromConstructed
+                ) &&
+                    ChannelTypeSymbol.TryGetChannelShape(toType, out _, out var toDirection, out var toConstructed) &&
+                    (fromDirection != toDirection || (toConstructed && !fromConstructed)) {
+                    return false
+                }
                 if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(fromType, toType) {
                     return true
                 }
                 let fromBare = fromType.StripToBareShape()
                 let toBare = toType.StripToBareShape()
-                if ReflectionMetadataEmitter.IsValueTypeSymbol(fromBare) || ReflectionMetadataEmitter.IsValueTypeSymbol(
-                    toBare
-                ) ||
-                    fromBare is TypeParameterSymbol ||
-                    toBare is TypeParameterSymbol ||
-                    fromBare is FunctionTypeSymbol or
+                if fromBare is TypeParameterSymbol or
+                    FunctionTypeSymbol or
                     DelegateTypeSymbol ||
-                    toBare is FunctionTypeSymbol or
+                    toBare is TypeParameterSymbol or
+                    FunctionTypeSymbol or
                     DelegateTypeSymbol {
                     return false
                 }
-                let conv = Conversion.ClassifyNonStructural(fromType, toType)
-                return conv.IsIdentity || (conv.IsImplicit && !conv.IsStructuralProjection)
+                return Conversion.IsImplicitReferenceVariantSlot(fromType, toType)
             }
             var allTransparent = true
             var anyExtraNilCheck = false
