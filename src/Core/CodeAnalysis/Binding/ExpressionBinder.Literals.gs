@@ -1181,6 +1181,16 @@ internal partial class ExpressionBinder {
         } else {
             0
         }
+        let declaringOwnerType TypeSymbol? = if !closesExtensionReceiver {
+            let rawOwner = group.Receiver?.Type ?? group.DeclaringTypeSymbol
+            if rawOwner is ByRefTypeSymbol byRefOwner {
+                byRefOwner.PointeeType
+            } else {
+                rawOwner
+            }
+        } else {
+            default(TypeSymbol?)
+        }
         var selected MethodInfo? = nil
         if !delegateParameters.Any((t Type) -> t.ContainsGenericParameters) {
             let resolutionArguments = [delegateParameters.Length + offset]Type
@@ -1202,11 +1212,86 @@ internal partial class ExpressionBinder {
                 resolutionArguments[i + offset] = binderCtx.References?.MapClrTypeToReferences(delegateParameters[i]) ??
                     delegateParameters[i]
             }
+            let symArgsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](delegateParameters.Length + offset)
+            if closesExtensionReceiver {
+                symArgsBuilder.Add(group.Receiver!!.Type)
+            }
+            for var i = 0; i < delegateParameters.Length; i++ {
+                let targetParam TypeSymbol? = if !targetParameterTypes.IsDefault && i < targetParameterTypes.Length {
+                    targetParameterTypes[i]
+                } else {
+                    default(TypeSymbol?)
+                }
+                symArgsBuilder.Add(
+                    if targetParam != nil && targetParam != TypeSymbol.Error && !TypeSymbol.ContainsTypeParameter(
+                        targetParam
+                    ) {
+                        targetParam
+                    } else {
+                        TypeSymbol.FromClrTypeWithoutNullability(
+                            delegateParameters[i],
+                            NullabilityFreeReason.TypeStructure
+                        )
+                    }
+                )
+            }
+            let symbolicMethodGroupArgs = symArgsBuilder.MoveToImmutable()
+            let hasSymbolicFilter = closesExtensionReceiver ||
+                (!targetParameterTypes.IsDefault && !targetParameterTypes.IsEmpty)
             using let _ = CallCandidateRecorder.Enter(false)
             let resolution = ClrOverloadResolution.Resolve(
                 group.Candidates,
                 resolutionArguments,
                 projectTypeArgument: binderCtx.References?.MapClrTypeToReferences,
+                recoverTypeArgSymbols: if hasSymbolicFilter {
+                    (closed MethodInfo, isExpanded bool) -> MemberLookup.BuildSymbolicMethodTypeArgs(
+                        closed,
+                        ImmutableArray[TypeSymbol].Empty,
+                        symbolicMethodGroupArgs,
+                        isExpanded
+                    )
+                } else {
+                    default(((MethodInfo, bool) -> ImmutableArray[TypeSymbol?])?)
+                },
+                symbolicArgTypes: if hasSymbolicFilter {
+                    symbolicMethodGroupArgs
+                } else {
+                    default(IReadOnlyList[TypeSymbol]?)
+                },
+                symbolicArgumentConversionClassifier: if hasSymbolicFilter {
+                    (
+                        argIndex int32,
+                        _ Type,
+                        candidateParam ParameterInfo,
+                        candidateSymbolicArgs ImmutableArray[TypeSymbol?]
+                    ) -> if candidateParam.Member is MethodInfo closedCandidate &&
+                        !ConversionClassifier.IsClrMethodGroupInputSlotCompatible(
+                        closedCandidate,
+                        argIndex,
+                        candidateSymbolicArgs,
+                        declaringOwnerType,
+                        closesExtensionReceiver,
+                        group.Receiver?.Type,
+                        targetParameterTypes
+                    ) {
+                        cast[ClrOverloadResolution.ImplicitConversionKind?](
+                            ClrOverloadResolution.ImplicitConversionKind.None
+                        )
+                    } else {
+                        default(ClrOverloadResolution.ImplicitConversionKind?)
+                    }
+                } else {
+                    default(
+                        (
+                            (
+                                int32,
+                                Type,
+                                ParameterInfo,
+                                ImmutableArray[TypeSymbol?]
+                            ) -> ClrOverloadResolution.ImplicitConversionKind?
+                        )?
+                    )
+                },
                 trailingParameterCountToIgnore: (candidate MethodBase) -> if candidate is MethodInfo m &&
                     ImportedFunctionSymbol.HasHiddenContextParameter(m) {
                     1
@@ -1243,16 +1328,6 @@ internal partial class ExpressionBinder {
             if methodParameters[i].ParameterType.IsByRef {
                 return false
             }
-        }
-        let declaringOwnerType TypeSymbol? = if !closesExtensionReceiver {
-            let rawOwner = group.Receiver?.Type ?? group.DeclaringTypeSymbol
-            if rawOwner is ByRefTypeSymbol byRefOwner {
-                byRefOwner.PointeeType
-            } else {
-                rawOwner
-            }
-        } else {
-            default(TypeSymbol?)
         }
         var effectiveMethodArgs = default(ImmutableArray[TypeSymbol?])
         let openMethod MethodInfo? = if selected.IsGenericMethod {
@@ -1704,45 +1779,35 @@ internal partial class ExpressionBinder {
                 parameterType = elementType
             }
             var targetParameterTypes = default(ImmutableArray[TypeSymbol])
+            var symbolicTarget TypeSymbol? = nil
             if !partialMethodTypeArgs.IsDefaultOrEmpty && parameterIndex < openParameters.Length {
-                var symbolicTarget TypeSymbol
-                if isExpanded && parameterIndex == paramsIndex {
-                    var openParameterType = openParameters[parameterIndex].ParameterType
-                    if openParameterType.GetElementType() is {} openElementType {
-                        openParameterType = openElementType
-                    }
-                    symbolicTarget = MemberLookup.MapOpenSignatureWithoutDeclarationMerge(
-                        openParameterType,
-                        openDefinition: nil,
-                        typeArguments: default(ImmutableArray[TypeSymbol]),
-                        openMethodDefinition: if resolved.IsGenericMethod {
-                            openMethod
-                        } else {
-                            default(MethodInfo?)
-                        },
-                        methodTypeArguments: partialMethodTypeArgs
-                    )
+                symbolicTarget = MemberLookup.GetClrOpenParameterTypeSymbol(
+                    openParameters[parameterIndex],
+                    openMethod.DeclaringType,
+                    ImmutableArray[TypeSymbol].Empty,
+                    if resolved.IsGenericMethod {
+                        openMethod
+                    } else {
+                        default(MethodInfo?)
+                    },
+                    partialMethodTypeArgs
+                )
+            } else if !resolved.IsGenericMethod {
+                symbolicTarget = ClrNullability.GetParameterTypeSymbol(parameters[parameterIndex])
+            }
+            if symbolicTarget != nil && isExpanded && parameterIndex == paramsIndex {
+                let elements = symbolicTarget.GetElementPositions()
+                symbolicTarget = if elements.Length == 1 {
+                    elements[0]
                 } else {
-                    symbolicTarget = MemberLookup.GetClrOpenParameterTypeSymbol(
-                        openParameters[parameterIndex],
-                        openMethod.DeclaringType,
-                        ImmutableArray[TypeSymbol].Empty,
-                        if resolved.IsGenericMethod {
-                            openMethod
-                        } else {
-                            default(MethodInfo?)
-                        },
-                        partialMethodTypeArgs
-                    )
+                    default(TypeSymbol?)
                 }
-                if MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(symbolicTarget, out var targetFunctionType) {
-                    targetParameterTypes = targetFunctionType.ParameterTypes
-                }
-            } else if !resolved.IsGenericMethod && !(isExpanded && parameterIndex == paramsIndex) {
-                let symbolicTarget = ClrNullability.GetParameterTypeSymbol(parameters[parameterIndex])
-                if MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(symbolicTarget, out var targetFunctionType) {
-                    targetParameterTypes = targetFunctionType.ParameterTypes
-                }
+            }
+            if symbolicTarget != nil && MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                symbolicTarget,
+                out var targetFunctionType
+            ) {
+                targetParameterTypes = targetFunctionType.ParameterTypes
             }
             if !ClrLoadContext.TryGetDelegateSignature(parameterType, out var delegateParameters, out _) {
                 continue

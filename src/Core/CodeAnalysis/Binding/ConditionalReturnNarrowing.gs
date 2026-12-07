@@ -39,7 +39,9 @@ internal shared class ConditionalReturnNarrowing {
     /// @returns The call-site return type.
     func Apply(method MethodInfo?, arguments ImmutableArray[BoundExpression], declaredReturn TypeSymbol) TypeSymbol {
         // Only a declared-nullable reference return has anything to narrow.
-        if method == nil || declaredReturn is not NullableTypeSymbol nullableReturn {
+        if method == nil ||
+            declaredReturn is not NullableTypeSymbol nullableReturn ||
+            NullableLifting.IsAnyValueTypeNullable(nullableReturn) {
             return declaredReturn
         }
         if arguments.IsDefaultOrEmpty {
@@ -75,7 +77,9 @@ internal shared class ConditionalReturnNarrowing {
         operandType TypeSymbol,
         declaredReturn TypeSymbol
     ) TypeSymbol {
-        if method == nil || declaredReturn is not NullableTypeSymbol nullableReturn {
+        if method == nil ||
+            declaredReturn is not NullableTypeSymbol nullableReturn ||
+            NullableLifting.IsAnyValueTypeNullable(nullableReturn) {
             return declaredReturn
         }
         if !IsKnownNonNullType(operandType) {
@@ -143,7 +147,9 @@ internal shared class ConditionalReturnNarrowing {
         inputParameterTypes ImmutableArray[TypeSymbol],
         declaredReturn TypeSymbol
     ) TypeSymbol {
-        if method == nil || declaredReturn is not NullableTypeSymbol nullableReturn {
+        if method == nil ||
+            declaredReturn is not NullableTypeSymbol nullableReturn ||
+            NullableLifting.IsAnyValueTypeNullable(nullableReturn) {
             return declaredReturn
         }
         if inputParameterTypes.IsDefaultOrEmpty {

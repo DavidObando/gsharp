@@ -2752,6 +2752,173 @@ let bad IEnumerable[string] = input.Select(h.MaybeTransform)
         }
     }
 
+    @Fact
+    func FunctionPointerArrayAdapter_CdeclVsStdcall_DoNotCollideInCanonicalKey() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_fnptrkey_").FullName
+        try {
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "FnPtrArrayKey.dll")
+            let log = Compile(tempDir, "FnPtrArrayKey.gs", `package P
+import System
+import ObliviousNonGenericControl
+
+unsafe func Run() {
+    let h = LegacyHolder()
+    let cdeclFn Func[[]unmanaged[Cdecl] (int32) -> int32, string] = h.EchoObj
+    let stdcallFn Func[[]unmanaged[Stdcall] (int32) -> int32, string] = h.EchoObj
+    let cdeclArr = []unmanaged[Cdecl] (int32) -> int32{}
+    let stdcallArr = []unmanaged[Stdcall] (int32) -> int32{}
+    Console.WriteLine("cdecl:" + cdeclFn(cdeclArr).StartsWith("inst-obj:").ToString())
+    Console.WriteLine("stdcall:" + stdcallFn(stdcallArr).StartsWith("inst-obj:").ToString())
+}
+
+Run()
+`, exePath, "/target:exe", "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "FnPtrArrayKey must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{obliviousLibPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "FnPtrArrayKey must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"cdecl:True", "stdcall:True"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ExpandedParamsDelegateArray_PreservesInnerNullableParamAnnotation_AndDoesNotOverNarrowNotNullIfNotNull() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_exp_params_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let badPath = Path.Combine(tempDir, "ExpandedParamsBad.dll")
+            let badLog = Compile(tempDir, "ExpandedParamsBad.gs", `package P
+import System.IO
+import NonGenericNullabilityControl
+
+let bad string = Api.RunParams("a", Path.GetFileNameWithoutExtension)
+`, badPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS0155:", badLog, StringComparison.Ordinal)
+            Assert.False(
+                File.Exists(badPath),
+                "Expanded params Func<string?, R>[] must keep R as string?, rejecting assignment to string."
+            )
+
+            let goodPath = Path.Combine(tempDir, "ExpandedParamsGood.dll")
+            let goodLog = Compile(tempDir, "ExpandedParamsGood.gs", `package P
+import System
+import System.IO
+import NonGenericNullabilityControl
+
+let ok string? = Api.RunParams("a", Path.GetFileNameWithoutExtension)
+Console.WriteLine(ok ?? "<nil>")
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "ExpandedParamsGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "ExpandedParamsGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"<nil>"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func NotNullIfNotNull_NullableValueTypeReturn_DoesNotNarrowToNonNullableValueType() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_ninn_val_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let badPath = Path.Combine(tempDir, "NinnValBad.dll")
+            let badLog = Compile(tempDir, "NinnValBad.gs", `package P
+import System
+import NonGenericNullabilityControl
+
+let bad Func[string, int32] = Api.MaybeLength
+`, badPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS0218:", badLog, StringComparison.Ordinal)
+            Assert.False(
+                File.Exists(badPath),
+                "[NotNullIfNotNull] must not unwrap Nullable<int> to int32 in method-group conversion."
+            )
+
+            let goodPath = Path.Combine(tempDir, "NinnValGood.dll")
+            let goodLog = Compile(tempDir, "NinnValGood.gs", `package P
+import System
+import System.Collections.Generic
+import System.Linq
+import NonGenericNullabilityControl
+
+let ok Func[string, int32?] = Api.MaybeLength
+let okObj Func[string, object?] = Api.MaybeLength
+let seq IEnumerable[int32?] = []string{"abc"}.Select(Api.MaybeLength)
+Console.WriteLine((ok("abc") ?? -1).ToString())
+Console.WriteLine((okObj("abcd") ?? -1).ToString())
+Console.WriteLine((seq.First() ?? -1).ToString())
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "NinnValGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "NinnValGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"3", "4", "3"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func OverloadedClrMethodGroup_InferenceUsesSymbolicNullability_MatchesFinalBinding() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_ovl_infer_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let exePath = Path.Combine(tempDir, "OvlNullInfer.dll")
+            let log = Compile(tempDir, "OvlNullInfer.gs", `package P
+import System
+import System.Collections.Generic
+import System.Linq
+import NonGenericNullabilityControl
+
+func UserMap[T, R](xs IEnumerable[T], f (T) -> R) IEnumerable[R] {
+    let outList = List[R]()
+    for x in xs {
+        outList.Add(f(x))
+    }
+    return outList
+}
+
+let nullableXs = []string?{"a", nil}
+let strictXs = []string{"a"}
+let pickClr IEnumerable[string?] = nullableXs.Select(Api.PickByNullability)
+let pickUsr IEnumerable[string?] = UserMap(nullableXs, Api.PickByNullability)
+let ovlClr IEnumerable[string] = nullableXs.Select(Api.Overloaded)
+let ovlUsr IEnumerable[string] = UserMap(nullableXs, Api.Overloaded)
+let strictClr IEnumerable[string] = strictXs.Select(Api.PickByNullability)
+Console.WriteLine("pickClr:" + string.Join(",", pickClr.Select((s string?) -> s ?? "<nil>")))
+Console.WriteLine("pickUsr:" + string.Join(",", pickUsr.Select((s string?) -> s ?? "<nil>")))
+Console.WriteLine("ovlClr:" + string.Join(",", ovlClr))
+Console.WriteLine("ovlUsr:" + string.Join(",", ovlUsr))
+Console.WriteLine("strictClr:" + string.Join(",", strictClr))
+`, exePath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(exePath), "OvlNullInfer must compile. Log:\n$log")
+            IlVerifier.Verify(exePath, []string{libPath})
+            let (exitCode, output) = RunDotnet(exePath)
+            Assert.True(exitCode == 0, "OvlNullInfer must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal(
+                []string{
+                    "pickClr:obj:a,<nil>",
+                    "pickUsr:obj:a,<nil>",
+                    "ovlClr:obj:a,obj:nil",
+                    "ovlUsr:obj:a,obj:nil",
+                    "strictClr:strict:a"
+                },
+                SplitLines(output)
+            )
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -2936,6 +3103,15 @@ public static class Api
     }
 
     public static string WithNonNullDefault(string value = "fallback") => value;
+
+    public static R RunParams<R>(string value, params Func<string?, R>[] callbacks) => callbacks[0](null);
+
+    [return: NotNullIfNotNull(nameof(value))]
+    public static int? MaybeLength(string? value) => value?.Length;
+
+    public static string PickByNullability(string value) => "strict:" + value;
+
+    public static string? PickByNullability(object? value) => value == null ? null : "obj:" + value;
 }
 
 public static class StringExtensions

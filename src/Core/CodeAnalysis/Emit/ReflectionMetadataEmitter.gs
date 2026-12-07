@@ -6410,6 +6410,9 @@ internal class ReflectionMetadataEmitter {
             if arg is TypeParameterSymbol {
                 return true
             }
+            if arg is FunctionPointerTypeSymbol {
+                return true
+            }
             // Issue #4358: `tuple.ClrType` is ALSO null whenever any element
             // merely carries a reference-nullable annotation (`(string?, int32)`)
             // — `TupleTypeSymbol.BuildClrType` deliberately nulls the whole tuple

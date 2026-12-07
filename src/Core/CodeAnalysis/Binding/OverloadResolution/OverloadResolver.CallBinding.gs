@@ -251,12 +251,58 @@ internal partial class OverloadResolver {
             }
             resolutionArguments[i + offset] = binderCtx.References.MapClrTypeToReferences(inputClr)!!
         }
+        let declaringOwnerType TypeSymbol? = if !closesExtensionReceiver {
+            let rawOwner = group.Receiver?.Type ?? group.DeclaringTypeSymbol
+            if rawOwner is ByRefTypeSymbol byRefOwner {
+                byRefOwner.PointeeType
+            } else {
+                rawOwner
+            }
+        } else {
+            default(TypeSymbol?)
+        }
+        let closedInputArray = ImmutableArray.CreateRange[TypeSymbol](closedInputs)
+        let symbolicMethodGroupArgs = ConditionalReturnNarrowing.BuildMethodGroupInputTypes(
+            if closesExtensionReceiver {
+                group.Receiver?.Type
+            } else {
+                default(TypeSymbol?)
+            },
+            closedInputArray
+        )
         // #835/#3753: `IsSameAs` rather than reference identity — the
         // candidate may come from a MetadataLoadContext, where the host
         // `typeof(void)` is a different Type instance.
         let resolution = ClrOverloadResolution.Resolve(
             group.Candidates,
             resolutionArguments,
+            projectTypeArgument: binderCtx.References?.MapClrTypeToReferences,
+            recoverTypeArgSymbols: (closed MethodInfo, isExpanded bool) -> MemberLookup.BuildSymbolicMethodTypeArgs(
+                closed,
+                ImmutableArray[TypeSymbol].Empty,
+                symbolicMethodGroupArgs,
+                isExpanded
+            ),
+            symbolicArgTypes: symbolicMethodGroupArgs,
+            symbolicArgumentConversionClassifier: (
+                argIndex int32,
+                _ Type,
+                candidateParam ParameterInfo,
+                candidateSymbolicArgs ImmutableArray[TypeSymbol?]
+            ) -> if candidateParam.Member is MethodInfo closedCandidate &&
+                !ConversionClassifier.IsClrMethodGroupInputSlotCompatible(
+                closedCandidate,
+                argIndex,
+                candidateSymbolicArgs,
+                declaringOwnerType,
+                closesExtensionReceiver,
+                group.Receiver?.Type,
+                closedInputArray
+            ) {
+                cast[ClrOverloadResolution.ImplicitConversionKind?](ClrOverloadResolution.ImplicitConversionKind.None)
+            } else {
+                default(ClrOverloadResolution.ImplicitConversionKind?)
+            },
             trailingParameterCountToIgnore: (candidate MethodBase) -> if candidate is MethodInfo method &&
                 ImportedFunctionSymbol.HasHiddenContextParameter(method) {
                 1
@@ -270,34 +316,13 @@ internal partial class OverloadResolver {
             best.ReturnType.IsSameAs(typeof(Void)) {
             return nil
         }
-        let declaringOwnerType TypeSymbol? = if !closesExtensionReceiver {
-            let rawOwner = group.Receiver?.Type ?? group.DeclaringTypeSymbol
-            if rawOwner is ByRefTypeSymbol byRefOwner {
-                byRefOwner.PointeeType
-            } else {
-                rawOwner
-            }
-        } else {
-            default(TypeSymbol?)
-        }
         let declaredReturn = if declaringOwnerType != nil {
             MemberLookup.GetClrMethodReturnTypeSymbol(declaringOwnerType, best)
         } else {
             ClrNullability.GetReturnTypeSymbol(best)
         }
         return if !best.ReturnType.IsByRef {
-            ConditionalReturnNarrowing.ApplyForParameterTypes(
-                best,
-                ConditionalReturnNarrowing.BuildMethodGroupInputTypes(
-                    if closesExtensionReceiver {
-                        group.Receiver?.Type
-                    } else {
-                        default(TypeSymbol?)
-                    },
-                    ImmutableArray.CreateRange[TypeSymbol](closedInputs)
-                ),
-                declaredReturn
-            )
+            ConditionalReturnNarrowing.ApplyForParameterTypes(best, symbolicMethodGroupArgs, declaredReturn)
         } else {
             declaredReturn
         }

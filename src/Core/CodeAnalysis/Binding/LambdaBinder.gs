@@ -6139,6 +6139,19 @@ internal class LambdaBinder {
                     }
                     return "D(${delSym.PackageName}|$owner|${delSym.Name}`${delSym.TypeArguments.Length}<$args>)"
                 }
+                case fnPtr is FunctionPointerTypeSymbol {
+                    let sb = System.Text.StringBuilder()
+                    FunctionTypeSymbol.AppendStructuralKey(
+                        sb,
+                        fnPtr,
+                        appendComponent: (b System.Text.StringBuilder, t TypeSymbol?) -> {
+                            if t != nil {
+                                b.Append(FormatNested(t))
+                            }
+                        }
+                    )
+                    return sb.ToString()
+                }
                 case imported is ImportedTypeSymbol {
                     let clr = imported.ClrType
                     let clrKey = if clr != nil {
