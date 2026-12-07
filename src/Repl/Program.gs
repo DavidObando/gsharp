@@ -223,12 +223,12 @@ shared class Program {
             .Where((path string) -> !IsReferenceOrCoreAssembly(path))
             .ToArray()
         using let resolver = if targetingPacks.Count > 0 || RequiresMetadataLoader(references) {
-            let fallbackPaths = if transitiveSiblings.Count > 0 {
-                transitiveSiblings.Concat(ReferenceResolver.HostTrustedPlatformAssemblyPaths()).ToArray()
-            } else {
-                ReferenceResolver.HostTrustedPlatformAssemblyPaths()
-            }
-            ReferenceResolver.WithReferences(effectiveReferences, fallbackPaths, targetingPacks)
+            ReferenceResolver.WithReferences(
+                effectiveReferences,
+                ReferenceResolver.HostTrustedPlatformAssemblyPaths(),
+                targetingPacks,
+                transitiveSiblings
+            )
         } else {
             ReferenceResolver.WithRuntimeReferences(effectiveReferences)
         }
@@ -363,8 +363,8 @@ shared class Program {
         return false
     }
 
-    // Probes sibling directories of explicit /r: assemblies for transitive dependencies so script mode
-    // preserves transitive resolution under both runtime and metadata loaders (#6371).
+    // Probes sibling directories of explicit /r: assemblies for transitive metadata dependencies
+    // (including reference-assembly dependencies) independently of runtime-loadable filtering (#6371).
     private func ResolveTransitiveSiblingDependencies(references IReadOnlyList[string]) IReadOnlyList[string] {
         if references.Count == 0 {
             return Array.Empty[string]()
@@ -382,9 +382,6 @@ shared class Program {
             let fileName = Path.GetFileNameWithoutExtension(fullPath)
             if !string.IsNullOrEmpty(fileName) {
                 knownNames.Add(fileName)
-            }
-            if IsReferenceOrCoreAssembly(fullPath) {
-                continue
             }
             if visitedPaths.Add(fullPath) {
                 queue.Enqueue(fullPath)
@@ -413,9 +410,6 @@ shared class Program {
                         let candidate = Path.Combine(dir, refName + ".dll")
                         if File.Exists(candidate) {
                             let fullCandidate = Path.GetFullPath(candidate)
-                            if IsReferenceOrCoreAssembly(fullCandidate) {
-                                continue
-                            }
                             knownNames.Add(refName)
                             if visitedPaths.Add(fullCandidate) {
                                 siblings.Add(fullCandidate)

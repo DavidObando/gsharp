@@ -193,6 +193,142 @@ Console.WriteLine(MidApi.Answer().ToString() + ":" + Probe.Narrowed(Node(), out 
         Assert.Equal("42:True${Environment.NewLine}", withPackResult.StandardOutput)
     }
 
+    @Fact
+    func GsiScript_RebuiltTransitiveSiblingDependency_SeesUpdatedBytesInProcess() {
+        using let pack = Issue6365TargetingPackFixture()
+        let depsDir = Path.Combine(pack.Root, "rebuilt-deps")
+        Directory.CreateDirectory(depsDir)
+        let depSrc = Path.Combine(depsDir, "DepRebuild6371.gs")
+        let depDll = Path.Combine(depsDir, "DepRebuild6371.dll")
+        let midSrc = Path.Combine(depsDir, "MidRebuild6371.gs")
+        let midDll = Path.Combine(depsDir, "MidRebuild6371.dll")
+
+        // Build v1 of Dep + Mid.
+        File.WriteAllText(depSrc, `package DepRebuild6371
+
+class DepToken {
+    func First() int32 -> 10
+}`)
+        let dep1 = Capture(() -> GSharp.Compiler.Program.Main([]string{"/target:library", "/out:" + depDll, depSrc}))
+        Assert.True(dep1.ExitCode == 0, dep1.StandardOutput + dep1.StandardError)
+        File.WriteAllText(midSrc, `package MidRebuild6371
+
+import DepRebuild6371
+
+class MidTokenApi {
+    shared {
+        func Make() DepToken -> DepToken()
+    }
+}`)
+        let mid1 = Capture(
+            () -> GSharp.Compiler.Program.Main([]string{"/target:library", "/r:" + depDll, "/out:" + midDll, midSrc})
+        )
+        Assert.True(mid1.ExitCode == 0, mid1.StandardOutput + mid1.StandardError)
+
+        // First in-process gsi run with /targetingpack: loads DepRebuild6371.dll as a transitive sibling.
+        let script1 = Path.Combine(pack.Root, "rebuild_1.gs")
+        File.WriteAllText(script1, `import System
+import MidRebuild6371
+
+Console.WriteLine(MidTokenApi.Make().First())`)
+        let args1 = List[string]{"/r:" + midDll}
+        for reference in pack.ReferencePaths {
+            args1.Add("/r:" + reference)
+        }
+        args1.Add("/targetingpack:" + pack.PackRoot)
+        args1.Add(script1)
+        let run1 = Capture(() -> Program.Main(args1.ToArray()))
+        Assert.True(run1.ExitCode == 0, "run1 stderr: ${run1.StandardError}")
+        Assert.Equal("10${Environment.NewLine}", run1.StandardOutput)
+
+        // Rebuild Dep in-place adding Second(); second in-process run must NOT see stale cached bytes.
+        File.WriteAllText(depSrc, `package DepRebuild6371
+
+class DepToken {
+    func First() int32 -> 10
+    func Second() int32 -> 99
+}`)
+        let dep2 = Capture(() -> GSharp.Compiler.Program.Main([]string{"/target:library", "/out:" + depDll, depSrc}))
+        Assert.True(dep2.ExitCode == 0, dep2.StandardOutput + dep2.StandardError)
+
+        let script2 = Path.Combine(pack.Root, "rebuild_2.gs")
+        File.WriteAllText(script2, `import System
+import MidRebuild6371
+
+Console.WriteLine(MidTokenApi.Make().Second())`)
+        let args2 = List[string]{"/r:" + midDll}
+        for reference in pack.ReferencePaths {
+            args2.Add("/r:" + reference)
+        }
+        args2.Add("/targetingpack:" + pack.PackRoot)
+        args2.Add(script2)
+        let run2 = Capture(() -> Program.Main(args2.ToArray()))
+        Assert.True(run2.ExitCode == 0, "run2 stderr: ${run2.StandardError}")
+        Assert.Equal("99${Environment.NewLine}", run2.StandardOutput)
+    }
+
+    @Fact
+    func GsiScript_ReferenceAssemblyTransitiveSibling_ResolvesAtBindTime() {
+        using let pack = Issue6365TargetingPackFixture()
+        let refDir = Path.Combine(pack.Root, "ref-deps")
+        Directory.CreateDirectory(refDir)
+        let depSrc = Path.Combine(refDir, "DepRef6371.gs")
+        let depOut = Path.Combine(refDir, "DepRef6371.impl.dll")
+        let depRef = Path.Combine(refDir, "DepRef6371.dll")
+        File.WriteAllText(depSrc, `package DepRef6371
+
+class DepRefItem {
+    func Count() int32 -> 5
+}`)
+        let depCompile = Capture(
+            () -> GSharp
+                .Compiler
+                .Program
+                .Main(
+                []string{"/target:library", "/assemblyname:DepRef6371", "/out:" + depOut, "/refout:" + depRef, depSrc}
+            )
+        )
+        Assert.True(depCompile.ExitCode == 0, depCompile.StandardOutput + depCompile.StandardError)
+
+        let midSrc = Path.Combine(refDir, "MidRef6371.gs")
+        let midOut = Path.Combine(refDir, "MidRef6371.impl.dll")
+        let midRef = Path.Combine(refDir, "MidRef6371.dll")
+        File.WriteAllText(midSrc, `package MidRef6371
+
+import DepRef6371
+
+class MidRefApi {
+    shared {
+        func Get() DepRefItem -> DepRefItem()
+    }
+}`)
+        let midCompile = Capture(
+            () -> GSharp
+                .Compiler
+                .Program
+                .Main(
+                []string{
+                    "/target:library",
+                    "/assemblyname:MidRef6371",
+                    "/r:" + depRef,
+                    "/out:" + midOut,
+                    "/refout:" + midRef,
+                    midSrc
+                }
+            )
+        )
+        Assert.True(midCompile.ExitCode == 0, midCompile.StandardOutput + midCompile.StandardError)
+
+        // Declaration-only script referencing MidRef6371.dll (reference assembly) whose transitive
+        // sibling DepRef6371.dll is also a reference assembly in refDir.
+        let script = Path.Combine(pack.Root, "ref_sibling.gs")
+        File.WriteAllText(script, `import MidRef6371
+
+func Probe() int32 -> MidRefApi.Get().Count()`)
+        let result = Capture(() -> Program.Main([]string{"/r:" + midRef, script}))
+        Assert.True(result.ExitCode == 0, "stderr: ${result.StandardError}")
+    }
+
     shared {
         private const ReplProbeSource string = `import System.Diagnostics.CodeAnalysis
 

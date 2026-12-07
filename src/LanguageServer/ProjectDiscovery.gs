@@ -435,7 +435,7 @@ shared class ProjectDiscovery {
                 ) {
                     continue
                 }
-                let value = body.Substring(separator + 1).Trim()
+                let value = body.Substring(separator + 1)
                 if value.Length > 0 {
                     refs.Add(value)
                 }

@@ -160,11 +160,12 @@ open class Issue6371TargetingPackLanguageServerTests {
                 rspPath,
                 []string{
                     "# /targetingpack:/commented-out",
-                    "/r:\"/a b/Ref.dll\" /targetingpack:\"/pack one\" --targetingpack=\"/pack \"\"quoted\"\"/two\""
+                    "/r:\"/a b/Ref.dll\" /targetingpack:\"/pack one\" --targetingpack=\"/pack \"\"quoted\"\"/two\"",
+                    "\"/targetingpack:/pack trailing \" /targetingpack:\"/second trailing  \""
                 }
             )
             let packs = ProjectDiscovery.ParseTargetingPacksFromResponseFile(rspPath)
-            Assert.Equal([]string{"/pack one", "/pack \"quoted\"/two"}, packs)
+            Assert.Equal([]string{"/pack one", "/pack \"quoted\"/two", "/pack trailing ", "/second trailing  "}, packs)
             let refs = ProjectDiscovery.ParseReferencesFromResponseFile(rspPath)
             Assert.Equal([]string{"/a b/Ref.dll"}, refs)
         } finally {
@@ -181,6 +182,8 @@ open class Issue6371TargetingPackLanguageServerTests {
         let projectDir = Path.GetDirectoryName(projectPath)!!
         let relativePack = Path.GetRelativePath(projectDir, pack.PackRoot)
         Assert.False(Path.IsPathRooted(relativePack))
+        // Confirm server cwd differs from projectDir without mutating process-wide cwd.
+        Assert.NotEqual(Path.GetFullPath(pack.PackRoot), Path.GetFullPath(relativePack))
         let lines = List[string]()
         for reference in pack.ReferencePaths {
             lines.Add("\"/r:" + reference + "\"")
@@ -188,23 +191,15 @@ open class Issue6371TargetingPackLanguageServerTests {
         lines.Add("\"/targetingpack:" + relativePack + "\"")
         File.WriteAllLines(rspPath, lines)
 
-        let unrelatedCwd = Path.Combine(pack.Root, "unrelated-cwd")
-        Directory.CreateDirectory(unrelatedCwd)
-        let originalCwd = Directory.GetCurrentDirectory()
-        Directory.SetCurrentDirectory(unrelatedCwd)
-        try {
-            let discovered DiscoveredProject? = ProjectDiscovery.DiscoverProject(projectPath)
-            Assert.NotNull(discovered)
-            Assert.Equal([]string{Path.GetFullPath(pack.PackRoot)}, discovered!!.TargetingPacks)
+        let discovered DiscoveredProject? = ProjectDiscovery.DiscoverProject(projectPath)
+        Assert.NotNull(discovered)
+        Assert.Equal([]string{Path.GetFullPath(pack.PackRoot)}, discovered!!.TargetingPacks)
 
-            let workspace = WorkspaceState()
-            WorkspaceInitializer.Initialize(workspace, projectDir)
-            let project = workspace.GetProject(projectPath)!!
-            let diagnostics = project.GetCompilation().GetDiagnostics().ToArray()
-            Assert.DoesNotContain(diagnostics, (diagnostic CoreDiagnostic) -> diagnostic.IsError)
-        } finally {
-            Directory.SetCurrentDirectory(originalCwd)
-        }
+        let workspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(workspace, projectDir)
+        let project = workspace.GetProject(projectPath)!!
+        let diagnostics = project.GetCompilation().GetDiagnostics().ToArray()
+        Assert.DoesNotContain(diagnostics, (diagnostic CoreDiagnostic) -> diagnostic.IsError)
     }
 
     @Fact
@@ -234,6 +229,103 @@ open class Issue6371TargetingPackLanguageServerTests {
         let v2Text = File.ReadAllText(cachePath).Replace("version=3", "version=2")
         File.WriteAllText(cachePath, v2Text)
         Assert.Null(ColdStartCache.TryBootstrapProject(projectPath, "Sample"))
+    }
+
+    @Fact
+    func ColdStartCache_CorruptedTargetingPackRow_IsRejected() {
+        using let pack = Issue6365TargetingPackFixture()
+        let (projectPath, _, _) = CreateProjectWithRsp(pack, includeTargetingPack: true)
+        let projectDir = Path.GetDirectoryName(projectPath)!!
+
+        let workspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(workspace, projectDir)
+        let project = workspace.GetProject(projectPath)!!
+        Assert.DoesNotContain(project.GetCompilation().GetDiagnostics(), (d CoreDiagnostic) -> d.IsError)
+
+        let cachePath = ColdStartCache.DescriptorPath(projectPath, "Sample")
+        let original = File.ReadAllText(cachePath)
+
+        // Corrupt the pack row's `|` separator: bootstrap must fail closed instead of returning 0 packs.
+        let corruptedRow = original.Replace(pack.PackRoot + "|", pack.PackRoot + " ")
+        Assert.NotEqual(original, corruptedRow)
+        File.WriteAllText(cachePath, corruptedRow)
+        Assert.Null(ColdStartCache.TryBootstrapProject(projectPath, "Sample"))
+
+        // Remove the [targetingPacks] section entirely: bootstrap must fail closed.
+        let sectionStart = original.IndexOf("[targetingPacks]", StringComparison.Ordinal)
+        let nextSection = original.IndexOf("[metadataIndex]", StringComparison.Ordinal)
+        Assert.True(sectionStart > 0 && nextSection > sectionStart)
+        let missingSection = original.Substring(0, sectionStart) + original.Substring(nextSection)
+        File.WriteAllText(cachePath, missingSection)
+        Assert.Null(ColdStartCache.TryBootstrapProject(projectPath, "Sample"))
+    }
+
+    @Fact
+    func ColdStartCache_ManifestRemovalThenRestoreAfterClean_RecoversAndPreservesPackPolicy() {
+        using let pack = Issue6365TargetingPackFixture()
+        let (projectPath, _, _) = CreateProjectWithRsp(pack, includeTargetingPack: true)
+        let projectDir = Path.GetDirectoryName(projectPath)!!
+
+        let initialWorkspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(initialWorkspace, projectDir)
+        Assert.DoesNotContain(
+            initialWorkspace.GetProject(projectPath)!!.GetCompilation().GetDiagnostics(),
+            (d CoreDiagnostic) -> d.IsError
+        )
+
+        // Clean obj/ and reload from .lscache.
+        Directory.Delete(Path.Combine(projectDir, "obj"), recursive: true)
+        let reloadedWorkspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(reloadedWorkspace, projectDir)
+        let project = reloadedWorkspace.GetProject(projectPath)!!
+        Assert.DoesNotContain(project.GetCompilation().GetDiagnostics(), (d CoreDiagnostic) -> d.IsError)
+
+        // Remove manifest and request compilation TWICE: pack policy must stay active (GS0158, never host trust).
+        let manifestPath = Path.Combine(pack.PackRoot, "data", "FrameworkList.xml")
+        let originalManifest = File.ReadAllText(manifestPath)
+        File.Delete(manifestPath)
+        let firstMissing = project.GetCompilation()
+        AssertNarrowingLost(firstMissing.GetDiagnostics().ToArray())
+        let secondMissing = project.GetCompilation()
+        AssertNarrowingLost(secondMissing.GetDiagnostics().ToArray())
+
+        // Restore the manifest: ProjectState must notice the change and recover without edits or reload.
+        File.WriteAllText(manifestPath, originalManifest)
+        let restored = project.GetCompilation()
+        Assert.NotSame(secondMissing, restored)
+        Assert.DoesNotContain(restored.GetDiagnostics(), (d CoreDiagnostic) -> d.IsError)
+    }
+
+    @Fact
+    func ColdStartCache_ManifestUpdateAfterClean_PreservesPackPolicy() {
+        using let pack = Issue6365TargetingPackFixture()
+        let (projectPath, _, _) = CreateProjectWithRsp(pack, includeTargetingPack: true)
+        let projectDir = Path.GetDirectoryName(projectPath)!!
+
+        let initialWorkspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(initialWorkspace, projectDir)
+        Assert.DoesNotContain(
+            initialWorkspace.GetProject(projectPath)!!.GetCompilation().GetDiagnostics(),
+            (d CoreDiagnostic) -> d.IsError
+        )
+
+        Directory.Delete(Path.Combine(projectDir, "obj"), recursive: true)
+        let reloadedWorkspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(reloadedWorkspace, projectDir)
+        let project = reloadedWorkspace.GetProject(projectPath)!!
+        Assert.DoesNotContain(project.GetCompilation().GetDiagnostics(), (d CoreDiagnostic) -> d.IsError)
+
+        // Same-size, same-timestamp replacement removing System.Private.CoreLib after clean.
+        let manifestPath = Path.Combine(pack.PackRoot, "data", "FrameworkList.xml")
+        let originalMtime = File.GetLastWriteTimeUtc(manifestPath)
+        File.WriteAllText(
+            manifestPath,
+            File.ReadAllText(manifestPath).Replace("System.Private.CoreLib", "System.Private.XoreLib")
+        )
+        File.SetLastWriteTimeUtc(manifestPath, originalMtime)
+
+        let updated = project.GetCompilation()
+        AssertNarrowingLost(updated.GetDiagnostics().ToArray())
     }
 
     @Fact

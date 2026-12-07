@@ -2241,7 +2241,8 @@ class ReferenceResolver : IDisposable {
         init(
             explicitPaths IEnumerable[string],
             hostPaths IEnumerable[string],
-            targetingPack TargetingPackEffectImages? = nil
+            targetingPack TargetingPackEffectImages? = nil,
+            fallbackReferencePaths IEnumerable[string]? = nil
         ) {
             this.targetingPack = targetingPack
             this.imageLookup = GetImage
@@ -2250,6 +2251,13 @@ class ReferenceResolver : IDisposable {
             // This prevents MSBuild CopyRefAssembly from being blocked (#853).
             for path in explicitPaths {
                 RegisterPath(path, shared, isExplicit: true)
+            }
+            // Non-host fallback dependencies (e.g. gsi transitive sibling DLLs) use the
+            // content-verified reference cache rather than SharedHostAssemblyBytes (#6371).
+            if fallbackReferencePaths != nil {
+                for path in fallbackReferencePaths {
+                    RegisterPath(path, shared, isExplicit: false)
+                }
             }
             for path in hostPaths {
                 RegisterPath(path, shared, isExplicit: false)
@@ -3814,7 +3822,8 @@ class ReferenceResolver : IDisposable {
         internal func WithReferences(
             referencePaths IEnumerable[string]?,
             hostPaths IReadOnlyList[string],
-            targetingPacks IEnumerable[string]? = nil
+            targetingPacks IEnumerable[string]? = nil,
+            fallbackReferencePaths IEnumerable[string]? = nil
         ) ReferenceResolver {
             let packs = targetingPacks?.Where((root string) -> !string.IsNullOrWhiteSpace(root)).ToArray() ??
                 Array.Empty[string]()
@@ -3826,9 +3835,10 @@ class ReferenceResolver : IDisposable {
                     }
                 }
             }
+            var effectiveHostPaths = hostPaths
             let fallbackToDefault = paths.Count == 0
             if fallbackToDefault {
-                if packs.Length == 0 || hostPaths.Count == 0 {
+                if packs.Length == 0 {
                     return Default()
                 }
                 // Preserve the supplied targeting-pack policy over default references instead of
@@ -3836,6 +3846,24 @@ class ReferenceResolver : IDisposable {
                 for path in ResolveDriverReferencePaths(Array.Empty[string]()) {
                     if !string.IsNullOrWhiteSpace(path) && File.Exists(path) {
                         paths.Add(path)
+                    }
+                }
+                if effectiveHostPaths.Count == 0 {
+                    effectiveHostPaths = GetHostTrustedPlatformAssemblies()
+                }
+                if paths.Count == 0 && effectiveHostPaths.Count == 0 {
+                    return ReferenceResolver(
+                        ImmutableArray[Assembly].Empty,
+                        metadataContext: nil,
+                        missingTransitiveReferences: ImmutableArray[string].Empty
+                    )
+                }
+            }
+            let fallbackRefs = List[string]()
+            if fallbackReferencePaths != nil {
+                for path in fallbackReferencePaths {
+                    if !string.IsNullOrWhiteSpace(path) && File.Exists(path) {
+                        fallbackRefs.Add(path)
                     }
                 }
             }
@@ -3846,21 +3874,23 @@ class ReferenceResolver : IDisposable {
             // copy. The host fallback only kicks in for dependencies the user did
             // not enumerate (typical when a user DLL pulls in extra BCL pieces).
             let resolverPaths = List[string](paths)
-            resolverPaths.AddRange(hostPaths)
+            resolverPaths.AddRange(fallbackRefs)
+            resolverPaths.AddRange(effectiveHostPaths)
             let resolver = FallbackMetadataAssemblyResolver(
                 paths,
-                hostPaths,
+                effectiveHostPaths,
                 if packs.Length > 0 {
                     TargetingPackEffectImages(packs)
                 } else {
                     default(TargetingPackEffectImages?)
-                }
+                },
+                fallbackRefs
             )
             let userAssemblyNames = paths
                 .Select(resolver.GetAssemblyNameFromPath)
                 .OfType[string]()
                 .ToHashSet(StringComparer.OrdinalIgnoreCase)
-            let fallbackHostPaths = hostPaths.Where(
+            let fallbackHostPaths = effectiveHostPaths.Where(
                 (path string) -> !userAssemblyNames.Contains(resolver.GetAssemblyNameFromPath(path) ?? string.Empty)
             )
                 .ToList()

@@ -227,6 +227,7 @@ open class ProjectState {
             lock compilationLock {
                 if !ReferenceListsEqual(targetingPacks, next) {
                     targetingPacks = next
+                    bootstrappedTargetingPacks = Array.Empty[string]()
                     targetingPackManifestStamps = ComputeTargetingPackManifestStamps(next)
                     Invalidate()
                     DetachCurrentCompilation_NoLock()
@@ -415,6 +416,8 @@ open class ProjectState {
             RetireCompilation_NoLock()
             compilationsToRetire = DrainCompilationsToRetire_NoLock()
             detached = DetachResolver_NoLock()
+            bootstrappedTargetingPacks = Array.Empty[string]()
+            targetingPackManifestStamps = Array.Empty[string]()
             cachedCodeFixRegistry = nil
             cachedGsAnalyzers = ImmutableArray[GSharpDiagnosticAnalyzer].Empty
             gsAnalyzerLoadDiagnostics = ImmutableArray[GSharp.Core.CodeAnalysis.Diagnostic].Empty
@@ -1159,7 +1162,6 @@ open class ProjectState {
         cachedResolver = nil
         resolverReferences = nil
         resolverTargetingPacks = nil
-        bootstrappedTargetingPacks = Array.Empty[string]()
         UpdateBoundStateHint_NoLock()
         return detached
     }

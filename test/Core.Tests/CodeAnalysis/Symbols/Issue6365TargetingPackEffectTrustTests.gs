@@ -155,6 +155,17 @@ open class Issue6365TargetingPackEffectTrustTests {
         Assert.DoesNotContain(trusted, (diagnostic Diagnostic) -> diagnostic.IsError)
     }
 
+    @Fact
+    func WithReferences_EmptyReferencesAndEmptyHostPathsWithPacks_PreservesPackPolicy() {
+        // PR #6436 R2: explicit targetingPacks must still govern trust even when hostPaths is empty,
+        // rather than falling back to Default() host discovery.
+        using let pack = Issue6365TargetingPackFixture()
+        let diagnostics = Compile(
+            ReferenceResolver.WithReferences(Array.Empty[string](), Array.Empty[string](), []string{pack.PackRoot})
+        )
+        AssertNarrowingLost(diagnostics)
+    }
+
     shared {
         private func Compile(references ReferenceResolver) IReadOnlyList[Diagnostic] {
             using let compilation = Compilation(
