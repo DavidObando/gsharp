@@ -59,7 +59,7 @@ internal partial class ExpressionBinder {
         // ADR-0151: `else` is mandatory in value position, exactly as for the
         // ADR-0064 if-expression (GS0276).
         if syntax.ElseExpression == nil {
-            Diagnostics.ReportIfExpressionMissingElse(syntax.IfKeyword.Location)
+            ReportIfExpressionMissingElseAtCut(syntax, syntax.IfKeyword)
             return BoundErrorExpression(nil)
         }
         return bindDeferrableConditional(
@@ -229,11 +229,7 @@ internal partial class ExpressionBinder {
                 Diagnostics.RestoreSuppressionsTo(suppressionMark)
                 return BoundErrorExpression(syntax)
             }
-            Diagnostics.ReportConditionalNoCommonResultType(
-                syntax.Location,
-                whenTrue.Type?.Name ?? "?",
-                whenFalse.Type?.Name ?? "?"
-            )
+            ReportConditionalNoCommonResultTypeAtCut(syntax, whenTrue.Type?.Name ?? "?", whenFalse.Type?.Name ?? "?")
             return FailedIfLet(clauses, guard_, whenTrue, whenFalse)
         }
         RestoreExpressionNarrowingFrames(thenExit)
