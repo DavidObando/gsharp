@@ -1065,7 +1065,12 @@ internal partial class OverloadResolver {
             closedInputs[i] = target.ParameterTypes[i]
         }
         if argument is BoundClrMethodGroupExpression clrGroup {
-            if ResolveClrMethodGroupReturn(clrGroup, closedInputs) is {} selectedReturn {
+            let targetParameterRefKinds = ConversionClassifier.GetMethodGroupTargetRefKinds(
+                paramType,
+                closedInputs.Length,
+                out _
+            )
+            if ResolveClrMethodGroupReturn(clrGroup, closedInputs, targetParameterRefKinds) is {} selectedReturn {
                 return target.ReturnType == TypeSymbol.Void || TypeSymbol.ContainsTypeParameter(target.ReturnType) ||
                     Conversion.Classify(selectedReturn, target.ReturnType).IsImplicit
             }

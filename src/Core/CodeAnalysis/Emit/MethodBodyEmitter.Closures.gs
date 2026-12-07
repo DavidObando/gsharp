@@ -1180,7 +1180,12 @@ internal partial class MethodBodyEmitter {
             throw InvalidOperationException(
             "CLR method group '${methodGroup.MethodName}' has no resolved target delegate type."
         )
+        let isSymbolicImportedDelegate = delegateTypeSymbol is ImportedTypeSymbol impDelCheck &&
+            impDelCheck.OpenDefinition != nil &&
+            impDelCheck.HasSubstitutableTypeArgument &&
+            ClrTypeUtilities.IsDelegateType(impDelCheck.ClrType)
         let isSymbolicDelegate = delegateTypeSymbol is DelegateTypeSymbol ||
+            isSymbolicImportedDelegate ||
             (
             delegateTypeSymbol is FunctionTypeSymbol fnType &&
                 (fnType.ClrType == nil || this.outer.userTokens.FunctionTypeNeedsSymbolicDelegate(fnType))
@@ -1254,6 +1259,8 @@ internal partial class MethodBodyEmitter {
         }
         let delegateCtorHandle = if delegateTypeSymbol is DelegateTypeSymbol namedDelegate {
             this.outer.userTokens.ResolveDelegateCtorToken(namedDelegate)
+        } else if delegateTypeSymbol is ImportedTypeSymbol impDel && isSymbolicImportedDelegate {
+            this.outer.memberRefs.GetConstructedDelegateCtorRef(impDel)
         } else if delegateTypeSymbol is FunctionTypeSymbol symbolicFnType && isSymbolicDelegate {
             this.outer.memberRefs.GetFunctionDelegateCtorRef(symbolicFnType)
         } else {

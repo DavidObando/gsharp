@@ -1272,7 +1272,8 @@ internal partial class ExpressionBinder {
                         declaringOwnerType,
                         closesExtensionReceiver,
                         group.Receiver?.Type,
-                        targetParameterTypes
+                        targetParameterTypes,
+                        deferUnresolvedInferenceTypes: true
                     ) {
                         cast[ClrOverloadResolution.ImplicitConversionKind?](
                             ClrOverloadResolution.ImplicitConversionKind.None

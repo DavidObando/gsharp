@@ -2919,6 +2919,185 @@ Console.WriteLine("strictClr:" + string.Join(",", strictClr))
         }
     }
 
+    @Fact
+    func GenericHelper_InScopeTypeParameterNullableDelegateParam_RejectsNonNullClrParameterWithGS0218() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_genparam_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let badListPath = Path.Combine(tempDir, "BadGenericListParam.dll")
+            let badListLog = Compile(tempDir, "BadGenericListParam.gs", `package P
+import System
+import System.Collections.Generic
+import NonGenericNullabilityControl
+
+func BadList[T](box Box[T]) {
+    let bad Action[List[T]?] = box.TakeList
+}
+`, badListPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS0218:", badListLog, StringComparison.Ordinal)
+            Assert.False(
+                File.Exists(badListPath),
+                "Action[List[T]?] = box.TakeList inside generic helper must fail with GS0218."
+            )
+
+            let badObjPath = Path.Combine(tempDir, "BadGenericObjParam.dll")
+            let badObjLog = Compile(tempDir, "BadGenericObjParam.gs", `package P
+import System
+import NonGenericNullabilityControl
+
+func BadObj[T class]() {
+    let bad Action[T?] = Api.TakeNonNullObj
+}
+`, badObjPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS0218:", badObjLog, StringComparison.Ordinal)
+            Assert.False(
+                File.Exists(badObjPath),
+                "Action[T?] = Api.TakeNonNullObj inside generic helper must fail with GS0218."
+            )
+
+            let goodPath = Path.Combine(tempDir, "GoodGenericParams.dll")
+            let goodLog = Compile(tempDir, "GoodGenericParams.gs", `package P
+import System
+import System.Collections.Generic
+import NonGenericNullabilityControl
+
+func Good[T class](box Box[T], item T) {
+    let ok1 Action[List[T]] = box.TakeList
+    let ok2 Action[T] = Api.TakeNonNullObj
+    ok1(List[T]{item})
+    ok2(item)
+}
+
+Good(Box[string]("x"), "ok")
+Console.WriteLine("good-ok")
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "GoodGenericParams must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "GoodGenericParams must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"good-ok"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func UserGenericInference_ByRefInstanceClrMethodGroup_PreservesRefKindsAndInfersReturn() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_refinfer_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let goodPath = Path.Combine(tempDir, "RefInferGood.dll")
+            let goodLog = Compile(tempDir, "RefInferGood.gs", `package P
+import System
+import NonGenericNullabilityControl
+
+func RunRef[R](ref seed int32, f (ref int32) -> R) R -> f(&seed)
+
+let h = PlainHolder()
+var n = 5
+let r1 string? = RunRef(&n, h.ReadRefMaybe)
+var z = -1
+let r2 string? = RunRef(&z, h.ReadRefMaybe)
+Console.WriteLine((r1 ?? "<nil>") + ":" + n.ToString())
+Console.WriteLine((r2 ?? "<nil>") + ":" + z.ToString())
+`, goodPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("error GS", goodLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(goodPath), "RefInferGood must compile. Log:\n$goodLog")
+            IlVerifier.Verify(goodPath, []string{libPath})
+            let (exitCode, output) = RunDotnet(goodPath)
+            Assert.True(exitCode == 0, "RefInferGood must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"ref:15:15", "<nil>:9"}, SplitLines(output))
+
+            let badPath = Path.Combine(tempDir, "RefInferBad.dll")
+            let badLog = Compile(tempDir, "RefInferBad.gs", `package P
+import NonGenericNullabilityControl
+
+func RunRef[R](ref seed int32, f (ref int32) -> R) R -> f(&seed)
+
+let h = PlainHolder()
+var n = 5
+let bad string = RunRef(&n, h.ReadRefMaybe)
+`, badPath, "/target:exe", "/reference:" + libPath)
+            Assert.Contains("error GS0155:", badLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(badPath), "RefInferBad must keep inferred R as string?, rejecting string.")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func CrossAssembly_SeparateLibraryAndConsumer_UnsubscribeStaticInstanceInterfaceAndByRefHandlers() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6354_xasm_").FullName
+        try {
+            let libPath = CompileCSharpProducer(tempDir)
+            let obliviousLibPath = CompileCSharpObliviousProducer(tempDir)
+            let gsLibPath = Path.Combine(tempDir, "SubLib.dll")
+            let gsLibLog = Compile(tempDir, "GSharpSubscriberLib.gs", `package SubLib
+import NonGenericNullabilityControl
+import ObliviousNonGenericControl
+
+public class SubscriberLib {
+    shared {
+        public func SubscribeAll(
+            instEv LegacyEventInstance,
+            handler InterfaceHandler,
+            refEv LegacyGenericRefEvent[int32],
+            refHolder LegacyGenericHolder[int32]
+        ) {
+            LegacyEventSource.OnText += Api.HandleNonNull
+            instEv.OnText += handler.Handle
+            refEv.OnRef += refHolder.Read
+        }
+    }
+}
+`, gsLibPath, "/target:library", "/reference:" + libPath, "/reference:" + obliviousLibPath)
+            Assert.DoesNotContain("error GS", gsLibLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(gsLibPath), "GSharpSubscriberLib must compile. Log:\n$gsLibLog")
+            IlVerifier.Verify(gsLibPath, []string{libPath, obliviousLibPath})
+
+            let appPath = Path.Combine(tempDir, "GSharpConsumerApp.dll")
+            let appLog = Compile(tempDir, "GSharpConsumerApp.gs", `package ConsumerApp
+import System
+import NonGenericNullabilityControl
+import ObliviousNonGenericControl
+import SubLib
+
+let instEv = LegacyEventInstance()
+let handler = InterfaceHandler()
+let refEv = LegacyGenericRefEvent[int32]()
+let refHolder = LegacyGenericHolder[int32](7)
+
+SubscriberLib.SubscribeAll(instEv, handler, refEv, refHolder)
+
+Api.StaticEventHits = 0
+LegacyEventSource.Raise("abc")
+instEv.Raise("abcd")
+var rv = 7
+let beforeRef = refEv.Raise(&rv) ?? "none"
+Console.WriteLine("before:" + Api.StaticEventHits.ToString() + ":" + handler.Hits.ToString() + ":" + beforeRef)
+
+LegacyEventSource.OnText -= Api.HandleNonNull
+let iface IHandler = handler
+instEv.OnText -= iface.Handle
+refEv.OnRef -= refHolder.Read
+
+LegacyEventSource.Raise("abc")
+instEv.Raise("abcd")
+let afterRef = refEv.Raise(&rv) ?? "none"
+Console.WriteLine("after:" + Api.StaticEventHits.ToString() + ":" + handler.Hits.ToString() + ":" + afterRef)
+`, appPath, "/target:exe", "/reference:" + libPath, "/reference:" + obliviousLibPath, "/reference:" + gsLibPath)
+            Assert.DoesNotContain("error GS", appLog, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "GSharpConsumerApp must compile. Log:\n$appLog")
+            IlVerifier.Verify(appPath, []string{libPath, obliviousLibPath, gsLibPath})
+            let (exitCode, output) = RunDotnet(appPath)
+            Assert.True(exitCode == 0, "GSharpConsumerApp must run cleanly. Exit $exitCode:\n$output")
+            Assert.Equal([]string{"before:3:4:gref:7", "after:3:4:none"}, SplitLines(output))
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 30000
 
@@ -3112,6 +3291,8 @@ public static class Api
     public static string PickByNullability(string value) => "strict:" + value;
 
     public static string? PickByNullability(object? value) => value == null ? null : "obj:" + value;
+
+    public static void TakeNonNullObj(object value) { }
 }
 
 public static class StringExtensions
@@ -3139,6 +3320,12 @@ public sealed class PlainHolder
     public string? GetMaybe() => null;
 
     public string? MaybeTransform(string value) => value == "skip" ? null : "ok:" + value;
+
+    public string? ReadRefMaybe(ref int value)
+    {
+        value += 10;
+        return value > 10 ? "ref:" + value : null;
+    }
 
     public void AcceptNonNull(string value) { }
 
@@ -3254,6 +3441,8 @@ public sealed class Box<T>
     public T Get() => _value;
 
     public void Take(T value) => _value = value;
+
+    public void TakeList(List<T> value) { }
 
     public static T Make(T value) => value;
 }

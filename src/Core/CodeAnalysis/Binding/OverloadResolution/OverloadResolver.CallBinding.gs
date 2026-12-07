@@ -51,8 +51,13 @@ internal partial class OverloadResolver {
             closedInputs[i] = closedInput
         }
         if !hasUnboundInput {
+            let targetParameterRefKinds = ConversionClassifier.GetMethodGroupTargetRefKinds(
+                parameterType,
+                closedInputs.Length,
+                out _
+            )
             let selectedReturn TypeSymbol? = if argument is BoundClrMethodGroupExpression clrGroup {
-                ResolveClrMethodGroupReturn(clrGroup, closedInputs)
+                ResolveClrMethodGroupReturn(clrGroup, closedInputs, targetParameterRefKinds)
             } else {
                 ResolveUserMethodGroupReturn(cast[BoundMethodGroupExpression](argument), closedInputs)
             }
@@ -213,7 +218,8 @@ internal partial class OverloadResolver {
     /// candidates, and maps the winner's return type back to a symbol.
     private func ResolveClrMethodGroupReturn(
         group BoundClrMethodGroupExpression,
-        closedInputs[]TypeSymbol
+        closedInputs[]TypeSymbol,
+        targetParameterRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind])
     ) TypeSymbol? {
         if group.Candidates.IsDefaultOrEmpty {
             return nil
@@ -243,13 +249,27 @@ internal partial class OverloadResolver {
             }
             resolutionArguments[0] = binderCtx.References.MapClrTypeToReferences(receiverClr)!!
         }
+        var hasByRefSlot = false
         for var i = 0; i < closedInputs.Length; i++ {
-            if closedInputs[i].ClrType is not{} inputClr {
+            let inputType = if closedInputs[i] is ByRefTypeSymbol br {
+                br.PointeeType
+            } else {
+                closedInputs[i]
+            }
+            if inputType.ClrType is not{} inputClr {
                 // A same-compilation input has no CLR backing to resolve an
                 // imported overload against.
                 return nil
             }
-            resolutionArguments[i + offset] = binderCtx.References.MapClrTypeToReferences(inputClr)!!
+            let mappedClr = binderCtx.References.MapClrTypeToReferences(inputClr)!!
+            let isByRefSlot = closedInputs[i] is ByRefTypeSymbol ||
+                (
+                !targetParameterRefKinds.IsDefault &&
+                    i < targetParameterRefKinds.Length &&
+                    targetParameterRefKinds[i] != RefKind.None
+            )
+            hasByRefSlot |= isByRefSlot
+            resolutionArguments[i + offset] = mappedClr
         }
         let declaringOwnerType TypeSymbol? = if !closesExtensionReceiver {
             let rawOwner = group.Receiver?.Type ?? group.DeclaringTypeSymbol
@@ -270,50 +290,113 @@ internal partial class OverloadResolver {
             },
             closedInputArray
         )
-        // #835/#3753: `IsSameAs` rather than reference identity — the
-        // candidate may come from a MetadataLoadContext, where the host
-        // `typeof(void)` is a different Type instance.
-        let resolution = ClrOverloadResolution.Resolve(
-            group.Candidates,
-            resolutionArguments,
-            projectTypeArgument: binderCtx.References?.MapClrTypeToReferences,
-            recoverTypeArgSymbols: (closed MethodInfo, isExpanded bool) -> MemberLookup.BuildSymbolicMethodTypeArgs(
-                closed,
-                ImmutableArray[TypeSymbol].Empty,
-                symbolicMethodGroupArgs,
-                isExpanded
-            ),
-            symbolicArgTypes: symbolicMethodGroupArgs,
-            symbolicArgumentConversionClassifier: (
-                argIndex int32,
-                _ Type,
-                candidateParam ParameterInfo,
-                candidateSymbolicArgs ImmutableArray[TypeSymbol?]
-            ) -> if candidateParam.Member is MethodInfo closedCandidate &&
-                !ConversionClassifier.IsClrMethodGroupInputSlotCompatible(
-                closedCandidate,
-                argIndex,
-                candidateSymbolicArgs,
-                declaringOwnerType,
-                closesExtensionReceiver,
-                group.Receiver?.Type,
-                closedInputArray
-            ) {
-                cast[ClrOverloadResolution.ImplicitConversionKind?](ClrOverloadResolution.ImplicitConversionKind.None)
-            } else {
-                default(ClrOverloadResolution.ImplicitConversionKind?)
-            },
-            trailingParameterCountToIgnore: (candidate MethodBase) -> if candidate is MethodInfo method &&
-                ImportedFunctionSymbol.HasHiddenContextParameter(method) {
-                1
-            } else {
-                0
+        var best MethodInfo? = nil
+        if hasByRefSlot {
+            let matching = List[MethodInfo]()
+            for candidate in group.Candidates {
+                if candidate.IsGenericMethodDefinition || candidate.ReturnType.IsSameAs(typeof(Void)) {
+                    continue
+                }
+                let candidateParams = ImportedFunctionSymbol.GetLogicalParameters(candidate, out _)
+                if candidateParams.Length != closedInputs.Length + offset {
+                    continue
+                }
+                var matches = true
+                for var i = 0; i < closedInputs.Length; i++ {
+                    let param = candidateParams[i + offset]
+                    let expectedRefKind = if !targetParameterRefKinds.IsDefault && i < targetParameterRefKinds.Length {
+                        targetParameterRefKinds[i]
+                    } else if closedInputs[i] is ByRefTypeSymbol {
+                        RefKind.Ref
+                    } else {
+                        RefKind.None
+                    }
+                    let paramRefKind = RefCapabilities.GetParameterRefKind(param)
+                    if paramRefKind != expectedRefKind {
+                        matches = false
+                        break
+                    }
+                    if expectedRefKind != RefKind.None {
+                        if param.ParameterType.GetElementType() is not{} elemClr || !elemClr.IsSameAs(
+                            resolutionArguments[i + offset]
+                        ) {
+                            matches = false
+                            break
+                        }
+                    }
+                    if !ConversionClassifier.IsClrMethodGroupInputSlotCompatible(
+                        candidate,
+                        i + offset,
+                        default(ImmutableArray[TypeSymbol?]),
+                        declaringOwnerType,
+                        closesExtensionReceiver,
+                        group.Receiver?.Type,
+                        closedInputArray,
+                        targetParameterRefKinds
+                    ) {
+                        matches = false
+                        break
+                    }
+                }
+                if matches {
+                    matching.Add(candidate)
+                }
             }
-        )
-        if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved ||
-            resolution.Best is not{} best ||
-            best.IsGenericMethodDefinition ||
-            best.ReturnType.IsSameAs(typeof(Void)) {
+            if matching.Count == 1 {
+                best = matching[0]
+            }
+        } else {
+            // #835/#3753: `IsSameAs` rather than reference identity — the
+            // candidate may come from a MetadataLoadContext, where the host
+            // `typeof(void)` is a different Type instance.
+            let resolution = ClrOverloadResolution.Resolve(
+                group.Candidates,
+                resolutionArguments,
+                projectTypeArgument: binderCtx.References?.MapClrTypeToReferences,
+                recoverTypeArgSymbols: (closed MethodInfo, isExpanded bool) -> MemberLookup.BuildSymbolicMethodTypeArgs(
+                    closed,
+                    ImmutableArray[TypeSymbol].Empty,
+                    symbolicMethodGroupArgs,
+                    isExpanded
+                ),
+                symbolicArgTypes: symbolicMethodGroupArgs,
+                symbolicArgumentConversionClassifier: (
+                    argIndex int32,
+                    _ Type,
+                    candidateParam ParameterInfo,
+                    candidateSymbolicArgs ImmutableArray[TypeSymbol?]
+                ) -> if candidateParam.Member is MethodInfo closedCandidate &&
+                    !ConversionClassifier.IsClrMethodGroupInputSlotCompatible(
+                    closedCandidate,
+                    argIndex,
+                    candidateSymbolicArgs,
+                    declaringOwnerType,
+                    closesExtensionReceiver,
+                    group.Receiver?.Type,
+                    closedInputArray,
+                    targetParameterRefKinds
+                ) {
+                    cast[ClrOverloadResolution.ImplicitConversionKind?](
+                        ClrOverloadResolution.ImplicitConversionKind.None
+                    )
+                } else {
+                    default(ClrOverloadResolution.ImplicitConversionKind?)
+                },
+                trailingParameterCountToIgnore: (candidate MethodBase) -> if candidate is MethodInfo method &&
+                    ImportedFunctionSymbol.HasHiddenContextParameter(method) {
+                    1
+                } else {
+                    0
+                }
+            )
+            if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved &&
+                resolution.Best is {} resolvedBest &&
+                !resolvedBest.IsGenericMethodDefinition &&
+                !resolvedBest.ReturnType.IsSameAs(typeof(Void)) {
+                best = resolvedBest
+            }
+        }
+        if best == nil {
             return nil
         }
         let declaredReturn = if declaringOwnerType != nil {

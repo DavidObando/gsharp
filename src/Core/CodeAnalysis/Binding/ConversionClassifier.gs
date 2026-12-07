@@ -3123,68 +3123,132 @@ internal class ConversionClassifier {
         targetType TypeSymbol
     ) BoundExpression {
         let delegateClr Type? = targetType?.ClrType
-        if delegateClr == nil || !ClrTypeUtilities.IsDelegateType(delegateClr) {
-            return MethodGroupDiagnostics.ReportRequiresTarget(Diagnostics, group, diagnosticLocation)
-        }
-        // Issue #3752 (#3705, family 3): the direct `Invoke` probe is the fast
-        // path, but it is unreachable whenever the target's CLR type closed a
-        // live `System.Func`n`/`Action`n` over a type projected from the
-        // compilation's MetadataLoadContext — `(Type) -> Type` under any
-        // `/reference:` compile. `MakeGenericType` then yields a
-        // `TypeBuilderInstantiation`, whose `GetMethod("Invoke")` throws
-        // `NotSupportedException` and whose `GetMethodSafe` wrapper answers
-        // null, so EVERY method-group conversion at a function type over an
-        // imported type failed with GS0218 while the same conversion over
-        // `string`/`int32` (host runtime types) succeeded. `ClrLoadContext`
-        // already carries the cross-context decomposition the sibling delegate
-        // probes (#932, #3681, #3697) go through; this one was the outlier.
-        let invoke MethodInfo? = delegateClr.GetMethodSafe("Invoke")
         var invokeParameterTypes[]Type
         var invokeReturnType Type
         var targetParameterRefKinds ImmutableArray[RefKind]
-        if invoke != nil {
-            let invokeParams = invoke.GetParameters()
-            invokeParameterTypes = [invokeParams.Length]Type
-            for var i = 0; i < invokeParams.Length; i++ {
-                invokeParameterTypes[i] = invokeParams[i].ParameterType
-            }
-            invokeReturnType = invoke.ReturnType
-            targetParameterRefKinds = DelegateRefKindUtilities.GetParameterRefKinds(invoke)
-        } else if ClrLoadContext.TryGetDelegateSignature(
-            delegateClr,
-            out var crossContextParams,
-            out var crossContextReturn
-        ) {
-            targetParameterRefKinds = DelegateRefKindUtilities.GetDelegateParameterRefKinds(
+        var targetReturnRefKind = RefKind.None
+        if delegateClr != nil && ClrTypeUtilities.IsDelegateType(delegateClr) {
+            // Issue #3752 (#3705, family 3): the direct `Invoke` probe is the fast
+            // path, but it is unreachable whenever the target's CLR type closed a
+            // live `System.Func`n`/`Action`n` over a type projected from the
+            // compilation's MetadataLoadContext — `(Type) -> Type` under any
+            // `/reference:` compile. `MakeGenericType` then yields a
+            // `TypeBuilderInstantiation`, whose `GetMethod("Invoke")` throws
+            // `NotSupportedException` and whose `GetMethodSafe` wrapper answers
+            // null, so EVERY method-group conversion at a function type over an
+            // imported type failed with GS0218 while the same conversion over
+            // `string`/`int32` (host runtime types) succeeded. `ClrLoadContext`
+            // already carries the cross-context decomposition the sibling delegate
+            // probes (#932, #3681, #3697) go through; this one was the outlier.
+            let invoke MethodInfo? = delegateClr.GetMethodSafe("Invoke")
+            if invoke != nil {
+                let invokeParams = invoke.GetParameters()
+                invokeParameterTypes = [invokeParams.Length]Type
+                for var i = 0; i < invokeParams.Length; i++ {
+                    invokeParameterTypes[i] = invokeParams[i].ParameterType
+                }
+                invokeReturnType = invoke.ReturnType
+                targetParameterRefKinds = DelegateRefKindUtilities.GetParameterRefKinds(invoke)
+                targetReturnRefKind = RefCapabilities.GetReturnRefKind(invoke)
+            } else if ClrLoadContext.TryGetDelegateSignature(
                 delegateClr,
-                crossContextParams.Length,
-                out _
-            )
-            if targetParameterRefKinds.Length != crossContextParams.Length {
-                targetParameterRefKinds = ImmutableArray.CreateRange(
-                    Enumerable.Repeat(RefKind.None, crossContextParams.Length)
+                out var crossContextParams,
+                out var crossContextReturn
+            ) {
+                targetParameterRefKinds = DelegateRefKindUtilities.GetDelegateParameterRefKinds(
+                    delegateClr,
+                    crossContextParams.Length,
+                    out targetReturnRefKind
                 )
-            }
-            // TryGetDelegateSignature reduces by-ref slots to their pointee
-            // (#2802); candidate `MethodInfo`s still spell them `T&`, so
-            // re-form the managed-pointer shape for the ref-kind-bearing slots
-            // before overload resolution compares them.
-            invokeParameterTypes = [crossContextParams.Length]Type
-            for var i = 0; i < crossContextParams.Length; i++ {
-                invokeParameterTypes[i] = if targetParameterRefKinds[i] == RefKind.None {
-                    crossContextParams[i]
+                if targetParameterRefKinds.Length != crossContextParams.Length {
+                    targetParameterRefKinds = ImmutableArray.CreateRange(
+                        Enumerable.Repeat(RefKind.None, crossContextParams.Length)
+                    )
+                }
+                // TryGetDelegateSignature reduces by-ref slots to their pointee
+                // (#2802); candidate `MethodInfo`s still spell them `T&`, so
+                // re-form the managed-pointer shape for the ref-kind-bearing slots
+                // before overload resolution compares them.
+                invokeParameterTypes = [crossContextParams.Length]Type
+                for var i = 0; i < crossContextParams.Length; i++ {
+                    invokeParameterTypes[i] = if targetParameterRefKinds[i] == RefKind.None {
+                        crossContextParams[i]
+                    } else {
+                        crossContextParams[i].MakeByRefType()
+                    }
+                }
+                invokeReturnType = if targetReturnRefKind == RefKind.None || crossContextReturn.IsByRef {
+                    crossContextReturn
                 } else {
-                    crossContextParams[i].MakeByRefType()
+                    crossContextReturn.MakeByRefType()
+                }
+            } else {
+                Diagnostics.ReportCannotConvertMethodGroup(
+                    diagnosticLocation,
+                    group.MethodName,
+                    Invariant.Required(
+                        targetType,
+                        "method-group conversion has a target type",
+                        expression: "targetType"
+                    )
+                )
+                return BoundErrorExpression(nil)
+            }
+        } else if targetType != nil && MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+            targetType,
+            out var symbolicTargetFn
+        ) &&
+            symbolicTargetFn != nil {
+            // Synthesized by-ref function types `(ref int32) -> R` and user-declared
+            // G# delegates have `ClrType == nil`; project their symbolic signature to
+            // CLR parameter/return shapes so method-group resolution binds them identically
+            // to CLR delegate targets.
+            targetParameterRefKinds = GetMethodGroupTargetRefKinds(
+                targetType,
+                symbolicTargetFn.ParameterTypes.Length,
+                out targetReturnRefKind
+            )
+            invokeParameterTypes = [symbolicTargetFn.ParameterTypes.Length]Type
+            for var i = 0; i < symbolicTargetFn.ParameterTypes.Length; i++ {
+                let rawParam = symbolicTargetFn.ParameterTypes[i]
+                let paramPointee = if rawParam is ByRefTypeSymbol byRefParam {
+                    byRefParam.PointeeType
+                } else {
+                    rawParam
+                }
+                var paramClr Type? = NullableTypeSymbol.GetEffectiveClrType(paramPointee)
+                if paramClr == nil && !MemberLookup.TryProjectErasedClrType(paramPointee, out paramClr) {
+                    Diagnostics.ReportCannotConvertMethodGroup(diagnosticLocation, group.MethodName, targetType)
+                    return BoundErrorExpression(nil)
+                }
+                invokeParameterTypes[i] = if targetParameterRefKinds[i] == RefKind.None || paramClr.IsByRef {
+                    paramClr
+                } else {
+                    paramClr.MakeByRefType()
                 }
             }
-            invokeReturnType = crossContextReturn
+            if symbolicTargetFn.ReturnType == TypeSymbol.Void {
+                invokeReturnType = typeof(Void)
+            } else {
+                let rawReturn = symbolicTargetFn.ReturnType
+                let returnPointee = if rawReturn is ByRefTypeSymbol byRefRet {
+                    byRefRet.PointeeType
+                } else {
+                    rawReturn
+                }
+                var returnClr Type? = NullableTypeSymbol.GetEffectiveClrType(returnPointee)
+                if returnClr == nil && !MemberLookup.TryProjectErasedClrType(returnPointee, out returnClr) {
+                    Diagnostics.ReportCannotConvertMethodGroup(diagnosticLocation, group.MethodName, targetType)
+                    return BoundErrorExpression(nil)
+                }
+                invokeReturnType = if targetReturnRefKind == RefKind.None || returnClr.IsByRef {
+                    returnClr
+                } else {
+                    returnClr.MakeByRefType()
+                }
+            }
         } else {
-            Diagnostics.ReportCannotConvertMethodGroup(
-                diagnosticLocation,
-                group.MethodName,
-                Invariant.Required(targetType, "method-group conversion has a target type", expression: "targetType")
-            )
-            return BoundErrorExpression(nil)
+            return MethodGroupDiagnostics.ReportRequiresTarget(Diagnostics, group, diagnosticLocation)
         }
         var closesExtensionReceiver = group.Receiver != nil
         for candidate in group.Candidates {
@@ -3243,11 +3307,6 @@ internal class ConversionClassifier {
             if closesExtensionReceiver && DelegateRefKindUtilities.GetParameterRefKinds(candidate)[0] != RefKind.None {
                 continue
             }
-            DelegateRefKindUtilities.GetDelegateParameterRefKinds(
-                delegateClr,
-                invokeParameterTypes.Length,
-                out var targetReturnRefKind
-            )
             let deferGenericParameterChecks = candidate.IsGenericMethodDefinition &&
                 (!hasHiddenContext || !hasByRefTarget)
             if RefCapabilities.GetReturnRefKind(candidate) != targetReturnRefKind ||
@@ -6260,7 +6319,8 @@ internal class ConversionClassifier {
             closesExtensionReceiver bool,
             extensionReceiverType TypeSymbol?,
             targetParameterTypes ImmutableArray[TypeSymbol],
-            targetParameterRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind])
+            targetParameterRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind]),
+            deferUnresolvedInferenceTypes bool = false
         ) bool {
             var substitutedParam TypeSymbol
             var parameterInfo ParameterInfo
@@ -6347,7 +6407,8 @@ internal class ConversionClassifier {
                 return true
             }
             let delegateParam = targetParameterTypes[delegateIndex]
-            if delegateParam == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(delegateParam) {
+            if delegateParam == TypeSymbol.Error ||
+                (deferUnresolvedInferenceTypes && TypeSymbol.ContainsTypeParameter(delegateParam)) {
                 return true
             }
             if !targetParameterRefKinds.IsDefault &&
