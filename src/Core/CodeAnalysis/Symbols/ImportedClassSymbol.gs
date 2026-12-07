@@ -326,6 +326,7 @@ class ImportedClassSymbol : Symbol {
         out isExpanded,
         out _,
         out _,
+        out _,
         explicitTypeArgs,
         typeArgSymbols,
         projectTypeArgument,
@@ -344,6 +345,7 @@ class ImportedClassSymbol : Symbol {
         out isExpanded bool,
         out missingAssemblyReference MissingAssemblyReferenceInfo?,
         out missingArgumentHierarchyType Type?,
+        out missingConstraintMethod MethodInfo?,
         explicitTypeArgs[]?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         projectTypeArgument((Type) -> Type)? = nil,
@@ -363,6 +365,7 @@ class ImportedClassSymbol : Symbol {
         isExpanded = false
         missingAssemblyReference = nil
         missingArgumentHierarchyType = nil
+        missingConstraintMethod = nil
         let nameMatches = List[MethodInfo]()
         for method in FindNearestNamedMemberLevel(text).Methods {
             if method.IsStatic && IsVisibleToCurrentCompilation(method) {
@@ -681,6 +684,7 @@ class ImportedClassSymbol : Symbol {
             default {
                 missingAssemblyReference = result.MissingAssemblyReference
                 missingArgumentHierarchyType = result.MissingArgumentHierarchyType
+                missingConstraintMethod = result.MissingConstraintMethod
                 return false
             }
         }

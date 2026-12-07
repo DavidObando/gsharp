@@ -488,6 +488,42 @@ internal class MemberLookup {
     /// Cold-path error check (#6425): inspects imported extension-holder metadata for an
     /// `[Extension]` method named [`methodName`](paramref) whose `this` receiver matches
     /// [`receiverClrType`](paramref) and whose signature requires an unreferenced assembly.
+    internal func TryFindBetterOrEqualMissingImportedExtensionMethod(
+        receiverClrType Type?,
+        methodName string,
+        chosenMethod MethodInfo,
+        chosenIsExpanded bool,
+        argumentTypes IReadOnlyList[Type?],
+        argumentNames IReadOnlyList[string?]?,
+        explicitTypeArgs IReadOnlyList[Type]?,
+        out info MissingAssemblyReferenceInfo,
+        argIsNullLiteral IReadOnlyList[bool]? = nil
+    ) bool {
+        info = default(MissingAssemblyReferenceInfo)
+        if receiverClrType == nil || string.IsNullOrEmpty(methodName) {
+            return false
+        }
+        for holderType in this.GetImportedExtensionClasses() {
+            if MissingAssemblyReferenceInspector.TryFindBetterOrEqualMissingExtensionOverload(
+                holderType,
+                methodName,
+                receiverClrType,
+                chosenMethod,
+                chosenIsExpanded,
+                argumentTypes,
+                argumentNames,
+                explicitTypeArgs,
+                binderCtx.References,
+                binderCtx.RootScope.ConsumerAssemblyName,
+                out info,
+                argIsNullLiteral: argIsNullLiteral
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     internal func TryFindMissingImportedExtensionMethod(
         receiverClrType Type?,
         methodName string,

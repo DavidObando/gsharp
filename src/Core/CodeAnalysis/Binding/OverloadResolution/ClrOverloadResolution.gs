@@ -70,6 +70,18 @@ internal shared class ClrOverloadResolution {
         internal var First Type? = nil
         internal var FirstOwnerMethod MethodInfo? = nil
         internal var MissingConstraintMethod MethodInfo? = nil
+        internal var BlockedCandidates List[
+            (
+                Method MethodBase,
+                Conversions[]ImplicitConversionKind,
+                ParamTypes[]Type,
+                Mapping[]?int32,
+                IsExpanded bool,
+                MissingConstraintMethod MethodInfo?,
+                MissingArgHierarchyType Type?,
+                MissingArgHierarchyMethod MethodInfo?
+            )
+        ]? = nil
 
         internal func Record(argType Type, ownerMethod MethodInfo? = nil) {
             if First == nil {
@@ -82,6 +94,46 @@ internal shared class ClrOverloadResolution {
             if MissingConstraintMethod == nil && method != nil {
                 MissingConstraintMethod = method
             }
+        }
+
+        internal func RecordBlockedCandidate(
+            method MethodBase,
+            conversions[]ImplicitConversionKind,
+            paramTypes[]Type,
+            mapping[]?int32,
+            isExpanded bool,
+            missingConstraintMethod MethodInfo?,
+            missingArgHierarchyType Type?,
+            missingArgHierarchyMethod MethodInfo?
+        ) {
+            var list = BlockedCandidates
+            if list == nil {
+                list = List[
+                    (
+                        Method MethodBase,
+                        Conversions[]ImplicitConversionKind,
+                        ParamTypes[]Type,
+                        Mapping[]?int32,
+                        IsExpanded bool,
+                        MissingConstraintMethod MethodInfo?,
+                        MissingArgHierarchyType Type?,
+                        MissingArgHierarchyMethod MethodInfo?
+                    )
+                ]()
+                BlockedCandidates = list
+            }
+            list.Add(
+                (
+                    method,
+                    conversions,
+                    paramTypes,
+                    mapping,
+                    isExpanded,
+                    missingConstraintMethod,
+                    missingArgHierarchyType,
+                    missingArgHierarchyMethod
+                )
+            )
         }
     }
 
@@ -953,6 +1005,15 @@ internal shared class ClrOverloadResolution {
             }
         }
         if applicable.Count == 0 {
+            if missingArgHierarchy.BlockedCandidates is {} blocked && blocked.Count > 0 {
+                let firstBlocked = blocked[0]
+                return Result[T].NoneApplicable(
+                    firstMissingRef,
+                    firstBlocked.MissingArgHierarchyType,
+                    firstBlocked.MissingConstraintMethod,
+                    firstBlocked.MissingArgHierarchyMethod
+                )
+            }
             return Result[T].NoneApplicable(
                 firstMissingRef,
                 missingArgHierarchy.First,
@@ -1002,11 +1063,67 @@ internal shared class ClrOverloadResolution {
                 applicable.AddRange(containerMatched)
             }
         }
-        if applicable.Count == 1 {
+        let healthyResult = if applicable.Count == 1 {
             let only = applicable[0]
-            return Result[T].Single(only.Method, BuildMappingArray(only.Mapping, argumentNames), only.IsExpanded)
+            Result[T].Single(only.Method, BuildMappingArray(only.Mapping, argumentNames), only.IsExpanded)
+        } else {
+            RankApplicable(applicable, argTypes, argumentNames, trailingParameterCountToIgnore)
         }
-        return RankApplicable(applicable, argTypes, argumentNames, trailingParameterCountToIgnore)
+        if healthyResult.Outcome == ResolutionOutcome.Resolved &&
+            missingArgHierarchy.BlockedCandidates is {} blockedList &&
+            blockedList.Count > 0 {
+            let combined = List[
+                (Method T, Conversions[]ImplicitConversionKind, ParamTypes[]Type, Mapping[]?int32, IsExpanded bool)
+            ](1 + blockedList.Count)
+            for entry in applicable {
+                if object.ReferenceEquals(entry.Method, healthyResult.Best) {
+                    combined.Add(entry)
+                    break
+                }
+            }
+            for blocked in blockedList {
+                combined.Add(
+                    (
+                        cast[T](blocked.Method),
+                        blocked.Conversions,
+                        blocked.ParamTypes,
+                        blocked.Mapping,
+                        blocked.IsExpanded
+                    )
+                )
+            }
+            if combined.Count > 1 {
+                let combinedResult = RankApplicable(combined, argTypes, argumentNames, trailingParameterCountToIgnore)
+                if combinedResult.Outcome != ResolutionOutcome.Resolved || !object.ReferenceEquals(
+                    combinedResult.Best,
+                    healthyResult.Best
+                ) {
+                    var winningBlocked = blockedList[0]
+                    for blocked in blockedList {
+                        if combinedResult.Outcome == ResolutionOutcome.Resolved && object.ReferenceEquals(
+                            blocked.Method,
+                            combinedResult.Best
+                        ) {
+                            winningBlocked = blocked
+                            break
+                        }
+                        if combinedResult.Outcome == ResolutionOutcome.Ambiguous && combinedResult.Ambiguous.Any(
+                            (a T) -> object.ReferenceEquals(a, blocked.Method)
+                        ) {
+                            winningBlocked = blocked
+                            break
+                        }
+                    }
+                    return Result[T].NoneApplicable(
+                        firstMissingRef,
+                        winningBlocked.MissingArgHierarchyType,
+                        winningBlocked.MissingConstraintMethod,
+                        winningBlocked.MissingArgHierarchyMethod
+                    )
+                }
+            }
+        }
+        return healthyResult
     }
 
     private func HasDelegateRefKindMismatch(conversions[]ImplicitConversionKind) bool {
@@ -5918,6 +6035,7 @@ internal shared class ClrOverloadResolution {
             // violations drop the candidate silently (matches C# §7.5.2 "if
             // type inference fails, the method is not applicable").
             var candidate = rawCandidate
+            var blockedConstraintProbe MissingArgHierarchyBox? = nil
             let ignoredCount = trailingParameterCountToIgnore?(rawCandidate) ?? 0
             let rawParameters = rawCandidate.GetParameters()
             let ignoredTrailingParameters = Math.Clamp(ignoredCount, 0, rawParameters.Length)
@@ -6025,13 +6143,18 @@ internal shared class ClrOverloadResolution {
                     if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                         return
                     }
+                    let explicitConstraintProbe = MissingArgHierarchyBox()
                     if !SatisfiesGenericConstraints(
                         gmi,
                         NormaliseErasedTypeArgsForConstraintCheck(explicitTypeArgsArray, constraintTypeArgSymbols),
                         constraintTypeArgSymbols,
-                        missingArgHierarchy
+                        explicitConstraintProbe
                     ) {
-                        return
+                        if explicitConstraintProbe.MissingConstraintMethod == nil &&
+                            explicitConstraintProbe.First == nil {
+                            return
+                        }
+                        blockedConstraintProbe = explicitConstraintProbe
                     }
                     candidate = cast[T](cast[MethodBase](closed))
                 } else {
@@ -6197,8 +6320,12 @@ internal shared class ClrOverloadResolution {
                 if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                     return
                 }
-                if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols, missingArgHierarchy) {
-                    return
+                let inferredConstraintProbe = MissingArgHierarchyBox()
+                if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols, inferredConstraintProbe) {
+                    if inferredConstraintProbe.MissingConstraintMethod == nil && inferredConstraintProbe.First == nil {
+                        return
+                    }
+                    blockedConstraintProbe = inferredConstraintProbe
                 }
                 candidate = cast[T](cast[MethodBase](closed))
             }
@@ -6454,7 +6581,20 @@ internal shared class ClrOverloadResolution {
                 conversions[i] = conv
             }
             if ok {
-                applicable.Add((candidate, conversions, paramTypes, mapping, false))
+                if blockedConstraintProbe != nil {
+                    missingArgHierarchy?.RecordBlockedCandidate(
+                        candidate,
+                        conversions,
+                        paramTypes,
+                        mapping,
+                        isExpanded: false,
+                        blockedConstraintProbe.MissingConstraintMethod,
+                        blockedConstraintProbe.First,
+                        blockedConstraintProbe.FirstOwnerMethod
+                    )
+                } else {
+                    applicable.Add((candidate, conversions, paramTypes, mapping, false))
+                }
             }
         }
     }
@@ -6610,6 +6750,7 @@ internal shared class ClrOverloadResolution {
         missingArgHierarchy MissingArgHierarchyBox? = nil
     ) {
         var candidate = rawCandidate
+        var blockedConstraintProbe MissingArgHierarchyBox? = nil
         var paramTypeRewrite((Type) -> Type)? = nil
         var resolvedTypeArgSymbols = default(ImmutableArray[TypeSymbol?])
         // Issue #506 follow-up: close open generic candidates before applicability
@@ -6652,13 +6793,17 @@ internal shared class ClrOverloadResolution {
                 if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                     return
                 }
+                let expandedExplicitProbe = MissingArgHierarchyBox()
                 if !SatisfiesGenericConstraints(
                     gmi,
                     explicitTypeArgs.ToArray(),
                     resolvedTypeArgSymbols,
-                    missingArgHierarchy
+                    expandedExplicitProbe
                 ) {
-                    return
+                    if expandedExplicitProbe.MissingConstraintMethod == nil && expandedExplicitProbe.First == nil {
+                        return
+                    }
+                    blockedConstraintProbe = expandedExplicitProbe
                 }
                 candidate = cast[T](cast[MethodBase](closed))
             } else {
@@ -6732,8 +6877,12 @@ internal shared class ClrOverloadResolution {
             if HasSymbolicInferenceConflict(resolvedTypeArgSymbols) {
                 return
             }
-            if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols, missingArgHierarchy) {
-                return
+            let expandedInferredProbe = MissingArgHierarchyBox()
+            if !SatisfiesGenericConstraints(mi, typeArgs, resolvedTypeArgSymbols, expandedInferredProbe) {
+                if expandedInferredProbe.MissingConstraintMethod == nil && expandedInferredProbe.First == nil {
+                    return
+                }
+                blockedConstraintProbe = expandedInferredProbe
             }
             candidate = cast[T](cast[MethodBase](closed))
         }
@@ -6920,7 +7069,20 @@ internal shared class ClrOverloadResolution {
         } else {
             default([]?int32)
         }
-        applicable.Add((candidate, conversions, paramTypes, storedMapping, true))
+        if blockedConstraintProbe != nil {
+            missingArgHierarchy?.RecordBlockedCandidate(
+                candidate,
+                conversions,
+                paramTypes,
+                storedMapping,
+                isExpanded: true,
+                blockedConstraintProbe.MissingConstraintMethod,
+                blockedConstraintProbe.First,
+                blockedConstraintProbe.FirstOwnerMethod
+            )
+        } else {
+            applicable.Add((candidate, conversions, paramTypes, storedMapping, true))
+        }
     }
 
     /// Issue #506 follow-up: infers method type arguments for an open generic

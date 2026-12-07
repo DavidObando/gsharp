@@ -2698,6 +2698,7 @@ internal partial class ExpressionBinder {
         if classSymbol != nil {
             var staticMissingAssemblyRef MissingAssemblyReferenceInfo? = nil
             var staticMissingArgHierarchyType Type? = nil
+            var staticMissingConstraintMethod MethodInfo? = nil
             if !hasUnresolvedTypeArguments && classSymbol.TryLookupNativeFunction(
                 methodName,
                 ce,
@@ -2709,6 +2710,7 @@ internal partial class ExpressionBinder {
                 out var staticIsExpanded,
                 out staticMissingAssemblyRef,
                 out staticMissingArgHierarchyType,
+                out staticMissingConstraintMethod,
                 explicitTypeArgs,
                 typeArgSymbols,
                 $scope.References!!.MapClrTypeToReferences,
@@ -2759,8 +2761,10 @@ internal partial class ExpressionBinder {
                 // at least as specific / better-converting (e.g. `MissingToken M(string)`
                 // over `int M(object)` for `"x"`).
                 let staticChosenArgClrTypes = [arguments.Length]Type?
+                let staticArgIsNull = [arguments.Length]bool
                 for var i = 0; i < arguments.Length; i++ {
                     staticChosenArgClrTypes[i] = GetEffectiveArgumentClrTypeForOverloadResolution(arguments[i].Type)
+                    staticArgIsNull[i] = arguments[i].Type == TypeSymbol.Null
                 }
                 if MissingAssemblyReferenceInspector.TryFindBetterOrEqualUnavailableOverload(
                     classSymbol.ClassType,
@@ -2777,7 +2781,8 @@ internal partial class ExpressionBinder {
                     explicitTypeArgs,
                     CanAccessInternalsOf,
                     $scope.References,
-                    out var betterStaticUnavailable
+                    out var betterStaticUnavailable,
+                    argIsNullLiteral: staticArgIsNull
                 ) {
                     Diagnostics.ReportMissingAssemblyReference(
                         ce.Location,
@@ -3199,6 +3204,19 @@ internal partial class ExpressionBinder {
                     ce.Location,
                     staticMissing.TypeName,
                     staticMissing.AssemblyName
+                )
+                return BoundErrorExpression(nil)
+            }
+            if staticMissingConstraintMethod != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                staticMissingConstraintMethod,
+                $scope.References,
+                out var staticConstraintMissing
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    ce.Location,
+                    staticConstraintMissing.TypeName,
+                    staticConstraintMissing.AssemblyName
                 )
                 return BoundErrorExpression(nil)
             }
@@ -4249,6 +4267,10 @@ internal partial class ExpressionBinder {
                         // better-converting than the chosen healthy overload (e.g.
                         // `MissingToken M(string)` over `int M(object)` for `"x"`), report
                         // GS0647 instead of silently binding the worse overload.
+                        let instArgIsNull = [arguments.Length]bool
+                        for var i = 0; i < arguments.Length; i++ {
+                            instArgIsNull[i] = arguments[i].Type == TypeSymbol.Null
+                        }
                         if clrType != nil && MissingAssemblyReferenceInspector.TryFindBetterOrEqualUnavailableOverload(
                             clrType,
                             methodName,
@@ -4264,7 +4286,8 @@ internal partial class ExpressionBinder {
                             explicitTypeArgs,
                             CanAccessInternalsOf,
                             $scope.References,
-                            out var betterInstUnavailable
+                            out var betterInstUnavailable,
+                            argIsNullLiteral: instArgIsNull
                         ) {
                             Diagnostics.ReportMissingAssemblyReference(
                                 ce.Location,

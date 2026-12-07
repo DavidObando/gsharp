@@ -3013,6 +3013,20 @@ internal partial class ExpressionBinder {
                     result = BoundErrorExpression(ce)
                     return true
                 }
+                if resolution.MissingConstraintMethod != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                    resolution.MissingConstraintMethod,
+                    $scope.References,
+                    out var extConstraintMissing
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        extConstraintMissing.TypeName,
+                        extConstraintMissing.AssemblyName
+                    )
+                    result = BoundErrorExpression(ce)
+                    return true
+                }
                 if resolution.MissingArgumentHierarchyType != nil &&
                     MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
                     resolution.MissingArgumentHierarchyType,
@@ -3032,6 +3046,39 @@ internal partial class ExpressionBinder {
         }
         if resolution.Best is not{} best {
             return false
+        }
+        // Issue #6425: if a visible unavailable imported extension overload is applicable
+        // and at least as specific / better-converting than `best` (e.g. `MissingToken
+        // Read(this Holder, string)` over `int Read(this Holder, object)` for `"x"`),
+        // report GS0647 instead of silently binding the worse overload.
+        let extNonRecvArgTypes = [arguments.Length]Type?
+        let extArgIsNull = [arguments.Length]bool
+        for var i = 0; i < arguments.Length; i++ {
+            extNonRecvArgTypes[i] = argTypes[i + 1]
+            extArgIsNull[i] = arguments[i].Type == TypeSymbol.Null
+        }
+        if this.memberLookup.TryFindBetterOrEqualMissingImportedExtensionMethod(
+            receiverClrType,
+            methodName,
+            best,
+            resolution.IsExpanded,
+            extNonRecvArgTypes,
+            if argumentNames.IsDefault {
+                default(IReadOnlyList[string?]?)
+            } else {
+                cast[IReadOnlyList[string?]](argumentNames)
+            },
+            explicitTypeArgs,
+            out var betterExtUnavailable,
+            argIsNullLiteral: extArgIsNull
+        ) {
+            Diagnostics.ReportMissingAssemblyReference(
+                ce.Location,
+                betterExtUnavailable.TypeName,
+                betterExtUnavailable.AssemblyName
+            )
+            result = BoundErrorExpression(ce)
+            return true
         }
         let declaringType Type? = best.DeclaringType
         if declaringType == nil {

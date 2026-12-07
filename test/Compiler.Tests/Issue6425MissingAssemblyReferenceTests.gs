@@ -1636,6 +1636,162 @@ public class Consumer {
         Assert.Contains("MissingDep6425", error.Message, StringComparison.Ordinal)
     }
 
+    @Fact
+    func MoreSpecificUnavailableExtensionOverload_ReportsGS0647_OverObjectExtension() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func StringPrefersMissingExtension(h Holder) object -> h.ReadRanked("x")
+
+    public func IntBindsObjectExtension(h Holder) int32 -> h.ReadRanked(42)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ExtOverloadPriority.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let error = Assert.Single(errors)
+        Assert.Equal("GS0647", error.Id)
+        Assert.Equal(3, error.Location.StartLine)
+        Assert.Contains("SyntaxToken", error.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", error.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func UnavailableByRefInstanceMethod_BlocksSameSignatureByRefExtension() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func CallByRef(h InstanceVsExtHost) object {
+        var n = 1
+        return h.ReadRef(&n)
+    }
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ByRefInstanceVsExt.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let error = Assert.Single(errors)
+        Assert.Equal("GS0647", error.Id)
+        Assert.Equal(5, error.Location.StartLine)
+        Assert.Contains("SyntaxToken", error.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", error.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func SecondConstrainedInstanceOverload_IsNotShadowedByEarlierInapplicableConstrainedOverload() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func CallSecondOverload(h Holder) int32 -> h.MultiConstrained[DerivedOptions](5)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "MultiConstrainedOverloads.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        let error = Assert.Single(errors)
+        Assert.Equal("GS0647", error.Id)
+        Assert.Equal(3, error.Location.StartLine)
+        Assert.Contains("BaseOptions", error.Message, StringComparison.Ordinal)
+        Assert.Contains("MissingDep6425", error.Message, StringComparison.Ordinal)
+    }
+
+    @Fact
+    func ConstrainedGenericOverloadWithMissingConstraint_BeatsObjectOverloadAcrossStaticInstanceAndExtension() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func StaticCall() int32 -> Holder.RankConstrainedStatic(DerivedOptions.Default)
+
+    public func InstanceCall(h Holder) int32 -> h.RankConstrainedInst(DerivedOptions.Default)
+
+    public func ExtensionCall(h Holder) int32 -> h.RankConstrainedExt(DerivedOptions.Default)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "ConstrainedGenericVsObject.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(3, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 3 && d.Id == "GS0647" && d.Message.Contains(
+                "BaseOptions",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 5 && d.Id == "GS0647" && d.Message.Contains(
+                "BaseOptions",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 7 && d.Id == "GS0647" && d.Message.Contains(
+                "BaseOptions",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
+    @Fact
+    func DerivedStaticObjectOverload_IsNotShadowedByBaseUnavailableStaticStringOverload() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func CallLeafStatic() int32 -> StaticScopeLeaf.M("x")
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "DerivedStaticScope.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Empty(errors)
+    }
+
+    @Fact
+    func NilArgument_PrefersMoreSpecificUnavailableStringOverloadOverObjectOverload() {
+        let (_, directRefPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `import DirectRef
+
+public class Consumer {
+    public func InstanceNilCallsMissingString(h OverloadPriorityHost) object -> h.M(nil)
+
+    public func StaticNilCallsMissingString() object -> OverloadPriorityHost.SM(nil)
+
+    public func InstanceNilIgnoresValueTypeMissing(h OverloadPriorityHost) int32 -> h.N(nil)
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{directRefPath})
+        let tree = GSharpSyntaxTree.Parse(SourceText.From(source, "NilOverloadPriority.gs"))
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.Equal(2, errors.Length)
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 3 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.Contains(
+            errors,
+            (d GSharpDiagnostic) -> d.Location.StartLine == 5 && d.Id == "GS0647" && d.Message.Contains(
+                "SyntaxToken",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
     shared {
         private func BuildTwoAssemblyFixture(directory string)(DepPath string, RefPath string) {
             let bclReferences = ReferenceResolver
@@ -1718,6 +1874,13 @@ namespace DirectRef {
     public sealed class InstanceVsExtHost {
         public SyntaxToken Read() => default;
         public SyntaxToken ReadStr(string s) => default;
+        public SyntaxToken ReadRef(ref int n) => default;
+    }
+    public class StaticScopeBase {
+        public static SyntaxToken M(string s) => default;
+    }
+    public sealed class StaticScopeLeaf : StaticScopeBase {
+        public static int M(object o) => 1;
     }
     public class InternalShadowBase {
         public int M() => 1;
@@ -1746,6 +1909,8 @@ namespace DirectRef {
         public SyntaxToken M(string s) => default;
         public static int SM(object x) => 1;
         public static SyntaxToken SM(string s) => default;
+        public int N(object x) => 1;
+        public SyntaxToken N(int x) => default;
     }
     public class IndexerBase {
         public int this[int i] => i;
@@ -1786,6 +1951,12 @@ namespace DirectRef {
         public static int ConstrainedStatic<T>() where T : BaseOptions => 1;
         public int ConstrainedInstance<T>() where T : BaseOptions => 2;
         public int ConstrainedWithStr<T>(string s) where T : BaseOptions => 3;
+        public int MultiConstrained<T>(string s) where T : BaseOptions => 1;
+        public int MultiConstrained<T>(int n) where T : BaseOptions => 2;
+        public static int RankConstrainedStatic<T>(T value) where T : BaseOptions => 1;
+        public static int RankConstrainedStatic(object value) => 2;
+        public int RankConstrainedInst<T>(T value) where T : BaseOptions => 1;
+        public int RankConstrainedInst(object value) => 2;
         public static T EchoStatic<T>(T value) => value;
         public T EchoInstance<T>(T value) => value;
         public static int TakeClass<T>() where T : class => 1;
@@ -1833,6 +2004,12 @@ namespace DirectRef {
         public static SyntaxToken ReadParamsLong(this Holder h, params long[] values) => default;
         public static int ConstrainedInstance<T>(this Holder h) => 99;
         public static int ConstrainedWithStr<T>(this Holder h, int n) => n;
+        public static int MultiConstrained<T>(this Holder h, int n) => 99;
+        public static int RankConstrainedExt<T>(this Holder h, T value) where T : BaseOptions => 1;
+        public static int RankConstrainedExt(this Holder h, object value) => 2;
+        public static int ReadRanked(this Holder h, object x) => 1;
+        public static SyntaxToken ReadRanked(this Holder h, string x) => default;
+        public static int ReadRef(this InstanceVsExtHost h, ref int n) => n;
         public static SyntaxToken ReadDependentTuple<T, U>(this System.Tuple<T, U> pair) where T : U => default;
         public static int TakeClassExt<T>(this Holder h) where T : class => 3;
         public static T Echo<T>(this T value) => value;
