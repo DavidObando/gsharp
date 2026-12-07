@@ -2381,6 +2381,29 @@ internal partial class ExpressionBinder {
                     result = BoundErrorExpression(nil)
                     return true
                 }
+                if importedBaseClr != nil &&
+                    TryReportMissingAssemblyReferenceForMember(
+                    ce.Location,
+                    importedBaseClr,
+                    methodName,
+                    isStatic: false,
+                    callArgCount: arguments.Length,
+                    explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                    checkHierarchy: false,
+                    maxLevel: best.DeclaringType,
+                    canAccessProtectedOf: (t Type?) -> t != nil &&
+                        (
+                        nonVirtualBaseCall ||
+                            (
+                            allowProtectedInherited &&
+                                (IsCurrentThisReceiver(receiver) || IsFamilyAccessibleClrMember(t, receiver))
+                        )
+                    ),
+                    includeDataMembers: true
+                ) {
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
                 // Issue #1512: an instance method (incl. one inherited from an
                 // imported generic base) excludes the receiver from its formal
                 // parameter list, so the method-type-argument inference vector must
@@ -5457,7 +5480,8 @@ internal partial class ExpressionBinder {
             callArgCount: arguments.Length,
             explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
             checkHierarchy: false,
-            maxLevel: method.DeclaringType
+            maxLevel: method.DeclaringType,
+            includeDataMembers: true
         ) {
             result = BoundErrorExpression(ce)
             return true

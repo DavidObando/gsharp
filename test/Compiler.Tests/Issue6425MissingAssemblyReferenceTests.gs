@@ -1067,6 +1067,75 @@ public shared class P {
         }
     }
 
+    @Fact
+    func Round12Regressions_InheritedShadowsAndDataMemberCallBarriers() {
+        let (_, refPath) = BuildTwoAssemblyFixture(scratchDir)
+        let source = `package Probe
+
+import DirectRef
+
+public class SubPublic : SubShadowMidPublic {
+    public func ViaThis() object -> this.M()
+    public func Unqualified() object -> M()
+}
+
+public class SubProtected : SubShadowMidProtected {
+    public func ViaThis() object -> this.M()
+    public func Unqualified() object -> M()
+}
+
+public class SubPrivate : SubShadowMidPrivate {
+    public func ViaThis() int32 -> this.M()
+    public func Unqualified() int32 -> M()
+}
+
+public shared class P {
+    public func FieldShadow(d RunDerivedField) {
+        d.Run()
+    }
+    public func PropShadow(d RunDerivedProp) {
+        d.Run()
+    }
+    public func StaticFieldShadow() {
+        RunStaticDerivedField.Run()
+    }
+    public func HealthyBaseRun(b RunBase) int32 -> b.Run()
+}
+`
+        using let resolver = ReferenceResolver.WithReferences([]string{refPath})
+        let compilation = GSharpCompilation(resolver, GSharpSyntaxTree.Parse(SourceText.From(source, "Round12.gs"))){
+            IsLibrary = true
+        }
+        let errors = compilation.GetDiagnostics().Where((d GSharpDiagnostic) -> d.IsError).ToArray()
+        Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Id == "GS9997" || d.Id == "GS9998")
+        let dump = string.Join(
+            Environment.NewLine,
+            errors.Select((d GSharpDiagnostic) -> d.Id + " L" + d.Location.StartLine.ToString() + ": " + d.Message)
+        )
+        // Healthy lines MUST have ZERO errors:
+        // 15, 16: SubPrivate calling this.M() / M() (private Mid.M does not block Root.M)
+        // 29: b.Run() on RunBase (healthy base method)
+        for healthyLine in[]int32{15, 16, 29} {
+            Assert.DoesNotContain(errors, (d GSharpDiagnostic) -> d.Location.StartLine == healthyLine)
+        }
+        // Broken lines MUST report GS0647:
+        // 5, 6: SubPublic calling this.M() / M() (public Mid.M blocks Root.M)
+        // 10, 11: SubProtected calling this.M() / M() (protected Mid.M blocks Root.M)
+        // 21: d.Run() on RunDerivedField (field shadows Base.Run())
+        // 24: d.Run() on RunDerivedProp (property shadows Base.Run())
+        // 27: RunStaticDerivedField.Run() (static field shadows static Base.Run())
+        for expectedLine in[]int32{5, 6, 10, 11, 21, 24, 27} {
+            Assert.True(
+                errors.Any(
+                    (d GSharpDiagnostic) -> d.Id == "GS0647" &&
+                        d.Location.StartLine == expectedLine &&
+                        d.Message.Contains("MissingDep6425", StringComparison.Ordinal)
+                ),
+                "Missing GS0647 on line " + expectedLine.ToString() + ":\n" + dump
+            )
+        }
+    }
+
     private func BclMetadataReferences()[]MetadataReference -> ReferenceResolver
         .HostTrustedPlatformAssemblyPaths()
         .Select((path string) -> cast[MetadataReference](MetadataReference.CreateFromFile(path)))
@@ -1399,6 +1468,33 @@ namespace DirectRef {
     public static class SeqInferHost {
         public static int Pick<T>(System.Collections.Generic.IEnumerable<T> xs) => 1;
         public static int Pick(object o) => 2;
+    }
+    public class SubShadowRoot {
+        public int M() => 1;
+    }
+    public class SubShadowMidPublic : SubShadowRoot {
+        public new SyntaxToken M() => default;
+    }
+    public class SubShadowMidProtected : SubShadowRoot {
+        protected new SyntaxToken M() => default;
+    }
+    public class SubShadowMidPrivate : SubShadowRoot {
+        private new SyntaxToken M() => default;
+    }
+    public class RunBase {
+        public int Run() => 1;
+    }
+    public sealed class RunDerivedField : RunBase {
+        public new MissingHandler Run;
+    }
+    public sealed class RunDerivedProp : RunBase {
+        public new MissingHandler Run => null;
+    }
+    public class RunStaticBase {
+        public static int Run() => 1;
+    }
+    public sealed class RunStaticDerivedField : RunStaticBase {
+        public static new MissingHandler Run;
     }
     public static class Standalone {
         public static int Add(int a, int b) => a + b;

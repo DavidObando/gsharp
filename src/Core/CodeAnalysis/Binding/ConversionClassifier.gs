@@ -3647,7 +3647,8 @@ internal class ConversionClassifier {
                         callArgCount: invokeParameterTypes.Length,
                         checkHierarchy: false,
                         maxLevel: resolvedMethod.DeclaringType,
-                        exactArityOnly: true
+                        exactArityOnly: true,
+                        includeDataMembers: true
                     ) {
                         Diagnostics.ReportMissingAssemblyReference(
                             diagnosticLocation,

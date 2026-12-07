@@ -2765,7 +2765,8 @@ internal partial class ExpressionBinder {
                     explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
                     checkHierarchy: false,
                     maxLevel: staticFn.Method.DeclaringType ?? classSymbol.ClassType,
-                    canAccessProtectedOf: classSymbol.IsFamilyAccessible
+                    canAccessProtectedOf: classSymbol.IsFamilyAccessible,
+                    includeDataMembers: true
                 ) {
                     return BoundErrorExpression(ce)
                 }
@@ -4257,7 +4258,8 @@ internal partial class ExpressionBinder {
                             explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
                             checkHierarchy: false,
                             maxLevel: method.DeclaringType,
-                            canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, receiver!!)
+                            canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, receiver!!),
+                            includeDataMembers: true
                         ) {
                             return BoundErrorExpression(ce)
                         }
