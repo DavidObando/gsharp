@@ -382,7 +382,7 @@ public static class P
                 printed string
             ) -> {
                 Assert.Contains(
-                    "Enumerable.Select(arguments",
+                    "Unsafe.As[[]string](arguments)",
                     printed,
                     StringComparison.Ordinal
                 )
@@ -513,7 +513,7 @@ public static class P
                 printed string
             ) -> {
                 Assert.Contains(
-                    "LinqEnumerable.Select(arguments",
+                    "Unsafe.As[[]string](arguments)",
                     printed,
                     StringComparison.Ordinal
                 )
@@ -998,7 +998,7 @@ public static class P
                 printed string
             ) -> {
                 Assert.Contains(
-                    "Enumerable.Select(slots!!",
+                    "Unsafe.As[[]object](slots!!)",
                     printed,
                     StringComparison.Ordinal
                 )

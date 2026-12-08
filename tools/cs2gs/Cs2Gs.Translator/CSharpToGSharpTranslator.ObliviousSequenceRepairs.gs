@@ -262,6 +262,13 @@ partial class CSharpToGSharpTranslator {
             if sink == nil {
                 return false
             }
+            if !producesScalarElement &&
+                expression.Parent is ArgumentSyntax &&
+                sink is IParameterSymbol paramSink &&
+                this.context.GetTypeInfo(expression).Type?.IsReferenceType == true &&
+                IsBridgeableOneArgReferenceSequenceInterface(paramSink.Type) {
+                return false
+            }
             if sink is ILocalSymbol localSink && IsImplicitlyTypedLocal(localSink) {
                 return false
             }
@@ -340,7 +347,7 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let original = method.ReducedFrom ?? method
-            if original.Name != "ToList" || !SymbolEqualityComparer.Default.Equals(
+            if original.Name is not("ToList" or "ToArray") || !SymbolEqualityComparer.Default.Equals(
                 original.ContainingType,
                 this.context.Compilation.GetTypeByMetadataName("System.Linq.Enumerable")
             ) {
@@ -351,13 +358,17 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let invocationType ITypeSymbol? = this.context.GetTypeInfo(invocation).Type
-            if !this.MaterializerSinkRequiresNonNullElement(invocation, invocationType) {
-                return false
-            }
             if receiverExpr is InvocationExpressionSyntax whereCall && this.IsNullExcludingWhereOverNullableSequence(
                 whereCall,
                 out var sequenceElementType
             ) {
+                if !this.MaterializerSinkRequiresNonNullElement(
+                    invocation,
+                    invocationType,
+                    allowImplicitNonNullLocal: true
+                ) {
+                    return false
+                }
                 let nonNullElement = this.typeMapper.Map(
                     sequenceElementType!!.WithNullableAnnotation(
                         Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
@@ -376,10 +387,13 @@ partial class CSharpToGSharpTranslator {
                     []GTypeReference{nonNullElement}
                 )
                 translated = InvocationExpression(
-                    MemberAccessExpression(ofTypeCall, "ToList"),
+                    MemberAccessExpression(ofTypeCall, original.Name),
                     Array.Empty[GExpression]()
                 )
                 return true
+            }
+            if original.Name != "ToList" || !this.MaterializerSinkRequiresNonNullElement(invocation, invocationType) {
+                return false
             }
             if this.context.GetTypeInfo(receiverExpr).Type is not IArrayTypeSymbol arrayType ||
                 !arrayType.ElementType.IsReferenceType ||
@@ -410,7 +424,8 @@ partial class CSharpToGSharpTranslator {
 
         private func MaterializerSinkRequiresNonNullElement(
             invocation InvocationExpressionSyntax,
-            invocationType ITypeSymbol?
+            invocationType ITypeSymbol?,
+            allowImplicitNonNullLocal bool = false
         ) bool {
             if this.SinkNullablePositions(invocation, invocationType).Contains("0") {
                 return false
@@ -420,7 +435,10 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if sink is ILocalSymbol localSink && IsImplicitlyTypedLocal(localSink) {
-                return false
+                if !allowImplicitNonNullLocal || this.IsLocalReassigned(localSink) {
+                    return false
+                }
+                return this.ImplicitMaterializerLocalFlowsToNonNullSink(localSink)
             }
             if this.ObliviousContainerPositions(sink)?.Contains("0") == true {
                 return false
@@ -433,6 +451,13 @@ partial class CSharpToGSharpTranslator {
                 case param is IParameterSymbol: param.Type
                 default: default(ITypeSymbol?)
             }
+            if sinkType is IArrayTypeSymbol sinkArray && sinkArray.Rank == 1 {
+                let elem = sinkArray.ElementType
+                return elem.IsReferenceType &&
+                    elem.TypeKind != TypeKind.TypeParameter &&
+                    sinkArray.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    elem.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            }
             if sinkType is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} namedSink {
                 return false
             }
@@ -442,6 +467,68 @@ partial class CSharpToGSharpTranslator {
                 elem.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated
         }
 
+        private func ImplicitMaterializerLocalFlowsToNonNullSink(local ILocalSymbol) bool {
+            let decl = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
+            if decl == nil || decl.SyntaxTree != this.context.SemanticModel.SyntaxTree {
+                return false
+            }
+            let enclosingScope SyntaxNode? = decl.Ancestors().FirstOrDefault(
+                (n SyntaxNode) -> n is BaseMethodDeclarationSyntax or
+                    AccessorDeclarationSyntax or
+                    AnonymousFunctionExpressionSyntax or
+                    LocalFunctionStatementSyntax or
+                    CompilationUnitSyntax
+            )
+            if enclosingScope == nil {
+                return false
+            }
+            var sawNonNullConsumer = false
+            for id in enclosingScope.DescendantNodes().OfType[IdentifierNameSyntax]() {
+                if id.Identifier.ValueText != local.Name || !SymbolEqualityComparer.Default.Equals(
+                    this.context.GetSymbolInfo(id).Symbol,
+                    local
+                ) {
+                    continue
+                }
+                if this.SinkNullablePositions(id, local.Type).Contains("0") {
+                    return false
+                }
+                if id.Parent is ArgumentSyntax arg &&
+                    arg.Expression == id &&
+                    this.context.SemanticModel.GetOperation(arg) is IArgumentOperation{Parameter: {} param} {
+                    let paramType = param.Type
+                    if paramType is IArrayTypeSymbol paramArray && paramArray.Rank == 1 {
+                        if paramArray.ElementNullableAnnotation == Microsoft
+                            .CodeAnalysis
+                            .NullableAnnotation
+                            .Annotated ||
+                            paramArray
+                            .ElementType
+                            .NullableAnnotation == Microsoft
+                            .CodeAnalysis
+                            .NullableAnnotation
+                            .Annotated {
+                            return false
+                        }
+                        if paramArray.ElementType.IsReferenceType &&
+                            paramArray.ElementType.TypeKind != TypeKind.TypeParameter {
+                            sawNonNullConsumer = true
+                        }
+                    } else if paramType is INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} paramSeq {
+                        let elem = paramSeq.TypeArguments[0]
+                        if elem.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                            this.ObliviousContainerPositions(param)?.Contains("0") == true {
+                            return false
+                        }
+                        if elem.IsReferenceType && elem.TypeKind != TypeKind.TypeParameter {
+                            sawNonNullConsumer = true
+                        }
+                    }
+                }
+            }
+            return sawNonNullConsumer
+        }
+
         private func TryBridgeObliviousNullableSequenceArgument(
             argument ArgumentSyntax,
             targetType ITypeSymbol?,
@@ -449,12 +536,39 @@ partial class CSharpToGSharpTranslator {
             out translated GExpression?
         ) bool {
             translated = nil
-            if !this.IsObliviousCompilation() || this.IsWithinExpressionTreeLambda(argument.Expression) ||
+            if !this.IsObliviousCompilation() ||
+                this
+                .context
+                .SemanticModel
+                .GetNullableContext(argument.SpanStart)
+                .HasFlag(NullableContext.AnnotationsEnabled) ||
+                this.IsWithinExpressionTreeLambda(argument.Expression) ||
                 targetType == nil ||
-                !TryGetNonNullSequenceTargetElementType(targetType, out var targetElementType) {
+                (targetParameter != nil && targetParameter.RefKind != RefKind.None) ||
+                !argument.RefKindKeyword.IsKind(SyntaxKind.None) ||
+                !TryGetNonNullSequenceTargetElementType(
+                targetType,
+                out var targetElementType,
+                out var needsMaterializedArray
+            ) {
                 return false
             }
             if targetParameter != nil && this.ObliviousContainerPositions(targetParameter)?.Contains("0") == true {
+                return false
+            }
+            if targetType is IArrayTypeSymbol &&
+                targetParameter != nil &&
+                (
+                this.IsWidenedArrayElementStorage(targetParameter, "0") ||
+                    (
+                    targetParameter.IsParams &&
+                        (
+                        this.ObliviousParamsElementIsPromoted(targetParameter) || this.IsParamsElementTaintedUnfrozen(
+                            targetParameter
+                        )
+                    )
+                )
+            ) {
                 return false
             }
             if this.SinkNullablePositions(argument.Expression, targetType).Contains("0") {
@@ -479,8 +593,20 @@ partial class CSharpToGSharpTranslator {
             if argExpr == nil {
                 return false
             }
-            // Shape 1: oblivious widened `[]T?` (e.g. `params ...T?` or local widened array)
-            // passed to a non-null `IEnumerable[T]` parameter (`new List<T>(arguments)`).
+            let argType ITypeSymbol? = this.context.GetTypeInfo(argExpr).Type
+            if !this.IsIdentityOrImplicitClrReferenceConversionWithoutUserDefined(
+                argument.Expression,
+                argType,
+                targetType
+            ) {
+                return false
+            }
+            // Shape 1: oblivious widened 1D `[]T?` (e.g. `params ...T?`, ordinary array
+            // parameter, local widened array, or expression) passed to a non-null
+            // covariant sequence parameter (`IEnumerable[T]`, `IReadOnlyCollection[T]`,
+            // `IReadOnlyList[T]`). CLR erases reference-type element nullability on 1D
+            // arrays, so `Unsafe.As[[]T]` bridges zero-copy while preserving reference
+            // identity and any null elements without eager `!!` evaluation.
             if this.context.GetTypeInfo(argExpr).Type is IArrayTypeSymbol arrayType &&
                 arrayType.ElementType.IsReferenceType &&
                 arrayType.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
@@ -495,6 +621,49 @@ partial class CSharpToGSharpTranslator {
                 if mappedElement == nil {
                     return false
                 }
+                if arrayType.Rank == 1 &&
+                    this
+                    .context
+                    .Compilation
+                    .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeType {
+                    let mappedTargetElement GTypeReference? = this.typeMapper.Map(
+                        targetElementType!!.WithNullableAnnotation(
+                            Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
+                        ),
+                        this.context,
+                        argument.GetLocation()
+                    )
+                    if mappedTargetElement == nil {
+                        return false
+                    }
+                    let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.Expression.GetLocation())
+                    let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(
+                        targetType,
+                        targetParameter,
+                        argument.Expression
+                    )
+                    let rawExpr = if targetAllowsOuterNil {
+                        this.TranslateExpression(argument.Expression)
+                    } else {
+                        this.TranslateReceiverWithNullForgiveness(argument.Expression)
+                    }
+                    let targetArrayRef GTypeReference = if targetAllowsOuterNil {
+                        MakeNullable(ArrayTypeReference(mappedTargetElement, 1))!!
+                    } else {
+                        ArrayTypeReference(mappedTargetElement, 1)
+                    }
+                    let bridge = InvocationExpression(
+                        MemberAccessExpression(unsafeReceiver, "As"),
+                        []GExpression{rawExpr!!},
+                        []GTypeReference{targetArrayRef}
+                    )
+                    this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                    translated = bridge
+                    return true
+                }
+                if needsMaterializedArray {
+                    return false
+                }
                 let rawTranslated = this.TranslateReceiverWithNullForgiveness(argument.Expression)
                 translated = this.BuildNonNullSelectExpression(
                     rawTranslated,
@@ -505,12 +674,77 @@ partial class CSharpToGSharpTranslator {
                 )
                 return true
             }
+            // Shape 1b: oblivious widened reference-type sequence container (`List[T?]`,
+            // `IReadOnlyList[T?]`, `IEnumerable[T?]`, etc. — strictly reference types,
+            // never value-type containers like `ImmutableArray<T>`) passed to a non-null
+            // covariant sequence parameter (`IEnumerable[T]`, `IReadOnlyCollection[T]`,
+            // `IReadOnlyList[T]`). CLR erases reference-type element nullability so
+            // `Unsafe.As[TargetSequence]` bridges zero-copy while preserving reference
+            // identity and null elements without eager `!!` assertions.
+            if this.context.GetTypeInfo(argExpr).Type is INamedTypeSymbol argNamed &&
+                argNamed.IsReferenceType &&
+                !(
+                !needsMaterializedArray &&
+                    argExpr is InvocationExpressionSyntax whereCandidate &&
+                    this.IsNullExcludingWhereOverNullableSequence(whereCandidate, out _)
+            ) &&
+                (
+                this
+                    .ObliviousPositionsOf(argExpr, this.context.SemanticModel, this.ObliviousContainerFlowState())
+                    ?.Nullable
+                    .Contains("0") == true ||
+                    (
+                    this.context.GetSymbolInfo(argExpr).Symbol is {} argSymbol && this.ObliviousContainerPositions(
+                        argSymbol
+                    )
+                        ?.Contains("0") == true
+                )
+            ) &&
+                targetType is INamedTypeSymbol targetNamed &&
+                this
+                .context
+                .Compilation
+                .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeSeqType {
+                let nonNullTargetNamed = targetNamed.OriginalDefinition.Construct(
+                    targetElementType!!.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated)
+                )
+                let mappedTarget GTypeReference? = this.typeMapper.Map(
+                    nonNullTargetNamed,
+                    this.context,
+                    argument.GetLocation()
+                )
+                if mappedTarget != nil {
+                    let unsafeReceiver = this.StaticQualifierReceiver(unsafeSeqType, argument.Expression.GetLocation())
+                    let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(
+                        targetType,
+                        targetParameter,
+                        argument.Expression
+                    )
+                    let rawExpr = if targetAllowsOuterNil {
+                        this.TranslateExpression(argument.Expression)
+                    } else {
+                        this.TranslateReceiverWithNullForgiveness(argument.Expression)
+                    }
+                    let bridgeTargetRef GTypeReference = if targetAllowsOuterNil {
+                        MakeNullable(mappedTarget)!!
+                    } else {
+                        mappedTarget
+                    }
+                    let bridge = InvocationExpression(
+                        MemberAccessExpression(unsafeReceiver, "As"),
+                        []GExpression{rawExpr!!},
+                        []GTypeReference{bridgeTargetRef}
+                    )
+                    this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                    translated = bridge
+                    return true
+                }
+            }
             // Shape 2: `source.Where(p => <null-excluding predicate>)` over an oblivious
             // nullable-element sequence passed to a non-null `IEnumerable[T]` parameter.
-            if argExpr is InvocationExpressionSyntax whereCall && this.IsNullExcludingWhereOverNullableSequence(
-                whereCall,
-                out var sequenceElementType
-            ) {
+            if !needsMaterializedArray &&
+                argExpr is InvocationExpressionSyntax whereCall &&
+                this.IsNullExcludingWhereOverNullableSequence(whereCall, out var sequenceElementType) {
                 let nonNullElement = this.typeMapper.Map(
                     sequenceElementType!!.WithNullableAnnotation(
                         Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
@@ -534,21 +768,55 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func ExpressionIsObliviousWidenedArray(expr ExpressionSyntax) bool {
-            let symbol ISymbol? = this.context.GetSymbolInfo(expr).Symbol
-            if symbol == nil {
+            if expr is ArrayCreationExpressionSyntax or
+                ImplicitArrayCreationExpressionSyntax or
+                CollectionExpressionSyntax {
+                if this.ArrayExpressionHasNullableElement(expr) || this.ObliviousContainerSinkPromotesArrayElement(
+                    expr
+                ) ||
+                    this.IsWidenedArrayCreationElement(expr) {
+                    return true
+                }
+                if this.context.GetTypeInfo(expr).Type is IArrayTypeSymbol arrType &&
+                    arrType.ElementType.IsReferenceType {
+                    let elements IEnumerable[ExpressionSyntax]? = switch expr {
+                        case implicitArr is ImplicitArrayCreationExpressionSyntax: implicitArr.Initializer.Expressions
+                        case explicitArr is ArrayCreationExpressionSyntax when explicitArr.Initializer != nil: explicitArr.Initializer!!.Expressions
+                        case collection is CollectionExpressionSyntax: collection
+                            .Elements
+                            .OfType[ExpressionElementSyntax]()
+                            .Select((e ExpressionElementSyntax) -> e.Expression)
+                        default: default(IEnumerable[ExpressionSyntax]?)
+                    }
+                    if elements != nil {
+                        let baseElem GTypeReference? = this.GetArrayElementType(expr, nil)
+                        let promoted GTypeReference? = this.PromoteElementTypeForNullElements(
+                            baseElem,
+                            arrType.ElementType,
+                            elements,
+                            expr
+                        )
+                        if promoted?.IsNullable == true {
+                            return true
+                        }
+                    }
+                }
                 return false
             }
-            if symbol is IParameterSymbol param &&
-                (
-                this.ObliviousParamsElementIsPromoted(param) || ObliviousNullabilityAnalyzer.IsParamsElementTainted(
-                    this.context.Compilation,
-                    param,
-                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
-                )
-            ) {
-                return true
+            let symbol ISymbol? = this.context.GetSymbolInfo(expr).Symbol
+            if symbol != nil {
+                if symbol is IParameterSymbol param &&
+                    (this.ObliviousParamsElementIsPromoted(param) || this.IsParamsElementTaintedUnfrozen(param)) {
+                    return true
+                }
+                if this.IsWidenedArrayElementStorage(symbol) {
+                    return true
+                }
             }
-            return this.IsWidenedArrayElementStorage(symbol)
+            return this
+                .ObliviousPositionsOf(expr, this.context.SemanticModel, this.ObliviousContainerFlowState())
+                ?.Nullable
+                .Contains("0") == true
         }
 
         private func IsNullExcludingWhereOverNullableSequence(
@@ -630,6 +898,9 @@ partial class CSharpToGSharpTranslator {
 
         private func SequenceExpressionYieldsNullableElements(expr ExpressionSyntax) bool {
             if this.ObliviousValuePositions(expr)?.Nullable.Contains("0") == true {
+                return true
+            }
+            if this.context.GetTypeInfo(expr).Type is IArrayTypeSymbol && this.ExpressionIsObliviousWidenedArray(expr) {
                 return true
             }
             if expr is InvocationExpressionSyntax inv &&
@@ -742,15 +1013,64 @@ partial class CSharpToGSharpTranslator {
                 }
             }
 
+            private func IsBridgeableOneArgReferenceSequenceInterface(type ITypeSymbol?) bool {
+                if type is IArrayTypeSymbol{Rank: 1} arr {
+                    return arr.ElementType.IsReferenceType &&
+                        arr.ElementType.TypeKind != TypeKind.TypeParameter &&
+                        arr.ElementType.TypeKind != TypeKind.Error &&
+                        arr.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                        arr.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                }
+                if type is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} named {
+                    return false
+                }
+                let elem = named.TypeArguments[0]
+                if !elem.IsReferenceType ||
+                    elem.TypeKind == TypeKind.TypeParameter ||
+                    elem.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return false
+                }
+                return switch named.OriginalDefinition.SpecialType {
+                    case SpecialType.System_Collections_Generic_IEnumerable_T: true
+                    case SpecialType.System_Collections_Generic_IReadOnlyCollection_T: true
+                    case SpecialType.System_Collections_Generic_IReadOnlyList_T: true
+                    case SpecialType.System_Collections_Generic_ICollection_T: true
+                    case SpecialType.System_Collections_Generic_IList_T: true
+                    default: false
+                }
+            }
+
             private func TryGetNonNullSequenceTargetElementType(
                 targetType ITypeSymbol,
-                out elementType ITypeSymbol?
+                out elementType ITypeSymbol?,
+                out needsMaterializedArray bool
             ) bool {
                 elementType = nil
+                needsMaterializedArray = false
+                if targetType is IArrayTypeSymbol{Rank: 1} targetArr {
+                    let arrElem = targetArr.ElementType
+                    if !arrElem.IsReferenceType ||
+                        arrElem.TypeKind == TypeKind.TypeParameter ||
+                        arrElem.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                        targetArr.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                        return false
+                    }
+                    elementType = arrElem
+                    needsMaterializedArray = true
+                    return true
+                }
                 if targetType is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} named {
                     return false
                 }
-                if named.OriginalDefinition.SpecialType != SpecialType.System_Collections_Generic_IEnumerable_T {
+                let special = named.OriginalDefinition.SpecialType
+                if special == SpecialType.System_Collections_Generic_IEnumerable_T {
+                    needsMaterializedArray = false
+                } else if special == SpecialType.System_Collections_Generic_IReadOnlyCollection_T ||
+                    special == SpecialType.System_Collections_Generic_IReadOnlyList_T ||
+                    special == SpecialType.System_Collections_Generic_ICollection_T ||
+                    special == SpecialType.System_Collections_Generic_IList_T {
+                    needsMaterializedArray = true
+                } else {
                     return false
                 }
                 let elem = named.TypeArguments[0]

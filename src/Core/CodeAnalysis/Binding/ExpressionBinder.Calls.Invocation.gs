@@ -1297,7 +1297,29 @@ internal partial class ExpressionBinder {
                 let parameterType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
                 // The delegate slot's bare shape: a function literal is never
                 // nil, so the slot's own top-level nullability does not apply.
-                let parameterTypeSymbol = ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
+                // Read through the receiver- and type-argument-aware funnel so
+                // explicit nullable method type arguments (e.g.
+                // `Array.ConvertAll[Type, string?]`) preserve inner nullability
+                // on nominal delegates like `Converter[Type, string?]`.
+                let parameterTypeSymbol = if receiverType != nil || !explicitTypeArgSymbols.IsDefaultOrEmpty {
+                    let symbolicMethodTypeArgs = if explicitTypeArgSymbols.IsDefaultOrEmpty {
+                        default(ImmutableArray[TypeSymbol?])
+                    } else {
+                        ImmutableArray[TypeSymbol?].CastUp[TypeSymbol](explicitTypeArgSymbols)
+                    }
+                    let methodTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(
+                        probeMethod,
+                        symbolicMethodTypeArgs
+                    )
+                    MemberLookup.GetClrMethodParameterTypeSymbol(
+                        receiverType ?? TypeSymbol.Error,
+                        probeMethod,
+                        paramIndex,
+                        methodTypeArgs
+                    )
+                } else {
+                    ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
+                }
                 let delegateType = StripTopLevelNullability(parameterTypeSymbol)
                 if parameterType.IsByRef ||
                     parameterType.ContainsGenericParameters ||

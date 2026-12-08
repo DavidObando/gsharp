@@ -372,7 +372,7 @@ open class IlVerifyRunner {
                 ) {
                     let filterRule = IlVerifyFilterInFinallyRule.Load(shadowAssemblyPath)
                     let afterFilter = FilterKnownFalsePositives(filterRule, kept)
-                    if afterFilter.Count == 0 {
+                    if afterFilter.Count < kept.Count {
                         return this.VerifyShadowFilterInFinally(
                             shadowAssemblyPath,
                             shadowReferences,

@@ -324,6 +324,24 @@ partial class CSharpToGSharpTranslator {
                                 type,
                                 this.context.GetDeclaredSymbol(declarator)
                             )
+                            if type != nil &&
+                                declaredType != nil &&
+                                declarator.Initializer?.Value is {} explicitInit &&
+                                SymbolEqualityComparer.Default.Equals(
+                                declaredType,
+                                this.context.GetTypeInfo(explicitInit).Type
+                            ) &&
+                                this.ObliviousValuePositions(explicitInit) is {} explicitInitPositions &&
+                                explicitInitPositions.Nullable.Count > 0 {
+                                let nestedPositions = HashSet[string](
+                                    explicitInitPositions.Nullable,
+                                    System.StringComparer.Ordinal
+                                )
+                                nestedPositions.Remove("")
+                                if nestedPositions.Count > 0 {
+                                    type = PromoteNestedPositions(type, declaredType, nestedPositions, "")
+                                }
+                            }
                         }
                         // Issue #1072: a non-nullable reference/array local that is
                         // null-checked or null-assigned in its scope is really nullable.
@@ -391,9 +409,29 @@ partial class CSharpToGSharpTranslator {
                     // documents — structurally equivalent delegates are not
                     // interchangeable — and falls through to Map unchanged for
                     // every non-delegate type, so only this shape moves.
-                    type = MakeNullable(
-                        this.MapInferredLocalDeclarationType(inferredLocal, declaration!!.Type.GetLocation())
+                    var inferredBaseType = this.MapInferredLocalDeclarationType(
+                        inferredLocal,
+                        declaration!!.Type.GetLocation()
                     )
+                    let initPositions = this.ObliviousValuePositions(declarator.Initializer!!.Value)
+                    if inferredBaseType != nil && initPositions != nil && initPositions.Nullable.Count > 0 {
+                        let nestedPositions = HashSet[string](initPositions.Nullable, System.StringComparer.Ordinal)
+                        nestedPositions.Remove("")
+                        if nestedPositions.Count > 0 {
+                            let storedInitType ITypeSymbol = this
+                                .context
+                                .GetTypeInfo(declarator.Initializer!!.Value)
+                                .Type ??
+                                inferredLocal.Type
+                            inferredBaseType = PromoteNestedPositions(
+                                inferredBaseType,
+                                storedInitType,
+                                nestedPositions,
+                                ""
+                            )
+                        }
+                    }
+                    type = MakeNullable(inferredBaseType)
                 } else if initializer != nil &&
                     (
                     (
@@ -592,6 +630,26 @@ partial class CSharpToGSharpTranslator {
                 // (analyzer mode), for every later read of it.
                 if this.context.GetDeclaredSymbol(declarator) is ILocalSymbol storedLocal {
                     type = this.PromoteStoredValueContract(type, storedLocal)
+                }
+                if (
+                    type is ArrayTypeReference{Rank: 1, ElementType: {IsNullable: true}} ||
+                        (
+                        type is NamedTypeReference{TypeArguments: {Count: 1}} namedLocalType &&
+                            namedLocalType.TypeArguments[0].IsNullable
+                    )
+                ) &&
+                    initializer != nil &&
+                    declarator.Initializer?.Value is {} initExpr {
+                    let localTargetType ITypeSymbol? = (
+                        this.context.GetDeclaredSymbol(declarator) as ILocalSymbol
+                    )?.Type
+                    initializer = this.TryBridgeNonNullMetadataArrayToWidenedArrayTarget(
+                        initExpr,
+                        initializer,
+                        localTargetType,
+                        this.context.GetDeclaredSymbol(declarator),
+                        emittedTargetType: type
+                    )
                 }
                 this.RecordEmittedLocalNullability(
                     this.context.GetDeclaredSymbol(declarator) as ILocalSymbol,
@@ -7080,6 +7138,73 @@ partial class CSharpToGSharpTranslator {
             // result is handled by C#'s own lifting / numeric paths above).
             whenTrue = this.SharedNullArm(conditional.WhenTrue, whenTrue, typing, resultType) ?? whenTrue
             whenFalse = this.SharedNullArm(conditional.WhenFalse, whenFalse, typing, resultType) ?? whenFalse
+            if this.IsObliviousCompilation() &&
+                !this
+                .context
+                .SemanticModel
+                .GetNullableContext(conditional.SpanStart)
+                .HasFlag(NullableContext.AnnotationsEnabled) &&
+                !this.IsWithinExpressionTreeLambda(conditional) &&
+                this
+                .context
+                .Compilation
+                .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeType {
+                let unwrappedTrue = UnwrapTranslatedValue(whenTrue)
+                let unwrappedFalse = UnwrapTranslatedValue(whenFalse)
+                if unwrappedFalse is ArrayLiteralExpression{ElementType: {IsNullable: true} falseElem} &&
+                    whenTrue != nil &&
+                    !(unwrappedTrue is ArrayLiteralExpression) &&
+                    trueType is IArrayTypeSymbol{Rank: 1} trueArr &&
+                    trueArr.ElementType.IsReferenceType &&
+                    trueArr.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    trueArr.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    !this.ArrayExpressionHasNullableElement(
+                    Unparenthesize(conditional.WhenTrue) ?? conditional.WhenTrue
+                ) &&
+                    this
+                    .ObliviousPositionsOf(
+                    conditional.WhenTrue,
+                    this.context.SemanticModel,
+                    this.ObliviousContainerFlowState()
+                )
+                    ?.Nullable
+                    .Contains("0") != true {
+                    let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, conditional.WhenTrue.GetLocation())
+                    let bridge = InvocationExpression(
+                        MemberAccessExpression(unsafeReceiver, "As"),
+                        []GExpression{whenTrue},
+                        []GTypeReference{ArrayTypeReference(falseElem, 1)}
+                    )
+                    this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                    whenTrue = bridge
+                } else if unwrappedTrue is ArrayLiteralExpression{ElementType: {IsNullable: true} trueElem} &&
+                    whenFalse != nil &&
+                    !(unwrappedFalse is ArrayLiteralExpression) &&
+                    falseType is IArrayTypeSymbol{Rank: 1} falseArr &&
+                    falseArr.ElementType.IsReferenceType &&
+                    falseArr.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    falseArr.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    !this.ArrayExpressionHasNullableElement(
+                    Unparenthesize(conditional.WhenFalse) ?? conditional.WhenFalse
+                ) &&
+                    this
+                    .ObliviousPositionsOf(
+                    conditional.WhenFalse,
+                    this.context.SemanticModel,
+                    this.ObliviousContainerFlowState()
+                )
+                    ?.Nullable
+                    .Contains("0") != true {
+                    let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, conditional.WhenFalse.GetLocation())
+                    let bridge = InvocationExpression(
+                        MemberAccessExpression(unsafeReceiver, "As"),
+                        []GExpression{whenFalse},
+                        []GTypeReference{ArrayTypeReference(trueElem, 1)}
+                    )
+                    this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                    whenFalse = bridge
+                }
+            }
             return (whenTrue, whenFalse)
         }
 
@@ -7253,7 +7378,56 @@ partial class CSharpToGSharpTranslator {
                 targetElement.TypeKind != TypeKind.Error &&
                 !SymbolEqualityComparer.Default.Equals(sourceElement, targetElement) &&
                 this.context.Compilation.ClassifyConversion(source, target).IsImplicit {
-                let targetRef GTypeReference? = this.typeMapper.Map(target, this.context, expression.GetLocation())
+                var effectiveTarget ITypeSymbol = target
+                let sourceHasNullableElement = source.ElementNullableAnnotation == Microsoft
+                    .CodeAnalysis
+                    .NullableAnnotation
+                    .Annotated ||
+                    sourceElement.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                    (
+                    this.IsObliviousCompilation() &&
+                        !this
+                        .context
+                        .SemanticModel
+                        .GetNullableContext(expression.SpanStart)
+                        .HasFlag(NullableContext.AnnotationsEnabled) &&
+                        this.ExpressionIsObliviousWidenedArray(expression)
+                )
+                if sourceHasNullableElement &&
+                    target.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    targetElement.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    effectiveTarget = this
+                        .context
+                        .Compilation
+                        .CreateArrayTypeSymbol(
+                        targetElement.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated),
+                        rank: 1,
+                        Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                    )
+                        .WithNullableAnnotation(target.NullableAnnotation)
+                }
+                let targetRef GTypeReference? = this.typeMapper.Map(
+                    effectiveTarget,
+                    this.context,
+                    expression.GetLocation()
+                )
+                if sourceHasNullableElement &&
+                    targetRef != nil &&
+                    translated != nil &&
+                    !this.IsWithinExpressionTreeLambda(expression) &&
+                    this
+                    .context
+                    .Compilation
+                    .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeType {
+                    let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, expression.GetLocation())
+                    let bridge = InvocationExpression(
+                        MemberAccessExpression(unsafeReceiver, "As"),
+                        []GExpression{translated},
+                        []GTypeReference{targetRef}
+                    )
+                    this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                    return bridge
+                }
                 return ConversionExpression(targetRef, translated, isCheckedReferenceCast: true)
             }
             return translated
@@ -8020,7 +8194,12 @@ partial class CSharpToGSharpTranslator {
                 // and ILVerifying clean the whole way. Keep the promotion target
                 // so a widened declaration vetoes the assertion.
                 if this.InferredLocalDeclarationIsNullable(inferredAssignmentLocal) {
-                    return value
+                    return this.TryBridgeNonNullMetadataArrayToWidenedArrayTarget(
+                        assignment.Right,
+                        value,
+                        assignmentTargetType,
+                        assignmentTarget
+                    )
                 }
                 assignmentTargetType = this.context.GetTypeInfo(initializer).Type
                 promotionTarget = nil
@@ -8032,6 +8211,7 @@ partial class CSharpToGSharpTranslator {
                 assignmentTargetType,
                 promotionTarget,
                 includePromotedValue: true,
+                reportedTarget: assignmentTarget,
                 fixedSink: inferredStorageIsNonNull
             )
         }

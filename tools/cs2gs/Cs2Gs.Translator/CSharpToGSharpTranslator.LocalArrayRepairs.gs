@@ -1061,7 +1061,8 @@ partial class CSharpToGSharpTranslator {
                 sourceElement.TypeKind == TypeKind.Error ||
                 sourceElement.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
                 !CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(sourceElement) ||
-                this.ObliviousValuePositions(expression)?.Nullable.Contains("0") == true {
+                this.ObliviousValuePositions(expression)?.Nullable.Contains("0") == true ||
+                this.ImmutableArrayExpressionAlreadyEmitsNullableElement(unwrapped) {
                 return false
             }
             if targetType is not INamedTypeSymbol targetNamed || !SymbolEqualityComparer.Default.Equals(
@@ -1109,6 +1110,341 @@ partial class CSharpToGSharpTranslator {
             return true
         }
 
+        // An oblivious `Select(x => cond ? null : x.Name).ToImmutableArray()`
+        // already infers `ImmutableArray[T?]` in emitted G# (and an omitted-type-clause
+        // `let` initialized from it inherits that `ImmutableArray[T?]`). Wrapping it in
+        // `ImmutableArray[T?].CastUp[T](...)` fails with GS0154.
+        private func ImmutableArrayExpressionAlreadyEmitsNullableElement(expression ExpressionSyntax?) bool {
+            var current ExpressionSyntax? = Unparenthesize(expression)
+            if current is IdentifierNameSyntax &&
+                this.context.GetSymbolInfo(current).Symbol is ILocalSymbol local &&
+                !this.state.EmittedLocalTypeClauses.Contains(local) &&
+                !this.IsLocalReassigned(local) &&
+                local
+                .DeclaringSyntaxReferences
+                .FirstOrDefault()
+                ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {} initValue}} {
+                current = Unparenthesize(initValue)
+            }
+            if current is not InvocationExpressionSyntax toImmutableInv ||
+                this.context.GetSymbolInfo(toImmutableInv).Symbol is not IMethodSymbol toImmutableSym {
+                return false
+            }
+            let toImmutableOrig = toImmutableSym.ReducedFrom ?? toImmutableSym
+            if toImmutableOrig.Name != "ToImmutableArray" ||
+                toImmutableOrig.ContainingType?.ToDisplayString() != "System.Collections.Immutable.ImmutableArray" {
+                return false
+            }
+            let sourceSeq ExpressionSyntax? = if toImmutableSym.ReducedFrom != nil &&
+                toImmutableInv.Expression is MemberAccessExpressionSyntax memberAccess {
+                Unparenthesize(memberAccess.Expression)
+            } else if toImmutableInv.ArgumentList.Arguments.Count == 1 {
+                Unparenthesize(toImmutableInv.ArgumentList.Arguments[0].Expression)
+            } else {
+                default(ExpressionSyntax?)
+            }
+            if sourceSeq is not InvocationExpressionSyntax selectInv ||
+                this.context.GetSymbolInfo(selectInv).Symbol is not IMethodSymbol selectSym {
+                return false
+            }
+            let selectOrig = selectSym.ReducedFrom ?? selectSym
+            if selectOrig.Name != "Select" || selectOrig.ContainingType?.ToDisplayString() is not(
+                "System.Linq.Enumerable" or "System.Linq.ImmutableArrayExtensions"
+            ) {
+                return false
+            }
+            var selectorArgExpr ExpressionSyntax? = nil
+            let selectorOrdinal = if selectSym.ReducedFrom != nil {
+                0
+            } else {
+                1
+            }
+            let selectorParamName = if selectorOrdinal < selectSym.Parameters.Length {
+                selectSym.Parameters[selectorOrdinal].Name
+            } else {
+                "selector"
+            }
+            for arg in selectInv.ArgumentList.Arguments {
+                if arg.NameColon?.Name.Identifier.ValueText == selectorParamName {
+                    selectorArgExpr = Unparenthesize(arg.Expression)
+                    break
+                }
+            }
+            if selectorArgExpr == nil &&
+                selectInv.ArgumentList.Arguments.Count > selectorOrdinal &&
+                selectInv.ArgumentList.Arguments[selectorOrdinal].NameColon == nil {
+                selectorArgExpr = Unparenthesize(selectInv.ArgumentList.Arguments[selectorOrdinal].Expression)
+            }
+            if selectorArgExpr is not AnonymousFunctionExpressionSyntax selectorLambda {
+                return false
+            }
+            if selectorLambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword) {
+                return false
+            }
+            for resultExpr in GetLambdaResultExpressions(selectorLambda) {
+                if ExpressionHasSyntacticNullArm(resultExpr) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func ExpressionHasSyntacticNullArm(expression ExpressionSyntax?) bool {
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped == nil {
+                return false
+            }
+            if this.UserDefinedConversionOperator(expression, this.context.SemanticModel) != nil ||
+                this.context.SemanticModel.GetConversion(expression).IsUserDefined ||
+                this.UserDefinedConversionOperator(unwrapped, this.context.SemanticModel) != nil ||
+                this.context.SemanticModel.GetConversion(unwrapped).IsUserDefined {
+                return false
+            }
+            if unwrapped.IsKind(SyntaxKind.NullLiteralExpression) {
+                return true
+            }
+            // Typed `default(string)` emits G# `default(string)` (non-null `string`),
+            // and `default(int?)` is a `Nullable<int>` value type (retaining non-null
+            // `object` when selected into `object`), so only an explicitly nullable
+            // reference-type `default(T?)` or nullable-targeted bare `default` yields
+            // `ImmutableArray[T?]` without needing `CastUp`.
+            if unwrapped is DefaultExpressionSyntax defaultExpr {
+                let defaultType ITypeSymbol? = this.context.GetTypeInfo(defaultExpr).Type
+                return defaultExpr.Type is NullableTypeSyntax && defaultType?.IsReferenceType == true
+            }
+            if unwrapped.IsKind(SyntaxKind.DefaultLiteralExpression) {
+                let convertedType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).ConvertedType
+                return convertedType != nil &&
+                    convertedType.IsReferenceType &&
+                    convertedType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            }
+            if unwrapped is ConditionalExpressionSyntax cond {
+                return this.ExpressionHasSyntacticNullArm(cond.WhenTrue) || this.ExpressionHasSyntacticNullArm(
+                    cond.WhenFalse
+                )
+            }
+            if unwrapped is SwitchExpressionSyntax sw {
+                for arm in sw.Arms {
+                    if this.ExpressionHasSyntacticNullArm(arm.Expression) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        /// Zero-copy `Unsafe.As[Target](arg)` bridge when a non-nullable-element 1D
+        /// reference array (`[]T`) or 1-arg reference-type container (`List<T>`,
+        /// `IList<T>`, `ICollection<T>`, etc., e.g. `Environment.GetCommandLineArgs()`
+        /// or `Api.Make()`) is passed by value to a same-run parameter whose emitted
+        /// element contract was widened to `...T?`, `[]T?`, or `C[T?]`. Preserves
+        /// exact container identity and in-place mutations.
+        private func TryBridgePromotedParamsArrayArgument(
+            argument ArgumentSyntax,
+            targetType ITypeSymbol?,
+            targetParameter IParameterSymbol?,
+            out bridged GExpression?
+        ) bool {
+            bridged = nil
+            if targetParameter == nil || targetParameter.RefKind != RefKind.None || !argument.RefKindKeyword.IsKind(
+                SyntaxKind.None
+            ) ||
+                targetType == nil ||
+                this.TargetContractIsFrozenInMetadata(targetParameter) ||
+                this
+                .context
+                .SemanticModel
+                .GetNullableContext(argument.SpanStart)
+                .HasFlag(NullableContext.AnnotationsEnabled) {
+                return false
+            }
+            let unwrapped = Unparenthesize(argument.Expression)
+            if unwrapped == nil || this.IsWithinExpressionTreeLambda(unwrapped) {
+                return false
+            }
+            if this.ObliviousContainerPositions(targetParameter) is {} targetPositions && targetPositions.Any(
+                (p string) -> p.StartsWith("0.", StringComparison.Ordinal)
+            ) {
+                return false
+            }
+            let unsafeType = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
+            if unsafeType == nil {
+                return false
+            }
+            let argType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).Type
+            let directClrRefConv = this.IsIdentityOrImplicitClrReferenceConversionWithoutUserDefined(
+                argument.Expression,
+                argType,
+                targetType
+            )
+            let userConvOp IMethodSymbol? = if !directClrRefConv {
+                this.GetBridgeableUserDefinedConversionOperator(argument.Expression, targetType)
+            } else {
+                default(IMethodSymbol?)
+            }
+            if !directClrRefConv && userConvOp == nil {
+                return false
+            }
+            if userConvOp == nil && IsNullOrDefaultLiteral(unwrapped) {
+                return false
+            }
+            let effectiveSourceType ITypeSymbol? = userConvOp?.ReturnType ?? argType
+            if this.SourceProjectedElementAlreadyNullableOrPlatform(
+                unwrapped,
+                effectiveSourceType,
+                targetType,
+                userConvOp == nil
+            ) {
+                return false
+            }
+            let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(
+                targetType,
+                targetParameter,
+                unwrapped
+            )
+            if targetType is IArrayTypeSymbol{Rank: 1} paramsArray {
+                if !paramsArray.ElementType.IsReferenceType ||
+                    paramsArray.ElementType.TypeKind == TypeKind.TypeParameter ||
+                    paramsArray.ElementType.TypeKind == TypeKind.Error {
+                    return false
+                }
+                let targetPromoted = if targetParameter.IsParams {
+                    this.ObliviousParamsElementIsPromoted(targetParameter) || this.IsParamsElementTaintedUnfrozen(
+                        targetParameter
+                    ) ||
+                        this.IsWidenedArrayElementStorage(targetParameter, "0")
+                } else {
+                    this.IsWidenedArrayElementStorage(targetParameter, "0")
+                }
+                if !targetPromoted {
+                    return false
+                }
+                if userConvOp == nil &&
+                    unwrapped is InvocationExpressionSyntax emptyInv &&
+                    this
+                    .context
+                    .GetSymbolInfo(emptyInv)
+                    .Symbol is IMethodSymbol{Name: "Empty", ContainingType: {SpecialType: SpecialType.System_Array}} &&
+                    this.SourceAndTargetShareElementType(effectiveSourceType, targetType) {
+                    return false
+                }
+                if effectiveSourceType is not IArrayTypeSymbol{Rank: 1} argArray ||
+                    !argArray.ElementType.IsReferenceType {
+                    return false
+                }
+                let mappedElement GTypeReference? = this.typeMapper.Map(
+                    paramsArray.ElementType.WithNullableAnnotation(
+                        Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
+                    ),
+                    this.context,
+                    argument.GetLocation()
+                )
+                if mappedElement == nil {
+                    return false
+                }
+                var translated = if userConvOp != nil || targetAllowsOuterNil {
+                    this.TranslateExpression(unwrapped)
+                } else {
+                    this.TranslateReceiverWithNullForgiveness(unwrapped)
+                }
+                if translated == nil {
+                    return false
+                }
+                if userConvOp != nil {
+                    translated = this.ApplyMaterializedUserDefinedConversion(
+                        argument.Expression,
+                        translated,
+                        userConvOp,
+                        targetType,
+                        targetParameter,
+                        targetAllowsOuterNil,
+                        argument.GetLocation()
+                    )
+                    if translated == nil {
+                        return false
+                    }
+                }
+                let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.GetLocation())
+                let nullableArrayRef GTypeReference = if targetAllowsOuterNil {
+                    MakeNullable(ArrayTypeReference(MakeNullable(mappedElement)!!, 1))!!
+                } else {
+                    ArrayTypeReference(MakeNullable(mappedElement)!!, 1)
+                }
+                let bridge = InvocationExpression(
+                    MemberAccessExpression(unsafeReceiver, "As"),
+                    []GExpression{translated},
+                    []GTypeReference{nullableArrayRef}
+                )
+                this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                bridged = bridge
+                return true
+            }
+            if this.IsObliviousCompilation() &&
+                targetType is INamedTypeSymbol{IsReferenceType: true, TypeArguments: {Length: 1}} targetNamed &&
+                HasSingleFlattenedTypeArgument(targetNamed) &&
+                targetNamed.TypeArguments[0].IsReferenceType &&
+                targetNamed.TypeArguments[0].TypeKind != TypeKind.TypeParameter &&
+                targetNamed.TypeArguments[0].TypeKind != TypeKind.Error &&
+                this.ObliviousContainerPositions(targetParameter)?.Contains("0") == true &&
+                !(
+                userConvOp == nil && this.SourceAndTargetShareElementType(effectiveSourceType, targetType) &&
+                    unwrapped is CollectionExpressionSyntax or
+                    ArrayCreationExpressionSyntax or
+                    ImplicitArrayCreationExpressionSyntax
+            ) {
+                let widenedTargetNamed = targetNamed.OriginalDefinition.Construct(
+                    targetNamed.TypeArguments[0].WithNullableAnnotation(
+                        Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                    )
+                )
+                let mappedTarget GTypeReference? = this.typeMapper.Map(
+                    widenedTargetNamed,
+                    this.context,
+                    argument.GetLocation()
+                )
+                if mappedTarget == nil {
+                    return false
+                }
+                var translated = if userConvOp != nil || targetAllowsOuterNil {
+                    this.TranslateExpression(unwrapped)
+                } else {
+                    this.TranslateReceiverWithNullForgiveness(unwrapped)
+                }
+                if translated == nil {
+                    return false
+                }
+                if userConvOp != nil {
+                    translated = this.ApplyMaterializedUserDefinedConversion(
+                        argument.Expression,
+                        translated,
+                        userConvOp,
+                        targetType,
+                        targetParameter,
+                        targetAllowsOuterNil,
+                        argument.GetLocation()
+                    )
+                    if translated == nil {
+                        return false
+                    }
+                }
+                let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.GetLocation())
+                let targetRef GTypeReference = if targetAllowsOuterNil {
+                    MakeNullable(mappedTarget)!!
+                } else {
+                    mappedTarget
+                }
+                let bridge = InvocationExpression(
+                    MemberAccessExpression(unsafeReceiver, "As"),
+                    []GExpression{translated},
+                    []GTypeReference{targetRef}
+                )
+                this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                bridged = bridge
+                return true
+            }
+            return false
+        }
+
         /// Zero-copy `Unsafe.As[[]?object?](parameters)` bridge for
         /// `MethodBase.Invoke(..., object?[]? parameters, ...)` when `parameters` is
         /// a non-nullable-element (or derived-element) 1D reference array. Preserves
@@ -1124,10 +1460,15 @@ partial class CSharpToGSharpTranslator {
             if targetParameter == nil || targetType == nil {
                 return false
             }
-            if targetParameter.ContainingSymbol is not IMethodSymbol method ||
-                method.Name != "Invoke" ||
-                method.ContainingType?.ToDisplayString() != "System.Reflection.MethodBase" ||
-                targetParameter.Name != "parameters" {
+            if targetParameter.ContainingSymbol is not IMethodSymbol method {
+                return false
+            }
+            let isMethodBaseInvoke = method.Name == "Invoke" &&
+                method.ContainingType?.ToDisplayString() == "System.Reflection.MethodBase" &&
+                targetParameter.Name == "parameters"
+            let isActivatorCreateInstance = method.Name == "CreateInstance" &&
+                method.ContainingType?.ToDisplayString() == "System.Activator" && targetParameter.Name == "args"
+            if !isMethodBaseInvoke && !isActivatorCreateInstance {
                 return false
             }
             if targetType is not IArrayTypeSymbol targetArray ||

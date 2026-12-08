@@ -137,12 +137,11 @@ class CSharpTypeMapper {
     private var potentialSynthesizedNamespaceNames HashSet[string]?
 
     /// Issue #2222: the current file's imported namespace names (`using`
-    /// directives plus its own declared namespace), cached lazily since every
-    /// top-level-type reference in a file shares the same import set. Used to
-    /// detect a same-simple-name collision reachable via THIS file's imports,
-    /// including one that lives in a referenced assembly (a translated sibling
-    /// project) rather than in source.
-    private var importedNamespaceNames HashSet[string]?
+    /// directives plus its own declared namespace), cached lazily per syntax
+    /// tree since every top-level-type reference in a file shares the same
+    /// import set. Keying by tree prevents any temporary model switch from
+    /// caching a foreign tree's imports onto the active document.
+    private var importedNamespaceNames Dictionary[Microsoft.CodeAnalysis.SyntaxTree, HashSet[string]]?
 
     /// Issue #3805: the semantic models of the file being translated, one per
     /// repository compilation that COMPILES that file. For an ordinary file
@@ -2658,8 +2657,10 @@ class CSharpTypeMapper {
     /// Cached per mapper instance: one mapper translates one file, so the
     /// import set never changes across calls.
     private func GetImportedNamespaceNames(context TranslationContext) HashSet[string]? {
-        if this.importedNamespaceNames != nil {
-            return this.importedNamespaceNames!!
+        let tree = context.SemanticModel.SyntaxTree
+        this.importedNamespaceNames ??= Dictionary[Microsoft.CodeAnalysis.SyntaxTree, HashSet[string]]()
+        if this.importedNamespaceNames!!.TryGetValue(tree, out var cached) {
+            return cached
         }
         // Issue #3805: a LINKED source is bound once per linking project, and
         // an inferred type (a lambda parameter, `var`) can name a namespace in
@@ -2680,7 +2681,7 @@ class CSharpTypeMapper {
                 )
             )
         }
-        this.importedNamespaceNames = names
+        this.importedNamespaceNames!![tree] = names
         return names
     }
 

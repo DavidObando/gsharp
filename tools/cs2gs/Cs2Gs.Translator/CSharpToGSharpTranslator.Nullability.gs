@@ -362,6 +362,32 @@ partial class CSharpToGSharpTranslator {
         // positions. The variadic G# spelling drops the array envelope and emits
         // only `...T`, so direct null evidence from EXPANDED arguments must widen
         // that element position without treating a nullable array/carrier as
+        private func IsFrozenParamsElement(parameter IParameterSymbol) bool {
+            let unreduced = UnreducedDefinition(parameter)
+            if this.ObliviousContainerFlowState().FrozenParams.Contains(unreduced) {
+                return true
+            }
+            if parameter.ContainingAssembly != nil && !SymbolEqualityComparer.Default.Equals(
+                parameter.ContainingAssembly,
+                this.context.Compilation.Assembly
+            ) &&
+                this.TryResolveDependencySymbol(this.context.Compilation, parameter, out var dep, out var depSymbol) &&
+                dep != nil &&
+                depSymbol != nil &&
+                this.ObliviousContainerFlowStateFor(dep).FrozenParams.Contains(depSymbol) {
+                return true
+            }
+            return false
+        }
+
+        private func IsParamsElementTaintedUnfrozen(parameter IParameterSymbol) bool -> ObliviousNullabilityAnalyzer
+            .IsParamsElementTainted(
+            this.context.Compilation,
+            parameter,
+            this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+        ) &&
+            !this.IsFrozenParamsElement(parameter)
+
         // element evidence.
         private func PromoteParamsElementIfUsedAsNullable(
             type GTypeReference?,
@@ -372,15 +398,11 @@ partial class CSharpToGSharpTranslator {
             if type == nil ||
                 type.IsNullable ||
                 !(elementType != nil && elementType.IsReferenceType == true) ||
-                elementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                elementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                this.IsFrozenParamsElement(parameter) {
                 return type
             }
-            if !ObliviousNullabilityAnalyzer.IsParamsElementTainted(
-                this.context.Compilation,
-                parameter,
-                this.context.RepositoryCompilations ?? this.context.SiblingCompilations
-            ) &&
-                !this.IsWidenedArrayElementStorage(parameter, "0") {
+            if !this.IsParamsElementTaintedUnfrozen(parameter) && !this.IsWidenedArrayElementStorage(parameter, "0") {
                 return type
             }
             return if elementNestedInArrayType && type is ArrayTypeReference array {
@@ -1303,7 +1325,11 @@ partial class CSharpToGSharpTranslator {
                         .ToList()
                 )
             }
-            if literal is ImplicitArrayCreationExpressionSyntax implicitArray {
+            if literal is ImplicitArrayCreationExpressionSyntax implicitArray &&
+                !(
+                this.IsConditionalArmWithNonNullArraySibling(implicitArray) &&
+                    !this.ElementLiteralHasOwnNullableElement(implicitArray, this.context.SemanticModel)
+            ) {
                 elementType = this.PromoteInferredDelegateArrayElementType(
                     elementType,
                     elementTypeSymbol,
@@ -1329,6 +1355,12 @@ partial class CSharpToGSharpTranslator {
                 return MakeNullable(elementType)
             }
             if literal != nil &&
+                !(
+                this.IsConditionalArmWithNonNullArraySibling(literal) && !this.ElementLiteralHasOwnNullableElement(
+                    literal,
+                    this.context.SemanticModel
+                )
+            ) &&
                 (
                 this.IsGeneratedArrayElementPromotedSink(this.ResolveValueSink(literal)) ||
                     this.IsWidenedArrayCreationElement(literal)
@@ -1481,6 +1513,10 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func IsWidenedArrayCreationElement(value ExpressionSyntax?) bool {
+            if value != nil && this.IsConditionalArmWithNonNullArraySibling(value) &&
+                !this.ElementLiteralHasOwnNullableElement(value, this.context.SemanticModel) {
+                return false
+            }
             let (sink, elementPosition) = this.ResolveArrayStorageSink(value)
             return this.IsWidenedArrayElementStorage(sink, elementPosition)
         }
@@ -1506,8 +1542,16 @@ partial class CSharpToGSharpTranslator {
         // fixpoint rewrites ~50 files across the corpus (an array literal's
         // element type is load-bearing for what the literal converts to), which
         // is its own decision.
-        private func IsNullDataRowRead(expression ExpressionSyntax?) bool {
-            let symbol ISymbol? = this.context.GetSymbolInfo(expression).Symbol
+        private func IsNullDataRowRead(expression ExpressionSyntax?, model SemanticModel? = nil) bool {
+            let symbol ISymbol? = if model != nil {
+                if expression != nil {
+                    model.GetSymbolInfo(expression).Symbol
+                } else {
+                    default(ISymbol?)
+                }
+            } else {
+                this.context.GetSymbolInfo(expression).Symbol
+            }
             return symbol is IParameterSymbol && ObliviousNullabilityAnalyzer.HasNullDataRowArgument(symbol) &&
                 this.ShouldPromoteToNullableReference(symbol)
         }
@@ -3430,11 +3474,8 @@ partial class CSharpToGSharpTranslator {
                     ?.ElementType
                     .IsReferenceType != true ||
                     !SymbolEqualityComparer.Default.Equals(targetType, array.ElementType) ||
-                    this.TargetContractIsFrozenInMetadata(paramsParameter) ||
-                    !ObliviousNullabilityAnalyzer.IsParamsElementTainted(
-                    this.context.Compilation,
-                    paramsParameter,
-                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+                    this.TargetContractIsFrozenInMetadata(paramsParameter) || !this.IsParamsElementTaintedUnfrozen(
+                    paramsParameter
                 )
             }
             let targetDeclaredInThisCompilation = targetSymbol?.DeclaringSyntaxReferences.Any(

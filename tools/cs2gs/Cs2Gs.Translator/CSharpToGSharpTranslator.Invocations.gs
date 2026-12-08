@@ -2215,6 +2215,17 @@ partial class CSharpToGSharpTranslator {
             if !IsNameOfArgument(argument) &&
                 !isXunitNullAssertion &&
                 !expandedParamsArgument &&
+                this.TryBridgePromotedParamsArrayArgument(
+                argument,
+                targetType,
+                targetParameter,
+                out var bridgedPromotedParamsArray
+            ) {
+                return bridgedPromotedParamsArray
+            }
+            if !IsNameOfArgument(argument) &&
+                !isXunitNullAssertion &&
+                !expandedParamsArgument &&
                 this.TryBridgeConstrainedNullableEnumerableArgument(
                 argument,
                 targetType,
