@@ -9350,14 +9350,35 @@ internal class ConversionClassifier {
             NullableLifting.IsAnyValueTypeNullable(expectedNullable) {
                 return IsSameSymbolicType(mappedNullable.UnderlyingType, expectedNullable.UnderlyingType)
             }
-            if !(mapped is ImportedTypeSymbol{OpenDefinition: {} mappedOpen} mappedImported) ||
-                !(expected is ImportedTypeSymbol{OpenDefinition: {} expectedOpen} expectedImported) ||
-                !ClrTypeUtilities.AreSame(mappedOpen, expectedOpen) ||
-                mappedImported.TypeArguments.Length != expectedImported.TypeArguments.Length {
+            if mapped is not ImportedTypeSymbol mappedImported || expected is not ImportedTypeSymbol expectedImported {
                 return false
             }
-            for var i = 0; i < mappedImported.TypeArguments.Length; i++ {
-                if !IsSameSymbolicType(mappedImported.TypeArguments[i], expectedImported.TypeArguments[i]) {
+            let mappedOpen Type? = mappedImported.OpenDefinition ??
+                (
+                if mappedImported.ClrType is {IsGenericType: true} mappedClr {
+                    mappedClr.GetGenericTypeDefinition()
+                } else {
+                    default(Type?)
+                }
+            )
+            let expectedOpen Type? = expectedImported.OpenDefinition ??
+                (
+                if expectedImported.ClrType is {IsGenericType: true} expectedClr {
+                    expectedClr.GetGenericTypeDefinition()
+                } else {
+                    default(Type?)
+                }
+            )
+            if mappedOpen == nil || expectedOpen == nil || !ClrTypeUtilities.AreSame(mappedOpen, expectedOpen) {
+                return false
+            }
+            let mappedArgs = mappedImported.ConstructedTypeArguments
+            let expectedArgs = expectedImported.ConstructedTypeArguments
+            if mappedArgs.Length != expectedArgs.Length {
+                return false
+            }
+            for var i = 0; i < mappedArgs.Length; i++ {
+                if !IsSameSymbolicType(mappedArgs[i], expectedArgs[i]) {
                     return false
                 }
             }

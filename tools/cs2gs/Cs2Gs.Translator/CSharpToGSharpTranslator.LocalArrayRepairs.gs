@@ -1153,17 +1153,29 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return false
             }
-            let lambdaArgIndex = if selectSym.ReducedFrom != nil {
+            var selectorArgExpr ExpressionSyntax? = nil
+            let selectorOrdinal = if selectSym.ReducedFrom != nil {
                 0
             } else {
                 1
             }
-            if selectInv.ArgumentList.Arguments.Count <= lambdaArgIndex {
-                return false
+            let selectorParamName = if selectorOrdinal < selectSym.Parameters.Length {
+                selectSym.Parameters[selectorOrdinal].Name
+            } else {
+                "selector"
             }
-            if Unparenthesize(
-                selectInv.ArgumentList.Arguments[lambdaArgIndex].Expression
-            ) is not AnonymousFunctionExpressionSyntax selectorLambda {
+            for arg in selectInv.ArgumentList.Arguments {
+                if arg.NameColon?.Name.Identifier.ValueText == selectorParamName {
+                    selectorArgExpr = Unparenthesize(arg.Expression)
+                    break
+                }
+            }
+            if selectorArgExpr == nil &&
+                selectInv.ArgumentList.Arguments.Count > selectorOrdinal &&
+                selectInv.ArgumentList.Arguments[selectorOrdinal].NameColon == nil {
+                selectorArgExpr = Unparenthesize(selectInv.ArgumentList.Arguments[selectorOrdinal].Expression)
+            }
+            if selectorArgExpr is not AnonymousFunctionExpressionSyntax selectorLambda {
                 return false
             }
             if selectorLambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword) {
@@ -1242,7 +1254,7 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let unwrapped = Unparenthesize(argument.Expression)
-            if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) || this.IsWithinExpressionTreeLambda(unwrapped) {
+            if unwrapped == nil || this.IsWithinExpressionTreeLambda(unwrapped) {
                 return false
             }
             if this.ObliviousContainerPositions(targetParameter) is {} targetPositions && targetPositions.Any(
@@ -1266,6 +1278,9 @@ partial class CSharpToGSharpTranslator {
                 default(IMethodSymbol?)
             }
             if !directClrRefConv && userConvOp == nil {
+                return false
+            }
+            if userConvOp == nil && IsNullOrDefaultLiteral(unwrapped) {
                 return false
             }
             let effectiveSourceType ITypeSymbol? = userConvOp?.ReturnType ?? argType
@@ -1365,8 +1380,7 @@ partial class CSharpToGSharpTranslator {
                 this.ObliviousContainerPositions(targetParameter)?.Contains("0") == true &&
                 !(
                 userConvOp == nil &&
-                    unwrapped is BaseObjectCreationExpressionSyntax or
-                    CollectionExpressionSyntax or
+                    unwrapped is CollectionExpressionSyntax or
                     ArrayCreationExpressionSyntax or
                     ImplicitArrayCreationExpressionSyntax
             ) {

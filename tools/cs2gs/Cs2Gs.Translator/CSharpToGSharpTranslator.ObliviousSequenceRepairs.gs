@@ -620,6 +620,16 @@ partial class CSharpToGSharpTranslator {
                     .context
                     .Compilation
                     .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeType {
+                    let mappedTargetElement GTypeReference? = this.typeMapper.Map(
+                        targetElementType!!.WithNullableAnnotation(
+                            Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
+                        ),
+                        this.context,
+                        argument.GetLocation()
+                    )
+                    if mappedTargetElement == nil {
+                        return false
+                    }
                     let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.Expression.GetLocation())
                     let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(
                         targetType,
@@ -632,9 +642,9 @@ partial class CSharpToGSharpTranslator {
                         this.TranslateReceiverWithNullForgiveness(argument.Expression)
                     }
                     let targetArrayRef GTypeReference = if targetAllowsOuterNil {
-                        MakeNullable(ArrayTypeReference(mappedElement, 1))!!
+                        MakeNullable(ArrayTypeReference(mappedTargetElement, 1))!!
                     } else {
-                        ArrayTypeReference(mappedElement, 1)
+                        ArrayTypeReference(mappedTargetElement, 1)
                     }
                     translated = InvocationExpression(
                         MemberAccessExpression(unsafeReceiver, "As"),

@@ -10113,14 +10113,18 @@ partial class CSharpToGSharpTranslator {
                     return true
                 }
                 if checkObliviousPositions &&
-                    srcPositions != nil &&
                     openProjected != nil &&
                     openProjected.TypeArguments.Length == 1 &&
                     openProjected.TypeArguments[0] is ITypeParameterSymbol mappedTp {
                     let posIdx = this.FlattenedTypeArgumentIndex(srcNamed.OriginalDefinition, mappedTp)
                     if posIdx >= 0 {
                         let posKey = posIdx.ToString(CultureInfo.InvariantCulture)
-                        if srcPositions.Nullable.Contains(posKey) || srcPositions.Platform.Contains(posKey) {
+                        if srcPositions != nil &&
+                            (srcPositions.Nullable.Contains(posKey) || srcPositions.Platform.Contains(posKey)) {
+                            return true
+                        }
+                        if unwrapped is BaseObjectCreationExpressionSyntax &&
+                            this.EffectiveCreationPositions(unwrapped, srcNamed).Nullable.Contains(posKey) {
                             return true
                         }
                     }
@@ -10144,7 +10148,7 @@ partial class CSharpToGSharpTranslator {
                 return translated
             }
             let unwrapped = Unparenthesize(value)
-            if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) || this.IsWithinExpressionTreeLambda(unwrapped) {
+            if unwrapped == nil || this.IsWithinExpressionTreeLambda(unwrapped) {
                 return translated
             }
             let sourceType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).Type
@@ -10170,10 +10174,12 @@ partial class CSharpToGSharpTranslator {
                 return translated
             }
             if userConvOp == nil {
+                if IsNullOrDefaultLiteral(unwrapped) {
+                    return translated
+                }
                 if unwrapped is Microsoft.CodeAnalysis.CSharp.Syntax.ArrayCreationExpressionSyntax or
                     ImplicitArrayCreationExpressionSyntax or
-                    CollectionExpressionSyntax or
-                    BaseObjectCreationExpressionSyntax {
+                    CollectionExpressionSyntax {
                     return translated
                 }
                 if unwrapped is InvocationExpressionSyntax emptyInv &&
@@ -10353,20 +10359,11 @@ partial class CSharpToGSharpTranslator {
                 if !IsUnsafeTypeReceiverExpression(receiver) {
                     return false
                 }
-                if expectedTarget is ArrayTypeReference expectedArr {
-                    return typeArgs[0] is ArrayTypeReference existingArr &&
-                        existingArr.Rank == expectedArr.Rank &&
-                        existingArr.IsNullable == expectedArr.IsNullable &&
-                        existingArr.ElementType.IsNullable == expectedArr.ElementType.IsNullable
-                }
-                if expectedTarget is NamedTypeReference expectedNamed {
-                    return typeArgs[0] is NamedTypeReference existingNamed &&
-                        existingNamed.Name == expectedNamed.Name &&
-                        existingNamed.IsNullable == expectedNamed.IsNullable &&
-                        existingNamed.TypeArguments.Count == 1 &&
-                        expectedNamed.TypeArguments.Count == 1 &&
-                        existingNamed.TypeArguments[0].IsNullable == expectedNamed.TypeArguments[0].IsNullable
-                }
+                return string.Equals(
+                    GSharpPrinter.RenderTypeReference(typeArgs[0]),
+                    GSharpPrinter.RenderTypeReference(expectedTarget),
+                    StringComparison.Ordinal
+                )
             }
             return false
         }
