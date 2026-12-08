@@ -362,7 +362,7 @@ internal shared class NullabilityImportRule {
             case _ is MetadataFunctionPointerTypeSymbol {
                 return TypeArgumentKind.Value
             }
-            case imported is ImportedTypeSymbol when imported.OpenDefinition?.IsValueType == true {
+            case imported is ImportedTypeSymbol when ClrTypeUtilities.SafeIsValueType(imported.OpenDefinition) {
                 return TypeArgumentKind.Value
             }
             case _ is StructSymbol or _ is EnumSymbol {
@@ -387,7 +387,7 @@ internal shared class NullabilityImportRule {
         if type.IsGenericParameter {
             return ClassifyGenericParameter(type, visited: nil)
         }
-        return if type.IsValueType || type.IsPointer || type.IsFunctionPointer {
+        return if ClrTypeUtilities.SafeIsValueType(type) || type.IsPointer || type.IsFunctionPointer {
             TypeArgumentKind.Value
         } else {
             TypeArgumentKind.Reference
@@ -408,7 +408,7 @@ internal shared class NullabilityImportRule {
         let chain = List[Type]{parameter}
         visited ??= HashSet[Type](ReferenceEqualityComparer.Instance){parameter}
         for var i = 0; i < chain.Count; i++ {
-            for constraint in chain[i].GetGenericParameterConstraints() {
+            for constraint in ClrTypeUtilities.SafeGetGenericParameterConstraints(chain[i]) {
                 if constraint.IsGenericParameter {
                     if visited.Add(constraint) {
                         chain.Add(constraint)

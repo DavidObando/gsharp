@@ -90,6 +90,7 @@ internal class ConversionClassifier {
     private var leaveTupleConversion(() -> void)?
     private var rebindTupleElement((BoundExpression, ExpressionSyntax) -> BoundExpression)?
     private var wasNarrowedBeforeBackwardJump((SyntaxNode, AccessPath) -> bool)?
+    private var isFamilyAccessibleClrMember((Type?, BoundExpression?) -> bool)?
     private var bindConditionalRefParts(
         (ExpressionSyntax, ExpressionSyntax, ExpressionSyntax) -> (
             Condition BoundExpression,
@@ -110,7 +111,8 @@ internal class ConversionClassifier {
             WhenTrue BoundExpression,
             WhenFalse BoundExpression
         ),
-        wasNarrowedBeforeBackwardJump(SyntaxNode, AccessPath) -> bool
+        wasNarrowedBeforeBackwardJump(SyntaxNode, AccessPath) -> bool,
+        isFamilyAccessibleClrMember((Type?, BoundExpression?) -> bool)? = nil
     ) {
         this.expressionNarrowingVersion = expressionNarrowingVersion
         this.onConversionBound = onConversionBound
@@ -120,6 +122,7 @@ internal class ConversionClassifier {
         this.rebindTupleElement = rebindTupleElement
         this.bindConditionalRefParts = bindConditionalRefParts
         this.wasNarrowedBeforeBackwardJump = wasNarrowedBeforeBackwardJump
+        this.isFamilyAccessibleClrMember = isFamilyAccessibleClrMember
     }
 
     internal func ResolveReboundSibling(expression BoundExpression) BoundExpression {
@@ -3299,6 +3302,7 @@ internal class ConversionClassifier {
         }
         let hasByRefTarget = targetParameterRefKinds.Any((kind RefKind) -> kind != RefKind.None)
         let applicable = List[MethodInfo]()
+        var missingCandidateArgRef MissingAssemblyReferenceInfo? = nil
         for candidate in group.Candidates {
             let candidateParameters = ImportedFunctionSymbol.GetLogicalParameters(candidate, out var hasHiddenContext)
             if candidateParameters.Length != argTypes.Length {
@@ -3351,6 +3355,15 @@ internal class ConversionClassifier {
                         .ImplicitConversionKind
                         .None
                 } {
+                    if targetParameterRefKinds[i] == RefKind.None &&
+                        missingCandidateArgRef == nil &&
+                        MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                        invokeParameterTypes[i],
+                        binderCtx.References,
+                        out var failedCandidateArgMissing
+                    ) {
+                        missingCandidateArgRef = failedCandidateArgMissing
+                    }
                     parameterTypesMatch = false
                     break
                 }
@@ -3359,6 +3372,14 @@ internal class ConversionClassifier {
                 continue
             }
             applicable.Add(candidate)
+        }
+        if missingCandidateArgRef is {} missingArgFromFilter {
+            Diagnostics.ReportMissingAssemblyReference(
+                diagnosticLocation,
+                missingArgFromFilter.TypeName,
+                missingArgFromFilter.AssemblyName
+            )
+            return BoundErrorExpression(nil)
         }
         if applicable.Count > 0 {
             // Issue #1812: no interpolatedStringArgs flag applies here — this
@@ -3467,12 +3488,13 @@ internal class ConversionClassifier {
                     targetParameterRefKinds
                 )
             }
+            var groupResolution ClrOverloadResolution.Result[MethodInfo]? = nil
             var resolvedMethod MethodInfo? = if hasByRefTarget &&
                 applicable.Count == 1 &&
                 !applicable[0].IsGenericMethodDefinition {
                 applicable[0]
             } else {
-                ClrOverloadResolution.Resolve(
+                let resolvedResult = ClrOverloadResolution.Resolve(
                     applicable,
                     argTypes,
                     projectTypeArgument: binderCtx.References?.MapClrTypeToReferences,
@@ -3524,7 +3546,8 @@ internal class ConversionClassifier {
                         0
                     }
                 )
-                    .Best
+                groupResolution = resolvedResult
+                resolvedResult.Best
             }
             if resolvedMethod != nil && !IsMethodGroupReturnCompatible(resolvedMethod.ReturnType, invokeReturnType) {
                 resolvedMethod = nil
@@ -3642,7 +3665,72 @@ internal class ConversionClassifier {
                     }
                 }
             }
+            let canAccessInternals = (t Type?) -> t != nil && binderCtx.CanAccessInternalMembers(t.Assembly)
+            let canAccessProtected = (t Type?) -> t != nil && isFamilyAccessibleClrMember?.Invoke(
+                t,
+                group.Receiver
+            ) == true
+            let methodGroupReceiverClr Type? = group.Receiver?.Type?.ClrType ?? group.DeclaringType
             if resolvedMethod != nil {
+                if !closesExtensionReceiver {
+                    if group.DeclaringType != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                        group.DeclaringType,
+                        group.MethodName,
+                        isStatic: resolvedMethod.IsStatic,
+                        binderCtx.References,
+                        out var missingGroupRef,
+                        canAccessInternalsOf: canAccessInternals,
+                        canAccessProtectedOf: canAccessProtected,
+                        callArgCount: invokeParameterTypes.Length,
+                        checkHierarchy: false,
+                        maxLevel: resolvedMethod.DeclaringType,
+                        exactArityOnly: true,
+                        includeDataMembers: true
+                    ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            diagnosticLocation,
+                            missingGroupRef.TypeName,
+                            missingGroupRef.AssemblyName
+                        )
+                        return BoundErrorExpression(nil)
+                    }
+                } else {
+                    if methodGroupReceiverClr != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                        methodGroupReceiverClr,
+                        group.MethodName,
+                        isStatic: false,
+                        binderCtx.References,
+                        out var missingExtInstanceRef,
+                        canAccessInternalsOf: canAccessInternals,
+                        canAccessProtectedOf: canAccessProtected,
+                        callArgCount: invokeParameterTypes.Length,
+                        checkHierarchy: true,
+                        exactArityOnly: true,
+                        includeDataMembers: true
+                    ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            diagnosticLocation,
+                            missingExtInstanceRef.TypeName,
+                            missingExtInstanceRef.AssemblyName
+                        )
+                        return BoundErrorExpression(nil)
+                    }
+                    if memberLookup.TryFindMissingImportedExtensionMethod(
+                        methodGroupReceiverClr,
+                        group.MethodName,
+                        invokeParameterTypes.Length,
+                        explicitTypeArgCount: 0,
+                        out var missingExtGroupRef,
+                        exactArityOnly: true
+                    ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            diagnosticLocation,
+                            missingExtGroupRef.TypeName,
+                            missingExtGroupRef.AssemblyName
+                        )
+                        return BoundErrorExpression(nil)
+                    }
+                }
                 let resolved = BoundClrMethodGroupExpression(
                     group.Syntax,
                     group.Receiver,
@@ -3670,6 +3758,77 @@ internal class ConversionClassifier {
                     }
                 }
                 return resolved
+            }
+            if groupResolution is {} failedRes {
+                if failedRes.MissingAssemblyReference is {} failedMissingAsm {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        diagnosticLocation,
+                        failedMissingAsm.TypeName,
+                        failedMissingAsm.AssemblyName
+                    )
+                    return BoundErrorExpression(nil)
+                }
+                if failedRes.MissingConstraintMethod != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                    failedRes.MissingConstraintMethod,
+                    binderCtx.References,
+                    out var failedConstraintMissing
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        diagnosticLocation,
+                        failedConstraintMissing.TypeName,
+                        failedConstraintMissing.AssemblyName
+                    )
+                    return BoundErrorExpression(nil)
+                }
+                if failedRes.MissingArgumentHierarchyType != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                    failedRes.MissingArgumentHierarchyType,
+                    binderCtx.References,
+                    out var failedArgMissing
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        diagnosticLocation,
+                        failedArgMissing.TypeName,
+                        failedArgMissing.AssemblyName
+                    )
+                    return BoundErrorExpression(nil)
+                }
+            }
+            let failedGroupOwnerClr Type? = group.DeclaringType ?? methodGroupReceiverClr
+            if failedGroupOwnerClr != nil && MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                failedGroupOwnerClr,
+                group.MethodName,
+                isStatic: group.Receiver == nil,
+                binderCtx.References,
+                out var missingFailedGroupRef,
+                canAccessInternalsOf: canAccessInternals,
+                canAccessProtectedOf: canAccessProtected,
+                callArgCount: invokeParameterTypes.Length,
+                checkHierarchy: true,
+                exactArityOnly: true
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    diagnosticLocation,
+                    missingFailedGroupRef.TypeName,
+                    missingFailedGroupRef.AssemblyName
+                )
+                return BoundErrorExpression(nil)
+            }
+            if group.Receiver != nil && memberLookup.TryFindMissingImportedExtensionMethod(
+                methodGroupReceiverClr,
+                group.MethodName,
+                invokeParameterTypes.Length,
+                explicitTypeArgCount: 0,
+                out var missingFailedExtGroupRef,
+                exactArityOnly: true
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    diagnosticLocation,
+                    missingFailedExtGroupRef.TypeName,
+                    missingFailedExtGroupRef.AssemblyName
+                )
+                return BoundErrorExpression(nil)
             }
         }
         Diagnostics.ReportCannotConvertMethodGroup(
@@ -3845,6 +4004,31 @@ internal class ConversionClassifier {
         }
         if MethodGroupDiagnostics.ReportUnsupportedLocalRefReturn(Diagnostics, pick, diagnosticLocation) {
             return BoundErrorExpression(group.Syntax)
+        }
+        if group.Receiver != nil &&
+            group.Receiver.Type?.ClrType is {} userExtRecvClr &&
+            MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+            userExtRecvClr,
+            groupName,
+            isStatic: false,
+            binderCtx.References,
+            out var missingUserExtRef,
+            canAccessInternalsOf: (t Type?) -> t != nil && binderCtx.CanAccessInternalMembers(t.Assembly),
+            canAccessProtectedOf: (t Type?) -> t != nil && isFamilyAccessibleClrMember?.Invoke(
+                t,
+                group.Receiver
+            ) == true,
+            callArgCount: targetParameterTypes.Length,
+            checkHierarchy: true,
+            exactArityOnly: true,
+            includeDataMembers: true
+        ) {
+            Diagnostics.ReportMissingAssemblyReference(
+                diagnosticLocation,
+                missingUserExtRef.TypeName,
+                missingUserExtRef.AssemblyName
+            )
+            return BoundErrorExpression(nil)
         }
         if pick.LocalDeclaration != nil && !pick.IsGeneric {
             binderCtx.RootScope.GetLocalFunctionValue(
@@ -8155,7 +8339,7 @@ internal class ConversionClassifier {
         }
 
         private func GetClrParameterTargetType(argumentType TypeSymbol, parameter ParameterInfo) TypeSymbol {
-            if !parameter.ParameterType.IsValueType &&
+            if !ClrTypeUtilities.SafeIsValueType(parameter.ParameterType) &&
                 argumentType is NullableTypeSymbol nullable &&
                 (
                 NullableLifting.IsValueTypeNullable(nullable) || NullableLifting.IsUserValueTypeNullable(nullable) ||
@@ -8794,7 +8978,8 @@ internal class ConversionClassifier {
             }
             // `nil` is only valid for a reference-compatible or nullable parameter type.
             if value == nil {
-                if parameterType is NullableTypeSymbol || (parameterType.ClrType is Type ct && !ct.IsValueType) {
+                if parameterType is NullableTypeSymbol ||
+                    (parameterType.ClrType is Type ct && !ClrTypeUtilities.SafeIsValueType(ct)) {
                     if expressionType != TypeSymbol.Null && !Conversion.Classify(expressionType, parameterType)
                         .IsImplicit {
                         reason = "the default value of type '${expressionType.Name}' is not implicitly convertible to parameter type '${parameterType.Name}'."

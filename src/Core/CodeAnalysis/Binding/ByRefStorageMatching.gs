@@ -680,7 +680,7 @@ internal shared class ByRefStorageMatching {
         } else {
             target.ClrType!!
         }
-        let baseType Type? = targetDefinition.BaseType
+        let baseType Type? = ClrTypeUtilities.SafeGetBaseType(targetDefinition)
         if !string.Equals(targetDefinition.FullName, naturalFullName, StringComparison.Ordinal) ||
             baseType == nil ||
             !string.Equals(baseType.FullName, "System.MulticastDelegate", StringComparison.Ordinal) || !string.Equals(

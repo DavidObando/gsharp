@@ -324,6 +324,9 @@ class ImportedClassSymbol : Symbol {
         out isAmbiguous,
         out ambiguousMethods,
         out isExpanded,
+        out _,
+        out _,
+        out _,
         explicitTypeArgs,
         typeArgSymbols,
         projectTypeArgument,
@@ -340,6 +343,9 @@ class ImportedClassSymbol : Symbol {
         out isAmbiguous bool,
         out ambiguousMethods ImmutableArray[MethodInfo],
         out isExpanded bool,
+        out missingAssemblyReference MissingAssemblyReferenceInfo?,
+        out missingArgumentHierarchyType Type?,
+        out missingConstraintMethod MethodInfo?,
         explicitTypeArgs[]?Type = nil,
         typeArgSymbols ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol]),
         projectTypeArgument((Type) -> Type)? = nil,
@@ -357,8 +363,15 @@ class ImportedClassSymbol : Symbol {
         isAmbiguous = false
         ambiguousMethods = ImmutableArray[MethodInfo].Empty
         isExpanded = false
+        missingAssemblyReference = nil
+        missingArgumentHierarchyType = nil
+        missingConstraintMethod = nil
         let nameMatches = List[MethodInfo]()
-        for method in FindNearestNamedMemberLevel(text).Methods {
+        for method in FindNearestNamedMemberLevel(
+            text,
+            callArgCount: arguments.Length,
+            explicitTypeArgCount: explicitTypeArgs?.Length ?? 0
+        ).Methods {
             if method.IsStatic && IsVisibleToCurrentCompilation(method) {
                 nameMatches.Add(method)
             }
@@ -673,6 +686,9 @@ class ImportedClassSymbol : Symbol {
                 return false
             }
             default {
+                missingAssemblyReference = result.MissingAssemblyReference
+                missingArgumentHierarchyType = result.MissingArgumentHierarchyType
+                missingConstraintMethod = result.MissingConstraintMethod
                 return false
             }
         }
@@ -807,7 +823,11 @@ class ImportedClassSymbol : Symbol {
         return false
     }
 
-    private func FindNearestNamedMemberLevel(name string) NamedMemberLevel {
+    private func FindNearestNamedMemberLevel(
+        name string,
+        callArgCount int32 = -1,
+        explicitTypeArgCount int32 = 0
+    ) NamedMemberLevel {
         const Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly
         for var current Type? = ClassType; current != nil; current = GetBaseTypeSafe(current!!) {
             let methodBuilder = ImmutableArray.CreateBuilder[MethodInfo]()
@@ -844,11 +864,72 @@ class ImportedClassSymbol : Symbol {
                 !properties.IsEmpty ||
                 !fields.IsEmpty ||
                 declaresEvent ||
-                DeclaresVisibleNestedType(current, name) {
+                DeclaresVisibleNestedType(current, name) ||
+                DeclaresUnavailableVisibleMember(current, name, Flags, callArgCount, explicitTypeArgCount) {
                 return NamedMemberLevel(methods, properties, fields)
             }
         }
         return NamedMemberLevel.Empty
+    }
+
+    private func DeclaresUnavailableVisibleMember(
+        type Type,
+        name string,
+        flags BindingFlags,
+        callArgCount int32,
+        explicitTypeArgCount int32
+    ) bool {
+        var hasUnavailableStaticMethod = false
+        for method in ClrTypeUtilities.GetUnavailableDeclaredMethods(type, flags) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(method, name) && IsVisibleToCurrentCompilation(method) {
+                // Any accessible derived instance method stops lookup at this level,
+                // mirroring loadable `FindNearestNamedMemberLevel` semantics (#6425).
+                if !method.IsStatic {
+                    return true
+                }
+                hasUnavailableStaticMethod = true
+            }
+        }
+        if hasUnavailableStaticMethod {
+            if callArgCount < 0 {
+                return true
+            }
+            let canAccessInternals = (t Type?) -> t != nil && References?.CanAccessInternalMembers(
+                t.Assembly,
+                EffectiveConsumerAssemblyName
+            ) == true
+            if MissingAssemblyReferenceInspector.TryFindMissingMemberReference(
+                type,
+                name,
+                isStatic: true,
+                References,
+                out _,
+                canAccessInternalsOf: canAccessInternals,
+                canAccessProtectedOf: IsFamilyAccessible,
+                callArgCount: callArgCount,
+                explicitTypeArgCount: explicitTypeArgCount,
+                checkHierarchy: false,
+                maxLevel: type
+            ) {
+                return true
+            }
+        }
+        for property in ClrTypeUtilities.GetUnavailableDeclaredProperties(type, flags) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(property, name) && IsVisibleToCurrentCompilation(property) {
+                return true
+            }
+        }
+        for field in ClrTypeUtilities.GetUnavailableDeclaredFields(type, flags) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(field, name) && IsVisibleToCurrentCompilation(field) {
+                return true
+            }
+        }
+        for eventInfo in ClrTypeUtilities.GetUnavailableDeclaredEvents(type, flags) {
+            if ClrTypeUtilities.EmittedMemberNameMatches(eventInfo, name) && IsVisibleToCurrentCompilation(eventInfo) {
+                return true
+            }
+        }
+        return false
     }
 
     private func DeclaresVisibleNestedType(type Type, name string) bool {

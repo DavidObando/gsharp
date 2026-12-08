@@ -139,7 +139,7 @@ internal shared class NullableFlagsBuilder {
                 case parameter is TypeParameterSymbol: parameter.HasValueTypeConstraint
                 case structure is StructSymbol: !structure.IsClass
                 case _ is EnumSymbol: true
-                default: projected.ClrType?.IsValueType == true
+                default: ClrTypeUtilities.SafeIsValueType(projected.ClrType)
             }
             return if isValueType {
                 projected
@@ -324,7 +324,7 @@ internal shared class NullableFlagsBuilder {
                 if nullable != nil {
                     merged = NullabilityImportRule.RestorePeeledNullable(merged)
                 }
-                return if layout.IsValueType {
+                return if ClrTypeUtilities.SafeIsValueType(layout) {
                     merged
                 } else {
                     ApplyRootAnnotation(merged, flag)
@@ -358,7 +358,7 @@ internal shared class NullableFlagsBuilder {
                 // below cannot carry its element flags.
                 if !layout.ContainsGenericParameters && !(core is ImportedTypeSymbol) {
                     let concrete = ReadConcretePosition(layout)
-                    return if nullable != nil && layout.IsValueType {
+                    return if nullable != nil && ClrTypeUtilities.SafeIsValueType(layout) {
                         NullabilityImportRule.RestorePeeledNullable(concrete)
                     } else {
                         concrete
@@ -438,13 +438,13 @@ internal shared class NullableFlagsBuilder {
                 if nullable != nil {
                     merged = NullabilityImportRule.RestorePeeledNullable(merged)
                 }
-                return if layout.IsValueType {
+                return if ClrTypeUtilities.SafeIsValueType(layout) {
                     merged
                 } else {
                     ApplyRootAnnotation(merged, flag)
                 }
             }
-            if !layout.IsValueType {
+            if !ClrTypeUtilities.SafeIsValueType(layout) {
                 return ApplyRootAnnotation(projected, declaredFlags[position++])
             }
             return projected
@@ -674,7 +674,7 @@ internal shared class NullableFlagsBuilder {
                 )
                 return
             }
-            let isValueType = clr != nil && clr.IsValueType
+            let isValueType = ClrTypeUtilities.SafeIsValueType(clr)
             if !isValueType {
                 builder.Add(NotAnnotated)
             } else if (!imported.TypeArguments.IsDefaultOrEmpty) ||
@@ -897,7 +897,7 @@ internal shared class NullableFlagsBuilder {
             return
         }
         let isClosedGeneric = clrType.IsGenericType && !clrType.IsGenericTypeDefinition
-        if !clrType.IsValueType {
+        if !ClrTypeUtilities.SafeIsValueType(clrType) {
             builder.Add(NotAnnotated)
         } else if isClosedGeneric {
             builder.Add(Oblivious)
@@ -913,7 +913,7 @@ internal shared class NullableFlagsBuilder {
         if inner is TypeParameterSymbol tp && tp.HasValueTypeConstraint {
             return true
         }
-        if inner?.ClrType is {IsValueType: true} {
+        if ClrTypeUtilities.SafeIsValueType(inner?.ClrType) {
             return true
         }
         if inner is StructSymbol s && !s.IsClass {

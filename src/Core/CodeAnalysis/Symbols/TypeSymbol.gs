@@ -62,7 +62,7 @@ open partial class TypeSymbol : Symbol {
 
     /// Gets a value indicating whether this type is a value type — the
     /// Roslyn `IsValueType` analogue (ADR-0169).
-    open prop IsValueType bool -> ClrType?.IsValueType ?? false
+    open prop IsValueType bool -> ClrTypeUtilities.SafeIsValueType(ClrType)
 
     /// Gets a value indicating whether this is a tuple type — the Roslyn
     /// `IsTupleType` analogue (ADR-0169).
@@ -74,7 +74,7 @@ open partial class TypeSymbol : Symbol {
     open prop TupleElements ImmutableArray[FieldSymbol] -> ImmutableArray[FieldSymbol].Empty
 
     /// Gets the immediate base type, or `null` when none exists.
-    open prop BaseType TypeSymbol? -> if ClrType?.BaseType is {} baseType {
+    open prop BaseType TypeSymbol? -> if ClrTypeUtilities.SafeGetBaseType(ClrType) is {} baseType {
         FromClrTypeWithoutNullability(baseType, NullabilityFreeReason.TypeStructure)
     } else {
         default(TypeSymbol?)

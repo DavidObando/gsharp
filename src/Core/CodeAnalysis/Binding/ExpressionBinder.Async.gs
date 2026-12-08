@@ -180,7 +180,9 @@ internal partial class ExpressionBinder {
             }
         )
         var hidden EventInfo? = nil
-        for var level Type? = receiverClrType; level != nil && hidden == nil; level = level!!.BaseType {
+        for var level Type? = receiverClrType; level != nil && hidden == nil; level = ClrTypeUtilities.SafeGetBaseType(
+            level
+        ) {
             hidden = ClrTypeUtilities.SafeGetEvent(level, name, declared)
         }
         if hidden == nil {
@@ -902,6 +904,26 @@ internal partial class ExpressionBinder {
                     receiverClrType = resolvedImportedEventTarget?.ClrType
                 }
                 if eventInfo == nil {
+                    let derivedBaseClr Type? = boundReceiver?.Type?.ClrType ??
+                        (
+                        if boundReceiver?.Type is StructSymbol derivedStruct {
+                            GetInheritedClrBaseType(derivedStruct)
+                        } else {
+                            default(Type?)
+                        }
+                    )
+                    if boundReceiver != nil &&
+                        derivedBaseClr != nil &&
+                        TryReportMissingAssemblyReferenceForMember(
+                        eventNameSyntax.Location,
+                        derivedBaseClr,
+                        eventName,
+                        isStatic: false,
+                        canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, boundReceiver)
+                    ) {
+                        let _ = BindExpression(syntax.Value)
+                        return BoundErrorExpression(nil)
+                    }
                     if boundReceiver != nil &&
                         TryBindImportedExtensionPropertyCompoundAssignment(
                         boundReceiver,
@@ -932,23 +954,26 @@ internal partial class ExpressionBinder {
             }
             flags = BindingFlags.Public | BindingFlags.Instance
         }
+        var eventBlockedByUnavailable = false
         if eventInfo == nil && isEventCapableOperator && receiverClrType != nil {
             // Issue #3705: friend-visible `internal` events are candidates
             // here exactly as friend-visible methods/properties/fields are.
             let eventsIncludeInternal = CanAccessInternalsOf(receiverClrType)
             eventInfo = if boundReceiver != nil {
-                MemberLookup.SafeGetEventIncludingSelfAndInterfaces(
+                MemberLookup.SafeGetEventIncludingSelfAndInterfacesCore(
                     receiverClrType,
                     eventName,
+                    out eventBlockedByUnavailable,
                     eventsIncludeInternal,
                     CanAccessInternalsOf,
                     (declaringType Type?) -> IsFamilyAccessibleClrMember(declaringType, boundReceiver)
                 )
             } else {
-                ClrTypeUtilities.SafeGetEvent(
+                ClrTypeUtilities.SafeGetEventCore(
                     receiverClrType,
                     eventName,
-                    ClrMemberVisibility.Widen(flags, eventsIncludeInternal)
+                    ClrMemberVisibility.Widen(flags, eventsIncludeInternal),
+                    out eventBlockedByUnavailable
                 )
             }
             if eventInfo != nil &&
@@ -960,6 +985,23 @@ internal partial class ExpressionBinder {
                 }
             ) {
                 eventInfo = nil
+            }
+        }
+        if eventInfo == nil && eventBlockedByUnavailable && receiverClrType != nil {
+            let eventFamilyAccess((Type?) -> bool)? = if boundReceiver != nil {
+                (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, boundReceiver)
+            } else {
+                WithFamilyAccess($scope.CreateImportedClassSymbol(receiverClrType, eventNameSyntax)).IsFamilyAccessible
+            }
+            if TryReportMissingAssemblyReferenceForMember(
+                eventNameSyntax.Location,
+                receiverClrType,
+                eventName,
+                isStatic: boundReceiver == nil,
+                canAccessProtectedOf: eventFamilyAccess
+            ) {
+                let _ = BindExpression(syntax.Value)
+                return BoundErrorExpression(nil)
             }
         }
         if eventInfo == nil {
@@ -1010,6 +1052,18 @@ internal partial class ExpressionBinder {
             }
             if eventInfo == nil {
                 if boundReceiver != nil &&
+                    receiverClrType != nil &&
+                    TryReportMissingAssemblyReferenceForMember(
+                    eventNameSyntax.Location,
+                    receiverClrType,
+                    eventName,
+                    isStatic: false,
+                    canAccessProtectedOf: (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, boundReceiver)
+                ) {
+                    let _ = BindExpression(syntax.Value)
+                    return BoundErrorExpression(nil)
+                }
+                if boundReceiver != nil &&
                     TryBindImportedExtensionPropertyCompoundAssignment(
                     boundReceiver,
                     eventNameSyntax,
@@ -1017,6 +1071,25 @@ internal partial class ExpressionBinder {
                     baseOpSyntaxKind
                 ) is {} clrExtPropCompound {
                     return clrExtPropCompound
+                }
+                if receiverClrType != nil {
+                    let fallbackFamilyAccess((Type?) -> bool)? = if boundReceiver != nil {
+                        (t Type?) -> t != nil && IsFamilyAccessibleClrMember(t, boundReceiver)
+                    } else {
+                        WithFamilyAccess(
+                            $scope.CreateImportedClassSymbol(receiverClrType, eventNameSyntax)
+                        ).IsFamilyAccessible
+                    }
+                    if TryReportMissingAssemblyReferenceForMember(
+                        eventNameSyntax.Location,
+                        receiverClrType,
+                        eventName,
+                        isStatic: boundReceiver == nil,
+                        canAccessProtectedOf: fallbackFamilyAccess
+                    ) {
+                        let _ = BindExpression(syntax.Value)
+                        return BoundErrorExpression(nil)
+                    }
                 }
                 Diagnostics.ReportUnableToFindMember(
                     eventNameSyntax.Location,

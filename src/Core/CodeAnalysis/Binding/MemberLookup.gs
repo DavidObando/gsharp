@@ -30,7 +30,8 @@ internal enum ClrIndexerResolutionOutcome {
     NoneFound,
     NoneApplicable,
     Ambiguous,
-    Resolved
+    Resolved,
+    MissingAssemblyReference
 }
 
 /// Holds the resolved CLR protocol members for a synchronous `for` range collection (#6331).
@@ -162,6 +163,8 @@ internal class MemberLookup {
     /// @param targetType The symbolic receiver type used to recover
     /// same-compilation generic arguments from the erased CLR shape.
     /// @param clrTarget The CLR receiver type whose indexers to probe.
+    internal prop LastMissingIndexerReference MissingAssemblyReferenceInfo?
+
     /// @param boundArguments The pre-bound index argument expressions.
     /// @param indexer The matching (cref:PropertyInfo), on success.
     /// @param resolvedArguments The arguments in parameter order, including omitted optional defaults.
@@ -176,6 +179,7 @@ internal class MemberLookup {
     ) ClrIndexerResolutionOutcome {
         indexer = nil
         resolvedArguments = default(ImmutableArray[BoundExpression])
+        this.LastMissingIndexerReference = nil
         let properties = CollectVisibleClrIndexers(targetType, clrTarget, fromDerivedType)
         if properties.Length == 0 {
             return ClrIndexerResolutionOutcome.NoneFound
@@ -198,6 +202,7 @@ internal class MemberLookup {
         }
         if hasSymbolicArgument || hasSetOnlyIndexer {
             let applicable = List[(Property PropertyInfo, ParameterTypes ImmutableArray[TypeSymbol])]()
+            var missingSymbolicArg MissingAssemblyReferenceInfo? = nil
             for property in properties {
                 let parameters = property.GetIndexParameters()
                 var hasRequiredOmittedParameter = false
@@ -243,6 +248,15 @@ internal class MemberLookup {
                     }
                     let conversion = ClassifySymbolicIndexerConversion(boundArguments[i], parameterType)
                     if !conversion.IsImplicit {
+                        if missingSymbolicArg == nil &&
+                            boundArguments[i].Type?.ClrType is {} symArgClr &&
+                            MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                            symArgClr,
+                            this.binderCtx.References,
+                            out var foundSymMissing
+                        ) {
+                            missingSymbolicArg = foundSymMissing
+                        }
                         candidateApplicable = false
                         break
                     }
@@ -250,6 +264,10 @@ internal class MemberLookup {
                 if candidateApplicable {
                     applicable.Add((property, parameterTypes.MoveToImmutable()))
                 }
+            }
+            if missingSymbolicArg is {} foundSymMissingRef {
+                this.LastMissingIndexerReference = foundSymMissingRef
+                return ClrIndexerResolutionOutcome.MissingAssemblyReference
             }
             if applicable.Count != 0 {
                 var winnerProperty PropertyInfo? = nil
@@ -350,6 +368,28 @@ internal class MemberLookup {
             }
         )
         if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved {
+            if resolution.MissingAssemblyReference is {} missingIndexerRef {
+                this.LastMissingIndexerReference = missingIndexerRef
+                return ClrIndexerResolutionOutcome.MissingAssemblyReference
+            }
+            if resolution.MissingConstraintMethod != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                resolution.MissingConstraintMethod,
+                this.binderCtx.References,
+                out var missingIndexerConstraint
+            ) {
+                this.LastMissingIndexerReference = missingIndexerConstraint
+                return ClrIndexerResolutionOutcome.MissingAssemblyReference
+            }
+            if resolution.MissingArgumentHierarchyType != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                resolution.MissingArgumentHierarchyType,
+                this.binderCtx.References,
+                out var missingIndexerArg
+            ) {
+                this.LastMissingIndexerReference = missingIndexerArg
+                return ClrIndexerResolutionOutcome.MissingAssemblyReference
+            }
             return if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.Ambiguous {
                 ClrIndexerResolutionOutcome.Ambiguous
             } else {
@@ -483,6 +523,40 @@ internal class MemberLookup {
         }
         cache[methodName] = result.ToImmutableArray()
         return result
+    }
+
+    /// Cold-path error check (#6425): inspects imported extension-holder metadata for an
+    /// accessible unloadable `[Extension]` method named [`methodName`](paramref) whose
+    /// arity accepts [`callArgCount`](paramref) non-receiver arguments.
+    internal func TryFindMissingImportedExtensionMethod(
+        receiverClrType Type?,
+        methodName string,
+        callArgCount int32,
+        explicitTypeArgCount int32,
+        out info MissingAssemblyReferenceInfo,
+        exactArityOnly bool = false
+    ) bool {
+        info = default(MissingAssemblyReferenceInfo)
+        if string.IsNullOrEmpty(methodName) {
+            return false
+        }
+        for holderType in this.GetImportedExtensionClasses() {
+            let allowInternal = this.binderCtx.CanAccessInternalMembers(holderType.Assembly)
+            if MissingAssemblyReferenceInspector.TryFindMissingExtensionMethodReference(
+                holderType,
+                methodName,
+                receiverClrType,
+                callArgCount,
+                explicitTypeArgCount,
+                allowInternal,
+                binderCtx.References,
+                out info,
+                exactArityOnly: exactArityOnly
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Enumerates every visible `static [Extension]` method of the imported extension-holding classes,
@@ -974,8 +1048,8 @@ internal class MemberLookup {
         // accessibility is admitted.
         let includeInternal = this.binderCtx.CanAccessInternalMembers(clrTarget.Assembly)
         var anyAncestorGrantsInternal = includeInternal
-        for var ancestor Type? = clrTarget.BaseType; ancestor != nil &&
-            !anyAncestorGrantsInternal; ancestor = ancestor?.BaseType {
+        for var ancestor Type? = ClrTypeUtilities.SafeGetBaseType(clrTarget); ancestor != nil &&
+            !anyAncestorGrantsInternal; ancestor = ClrTypeUtilities.SafeGetBaseType(ancestor) {
             anyAncestorGrantsInternal = this.binderCtx.CanAccessInternalMembers(ancestor.Assembly)
         }
         let collected = List[PropertyInfo]()
@@ -1722,22 +1796,27 @@ internal class MemberLookup {
             if clrType == nil {
                 return nil
             }
-            let direct PropertyInfo? = ClrTypeUtilities.SafeGetProperty(
+            let direct PropertyInfo? = ClrTypeUtilities.SafeGetPropertyCore(
                 clrType,
                 name,
-                BindingFlags.Public | BindingFlags.Instance
+                BindingFlags.Public | BindingFlags.Instance,
+                out var blockedByUnavailable
             )
-            if direct != nil {
+            if direct != nil || blockedByUnavailable {
                 return direct
             }
             for iface in ClrTypeUtilities.SafeGetInterfaces(clrType) {
-                let prop PropertyInfo? = ClrTypeUtilities.SafeGetProperty(
+                let prop PropertyInfo? = ClrTypeUtilities.SafeGetPropertyCore(
                     iface,
                     name,
-                    BindingFlags.Public | BindingFlags.Instance
+                    BindingFlags.Public | BindingFlags.Instance,
+                    out var ifaceBlocked
                 )
                 if prop != nil {
                     return prop
+                }
+                if ifaceBlocked {
+                    return nil
                 }
             }
             return nil
@@ -1758,7 +1837,24 @@ internal class MemberLookup {
             includeInternal bool = false,
             canAccessInternals((Type?) -> bool)? = nil,
             isFamilyAccessible((Type?) -> bool)? = nil
+        ) EventInfo? -> SafeGetEventIncludingSelfAndInterfacesCore(
+            clrType,
+            name,
+            out _,
+            includeInternal,
+            canAccessInternals,
+            isFamilyAccessible
+        )
+
+        internal func SafeGetEventIncludingSelfAndInterfacesCore(
+            clrType Type?,
+            name string,
+            out blockedByUnavailable bool,
+            includeInternal bool = false,
+            canAccessInternals((Type?) -> bool)? = nil,
+            isFamilyAccessible((Type?) -> bool)? = nil
         ) EventInfo? {
+            blockedByUnavailable = false
             if clrType == nil {
                 return nil
             }
@@ -1766,24 +1862,66 @@ internal class MemberLookup {
                 BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly,
                 includeInternal || canAccessInternals != nil || isFamilyAccessible != nil
             )
-            for var current Type? = clrType; current != nil; current = current?.BaseType {
+            for var current Type? = clrType; current != nil; current = ClrTypeUtilities.SafeGetBaseType(current) {
                 let eventInfo = ClrTypeUtilities.SafeGetEvent(current, name, declaredFlags)
-                if eventInfo == nil {
-                    continue
-                }
-                let eventIncludeInternal = if canAccessInternals != nil {
-                    canAccessInternals(eventInfo.DeclaringType)
+                let levelIncludeInternal = if canAccessInternals != nil {
+                    canAccessInternals(current)
                 } else {
-                    includeInternal && object.ReferenceEquals(eventInfo.DeclaringType?.Assembly, clrType.Assembly)
+                    includeInternal && object.ReferenceEquals(current.Assembly, clrType.Assembly)
                 }
-                let eventFromDerived = isFamilyAccessible != nil && isFamilyAccessible(eventInfo.DeclaringType)
-                let visible = if eventFromDerived {
-                    ClrMemberVisibility.IsVisibleFromDerived(eventInfo, eventIncludeInternal)
-                } else {
-                    ClrMemberVisibility.IsVisible(eventInfo, eventIncludeInternal)
+                let levelFromDerived = isFamilyAccessible != nil && isFamilyAccessible(current)
+                if eventInfo != nil {
+                    let visible = if levelFromDerived {
+                        ClrMemberVisibility.IsVisibleFromDerived(eventInfo, levelIncludeInternal)
+                    } else {
+                        ClrMemberVisibility.IsVisible(eventInfo, levelIncludeInternal)
+                    }
+                    if visible {
+                        return eventInfo
+                    }
                 }
-                if visible {
-                    return eventInfo
+                for unavailableEvent in ClrTypeUtilities.GetUnavailableDeclaredEvents(current, declaredFlags) {
+                    if !ClrTypeUtilities.EmittedMemberNameMatches(unavailableEvent, name) {
+                        continue
+                    }
+                    let unavailableVisible = if levelFromDerived {
+                        ClrMemberVisibility.IsVisibleFromDerived(unavailableEvent, levelIncludeInternal)
+                    } else {
+                        ClrMemberVisibility.IsVisible(unavailableEvent, levelIncludeInternal)
+                    }
+                    if unavailableVisible {
+                        blockedByUnavailable = true
+                        return nil
+                    }
+                }
+                for unavailableField in ClrTypeUtilities.GetUnavailableDeclaredFields(current, declaredFlags) {
+                    if !ClrTypeUtilities.EmittedMemberNameMatches(unavailableField, name) {
+                        continue
+                    }
+                    let fieldVisible = if levelFromDerived {
+                        ClrMemberVisibility.IsVisibleFromDerived(unavailableField, levelIncludeInternal)
+                    } else {
+                        ClrMemberVisibility.IsVisible(unavailableField, levelIncludeInternal)
+                    }
+                    if fieldVisible {
+                        blockedByUnavailable = true
+                        return nil
+                    }
+                }
+                for unavailableProp in ClrTypeUtilities.GetUnavailableDeclaredProperties(current, declaredFlags) {
+                    if !ClrTypeUtilities.EmittedMemberNameMatches(unavailableProp, name) {
+                        continue
+                    }
+                    let propVisible = if levelFromDerived {
+                        ClrMemberVisibility.GetDerivedVisibleGetter(unavailableProp, levelIncludeInternal) != nil ||
+                            ClrMemberVisibility.GetDerivedVisibleSetter(unavailableProp, levelIncludeInternal) != nil
+                    } else {
+                        ClrMemberVisibility.IsVisible(unavailableProp, levelIncludeInternal)
+                    }
+                    if propVisible {
+                        blockedByUnavailable = true
+                        return nil
+                    }
                 }
             }
             let interfaceFlags = ClrMemberVisibility.Widen(
@@ -1791,17 +1929,35 @@ internal class MemberLookup {
                 includeInternal || canAccessInternals != nil
             )
             for iface in ClrTypeUtilities.SafeGetInterfaces(clrType) {
-                let eventInfo = ClrTypeUtilities.SafeGetEvent(iface, name, interfaceFlags)
-                if eventInfo == nil {
-                    continue
-                }
-                let eventIncludeInternal = if canAccessInternals != nil {
-                    canAccessInternals(eventInfo.DeclaringType)
+                let ifaceIncludeInternal = if canAccessInternals != nil {
+                    canAccessInternals(iface)
                 } else {
-                    includeInternal && object.ReferenceEquals(eventInfo.DeclaringType?.Assembly, clrType.Assembly)
+                    includeInternal && object.ReferenceEquals(iface.Assembly, clrType.Assembly)
                 }
-                if ClrMemberVisibility.IsVisible(eventInfo, eventIncludeInternal) {
+                let eventInfo = ClrTypeUtilities.SafeGetEvent(iface, name, interfaceFlags)
+                if eventInfo != nil && ClrMemberVisibility.IsVisible(eventInfo, ifaceIncludeInternal) {
                     return eventInfo
+                }
+                for unavailableEvent in ClrTypeUtilities.GetUnavailableDeclaredEvents(iface, interfaceFlags) {
+                    if ClrTypeUtilities.EmittedMemberNameMatches(unavailableEvent, name) &&
+                        ClrMemberVisibility.IsVisible(unavailableEvent, ifaceIncludeInternal) {
+                        blockedByUnavailable = true
+                        return nil
+                    }
+                }
+                for unavailableProp in ClrTypeUtilities.GetUnavailableDeclaredProperties(iface, interfaceFlags) {
+                    if ClrTypeUtilities.EmittedMemberNameMatches(unavailableProp, name) &&
+                        ClrMemberVisibility.IsVisible(unavailableProp, ifaceIncludeInternal) {
+                        blockedByUnavailable = true
+                        return nil
+                    }
+                }
+                for unavailableField in ClrTypeUtilities.GetUnavailableDeclaredFields(iface, interfaceFlags) {
+                    if ClrTypeUtilities.EmittedMemberNameMatches(unavailableField, name) &&
+                        ClrMemberVisibility.IsVisible(unavailableField, ifaceIncludeInternal) {
+                        blockedByUnavailable = true
+                        return nil
+                    }
                 }
             }
             return nil
@@ -4986,7 +5142,7 @@ internal class MemberLookup {
         ) bool {
             functionType = nil
             if !ClrTypeUtilities.IsDelegateType(delegateType) && !string.Equals(
-                delegateType?.BaseType?.FullName,
+                ClrTypeUtilities.SafeGetBaseType(delegateType)?.FullName,
                 "System.MulticastDelegate",
                 StringComparison.Ordinal
             ) &&
@@ -5725,7 +5881,7 @@ internal class MemberLookup {
             } else {
                 target.ClrType!!
             }
-            let baseType Type? = targetDefinition.BaseType
+            let baseType Type? = ClrTypeUtilities.SafeGetBaseType(targetDefinition)
             return string.Equals(targetDefinition.FullName, naturalFullName, StringComparison.Ordinal) &&
                 baseType != nil &&
                 string.Equals(baseType.FullName, "System.MulticastDelegate", StringComparison.Ordinal) && string.Equals(
@@ -7617,8 +7773,13 @@ internal class MemberLookup {
                 openDef,
                 recvTypeArgs,
                 closedOrOpenMethod,
-                recovered
+                recovered,
+                out var missingConstraintMethod,
+                out var missingArgHierarchyType
             ) {
+                if missingConstraintMethod != nil || missingArgHierarchyType != nil {
+                    return recovered
+                }
                 return ImmutableArray.Create[TypeSymbol?](SymbolicInferenceConflict)
             }
             return recovered
@@ -8050,7 +8211,9 @@ internal class MemberLookup {
                 }
                 return false
             }
-            for var current Type? = derived.BaseType; current != nil; current = current!!.BaseType {
+            for var current Type? = ClrTypeUtilities.SafeGetBaseType(derived);
+                current != nil;
+                current = ClrTypeUtilities.SafeGetBaseType(current) {
                 if ClrTypeUtilities.AreSame(current, baseType) {
                     return true
                 }
@@ -8363,7 +8526,7 @@ internal class MemberLookup {
                 !openDefinition.IsGenericTypeDefinition ||
                 (
                 !ClrTypeUtilities.IsDelegateType(openDefinition) && !string.Equals(
-                    openDefinition.BaseType?.FullName,
+                    ClrTypeUtilities.SafeGetBaseType(openDefinition)?.FullName,
                     "System.MulticastDelegate",
                     StringComparison.Ordinal
                 ) &&
@@ -8486,7 +8649,7 @@ internal class MemberLookup {
                 return contextObject
             }
             for p in openDef.GetGenericArguments() {
-                let baseType Type? = p.BaseType
+                let baseType Type? = ClrTypeUtilities.SafeGetBaseType(p)
                 if baseType != nil && baseType.FullName == "System.Object" {
                     return baseType
                 }
@@ -10957,10 +11120,12 @@ internal class MemberLookup {
             yield openDef
             // Seed in reverse so popping visits the type's own interfaces first,
             // in metadata order, then those of its base types.
-            let roots = List[Type](openDef.GetInterfaces())
-            for var baseType Type? = openDef.BaseType; baseType != nil && !baseType.IsSameAs(typeof(object));
-                baseType = baseType!!.BaseType {
-                roots.AddRange(baseType.GetInterfaces())
+            let roots = List[Type](ClrTypeUtilities.SafeGetInterfaces(openDef))
+            for var baseType Type? = ClrTypeUtilities.SafeGetBaseType(openDef); baseType != nil && !baseType.IsSameAs(
+                typeof(object)
+            );
+                baseType = ClrTypeUtilities.SafeGetBaseType(baseType) {
+                roots.AddRange(ClrTypeUtilities.SafeGetInterfaces(baseType))
             }
             for var i = roots.Count - 1; i >= 0; i-- {
                 pending.Push(roots[i])
@@ -10971,13 +11136,15 @@ internal class MemberLookup {
                     continue
                 }
                 yield iface
-                let inherited = iface.GetInterfaces()
+                let inherited = ClrTypeUtilities.SafeGetInterfaces(iface)
                 for var i = inherited.Length - 1; i >= 0; i-- {
                     pending.Push(inherited[i])
                 }
             }
-            for var baseType Type? = openDef.BaseType; baseType != nil && !baseType.IsSameAs(typeof(object));
-                baseType = baseType!!.BaseType {
+            for var baseType Type? = ClrTypeUtilities.SafeGetBaseType(openDef); baseType != nil && !baseType.IsSameAs(
+                typeof(object)
+            );
+                baseType = ClrTypeUtilities.SafeGetBaseType(baseType) {
                 yield baseType
             }
         }

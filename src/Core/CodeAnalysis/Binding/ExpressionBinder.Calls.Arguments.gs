@@ -2085,6 +2085,21 @@ internal partial class ExpressionBinder {
             }
         }
         if candidates.Count == 0 {
+            if TryReportMissingAssemblyReferenceForMember(
+                ce.Location,
+                importedBaseClr,
+                methodName,
+                isStatic: false,
+                callArgCount: arguments.Length,
+                explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                canAccessProtectedOf: (t Type?) -> t != nil &&
+                    allowProtectedInherited &&
+                    (IsCurrentThisReceiver(receiver) || IsFamilyAccessibleClrMember(t, receiver)),
+                includeDataMembers: true
+            ) {
+                result = BoundErrorExpression(nil)
+                return true
+            }
             return false
         }
         return TryResolveAndBindClrInstanceCall(
@@ -2142,8 +2157,41 @@ internal partial class ExpressionBinder {
             methodName,
             out var importedBaseClr
         )
+        let transitiveClrBases = MemberLookup.GetTransitiveClrBaseInterfaces(interfaceSymbol)
         if candidates.Count == 0 || importedBaseClr == nil {
+            for baseIfaceClr in transitiveClrBases {
+                if TryReportMissingAssemblyReferenceForMember(
+                    ce.Location,
+                    baseIfaceClr,
+                    methodName,
+                    isStatic: false,
+                    callArgCount: arguments.Length,
+                    explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                    includeDataMembers: true
+                ) {
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
+            }
             return false
+        }
+        // Check all imported base interfaces before accepting any surviving overload so an
+        // unavailable member on a sibling interface (e.g. `IBroken.M(string)`) is not
+        // masked by `IHealthy.M(object)` (#6425).
+        for baseIfaceClr in transitiveClrBases {
+            if TryReportMissingAssemblyReferenceForMember(
+                ce.Location,
+                baseIfaceClr,
+                methodName,
+                isStatic: false,
+                callArgCount: arguments.Length,
+                explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                checkHierarchy: false,
+                includeDataMembers: true
+            ) {
+                result = BoundErrorExpression(nil)
+                return true
+            }
         }
         return TryResolveAndBindClrInstanceCall(
             receiver,
@@ -2382,6 +2430,29 @@ internal partial class ExpressionBinder {
                     result = BoundErrorExpression(nil)
                     return true
                 }
+                if importedBaseClr != nil &&
+                    TryReportMissingAssemblyReferenceForMember(
+                    ce.Location,
+                    importedBaseClr,
+                    methodName,
+                    isStatic: false,
+                    callArgCount: arguments.Length,
+                    explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                    checkHierarchy: false,
+                    maxLevel: best.DeclaringType,
+                    canAccessProtectedOf: (t Type?) -> t != nil &&
+                        (
+                        nonVirtualBaseCall ||
+                            (
+                            allowProtectedInherited &&
+                                (IsCurrentThisReceiver(receiver) || IsFamilyAccessibleClrMember(t, receiver))
+                        )
+                    ),
+                    includeDataMembers: true
+                ) {
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
                 // Issue #1512: an instance method (incl. one inherited from an
                 // imported generic base) excludes the receiver from its formal
                 // parameter list, so the method-type-argument inference vector must
@@ -2555,6 +2626,64 @@ internal partial class ExpressionBinder {
                 return true
             }
             default {
+                if resolution.MissingAssemblyReference is {} inheritedMissingRef {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        inheritedMissingRef.TypeName,
+                        inheritedMissingRef.AssemblyName
+                    )
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
+                if resolution.MissingConstraintMethod != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                    resolution.MissingConstraintMethod,
+                    $scope.References,
+                    out var inheritedMissingConstraint
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        inheritedMissingConstraint.TypeName,
+                        inheritedMissingConstraint.AssemblyName
+                    )
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
+                if resolution.MissingArgumentHierarchyType != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                    resolution.MissingArgumentHierarchyType,
+                    $scope.References,
+                    out var inheritedMissingArgHierarchy
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        inheritedMissingArgHierarchy.TypeName,
+                        inheritedMissingArgHierarchy.AssemblyName
+                    )
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
+                if importedBaseClr != nil &&
+                    TryReportMissingAssemblyReferenceForMember(
+                    ce.Location,
+                    importedBaseClr,
+                    methodName,
+                    isStatic: false,
+                    callArgCount: arguments.Length,
+                    explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                    canAccessProtectedOf: (t Type?) -> t != nil &&
+                        (
+                        nonVirtualBaseCall ||
+                            (
+                            allowProtectedInherited &&
+                                (IsCurrentThisReceiver(receiver) || IsFamilyAccessibleClrMember(t, receiver))
+                        )
+                    ),
+                    includeDataMembers: true
+                ) {
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
                 // Issue #343: if the failure is plausibly due to an unknown
                 // named-argument target, surface that as the diagnostic.
                 if importedBaseClr != nil && !argumentNames.IsDefault && overloads.TryReportUnknownNamedArgumentForClr(
@@ -2781,6 +2910,19 @@ internal partial class ExpressionBinder {
         )
             .ToList()
         if candidates.Count == 0 {
+            if TryReportMissingUnavailableExtensionBlockMember(
+                ce.Location,
+                receiverClrType,
+                receiver.Type,
+                methodName,
+                isStatic: false,
+                isProperty: false,
+                callArgCount: arguments.Length,
+                explicitTypeArgCount: explicitTypeArgs?.Length ?? 0
+            ) {
+                result = BoundErrorExpression(ce)
+                return true
+            }
             return false
         }
         var hasDeferredInferenceArgument = false
@@ -3006,11 +3148,76 @@ internal partial class ExpressionBinder {
                 return true
             }
             default {
+                if resolution.MissingAssemblyReference is {} missingExtRef {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        missingExtRef.TypeName,
+                        missingExtRef.AssemblyName
+                    )
+                    result = BoundErrorExpression(ce)
+                    return true
+                }
+                if resolution.MissingConstraintMethod != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                    resolution.MissingConstraintMethod,
+                    $scope.References,
+                    out var extConstraintMissing
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        extConstraintMissing.TypeName,
+                        extConstraintMissing.AssemblyName
+                    )
+                    result = BoundErrorExpression(ce)
+                    return true
+                }
+                if resolution.MissingArgumentHierarchyType != nil &&
+                    MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                    resolution.MissingArgumentHierarchyType,
+                    $scope.References,
+                    out var extArgMissing
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        ce.Location,
+                        extArgMissing.TypeName,
+                        extArgMissing.AssemblyName
+                    )
+                    result = BoundErrorExpression(ce)
+                    return true
+                }
                 return false
             }
         }
         if resolution.Best is not{} best {
             return false
+        }
+        if this.memberLookup.TryFindMissingImportedExtensionMethod(
+            receiverClrType,
+            methodName,
+            arguments.Length,
+            explicitTypeArgs?.Length ?? 0,
+            out var missingExtOverload
+        ) {
+            Diagnostics.ReportMissingAssemblyReference(
+                ce.Location,
+                missingExtOverload.TypeName,
+                missingExtOverload.AssemblyName
+            )
+            result = BoundErrorExpression(ce)
+            return true
+        }
+        if TryReportMissingUnavailableExtensionBlockMember(
+            ce.Location,
+            receiverClrType,
+            receiver.Type,
+            methodName,
+            isStatic: false,
+            isProperty: false,
+            callArgCount: arguments.Length,
+            explicitTypeArgCount: explicitTypeArgs?.Length ?? 0
+        ) {
+            result = BoundErrorExpression(ce)
+            return true
         }
         let declaringType Type? = best.DeclaringType
         if declaringType == nil {
@@ -4427,6 +4634,21 @@ internal partial class ExpressionBinder {
         result = nil
         let candidates = CollectBaseClrMethodCandidates(clrBase, methodName)
         if candidates.Count == 0 {
+            if clrBase != nil &&
+                TryReportMissingAssemblyReferenceForMember(
+                ce.Location,
+                clrBase,
+                methodName,
+                isStatic: false,
+                callArgCount: ce.Arguments.Count,
+                explicitTypeArgCount: ce.TypeArgumentList?.Arguments.Count ?? 0,
+                canAccessProtectedOf: (t Type?) -> t != nil,
+                includeDataMembers: true
+            ) {
+                BindCallArgumentsForErrorRecovery(ce.Arguments)
+                result = BoundErrorExpression(nil)
+                return true
+            }
             return false
         }
         if !overloads.TryAnalyzeCallArgumentLayout(ce.Arguments, out _, out var argumentNames) {
@@ -5190,6 +5412,18 @@ internal partial class ExpressionBinder {
         }
         let candidates = List[MethodInfo](MemberLookup.SafeGetMethodsIncludingSelfAndInterfaces(clrType, methodName))
         if candidates.Count == 0 {
+            if TryReportMissingAssemblyReferenceForMember(
+                ce.Location,
+                clrType,
+                methodName,
+                isStatic: false,
+                callArgCount: arguments.Length,
+                explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                includeDataMembers: true
+            ) {
+                result = BoundErrorExpression(ce)
+                return true
+            }
             return false
         }
         CallCandidateRecorder.RecordMethods(candidates, constraintType)
@@ -5297,10 +5531,73 @@ internal partial class ExpressionBinder {
             return true
         }
         if resolution.Outcome != ClrOverloadResolution.ResolutionOutcome.Resolved {
+            if resolution.MissingAssemblyReference is {} constrainedMissingRef {
+                Diagnostics.ReportMissingAssemblyReference(
+                    ce.Location,
+                    constrainedMissingRef.TypeName,
+                    constrainedMissingRef.AssemblyName
+                )
+                result = BoundErrorExpression(ce)
+                return true
+            }
+            if resolution.MissingConstraintMethod != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                resolution.MissingConstraintMethod,
+                $scope.References,
+                out var constrainedMissingConstraint
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    ce.Location,
+                    constrainedMissingConstraint.TypeName,
+                    constrainedMissingConstraint.AssemblyName
+                )
+                result = BoundErrorExpression(ce)
+                return true
+            }
+            if resolution.MissingArgumentHierarchyType != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                resolution.MissingArgumentHierarchyType,
+                $scope.References,
+                out var constrainedMissingArgHierarchy
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    ce.Location,
+                    constrainedMissingArgHierarchy.TypeName,
+                    constrainedMissingArgHierarchy.AssemblyName
+                )
+                result = BoundErrorExpression(ce)
+                return true
+            }
+            if TryReportMissingAssemblyReferenceForMember(
+                ce.Location,
+                clrType,
+                methodName,
+                isStatic: false,
+                callArgCount: arguments.Length,
+                explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+                includeDataMembers: true
+            ) {
+                result = BoundErrorExpression(ce)
+                return true
+            }
             return false
         }
         if resolution.Best is not{} method {
             return false
+        }
+        if TryReportMissingAssemblyReferenceForMember(
+            ce.Location,
+            clrType,
+            methodName,
+            isStatic: false,
+            callArgCount: arguments.Length,
+            explicitTypeArgCount: explicitTypeArgs?.Length ?? 0,
+            checkHierarchy: false,
+            maxLevel: method.DeclaringType,
+            includeDataMembers: true
+        ) {
+            result = BoundErrorExpression(ce)
+            return true
         }
         let parameters = method.GetParameters()
         let symbolicMethodTypeArgs = recoverTypeArgSymbols(method, resolution.IsExpanded)
