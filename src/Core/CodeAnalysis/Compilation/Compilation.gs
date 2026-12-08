@@ -89,7 +89,103 @@ open class Compilation : IDisposable {
     private var sharedWithForks bool
     private var dirtyBodyMembers ImmutableHashSet[FunctionSymbol]?
     private var relocatedBodyDiagnostics ImmutableArray[RelocatedMemberDiagnostics]
+    private var boundGlobalScopeOptions BindingOptionsSnapshot?
+    private var boundProgramOptions BindingOptionsSnapshot?
     private var identifierBodyIndex IdentifierBodyIndex?
+
+    private sealed class BindingOptionsSnapshot {
+        internal init(
+            explicitReferences ReferenceResolver?,
+            resolvedReferences ReferenceResolver?,
+            implicitSystemImport bool,
+            nullability NullabilityMode,
+            platformNilChecks bool,
+            isLibrary bool,
+            optimize bool,
+            runtimeAsync bool,
+            warnOnMissingDocumentation bool,
+            submission SubmissionBindingOptions?,
+            recordMemberGroups bool,
+            assemblyName string?,
+            preprocessorSymbols ImmutableHashSet[string]?
+        ) {
+            ExplicitReferences = explicitReferences
+            ResolvedReferences = resolvedReferences
+            ImplicitSystemImport = implicitSystemImport
+            Nullability = nullability
+            PlatformNilChecks = platformNilChecks
+            IsLibrary = isLibrary
+            Optimize = optimize
+            RuntimeAsync = runtimeAsync
+            WarnOnMissingDocumentation = warnOnMissingDocumentation
+            Submission = submission
+            RecordMemberGroups = recordMemberGroups
+            AssemblyName = assemblyName
+            PreprocessorSymbols = preprocessorSymbols
+        }
+
+        internal prop ExplicitReferences ReferenceResolver? {
+            get;
+        }
+        internal prop ResolvedReferences ReferenceResolver? {
+            get;
+        }
+        internal prop ImplicitSystemImport bool {
+            get;
+        }
+        internal prop Nullability NullabilityMode {
+            get;
+        }
+        internal prop PlatformNilChecks bool {
+            get;
+        }
+        internal prop IsLibrary bool {
+            get;
+        }
+        internal prop Optimize bool {
+            get;
+        }
+        internal prop RuntimeAsync bool {
+            get;
+        }
+        internal prop WarnOnMissingDocumentation bool {
+            get;
+        }
+        internal prop Submission SubmissionBindingOptions? {
+            get;
+        }
+        internal prop RecordMemberGroups bool {
+            get;
+        }
+        internal prop AssemblyName string? {
+            get;
+        }
+        internal prop PreprocessorSymbols ImmutableHashSet[string]? {
+            get;
+        }
+
+        internal func Matches(target Compilation) bool {
+            let sameRefs = if ExplicitReferences == nil && target.References == nil {
+                true
+            } else {
+                let leftRef = ExplicitReferences ?? ResolvedReferences
+                let rightRef = target.References ?? target.PublishedGlobalScope?.References
+                object.ReferenceEquals(leftRef, rightRef)
+            }
+            return sameRefs &&
+                ImplicitSystemImport == target.ImplicitSystemImport &&
+                Nullability == target.Nullability &&
+                PlatformNilChecks == target.PlatformNilChecks &&
+                IsLibrary == target.IsLibrary &&
+                Optimize == target.Optimize &&
+                RuntimeAsync == target.RuntimeAsync &&
+                WarnOnMissingDocumentation == target.WarnOnMissingDocumentation &&
+                object.ReferenceEquals(Submission, target.Submission) &&
+                RecordMemberGroups == target.RecordMemberGroups &&
+                string.Equals(AssemblyName, target.assemblyName, StringComparison.Ordinal) &&
+                target.SamePreprocessorSymbols(PreprocessorSymbols, target.PreprocessorSymbols)
+        }
+    }
 
     internal prop CurrentSymbolOverlay SymbolMemberOverlay? -> Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
 
@@ -158,6 +254,8 @@ open class Compilation : IDisposable {
             isBodyOnlyReuse = false
             dirtyMembersOnly = false
             relocatedBodyDiagnostics = default(ImmutableArray[RelocatedMemberDiagnostics])
+            Volatile.Write[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions, nil)
+            Volatile.Write[BindingOptionsSnapshot?](&this.boundProgramOptions, nil)
             Volatile.Write[DiagnosticSuppressionMap?](&this.diagnosticSuppressions, nil)
             Volatile.Write[DiagnosticList?](&this.declarationDiagnostics, nil)
             Volatile.Write[DiagnosticList?](&this.bodyDiagnostics, nil)
@@ -463,6 +561,8 @@ open class Compilation : IDisposable {
         isBodyOnlyReuse = false
         dirtyMembersOnly = false
         relocatedBodyDiagnostics = default(ImmutableArray[RelocatedMemberDiagnostics])
+        Volatile.Write[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions, nil)
+        Volatile.Write[BindingOptionsSnapshot?](&this.boundProgramOptions, nil)
         Volatile.Write[DiagnosticSuppressionMap?](&this.diagnosticSuppressions, nil)
         declarationDiagnostics = nil
         bodyDiagnostics = nil
@@ -710,6 +810,10 @@ open class Compilation : IDisposable {
                 }
                 // #6177: the body bind reports these; a diagnostic of the declarations keeps its phase.
                 Diagnostic.StampPhase(bp.Diagnostics, DiagnosticPhase.Body)
+                Volatile.Write[BindingOptionsSnapshot?](
+                    &this.boundProgramOptions,
+                    CaptureCurrentBindingOptions(declarations.References)
+                )
                 Volatile.Write[BoundProgram?](&this.boundProgram, bp)
                 Volatile.Write[BoundProgram?](&this.forkBaseProgram, nil)
                 Volatile.Write[BoundProgram?](&this.reusedBaseProgram, nil)
@@ -796,6 +900,10 @@ open class Compilation : IDisposable {
         }
         // #6177: the declaration bind reports these. A reused scope keeps the phase of its first bind.
         Diagnostic.StampPhase(bound.Diagnostics, DiagnosticPhase.Declaration)
+        Volatile.Write[BindingOptionsSnapshot?](
+            &this.boundGlobalScopeOptions,
+            CaptureCurrentBindingOptions(bound.References)
+        )
         Volatile.Write[BoundGlobalScope?](&this.globalScope, bound)
         return bound
     }
@@ -1800,7 +1908,7 @@ open class Compilation : IDisposable {
             )
             if originProgram != nil &&
                 (!RecordMemberGroups || originProgram.RecordedMemberGroups) &&
-                SameOptionsForPrefixReuse(originComp) {
+                originComp.MatchesBoundProgramOptions(this) {
                 let candidate = CreateSuccessor(SyntaxTrees.SetItem(index, prefixTree), shareBodyCache: false)
                 ApplyForkPlanFromOrigin(
                     candidate,
@@ -1843,7 +1951,8 @@ open class Compilation : IDisposable {
                     globalScope is {} boundScope &&
                     !boundScope.HasNativeProtocols &&
                     boundProgram is {} boundProg &&
-                    (!RecordMemberGroups || boundProg.RecordedMemberGroups) {
+                    (!RecordMemberGroups || boundProg.RecordedMemberGroups) &&
+                    MatchesBoundProgramOptions(this) {
                     baseScope = boundScope
                     baseProgram = boundProg
                     sharedWithForks = true
@@ -1883,21 +1992,30 @@ open class Compilation : IDisposable {
         return nil
     }
 
-    private func SameOptionsForPrefixReuse(other Compilation) bool {
-        let otherRefs = other.References ?? other.PublishedGlobalScope?.References
-        let thisRefs = References ?? PublishedGlobalScope?.References
-        return object.ReferenceEquals(otherRefs, thisRefs) &&
-            other.ImplicitSystemImport == ImplicitSystemImport &&
-            other.Nullability == Nullability &&
-            other.PlatformNilChecks == PlatformNilChecks &&
-            other.IsLibrary == IsLibrary &&
-            other.Optimize == Optimize &&
-            other.WarnOnMissingDocumentation == WarnOnMissingDocumentation &&
-            other.Submission == nil &&
-            Submission == nil &&
-            other.RecordMemberGroups == RecordMemberGroups &&
-            string.Equals(other.assemblyName, assemblyName, StringComparison.Ordinal) &&
-            SamePreprocessorSymbols(other.PreprocessorSymbols, PreprocessorSymbols)
+    private func CaptureCurrentBindingOptions(resolvedReferences ReferenceResolver?) BindingOptionsSnapshot ->
+    BindingOptionsSnapshot(
+        References,
+        References ?? resolvedReferences,
+        ImplicitSystemImport,
+        Nullability,
+        PlatformNilChecks,
+        IsLibrary,
+        Optimize,
+        RuntimeAsync,
+        WarnOnMissingDocumentation,
+        Submission,
+        RecordMemberGroups,
+        assemblyName,
+        PreprocessorSymbols
+    )
+
+    private func MatchesBoundProgramOptions(target Compilation) bool {
+        let scopeOpts = Volatile.Read[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions)
+        let progOpts = Volatile.Read[BindingOptionsSnapshot?](&this.boundProgramOptions)
+        if scopeOpts == nil || progOpts == nil {
+            return false
+        }
+        return scopeOpts.Matches(target) && progOpts.Matches(target)
     }
 
     // ADR-0225 D6.6: the previous prefix compilation binds like a successor of this compilation when
@@ -1922,12 +2040,16 @@ open class Compilation : IDisposable {
         // The previous prefix compilation holds the options that its bind used; the host can have changed
         // its own since then.
         let bound = previous.Compilation
+        if bound.PublishedBoundProgram != nil && !bound.MatchesBoundProgramOptions(this) {
+            return false
+        }
         return object.ReferenceEquals(host.References, References) &&
             bound.ImplicitSystemImport == ImplicitSystemImport &&
             bound.Nullability == Nullability &&
             bound.PlatformNilChecks == PlatformNilChecks &&
             bound.IsLibrary == IsLibrary &&
             bound.Optimize == Optimize &&
+            bound.RuntimeAsync == RuntimeAsync &&
             bound.WarnOnMissingDocumentation == WarnOnMissingDocumentation &&
             bound.Submission == nil &&
             Submission == nil &&
@@ -2434,6 +2556,12 @@ open class Compilation : IDisposable {
         let allDiagnostics = syntaxDiagnostics.Concat(program.Diagnostics).ToImmutableArray()
         if allDiagnostics.Any((d Diagnostic) -> d.IsError) {
             return (nil, program, allDiagnostics)
+        }
+        // When emitting debug info (Portable/Embedded PDB), rebind any retained bodies or static
+        // initializers anchored to an older syntax tree so sequence points and document checksums
+        // match a fresh compilation without mutating any base compilation (#6442).
+        if DebugInformation is {} debugInfo && debugInfo.Format != DebugInformationFormat.None {
+            program = Binder.RebindStaleTreeBodiesForDebugEmit(GlobalScope, References, program, CurrentSymbolOverlay)
         }
         let documentationDiagnostics = ValidateDocumentation(program)
         // Issue #5767: fold each conversion of a constant floating operand to its literal before

@@ -7,13 +7,16 @@ package GSharp.Core.Tests.CodeAnalysis
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Emit
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Generic
 import System.Diagnostics
+import System.IO
 import System.Linq
+import System.Reflection.Metadata
 import System.Text
 import System.Threading
 import Xunit
@@ -659,5 +662,163 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         Assert.NotNull(initLocalSym)
         Assert.Equal("initLocal", initLocalSym!!.Name)
         Assert.Equal("int32", model.GetTypeInfo(initLocalDecl.Initializer!!).Type?.Name)
+    }
+
+    /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87BclEy):
+    /// Inserting lines in `Add` before an unchanged `Mul` (and `shared { init { ... } }`) in an
+    /// ordinary `Fork` must emit Portable PDB sequence points and document checksums identical to a
+    /// fresh compilation, while leaving the base compilation's own PDB unmutated.
+    @Fact
+    func OrdinaryFork_PortablePdbEmit_MatchesFreshSequencePointsAndDocumentChecksum() {
+        let baseSrcA = "package PdbFork6442\n\n" +
+            "public class MathOps {\n" +
+            "    public func Add(x int32, y int32) int32 {\n" +
+            "        return x + y\n" +
+            "    }\n\n" +
+            "    public func Mul(x int32, y int32) int32 {\n" +
+            "        let prod = x * y\n" +
+            "        return prod\n" +
+            "    }\n\n" +
+            "    shared {\n" +
+            "        private var Seed int32 = 0\n" +
+            "        init {\n" +
+            "            let initVal = 7\n" +
+            "            Seed = initVal\n" +
+            "        }\n" +
+            "    }\n" +
+            "}\n"
+        let srcB = "package PdbFork6442\n\n" +
+            "public class Other {\n" +
+            "    public func Constant() int32 {\n" +
+            "        return 42\n" +
+            "    }\n" +
+            "}\n"
+        let editedSrcA = baseSrcA.Replace(
+            "        return x + y",
+            "        let line1 = x + 1\n        let line2 = line1 + 2\n        let line3 = line2 + y\n        return line3"
+        )
+
+        let baseTreeA = SyntaxTree.Parse(SourceText.From(baseSrcA, "A.gs"))
+        let editedTreeA = SyntaxTree.Parse(SourceText.From(editedSrcA, "A.gs"))
+        let treeB = SyntaxTree.Parse(SourceText.From(srcB, "B.gs"))
+
+        let baseComp = Compilation(baseTreeA, treeB){
+            IsLibrary = true,
+            IncrementalBodyReuse = true,
+            DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
+        }
+        Assert.Empty(baseComp.GetDiagnostics())
+        let basePdbBefore = DescribePortablePdb(EmitPdbBytes(baseComp))
+
+        let fork = baseComp.Fork(baseTreeA, editedTreeA)
+        fork.DebugInformation = DebugInformationOptions(){
+            Format = DebugInformationFormat.Portable,
+            Deterministic = true
+        }
+        Assert.Empty(fork.GetDiagnostics())
+        let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+        Assert.Equal(1, report.ReboundBodyCount)
+
+        let fresh = Compilation(editedTreeA, treeB){
+            IsLibrary = true,
+            DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
+        }
+
+        let forkPdb = DescribePortablePdb(EmitPdbBytes(fork))
+        let freshPdb = DescribePortablePdb(EmitPdbBytes(fresh))
+        let basePdbAfter = DescribePortablePdb(EmitPdbBytes(baseComp))
+
+        // Fork PDB must match fresh PDB identically (single A.gs document with updated SHA-256 checksum
+        // and shifted sequence-point line numbers for unchanged Mul and .cctor).
+        Assert.Equal(freshPdb, forkPdb)
+        Assert.NotEqual(basePdbBefore, forkPdb)
+        // Base compilation must remain completely unmutated.
+        Assert.Equal(basePdbBefore, basePdbAfter)
+    }
+
+    private func EmitPdbBytes(compilation Compilation)[]uint8 {
+        using let pe = MemoryStream()
+        using let pdb = MemoryStream()
+        let result = compilation.Emit(pe, pdb, refStream: nil, assemblyName: "PdbFork6442")
+        Assert.True(result.Success)
+        Assert.True(pdb.Length > 0)
+        return pdb.ToArray()
+    }
+
+    private func DescribePortablePdb(pdbBytes[]uint8) string {
+        let sb = StringBuilder()
+        using let stream = MemoryStream(pdbBytes)
+        using let provider = MetadataReaderProvider.FromPortablePdbStream(stream)
+        let reader = provider.GetMetadataReader()
+        let docNames = Dictionary[DocumentHandle, string]()
+        sb.Append("DOCS:${reader.Documents.Count}\n")
+        for docHandle in reader.Documents {
+            let doc = reader.GetDocument(docHandle)
+            let name = reader.GetString(doc.Name)
+            let hash = Convert.ToHexString(reader.GetBlobBytes(doc.Hash))
+            docNames[docHandle] = name
+            sb.Append("DOC|${name}|${hash}\n")
+        }
+        for methodHandle in reader.MethodDebugInformation {
+            let info = reader.GetMethodDebugInformation(methodHandle)
+            if info.SequencePointsBlob.IsNil {
+                continue
+            }
+            sb.Append("METHOD\n")
+            for sp in info.GetSequencePoints() {
+                if sp.IsHidden {
+                    sb.Append("  SP|${sp.Offset}|HIDDEN\n")
+                } else {
+                    let docName = if docNames.TryGetValue(sp.Document, out var n) {
+                        n
+                    } else {
+                        ""
+                    }
+                    sb.Append(
+                        "  SP|${sp.Offset}|${docName}|${sp.StartLine}:${sp.StartColumn}-${sp.EndLine}:${sp.EndColumn}\n"
+                    )
+                }
+            }
+        }
+        return sb.ToString()
+    }
+
+    /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87BclFd):
+    /// Mutating `Nullability` from `PlatformTypes` to `Oblivious` on an already-bound host compilation
+    /// must not allow root `BindPrefix` to reuse the stale `PlatformTypes` bound program and retain a
+    /// trailing `GS0536` diagnostic that a fresh `Oblivious` bind omits.
+    @Fact
+    func BoundHostOptionChange_NullabilityPlatformTypesToOblivious_RootBindPrefixMatchesFreshBind() {
+        let src = "package OptChange6442\n\n" +
+            "public class Host {\n" +
+            "    public func Open(x int32) int32 {\n" +
+            "        let a = x + 1\n" +
+            "        return a\n" +
+            "    }\n\n" +
+            "    public func Trailing(s string) int32 {\n" +
+            "        let forced = s!!\n" +
+            "        return forced.Length\n" +
+            "    }\n" +
+            "}\n"
+        let tree = SyntaxTree.Parse(SourceText.From(src, "host.gs"))
+        let comp = Compilation(tree){IsLibrary = true, Nullability = NullabilityMode.PlatformTypes}
+        let initialDiags = comp.GetDiagnostics()
+        Assert.Contains(initialDiags, (d Diagnostic) -> d.Id == "GS0536")
+
+        // Mutate host Nullability without invalidating its cached bound state, then run root BindPrefix.
+        comp.Nullability = NullabilityMode.Oblivious
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        let cut = src.IndexOf("let a = x + 1", StringComparison.Ordinal) + "let a = x + 1".Length
+
+        let reusedResult = comp.BindPrefix(tree, cut, options)
+        let freshResult = Compilation(tree){IsLibrary = true, Nullability = NullabilityMode.Oblivious}.BindPrefix(
+            tree,
+            cut,
+            options
+        )
+
+        Assert.Equal(DescribeResult(freshResult), DescribeResult(reusedResult))
+        Assert.DoesNotContain(reusedResult.Diagnostics, (cd ClassifiedDiagnostic) -> cd.Diagnostic.Id == "GS0536")
     }
 }
