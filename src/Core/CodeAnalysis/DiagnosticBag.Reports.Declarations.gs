@@ -972,11 +972,10 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         typeName
     )
 
-    /// Reports GS0330 — ADR-0089 / issue #755 (issue #865 revision): a
-    /// non-`func` member appears inside an interface `shared { … }`
-    /// block. Only static-virtual `func` members (abstract or default) are
-    /// allowed there; interface static state (`var` / `let` /
-    /// `const` / `prop` / `event`) is deferred to a future ADR.
+    /// Reports GS0330 when an unsupported member appears inside an interface
+    /// `shared { … }` block. Interface `shared` blocks accept `func`, `prop`,
+    /// `var`, `let`, and `const` members; `init` blocks and other members are
+    /// not supported.
     /// @param location The source location of the offending declaration.
     /// @param interfaceName The owning interface name.
     func ReportInterfaceSharedMemberMustBeFunc(location TextLocation, interfaceName string) -> Report(
