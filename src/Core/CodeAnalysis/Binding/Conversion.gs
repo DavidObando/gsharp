@@ -1373,9 +1373,13 @@ class Conversion {
                     // conversions through Nullable<T>. Compound char assignment
                     // uses the explicit int32? -> char? direction; ordinary
                     // widening remains implicit.
-                    if fromNullable.UnderlyingType?.ClrType is {IsValueType: true} fromNullableClr &&
-                        toNullable.UnderlyingType?.ClrType is {IsValueType: true} toNullableClr &&
-                        NumericWideningLattice.IsNumericPrimitive(fromNullableClr.FullName) &&
+                    if fromNullable.UnderlyingType?.ClrType is {} fromNullableClr && ClrTypeUtilities.SafeIsValueType(
+                        fromNullableClr
+                    ) &&
+                        toNullable.UnderlyingType?.ClrType is {} toNullableClr &&
+                        ClrTypeUtilities.SafeIsValueType(toNullableClr) && NumericWideningLattice.IsNumericPrimitive(
+                        fromNullableClr.FullName
+                    ) &&
                         NumericWideningLattice.IsNumericPrimitive(toNullableClr.FullName) {
                         let liftedUnderlying = Classify(fromNullable.UnderlyingType, toNullable.UnderlyingType)
                         if liftedUnderlying.Exists && !liftedUnderlying.IsIdentity {
@@ -1855,8 +1859,9 @@ class Conversion {
             // each element via `AreTypeArgumentsEquivalent`, so
             // `List[Ch].Enumerator -> IEnumerator[Ch]` boxes implicitly while a
             // genuine element mismatch still reports GS0155.
-            if from is ImportedTypeSymbol fromCtorStruct &&
-                fromCtorStruct.OpenDefinition is {IsValueType: true} &&
+            if from is ImportedTypeSymbol fromCtorStruct && ClrTypeUtilities.SafeIsValueType(
+                fromCtorStruct.OpenDefinition
+            ) &&
                 to is ImportedTypeSymbol toCtorIface &&
                 toCtorIface.OpenDefinition is {IsInterface: true} &&
                 ConstructedValueTypeImplementsInterfaceSymbolically(fromCtorStruct, toCtorIface) {
@@ -2434,10 +2439,8 @@ class Conversion {
                     Conversion.None
                 }
             }
-            if from?.ClrType != nil &&
-                to?.ClrType != nil &&
-                !from.ClrType.IsValueType &&
-                !to.ClrType.IsValueType &&
+            if from?.ClrType != nil && to?.ClrType != nil && !ClrTypeUtilities.SafeIsValueType(from.ClrType) &&
+                !ClrTypeUtilities.SafeIsValueType(to.ClrType) &&
                 !from.ClrType.IsPointer &&
                 !to.ClrType.IsPointer &&
                 !from.ClrType.IsByRef &&
@@ -3323,8 +3326,7 @@ class Conversion {
             if !(RequiresSymbolicTypeArgumentIdentity(from) || RequiresSymbolicTypeArgumentIdentity(to)) &&
                 from.ClrType is {} fromClr &&
                 to.ClrType is {} toClr &&
-                !fromClr.IsValueType &&
-                !toClr.IsValueType &&
+                !ClrTypeUtilities.SafeIsValueType(fromClr) && !ClrTypeUtilities.SafeIsValueType(toClr) &&
                 ClrTypeUtilities.IsAssignableByName(fromClr, toClr) {
                 return true
             }
@@ -4715,7 +4717,7 @@ class Conversion {
                 to == nil ||
                 !TryGetNaturalDelegateShape(to, out var targetOpen, out var targetArguments) ||
                 targetOpen == nil ||
-                targetOpen.IsValueType {
+                ClrTypeUtilities.SafeIsValueType(targetOpen) {
                 return false
             }
             let active = activeConstructedReferenceConversions ?? {
@@ -4739,7 +4741,7 @@ class Conversion {
                 // Project their real hierarchy; symbolic sources must
                 // keep the owner-aware path and never fall back to erased probes.
                 if TryGetConstructedGenericShape(from, out var sourceOpen, out var sourceTypeArguments) &&
-                    (!sourceOpen.IsValueType || targetOpen.IsInterface) &&
+                    (!ClrTypeUtilities.SafeIsValueType(sourceOpen) || targetOpen.IsInterface) &&
                     ClrTypeUtilities.AreSame(sourceOpen, targetOpen) {
                     return AreConstructedReferenceArgumentsCompatible(
                         sourceTypeArguments,
@@ -5049,7 +5051,8 @@ class Conversion {
             }
             // A value-type destination boxes or unboxes; a nil source cannot reach
             // it as a non-null reference, so there is nothing for a check to add.
-            return destination is {ClrType: {IsValueType: false}} || IsReferenceLikeTarget(destination!!)
+            return (destination?.ClrType != nil && !ClrTypeUtilities.SafeIsValueType(destination.ClrType)) ||
+                IsReferenceLikeTarget(destination!!)
         }
 
         /// ADR-0186 §3 rule 3: `C[T!]`, `C[T]` and `C[T?]` are three
@@ -5866,8 +5869,8 @@ class Conversion {
             for candidate in ClrTypeUtilities.SafeGetInterfaces(definition) {
                 yield candidate
             }
-            for var current Type? = definition.BaseType; current != nil &&
-                current.FullName != "System.Object"; current = current!!.BaseType {
+            for var current Type? = ClrTypeUtilities.SafeGetBaseType(definition); current != nil &&
+                current.FullName != "System.Object"; current = ClrTypeUtilities.SafeGetBaseType(current) {
                 yield current
             }
         }
@@ -6236,7 +6239,7 @@ class Conversion {
             if ClrTypeUtilities.IsAssignableByName(target, source) {
                 return true
             }
-            if !target.IsGenericType || target.IsGenericTypeDefinition || source.IsValueType {
+            if !target.IsGenericType || target.IsGenericTypeDefinition || ClrTypeUtilities.SafeIsValueType(source) {
                 return false
             }
             let definition = target.GetGenericTypeDefinition()
@@ -6267,7 +6270,9 @@ class Conversion {
                 if ClrTypeUtilities.AreSame(targetArguments[i], sourceArguments[i]) {
                     continue
                 }
-                if targetArguments[i].IsValueType || sourceArguments[i].IsValueType {
+                if ClrTypeUtilities.SafeIsValueType(targetArguments[i]) || ClrTypeUtilities.SafeIsValueType(
+                    sourceArguments[i]
+                ) {
                     return false
                 }
                 let variance = parameters[i].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
@@ -8296,7 +8301,7 @@ class Conversion {
             if type is TupleTypeSymbol {
                 return true
             }
-            return type?.ClrType != nil && type.ClrType.IsValueType
+            return ClrTypeUtilities.SafeIsValueType(type?.ClrType)
         }
 
         private func IsValueTypeAssignableToInterface(from TypeSymbol?, to TypeSymbol?) bool {

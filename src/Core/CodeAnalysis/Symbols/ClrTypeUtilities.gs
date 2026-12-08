@@ -346,7 +346,10 @@ shared class ClrTypeUtilities {
                 // by-name walk, which is reference-context independent and only
                 // ever returns true for real inheritance / implementation.
 
-            } catch (ex Exception) when ex is InvalidOperationException || ex is NotSupportedException {
+            } catch (ex Exception) when IsMetadataLoadFailure(ex) ||
+                ex is InvalidOperationException ||
+                ex is NotSupportedException {
+                // IsMetadataLoadFailure: MLC throws FileNotFoundException when walking a base type in an unreferenced assembly (#6425).
                 // InvalidOperationException: MLC types throw for some cross-context paths.
                 // NotSupportedException: a TypeBuilderInstantiation (generic instantiation of
                 // a type still being defined by emit's TypeBuilders) throws from
@@ -382,7 +385,7 @@ shared class ClrTypeUtilities {
         }
         // Base-class walk: check if source derives from target by comparing
         // base type full names up the chain.
-        for var baseType Type? = source.BaseType; baseType != nil; baseType = baseType!!.BaseType {
+        for var baseType Type? = SafeGetBaseType(source); baseType != nil; baseType = SafeGetBaseType(baseType) {
             if AreSame(baseType, target) {
                 return true
             }
@@ -421,7 +424,7 @@ shared class ClrTypeUtilities {
     /// @param type The candidate type.
     /// @returns `true` when the type is a delegate type.
     func IsDelegateType(type Type?) bool {
-        for var t Type? = type; t != nil; t = t!!.BaseType {
+        for var t Type? = type; t != nil; t = SafeGetBaseType(t) {
             let fullName = t.FullName
             if string.Equals(fullName, "System.MulticastDelegate", StringComparison.Ordinal) || string.Equals(
                 fullName,
@@ -432,6 +435,54 @@ shared class ClrTypeUtilities {
             }
         }
         return false
+    }
+
+    /// Reads (cref:Type.BaseType), returning `nil` when the base type lives in an unreferenced assembly (#6425).
+    internal func SafeGetBaseType(type Type?) Type? {
+        if type == nil {
+            return nil
+        }
+        try {
+            return type.BaseType
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return nil
+        }
+    }
+
+    /// Reads (cref:Type.IsEnum), returning `false` when the base type lives in an unreferenced assembly (#6425).
+    internal func SafeIsEnum(type Type?) bool {
+        if type == nil {
+            return false
+        }
+        try {
+            return type.IsEnum
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return false
+        }
+    }
+
+    /// Reads (cref:Type.IsValueType), returning `false` when the base type lives in an unreferenced assembly (#6425).
+    internal func SafeIsValueType(type Type?) bool {
+        if type == nil {
+            return false
+        }
+        try {
+            return type.IsValueType
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return false
+        }
+    }
+
+    /// Reads (cref:Type.GetGenericParameterConstraints), returning an empty array when a constraint assembly is unreferenced (#6425).
+    internal func SafeGetGenericParameterConstraints(type Type?)[]Type {
+        if type == nil || !type.IsGenericParameter {
+            return Array.Empty[Type]()
+        }
+        try {
+            return type.GetGenericParameterConstraints()
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return Array.Empty[Type]()
+        }
     }
 
     /// The `System.Reflection.Emit.TypeBuilderInstantiation` runtime type, or `nil`
@@ -626,7 +677,7 @@ shared class ClrTypeUtilities {
     func SafeGetProperties(type Type, flags BindingFlags)[]PropertyInfo -> SafeEnumerate[PropertyInfo](
         type,
         flags,
-        (t Type) -> t.GetProperties(flags)
+        (t Type, f BindingFlags) -> t.GetProperties(f)
     )
 
     /// Retains the nearest eligible declaration for each property name.
@@ -690,7 +741,7 @@ shared class ClrTypeUtilities {
     func SafeGetFields(type Type, flags BindingFlags)[]FieldInfo -> SafeEnumerate[FieldInfo](
         type,
         flags,
-        (t Type) -> t.GetFields(flags)
+        (t Type, f BindingFlags) -> t.GetFields(f)
     )
 
     /// Enumerates a type's events tolerantly (issue #338): events whose handler
@@ -701,7 +752,7 @@ shared class ClrTypeUtilities {
     func SafeGetEvents(type Type, flags BindingFlags)[]EventInfo -> SafeEnumerate[EventInfo](
         type,
         flags,
-        (t Type) -> t.GetEvents(flags)
+        (t Type, f BindingFlags) -> t.GetEvents(f)
     )
 
     /// Enumerates a type's constructors tolerantly (issue #338): constructors
@@ -713,7 +764,7 @@ shared class ClrTypeUtilities {
     func SafeGetConstructors(type Type, flags BindingFlags)[]ConstructorInfo -> SafeEnumerate[ConstructorInfo](
         type,
         flags,
-        (t Type) -> t.GetConstructors(flags)
+        (t Type, f BindingFlags) -> t.GetConstructors(f)
     )
 
     /// Enumerates a type's methods tolerantly (issue #338): methods whose
@@ -725,7 +776,7 @@ shared class ClrTypeUtilities {
     func SafeGetMethods(type Type, flags BindingFlags)[]MethodInfo -> SafeEnumerate[MethodInfo](
         type,
         flags,
-        (t Type) -> t.GetMethods(flags)
+        (t Type, f BindingFlags) -> t.GetMethods(f)
     )
 
     /// Matches a G# emitted member spelling to its original CLR metadata name.
@@ -734,11 +785,16 @@ shared class ClrTypeUtilities {
     /// @param member The CLR member candidate.
     /// @param emittedName The G# source spelling.
     /// @returns `true` when the names identify the same member.
-    func EmittedMemberNameMatches(member MemberInfo, emittedName string) bool {
-        if string.Equals(member.Name, emittedName, StringComparison.Ordinal) {
+    func EmittedMemberNameMatches(member MemberInfo, emittedName string) bool -> EmittedMemberNameMatchesRaw(
+        member.DeclaringType,
+        member.Name,
+        emittedName
+    )
+
+    internal func EmittedMemberNameMatchesRaw(declaringType Type?, rawName string, emittedName string) bool {
+        if string.Equals(rawName, emittedName, StringComparison.Ordinal) {
             return true
         }
-        let declaringType Type? = member.DeclaringType
         if declaringType == nil {
             return false
         }
@@ -749,7 +805,7 @@ shared class ClrTypeUtilities {
             .Concat(SafeGetEvents(declaringType, allMembers).Select((candidate EventInfo) -> candidate.Name))
             .Concat(SafeGetMethods(declaringType, allMembers).Select((candidate MethodInfo) -> candidate.Name))
         return string.Equals(
-            SyntaxFacts.GetEmittedIdentifier(member.Name, IdentifierNameContext.General, scopeNames),
+            SyntaxFacts.GetEmittedIdentifier(rawName, IdentifierNameContext.General, scopeNames),
             emittedName,
             StringComparison.Ordinal
         )
@@ -763,12 +819,28 @@ shared class ClrTypeUtilities {
     /// @param name The property name.
     /// @param flags The binding flags controlling visibility.
     /// @returns The matching property, or `null` when none is usable.
-    func SafeGetProperty(type Type, name string, flags BindingFlags) PropertyInfo? -> SafeGetMember(
+    func SafeGetProperty(type Type, name string, flags BindingFlags) PropertyInfo? -> SafeGetPropertyCore(
+        type,
+        name,
+        flags,
+        out _
+    )
+
+    internal func SafeGetPropertyCore(
+        type Type,
+        name string,
+        flags BindingFlags,
+        out blockedByUnavailable bool,
+        isUnavailableBarrier((PropertyInfo) -> bool)? = nil
+    ) PropertyInfo? -> SafeGetMember[PropertyInfo](
         type,
         name,
         flags,
         (t Type, f BindingFlags) -> t.GetProperty(name, f),
-        SafeGetProperties
+        SafeGetProperties,
+        GetUnavailableDeclaredProperties,
+        out blockedByUnavailable,
+        isUnavailableBarrier
     )
 
     /// Looks up a single field by name tolerantly (issue #338). See
@@ -777,12 +849,28 @@ shared class ClrTypeUtilities {
     /// @param name The field name.
     /// @param flags The binding flags controlling visibility.
     /// @returns The matching field, or `null` when none is usable.
-    func SafeGetField(type Type?, name string, flags BindingFlags) FieldInfo? -> SafeGetMember(
+    func SafeGetField(type Type?, name string, flags BindingFlags) FieldInfo? -> SafeGetFieldCore(
+        type,
+        name,
+        flags,
+        out _
+    )
+
+    internal func SafeGetFieldCore(
+        type Type?,
+        name string,
+        flags BindingFlags,
+        out blockedByUnavailable bool,
+        isUnavailableBarrier((FieldInfo) -> bool)? = nil
+    ) FieldInfo? -> SafeGetMember[FieldInfo](
         type,
         name,
         flags,
         (t Type, f BindingFlags) -> t.GetField(name, f),
-        SafeGetFields
+        SafeGetFields,
+        GetUnavailableDeclaredFields,
+        out blockedByUnavailable,
+        isUnavailableBarrier
     )
 
     /// Issue #1582: looks up an instance FIELD named [`name`](paramref)
@@ -803,21 +891,94 @@ shared class ClrTypeUtilities {
     /// @param canAccessInternalsOf Optional predicate that decides friend-internal access for the returned
     /// field's declaring type.
     /// @returns The matching visible inherited field, or `null` when none is found.
+    /// Walks [`type`](paramref) most-derived-first for an inherited instance property or field
+    /// visible to a derived type (`public`, `protected`, `protected internal`, or friend-visible
+    /// `internal`), stopping if a more-derived level declares an accessible member of either kind
+    /// (loaded or unavailable) so cross-kind shadowing blocks base members (#6425).
+    internal func SafeLookupVisibleInheritedInstancePropertyOrField(
+        type Type?,
+        name string,
+        canAccessInternalsOf((Type?) -> bool)? = nil
+    ) MemberInfo? {
+        if type == nil {
+            return nil
+        }
+        let flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        for var declaringType Type? = type; declaringType != nil; declaringType = SafeGetBaseType(declaringType) {
+            let allowInternal = canAccessInternalsOf?(declaringType) == true
+            var propMatch PropertyInfo? = nil
+            var propAmbiguous = false
+            for candidate in SafeGetProperties(declaringType, flags) {
+                if !EmittedMemberNameMatches(candidate, name) || candidate.GetIndexParameters().Length != 0 {
+                    continue
+                }
+                if ClrMemberVisibility.GetDerivedVisibleGetter(candidate, allowInternal) == nil &&
+                    ClrMemberVisibility.GetDerivedVisibleSetter(candidate, allowInternal) == nil {
+                    continue
+                }
+                if propMatch != nil {
+                    propAmbiguous = true
+                    break
+                }
+                propMatch = candidate
+            }
+            if propAmbiguous {
+                return nil
+            }
+            var fieldMatch FieldInfo? = nil
+            var fieldAmbiguous = false
+            for candidate in SafeGetFields(declaringType, flags) {
+                if !EmittedMemberNameMatches(candidate, name) || !ClrMemberVisibility.IsVisibleFromDerived(
+                    candidate,
+                    allowInternal
+                ) {
+                    continue
+                }
+                if fieldMatch != nil {
+                    fieldAmbiguous = true
+                    break
+                }
+                fieldMatch = candidate
+            }
+            if fieldAmbiguous {
+                return nil
+            }
+            if propMatch != nil && fieldMatch != nil {
+                return nil
+            }
+            if propMatch != nil {
+                return propMatch
+            }
+            if fieldMatch != nil {
+                return fieldMatch
+            }
+            for unavailable in GetUnavailableDeclaredProperties(declaringType, flags) {
+                if !EmittedMemberNameMatches(unavailable, name) ||
+                    MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(unavailable) {
+                    continue
+                }
+                if ClrMemberVisibility.GetDerivedVisibleGetter(unavailable, allowInternal) != nil ||
+                    ClrMemberVisibility.GetDerivedVisibleSetter(unavailable, allowInternal) != nil {
+                    return nil
+                }
+            }
+            for unavailable in GetUnavailableDeclaredFields(declaringType, flags) {
+                if EmittedMemberNameMatches(unavailable, name) && ClrMemberVisibility.IsVisibleFromDerived(
+                    unavailable,
+                    allowInternal
+                ) {
+                    return nil
+                }
+            }
+        }
+        return nil
+    }
+
     func SafeGetInheritedInstanceField(
         type Type?,
         name string,
         canAccessInternalsOf((Type?) -> bool)? = nil
-    ) FieldInfo? {
-        if type == nil {
-            return nil
-        }
-        let field = SafeGetField(type, name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-        let includeInternal = canAccessInternalsOf?(field?.DeclaringType) == true
-        if ClrMemberVisibility.IsVisibleFromDerived(field, includeInternal) {
-            return field
-        }
-        return nil
-    }
+    ) FieldInfo? -> SafeLookupVisibleInheritedInstancePropertyOrField(type, name, canAccessInternalsOf) as FieldInfo
 
     /// Issue #1582: looks up a non-indexer instance PROPERTY named
     /// [`name`](paramref) inherited from [`type`](paramref) (a
@@ -837,25 +998,11 @@ shared class ClrTypeUtilities {
         type Type?,
         name string,
         canAccessInternalsOf((Type?) -> bool)? = nil
-    ) PropertyInfo? {
-        if type == nil {
-            return nil
-        }
-        let property PropertyInfo? = SafeGetProperty(
-            type,
-            name,
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
-        )
-        if property == nil || property.GetIndexParameters().Length != 0 {
-            return nil
-        }
-        let includeInternal = canAccessInternalsOf?(property.DeclaringType) == true
-        if ClrMemberVisibility.GetDerivedVisibleGetter(property, includeInternal) != nil ||
-            ClrMemberVisibility.GetDerivedVisibleSetter(property, includeInternal) != nil {
-            return property
-        }
-        return nil
-    }
+    ) PropertyInfo? -> SafeLookupVisibleInheritedInstancePropertyOrField(
+        type,
+        name,
+        canAccessInternalsOf
+    ) as PropertyInfo
 
     /// Looks up a single event by name tolerantly (issue #338). See
     /// (cref:SafeGetProperty) for the tolerance contract.
@@ -863,12 +1010,26 @@ shared class ClrTypeUtilities {
     /// @param name The event name.
     /// @param flags The binding flags controlling visibility.
     /// @returns The matching event, or `null` when none is usable.
-    func SafeGetEvent(type Type, name string, flags BindingFlags) EventInfo? -> SafeGetMember(
+    func SafeGetEvent(type Type, name string, flags BindingFlags) EventInfo? -> SafeGetEventCore(
+        type,
+        name,
+        flags,
+        out _
+    )
+
+    internal func SafeGetEventCore(
+        type Type,
+        name string,
+        flags BindingFlags,
+        out blockedByUnavailable bool
+    ) EventInfo? -> SafeGetMember[EventInfo](
         type,
         name,
         flags,
         (t Type, f BindingFlags) -> t.GetEvent(name, f),
-        SafeGetEvents
+        SafeGetEvents,
+        GetUnavailableDeclaredEvents,
+        out blockedByUnavailable
     )
 
     /// Looks up an event by name across an interface and its inherited interfaces.
@@ -881,8 +1042,8 @@ shared class ClrTypeUtilities {
         if type == nil {
             return nil
         }
-        let direct EventInfo? = SafeGetEvent(type, name, flags)
-        if direct != nil {
+        let direct EventInfo? = SafeGetEventCore(type, name, flags, out var blockedByUnavailable)
+        if direct != nil || blockedByUnavailable {
             return direct
         }
         for iface in SafeGetInterfaces(type) {
@@ -905,19 +1066,32 @@ shared class ClrTypeUtilities {
     /// @param name The property name.
     /// @param flags The binding flags controlling visibility.
     /// @returns The matching property, or `null` when none is found.
-    func SafeGetPropertyIncludingInterfaces(type Type?, name string, flags BindingFlags) PropertyInfo? {
+    func SafeGetPropertyIncludingInterfaces(type Type?, name string, flags BindingFlags) PropertyInfo? ->
+    SafeGetPropertyIncludingInterfacesCore(type, name, flags, out _)
+
+    internal func SafeGetPropertyIncludingInterfacesCore(
+        type Type?,
+        name string,
+        flags BindingFlags,
+        out blockedByUnavailable bool
+    ) PropertyInfo? {
+        blockedByUnavailable = false
         // Issue #4932: a nil type finds nothing, as in the C#; do not assert it.
         if type == nil {
             return nil
         }
-        let direct PropertyInfo? = SafeGetProperty(type, name, flags)
-        if direct != nil {
+        let direct PropertyInfo? = SafeGetPropertyCore(type, name, flags, out blockedByUnavailable)
+        if direct != nil || blockedByUnavailable {
             return direct
         }
         for iface in SafeGetInterfaces(type) {
-            let inherited PropertyInfo? = SafeGetProperty(iface, name, flags)
+            let inherited PropertyInfo? = SafeGetPropertyCore(iface, name, flags, out var ifaceBlocked)
             if inherited != nil {
                 return inherited
+            }
+            if ifaceBlocked {
+                blockedByUnavailable = true
+                return nil
             }
         }
         return nil
@@ -929,18 +1103,31 @@ shared class ClrTypeUtilities {
     /// @param name The field name.
     /// @param flags The binding flags controlling visibility.
     /// @returns The matching field, or `null` when none is found.
-    func SafeGetFieldIncludingInterfaces(type Type?, name string, flags BindingFlags) FieldInfo? {
-        let direct FieldInfo? = SafeGetField(type, name, flags)
-        if direct != nil {
+    func SafeGetFieldIncludingInterfaces(type Type?, name string, flags BindingFlags) FieldInfo? ->
+    SafeGetFieldIncludingInterfacesCore(type, name, flags, out _)
+
+    internal func SafeGetFieldIncludingInterfacesCore(
+        type Type?,
+        name string,
+        flags BindingFlags,
+        out blockedByUnavailable bool
+    ) FieldInfo? {
+        blockedByUnavailable = false
+        let direct FieldInfo? = SafeGetFieldCore(type, name, flags, out blockedByUnavailable)
+        if direct != nil || blockedByUnavailable {
             return direct
         }
         if type == nil || !type.IsInterface {
             return nil
         }
         for iface in SafeGetInterfaces(type) {
-            let inherited FieldInfo? = SafeGetField(iface, name, flags)
+            let inherited FieldInfo? = SafeGetFieldCore(iface, name, flags, out var ifaceBlocked)
             if inherited != nil {
                 return inherited
+            }
+            if ifaceBlocked {
+                blockedByUnavailable = true
+                return nil
             }
         }
         return nil
@@ -1216,6 +1403,11 @@ shared class ClrTypeUtilities {
         MemberCache[FieldInfo].Clear()
         MemberCache[EventInfo].Clear()
         MemberCache[ConstructorInfo].Clear()
+        UnavailableMemberCache[MethodInfo].Clear()
+        UnavailableMemberCache[PropertyInfo].Clear()
+        UnavailableMemberCache[FieldInfo].Clear()
+        UnavailableMemberCache[EventInfo].Clear()
+        UnavailableMemberCache[ConstructorInfo].Clear()
     }
 
     /// Issue #2863: decides whether [`accessor`](paramref) overrides an
@@ -1786,7 +1978,11 @@ shared class ClrTypeUtilities {
         }
     }
 
-    private func SafeEnumerate[TMember MemberInfo](type Type?, flags BindingFlags, getAll(Type) -> []TMember)[]TMember {
+    private func SafeEnumerate[TMember MemberInfo](
+        type Type?,
+        flags BindingFlags,
+        getAll(Type, BindingFlags) -> []TMember
+    )[]TMember {
         if type == nil {
             return Array.Empty[TMember]()
         }
@@ -1806,9 +2002,37 @@ shared class ClrTypeUtilities {
                 }
                 var all[]TMember
                 try {
-                    all = getAll(type)
+                    all = getAll(type, keyFlags)
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
-                    return Array.Empty[TMember]()
+                    // When an inherited base type lives in an unreferenced assembly,
+                    // fall back to DeclaredOnly along the reachable base chain so own
+                    // declared members remain usable (#6425).
+                    if (keyFlags & BindingFlags.DeclaredOnly) != 0 {
+                        return Array.Empty[TMember]()
+                    }
+                    let partial = List[TMember]()
+                    let moreDerived = List[TMember]()
+                    for var current Type? = type; current != nil; current = SafeGetBaseType(current) {
+                        var declared[]TMember
+                        try {
+                            declared = getAll(current, keyFlags | BindingFlags.DeclaredOnly)
+                        } catch (inner Exception) when IsMetadataLoadFailure(inner) {
+                            continue
+                        }
+                        let levelAdded = List[TMember](declared.Length)
+                        for member in declared {
+                            if !CanLoadSignature(member) {
+                                continue
+                            }
+                            if moreDerived.Count > 0 && IsMemberHiddenByMoreDerived(moreDerived, member) {
+                                continue
+                            }
+                            partial.Add(member)
+                            levelAdded.Add(member)
+                        }
+                        moreDerived.AddRange(levelAdded)
+                    }
+                    return partial.ToArray()
                 }
                 let usable = List[TMember](all.Length)
                 for member in all {
@@ -1821,13 +2045,122 @@ shared class ClrTypeUtilities {
         )
     }
 
+    private shared class UnavailableMemberCache[TMember MemberInfo] {
+        internal let Cache ConditionalWeakTable[
+            Type,
+            ConcurrentDictionary[BindingFlags, []TMember]
+        ] = ConditionalWeakTable[Type, ConcurrentDictionary[BindingFlags, []TMember]]()
+
+        internal func Clear() -> Cache.Clear()
+    }
+
+    private func GetUnavailableDeclared[TMember MemberInfo](
+        type Type?,
+        flags BindingFlags,
+        getDeclared(Type, BindingFlags) -> []TMember
+    )[]TMember {
+        if type == nil || IsTypeBuilderInstantiation(type) {
+            return Array.Empty[TMember]()
+        }
+        let bucket = UnavailableMemberCache[TMember].Cache.GetOrCreateValue(type)
+        let keyFlags = flags | BindingFlags.DeclaredOnly
+        if bucket.TryGetValue(keyFlags, out var cached) {
+            return cached
+        }
+        var declared[]TMember
+        try {
+            declared = getDeclared(type, keyFlags)
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return bucket.GetOrAdd(keyFlags, Array.Empty[TMember]())
+        }
+        var missing List[TMember]? = nil
+        for m in declared {
+            if !CanLoadSignature(m) {
+                missing ??= List[TMember]()
+                missing.Add(m)
+            }
+        }
+        let computed = missing?.ToArray() ?? Array.Empty[TMember]()
+        return bucket.GetOrAdd(keyFlags, computed)
+    }
+
+    /// Returns declared methods on [`type`](paramref) whose signatures could not
+    /// be loaded (e.g. due to an unreferenced dependency assembly) so hierarchy
+    /// walks can preserve C# hiding semantics (#6425).
+    internal func GetUnavailableDeclaredMethods(type Type?, flags BindingFlags)[]MethodInfo -> GetUnavailableDeclared[
+        MethodInfo
+    ](type, flags, (t Type, f BindingFlags) -> t.GetMethods(f))
+
+    internal func GetUnavailableDeclaredProperties(
+        type Type?,
+        flags BindingFlags
+    )[]PropertyInfo -> GetUnavailableDeclared[PropertyInfo](type, flags, (t Type, f BindingFlags) -> t.GetProperties(f))
+
+    internal func GetUnavailableDeclaredFields(type Type?, flags BindingFlags)[]FieldInfo -> GetUnavailableDeclared[
+        FieldInfo
+    ](type, flags, (t Type, f BindingFlags) -> t.GetFields(f))
+
+    internal func GetUnavailableDeclaredEvents(type Type?, flags BindingFlags)[]EventInfo -> GetUnavailableDeclared[
+        EventInfo
+    ](type, flags, (t Type, f BindingFlags) -> t.GetEvents(f))
+
+    internal func GetUnavailableDeclaredConstructors(
+        type Type?,
+        flags BindingFlags
+    )[]ConstructorInfo -> GetUnavailableDeclared[ConstructorInfo](
+        type,
+        flags,
+        (t Type, f BindingFlags) -> t.GetConstructors(f)
+    )
+
+    private func IsUnavailableBarrierMember(member MemberInfo, flags BindingFlags) bool {
+        let includePublic = (flags & BindingFlags.Public) != 0
+        let includeNonPublic = (flags & BindingFlags.NonPublic) != 0
+        if member is PropertyInfo prop {
+            let getter = prop.GetMethod
+            let setter = prop.SetMethod
+            if includePublic && (getter?.IsPublic == true || setter?.IsPublic == true) {
+                return true
+            }
+            if includeNonPublic && ((getter != nil && !getter.IsPrivate) || (setter != nil && !setter.IsPrivate)) {
+                return true
+            }
+            return false
+        }
+        if member is FieldInfo fld {
+            if includePublic && fld.IsPublic {
+                return true
+            }
+            if includeNonPublic && !fld.IsPrivate {
+                return true
+            }
+            return false
+        }
+        if member is EventInfo ev {
+            let adder = ev.AddMethod
+            let remover = ev.RemoveMethod
+            if includePublic && (adder?.IsPublic == true || remover?.IsPublic == true) {
+                return true
+            }
+            if includeNonPublic && ((adder != nil && !adder.IsPrivate) || (remover != nil && !remover.IsPrivate)) {
+                return true
+            }
+            return false
+        }
+        return false
+    }
+
     private func SafeGetMember[TMember MemberInfo](
         type Type?,
         name string,
         flags BindingFlags,
         directLookup(Type, BindingFlags) -> TMember?,
-        safeEnumerate(Type, BindingFlags) -> []TMember
+        safeEnumerate(Type, BindingFlags) -> []TMember,
+        getUnavailable(Type, BindingFlags) -> []TMember,
+        out blockedByUnavailable bool,
+        isUnavailableBarrier((TMember) -> bool)? = nil
     ) TMember? {
+        blockedByUnavailable = false
         if type == nil {
             return nil
         }
@@ -1842,11 +2175,20 @@ shared class ClrTypeUtilities {
         // GS0158. Walking most-derived-first with DeclaredOnly matches C#
         // lookup: an accessible shadow wins at its own level, and an
         // inaccessible one simply doesn't hide the base member.
+        var canonicalBlocked = false
+        let declaredOnly = (flags & BindingFlags.DeclaredOnly) != 0
         let FindCanonical = func () TMember? {
-            for var declaringType Type? = type; declaringType != nil; declaringType = declaringType!!.BaseType {
+            for var declaringType Type? = type; declaringType != nil; declaringType = if declaredOnly {
+                default(Type?)
+            } else {
+                SafeGetBaseType(declaringType)
+            } {
                 var match TMember? = nil
                 for candidate in safeEnumerate(declaringType, flags | BindingFlags.DeclaredOnly) {
                     if !EmittedMemberNameMatches(candidate, name) {
+                        continue
+                    }
+                    if isUnavailableBarrier != nil && !isUnavailableBarrier(candidate) {
                         continue
                     }
                     if match != nil {
@@ -1857,6 +2199,17 @@ shared class ClrTypeUtilities {
                 if match != nil {
                     return match
                 }
+                for unavailable in getUnavailable(declaringType, flags | BindingFlags.DeclaredOnly) {
+                    let isBarrier = if isUnavailableBarrier != nil {
+                        isUnavailableBarrier(unavailable)
+                    } else {
+                        IsUnavailableBarrierMember(unavailable, flags)
+                    }
+                    if EmittedMemberNameMatches(unavailable, name) && isBarrier {
+                        canonicalBlocked = true
+                        return nil
+                    }
+                }
             }
             return nil
         }
@@ -1864,22 +2217,109 @@ shared class ClrTypeUtilities {
         // (cref:NotSupportedException); the catch below recovers through the guarded
         // enumeration. Take that path without paying for the throw.
         if IsTypeBuilderInstantiation(type) {
-            return FindCanonical()
+            let found = FindCanonical()
+            blockedByUnavailable = canonicalBlocked
+            return found
         }
         try {
             let member TMember? = directLookup(type, flags)
-            if member != nil && CanLoadSignature(member) {
+            if member != nil &&
+                CanLoadSignature(member) &&
+                (isUnavailableBarrier == nil || isUnavailableBarrier(member)) {
                 return member
             }
-            return FindCanonical()
+            let found = FindCanonical()
+            blockedByUnavailable = canonicalBlocked
+            return found
         } catch (AmbiguousMatchException) {
-            return FindCanonical()
+            let found = FindCanonical()
+            blockedByUnavailable = canonicalBlocked
+            return found
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             // The direct lookup was poisoned by an unloadable member (the target
             // or a sibling reflected over during the search). Recover via the
             // guarded enumeration, which skips only the offending members.
-            return FindCanonical()
+            let found = FindCanonical()
+            blockedByUnavailable = canonicalBlocked
+            return found
         }
+    }
+
+    /// Returns whether [`candidate`](paramref) from a base declaration level is
+    /// hidden by any member already collected from a more-derived level (#6425).
+    private func IsMemberHiddenByMoreDerived[TMember MemberInfo](moreDerived List[TMember], candidate TMember) bool {
+        if candidate is MethodInfo candidateMethod {
+            for existing in moreDerived {
+                if existing is not MethodInfo existingMethod {
+                    continue
+                }
+                if !string.Equals(existingMethod.Name, candidateMethod.Name, StringComparison.Ordinal) {
+                    continue
+                }
+                if !existingMethod.IsHideBySig {
+                    return true
+                }
+                if existingMethod.GetGenericArguments().Length != candidateMethod.GetGenericArguments().Length {
+                    continue
+                }
+                let existingParams = existingMethod.GetParameters()
+                let candidateParams = candidateMethod.GetParameters()
+                if existingParams.Length != candidateParams.Length {
+                    continue
+                }
+                var match = true
+                for var i = 0; i < existingParams.Length; i++ {
+                    if !IsSameAsCore(
+                        existingParams[i].ParameterType,
+                        candidateParams[i].ParameterType,
+                        existingMethod,
+                        candidateMethod
+                    ) {
+                        match = false
+                        break
+                    }
+                }
+                if match {
+                    return true
+                }
+            }
+            return false
+        }
+        if candidate is PropertyInfo candidateProp {
+            let candidateIndexParams = candidateProp.GetIndexParameters()
+            for existing in moreDerived {
+                if existing is not PropertyInfo existingProp || !string.Equals(
+                    existingProp.Name,
+                    candidateProp.Name,
+                    StringComparison.Ordinal
+                ) {
+                    continue
+                }
+                let existingIndexParams = existingProp.GetIndexParameters()
+                if existingIndexParams.Length != candidateIndexParams.Length {
+                    continue
+                }
+                var match = true
+                for var i = 0; i < existingIndexParams.Length; i++ {
+                    if !AreSame(existingIndexParams[i].ParameterType, candidateIndexParams[i].ParameterType) {
+                        match = false
+                        break
+                    }
+                }
+                if match {
+                    return true
+                }
+            }
+            return false
+        }
+        if candidate is FieldInfo || candidate is EventInfo {
+            for existing in moreDerived {
+                if string.Equals(existing.Name, candidate.Name, StringComparison.Ordinal) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     /// Issue #529: returns whether [`candidate`](paramref) is hidden
@@ -2112,8 +2552,12 @@ func (type Type?) IsValueTypeSafe() bool {
     // exceptions escape — so a `true` answer, and every throwing shape,
     // behave identically to the raw call this helper replaced. Only the
     // `false` answer gets a second opinion.
-    if type.IsValueType {
-        return true
+    try {
+        if type.IsValueType {
+            return true
+        }
+    } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+        return false
     }
     // Only a type definition can be a cross-context struct answering
     // wrongly; constructed shapes (arrays, byrefs, pointers), interfaces

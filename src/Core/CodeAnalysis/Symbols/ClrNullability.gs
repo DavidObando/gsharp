@@ -364,7 +364,7 @@ shared class ClrNullability {
             } else {
                 parameter.ParameterType
             }
-            if type?.IsValueType != false || !(parameter.HasDefaultValue || parameter.IsOptional) {
+            if ClrTypeUtilities.SafeIsValueType(type) || !(parameter.HasDefaultValue || parameter.IsOptional) {
                 return false
             }
             let rawDefault object? = parameter.RawDefaultValue
@@ -556,7 +556,7 @@ shared class ClrNullability {
     /// @returns The annotated base type, or null when there is no base.
     @NullabilityFunnel
     internal func GetBaseTypeSymbol(declaration Type, project Func[Type, TypeSymbol]? = nil) TypeSymbol? {
-        let actual = declaration.BaseType
+        let actual = ClrTypeUtilities.SafeGetBaseType(declaration)
         if actual == nil {
             return nil
         }
@@ -565,7 +565,7 @@ shared class ClrNullability {
         } else {
             declaration
         }
-        let layout = definition.BaseType ?? actual
+        let layout = ClrTypeUtilities.SafeGetBaseType(definition) ?? actual
         let flags = NormalizeRelationshipFlags(layout, ReadNullableFlags(definition, definition))
         let baseSymbol = if project is {} projector {
             NullableFlagsBuilder.MergeDeclarationNullability(projector(layout), layout, flags)
@@ -651,7 +651,7 @@ shared class ClrNullability {
         if !own.IsDefault {
             return ClassifyPosition(own, 0) == ClrNullabilityState.NotAnnotated
         }
-        if parameter.GetGenericParameterConstraints().Length != 0 {
+        if ClrTypeUtilities.SafeGetGenericParameterConstraints(parameter).Length != 0 {
             return false
         }
         if !ReadRawNullableFlags(parameter.Assembly, context: true).IsDefault {
@@ -668,7 +668,7 @@ shared class ClrNullability {
     /// @param flags The raw flags read from the `TypeDef` or `InterfaceImpl` row.
     /// @returns Flags with the root position normalized to `1`.
     internal func NormalizeRelationshipFlags(layout Type, flags ImmutableArray[uint8]) ImmutableArray[uint8] {
-        if layout.IsValueType || layout.IsGenericParameter {
+        if ClrTypeUtilities.SafeIsValueType(layout) || layout.IsGenericParameter {
             return flags
         }
         let expanded = ExpandNullableFlags(layout, flags, absentFill: uint8(0))
@@ -802,7 +802,7 @@ shared class ClrNullability {
             )
         }
         let isClosedGeneric = type.IsGenericType && !type.IsGenericTypeDefinition
-        var count = if !type.IsValueType || isClosedGeneric {
+        var count = if !ClrTypeUtilities.SafeIsValueType(type) || isClosedGeneric {
             1
         } else {
             0
@@ -942,10 +942,11 @@ shared class ClrNullability {
                 return
             }
             let isClosedGeneric = current.IsGenericType && !current.IsGenericTypeDefinition
-            if isClosedGeneric && current.IsValueType {
+            let isValueType = ClrTypeUtilities.SafeIsValueType(current)
+            if isClosedGeneric && isValueType {
                 builder.Add(uint8(0))
                 index++
-            } else if !current.IsValueType {
+            } else if !isValueType {
                 builder.Add(GetFlag(index))
                 index++
             }
@@ -1194,7 +1195,7 @@ shared class ClrNullability {
             }
             return SymbolForState(array, ClassifyPosition(flags, offset))
         }
-        if clrType.IsValueType {
+        if ClrTypeUtilities.SafeIsValueType(clrType) {
             if baseSymbol is TupleTypeSymbol && CountNullabilityBytes(clrType) > 1 {
                 return BuildTupleTypeSymbol(clrType, flags, offset)
             }
@@ -1435,7 +1436,7 @@ shared class ClrNullability {
                 layout.UnderlyingSystemType.GetGenericTypeDefinition()
             ) {
                 builder.Add(
-                    if actual.IsValueType {
+                    if ClrTypeUtilities.SafeIsValueType(actual) {
                         uint8(0)
                     } else {
                         layoutFlags[layoutOffset]

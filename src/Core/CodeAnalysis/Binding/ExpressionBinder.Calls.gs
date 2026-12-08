@@ -1506,6 +1506,18 @@ internal partial class ExpressionBinder {
     ) bool {
         var conversionTarget = conversionTarget
         if noApplicableOverload &&
+            conversionTarget?.ClrType is {} failedCtorClr &&
+            TryReportMissingAssemblyReferenceForMember(
+            syntax.Identifier.Location,
+            failedCtorClr,
+            ".ctor",
+            isStatic: false,
+            callArgCount: syntax.Arguments.Count
+        ) {
+            result = BoundErrorExpression(syntax)
+            return true
+        }
+        if noApplicableOverload &&
             syntax.Arguments.Count == 1 &&
             boundArguments.Length == 1 &&
             conversionTarget != nil {
@@ -2162,7 +2174,48 @@ internal partial class ExpressionBinder {
                     result = BoundErrorExpression(syntax)
                     return true
                 }
-                default { }
+                default {
+                    if resolution.MissingAssemblyReference is {} missingCtorRef {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            syntax.Identifier.Location,
+                            missingCtorRef.TypeName,
+                            missingCtorRef.AssemblyName
+                        )
+                        DeclareInvalidClrConstructorInlineOutLocals(syntax, inlineOutArguments)
+                        result = BoundErrorExpression(syntax)
+                        return true
+                    }
+                    if resolution.MissingConstraintMethod != nil &&
+                        MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                        resolution.MissingConstraintMethod,
+                        $scope.References,
+                        out var missingCtorConstraint
+                    ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            syntax.Identifier.Location,
+                            missingCtorConstraint.TypeName,
+                            missingCtorConstraint.AssemblyName
+                        )
+                        DeclareInvalidClrConstructorInlineOutLocals(syntax, inlineOutArguments)
+                        result = BoundErrorExpression(syntax)
+                        return true
+                    }
+                    if resolution.MissingArgumentHierarchyType != nil &&
+                        MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                        resolution.MissingArgumentHierarchyType,
+                        $scope.References,
+                        out var missingCtorArgHierarchy
+                    ) {
+                        Diagnostics.ReportMissingAssemblyReference(
+                            syntax.Identifier.Location,
+                            missingCtorArgHierarchy.TypeName,
+                            missingCtorArgHierarchy.AssemblyName
+                        )
+                        DeclareInvalidClrConstructorInlineOutLocals(syntax, inlineOutArguments)
+                        result = BoundErrorExpression(syntax)
+                        return true
+                    }
+                }
             }
         }
         if bestCtor == nil {
@@ -2242,10 +2295,8 @@ internal partial class ExpressionBinder {
             // `ldloca/initobj/ldloc`. Reference types (and anything with no
             // declared parameterless ctor) still fall through to the generic
             // "no overload" diagnostic.
-            if syntax.Arguments.Count == 0 &&
-                argumentNames.IsDefault &&
-                clrType.IsValueType &&
-                !clrType.IsEnum &&
+            if syntax.Arguments.Count == 0 && argumentNames.IsDefault && ClrTypeUtilities.SafeIsValueType(clrType) &&
+                !ClrTypeUtilities.SafeIsEnum(clrType) &&
                 !clrType.IsPrimitive &&
                 !(
                 ImportedAssemblySemantics.TryGetTypeSemantics(clrType, out var zeroSemantics) && zeroSemantics.IsData
@@ -2307,6 +2358,18 @@ internal partial class ExpressionBinder {
             noApplicableOverload = true
             boundArgumentsOnFailure = boundArguments.MoveToImmutable()
             return false
+        }
+        if TryReportMissingAssemblyReferenceForMember(
+            syntax.Identifier.Location,
+            clrType,
+            ".ctor",
+            isStatic: false,
+            callArgCount: syntax.Arguments.Count,
+            checkHierarchy: false,
+            maxLevel: clrType
+        ) {
+            result = BoundErrorExpression(syntax)
+            return true
         }
         let ctorParameters = bestCtor.GetParameters()
         let ctorRawArgs = RebindInlineOutConstructorArguments(

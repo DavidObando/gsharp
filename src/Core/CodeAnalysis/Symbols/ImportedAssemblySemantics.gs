@@ -216,7 +216,7 @@ internal shared class ImportedAssemblySemantics {
             return nil
         }
         let name = names[index]
-        var baseType Type? = type.BaseType
+        var baseType Type? = ClrTypeUtilities.SafeGetBaseType(type)
         while baseType != nil {
             if ClrTypeUtilities.SafeGetFields(baseType, flags).Any((candidate FieldInfo) -> candidate.Name == name) {
                 return nil
@@ -227,7 +227,7 @@ internal shared class ImportedAssemblySemantics {
             if prop != nil {
                 return prop
             }
-            baseType = baseType.BaseType
+            baseType = ClrTypeUtilities.SafeGetBaseType(baseType)
         }
         return nil
     }
@@ -303,7 +303,9 @@ internal shared class ImportedAssemblySemantics {
         @NotNullWhen(true) out semantics ImportedTypeSemantics?
     ) bool {
         semantics = nil
-        if type == nil || type.IsPrimitive || type.IsEnum || type.IsInterface || type.IsGenericTypeDefinition {
+        if type == nil || type.IsPrimitive || ClrTypeUtilities.SafeIsEnum(type) ||
+            type.IsInterface ||
+            type.IsGenericTypeDefinition {
             return false
         }
         const InstanceAny = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
@@ -342,7 +344,8 @@ internal shared class ImportedAssemblySemantics {
         // fail detection, so `PrintMembers` alone — a marker unique to
         // compiler-synthesized records — is the correct, sufficient
         // signature for the value-type case.
-        if !type.IsValueType && !hasReferenceAssemblyShape {
+        let isValueType = ClrTypeUtilities.SafeIsValueType(type)
+        if !isValueType && !hasReferenceAssemblyShape {
             var hasCopyConstructor = false
             for constructor in ClrTypeUtilities.SafeGetConstructors(type, InstanceAny) {
                 let parameters = constructor.GetParameters()
@@ -355,12 +358,13 @@ internal shared class ImportedAssemblySemantics {
             for method in ClrTypeUtilities.SafeGetMethods(type, BindingFlags.Public | BindingFlags.Instance) {
                 if string.Equals(method.Name, "<Clone>$$", StringComparison.Ordinal) && method.GetParameters()
                     .Length == 0 &&
-                    type.IsAssignableFrom(method.ReturnType) {
+                    ClrTypeUtilities.IsAssignableByName(type, method.ReturnType) {
                     hasClone = true
                     break
                 }
             }
-            let hasEqualityContract = type.GetProperty(
+            let hasEqualityContract = ClrTypeUtilities.SafeGetProperty(
+                type,
                 "EqualityContract",
                 BindingFlags.NonPublic | BindingFlags.Instance
             ) is {} equalityContractProperty &&
@@ -372,7 +376,7 @@ internal shared class ImportedAssemblySemantics {
         let (parameterNames, parameterFieldTokens, parameterProperties) = BuildRecordPrimaryConstructorShape(type)
         semantics = ImportedTypeSemantics(
             MetadataToken: type.MetadataToken,
-            IsValueType: type.IsValueType,
+            IsValueType: isValueType,
             IsData: true,
             PrimaryConstructorParameterNames: parameterNames,
             PrimaryConstructorParameterFieldTokens: parameterFieldTokens,
@@ -425,7 +429,7 @@ internal shared class ImportedAssemblySemantics {
             return false
         }
         var implementsSelfEquatable = false
-        for interfaceType in type.GetInterfaces() {
+        for interfaceType in ClrTypeUtilities.SafeGetInterfaces(type) {
             let arguments = if interfaceType.IsGenericType {
                 interfaceType.GetGenericArguments()
             } else {

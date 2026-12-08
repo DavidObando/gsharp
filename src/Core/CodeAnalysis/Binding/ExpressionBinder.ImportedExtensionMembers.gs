@@ -1566,11 +1566,24 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out result BoundExpression?
     ) bool {
         result = nil
+        let targetType = GetStaticExtensionTargetType(classSymbol)
         let rawCandidates = this.memberLookup.CollectImportedStaticExtensionMethods(methodName)
         if rawCandidates.Count == 0 {
+            if TryReportMissingUnavailableExtensionBlockMember(
+                ce.Location,
+                classSymbol.ClassType,
+                targetType,
+                methodName,
+                isStatic: true,
+                isProperty: false,
+                callArgCount: arguments.Length,
+                explicitTypeArgCount: explicitTypeArgs?.Length ?? 0
+            ) {
+                result = BoundErrorExpression(ce)
+                return true
+            }
             return false
         }
-        let targetType = GetStaticExtensionTargetType(classSymbol)
         let argTypes = [arguments.Length]Type?
         for var i = 0; i < arguments.Length; i++ {
             if arguments[i] is BoundDefaultExpression{Type: var defType} && defType == TypeSymbol.Error {
@@ -1616,6 +1629,7 @@ internal partial class ExpressionBinder {
             argTypes[i] = t
         }
         let hasExplicitTypeArgs = explicitTypeArgs != nil && explicitTypeArgs.Length > 0
+        let staticExtMissingBox = ClrOverloadResolution.MissingArgHierarchyBox()
         let matchedCandidates = List[
             (
                 Method MethodInfo,
@@ -1669,7 +1683,18 @@ internal partial class ExpressionBinder {
                     }
                 }
                 let combinedSymArray = combinedSym.MoveToImmutable()
-                if TryCloseGenericMethodChecked(impl, combinedClr, combinedSymArray, out var closedExplicit) {
+                let explicitMissingBox = if StaticExtensionArityAcceptsCall(impl, arguments.Length) {
+                    staticExtMissingBox
+                } else {
+                    default(ClrOverloadResolution.MissingArgHierarchyBox?)
+                }
+                if TryCloseGenericMethodChecked(
+                    impl,
+                    combinedClr,
+                    combinedSymArray,
+                    out var closedExplicit,
+                    explicitMissingBox
+                ) {
                     matchedCandidates.Add(
                         (
                             closedExplicit,
@@ -1695,7 +1720,18 @@ internal partial class ExpressionBinder {
                 continue
             }
             if ownMethodArity == 0 {
-                if TryCloseGenericMethodChecked(impl, blockClrArgs, blockSymbolicArgs, out var closedImpl) {
+                let blockOnlyMissingBox = if StaticExtensionArityAcceptsCall(impl, arguments.Length) {
+                    staticExtMissingBox
+                } else {
+                    default(ClrOverloadResolution.MissingArgHierarchyBox?)
+                }
+                if TryCloseGenericMethodChecked(
+                    impl,
+                    blockClrArgs,
+                    blockSymbolicArgs,
+                    out var closedImpl,
+                    blockOnlyMissingBox
+                ) {
                     matchedCandidates.Add(
                         (closedImpl, candidate.GroupingType, openReceiverPattern, closedReceiverClr, blockSymbolicArgs)
                     )
@@ -1703,14 +1739,26 @@ internal partial class ExpressionBinder {
             } else if ownMethodArity > 0 {
                 // Retain separately inferred normal and expanded `params` candidates so ClrOverloadResolution
                 // validates applicability for both forms instead of dropping expanded form when normal fails (#6335).
+                let inferredMissingBox = if StaticExtensionArityAcceptsCall(impl, arguments.Length) {
+                    staticExtMissingBox
+                } else {
+                    default(ClrOverloadResolution.MissingArgHierarchyBox?)
+                }
                 for (inferredClr, inferredSym) in InferStaticExtensionMethodTypeArgCandidates(
                     impl,
                     blockClrArgs,
                     blockSymbolicArgs,
                     arguments,
-                    argumentNames
+                    argumentNames,
+                    inferredMissingBox
                 ) {
-                    if TryCloseGenericMethodChecked(impl, inferredClr, inferredSym, out var closedInferred) {
+                    if TryCloseGenericMethodChecked(
+                        impl,
+                        inferredClr,
+                        inferredSym,
+                        out var closedInferred,
+                        inferredMissingBox
+                    ) {
                         matchedCandidates.Add(
                             (
                                 closedInferred,
@@ -1723,6 +1771,46 @@ internal partial class ExpressionBinder {
                     }
                 }
             }
+        }
+        if staticExtMissingBox.MissingConstraintMethod != nil &&
+            MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+            staticExtMissingBox.MissingConstraintMethod,
+            $scope.References,
+            out var staticExtConstraintMissing
+        ) {
+            Diagnostics.ReportMissingAssemblyReference(
+                ce.Location,
+                staticExtConstraintMissing.TypeName,
+                staticExtConstraintMissing.AssemblyName
+            )
+            result = BoundErrorExpression(ce)
+            return true
+        }
+        if staticExtMissingBox.First != nil && MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+            staticExtMissingBox.First,
+            $scope.References,
+            out var staticExtArgMissing
+        ) {
+            Diagnostics.ReportMissingAssemblyReference(
+                ce.Location,
+                staticExtArgMissing.TypeName,
+                staticExtArgMissing.AssemblyName
+            )
+            result = BoundErrorExpression(ce)
+            return true
+        }
+        if TryReportMissingUnavailableExtensionBlockMember(
+            ce.Location,
+            classSymbol.ClassType,
+            targetType,
+            methodName,
+            isStatic: true,
+            isProperty: false,
+            callArgCount: arguments.Length,
+            explicitTypeArgCount: explicitTypeArgs?.Length ?? 0
+        ) {
+            result = BoundErrorExpression(ce)
+            return true
         }
         if matchedCandidates.Count == 0 {
             return false
@@ -1748,6 +1836,43 @@ internal partial class ExpressionBinder {
             return true
         }
         if staticOutcome != ExtensionMemberResolutionKind.Resolved || resolution.Best is not{} best {
+            if resolution.MissingAssemblyReference is {} resolvedStaticExtMissingRef {
+                Diagnostics.ReportMissingAssemblyReference(
+                    ce.Location,
+                    resolvedStaticExtMissingRef.TypeName,
+                    resolvedStaticExtMissingRef.AssemblyName
+                )
+                result = BoundErrorExpression(ce)
+                return true
+            }
+            if resolution.MissingConstraintMethod != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingGenericConstraintReference(
+                resolution.MissingConstraintMethod,
+                $scope.References,
+                out var resolvedStaticExtConstraint
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    ce.Location,
+                    resolvedStaticExtConstraint.TypeName,
+                    resolvedStaticExtConstraint.AssemblyName
+                )
+                result = BoundErrorExpression(ce)
+                return true
+            }
+            if resolution.MissingArgumentHierarchyType != nil &&
+                MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                resolution.MissingArgumentHierarchyType,
+                $scope.References,
+                out var resolvedStaticExtArg
+            ) {
+                Diagnostics.ReportMissingAssemblyReference(
+                    ce.Location,
+                    resolvedStaticExtArg.TypeName,
+                    resolvedStaticExtArg.AssemblyName
+                )
+                result = BoundErrorExpression(ce)
+                return true
+            }
             return false
         }
         let declaringType = best.DeclaringType
@@ -2891,13 +3016,13 @@ internal partial class ExpressionBinder {
             return false
         }
         // Walk base classes from most-derived to System.Object.
-        var cur Type? = targetClrType.BaseType
+        var cur Type? = ClrTypeUtilities.SafeGetBaseType(targetClrType)
         while cur != nil {
             Array.Clear(bindings, 0, bindings.Length)
             if UnifyStaticExtensionPattern(pattern, cur, bindings) {
                 return true
             }
-            cur = cur.BaseType
+            cur = ClrTypeUtilities.SafeGetBaseType(cur)
         }
         // Check implemented interfaces, requiring a unique consistent binding across all matching interfaces.
         let patternDef = if pattern.IsGenericType && !pattern.IsGenericTypeDefinition {
@@ -3075,11 +3200,91 @@ internal partial class ExpressionBinder {
         return true
     }
 
+    private func TryReportMissingUnavailableExtensionBlockMember(
+        location TextLocation,
+        receiverClrType Type?,
+        receiverSymbol TypeSymbol,
+        memberName string,
+        isStatic bool,
+        isProperty bool,
+        callArgCount int32,
+        explicitTypeArgCount int32,
+        exactArityOnly bool = false
+    ) bool {
+        if receiverClrType == nil || string.IsNullOrEmpty(memberName) {
+            return false
+        }
+        for holderType in this.memberLookup.GetImportedExtensionClasses() {
+            let blockMembers = binderCtx.References.GetExtensionBlockMembers(holderType)
+            if blockMembers.UnavailableMembers.IsEmpty {
+                continue
+            }
+            let allowInternal = binderCtx.CanAccessInternalMembers(holderType.Assembly)
+            for member in blockMembers.UnavailableMembers {
+                if member.IsStatic != isStatic || member.IsProperty != isProperty {
+                    continue
+                }
+                if !ClrTypeUtilities.EmittedMemberNameMatches(member.SkeletonMember, memberName) {
+                    continue
+                }
+                let isAccessible = if member.SkeletonMember is MethodInfo skeletonMethod {
+                    ClrMemberVisibility.IsVisible(skeletonMethod, allowInternal)
+                } else if member.SkeletonMember is PropertyInfo skeletonProp {
+                    ClrMemberVisibility.IsVisible(skeletonProp, allowInternal)
+                } else {
+                    false
+                }
+                if !isAccessible {
+                    continue
+                }
+                if !TryMatchStaticExtensionReceiver(
+                    member.GroupingType,
+                    member.MarkerMethod,
+                    receiverClrType,
+                    receiverSymbol,
+                    out _,
+                    out _,
+                    out _,
+                    out _
+                ) {
+                    continue
+                }
+                if MissingAssemblyReferenceInspector.TryFindMissingExtensionBlockMemberReference(
+                    member,
+                    $scope.References,
+                    callArgCount,
+                    explicitTypeArgCount,
+                    exactArityOnly,
+                    out var missingExtBlockMember
+                ) {
+                    Diagnostics.ReportMissingAssemblyReference(
+                        location,
+                        missingExtBlockMember.TypeName,
+                        missingExtBlockMember.AssemblyName
+                    )
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func StaticExtensionArityAcceptsCall(impl MethodInfo, argCount int32) bool {
+        try {
+            let ps = impl.GetParameters()
+            return ClrOverloadResolution.CandidateArityAcceptsCall(ps, 0, argCount, expanded: false) ||
+                ClrOverloadResolution.CandidateArityAcceptsCall(ps, 0, argCount, expanded: true)
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            return true
+        }
+    }
+
     private func TryCloseGenericMethodChecked(
         method MethodInfo,
         typeArguments[]Type,
         symbolicTypeArguments ImmutableArray[TypeSymbol?],
-        @NotNullWhen(true) out closed MethodInfo?
+        @NotNullWhen(true) out closed MethodInfo?,
+        missingArgHierarchy ClrOverloadResolution.MissingArgHierarchyBox? = nil
     ) bool {
         closed = nil
         if !method.IsGenericMethodDefinition {
@@ -3090,7 +3295,12 @@ internal partial class ExpressionBinder {
             return false
         }
         // MetadataLoadContext.MakeGenericMethod skips constraint checks; enforce them explicitly (#6335).
-        if !ClrOverloadResolution.SatisfiesGenericConstraints(method, typeArguments, symbolicTypeArguments) {
+        if !ClrOverloadResolution.SatisfiesGenericConstraints(
+            method,
+            typeArguments,
+            symbolicTypeArguments,
+            missingArgHierarchy: missingArgHierarchy
+        ) {
             return false
         }
         try {
@@ -4035,7 +4245,8 @@ internal partial class ExpressionBinder {
         blockClrArgs[]Type,
         blockSymbolicArgs ImmutableArray[TypeSymbol?],
         arguments ImmutableArray[BoundExpression],
-        argumentNames ImmutableArray[string]
+        argumentNames ImmutableArray[string],
+        missingArgHierarchy ClrOverloadResolution.MissingArgHierarchyBox? = nil
     ) List[(ClrArgs[]Type, SymArgs ImmutableArray[TypeSymbol?])] {
         let inferred = List[(ClrArgs[]Type, SymArgs ImmutableArray[TypeSymbol?])]()
         let methodParams = impl.GetParameters()
@@ -4053,7 +4264,8 @@ internal partial class ExpressionBinder {
             hasNamedArgs,
             isExpanded: false,
             out var nClr,
-            out var nSym
+            out var nSym,
+            missingArgHierarchy
         ) {
             normalClr = nClr
             normalSym = nSym
@@ -4069,7 +4281,8 @@ internal partial class ExpressionBinder {
             hasNamedArgs,
             isExpanded: true,
             out var eClr,
-            out var eSym
+            out var eSym,
+            missingArgHierarchy
         ) {
             var sameAsNormal = normalClr != nil && normalClr.Length == eClr.Length && normalSym.Length == eSym.Length
             if sameAsNormal {
@@ -4097,7 +4310,8 @@ internal partial class ExpressionBinder {
         hasNamedArgs bool,
         isExpanded bool,
         out combinedClr[]Type,
-        out combinedSym ImmutableArray[TypeSymbol?]
+        out combinedSym ImmutableArray[TypeSymbol?],
+        missingArgHierarchy ClrOverloadResolution.MissingArgHierarchyBox? = nil
     ) bool {
         combinedClr = Array.Empty[Type]()
         combinedSym = default(ImmutableArray[TypeSymbol?])
@@ -4166,7 +4380,22 @@ internal partial class ExpressionBinder {
             symBuilder.Add(resolvedSym)
         }
         var symArray = symBuilder.MoveToImmutable()
-        if !ClrOverloadResolution.SatisfiesGenericConstraints(impl, clrResult, symArray) {
+        let formMissingBox = if ClrOverloadResolution.CandidateArityAcceptsCall(
+            methodParams,
+            0,
+            arguments.Length,
+            expanded: isExpanded
+        ) {
+            missingArgHierarchy
+        } else {
+            default(ClrOverloadResolution.MissingArgHierarchyBox?)
+        }
+        if !ClrOverloadResolution.SatisfiesGenericConstraints(
+            impl,
+            clrResult,
+            symArray,
+            missingArgHierarchy: formMissingBox
+        ) {
             return false
         }
         if arguments.Any(ClrOverloadResolution.IsUnresolvedMethodGroupArgument) &&
@@ -4638,6 +4867,7 @@ internal partial class ExpressionBinder {
                 symByMethod.TryGetValue(bestDirect, out winningSymbolicArgs)
                 return ExtensionMemberResolutionKind.Resolved
             }
+            winningResolution = direct
             return ExtensionMemberResolutionKind.NoneApplicable
         }
         // Distinct receiver blocks: gather argument-applicable candidates and rank complete
@@ -4654,11 +4884,23 @@ internal partial class ExpressionBinder {
                 Resolution ClrOverloadResolution.Result[MethodInfo]
             )
         ]()
+        var firstMissingSingle ClrOverloadResolution.Result[MethodInfo]? = nil
         for item in matchedCandidates {
             let single = ResolveMethods(List[MethodInfo]{item.Method})
             if single.Outcome == ClrOverloadResolution.ResolutionOutcome.Resolved && single.Best != nil {
                 applicable.Add((item, single))
+            } else if firstMissingSingle == nil &&
+                (
+                single.MissingAssemblyReference != nil ||
+                    single.MissingConstraintMethod != nil ||
+                    single.MissingArgumentHierarchyType != nil
+            ) {
+                firstMissingSingle = single
             }
+        }
+        if firstMissingSingle is {} missingSingleResolution {
+            winningResolution = missingSingleResolution
+            return ExtensionMemberResolutionKind.NoneApplicable
         }
         if applicable.Count == 0 {
             return ExtensionMemberResolutionKind.NoneApplicable
