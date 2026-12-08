@@ -655,10 +655,18 @@ partial class Binder {
             let baseDelta = baseProgram?.DeltaSnapshot
             // Before dependency expansion completes, any early bailout on a body-only delta whose
             // prior program has unknown or non-empty cross-body dependencies must disable body reuse
-            // in the fallback pass so callers cannot retain obsolete narrowing (#6426).
+            // in the fallback pass so callers cannot retain obsolete narrowing (#6426). Otherwise,
+            // seed fallback invalidation with relocated-diagnostic members so an early return before
+            // dependency expansion still rebinds them onto the new SourceText and shifted spans (#6442).
             let needsConservativeFallback = baseDelta == nil || !baseDelta.CallEffects.IsEmpty
             if needsConservativeFallback {
                 expandedFallbackDirty = conservativeDisableReuse
+            } else if !bodyOptions.RelocatedBodyDiagnostics.IsDefaultOrEmpty {
+                let relocatedDirty = ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                for rel in bodyOptions.RelocatedBodyDiagnostics {
+                    relocatedDirty.Add(rel.Member)
+                }
+                expandedFallbackDirty = relocatedDirty.ToImmutable()
             }
             if globalScope.HasNativeProtocols || baseProgram == nil || baseDelta == nil {
                 return nil

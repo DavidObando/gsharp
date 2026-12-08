@@ -432,4 +432,112 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         allocs.Sort()
         return allocs[allocs.Count / 2]
     }
+
+    /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87Bam5G):
+    /// When `CallEffects` is empty and another file carries a fixed-phase diagnostic (causing
+    /// `TryBindProgramDelta` to bail out early before `TryExpandDirtyListForCallEffectChanges`),
+    /// relocated trailing diagnostics in the edited file must still be invalidated so the fallback
+    /// full pass rebinds them onto the new `SourceText` and shifted span instead of reusing stale spans.
+    @Fact
+    func EmptyCallEffectsWithFixedPhaseDiagnostic_EarlyDeltaBailout_RebindsTrailingDiagnosticOntoNewText() {
+        let otherSrc = "package EarlyBail6442\n\n" +
+            "public class StaticInitDiagHost {\n" +
+            "    shared {\n" +
+            "        init {\n" +
+            "            let msg string = \"ok\"\n" +
+            "            let forced = msg!!\n" +
+            "            let _ = forced.Length\n" +
+            "        }\n" +
+            "    }\n" +
+            "}\n"
+        let baseEditedSrc = "package EarlyBail6442\n\n" +
+            "public class EditedHost {\n" +
+            "    public func OpenMember(x int32) int32 {\n" +
+            "        let a = x + 1\n" +
+            "        let b = a + 2\n" +
+            "        return b\n" +
+            "    }\n\n" +
+            "    public func Trailing(s string) int32 {\n" +
+            "        let forced = s!!\n" +
+            "        return forced.Length\n" +
+            "    }\n" +
+            "}\n"
+        let otherTree = SyntaxTree.Parse(SourceText.From(otherSrc, "other.gs"))
+        let baseEditedTree = SyntaxTree.Parse(SourceText.From(baseEditedSrc, "edited.gs"))
+        let compilation = Compilation(otherTree, baseEditedTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let baseDiags = compilation.GetDiagnostics()
+        Assert.Equal(2, baseDiags.Count((d Diagnostic) -> d.Id == "GS0536"))
+
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        // Cut 1: short sealed body so check 2 shifts Trailing's span forward on a new SourceText.
+        let editedSrc1 = "package EarlyBail6442\n\n" +
+            "public class EditedHost {\n" +
+            "    public func OpenMember(x int32) int32 {\n" +
+            "        let a = x + 1\n" +
+            "}\n\n" +
+            "    public func Trailing(s string) int32 {\n" +
+            "        let forced = s!!\n" +
+            "        return forced.Length\n" +
+            "    }\n" +
+            "}\n"
+        let cut1 = editedSrc1.IndexOf("let a = x + 1", StringComparison.Ordinal) + "let a = x + 1".Length
+        let tree1 = SyntaxTree.Parse(SourceText.From(editedSrc1, "edited.gs"))
+        let r1 = compilation.Fork(baseEditedTree, tree1).BindPrefix(tree1, cut1, options)
+        let fresh1 = Compilation(otherTree, tree1){IsLibrary = true}.BindPrefix(tree1, cut1, options)
+        Assert.Equal(DescribeResult(fresh1), DescribeResult(r1))
+        let expectedBangPos1 = editedSrc1.IndexOf("s!!", StringComparison.Ordinal) + 1
+        let trailingDiag1 = r1
+            .Diagnostics
+            .Select((cd ClassifiedDiagnostic) -> cd.Diagnostic)
+            .FirstOrDefault(
+            (d Diagnostic) -> d.Id == "GS0536" && d.Location.FileName != nil && d.Location.FileName!!.EndsWith(
+                "edited.gs",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.NotNull(trailingDiag1)
+        let nonNullTrailing1 = trailingDiag1!!
+        Assert.True(object.ReferenceEquals(r1.SyntaxTree.Text, nonNullTrailing1.Location.Text))
+        Assert.Equal(expectedBangPos1, nonNullTrailing1.Location.Span.Start)
+
+        let editedSrc2 = "package EarlyBail6442\n\n" +
+            "public class EditedHost {\n" +
+            "    public func OpenMember(x int32) int32 {\n" +
+            "        let a = x + 1\n" +
+            "        let extraPaddingVariable = a + 100\n" +
+            "        let b = extraPaddingVariable + 2\n" +
+            "}\n\n" +
+            "    public func Trailing(s string) int32 {\n" +
+            "        let forced = s!!\n" +
+            "        return forced.Length\n" +
+            "    }\n" +
+            "}\n"
+        let cut2 = editedSrc2.IndexOf("let b = extraPaddingVariable + 2", StringComparison.Ordinal) +
+            "let b = extraPaddingVariable + 2".Length
+        let tree2 = SyntaxTree.Parse(SourceText.From(editedSrc2, "edited.gs"))
+
+        using let measurements = CompilationMeasurements.Start("issue6442-early-bail-reloc")
+        let fork2 = compilation.Fork(baseEditedTree, tree2)
+        let r2 = fork2.BindPrefix(tree2, cut2, options, r1, CancellationToken.None)
+        Assert.Equal(1L, measurements.GetCounter("bodies.full-program-passes"))
+
+        let fresh2 = Compilation(otherTree, tree2){IsLibrary = true}.BindPrefix(tree2, cut2, options)
+        Assert.Equal(DescribeResult(fresh2), DescribeResult(r2))
+
+        // Verify the trailing GS0536 diagnostic points to r2.SyntaxTree.Text (not stale r1 text) at the shifted span.
+        let expectedBangPos = editedSrc2.IndexOf("s!!", StringComparison.Ordinal) + 1
+        let trailingDiag = r2
+            .Diagnostics
+            .Select((cd ClassifiedDiagnostic) -> cd.Diagnostic)
+            .FirstOrDefault(
+            (d Diagnostic) -> d.Id == "GS0536" && d.Location.FileName != nil && d.Location.FileName!!.EndsWith(
+                "edited.gs",
+                StringComparison.Ordinal
+            )
+        )
+        Assert.NotNull(trailingDiag)
+        let nonNullTrailing = trailingDiag!!
+        Assert.True(object.ReferenceEquals(r2.SyntaxTree.Text, nonNullTrailing.Location.Text))
+        Assert.Equal(expectedBangPos, nonNullTrailing.Location.Span.Start)
+    }
 }
