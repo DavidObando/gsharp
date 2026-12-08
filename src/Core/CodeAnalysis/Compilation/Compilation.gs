@@ -1784,16 +1784,23 @@ open class Compilation : IDisposable {
         }
 
         if isBodyOnlyReuse && Volatile.Read[BoundGlobalScope?](&this.forkOriginScope) is {} originScope &&
+            Volatile.Read[Compilation?](&this.forkOriginCompilation) is {} originComp &&
             forkOriginOldTreeByNewTree is {} originMap &&
             originMap.Count == 1 &&
             originMap.TryGetValue(tree, out var originOldTree) && originOldTree.Prefix == nil {
-            let originComp = Volatile.Read[Compilation?](&this.forkOriginCompilation) ?? Volatile.Read[Compilation?](
-                &this.forkBaseCompilation
+            // Pair originScope/originOldTree strictly with originComp's BoundProgram, never an
+            // intermediate fork's forkBaseProgram whose bodies may diverge from originOldTree (#6442).
+            let originProgram = originComp.PublishedBoundProgram ??
+                (
+                if object.ReferenceEquals(Volatile.Read[Compilation?](&this.forkBaseCompilation), originComp) {
+                    Volatile.Read[BoundProgram?](&this.forkBaseProgram)
+                } else {
+                    default(BoundProgram?)
+                }
             )
-            let originProgram = Volatile.Read[BoundProgram?](&this.forkBaseProgram) ?? originComp?.PublishedBoundProgram
             if originProgram != nil &&
                 (!RecordMemberGroups || originProgram.RecordedMemberGroups) &&
-                (originComp == nil || SameOptionsForPrefixReuse(originComp)) {
+                SameOptionsForPrefixReuse(originComp) {
                 let candidate = CreateSuccessor(SyntaxTrees.SetItem(index, prefixTree), shareBodyCache: false)
                 ApplyForkPlanFromOrigin(
                     candidate,

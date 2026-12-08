@@ -5,6 +5,7 @@
 package GSharp.Core.Tests.CodeAnalysis
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
@@ -539,5 +540,124 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         let nonNullTrailing = trailingDiag!!
         Assert.True(object.ReferenceEquals(r2.SyntaxTree.Text, nonNullTrailing.Location.Text))
         Assert.Equal(expectedBangPos, nonNullTrailing.Location.Span.Start)
+    }
+
+    /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87BbsuI):
+    /// For an unbound successor of a bound fork (`f1.ReplaceSyntaxTree(tree1, tree2)`), reverting a
+    /// closed method back to the origin compilation's body must pair `originScope`/`originOldTree` with
+    /// the origin compilation's `BoundProgram`, never retaining `f1`'s intermediate body or diagnostics.
+    @Fact
+    func ChainedForkReplaceRevertingClosedMethod_RootBindPrefix_UsesOriginBodyNotIntermediateFork() {
+        let baseSrc = "package ChainedRev6442\n\n" +
+            "public class Target {\n" +
+            "    public func Closed() int32 {\n" +
+            "        return 1\n" +
+            "    }\n\n" +
+            "    public func Open(x int32) int32 {\n" +
+            "        let a = x + 1\n" +
+            "        return a\n" +
+            "    }\n" +
+            "}\n"
+        let baseTree = SyntaxTree.Parse(SourceText.From(baseSrc, "target.gs"))
+        let baseComp = Compilation(baseTree){IsLibrary = true, IncrementalBodyReuse = true}
+        let baseDiags = baseComp.GetDiagnostics()
+        Assert.Empty(baseDiags)
+
+        // Intermediate bound fork changes Closed() to an invalid return ("wrong") -> reports GS0155.
+        let midSrc = baseSrc.Replace("return 1", "return \"wrong\"")
+        let tree1 = SyntaxTree.Parse(SourceText.From(midSrc, "target.gs"))
+        let f1 = baseComp.Fork(baseTree, tree1)
+        let f1Diags = f1.GetDiagnostics()
+        Assert.Contains(f1Diags, (d Diagnostic) -> d.Id == "GS0155")
+
+        // Chained ReplaceSyntaxTree reverts Closed() back to `return 1` and leaves f2 unbound.
+        let revertedSrc = baseSrc.Replace("let a = x + 1", "let a = x + 2")
+        let tree2 = SyntaxTree.Parse(SourceText.From(revertedSrc, "target.gs"))
+        let f2 = f1.ReplaceSyntaxTree(tree1, tree2)
+        Assert.Null(f2.PublishedBoundProgram)
+
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        let cut = revertedSrc.IndexOf("let a = x + 2", StringComparison.Ordinal) + "let a = x + 2".Length
+        let r2 = f2.BindPrefix(tree2, cut, options)
+        let fresh = Compilation(tree2){IsLibrary = true}.BindPrefix(tree2, cut, options)
+
+        Assert.Equal(DescribeResult(fresh), DescribeResult(r2))
+        Assert.DoesNotContain(r2.Diagnostics, (cd ClassifiedDiagnostic) -> cd.Diagnostic.Id == "GS0155")
+
+        // Also verify a valid value change (`return 1` -> `return 2` -> `return 1`) keeps the origin body (`1`, not `2`).
+        let midValSrc = baseSrc.Replace("return 1", "return 2")
+        let treeVal1 = SyntaxTree.Parse(SourceText.From(midValSrc, "target.gs"))
+        let fVal1 = baseComp.Fork(baseTree, treeVal1)
+        Assert.Empty(fVal1.GetDiagnostics())
+        let treeVal2 = SyntaxTree.Parse(SourceText.From(revertedSrc, "target.gs"))
+        let fVal2 = fVal1.ReplaceSyntaxTree(treeVal1, treeVal2)
+        let rVal2 = fVal2.BindPrefix(treeVal2, cut, options)
+        let programVal2 = Assert.IsType[BoundProgram](rVal2.Compilation.PublishedBoundProgram)
+        let closedEntry = programVal2.Functions.First(
+            (kv KeyValuePair[FunctionSymbol, BoundBlockStatement]) -> kv.Key.Name == "Closed"
+        )
+        let retStmt = closedEntry.Value.Statements.OfType[BoundReturnStatement]().First()
+        let retLit = Assert.IsType[BoundLiteralExpression](retStmt.Expression)
+        Assert.Equal(1, retLit.Value)
+    }
+
+    /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87Bbsuy):
+    /// Ordinary `Fork` calls that reuse unchanged sibling bodies and `shared { init { ... } }` blocks
+    /// anchored to the base syntax tree must register them for on-demand rebinding in `SemanticModel`
+    /// so `GetDeclaredSymbol` and `GetTypeInfo` resolve locals queried through the new syntax tree.
+    @Fact
+    func OrdinaryFork_ReusedSiblingAndStaticInit_SemanticModelResolvesLocalsOnDemand() {
+        let baseSrc = "package ForkSem6442\n\n" +
+            "public class Host {\n" +
+            "    shared {\n" +
+            "        private var Seed int32 = 0\n" +
+            "        init {\n" +
+            "            let initLocal = 42\n" +
+            "            Seed = initLocal\n" +
+            "        }\n" +
+            "    }\n\n" +
+            "    public func Edited(x int32) int32 {\n" +
+            "        return x + 1\n" +
+            "    }\n\n" +
+            "    public func Sibling(y int32) int32 {\n" +
+            "        let sibLocal = y + 2\n" +
+            "        return sibLocal\n" +
+            "    }\n" +
+            "}\n"
+        let editedSrc = baseSrc.Replace("return x + 1", "let delta = 10\n        return x + delta")
+        let baseTree = SyntaxTree.Parse(SourceText.From(baseSrc, "host.gs"))
+        let editedTree = SyntaxTree.Parse(SourceText.From(editedSrc, "host.gs"))
+
+        let baseComp = Compilation(baseTree){IsLibrary = true, IncrementalBodyReuse = true}
+        Assert.Empty(baseComp.GetDiagnostics())
+
+        let fork = baseComp.Fork(baseTree, editedTree)
+        Assert.Empty(fork.GetDiagnostics())
+        let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+        Assert.Equal(1, report.ReboundBodyCount)
+        Assert.Equal(1, report.ReusedBodyCount)
+
+        let model = fork.GetSemanticModel(editedTree)
+
+        // Query local inside the reused unchanged sibling method through editedTree's syntax node.
+        let sibMethod = editedTree
+            .Root
+            .DescendantNodes()
+            .OfType[FunctionDeclarationSyntax]()
+            .First((f FunctionDeclarationSyntax) -> f.Identifier.ValueText == "Sibling")
+        let sibLocalDecl = sibMethod.DescendantNodes().OfType[VariableDeclarationSyntax]().First()
+        let sibLocalSym = model.GetDeclaredSymbol(sibLocalDecl)
+        Assert.NotNull(sibLocalSym)
+        Assert.Equal("sibLocal", sibLocalSym!!.Name)
+        Assert.Equal("int32", model.GetTypeInfo(sibLocalDecl.Initializer!!).Type?.Name)
+
+        // Query local inside the reused unchanged `shared { init { ... } }` block through editedTree's syntax node.
+        let initBlock = editedTree.Root.DescendantNodes().OfType[StaticInitializerBlockSyntax]().First()
+        let initLocalDecl = initBlock.DescendantNodes().OfType[VariableDeclarationSyntax]().First()
+        let initLocalSym = model.GetDeclaredSymbol(initLocalDecl)
+        Assert.NotNull(initLocalSym)
+        Assert.Equal("initLocal", initLocalSym!!.Name)
+        Assert.Equal("int32", model.GetTypeInfo(initLocalDecl.Initializer!!).Type?.Name)
     }
 }
