@@ -6,11 +6,14 @@ package GSharp.Compiler.Tests.Emit
 
 import System
 import System.Collections.Generic
+import System.ComponentModel
 import System.Diagnostics
 import System.IO
 import System.Linq
 import System.Reflection
 import System.Security.Cryptography
+import System.Text
+import System.Threading.Tasks
 import Cs2Gs.CodeModel.Printing
 import Cs2Gs.Translator
 import Cs2Gs.Translator.Loading
@@ -311,6 +314,7 @@ func Pick(left ` + "$leftType" + `, right ` + "$rightType" + `) { var rejected =
         }
 
         private const DotnetTimeoutMilliseconds int32 = 120_000
+        private const PipeDrainTimeoutMilliseconds int32 = 5_000
 
         private func RunDotnet(arguments IEnumerable[string])(ExitCode int32, Output string, Stdout string) {
             let info = ProcessStartInfo("dotnet"){
@@ -322,33 +326,110 @@ func Pick(left ` + "$leftType" + `, right ` + "$rightType" + `) { var rejected =
                 info.ArgumentList.Add(argument)
             }
             using let process = Process.Start(info) ?? throw InvalidOperationException("Could not start dotnet.")
-            let stdout = process.StandardOutput.ReadToEndAsync()
-            let stderr = process.StandardError.ReadToEndAsync()
+            let stdoutBuffer = StringBuilder()
+            let stderrBuffer = StringBuilder()
+            let stdoutTask = DrainStreamAsync(process.StandardOutput, stdoutBuffer)
+            let stderrTask = DrainStreamAsync(process.StandardError, stderrBuffer)
             if !process.WaitForExit(DotnetTimeoutMilliseconds) {
+                let notes = List[string]()
                 try {
                     process.Kill(entireProcessTree: true)
-                } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
-                process.WaitForExit(5_000)
-                try {
-                    System.Threading.Tasks.Task.WhenAll(stdout, stderr).Wait(5_000)
-                } catch (AggregateException) { }
-                let partialOut = if stdout.IsCompletedSuccessfully {
-                    stdout.GetAwaiter().GetResult()
-                } else {
-                    ""
+                } catch (ex InvalidOperationException) {
+                    if !TryCheckHasExited(process) {
+                        notes.Add("kill failed (${ex.GetType().Name}): ${ex.Message}")
+                    }
+                } catch (ex Win32Exception) {
+                    if !TryCheckHasExited(process) {
+                        notes.Add("kill failed (${ex.GetType().Name}): ${ex.Message}")
+                    }
                 }
-                let partialErr = if stderr.IsCompletedSuccessfully {
-                    stderr.GetAwaiter().GetResult()
-                } else {
+                if !process.WaitForExit(PipeDrainTimeoutMilliseconds) {
+                    notes.Add("process still running ${PipeDrainTimeoutMilliseconds / 1000}s after Kill.")
+                }
+                let drainNote = WaitForPipes(stdoutTask, stderrTask)
+                if drainNote.Length > 0 {
+                    notes.Add(drainNote)
+                }
+                let partialOut = SnapshotBuffer(stdoutBuffer)
+                let partialErr = SnapshotBuffer(stderrBuffer)
+                let details = if notes.Count == 0 {
                     ""
+                } else {
+                    "\n" + string.Join('\n', notes)
                 }
                 Assert.Fail(
-                    "dotnet process timed out after ${DotnetTimeoutMilliseconds / 1000}s.\nstdout:\n$partialOut\nstderr:\n$partialErr"
+                    "dotnet process timed out after ${DotnetTimeoutMilliseconds / 1000}s.$details\nstdout:\n$partialOut\nstderr:\n$partialErr"
                 )
             }
-            let outText = stdout.GetAwaiter().GetResult()
-            let errText = stderr.GetAwaiter().GetResult()
+            let drainNote = WaitForPipes(stdoutTask, stderrTask)
+            let outText = SnapshotBuffer(stdoutBuffer)
+            let errText = SnapshotBuffer(stderrBuffer)
+            if drainNote.Length > 0 {
+                Assert.Fail(
+                    "dotnet process exited (${process.ExitCode}) with pipe drain error:\n$drainNote\nstdout:\n$outText\nstderr:\n$errText"
+                )
+            }
             return (process.ExitCode, outText + errText, outText.ReplaceLineEndings(Environment.NewLine))
+        }
+
+        private func DrainStreamAsync(reader StreamReader, buffer StringBuilder) Task -> Task.Run(
+            () -> {
+                let chunk = GC.AllocateUninitializedArray[char](4096)
+                while true {
+                    let count = reader.Read(chunk, 0, chunk.Length)
+                    if count <= 0 {
+                        break
+                    }
+                    lock buffer {
+                        buffer.Append(chunk, 0, count)
+                    }
+                }
+            }
+        )
+
+        private func WaitForPipes(stdoutTask Task, stderrTask Task) string {
+            let drainTask = Task.WhenAll(stdoutTask, stderrTask)
+            var drained = false
+            try {
+                drained = drainTask.Wait(PipeDrainTimeoutMilliseconds)
+            } catch (AggregateException) {
+                drained = true
+            }
+            let notes = List[string]()
+            if !drained {
+                notes.Add("pipes did not close within ${PipeDrainTimeoutMilliseconds / 1000}s.")
+                stdoutTask.ContinueWith((task Task) -> task.Exception, TaskContinuationOptions.OnlyOnFaulted)
+                stderrTask.ContinueWith((task Task) -> task.Exception, TaskContinuationOptions.OnlyOnFaulted)
+            }
+            if stdoutTask.IsFaulted {
+                let error = stdoutTask.Exception?.GetBaseException()
+                notes.Add(
+                    "stdout read failed (${error?.GetType().Name ?? "Exception"}): ${error?.Message ?? "unknown"}"
+                )
+            }
+            if stderrTask.IsFaulted {
+                let error = stderrTask.Exception?.GetBaseException()
+                notes.Add(
+                    "stderr read failed (${error?.GetType().Name ?? "Exception"}): ${error?.Message ?? "unknown"}"
+                )
+            }
+            return string.Join('\n', notes)
+        }
+
+        private func SnapshotBuffer(buffer StringBuilder) string {
+            lock buffer {
+                return buffer.ToString()
+            }
+        }
+
+        private func TryCheckHasExited(process Process) bool {
+            try {
+                return process.HasExited
+            } catch (InvalidOperationException) {
+                return false
+            } catch (Win32Exception) {
+                return false
+            }
         }
 
         private func RuntimeReferences() IEnumerable[string] -> Directory.EnumerateFiles(
