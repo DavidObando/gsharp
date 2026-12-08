@@ -240,30 +240,17 @@ Console.WriteLine(MidTokenApi.Make().First())`)
         let run1 = Capture(() -> Program.Main(args1.ToArray()))
         Assert.True(run1.ExitCode == 0, "run1 stderr: ${run1.StandardError}")
         Assert.Equal("10${Environment.NewLine}", run1.StandardOutput)
-        // Reclaim run1's unloaded collectible AssemblyLoadContext so path-backed LoadFromAssemblyPath
-        // does not observe the still-alive v1 PE mapping on run2.
-        for var gcPass = 0; gcPass < 3; gcPass++ {
-            GC.Collect()
-            GC.WaitForPendingFinalizers()
-        }
 
-        // Rebuild Dep atomically (new inode, matching MSBuild/compiler output replacement) adding Second();
-        // second in-process run must NOT see stale cached bytes from SharedHostAssemblyBytes.
+        // Rebuild Dep in-place via gsc (truncating output directly, no forced GC or atomic rename);
+        // shadow-copied runtime loading must avoid locking/SIGBUS and run2 must observe v2.
         File.WriteAllText(depSrc, `package DepRebuild6371
 
 class DepToken {
     func First() int32 -> 10
     func Second() int32 -> 99
 }`)
-        let depNext = depDll + ".next"
-        let dep2 = Capture(
-            () -> GSharp
-                .Compiler
-                .Program
-                .Main([]string{"/target:library", "/assemblyname:DepRebuild6371", "/out:" + depNext, depSrc})
-        )
+        let dep2 = Capture(() -> GSharp.Compiler.Program.Main([]string{"/target:library", "/out:" + depDll, depSrc}))
         Assert.True(dep2.ExitCode == 0, dep2.StandardOutput + dep2.StandardError)
-        File.Move(depNext, depDll, overwrite: true)
 
         let script2 = Path.Combine(pack.Root, "rebuild_2.gs")
         File.WriteAllText(script2, `import System
@@ -358,12 +345,14 @@ class LocMarker { }`)
 
         let script = Path.Combine(pack.Root, "loc_script.gs")
         File.WriteAllText(script, `import System
+import System.IO
 import LocProbe6371
 
-Console.WriteLine(typeof(LocMarker).Assembly.Location)`)
+let loc = typeof(LocMarker).Assembly.Location
+Console.WriteLine(Path.GetFileName(loc) + ":" + File.Exists(loc).ToString())`)
         let result = Capture(() -> Program.Main([]string{"/r:" + libDll, script}))
         Assert.True(result.ExitCode == 0, "stderr: ${result.StandardError}")
-        Assert.Equal(Path.GetFullPath(libDll) + Environment.NewLine, result.StandardOutput)
+        Assert.Equal("LocProbe6371.dll:True${Environment.NewLine}", result.StandardOutput)
     }
 
     shared {

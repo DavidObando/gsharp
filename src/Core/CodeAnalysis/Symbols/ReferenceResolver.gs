@@ -161,15 +161,18 @@ class ReferenceResolver : IDisposable {
     conflictingExplicitReferenceNames.Contains(simpleName)
 
     /// Evaluates framework effect trust under this resolver's explicit targeting-pack policy when
-    /// one is configured, including for canonical host assemblies exposed without an MLC image (#6371).
+    /// one is configured. Never re-reads `Assembly.Location` from disk: assemblies without a verified
+    /// load-time full-PE fingerprint fail closed (ADR-0208, #6371).
     internal func IsTrustedEffectAssemblyForResolver(assembly Assembly) bool {
         if targetingPackPolicy is {} policy {
             let name = assembly.GetName()
             if AssemblyContentFingerprints.TryGetValue(assembly, out var packFingerprint) {
                 return policy.Contains(name.FullName, packFingerprint.Value)
             }
-            let hostFingerprint = TryGetHostAssemblyFingerprint(assembly)
-            return hostFingerprint != nil && policy.Contains(name.FullName, hostFingerprint)
+            if RuntimeEffectFingerprints.TryGetValue(assembly, out var runtimeFingerprint) {
+                return policy.Contains(name.FullName, runtimeFingerprint.Value)
+            }
+            return false
         }
         return IsTrustedEffectAssembly(assembly)
     }
@@ -3368,31 +3371,6 @@ class ReferenceResolver : IDisposable {
         // ADR-0208, #6365: the targeting pack of the resolver that loaded each assembly.
         private let TargetingPackEffectTrust ConditionalWeakTable[Assembly, TargetingPackEffectImages] =
         ConditionalWeakTable[Assembly, TargetingPackEffectImages]()
-
-        private let HostAssemblyFingerprints ConditionalWeakTable[Assembly, Lazy[string?]] =
-        ConditionalWeakTable[Assembly, Lazy[string?]]()
-
-        private func TryGetHostAssemblyFingerprint(assembly Assembly) string? ->
-        HostAssemblyFingerprints.GetValue(
-            assembly,
-            (key Assembly) -> Lazy[string?](
-                () -> {
-                    try {
-                        let location = key.Location
-                        if string.IsNullOrEmpty(location) || !File.Exists(location) {
-                            return nil
-                        }
-                        using let stream = File.OpenRead(location)
-                        return Convert.ToHexString(SHA256.HashData(stream))
-                    } catch (error IOException) {
-                        return nil
-                    } catch (error UnauthorizedAccessException) {
-                        return nil
-                    }
-                }
-            )
-        )
-            .Value
 
         internal func AddTrustedEffectReferencePack(
             version string,

@@ -157,9 +157,9 @@ open class Issue6365TargetingPackEffectTrustTests {
 
     @Fact
     func WithReferences_EmptyReferencesAndEmptyHostPathsWithPacks_PreservesPackPolicy() {
-        // PR #6436 R3: with empty referencePaths AND empty hostPaths, the true empty-host branch must
-        // preserve default host references under the explicit pack policy (not repopulating hostPaths
-        // into MLC and not unconditionally trusting CanonicalRuntimeEffectAnchors).
+        // PR #6436 R4: with empty referencePaths AND empty hostPaths, the true empty-host branch preserves
+        // default host references under the explicit pack policy and fails closed for already-loaded host
+        // assemblies that lack verified load-time full-PE provenance (never hashing Assembly.Location from disk).
         using let pack = Issue6365TargetingPackFixture()
         let untrusted = ReferenceResolver.WithReferences(
             Array.Empty[string](),
@@ -169,7 +169,9 @@ open class Issue6365TargetingPackEffectTrustTests {
         Assert.Contains(typeof(object).Assembly, untrusted.Assemblies)
         AssertNarrowingLost(Compile(untrusted))
 
-        let hostPackRoot = System.IO.Path.Combine(pack.Root, "empty-host-trusted-pack")
+        // Even a pack listing the current on-disk bytes of typeof(object).Assembly.Location must NOT
+        // authorize an already-loaded host assembly that has no verified load-time PE fingerprint.
+        let hostPackRoot = System.IO.Path.Combine(pack.Root, "empty-host-disk-pack")
         let hostRefFolder = "ref/net${Environment.Version.Major}.0"
         let hostRefDir = System.IO.Path.Combine(hostPackRoot, hostRefFolder)
         System.IO.Directory.CreateDirectory(hostRefDir)
@@ -181,13 +183,86 @@ open class Issue6365TargetingPackEffectTrustTests {
             Issue6365TargetingPackFixture.CopiedNames,
             hostRefFolder
         )
-        let trusted = ReferenceResolver.WithReferences(
+        let withoutLoadProvenance = ReferenceResolver.WithReferences(
             Array.Empty[string](),
             Array.Empty[string](),
             []string{hostPackRoot}
         )
-        Assert.Contains(typeof(object).Assembly, trusted.Assemblies)
-        Assert.DoesNotContain(Compile(trusted), (diagnostic Diagnostic) -> diagnostic.IsError)
+        Assert.Contains(typeof(object).Assembly, withoutLoadProvenance.Assemblies)
+        AssertNarrowingLost(Compile(withoutLoadProvenance))
+
+        // Positive control: loading host BCL into MLC captures immutable load-time PE bytes, so the same
+        // hostPackRoot authorizes them.
+        let withMlcProvenance = ReferenceResolver.WithTargetingPackReferences(nil, []string{hostPackRoot})
+        Assert.DoesNotContain(Compile(withMlcProvenance), (diagnostic Diagnostic) -> diagnostic.IsError)
+    }
+
+    @Fact
+    func AssignedRootsCollector_UntrustedPack_DoesNotDeferHostLinqCallbackWrite() {
+        // PR #6436 R4: callback analysis in AssignedRootsCollector must consult the compilation's resolver
+        // so host Enumerable.Select is not treated as deferred under an untrusted targeting-pack policy.
+        const source = `package Repro6371Callback
+
+import System.Diagnostics.CodeAnalysis
+import System.Linq
+
+class Box {
+    var Name string = ""
+}
+
+class Probe {
+    shared {
+        func TryGet(@NotNullWhen(true) out node Box?) bool {
+            node = Box()
+            return true
+        }
+        func Check(arr []Box?, @NotNullWhen(true) out node Box?) bool {
+            if TryGet(out node) {
+                let _ = Enumerable.Select([]int32{1}, (i int32) -> {
+                    arr[0] = nil
+                    return i
+                })
+                return node.Name == ""
+            }
+            return false
+        }
+    }
+}
+`
+        using let pack = Issue6365TargetingPackFixture()
+        let selectMethod = typeof(Enumerable).GetMethods().First(
+            (m System.Reflection.MethodInfo) -> m.Name == "Select" && m.GetParameters().Length == 2
+        )
+        using let defaultResolver = ReferenceResolver.Default()
+        Assert.True(
+            GSharp
+                .Core
+                .CodeAnalysis
+                .Binding
+                .StatementBinder
+                .DefersImportedCallbackArguments(selectMethod, defaultResolver)
+        )
+        using let untrustedResolver = ReferenceResolver.WithReferences(
+            Array.Empty[string](),
+            Array.Empty[string](),
+            []string{pack.PackRoot}
+        )
+        Assert.False(
+            GSharp
+                .Core
+                .CodeAnalysis
+                .Binding
+                .StatementBinder
+                .DefersImportedCallbackArguments(selectMethod, untrustedResolver)
+        )
+
+        using let controlCompilation = Compilation(defaultResolver, SyntaxTree.Parse(source))
+        Assert.DoesNotContain(controlCompilation.GetDiagnostics(), (d Diagnostic) -> d.IsError)
+
+        using let untrustedCompilation = Compilation(untrustedResolver, SyntaxTree.Parse(source))
+        let errors = untrustedCompilation.GetDiagnostics().Where((d Diagnostic) -> d.IsError).ToArray()
+        let error = Assert.Single(errors)
+        Assert.Equal("GS0158", error.Id)
     }
 
     shared {

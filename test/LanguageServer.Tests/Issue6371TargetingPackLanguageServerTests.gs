@@ -226,6 +226,30 @@ open class Issue6371TargetingPackLanguageServerTests {
     }
 
     @Fact
+    func ProjectState_PackOnlyWithoutReferences_PreservesPackPolicy() {
+        using let pack = Issue6365TargetingPackFixture()
+        // 1) Response file containing only /targetingpack: and no /r: entries.
+        let (projectPath, _, rspPath) = CreateProjectWithRsp(pack, includeTargetingPack: false)
+        let projectDir = Path.GetDirectoryName(projectPath)!!
+        File.WriteAllLines(rspPath, []string{"\"/targetingpack:" + pack.PackRoot + "\""})
+
+        let workspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(workspace, projectDir)
+        let project = workspace.GetProject(projectPath)!!
+        Assert.Empty(project.References)
+        Assert.Equal([]string{pack.PackRoot}, project.TargetingPacks)
+        AssertNarrowingLost(project.GetCompilation().GetDiagnostics().ToArray())
+
+        // 2) Programmatic ProjectState with TargetingPacks set and no References.
+        let programmaticDir = Path.Combine(pack.Root, "pack-only-programmatic")
+        Directory.CreateDirectory(programmaticDir)
+        let programmatic = ProjectState(Path.Combine(programmaticDir, "Sample.gsproj"))
+        programmatic.UpdateFile(Path.Combine(programmaticDir, "Program.gs"), Issue6365TargetingPackFixture.Source)
+        programmatic.TargetingPacks = []string{pack.PackRoot}
+        AssertNarrowingLost(programmatic.GetCompilation().GetDiagnostics().ToArray())
+    }
+
+    @Fact
     func ColdStartCache_ReloadAfterClean_RestoresTargetingPackTrust() {
         using let pack = Issue6365TargetingPackFixture()
         let (projectPath, _, _) = CreateProjectWithRsp(pack, includeTargetingPack: true)

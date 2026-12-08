@@ -11,6 +11,7 @@ import System.Collections.Generic
 import System.IO
 import System.Linq
 import System.Reflection
+import System.Runtime.InteropServices
 import System.Runtime.Loader
 import System.Threading
 
@@ -111,11 +112,19 @@ shared class EmittedProgramHost {
     ) {
         let loadContext = AssemblyLoadContext("gsharp-emitted-${Guid.NewGuid():N}", isCollectible: true)
         let weakReference = WeakReference(loadContext)
+        let shadowState = ShadowLoadState()
         let resolver(AssemblyLoadContext, AssemblyName) -> Assembly? = (
             context AssemblyLoadContext,
             assemblyName AssemblyName
-        ) -> ResolveDependency(context, assemblyName, referencePaths)
+        ) -> ResolveDependency(context, shadowState, assemblyName, referencePaths)
         AddResolvingHandler(loadContext, resolver)
+        let nativeResolver(Assembly, string) -> IntPtr = (
+            _ Assembly,
+            unmanagedDllName string
+        ) -> shadowState.ResolveUnmanagedDll(unmanagedDllName)
+        AddResolvingUnmanagedDllHandler(loadContext, nativeResolver)
+        let cleanup(AssemblyLoadContext) -> void = (_ AssemblyLoadContext) -> shadowState.CleanupShadowDirectory()
+        AddUnloadingHandler(loadContext, cleanup)
         try {
             peStream.Position = 0
             let assembly = loadContext.LoadFromStream(peStream)
@@ -174,8 +183,22 @@ shared class EmittedProgramHost {
         resolvingEvent?.AddEventHandler(loadContext, resolver)
     }
 
+    private func AddResolvingUnmanagedDllHandler(
+        loadContext AssemblyLoadContext,
+        resolver(Assembly, string) -> IntPtr
+    ) {
+        let resolvingEvent = typeof(AssemblyLoadContext).GetEvent("ResolvingUnmanagedDll")
+        resolvingEvent?.AddEventHandler(loadContext, resolver)
+    }
+
+    private func AddUnloadingHandler(loadContext AssemblyLoadContext, handler(AssemblyLoadContext) -> void) {
+        let unloadingEvent = typeof(AssemblyLoadContext).GetEvent("Unloading")
+        unloadingEvent?.AddEventHandler(loadContext, handler)
+    }
+
     private func ResolveDependency(
         context AssemblyLoadContext,
+        shadowState ShadowLoadState,
         assemblyName AssemblyName,
         referencePaths IReadOnlyList[string]?
     ) Assembly? {
@@ -195,7 +218,7 @@ shared class EmittedProgramHost {
                 }
             }
             if match != nil {
-                return context.LoadFromAssemblyPath(Path.GetFullPath(match))
+                return context.LoadFromAssemblyPath(shadowState.PrepareShadowCopy(Path.GetFullPath(match)))
             }
         }
         // Framework and transitive dependencies fall back to the default
@@ -209,6 +232,83 @@ shared class EmittedProgramHost {
             return nil
         } catch (BadImageFormatException) {
             return nil
+        }
+    }
+
+    // Per-run shadow-copy and unmanaged-DLL probing state: copies user `/r:` DLLs so in-place
+    // rebuilds neither lock original files on Windows nor SIGBUS mapped inodes on Unix, while
+    // keeping non-empty Assembly.Location and probing native dependencies from original directories (#6371).
+    private sealed class ShadowLoadState {
+        private let gate object = Object()
+        private let nativeResolvers List[AssemblyDependencyResolver] = List[AssemblyDependencyResolver]()
+        private let nativeDirectories List[string] = List[string]()
+        private let seenNativeDirectories HashSet[string] = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        private var shadowDirectory string?
+
+        func PrepareShadowCopy(originalPath string) string {
+            lock gate {
+                if shadowDirectory == nil {
+                    let dir = Path.Combine(Path.GetTempPath(), "gsharp-emitted-" + Guid.NewGuid().ToString("N"))
+                    Directory.CreateDirectory(dir)
+                    shadowDirectory = dir
+                }
+                let sourceDir = Path.GetDirectoryName(originalPath)
+                if !string.IsNullOrEmpty(sourceDir) && seenNativeDirectories.Add(sourceDir) {
+                    nativeDirectories.Add(sourceDir)
+                }
+                try {
+                    nativeResolvers.Add(AssemblyDependencyResolver(originalPath))
+                } catch (Exception) { }
+                let targetPath = Path.Combine(shadowDirectory!!, Path.GetFileName(originalPath))
+                if !File.Exists(targetPath) {
+                    File.Copy(originalPath, targetPath, overwrite: true)
+                    let pdbSource = Path.ChangeExtension(originalPath, ".pdb")
+                    if File.Exists(pdbSource) {
+                        try {
+                            File.Copy(pdbSource, Path.ChangeExtension(targetPath, ".pdb"), overwrite: true)
+                        } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    }
+                }
+                return targetPath
+            }
+        }
+
+        func ResolveUnmanagedDll(unmanagedDllName string) IntPtr {
+            var resolvers[]AssemblyDependencyResolver
+            var directories[]string
+            lock gate {
+                resolvers = nativeResolvers.ToArray()
+                directories = nativeDirectories.ToArray()
+            }
+            for resolver in resolvers {
+                let resolved string? = resolver.ResolveUnmanagedDllToPath(unmanagedDllName)
+                if !string.IsNullOrEmpty(resolved) && File.Exists(resolved) && NativeLibrary.TryLoad(
+                    resolved,
+                    out var handle
+                ) {
+                    return handle
+                }
+            }
+            for directory in directories {
+                let candidate = Path.Combine(directory, unmanagedDllName)
+                if File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var handle) {
+                    return handle
+                }
+            }
+            return IntPtr.Zero
+        }
+
+        func CleanupShadowDirectory() {
+            var dir string? = nil
+            lock gate {
+                dir = shadowDirectory
+                shadowDirectory = nil
+            }
+            if !string.IsNullOrEmpty(dir) {
+                try {
+                    Directory.Delete(dir, recursive: true)
+                } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
         }
     }
 }

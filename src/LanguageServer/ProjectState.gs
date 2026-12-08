@@ -1126,7 +1126,7 @@ open class ProjectState {
                 }
             }
         }
-        if effectiveReferences.Count == 0 {
+        if effectiveReferences.Count == 0 && effectiveTargetingPacks.Count == 0 {
             CollectDetachedResolver_NoLock(retiredResolvers)
             return nil
         }
@@ -1149,7 +1149,9 @@ open class ProjectState {
             bootstrappedTargetingPacks = Array.Empty[string]()
         }
         let built = ReferenceResolver.WithTargetingPackReferences(effectiveReferences, effectiveTargetingPacks)
-        WarmOrSeedColdStartCache_NoLock(built, effectiveReferences, effectiveTargetingPacks)
+        if effectiveReferences.Count > 0 {
+            WarmOrSeedColdStartCache_NoLock(built, effectiveReferences, effectiveTargetingPacks)
+        }
         cachedResolver = RetirableReferenceResolver(built)
         resolverReferences = references
         resolverTargetingPacks = targetingPacks

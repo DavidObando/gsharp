@@ -429,7 +429,8 @@ internal partial class StatementBinder {
         (first VariableSymbol, second VariableSymbol) -> MayShareStorage(first, second),
         (variable VariableSymbol) -> NamesClosureAssignedStorage(variable),
         knownStatements,
-        (call BoundExpression, rootType TypeSymbol) -> CallEffectsMayOverwriteRoot(call, rootType)
+        (call BoundExpression, rootType TypeSymbol) -> CallEffectsMayOverwriteRoot(call, rootType),
+        binderCtx.References
     )
 
     /// ADR-0208 R12 (#5171): removes the callable aliases that [`collector`](paramref) assigns, and
@@ -5830,6 +5831,7 @@ internal partial class StatementBinder {
         private let isClosureAssigned((VariableSymbol) -> bool)?
         private let knownStatements Dictionary[BoundStatement, StatementEffects]?
         private let callEffectsMayOverwriteRoot((BoundExpression, TypeSymbol) -> bool)?
+        private let references ReferenceResolver?
         private let callExpressions List[BoundExpression] = List[BoundExpression]()
         private var hasAliasSensitiveOperations bool
         private var hasControlTransfer bool
@@ -5859,12 +5861,14 @@ internal partial class StatementBinder {
             mayShareStorage((VariableSymbol, VariableSymbol) -> bool)? = nil,
             isClosureAssigned((VariableSymbol) -> bool)? = nil,
             knownStatements Dictionary[BoundStatement, StatementEffects]? = nil,
-            callEffectsMayOverwriteRoot((BoundExpression, TypeSymbol) -> bool)? = nil
+            callEffectsMayOverwriteRoot((BoundExpression, TypeSymbol) -> bool)? = nil,
+            references ReferenceResolver? = nil
         ) {
             this.knownStatements = knownStatements
             this.mayShareStorage = mayShareStorage
             this.isClosureAssigned = isClosureAssigned
             this.callEffectsMayOverwriteRoot = callEffectsMayOverwriteRoot
+            this.references = references
             Roots = HashSet[VariableSymbol]()
             WritableReferenceRoots = HashSet[VariableSymbol]()
             VisitedCatchFilters = List[ExpressionSyntax]()
@@ -8344,7 +8348,7 @@ internal partial class StatementBinder {
             if arguments.IsDefaultOrEmpty {
                 return
             }
-            let applyArguments = method == nil || !StatementBinder.DefersImportedCallbackArguments(method)
+            let applyArguments = method == nil || !StatementBinder.DefersImportedCallbackArguments(method, references)
             let frame = CallSiteFrame(arguments, applyArguments)
             PushStep(WalkStepKind.CallSiteStep, state: frame)
         }
