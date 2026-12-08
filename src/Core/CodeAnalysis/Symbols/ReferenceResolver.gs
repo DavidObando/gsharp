@@ -36,9 +36,10 @@ import SystemObject = System.Object
 /// references.
 ///
 /// Ownership and lifetime (#6275): the caller that invokes (cref:WithReferences),
-/// (cref:ForReferencePack), (cref:WithRuntimeReferences), or
-/// (cref:Default(string)) owns the returned resolver and its underlying
-/// (cref:MetadataLoadContext) or collectible (cref:AssemblyLoadContext).
+/// (cref:WithTargetingPackReferences), (cref:ForReferencePack),
+/// (cref:WithRuntimeReferences), or (cref:Default(string)) owns the returned
+/// resolver and its underlying (cref:MetadataLoadContext) or collectible
+/// (cref:AssemblyLoadContext).
 /// Share one resolver across compilations that use the same reference set, and
 /// call (cref:Dispose) when all compilations using it finish. Alternatively, pass
 /// `ownsReferences: true` to a (cref:Compilation.Compilation) constructor so
@@ -63,6 +64,7 @@ class ReferenceResolver : IDisposable {
     private let hostFallbackAssemblyNames ImmutableHashSet[string]
     private let explicitReferenceAssemblies ImmutableHashSet[Assembly]
     private let conflictingExplicitReferenceNames ImmutableHashSet[string]
+    private let targetingPackPolicy TargetingPackEffectImages?
     private let resolveCache ConcurrentDictionary[string, Type] = ConcurrentDictionary[string, Type](
         StringComparer.Ordinal
     )
@@ -162,6 +164,23 @@ class ReferenceResolver : IDisposable {
 
     internal func HasConflictingExplicitReference(simpleName string) bool ->
     conflictingExplicitReferenceNames.Contains(simpleName)
+
+    /// Evaluates framework effect trust under this resolver's explicit targeting-pack policy when
+    /// one is configured. Never re-reads `Assembly.Location` from disk: assemblies without a verified
+    /// load-time full-PE fingerprint fail closed (ADR-0208, #6371).
+    internal func IsTrustedEffectAssemblyForResolver(assembly Assembly) bool {
+        if targetingPackPolicy is {} policy {
+            let name = assembly.GetName()
+            if AssemblyContentFingerprints.TryGetValue(assembly, out var packFingerprint) {
+                return policy.Contains(name.FullName, packFingerprint.Value)
+            }
+            if RuntimeEffectFingerprints.TryGetValue(assembly, out var runtimeFingerprint) {
+                return policy.Contains(name.FullName, runtimeFingerprint.Value)
+            }
+            return false
+        }
+        return IsTrustedEffectAssembly(assembly)
+    }
 
     /// Immutable metadata snapshot tied either to an exact PE image captured at load/probe time
     /// or directly to the live in-memory CLR metadata blob of a loaded assembly (never re-reading
@@ -782,7 +801,8 @@ class ReferenceResolver : IDisposable {
         typeNameIndex Lazy[ReferenceTypeNameIndex]? = nil,
         hostFallbackAssemblyNames ImmutableHashSet[string]? = nil,
         explicitReferenceAssemblies ImmutableHashSet[Assembly]? = nil,
-        conflictingExplicitReferenceNames ImmutableHashSet[string]? = nil
+        conflictingExplicitReferenceNames ImmutableHashSet[string]? = nil,
+        targetingPackPolicy TargetingPackEffectImages? = nil
     ) {
         this.assemblies = assemblies
         this.ownAssemblies = ImmutableHashSet.CreateRange[Assembly](ReferenceEqualityComparer.Instance, assemblies)
@@ -805,6 +825,7 @@ class ReferenceResolver : IDisposable {
         this.conflictingExplicitReferenceNames = conflictingExplicitReferenceNames ?? ImmutableHashSet.Create[string](
             StringComparer.OrdinalIgnoreCase
         )
+        this.targetingPackPolicy = targetingPackPolicy
         this.typeNameIndex = typeNameIndex ?? CreateTypeNameIndex(assemblies)
         this.namespaceIndex = Lazy[ImmutableHashSet[string]](
             BuildNamespaceIndex,
@@ -868,7 +889,8 @@ class ReferenceResolver : IDisposable {
         init(packRoots IEnumerable[string]) {
             let roots = packRoots
                 .Where((root string) -> !string.IsNullOrWhiteSpace(root))
-                .Select((root string) -> Path.GetFullPath(root))
+                .Select(TryGetFullPath)
+                .OfType[string]()
                 .Distinct(StringComparer.Ordinal)
                 .OrderBy((root string) -> root, StringComparer.Ordinal)
                 .ToArray()
@@ -892,6 +914,18 @@ class ReferenceResolver : IDisposable {
         images.Value.TryGetValue(identity, out var hashes) && hashes.Contains(fingerprint)
 
         shared {
+            private func TryGetFullPath(root string) string? {
+                try {
+                    return Path.GetFullPath(root)
+                } catch (error ArgumentException) {
+                    return nil
+                } catch (error NotSupportedException) {
+                    return nil
+                } catch (error PathTooLongException) {
+                    return nil
+                }
+            }
+
             // A pack contributes its listed images only when its whole manifest reads, so a broken pack adds no
             // partial trust. A listed path must stay inside its own pack.
             private func AddListedImages(root string, result Dictionary[string, HashSet[string]]) {
@@ -919,6 +953,10 @@ class ReferenceResolver : IDisposable {
                 } catch (error IOException) {
                     return
                 } catch (error UnauthorizedAccessException) {
+                    return
+                } catch (error ArgumentException) {
+                    return
+                } catch (error NotSupportedException) {
                     return
                 }
                 for entry in entries {
@@ -2317,7 +2355,8 @@ class ReferenceResolver : IDisposable {
         init(
             explicitPaths IEnumerable[string],
             hostPaths IEnumerable[string],
-            targetingPack TargetingPackEffectImages? = nil
+            targetingPack TargetingPackEffectImages? = nil,
+            fallbackReferencePaths IEnumerable[string]? = nil
         ) {
             this.targetingPack = targetingPack
             this.imageLookup = GetImage
@@ -2326,6 +2365,13 @@ class ReferenceResolver : IDisposable {
             // This prevents MSBuild CopyRefAssembly from being blocked (#853).
             for path in explicitPaths {
                 RegisterPath(path, shared, isExplicit: true)
+            }
+            // Non-host fallback dependencies (e.g. gsi transitive sibling DLLs) use the
+            // content-verified reference cache rather than SharedHostAssemblyBytes (#6371).
+            if fallbackReferencePaths != nil {
+                for path in fallbackReferencePaths {
+                    RegisterPath(path, shared, isExplicit: false)
+                }
             }
             for path in hostPaths {
                 RegisterPath(path, shared, isExplicit: false)
@@ -3644,17 +3690,32 @@ class ReferenceResolver : IDisposable {
         WithReferences(referencePaths, GetHostBclTrustedPlatformAssemblies())
 
         /// Gets a resolver like (cref:WithReferences), whose effect trust comes from the build's targeting packs.
-        /// @remarks ADR-0208, #6365: the assemblies that this resolver loads are trusted for framework
+        /// @remarks ADR-0208, #6365, #6371: the assemblies that this resolver loads are trusted for framework
         /// effect models only when a pack in [`targetingPacks`](paramref) lists an image with the same
         /// identity and bytes. The reference packs that the compiler host has installed do not apply.
-        /// When [`targetingPacks`](paramref) is empty, the result is the same as (cref:WithReferences).
+        /// When [`targetingPacks`](paramref) is empty or `null`, the result is the same as (cref:WithReferences).
+        /// Ownership (#6275): the caller owns the returned resolver and its
+        /// (cref:MetadataLoadContext). Share one resolver across compilations that use
+        /// the same reference set, and call (cref:Dispose) when finished (or pass
+        /// `ownsReferences: true` to (cref:Compilation.Compilation)).
         /// @param referencePaths Paths to additional assemblies to load.
-        /// @param targetingPacks The roots of the targeting packs that the build resolved.
+        /// @param targetingPacks The roots of the targeting packs that the build resolved, or `null`.
         /// @returns A resolver including the supplied references.
+        func WithTargetingPackReferences(
+            referencePaths IEnumerable[string]?,
+            targetingPacks IEnumerable[string]?
+        ) ReferenceResolver -> WithReferences(referencePaths, GetHostBclTrustedPlatformAssemblies(), targetingPacks)
+
         internal func WithTargetingPackReferences(
             referencePaths IEnumerable[string]?,
-            targetingPacks IEnumerable[string]
-        ) ReferenceResolver -> WithReferences(referencePaths, GetHostBclTrustedPlatformAssemblies(), targetingPacks)
+            targetingPacks IEnumerable[string]?,
+            fallbackReferencePaths IEnumerable[string]?
+        ) ReferenceResolver -> WithReferences(
+            referencePaths,
+            GetHostBclTrustedPlatformAssemblies(),
+            targetingPacks,
+            fallbackReferencePaths
+        )
 
         /// Gets a resolver over a .NET reference pack and the bundled G# runtime assemblies (ADR-0223 D3).
         /// @remarks The result does not depend on the assemblies that the host process has loaded. The
@@ -3901,19 +3962,54 @@ class ReferenceResolver : IDisposable {
         internal func WithReferences(
             referencePaths IEnumerable[string]?,
             hostPaths IReadOnlyList[string],
-            targetingPacks IEnumerable[string]? = nil
+            targetingPacks IEnumerable[string]? = nil,
+            fallbackReferencePaths IEnumerable[string]? = nil
         ) ReferenceResolver {
-            if referencePaths == nil {
-                return Default()
-            }
+            let packs = targetingPacks?.Where((root string) -> !string.IsNullOrWhiteSpace(root)).ToArray() ??
+                Array.Empty[string]()
             let paths = List[string]()
-            for path in referencePaths {
-                if !string.IsNullOrWhiteSpace(path) && File.Exists(path) {
-                    paths.Add(path)
+            if referencePaths != nil {
+                for path in referencePaths {
+                    if !string.IsNullOrWhiteSpace(path) && File.Exists(path) {
+                        paths.Add(path)
+                    }
                 }
             }
-            if paths.Count == 0 {
-                return Default()
+            let packPolicy TargetingPackEffectImages? = if packs.Length > 0 {
+                TargetingPackEffectImages(packs)
+            } else {
+                default(TargetingPackEffectImages?)
+            }
+            let fallbackToDefault = paths.Count == 0
+            if fallbackToDefault {
+                if packPolicy == nil {
+                    return Default()
+                }
+                // True empty-host fallback: preserve default host references under the explicit
+                // targeting-pack policy instead of repopulating hostPaths or trusting host anchors (#6371).
+                if hostPaths.Count == 0 {
+                    return ReferenceResolver(
+                        BuildHostAssemblies(),
+                        metadataContext: nil,
+                        missingTransitiveReferences: ImmutableArray[string].Empty,
+                        targetingPackPolicy: packPolicy
+                    )
+                }
+                // Preserve the supplied targeting-pack policy over default references instead of
+                // falling back to Default() host discovery (#6371).
+                for path in ResolveDriverReferencePaths(Array.Empty[string]()) {
+                    if !string.IsNullOrWhiteSpace(path) && File.Exists(path) {
+                        paths.Add(path)
+                    }
+                }
+            }
+            let fallbackRefs = List[string]()
+            if fallbackReferencePaths != nil {
+                for path in fallbackReferencePaths {
+                    if !string.IsNullOrWhiteSpace(path) && File.Exists(path) {
+                        fallbackRefs.Add(path)
+                    }
+                }
             }
             // Augment the resolver with the gsc host's trusted platform assemblies
             // as a *fallback*. The resolver registers supplied identities first.
@@ -3922,17 +4018,9 @@ class ReferenceResolver : IDisposable {
             // copy. The host fallback only kicks in for dependencies the user did
             // not enumerate (typical when a user DLL pulls in extra BCL pieces).
             let resolverPaths = List[string](paths)
+            resolverPaths.AddRange(fallbackRefs)
             resolverPaths.AddRange(hostPaths)
-            let packs = targetingPacks?.ToArray() ?? Array.Empty[string]()
-            let resolver = FallbackMetadataAssemblyResolver(
-                paths,
-                hostPaths,
-                if packs.Length > 0 {
-                    TargetingPackEffectImages(packs)
-                } else {
-                    default(TargetingPackEffectImages?)
-                }
-            )
+            let resolver = FallbackMetadataAssemblyResolver(paths, hostPaths, packPolicy, fallbackRefs)
             let userAssemblyNames = paths
                 .Select(resolver.GetAssemblyNameFromPath)
                 .OfType[string]()
@@ -3952,7 +4040,11 @@ class ReferenceResolver : IDisposable {
                     }
                 } catch (FileNotFoundException) { } catch (BadImageFormatException) { }
             }
-            let explicitAssemblies = ImmutableHashSet.CreateRange[Assembly](ReferenceEqualityComparer.Instance, builder)
+            let explicitAssemblies = if fallbackToDefault {
+                ImmutableHashSet.Create[Assembly](ReferenceEqualityComparer.Instance)
+            } else {
+                ImmutableHashSet.CreateRange[Assembly](ReferenceEqualityComparer.Instance, builder)
+            }
             // ADR-0084 follow-on (issue #724). The user-supplied references
             // frequently sit on top of the BCL — Gsharp.Extensions.dll, for
             // example, surfaces helpers that take System.String / IEnumerable[T]
@@ -3986,7 +4078,7 @@ class ReferenceResolver : IDisposable {
                     break
                 }
             }
-            if userHasNonBcl && !SuppliesDownlevelCoreLibrary(paths, resolver) {
+            if (userHasNonBcl || fallbackToDefault) && !SuppliesDownlevelCoreLibrary(paths, resolver) {
                 var fallbackCoreLibDir string? = nil
                 var fallbackSelfContainedNames IReadOnlySet[string]? = nil
                 var fallbackSelfContainedChecked = false
@@ -4038,7 +4130,8 @@ class ReferenceResolver : IDisposable {
                     .Select(resolver.GetAssemblyNameFromPath)
                     .OfType[string]()
                     .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase),
-                conflictingExplicitReferenceNames: resolver.ConflictingExplicitNames
+                conflictingExplicitReferenceNames: resolver.ConflictingExplicitNames,
+                targetingPackPolicy: packPolicy
             )
             let weakCreated = WeakReference[ReferenceResolver](created)
             for asm in loaded {

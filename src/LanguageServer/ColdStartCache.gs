@@ -60,7 +60,7 @@ internal shared class ColdStartCache {
     /// The descriptor format version. Bump on any descriptor-layout change so an
     /// older or newer descriptor is treated as a miss rather than misparsed. This
     /// is folded into the fingerprint, so a bump invalidates every existing cache.
-    internal const DescriptorVersion int32 = 2
+    internal const DescriptorVersion int32 = 3
 
     private const DescriptorSuffix string = ".gsproj.lscache"
     private const DisableEnvVar string = "GSHARP_DISABLE_COLD_START_CACHE"
@@ -125,7 +125,8 @@ internal shared class ColdStartCache {
         references IReadOnlyList[string],
         rspPath string?,
         sourceFingerprint string?,
-        targetFramework string?
+        targetFramework string?,
+        targetingPacks IReadOnlyList[string]? = nil
     ) ReferenceMetadataIndex? {
         if Disabled || string.IsNullOrEmpty(projectFilePath) {
             return nil
@@ -142,7 +143,7 @@ internal shared class ColdStartCache {
             ) {
                 return nil
             }
-            let expectedFingerprint = ComputeFingerprint(references, sourceFingerprint, targetFramework)
+            let expectedFingerprint = ComputeFingerprint(references, targetingPacks, sourceFingerprint, targetFramework)
             if !fields.TryGetValue("fingerprint", out var storedFingerprint) || !string.Equals(
                 storedFingerprint,
                 expectedFingerprint,
@@ -169,6 +170,8 @@ internal shared class ColdStartCache {
         }
     }
 
+    internal data class BootstrappedProject(References IReadOnlyList[string], TargetingPacks IReadOnlyList[string]) { }
+
     /// Attempts to recover the resolved reference set from a previously-written
     /// cache so the language server can resolve imported types <em>without</em> a
     /// `.rsp` (a fresh clone, or after `dotnet clean`, deletes the
@@ -179,7 +182,16 @@ internal shared class ColdStartCache {
     /// @param projectFilePath Absolute path to the `.gsproj` file.
     /// @param assemblyName The project's effective assembly name (cache basename).
     /// @returns The validated, ordered reference paths, or `null` for a miss.
-    internal func TryBootstrapReferences(projectFilePath string, assemblyName string) IReadOnlyList[string]? {
+    internal func TryBootstrapReferences(projectFilePath string, assemblyName string) IReadOnlyList[
+        string
+    ]? -> TryBootstrapProject(projectFilePath, assemblyName)?.References
+
+    /// Attempts to recover the resolved reference set and targeting-pack roots from a
+    /// previously-written cache when no `.rsp` is present (ADR-0107, ADR-0208 A5, #6371).
+    /// @param projectFilePath Absolute path to the `.gsproj` file.
+    /// @param assemblyName The project's effective assembly name (cache basename).
+    /// @returns Validated reference paths and targeting-pack roots, or `null` for a miss.
+    internal func TryBootstrapProject(projectFilePath string, assemblyName string) BootstrappedProject? {
         if Disabled || string.IsNullOrEmpty(projectFilePath) {
             return nil
         }
@@ -195,8 +207,31 @@ internal shared class ColdStartCache {
             ) {
                 return nil
             }
-            let recorded = ParseReferenceSection(lines)
-            if recorded.Count == 0 {
+            if !fields.TryGetValue("referenceCount", out var refCountText) || !int32.TryParse(
+                refCountText,
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out var expectedRefCount
+            ) ||
+                expectedRefCount <= 0 {
+                return nil
+            }
+            if !fields.TryGetValue("targetingPackCount", out var packCountText) || !int32.TryParse(
+                packCountText,
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out var expectedPackCount
+            ) ||
+                expectedPackCount < 0 {
+                return nil
+            }
+            if !fields.TryGetValue("fingerprint", out var storedFingerprint) || string.IsNullOrEmpty(
+                storedFingerprint
+            ) {
+                return nil
+            }
+            let (refsFound, recorded, refsMalformed) = ParsePairedSection(lines, "[references]")
+            if !refsFound || refsMalformed || recorded.Count != expectedRefCount {
                 return nil
             }
             let validated = List[string](recorded.Count)
@@ -212,9 +247,62 @@ internal shared class ColdStartCache {
                 }
                 validated.Add(path)
             }
-            return validated
+            let (packsFound, recordedPacks, packsMalformed) = ParsePairedSection(lines, "[targetingPacks]")
+            if !packsFound || packsMalformed || recordedPacks.Count != expectedPackCount {
+                return nil
+            }
+            let validatedPacks = List[string](recordedPacks.Count)
+            for (packRoot, manifestStamp) in recordedPacks {
+                if string.IsNullOrWhiteSpace(packRoot) || string.IsNullOrWhiteSpace(manifestStamp) {
+                    return nil
+                }
+                validatedPacks.Add(packRoot)
+            }
+            // Verify descriptor integrity over the recorded stamps. Live manifest changes
+            // are evaluated directly against disk by ReferenceResolver so pack policy is
+            // preserved rather than falling back to host discovery (#6371).
+            let sourceFingerprint = if fields.TryGetValue("sourceFingerprint", out var sf) {
+                sf
+            } else {
+                string.Empty
+            }
+            let targetFramework = if fields.TryGetValue("targetFramework", out var tfm) {
+                tfm
+            } else {
+                string.Empty
+            }
+            let expectedFingerprint = ComputeFingerprintFromRecordedStamps(
+                recorded,
+                recordedPacks,
+                sourceFingerprint,
+                targetFramework
+            )
+            if !string.Equals(storedFingerprint, expectedFingerprint, StringComparison.Ordinal) {
+                return nil
+            }
+            return BootstrappedProject(validated, validatedPacks)
         } catch (ex Exception) when IsRecoverable(ex) {
             return nil
+        }
+    }
+
+    /// Computes a content-based SHA-256 stamp for `data/FrameworkList.xml` under
+    /// [`packRoot`](paramref) so same-size, same-timestamp manifest replacements still
+    /// invalidate cached resolvers and cold-start caches (#6371).
+    internal func ComputeTargetingPackManifestStamp(packRoot string?) string {
+        if string.IsNullOrWhiteSpace(packRoot) {
+            return "empty"
+        }
+        try {
+            let manifestPath = Path.Combine(packRoot, "data", "FrameworkList.xml")
+            if !File.Exists(manifestPath) {
+                return "missing"
+            }
+            using let stream = File.OpenRead(manifestPath)
+            let hash = SHA256.HashData(stream)
+            return Convert.ToHexString(hash).ToLowerInvariant()
+        } catch (ex Exception) when IsRecoverable(ex) {
+            return "unreadable"
         }
     }
 
@@ -229,6 +317,7 @@ internal shared class ColdStartCache {
     /// null/empty when unavailable.
     /// @param targetFramework The project's target framework moniker, or null/empty when unknown.
     /// @param index The metadata index to persist.
+    /// @param targetingPacks The current ordered targeting-pack roots (may be null).
     internal func Save(
         projectFilePath string,
         assemblyName string,
@@ -236,7 +325,8 @@ internal shared class ColdStartCache {
         rspPath string?,
         sourceFingerprint string?,
         targetFramework string?,
-        index ReferenceMetadataIndex?
+        index ReferenceMetadataIndex?,
+        targetingPacks IReadOnlyList[string]? = nil
     ) {
         if Disabled || index == nil || string.IsNullOrEmpty(projectFilePath) {
             return
@@ -245,9 +335,10 @@ internal shared class ColdStartCache {
             let descriptorPath = DescriptorPath(projectFilePath, assemblyName)
             let descriptor = BuildDescriptor(
                 CacheBaseName(projectFilePath, assemblyName),
-                ComputeFingerprint(references, sourceFingerprint, targetFramework),
+                ComputeFingerprint(references, targetingPacks, sourceFingerprint, targetFramework),
                 ComputeIndexHash(index),
                 references,
+                targetingPacks,
                 rspPath,
                 sourceFingerprint,
                 targetFramework,
@@ -288,6 +379,28 @@ internal shared class ColdStartCache {
     // upgrade flips the hash.
     private func ComputeFingerprint(
         references IReadOnlyList[string]?,
+        targetingPacks IReadOnlyList[string]?,
+        sourceFingerprint string?,
+        targetFramework string?
+    ) string {
+        let refEntries = List[(string, string)]()
+        if references != nil {
+            for reference in references {
+                refEntries.Add((reference ?? string.Empty, FileStamp(reference)))
+            }
+        }
+        let packEntries = List[(string, string)]()
+        if targetingPacks != nil {
+            for pack in targetingPacks {
+                packEntries.Add((pack ?? string.Empty, ComputeTargetingPackManifestStamp(pack)))
+            }
+        }
+        return ComputeFingerprintFromRecordedStamps(refEntries, packEntries, sourceFingerprint, targetFramework)
+    }
+
+    private func ComputeFingerprintFromRecordedStamps(
+        references IReadOnlyList[(Path string, Stamp string)],
+        targetingPacks IReadOnlyList[(Path string, Stamp string)],
         sourceFingerprint string?,
         targetFramework string?
     ) string {
@@ -297,11 +410,13 @@ internal shared class ColdStartCache {
         sb.Append("indexFormat=").Append(ReferenceMetadataIndex.FormatVersion).Append('\n')
         sb.Append("tfm=").Append(targetFramework ?? string.Empty).Append('\n')
         sb.Append("sources=").Append(sourceFingerprint ?? string.Empty).Append('\n')
-        sb.Append("refCount=").Append(references?.Count ?? 0).Append('\n')
-        if references != nil {
-            for reference in references {
-                sb.Append(reference ?? string.Empty).Append('|').Append(FileStamp(reference)).Append('\n')
-            }
+        sb.Append("refCount=").Append(references.Count).Append('\n')
+        for (path, stamp) in references {
+            sb.Append(path).Append('|').Append(stamp).Append('\n')
+        }
+        sb.Append("targetingPackCount=").Append(targetingPacks.Count).Append('\n')
+        for (pack, stamp) in targetingPacks {
+            sb.Append(pack).Append('|').Append(stamp).Append('\n')
         }
         return Sha256Hex(Encoding.UTF8.GetBytes(sb.ToString()))
     }
@@ -343,6 +458,7 @@ internal shared class ColdStartCache {
         fingerprint string,
         indexSha256 string,
         references IReadOnlyList[string]?,
+        targetingPacks IReadOnlyList[string]?,
         rspPath string?,
         sourceFingerprint string?,
         targetFramework string?,
@@ -365,6 +481,7 @@ internal shared class ColdStartCache {
         sb.Append("rsp=").Append(rspPath ?? string.Empty).Append('\n')
         sb.Append("rspStamp=").Append(FileStamp(rspPath)).Append('\n')
         sb.Append("referenceCount=").Append(references?.Count ?? 0).Append('\n')
+        sb.Append("targetingPackCount=").Append(targetingPacks?.Count ?? 0).Append('\n')
         sb.Append("fingerprint=").Append(fingerprint).Append('\n')
         sb.Append("indexSha256=").Append(indexSha256).Append('\n')
         sb.Append('\n')
@@ -378,6 +495,14 @@ internal shared class ColdStartCache {
             }
         }
         sb.Append('\n')
+        sb.Append("[targetingPacks]\n")
+        sb.Append("# path|manifestSha256 — the resolved targeting-pack roots (ADR-0208 A5, #6371).\n")
+        if targetingPacks != nil {
+            for pack in targetingPacks {
+                sb.Append(pack ?? string.Empty).Append('|').Append(ComputeTargetingPackManifestStamp(pack)).Append('\n')
+            }
+        }
+        sb.Append('\n')
         // The metadata index is always last so its newline-delimited body runs to
         // end-of-file (the parser reads from its header to EOF).
         {
@@ -388,7 +513,7 @@ internal shared class ColdStartCache {
     }
 
     // Parses the descriptor's leading `key=value` header lines, stopping at the
-    // [references] / [metadataIndex] sections so it never walks the large index
+    // [references] / [targetingPacks] / [metadataIndex] sections so it never walks the large index
     // body. Section headers and comment lines are ignored; the keys we read
     // (version, fingerprint, indexSha256) are unique across the header sections.
     private func ParseHeaderFields(lines IReadOnlyList[string]) Dictionary[string, string] {
@@ -401,9 +526,10 @@ internal shared class ColdStartCache {
             if line[0] == '[' {
                 if string.Equals(line, "[references]", StringComparison.Ordinal) || string.Equals(
                     line,
-                    ReferenceMetadataIndex.SectionHeader,
+                    "[targetingPacks]",
                     StringComparison.Ordinal
-                ) {
+                ) ||
+                    string.Equals(line, ReferenceMetadataIndex.SectionHeader, StringComparison.Ordinal) {
                     break
                 }
                 continue
@@ -421,11 +547,18 @@ internal shared class ColdStartCache {
         return fields
     }
 
-    // Reads the `path|stamp` entries of the [references] section (between its
-    // header and the next `[` section). Comment and blank lines are skipped.
-    private func ParseReferenceSection(lines IReadOnlyList[string]) List[(Path string, Stamp string)] {
+    // Reads the `path|stamp` entries of a named `[section]` (between its
+    // header and the next `[` section). Comment and blank lines are skipped;
+    // any non-comment row without a `|` separator marks the section malformed.
+    private func ParsePairedSection(lines IReadOnlyList[string], sectionHeader string)(
+        SectionFound bool,
+        Entries List[(Path string, Stamp string)],
+        HasMalformedRow bool
+    ) {
         let result = List[(string, string)]()
+        var found = false
         var inSection = false
+        var malformed = false
         for raw in lines {
             let line string? = raw
             if line == nil {
@@ -433,7 +566,8 @@ internal shared class ColdStartCache {
             }
             let trimmed = line.Trim()
             if !inSection {
-                if string.Equals(trimmed, "[references]", StringComparison.Ordinal) {
+                if string.Equals(trimmed, sectionHeader, StringComparison.Ordinal) {
+                    found = true
                     inSection = true
                 }
                 continue
@@ -445,14 +579,15 @@ internal shared class ColdStartCache {
                 break
             }
             let bar = line.LastIndexOf('|')
-            if bar <= 0 {
+            if bar <= 0 || bar == line.Length - 1 {
+                malformed = true
                 continue
             }
             let path = line.Substring(0, bar)
             let stamp = line.Substring(bar + 1)
             result.Add((path, stamp))
         }
-        return result
+        return (found, result, malformed)
     }
 
     private func Sha256Hex(bytes[]uint8) string {

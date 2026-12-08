@@ -9,6 +9,8 @@ import System.Collections.Generic
 import System.Diagnostics.CodeAnalysis
 import System.IO
 import System.Linq
+import System.Reflection.Metadata
+import System.Reflection.PortableExecutable
 import GSharp.Core.CodeAnalysis.Compilation
 import GSharp.Core.CodeAnalysis.Execution
 import GSharp.Core.CodeAnalysis.Symbols
@@ -32,16 +34,19 @@ shared class Program {
                 Console.Error.WriteLine(UnknownUiMessage(envUi))
                 return 1
             }
-            return RunInteractive(List[string](), defaultUi)
+            return RunInteractive(List[string](), List[string](), defaultUi)
         }
         switch args[0] {
             case "--help", "-h", "/?" {
                 Console.WriteLine(
-                    "Usage: gsi [file.gs] [/r:<assembly> ...] [--ui <name>] [--engine <name>] [--help] [--version]"
+                    "Usage: gsi [file.gs] [/r:<assembly> ...] [/targetingpack:<dir> ...] [--ui <name>] [--engine <name>] [--help] [--version]"
                 )
                 Console.WriteLine("  file.gs                Run the given G# script and exit.")
                 Console.WriteLine("  /r:<file>              Reference an assembly (repeatable).")
                 Console.WriteLine("  /reference:<file>      Alias for /r: (also -r: and --reference:).")
+                Console.WriteLine(
+                    "  /targetingpack:<dir>   Targeting-pack root for framework effect trust (repeatable)."
+                )
                 Console.WriteLine("  --ui <name>            Interactive UI: 'sharptui' (default) or 'spectre'")
                 Console.WriteLine("                         (also via GSI_UI). Switch live with :ui.")
                 Console.WriteLine("  --engine <name>        Interactive engine: 'emit' (the default and only")
@@ -58,6 +63,7 @@ shared class Program {
             }
         }
         let references = List[string]()
+        let targetingPacks = List[string]()
         var scriptPath string? = nil
         var engineChoice string? = nil
         var uiChoice string? = nil
@@ -65,6 +71,14 @@ shared class Program {
             let arg = args[i]
             if TryParseReferenceSwitch(arg, out var referencePath) {
                 references.Add(referencePath)
+                continue
+            }
+            if TryParseTargetingPackSwitch(arg, out var targetingPackPath) {
+                if string.IsNullOrWhiteSpace(targetingPackPath) {
+                    Console.Error.WriteLine("/targetingpack requires a path: /targetingpack:<dir>.")
+                    return 1
+                }
+                targetingPacks.Add(targetingPackPath)
                 continue
             }
             if arg == "--engine" && i + 1 < args.Length {
@@ -105,13 +119,13 @@ shared class Program {
             return 1
         }
         if scriptPath == nil {
-            return RunInteractive(references, selectedUi)
+            return RunInteractive(references, targetingPacks, selectedUi)
         }
         if !File.Exists(scriptPath) {
             Console.Error.WriteLine("File not found: $scriptPath")
             return 1
         }
-        return RunScript(scriptPath, references)
+        return RunScript(scriptPath, references, targetingPacks)
     }
 
     /// Parses an interactive UI choice (`sharptui` default, or `spectre`).
@@ -186,13 +200,13 @@ shared class Program {
     /// Starts the interactive TUI on the emitted submission-chaining
     /// (cref:Engine.EmittedSessionEngine) (ADR-0156; the only
     /// interactive engine since Phase 3c deleted the tree-walking evaluator).
-    private func RunInteractive(references List[string], uiKind ReplUiKind) int32 {
+    private func RunInteractive(references List[string], targetingPacks List[string], uiKind ReplUiKind) int32 {
         if Console.IsInputRedirected || (uiKind == ReplUiKind.SharpTui && Console.IsOutputRedirected) {
             Console.Error.WriteLine("gsi requires an interactive terminal")
             return 1
         }
         let effectiveReferences = ReferenceResolver.ResolveDriverReferencePaths(references, SdkToolsDirectory())
-        return ReplHost.Run(EmittedSessionEngine(effectiveReferences), uiKind)
+        return ReplHost.Run(EmittedSessionEngine(effectiveReferences, targetingPacks), uiKind)
     }
 
     /// ADR-0156 Phase 1: script execution compiles with the real emitter into
@@ -200,14 +214,23 @@ shared class Program {
     /// of the tree-walking evaluator. The driver protocol is unchanged:
     /// diagnostics render to standard error, the program's output streams
     /// straight through, and its integer result is the exit code.
-    private func RunScript(scriptPath string, references List[string]) int32 {
+    private func RunScript(scriptPath string, references List[string], targetingPacks List[string]) int32 {
         let tree = SyntaxTree.Load(scriptPath)
         let effectiveReferences = ReferenceResolver.ResolveDriverReferencePaths(references, SdkToolsDirectory())
-        using let resolver = ReferenceResolver.WithRuntimeReferences(effectiveReferences)
+        let transitiveSiblings = ResolveTransitiveSiblingDependencies(references)
+        let runtimeReferences = effectiveReferences
+            .Concat(transitiveSiblings)
+            .Where((path string) -> !IsReferenceOrCoreAssembly(path))
+            .ToArray()
+        using let resolver = if targetingPacks.Count > 0 || RequiresMetadataLoader(references) {
+            ReferenceResolver.WithTargetingPackReferences(effectiveReferences, targetingPacks, transitiveSiblings)
+        } else {
+            ReferenceResolver.WithRuntimeReferences(effectiveReferences)
+        }
         let compilation = Compilation(resolver, tree)
         var result EmittedProgramResult
         try {
-            result = EmittedProgramHost.Run(compilation, effectiveReferences)
+            result = EmittedProgramHost.Run(compilation, runtimeReferences)
         } catch (ex Exception) when !(ex is OutOfMemoryException) && !(ex is StackOverflowException) {
             return ReportUnhandledException(ex)
         }
@@ -237,6 +260,36 @@ shared class Program {
     /// `/reference:<file>` (also accepted with a leading dash).
     private func TryParseReferenceSwitch(arg string, @NotNullWhen(true) out referencePath string?) bool {
         referencePath = nil
+        if !TrySplitSwitch(arg, out var name, out var value) {
+            return false
+        }
+        if !name.Equals("r", StringComparison.OrdinalIgnoreCase) && !name.Equals(
+            "reference",
+            StringComparison.OrdinalIgnoreCase
+        ) {
+            return false
+        }
+        referencePath = value
+        return true
+    }
+
+    /// Parses gsc-style targeting-pack switches: `/targetingpack:<dir>`
+    /// (also accepted with `-` or `--` and `:` or `=`).
+    private func TryParseTargetingPackSwitch(arg string, @NotNullWhen(true) out targetingPackPath string?) bool {
+        targetingPackPath = nil
+        if !TrySplitSwitch(arg, out var name, out var value) {
+            return false
+        }
+        if !name.Equals("targetingpack", StringComparison.OrdinalIgnoreCase) {
+            return false
+        }
+        targetingPackPath = value
+        return true
+    }
+
+    private func TrySplitSwitch(arg string, out name string, out value string) bool {
+        name = string.Empty
+        value = string.Empty
         if arg.Length < 2 || (arg[0] != '/' && arg[0] != '-') {
             return false
         }
@@ -251,14 +304,118 @@ shared class Program {
         if separator <= 0 {
             return false
         }
-        let name = body.Substring(0, separator)
-        if !name.Equals("r", StringComparison.OrdinalIgnoreCase) && !name.Equals(
-            "reference",
-            StringComparison.OrdinalIgnoreCase
-        ) {
+        name = body.Substring(0, separator)
+        value = body.Substring(separator + 1)
+        return true
+    }
+
+    // CoreLib and reference assemblies cannot load into a collectible runtime AssemblyLoadContext, so
+    // scripts supplying them must bind through MetadataLoadContext even without /targetingpack:.
+    private func RequiresMetadataLoader(references IReadOnlyList[string]) bool {
+        for path in references {
+            if IsReferenceOrCoreAssembly(path) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func IsReferenceOrCoreAssembly(path string) bool {
+        if string.IsNullOrWhiteSpace(path) || !File.Exists(path) {
             return false
         }
-        referencePath = body.Substring(separator + 1)
-        return true
+        try {
+            using let stream = File.OpenRead(path)
+            using let pe = PEReader(stream)
+            if !pe.HasMetadata {
+                return false
+            }
+            let reader = pe.GetMetadataReader()
+            if !reader.IsAssembly {
+                return false
+            }
+            let asmName = reader.GetString(reader.GetAssemblyDefinition().Name)
+            if string.Equals(asmName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) {
+                return true
+            }
+            for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
+                let attr = reader.GetCustomAttribute(handle)
+                var ns = string.Empty
+                var typeName = string.Empty
+                if attr.Constructor.Kind == HandleKind.MemberReference {
+                    let member = reader.GetMemberReference(cast[MemberReferenceHandle](attr.Constructor))
+                    if member.Parent.Kind == HandleKind.TypeReference {
+                        let typeRef = reader.GetTypeReference(cast[TypeReferenceHandle](member.Parent))
+                        ns = reader.GetString(typeRef.Namespace)
+                        typeName = reader.GetString(typeRef.Name)
+                    }
+                }
+                if ns == "System.Runtime.CompilerServices" && typeName == "ReferenceAssemblyAttribute" {
+                    return true
+                }
+            }
+        } catch (IOException) { } catch (BadImageFormatException) { } catch (UnauthorizedAccessException) { }
+        return false
+    }
+
+    // Probes sibling directories of explicit /r: assemblies for transitive metadata dependencies
+    // (including reference-assembly dependencies) independently of runtime-loadable filtering (#6371).
+    private func ResolveTransitiveSiblingDependencies(references IReadOnlyList[string]) IReadOnlyList[string] {
+        if references.Count == 0 {
+            return Array.Empty[string]()
+        }
+        let knownNames = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        let probeDirs = List[string]()
+        let seenDirs = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        let queue = Queue[string]()
+        let visitedPaths = HashSet[string](StringComparer.OrdinalIgnoreCase)
+        for path in references {
+            if string.IsNullOrWhiteSpace(path) || !File.Exists(path) {
+                continue
+            }
+            let fullPath = Path.GetFullPath(path)
+            let fileName = Path.GetFileNameWithoutExtension(fullPath)
+            if !string.IsNullOrEmpty(fileName) {
+                knownNames.Add(fileName)
+            }
+            if visitedPaths.Add(fullPath) {
+                queue.Enqueue(fullPath)
+            }
+            let dir = Path.GetDirectoryName(fullPath)
+            if !string.IsNullOrEmpty(dir) && seenDirs.Add(dir) {
+                probeDirs.Add(dir)
+            }
+        }
+        let siblings = List[string]()
+        while queue.Count > 0 {
+            let current = queue.Dequeue()
+            try {
+                using let stream = File.OpenRead(current)
+                using let pe = PEReader(stream)
+                if !pe.HasMetadata {
+                    continue
+                }
+                let reader = pe.GetMetadataReader()
+                for refHandle in reader.AssemblyReferences {
+                    let refName = reader.GetString(reader.GetAssemblyReference(refHandle).Name)
+                    if string.IsNullOrEmpty(refName) || knownNames.Contains(refName) {
+                        continue
+                    }
+                    for dir in probeDirs {
+                        let candidate = Path.Combine(dir, refName + ".dll")
+                        if File.Exists(candidate) {
+                            let fullCandidate = Path.GetFullPath(candidate)
+                            knownNames.Add(refName)
+                            if visitedPaths.Add(fullCandidate) {
+                                siblings.Add(fullCandidate)
+                                queue.Enqueue(fullCandidate)
+                            }
+                            break
+                        }
+                    }
+                }
+            } catch (IOException) { } catch (BadImageFormatException) { } catch (UnauthorizedAccessException) { }
+        }
+        return siblings
     }
 }

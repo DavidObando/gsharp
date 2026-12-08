@@ -2000,6 +2000,7 @@ class LspServer : IDisposable {
                     existing.ProjectReferences = rediscovered.ProjectReferences
                     existing.ReferenceSourcePath = rediscovered.ReferenceSourcePath
                     existing.References = rediscovered.References
+                    existing.TargetingPacks = rediscovered.TargetingPacks
                     for source in rediscovered.SourceFiles {
                         if !existing.ContainsFile(source) {
                             if this.workspaceState.TryGetOpenBuffer(source, out var text) {
