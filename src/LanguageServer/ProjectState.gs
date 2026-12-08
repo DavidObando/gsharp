@@ -1111,7 +1111,8 @@ open class ProjectState {
         var effectiveReferences = references
         var effectiveTargetingPacks = targetingPacks
         var usedBootstrappedPacks = false
-        if effectiveReferences.Count == 0 {
+        let hasResponseFile = !string.IsNullOrEmpty(referenceSourcePath) && File.Exists(referenceSourcePath)
+        if effectiveReferences.Count == 0 && effectiveTargetingPacks.Count == 0 && !hasResponseFile {
             // ADR-0107: no `.rsp` (fresh clone, or after `dotnet clean` — the
             // `.rsp` lives in the gitignored `obj/`). Try to bootstrap the
             // reference set and targeting packs from a previously-written `.lscache`
@@ -1120,7 +1121,7 @@ open class ProjectState {
             let bootstrapped = ColdStartCache.TryBootstrapProject(ProjectFilePath, AssemblyName ?? string.Empty)
             if bootstrapped != nil && bootstrapped.References.Count > 0 {
                 effectiveReferences = bootstrapped.References
-                if effectiveTargetingPacks.Count == 0 && bootstrapped.TargetingPacks.Count > 0 {
+                if bootstrapped.TargetingPacks.Count > 0 {
                     effectiveTargetingPacks = bootstrapped.TargetingPacks
                     usedBootstrappedPacks = true
                 }

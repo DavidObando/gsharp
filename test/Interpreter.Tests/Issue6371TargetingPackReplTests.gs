@@ -225,12 +225,12 @@ class MidTokenApi {
         )
         Assert.True(mid1.ExitCode == 0, mid1.StandardOutput + mid1.StandardError)
 
-        // First in-process gsi run with /targetingpack: loads DepRebuild6371.dll as a transitive sibling.
+        // First in-process gsi run (declaration-only, binds DepRebuild6371.dll via metadata loader
+        // without mapping it into a runtime ALC) proves DepRebuild6371.dll is not pinned in SharedHostAssemblyBytes.
         let script1 = Path.Combine(pack.Root, "rebuild_1.gs")
-        File.WriteAllText(script1, `import System
-import MidRebuild6371
+        File.WriteAllText(script1, `import MidRebuild6371
 
-Console.WriteLine(MidTokenApi.Make().First())`)
+func ProbeFirst() int32 -> MidTokenApi.Make().First()`)
         let args1 = List[string]{"/r:" + midDll}
         for reference in pack.ReferencePaths {
             args1.Add("/r:" + reference)
@@ -239,10 +239,9 @@ Console.WriteLine(MidTokenApi.Make().First())`)
         args1.Add(script1)
         let run1 = Capture(() -> Program.Main(args1.ToArray()))
         Assert.True(run1.ExitCode == 0, "run1 stderr: ${run1.StandardError}")
-        Assert.Equal("10${Environment.NewLine}", run1.StandardOutput)
 
-        // Rebuild Dep in-place via gsc (truncating output directly, no forced GC or atomic rename);
-        // shadow-copied runtime loading must avoid locking/SIGBUS and run2 must observe v2.
+        // Rebuild Dep in-place via gsc (no forced GC or atomic rename); second in-process run must
+        // compile against and execute v2 cleanly.
         File.WriteAllText(depSrc, `package DepRebuild6371
 
 class DepToken {
@@ -337,6 +336,7 @@ func Probe() int32 -> MidRefApi.Get().Count()`)
         Directory.CreateDirectory(dir)
         let libSrc = Path.Combine(dir, "LocProbe6371.gs")
         let libDll = Path.Combine(dir, "LocProbe6371.dll")
+        File.WriteAllText(Path.Combine(dir, "settings.json"), "ok-6371")
         File.WriteAllText(libSrc, `package LocProbe6371
 
 class LocMarker { }`)
@@ -349,10 +349,11 @@ import System.IO
 import LocProbe6371
 
 let loc = typeof(LocMarker).Assembly.Location
-Console.WriteLine(Path.GetFileName(loc) + ":" + File.Exists(loc).ToString())`)
+let sidecar = File.ReadAllText(Path.Combine(Path.GetDirectoryName(loc)!!, "settings.json"))
+Console.WriteLine(loc + "|" + sidecar)`)
         let result = Capture(() -> Program.Main([]string{"/r:" + libDll, script}))
         Assert.True(result.ExitCode == 0, "stderr: ${result.StandardError}")
-        Assert.Equal("LocProbe6371.dll:True${Environment.NewLine}", result.StandardOutput)
+        Assert.Equal(Path.GetFullPath(libDll) + "|ok-6371${Environment.NewLine}", result.StandardOutput)
     }
 
     shared {

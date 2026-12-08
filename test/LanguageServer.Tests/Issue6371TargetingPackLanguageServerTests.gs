@@ -250,6 +250,25 @@ open class Issue6371TargetingPackLanguageServerTests {
     }
 
     @Fact
+    func ProjectState_WarmCacheThenPackOnlyRsp_DoesNotInheritStaleCachedReferences() {
+        using let pack = Issue6365TargetingPackFixture()
+        let (projectPath, _, rspPath) = CreateProjectWithRsp(pack, includeTargetingPack: true)
+        let projectDir = Path.GetDirectoryName(projectPath)!!
+
+        // Warm .lscache with the full reference + targeting-pack .rsp.
+        let workspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(workspace, projectDir)
+        let project = workspace.GetProject(projectPath)!!
+        Assert.DoesNotContain(project.GetCompilation().GetDiagnostics(), (d CoreDiagnostic) -> d.IsError)
+
+        // Rewrite the existing .rsp to keep only /targetingpack: (removing all /r: lines).
+        // ProjectState must NOT bootstrap stale references back out of .lscache.
+        File.WriteAllLines(rspPath, []string{"\"/targetingpack:" + pack.PackRoot + "\""})
+        File.SetLastWriteTimeUtc(rspPath, DateTime.UtcNow.AddSeconds(2.0))
+        AssertNarrowingLost(project.GetCompilation().GetDiagnostics().ToArray())
+    }
+
+    @Fact
     func ColdStartCache_ReloadAfterClean_RestoresTargetingPackTrust() {
         using let pack = Issue6365TargetingPackFixture()
         let (projectPath, _, _) = CreateProjectWithRsp(pack, includeTargetingPack: true)
