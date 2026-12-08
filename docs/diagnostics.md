@@ -1450,7 +1450,7 @@ nesting depth.
 | GS0313 | Warning | Non-exhaustive `switch` over a sealed-hierarchy base or discriminated-union enum. |
 | GS0316 | Retired | Retired: the concurrency syntax (`go`, `chan[T]`, `<-`, `select`) is part of the language and no longer gated behind `import Gsharp.Extensions.Go`. |
 | GS0317 | Retired | Retired: `len`, `cap`, `append`, and `delete` are no longer built-ins, so there is no import gate to miss; a call to one reports GS0566 naming the member replacement. |
-| GS0330 | Error | An event is declared inside an interface `shared` block; interface static events are not supported. |
+| GS0330 | Error | An unsupported member (such as an `init` block or `event`) is declared inside an interface `shared` block; only `func`, `prop`, `var`, `let`, and `const` members are allowed. |
 | GS0331 | Error | `<Kind> '<C>' does not implement static-virtual interface method '<I>.<Name>', and the interface provides no default body.` |
 | GS0332 | Error | `<Kind> '<C>' declares instance method '<Name>' but interface '<I>.<Name>' is static-virtual; declare it inside a 'shared { … }' block.` |
 | GS0333 | Error | A constrained static access through a type parameter either is not a member name or names no static-virtual member on any interface constraint. |
