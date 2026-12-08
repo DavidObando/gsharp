@@ -324,6 +324,24 @@ partial class CSharpToGSharpTranslator {
                                 type,
                                 this.context.GetDeclaredSymbol(declarator)
                             )
+                            if type != nil &&
+                                declaredType != nil &&
+                                declarator.Initializer?.Value is {} explicitInit &&
+                                SymbolEqualityComparer.Default.Equals(
+                                declaredType,
+                                this.context.GetTypeInfo(explicitInit).Type
+                            ) &&
+                                this.ObliviousValuePositions(explicitInit) is {} explicitInitPositions &&
+                                explicitInitPositions.Nullable.Count > 0 {
+                                let nestedPositions = HashSet[string](
+                                    explicitInitPositions.Nullable,
+                                    System.StringComparer.Ordinal
+                                )
+                                nestedPositions.Remove("")
+                                if nestedPositions.Count > 0 {
+                                    type = PromoteNestedPositions(type, declaredType, nestedPositions, "")
+                                }
+                            }
                         }
                         // Issue #1072: a non-nullable reference/array local that is
                         // null-checked or null-assigned in its scope is really nullable.
@@ -391,9 +409,29 @@ partial class CSharpToGSharpTranslator {
                     // documents — structurally equivalent delegates are not
                     // interchangeable — and falls through to Map unchanged for
                     // every non-delegate type, so only this shape moves.
-                    type = MakeNullable(
-                        this.MapInferredLocalDeclarationType(inferredLocal, declaration!!.Type.GetLocation())
+                    var inferredBaseType = this.MapInferredLocalDeclarationType(
+                        inferredLocal,
+                        declaration!!.Type.GetLocation()
                     )
+                    let initPositions = this.ObliviousValuePositions(declarator.Initializer!!.Value)
+                    if inferredBaseType != nil && initPositions != nil && initPositions.Nullable.Count > 0 {
+                        let nestedPositions = HashSet[string](initPositions.Nullable, System.StringComparer.Ordinal)
+                        nestedPositions.Remove("")
+                        if nestedPositions.Count > 0 {
+                            let storedInitType ITypeSymbol = this
+                                .context
+                                .GetTypeInfo(declarator.Initializer!!.Value)
+                                .Type ??
+                                inferredLocal.Type
+                            inferredBaseType = PromoteNestedPositions(
+                                inferredBaseType,
+                                storedInitType,
+                                nestedPositions,
+                                ""
+                            )
+                        }
+                    }
+                    type = MakeNullable(inferredBaseType)
                 } else if initializer != nil &&
                     (
                     (

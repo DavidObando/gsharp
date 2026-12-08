@@ -5389,20 +5389,21 @@ partial class CSharpToGSharpTranslator {
                             if destination is ILocalSymbol {
                                 assignedLocals.Add(destination)
                             }
-                            if assignment.Left is ElementAccessExpressionSyntax && !model.GetNullableContext(
-                                assignment.SpanStart
-                            )
-                                .HasFlag(NullableContext.AnnotationsEnabled) {
-                                let (arrStorage, arrDepth) = ObliviousNullabilityAnalyzer.RefArrayStorage(
-                                    assignment.Left,
+                            if assignment.Left is ElementAccessExpressionSyntax elemAccessLeft &&
+                                !model.GetNullableContext(assignment.SpanStart).HasFlag(
+                                NullableContext.AnnotationsEnabled
+                            ) {
+                                let containerParam IParameterSymbol? = SingleArgRefContainerParamFromElementAccess(
+                                    elemAccessLeft,
                                     model
                                 )
-                                if arrDepth == 1 &&
-                                    arrStorage is IParameterSymbol arrParam &&
-                                    arrParam.Type is IArrayTypeSymbol{Rank: 1, ElementType: {IsReferenceType: true}} &&
-                                    IsObliviousContainerStorageCandidate(UnreducedDefinition(arrParam), compilation) &&
-                                    seenElementAssignedArrayParams.Add(UnreducedDefinition(arrParam)) {
-                                    elementAssignedArrayParams.Add(arrParam)
+                                if containerParam != nil &&
+                                    IsObliviousContainerStorageCandidate(
+                                    UnreducedDefinition(containerParam),
+                                    compilation
+                                ) &&
+                                    seenElementAssignedArrayParams.Add(UnreducedDefinition(containerParam)) {
+                                    elementAssignedArrayParams.Add(containerParam)
                                 }
                             }
                             edges.Add((destination, assignment.Right, model, "", 0))
@@ -5692,19 +5693,25 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
             }
-            for arrayParam in elementAssignedArrayParams {
-                let unreducedParam = UnreducedDefinition(arrayParam)
+            for containerParam in elementAssignedArrayParams {
+                let unreducedParam = UnreducedDefinition(containerParam)
                 let key ISymbol? = SignatureKey(flow, unreducedParam, compilation)
                 if IsFrozenContainerPosition(flow.FrozenContainers, unreducedParam, "0") ||
                     (key != nil && IsFrozenContainerPosition(flow.FrozenContainers, key, "0")) {
                     continue
                 }
+                let hasElementWrite = if containerParam.Type is IArrayTypeSymbol {
+                    this.ElementWrittenMaybeNil(containerParam, "0", checkRefStorage: false)
+                } else {
+                    this.ContainerParameterElementWrittenMaybeNil(containerParam)
+                }
                 if (
                     covariantExemptArrays.Contains(unreducedParam) || this.ArrayParameterHasDirectNullWriteOrNullCheck(
-                        arrayParam
+                        containerParam
                     )
                 ) &&
-                    this.ElementWrittenMaybeNil(arrayParam, "0", checkRefStorage: false) && key != nil {
+                    hasElementWrite &&
+                    key != nil {
                     let seeded = ObliviousPositionSet()
                     seeded.Nullable.Add("0")
                     AddDeclaredPositions(flow, key, StorageType(key), seeded)
@@ -6219,6 +6226,65 @@ partial class CSharpToGSharpTranslator {
             return scratchMapper.GetMergedAnonymousPropertyTypes(anonymousType, related, creation.GetLocation())
         }
 
+        private func SingleArgRefContainerParamFromElementAccess(
+            elementAccess ElementAccessExpressionSyntax,
+            model SemanticModel
+        ) IParameterSymbol? {
+            let (arrStorage, arrDepth) = ObliviousNullabilityAnalyzer.RefArrayStorage(elementAccess, model)
+            if arrDepth == 1 &&
+                arrStorage is IParameterSymbol arrParam &&
+                arrParam.Type is IArrayTypeSymbol{Rank: 1, ElementType: {IsReferenceType: true}} {
+                return arrParam
+            }
+            if Unparenthesize(elementAccess.Expression) is {} receiver && model.GetSymbolInfo(receiver)
+                .Symbol is IParameterSymbol containerParam &&
+                containerParam.Type is INamedTypeSymbol{IsReferenceType: true, TypeArguments: {Length: 1}} namedType &&
+                namedType.TypeArguments[0].IsReferenceType {
+                return containerParam
+            }
+            return nil
+        }
+
+        private func ContainerParameterElementWrittenMaybeNil(containerParam IParameterSymbol) bool {
+            let scope_ SyntaxNode? = this.GetNullabilityScope(containerParam)
+            if scope_ == nil {
+                return false
+            }
+            using let _ = this.context.UseSemanticModelFor(scope_.SyntaxTree)
+            let model = this.context.SemanticModel
+            for assignment in scope_.DescendantNodes().OfType[AssignmentExpressionSyntax]() {
+                if !assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) ||
+                    assignment.Left is not ElementAccessExpressionSyntax elemAccess ||
+                    model.GetNullableContext(assignment.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) {
+                    continue
+                }
+                let targetParam = SingleArgRefContainerParamFromElementAccess(elemAccess, model)
+                if !SymbolEqualityComparer.Default.Equals(targetParam, containerParam) {
+                    continue
+                }
+                if IsNullOrSuppressedNull(assignment.Right) {
+                    return true
+                }
+                if model
+                    .GetTypeInfo(assignment.Right)
+                    .Nullability
+                    .FlowState != Microsoft
+                    .CodeAnalysis
+                    .NullableFlowState
+                    .NotNull &&
+                    !this.IsGSharpFlowNarrowedLocal(assignment.Right) &&
+                    (
+                    this.IsNullableInitializer(assignment.Right) || this.ShouldPromoteToNullableReference(
+                        model.GetSymbolInfo(assignment.Right).Symbol,
+                        checkRefStorage: false
+                    )
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
         private func ArrayParameterHasDirectNullWriteOrNullCheck(arrayParam IParameterSymbol) bool {
             let scope_ SyntaxNode? = this.GetNullabilityScope(arrayParam)
             if scope_ == nil {
@@ -6230,10 +6296,10 @@ partial class CSharpToGSharpTranslator {
                 if node is AssignmentExpressionSyntax assignment && assignment.IsKind(
                     SyntaxKind.SimpleAssignmentExpression
                 ) &&
-                    assignment.Left is ElementAccessExpressionSyntax &&
+                    assignment.Left is ElementAccessExpressionSyntax elemAssign &&
                     IsNullOrSuppressedNull(assignment.Right) {
-                    let (storage, depth) = ObliviousNullabilityAnalyzer.RefArrayStorage(assignment.Left, model)
-                    if depth == 1 && SymbolEqualityComparer.Default.Equals(storage, arrayParam) {
+                    let targetParam = SingleArgRefContainerParamFromElementAccess(elemAssign, model)
+                    if SymbolEqualityComparer.Default.Equals(targetParam, arrayParam) {
                         return true
                     }
                 } else if node is BinaryExpressionSyntax binary &&
@@ -6245,16 +6311,16 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         default(ExpressionSyntax?)
                     }
-                    if checkedExpr is ElementAccessExpressionSyntax {
-                        let (storage, depth) = ObliviousNullabilityAnalyzer.RefArrayStorage(checkedExpr, model)
-                        if depth == 1 && SymbolEqualityComparer.Default.Equals(storage, arrayParam) {
+                    if checkedExpr is ElementAccessExpressionSyntax elemBin {
+                        let targetParam = SingleArgRefContainerParamFromElementAccess(elemBin, model)
+                        if SymbolEqualityComparer.Default.Equals(targetParam, arrayParam) {
                             return true
                         }
                     }
                 } else if node is IsPatternExpressionSyntax isPattern &&
                     Unparenthesize(isPattern.Expression) is ElementAccessExpressionSyntax elemAccess {
-                    let (storage, depth) = ObliviousNullabilityAnalyzer.RefArrayStorage(elemAccess, model)
-                    if depth == 1 && SymbolEqualityComparer.Default.Equals(storage, arrayParam) {
+                    let targetParam = SingleArgRefContainerParamFromElementAccess(elemAccess, model)
+                    if SymbolEqualityComparer.Default.Equals(targetParam, arrayParam) {
                         return true
                     }
                 }
@@ -6296,15 +6362,25 @@ partial class CSharpToGSharpTranslator {
                 if !IsObliviousContainerStorageCandidate(destUnreduced, compilation) {
                     let destNamed = cast[INamedTypeSymbol](destType)
                     let destElem = destNamed.TypeArguments[0]
-                    // Do not freeze a 1D reference-element array solely for an external
-                    // covariant sequence consumer (`IEnumerable<T>`, `IReadOnlyCollection<T>`,
-                    // `IReadOnlyList<T>`): `TryBridgeObliviousNullableSequenceArgument`
-                    // bridges `[]T?` zero-copy via `Unsafe.As[[]T]` at that call site so
-                    // early-return null paths and element writes before a guard never get
-                    // forced into throwing `!!` assertions.
-                    if srcIsArray &&
-                        srcType is IArrayTypeSymbol{ElementType: {IsReferenceType: true}} &&
-                        IsCovariantOneArgReferenceSequence(destType) {
+                    // Do not freeze a reference-type single-element container (`[]T`,
+                    // `List<T>`, `IReadOnlyList<T>`, `IEnumerable<T>`, etc., with
+                    // reference-type `T`) solely for an external covariant sequence
+                    // consumer (`IEnumerable<T>`, `IReadOnlyCollection<T>`,
+                    // `IReadOnlyList<T>`): CLR erases reference-type element
+                    // nullability so `TryBridgeObliviousNullableSequenceArgument`
+                    // bridges zero-copy via `Unsafe.As` at that call site without
+                    // discarding nullable-element evidence or asserting `!!`.
+                    // Value-type containers such as `ImmutableArray<T>` remain frozen.
+                    let srcIsRefSingleElemContainer = srcType != nil &&
+                        srcType.IsReferenceType &&
+                        (
+                        (srcIsArray && srcType is IArrayTypeSymbol{ElementType: {IsReferenceType: true}}) ||
+                            (
+                            srcType is INamedTypeSymbol{TypeArguments: {Length: 1}} srcNamed &&
+                                srcNamed.TypeArguments[0].IsReferenceType
+                        )
+                    )
+                    if srcIsRefSingleElemContainer && IsCovariantOneArgReferenceSequence(destType) {
                         covariantExemptArrays.Add(srcUnreduced)
                         continue
                     }

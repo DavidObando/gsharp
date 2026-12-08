@@ -538,18 +538,6 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return false
             }
-            if needsMaterializedArray &&
-                targetParameter != nil &&
-                IsObliviousContainerStorageCandidate(UnreducedDefinition(targetParameter), this.context.Compilation) {
-                let flow = this.ObliviousContainerFlowState()
-                let unreducedTarget = UnreducedDefinition(targetParameter)
-                let targetSigKey ISymbol? = SignatureKey(flow, unreducedTarget, this.context.Compilation)
-                let targetFrozen = IsFrozenContainerPosition(flow.FrozenContainers, unreducedTarget, "0") ||
-                    (targetSigKey != nil && IsFrozenContainerPosition(flow.FrozenContainers, targetSigKey, "0"))
-                if !targetFrozen {
-                    return false
-                }
-            }
             if targetParameter != nil && this.ObliviousContainerPositions(targetParameter)?.Contains("0") == true {
                 return false
             }
@@ -635,6 +623,67 @@ partial class CSharpToGSharpTranslator {
                     targetElementType
                 )
                 return true
+            }
+            // Shape 1b: oblivious widened reference-type sequence container (`List[T?]`,
+            // `IReadOnlyList[T?]`, `IEnumerable[T?]`, etc. — strictly reference types,
+            // never value-type containers like `ImmutableArray<T>`) passed to a non-null
+            // covariant sequence parameter (`IEnumerable[T]`, `IReadOnlyCollection[T]`,
+            // `IReadOnlyList[T]`). CLR erases reference-type element nullability so
+            // `Unsafe.As[TargetSequence]` bridges zero-copy while preserving reference
+            // identity and null elements without eager `!!` assertions.
+            if this.context.GetTypeInfo(argExpr).Type is INamedTypeSymbol argNamed &&
+                argNamed.IsReferenceType &&
+                !(
+                !needsMaterializedArray &&
+                    argExpr is InvocationExpressionSyntax whereCandidate &&
+                    this.IsNullExcludingWhereOverNullableSequence(whereCandidate, out _)
+            ) &&
+                (
+                this.ObliviousValuePositions(argExpr)?.Nullable.Contains("0") == true ||
+                    (
+                    this.context.GetSymbolInfo(argExpr).Symbol is {} argSymbol && this.ObliviousContainerPositions(
+                        argSymbol
+                    )
+                        ?.Contains("0") == true
+                )
+            ) &&
+                targetType is INamedTypeSymbol targetNamed &&
+                this
+                .context
+                .Compilation
+                .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeSeqType {
+                let nonNullTargetNamed = targetNamed.OriginalDefinition.Construct(
+                    targetElementType!!.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated)
+                )
+                let mappedTarget GTypeReference? = this.typeMapper.Map(
+                    nonNullTargetNamed,
+                    this.context,
+                    argument.GetLocation()
+                )
+                if mappedTarget != nil {
+                    let unsafeReceiver = this.StaticQualifierReceiver(unsafeSeqType, argument.Expression.GetLocation())
+                    let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(
+                        targetType,
+                        targetParameter,
+                        argument.Expression
+                    )
+                    let rawExpr = if targetAllowsOuterNil {
+                        this.TranslateExpression(argument.Expression)
+                    } else {
+                        this.TranslateReceiverWithNullForgiveness(argument.Expression)
+                    }
+                    let bridgeTargetRef GTypeReference = if targetAllowsOuterNil {
+                        MakeNullable(mappedTarget)!!
+                    } else {
+                        mappedTarget
+                    }
+                    translated = InvocationExpression(
+                        MemberAccessExpression(unsafeReceiver, "As"),
+                        []GExpression{rawExpr!!},
+                        []GTypeReference{bridgeTargetRef}
+                    )
+                    return true
+                }
             }
             // Shape 2: `source.Where(p => <null-excluding predicate>)` over an oblivious
             // nullable-element sequence passed to a non-null `IEnumerable[T]` parameter.

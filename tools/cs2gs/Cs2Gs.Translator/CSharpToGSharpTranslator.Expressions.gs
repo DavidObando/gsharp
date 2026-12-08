@@ -9871,11 +9871,7 @@ partial class CSharpToGSharpTranslator {
             if !this.IsObliviousCompilation() || value == nil || translated == nil {
                 return translated
             }
-            if UnwrapTranslatedValue(translated) is ArrayLiteralExpression ||
-                UnwrapTranslatedValue(translated) is InvocationExpression{
-                Target: MemberAccessExpression{MemberName: "As"},
-                TypeArguments: {Count: 1}
-            } {
+            if UnwrapTranslatedValue(translated) is ArrayLiteralExpression {
                 return translated
             }
             let unwrapped = Unparenthesize(value)
@@ -9941,6 +9937,9 @@ partial class CSharpToGSharpTranslator {
             if targetArrayRef == nil || targetArrayRef.Rank != 1 || !targetArrayRef.ElementType.IsNullable {
                 return translated
             }
+            if IsExistingUnsafeAsArrayBridge(UnwrapTranslatedValue(translated), targetArrayRef) {
+                return translated
+            }
             let unsafeType = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
             if unsafeType == nil {
                 return translated
@@ -9951,6 +9950,35 @@ partial class CSharpToGSharpTranslator {
                 []GExpression{translated},
                 []GTypeReference{targetArrayRef}
             )
+        }
+
+        private func IsExistingUnsafeAsArrayBridge(expression GExpression?, expectedTarget ArrayTypeReference) bool {
+            if expression is InvocationExpression{
+                Target: MemberAccessExpression{MemberName: "As", Target: {} receiver},
+                TypeArguments: {Count: 1} typeArgs
+            } {
+                if !IsUnsafeTypeReceiverExpression(receiver) {
+                    return false
+                }
+                return typeArgs[0] is ArrayTypeReference existingArr &&
+                    existingArr.Rank == expectedTarget.Rank &&
+                    existingArr.IsNullable == expectedTarget.IsNullable &&
+                    existingArr.ElementType.IsNullable == expectedTarget.ElementType.IsNullable
+            }
+            return false
+        }
+
+        private func IsUnsafeTypeReceiverExpression(receiver GExpression) bool {
+            if receiver is IdentifierExpression{Name: "Unsafe"} {
+                return true
+            }
+            return receiver is MemberAccessExpression{
+                MemberName: "Unsafe",
+                Target: MemberAccessExpression{
+                    MemberName: "CompilerServices",
+                    Target: MemberAccessExpression{MemberName: "Runtime", Target: IdentifierExpression{Name: "System"}}
+                }
+            }
         }
 
         private var widenedImplicitArrayLocalCache Dictionary[

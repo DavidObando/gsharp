@@ -1450,6 +1450,162 @@ namespace ObliviousOuterNull6427
     }
 
     @Fact
+    func ListSelectMissingAndElementWriteToExternalReadOnlyList_PreservesNullAndIdentity() {
+        const externalSource = `#nullable enable
+using System.Collections.Generic;
+
+namespace ExtListRo6427
+{
+    public static class External
+    {
+        public static int Count(IReadOnlyList<string> items) => items.Count;
+        public static bool SameIdentity(IReadOnlyList<string> items, object original) => ReferenceEquals(items, original);
+    }
+}
+`
+        const appSource = `using System;
+using System.Collections.Generic;
+using System.Linq;
+using ExtListRo6427;
+
+namespace ListExtRo6427
+{
+    public static class Runner
+    {
+        private static string Missing(string s) => s == "none" ? null : s;
+        private static string MissingNoArg() => null;
+
+        private static string SelectFlow(string[] inputs)
+        {
+            List<string> xs = inputs.Select(Missing).ToList();
+            return External.Count(xs) + ":" + External.SameIdentity(xs, xs);
+        }
+
+        private static int WriteBeforeGuard(List<string> xs, bool writeNull)
+        {
+            if (writeNull)
+            {
+                xs[0] = MissingNoArg();
+            }
+            if (xs[0] == null)
+            {
+                return xs.Count;
+            }
+            return External.Count(xs);
+        }
+
+        public static string Run()
+        {
+            var a = new List<string> { "x", "y" };
+            var b = new List<string> { "x", "y", "z" };
+            return SelectFlow(new[] { "none", "ok" }) + "|" +
+                WriteBeforeGuard(a, true) + "|" +
+                WriteBeforeGuard(b, false);
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtListRo6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "ListExtRo6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-list-ext-ro", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "ExtListRo6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "ListExtRo6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("2:True|2|3", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func AnnotatedMetadataAsMethod_StillBridgesToWidenedArrayLocal() {
+        const externalSource = `#nullable enable
+namespace ExtAsMethod6427
+{
+    public static class External
+    {
+        public static string[] As<T>() => new[] { "a", "b" };
+    }
+}
+`
+        const appSource = `using System;
+using ExtAsMethod6427;
+
+namespace CallerAsMethod6427
+{
+    public static class Runner
+    {
+        private static string Missing() => null;
+
+        private static bool MutateAndCheckIdentity(string[] xs, object original)
+        {
+            xs[0] = Missing();
+            return xs[0] == null && ReferenceEquals(xs, original);
+        }
+
+        public static string Run()
+        {
+            var arr = External.As<int>();
+            arr = External.As<int>();
+            var same = MutateAndCheckIdentity(arr, arr);
+            return same + "|" + (arr[0] == null);
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtAsMethod6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "CallerAsMethod6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-ext-as", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "ExtAsMethod6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CallerAsMethod6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("True|True", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
     func CollectionExpressionConditionalArmWithNullableElementAndSpread_PreservesNullWithoutThrowing() {
         const source = `using System;
 
