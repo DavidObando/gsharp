@@ -695,7 +695,11 @@ class WorkflowTests(unittest.TestCase):
                       job(text, "build"))
         self.assertIn('bash build/artifact-manifest.sh write "$RUNNER_TEMP/test-build-outputs"',
                       job(text, "test-partition"))
+        self.assertIn('bash build/artifact-manifest.sh write "$RUNNER_TEMP/test-build-outputs-csharp"',
+                      job(text, "test-partition"))
         self.assertIn('bash build/artifact-manifest.sh verify "$RUNNER_TEMP/test-build-outputs"', job(text, "tests"))
+        self.assertIn('bash build/artifact-manifest.sh verify "$RUNNER_TEMP/test-build-outputs-csharp"',
+                      job(text, "tests"))
         self.assertIn("bash build/artifact-manifest.sh verify ./nupkgs-smoke --require-r2r-packages",
                       job(text, "r2r-compiler-smoke"))
         self.assertIn("bash build/artifact-manifest.sh verify ./.nugs --require-r2r-packages",
@@ -703,6 +707,29 @@ class WorkflowTests(unittest.TestCase):
         for name in ("publish-verify", "publish-github-release", "publish-nuget-compiler", "publish-nuget-sdk"):
             self.assertIn("bash build/artifact-manifest.sh verify ./nupkgs --require-r2r-packages",
                           job(text, name), name)
+
+    def test_test_build_outputs_excludes_pack_staging_and_isolates_csharp_artifact(self):
+        text = (ROOT / ".github/workflows/build.yml").read_text()
+        partition_block = job(text, "test-partition")
+        tests_block = job(text, "tests")
+        runtime_async_block = job(text, "runtime-async-conformance")
+        for exclusion in (
+            "--exclude='out/obj/Gsharp.NET.Sdk.Compiler/Release/compiler-rid*'",
+            "--exclude='out/obj/Gsharp.NET.Sdk/Release/*-staging*'",
+            "--exclude='out/obj/Gsharp.NET.Sdk/Release/*-publish'",
+            "--exclude='out/obj/*/Release/sdk-publish'",
+            "--exclude='out/bin/Release/*/publish'",
+        ):
+            self.assertEqual(partition_block.count(exclusion), 2, exclusion)
+        self.assertIn("name: test-build-outputs-csharp", partition_block)
+        self.assertIn("if-no-files-found: error", partition_block)
+        download_csharp = re.search(
+            r"      - name: Download built C# test outputs\n(.*?)(?=^      -|\Z)",
+            tests_block, re.M | re.S)
+        self.assertIsNotNone(download_csharp)
+        self.assertIn("if: contains(matrix.project, 'Cs2Gs.Tests')", download_csharp.group(0))
+        self.assertIn("name: test-build-outputs-csharp", download_csharp.group(0))
+        self.assertNotIn("test-build-outputs-csharp", runtime_async_block)
 
 
 class RulesTests(unittest.TestCase):

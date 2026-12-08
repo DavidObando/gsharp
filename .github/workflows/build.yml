@@ -300,7 +300,7 @@ jobs:
       # (docs/self-migration-cutover.md, "Source-inspection tests need the
       # final C# tree"), so the Cs2Gs.Tests shards check out the final C# commit
       # beside the workspace and restore its packages; test-partition builds the
-      # C# tree once and shares the compiled output in test-build-outputs.
+      # C# tree once and shares the compiled output in test-build-outputs-csharp.
       - name: Read the pinned C# commit for the cs2gs tests
         id: csharp-pin
         if: contains(matrix.project, 'Cs2Gs.Tests')
@@ -332,20 +332,29 @@ jobs:
           name: test-build-outputs
           path: ${{ runner.temp }}/test-build-outputs
 
+      - name: Download built C# test outputs
+        if: contains(matrix.project, 'Cs2Gs.Tests')
+        uses: actions/download-artifact@v8
+        with:
+          name: test-build-outputs-csharp
+          path: ${{ runner.temp }}/test-build-outputs-csharp
+
       - name: Verify and extract built test outputs
         run: |
           bash build/artifact-manifest.sh verify "$RUNNER_TEMP/test-build-outputs"
-          if [[ -d csharp-source && ! -f "$RUNNER_TEMP/test-build-outputs/csharp-out.tar" ]]; then
-            echo "FAIL: csharp-source is checked out but csharp-out.tar is missing from test-build-outputs" >&2
-            exit 1
-          fi
           rm -rf out
           tar -xf "$RUNNER_TEMP/test-build-outputs/out.tar"
-          if [[ -f "$RUNNER_TEMP/test-build-outputs/csharp-out.tar" && -d csharp-source ]]; then
-            rm -rf csharp-source/out
-            tar -xf "$RUNNER_TEMP/test-build-outputs/csharp-out.tar" -C csharp-source
-          fi
           rm -rf "$RUNNER_TEMP/test-build-outputs"
+          if [[ -d csharp-source ]]; then
+            bash build/artifact-manifest.sh verify "$RUNNER_TEMP/test-build-outputs-csharp"
+            if [[ ! -f "$RUNNER_TEMP/test-build-outputs-csharp/csharp-out.tar" ]]; then
+              echo "FAIL: csharp-source is checked out but csharp-out.tar is missing from test-build-outputs-csharp" >&2
+              exit 1
+            fi
+            rm -rf csharp-source/out
+            tar -xf "$RUNNER_TEMP/test-build-outputs-csharp/csharp-out.tar" -C csharp-source
+            rm -rf "$RUNNER_TEMP/test-build-outputs-csharp"
+          fi
 
       - name: Test
         if: env.GSHARP_5393_PRIVATE_ROUTE != 'true'
@@ -564,13 +573,30 @@ jobs:
           dotnet build csharp-source/GSharp.sln --configuration Release --no-restore -graph
 
       - name: Archive built test outputs
+        # Issue #6383: omit intermediate SDK/CLI pack-staging trees (already
+        # packed into out/bin/Release/nupkgs and unused by test shards) and
+        # separate csharp-out.tar so non-Cs2Gs shards do not transfer it.
         run: |
           mkdir -p "$RUNNER_TEMP/test-build-outputs"
-          tar -cf "$RUNNER_TEMP/test-build-outputs/out.tar" out
-          if [[ -d csharp-source/out ]]; then
-            tar -cf "$RUNNER_TEMP/test-build-outputs/csharp-out.tar" -C csharp-source out
-          fi
+          tar -cf "$RUNNER_TEMP/test-build-outputs/out.tar" \
+            --exclude='out/obj/Gsharp.NET.Sdk.Compiler/Release/compiler-rid*' \
+            --exclude='out/obj/Gsharp.NET.Sdk/Release/*-staging*' \
+            --exclude='out/obj/Gsharp.NET.Sdk/Release/*-publish' \
+            --exclude='out/obj/*/Release/sdk-publish' \
+            --exclude='out/bin/Release/*/publish' \
+            out
           bash build/artifact-manifest.sh write "$RUNNER_TEMP/test-build-outputs"
+          if [[ -d csharp-source/out ]]; then
+            mkdir -p "$RUNNER_TEMP/test-build-outputs-csharp"
+            tar -cf "$RUNNER_TEMP/test-build-outputs-csharp/csharp-out.tar" \
+              --exclude='out/obj/Gsharp.NET.Sdk.Compiler/Release/compiler-rid*' \
+              --exclude='out/obj/Gsharp.NET.Sdk/Release/*-staging*' \
+              --exclude='out/obj/Gsharp.NET.Sdk/Release/*-publish' \
+              --exclude='out/obj/*/Release/sdk-publish' \
+              --exclude='out/bin/Release/*/publish' \
+              -C csharp-source out
+            bash build/artifact-manifest.sh write "$RUNNER_TEMP/test-build-outputs-csharp"
+          fi
 
       - name: Upload built test outputs
         uses: actions/upload-artifact@v7
@@ -578,6 +604,15 @@ jobs:
           name: test-build-outputs
           retention-days: 1
           path: ${{ runner.temp }}/test-build-outputs/*
+
+      - name: Upload built C# test outputs
+        if: github.event_name != 'pull_request' || contains(fromJSON(needs.select.outputs.plan).projects, 'Cs2Gs.Tests')
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-build-outputs-csharp
+          retention-days: 1
+          if-no-files-found: error
+          path: ${{ runner.temp }}/test-build-outputs-csharp/*
 
   harness:
     needs: select

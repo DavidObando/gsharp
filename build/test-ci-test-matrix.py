@@ -81,6 +81,32 @@ class CiTestMatrixTests(unittest.TestCase):
                 ("Cs2Gs.Tests.Future.Control", "remainder")):
             self.assertEqual(owner(name), "cs2gs-" + band)
 
+    def test_issue5_is_covered_once_with_issue56_and_issue59_isolated(self):
+        entries = matrix.sharded_entries(PROJECT, matrix.SHARDED_PROJECTS[PROJECT])
+
+        def owner(name):
+            selected = [entry["name"] for entry in entries
+                        if partition.matches(name, entry["filter"])]
+            self.assertEqual(len(selected), 1, (name, selected))
+            return selected[0]
+
+        original = "cs2gs-issue5"
+        band56 = owner("Cs2Gs.Tests.Issue5617ByReferenceAccessorNarrowingTests.Control")
+        band59 = owner("Cs2Gs.Tests.Issue5991WritablePatternTests.Control")
+        self.assertNotEqual(band56, original, "Issue56 work still shares the monolithic Issue5 shard")
+        self.assertNotEqual(band59, original, "Issue59 work still shares the monolithic Issue5 shard")
+        self.assertNotEqual(band56, band59, "Issue56 and Issue59 must stay in separate shards")
+        self.assertEqual(owner("Cs2Gs.Tests.Issue5699RecordDeconstructTests.Control"), band56)
+        self.assertEqual(owner("Cs2Gs.Tests.Issue5951SourceMaybeNullReturnTests.Control"), band59)
+        for name in ["Cs2Gs.Tests.Issue5Future.Control"] + [
+                f"Cs2Gs.Tests.Issue5{digit}Future.Control" for digit in range(10)]:
+            expected_owner = (
+                band56 if ".Issue56" in name
+                else band59 if ".Issue59" in name
+                else original
+            )
+            self.assertEqual(owner(name), expected_owner)
+
     def test_verify_partition_passes_arm64_platform_to_vstest_on_arm64_hosts(self):
         from unittest import mock
 
