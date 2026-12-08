@@ -2387,7 +2387,11 @@ abstract class BoundTreeRewriter {
     /// @param node The node to rewrite.
     /// @returns The rewritten node.
     protected open func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
-        return node
+        if node.ClosedFirstArgument == nil {
+            return node
+        }
+        let closedArg = RewriteExpression(node.ClosedFirstArgument)
+        return node.WithRewritten(node.Body, node.CapturedVariables, closedArg)
     }
 
     /// Rewrites a method-group expression (issue #324).
@@ -2451,9 +2455,11 @@ abstract class BoundTreeRewriter {
                     expression: "node.DelegateType"
                 ),
                 node.SymbolicMethodTypeArguments
-            )
+            ){DeclaringTypeSymbol = node.DeclaringTypeSymbol}
         } else {
-            BoundClrMethodGroupExpression(node.Syntax, receiver, node.DeclaringType, node.MethodName, node.Candidates)
+            BoundClrMethodGroupExpression(node.Syntax, receiver, node.DeclaringType, node.MethodName, node.Candidates){
+                DeclaringTypeSymbol = node.DeclaringTypeSymbol
+            }
         }
     }
 

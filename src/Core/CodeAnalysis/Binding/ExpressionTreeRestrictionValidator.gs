@@ -189,7 +189,11 @@ internal shared class ExpressionTreeRestrictionValidator {
             BoundTypeOfExpression {
                 return
             }
-            case BoundFunctionLiteralExpression {
+            case literal is BoundFunctionLiteralExpression {
+                if literal.ClosedFirstArgument != nil {
+                    diagnostics.ReportExpressionTreeUnsupported(LocationOf(literal.Syntax), "a method group")
+                    return
+                }
                 // Nested delegate-valued lambdas are allowed; they become
                 // Expression.Constant(delegateValue, typeof(DelegateType)).
                 return

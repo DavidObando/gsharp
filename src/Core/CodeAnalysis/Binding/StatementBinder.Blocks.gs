@@ -1855,12 +1855,16 @@ internal partial class StatementBinder {
                 (tail BoundExpression) -> CaptureGoOperand(tail, prefix)
             )
         }
-        // Constants, non-byref-like defaults, `this`, and function literals stay in place.
+        // Constants, non-byref-like defaults, `this`, and function literals without a closed receiver stay in place.
         // Spill other operands on the spawner so `go` evaluates them in source order and rejects byref-like captures (#5836).
         // Keep operands that read uncapturable variables in place so capture legality reports the variable name.
         if !TypeSymbol.IsByRefLike(operand.Type) &&
             (
-            (operand is BoundLiteralExpression or BoundDefaultExpression or BoundFunctionLiteralExpression) ||
+            (
+                operand is BoundLiteralExpression or
+                    BoundDefaultExpression ||
+                    (operand is BoundFunctionLiteralExpression fnLit && fnLit.ClosedFirstArgument == nil)
+            ) ||
                 operand is BoundVariableExpression{Variable: ParameterSymbol{IsReceiverParameter: true}}
         ) {
             return operand

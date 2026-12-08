@@ -71,7 +71,6 @@ class Adr0193SymbolicProjectionGapCallersTests {
             "Binding/ExpressionBinder.Calls.Invocation: ExpressionBinder.TryBuildSymbolicDelegateTarget -> MapOpenSignatureWithoutDeclarationMerge x1",
             "Binding/ExpressionBinder.Calls.Invocation: ExpressionBinder.TryBuildSymbolicDelegateTargetForMethodParam -> MapOpenSignatureWithoutDeclarationMerge x2",
             "Binding/ExpressionBinder.Calls.Invocation: ExpressionBinder.TryMapDeferredLambdaTargetsSymbolic -> MapOpenSignatureWithoutDeclarationMerge x3",
-            "Binding/ExpressionBinder.Literals: ExpressionBinder.RefineSymbolicArgsForMethodGroups -> MapOpenSignatureWithoutDeclarationMerge x1",
             "Binding/MemberLookup: MemberLookup.ResolveByRefParameterPointeeFromSymbolicTypeArgs -> MapOpenSignatureWithoutDeclarationMerge x1",
             "Binding/MemberLookup: MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs -> MapOpenSignatureWithoutDeclarationMerge x1",
             "Binding/OverloadResolution/OverloadResolver.Arguments: OverloadResolver.ExpandParamsArguments -> MapOpenSignatureWithoutDeclarationMerge x1",

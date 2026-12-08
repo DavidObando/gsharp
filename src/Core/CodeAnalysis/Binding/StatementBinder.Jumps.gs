@@ -3677,9 +3677,11 @@ internal partial class StatementBinder {
                     BoundVariableExpression or
                     BoundTypeOfExpression or
                     BoundSizeOfExpression or
-                    BoundFunctionLiteralExpression or
                     BoundErrorExpression {
                     return false
+                }
+                case literal is BoundFunctionLiteralExpression {
+                    return literal.ClosedFirstArgument != nil && ExpressionCanThrow(literal.ClosedFirstArgument)
                 }
                 case addr is BoundAddressOfExpression {
                     return ExpressionCanThrow(addr.Operand)
@@ -6405,6 +6407,12 @@ internal partial class StatementBinder {
                 case clrMg is BoundClrMethodGroupExpression {
                     if clrMg.Receiver is {} recv {
                         let _ = EvaluateExpression(recv, state, emitDiagnostics, visited)
+                    }
+                    return false
+                }
+                case literal is BoundFunctionLiteralExpression {
+                    if literal.ClosedFirstArgument is {} closedArg {
+                        let _ = EvaluateExpression(closedArg, state, emitDiagnostics, visited)
                     }
                     return false
                 }

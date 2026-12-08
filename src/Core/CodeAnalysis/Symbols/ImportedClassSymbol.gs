@@ -762,11 +762,11 @@ class ImportedClassSymbol : Symbol {
     /// not a static method.
     /// @param text The method-group name.
     /// @returns The visible, non-special static methods at the winning level.
-    internal func GetStaticMethodGroup(text string) ImmutableArray[MethodInfo] {
+    internal func GetStaticMethodGroup(text string, includeGenericDefinitions bool = false) ImmutableArray[MethodInfo] {
         let methods = ImmutableArray.CreateBuilder[MethodInfo]()
         for method in FindNearestNamedMemberLevel(text).Methods {
             if method.IsStatic &&
-                !method.IsGenericMethodDefinition &&
+                (includeGenericDefinitions || !method.IsGenericMethodDefinition) &&
                 !method.IsSpecialName &&
                 IsVisibleToCurrentCompilation(method) {
                 methods.Add(method)

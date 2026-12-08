@@ -108,13 +108,16 @@ import System
             // are the defect: all of them reported GS0218 under the MLC resolver
             // and bound cleanly under the host one.
             Add("static-projected-both-positions", `func probe() {
-    let g (Type) -> Type = Nullable.GetUnderlyingType
+    let g (Type) -> Type? = Nullable.GetUnderlyingType
 }`, "<none>")
-            Add("static-projected-nullable-spelling", `func probe() {
-    let g (Type?) -> Type? = Nullable.GetUnderlyingType
+            Add("static-projected-nullable-input", `func probe() {
+    let g (Type?) -> TypeCode = Type.GetTypeCode
+}`, "<none>")
+            Add("static-projected-nullable-spelling", `func probe(t Type) {
+    let g (Type?) -> bool = t.IsAssignableFrom
 }`, "<none>")
             Add("static-projected-optional-function-type", `func probe() {
-    let g ((Type?) -> Type?)? = Nullable.GetUnderlyingType
+    let g ((Type) -> Type?)? = Nullable.GetUnderlyingType
 }`, "<none>")
             // Return position alone is enough: `Func<Type>` is just as unreachable
             // a closure as `Func<Type, Type>`.
@@ -135,13 +138,19 @@ import System
             // rejected, in both contexts. Without these the rows above could be
             // satisfied by a binder that stopped diagnosing anything.
             Add("reject-arity-mismatch", `func probe() {
-    let g (Type, Type) -> Type = Nullable.GetUnderlyingType
+    let g (Type, Type) -> Type? = Nullable.GetUnderlyingType
 }`, "GS0218")
             Add("reject-return-mismatch", `func probe() {
     let g (Type) -> string = Nullable.GetUnderlyingType
 }`, "GS0218")
             Add("reject-parameter-mismatch", `func probe() {
-    let g (string) -> Type = Nullable.GetUnderlyingType
+    let g (string) -> Type? = Nullable.GetUnderlyingType
+}`, "GS0218")
+            Add("reject-nullable-return-mismatch", `func probe() {
+    let g (Type) -> Type = Nullable.GetUnderlyingType
+}`, "GS0218")
+            Add("reject-nullable-parameter-mismatch", `func probe() {
+    let g (Type?) -> Type? = Nullable.GetUnderlyingType
 }`, "GS0218")
             return data
         }

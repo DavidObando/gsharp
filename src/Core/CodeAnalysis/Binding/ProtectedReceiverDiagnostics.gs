@@ -65,6 +65,9 @@ internal shared class ProtectedReceiverDiagnostics {
                 // checked it under the literal's own function symbol, so do
                 // the same.
                 if node is BoundFunctionLiteralExpression literal {
+                    if literal.ClosedFirstArgument != nil {
+                        VisitExpression(literal.ClosedFirstArgument)
+                    }
                     function = literal.Function
                     VisitStatement(literal.Body)
                 } else {

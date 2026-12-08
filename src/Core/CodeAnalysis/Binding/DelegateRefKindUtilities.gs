@@ -98,6 +98,15 @@ internal shared class DelegateRefKindUtilities {
         default: bare
     }
 
+    private func GetObservableParameterOffset(
+        literal BoundFunctionLiteralExpression
+    ) int32 -> if literal.ClosedFirstArgument != nil &&
+        literal.Function.Parameters.Length > 0 {
+        1
+    } else {
+        0
+    }
+
     internal func MaterializeSynthesizedRefDelegateResultType(
         resultType TypeSymbol?,
         branches IEnumerable[BoundExpression],
@@ -119,8 +128,14 @@ internal shared class DelegateRefKindUtilities {
         }
         var hasRefKindParameter = false
         for lit in literals {
-            if lit.Function.Parameters.Any((p ParameterSymbol) -> p.RefKind != RefKind.None) {
-                hasRefKindParameter = true
+            let litOffset = GetObservableParameterOffset(lit)
+            for var i = litOffset; i < lit.Function.Parameters.Length; i++ {
+                if lit.Function.Parameters[i].RefKind != RefKind.None {
+                    hasRefKindParameter = true
+                    break
+                }
+            }
+            if hasRefKindParameter {
                 break
             }
         }
@@ -129,18 +144,21 @@ internal shared class DelegateRefKindUtilities {
         }
         let arity = resultFnType.Arity
         var firstMatching BoundFunctionLiteralExpression? = nil
+        var firstOffset = 0
         var allCompatible = true
         for lit in literals {
-            if lit.Function.Parameters.Length != arity {
+            let litOffset = GetObservableParameterOffset(lit)
+            if lit.Function.Parameters.Length - litOffset != arity {
                 allCompatible = false
                 break
             }
             if firstMatching == nil {
                 firstMatching = lit
+                firstOffset = litOffset
             }
             for var i = 0; i < arity; i++ {
-                let refKind = firstMatching.Function.Parameters[i].RefKind
-                let litParam = lit.Function.Parameters[i]
+                let refKind = firstMatching.Function.Parameters[firstOffset + i].RefKind
+                let litParam = lit.Function.Parameters[litOffset + i]
                 if litParam.RefKind != refKind {
                     allCompatible = false
                     break
@@ -179,7 +197,7 @@ internal shared class DelegateRefKindUtilities {
         }
         let synthesizedParams = ImmutableArray.CreateBuilder[ParameterSymbol](arity)
         for var i = 0; i < arity; i++ {
-            let firstParam = firstMatching.Function.Parameters[i]
+            let firstParam = firstMatching.Function.Parameters[firstOffset + i]
             let paramType = if firstParam.RefKind != RefKind.None {
                 firstParam.Type
             } else {
@@ -189,7 +207,8 @@ internal shared class DelegateRefKindUtilities {
                 TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(firstParam.Type, paramType)
             if hasDefault {
                 for lit in literals {
-                    let litParam = lit.Function.Parameters[i]
+                    let litOffset = GetObservableParameterOffset(lit)
+                    let litParam = lit.Function.Parameters[litOffset + i]
                     if !litParam.HasExplicitDefaultValue || !FunctionTypeSymbol.DefaultValuesEqual(
                         litParam.ExplicitDefaultValue,
                         firstParam.ExplicitDefaultValue
@@ -303,7 +322,12 @@ internal shared class DelegateRefKindUtilities {
         }
         switch expression {
             case literal is BoundFunctionLiteralExpression {
-                refKinds = GetParameterRefKinds(literal.Function, receiver: nil)
+                let offset = GetObservableParameterOffset(literal)
+                let builder = ImmutableArray.CreateBuilder[RefKind](literal.Function.Parameters.Length - offset)
+                for var i = offset; i < literal.Function.Parameters.Length; i++ {
+                    builder.Add(literal.Function.Parameters[i].RefKind)
+                }
+                refKinds = builder.MoveToImmutable()
                 return true
             }
             case group is BoundMethodGroupExpression {

@@ -2317,7 +2317,8 @@ internal partial class ExpressionBinder {
                     cast[IReadOnlyList[string?]](argumentNames)
                 },
                 parameterMapping: default(ImmutableArray[int32]),
-                methodGroupSlots: out var recoverInheritedMethodGroupSlots
+                methodGroupSlots: out var recoverInheritedMethodGroupSlots,
+                declaringTypeSymbol: symbolicReceiverType
             )
             // Issue #4133 (hot-core translation guard finding): see
             // MergeMethodGroupArgumentSlots's doc.
@@ -2473,7 +2474,8 @@ internal partial class ExpressionBinder {
                         cast[IReadOnlyList[string?]](argumentNames)
                     },
                     parameterMapping: resolution.ParameterMapping,
-                    methodGroupSlots: out var inheritedMethodGroupArgumentSlots
+                    methodGroupSlots: out var inheritedMethodGroupArgumentSlots,
+                    declaringTypeSymbol: symbolicReceiverType
                 )
                 // Issue #4133 (hot-core translation guard finding): see
                 // MergeMethodGroupArgumentSlots's doc.
@@ -5462,7 +5464,8 @@ internal partial class ExpressionBinder {
                     cast[IReadOnlyList[string?]](argumentNames)
                 },
                 parameterMapping: default(ImmutableArray[int32]),
-                methodGroupSlots: out var recoverConstrainedMethodGroupSlots
+                methodGroupSlots: out var recoverConstrainedMethodGroupSlots,
+                declaringTypeSymbol: constraintType
             )
             // Issue #4133 (hot-core translation guard finding): see
             // MergeMethodGroupArgumentSlots's doc.
@@ -5648,23 +5651,12 @@ internal partial class ExpressionBinder {
             resolution.IsExpanded
         )
         if resolution.IsExpanded {
-            let symbolicParamsType = MemberLookup.GetClrMethodParameterTypeSymbol(
-                constraintType,
-                method,
-                parameters.Length - 1
-            )
-            let symbolicParamsElement = if symbolicParamsType is SliceTypeSymbol symbolicParams {
-                symbolicParams.ElementType
-            } else {
-                default(TypeSymbol?)
-            }
             arguments = overloads.ExpandParamsArguments(
                 arguments,
                 parameters,
                 ce,
                 parameterMapping: downstreamMapping,
                 symbolicMethodTypeArgs: symbolicMethodTypeArgs,
-                paramsElementTypeOverride: symbolicParamsElement,
                 method: method,
                 receiverType: constraintType
             )
