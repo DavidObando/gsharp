@@ -24,6 +24,37 @@ import Xunit
 /// Issue #6393: native by-value ref struct return and field/parameter store escape checks.
 open class Issue6393ByValueRefStructEscapeTests {
     @Fact
+    func Issue6354_ClosedFirstArgumentReceiverMutation_StillReportsGS0219() {
+        const source = `package ReproClosedFirstArgEscape
+import System
+
+func Taint(ref s readonly span[byte], other readonly span[byte], obj object) object {
+    s = other
+    return obj
+}
+
+func LeakBoxed(safe readonly span[byte], scoped other readonly span[byte], obj object) readonly span[byte] {
+    var s = safe
+    let f Func[int32, bool] = Taint(&s, other, obj).Equals
+    let _ = f(1)
+    return s
+}
+
+func LeakRef(safe readonly span[byte], scoped other readonly span[byte], obj object) readonly span[byte] {
+    var s = safe
+    let f Func[string, bool] = Taint(&s, other, obj).Equals
+    let _ = f("x")
+    return s
+}`
+        let diagnostics = Bind(source).Where((d Diagnostic) -> d.Id == "GS0219").ToImmutableArray()
+        let firstReturnStart = source.IndexOf("return s", StringComparison.Ordinal) + "return ".Length
+        let secondReturnStart = source.LastIndexOf("return s", StringComparison.Ordinal) + "return ".Length
+        Assert.Equal(2, diagnostics.Length)
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Location.Span.Start == firstReturnStart)
+        Assert.Contains(diagnostics, (d Diagnostic) -> d.Location.Span.Start == secondReturnStart)
+    }
+
+    @Fact
     func Issue6393_Repro_PickAndHolderChange_ReportGS0219() {
         const source = `package ReproScopedByValue
 

@@ -630,6 +630,9 @@ internal partial class StatementBinder {
             if node is BoundVariableExpression variable {
                 Observe(variable.Variable)
             } else if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument != nil {
+                    VisitExpression(literal.ClosedFirstArgument)
+                }
                 VisitStatement(literal.Body)
             } else {
                 base.VisitExpression(node)
@@ -1267,6 +1270,9 @@ internal partial class StatementBinder {
 
         override func VisitExpression(node BoundExpression?) {
             if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument != nil {
+                    VisitExpression(literal.ClosedFirstArgument)
+                }
                 VisitStatement(literal.Body)
             } else if node is BoundFunctionPointerFromMethodExpression pointer {
                 Observe(pointer.Method)

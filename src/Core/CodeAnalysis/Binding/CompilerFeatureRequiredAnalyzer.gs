@@ -158,6 +158,9 @@ internal class CompilerFeatureRequiredAnalyzer : BoundSemanticTreeWalker {
         try {
             CheckExpression(node)
             if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument != nil {
+                    VisitExpression(literal.ClosedFirstArgument)
+                }
                 VisitStatement(literal.Body)
                 return
             }

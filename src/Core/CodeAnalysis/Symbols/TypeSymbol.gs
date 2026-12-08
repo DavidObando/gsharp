@@ -595,6 +595,109 @@ open partial class TypeSymbol : Symbol {
             }
         )
 
+        /// Returns `true` when [`type`](paramref) contains an unresolved CLR
+        /// generic parameter from an uninferred CLR generic type/method
+        /// definition, distinct from an already-known in-scope G#
+        /// (cref:TypeParameterSymbol).
+        internal func ContainsUnresolvedClrGenericParameter(type TypeSymbol?) bool {
+            var visited HashSet[TypeSymbol]? = nil
+            var visitedClr HashSet[Type]? = nil
+            return ContainsUnresolvedClrGenericParameterCore(type, ref visited, ref visitedClr)
+        }
+
+        private func ContainsUnresolvedClrGenericParameterCore(
+            type TypeSymbol?,
+            ref visited HashSet[TypeSymbol]?,
+            ref visitedClr HashSet[Type]?
+        ) bool {
+            if type == nil {
+                return false
+            }
+            let bare = type.StripToBareShape()
+            if bare == nil || bare is TypeParameterSymbol {
+                return false
+            }
+            if bare is NullableTypeSymbol nullable {
+                return ContainsUnresolvedClrGenericParameterCore(nullable.UnderlyingType, ref visited, ref visitedClr)
+            }
+            if bare is ByRefTypeSymbol byRef {
+                return ContainsUnresolvedClrGenericParameterCore(byRef.PointeeType, ref visited, ref visitedClr)
+            }
+            if bare is PointerTypeSymbol ptr {
+                return ContainsUnresolvedClrGenericParameterCore(ptr.PointeeType, ref visited, ref visitedClr)
+            }
+            if bare is ImportedTypeSymbol imported && imported.TypeArguments.IsDefaultOrEmpty {
+                return ClrTypeContainsGenericParameter(imported.ClrType, ref visitedClr)
+            }
+            if bare is FunctionPointerTypeSymbol fp {
+                let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                visited = seen
+                if !seen.Add(bare) {
+                    return false
+                }
+                for p in fp.ParameterTypes {
+                    if ContainsUnresolvedClrGenericParameterCore(p, ref visited, ref visitedClr) {
+                        return true
+                    }
+                }
+                return ContainsUnresolvedClrGenericParameterCore(fp.ReturnType, ref visited, ref visitedClr)
+            }
+            let elements = bare.GetElementPositions()
+            if !elements.IsDefaultOrEmpty {
+                let seen = visited ?? HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+                visited = seen
+                if !seen.Add(bare) {
+                    return false
+                }
+                for elem in elements {
+                    if ContainsUnresolvedClrGenericParameterCore(elem, ref visited, ref visitedClr) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if bare is StructSymbol or InterfaceSymbol or DelegateTypeSymbol {
+                return false
+            }
+            return ClrTypeContainsGenericParameter(bare.ClrType, ref visitedClr)
+        }
+
+        private func ClrTypeContainsGenericParameter(clrType Type?, ref visitedClr HashSet[Type]?) bool {
+            if clrType == nil {
+                return false
+            }
+            if clrType.IsGenericParameter || clrType.IsGenericTypeDefinition {
+                return true
+            }
+            if !clrType.HasElementType && !clrType.IsGenericType && !clrType.IsFunctionPointer {
+                return false
+            }
+            let seen = visitedClr ?? HashSet[Type](ReferenceEqualityComparer.Instance)
+            visitedClr = seen
+            if !seen.Add(clrType) {
+                return false
+            }
+            if clrType.HasElementType {
+                return ClrTypeContainsGenericParameter(clrType.GetElementType(), ref visitedClr)
+            }
+            if clrType.IsFunctionPointer {
+                for p in clrType.GetFunctionPointerParameterTypes() {
+                    if ClrTypeContainsGenericParameter(p, ref visitedClr) {
+                        return true
+                    }
+                }
+                return ClrTypeContainsGenericParameter(clrType.GetFunctionPointerReturnType(), ref visitedClr)
+            }
+            if clrType.IsGenericType {
+                for arg in clrType.GetGenericArguments() {
+                    if ClrTypeContainsGenericParameter(arg, ref visitedClr) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
         /// Issue #4095: returns `true` when [`type`](paramref)
         /// denotes a CLR unbound generic definition rather than a construction
         /// whose identity depends on an in-scope type parameter.

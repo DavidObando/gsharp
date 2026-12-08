@@ -216,46 +216,81 @@ internal class UserTokenResolver {
         LambdaEnclosingTypeParameterCollector.Collect(loweredBody, referenced, this.GetPromotedOrClosureExtras)
         // Only an ENCLOSING type parameter gets cloned/promoted here — the
         // function's own declared type parameters (if any) already have a
-        // valid MVar slot on this very method.
-        if !ownTypeParameters.IsDefaultOrEmpty {
-            referenced.RemoveAll((tp TypeParameterSymbol) -> ownTypeParameters.Contains(tp))
+        // valid MVar slot on this very method, and any enclosing type parameters
+        // already reified onto a nested static host class have a valid Var slot.
+        let hostReifiedTypeParameters = if fn.StaticOwnerType is StructSymbol staticHost &&
+            !staticHost.ReifiedFromTypeParameters.IsDefaultOrEmpty {
+            staticHost.ReifiedFromTypeParameters
+        } else {
+            ImmutableArray[TypeParameterSymbol].Empty
         }
+        let RemoveAlreadyInScope = func () {
+            if !ownTypeParameters.IsDefaultOrEmpty {
+                referenced.RemoveAll((tp TypeParameterSymbol) -> ownTypeParameters.Contains(tp))
+            }
+            if !hostReifiedTypeParameters.IsDefaultOrEmpty {
+                referenced.RemoveAll((tp TypeParameterSymbol) -> hostReifiedTypeParameters.Contains(tp))
+            }
+        }
+        RemoveAlreadyInScope()
         SynthesizedClosureReifier.ExpandWithConstraintDependencies(referenced)
-        if !ownTypeParameters.IsDefaultOrEmpty {
-            referenced.RemoveAll((tp TypeParameterSymbol) -> ownTypeParameters.Contains(tp))
-        }
-        if referenced.Count == 0 {
+        RemoveAlreadyInScope()
+        if referenced.Count == 0 &&
+            (literal.CanonicalAdapterKey == nil || literal.CanonicalAdapterMethodTypeArguments.IsDefaultOrEmpty) {
             return
         }
-        // Canonical order: class type parameters (Var) before method type
-        // parameters (MVar), each by original ordinal — matching
-        // SynthesizedClosureReifier.CollectOrdered so the clone list is
-        // deterministic. Deduplicated (a repeated pass, or a callee's extras,
-        // can rediscover a parameter this function's own scan already found).
-        let seen = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
-        referenced.RemoveAll((tp TypeParameterSymbol) -> !seen.Add(tp))
-        referenced.Sort(
-            (a TypeParameterSymbol, b TypeParameterSymbol) -> {
-                let ak = if a.IsMethodTypeParameter {
-                    1
-                } else {
-                    0
-                }
-                let bk = if b.IsMethodTypeParameter {
-                    1
-                } else {
-                    0
-                }
-                return if ak != bk {
-                    ak - bk
-                } else {
-                    a.Ordinal - b.Ordinal
+        var origTPs ImmutableArray[TypeParameterSymbol]
+        if literal.CanonicalAdapterKey != nil && !literal.CanonicalAdapterMethodTypeArguments.IsDefaultOrEmpty {
+            // Canonical adapters share one signature-driven promoted TP order
+            // across structurally equivalent call sites (e.g. MakeA[A,B] and
+            // MakeB[X,Y] returning Func[Y,X,string]).
+            let canonicalSet = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            for tp in literal.CanonicalAdapterMethodTypeArguments {
+                canonicalSet.Add(tp)
+            }
+            for tp in referenced {
+                if !canonicalSet.Contains(tp) {
+                    throw InvalidOperationException(
+                        "Canonical adapter '${fn.Name}' references promoted type parameter '${tp.Name}' missing from CanonicalAdapterMethodTypeArguments."
+                    )
                 }
             }
-        )
-        let origTPs = referenced.ToImmutableArray()
+            origTPs = literal.CanonicalAdapterMethodTypeArguments
+        } else {
+            // Canonical order: class type parameters (Var) before method type
+            // parameters (MVar), each by original ordinal — matching
+            // SynthesizedClosureReifier.CollectOrdered so the clone list is
+            // deterministic. Deduplicated (a repeated pass, or a callee's extras,
+            // can rediscover a parameter this function's own scan already found).
+            let seen = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            referenced.RemoveAll((tp TypeParameterSymbol) -> !seen.Add(tp))
+            referenced.Sort(
+                (a TypeParameterSymbol, b TypeParameterSymbol) -> {
+                    let ak = if a.IsMethodTypeParameter {
+                        1
+                    } else {
+                        0
+                    }
+                    let bk = if b.IsMethodTypeParameter {
+                        1
+                    } else {
+                        0
+                    }
+                    return if ak != bk {
+                        ak - bk
+                    } else {
+                        a.Ordinal - b.Ordinal
+                    }
+                }
+            )
+            origTPs = referenced.ToImmutableArray()
+        }
         let ownCount = ownTypeParameters.Length
-        let clones = SynthesizedClosureReifier.CloneWithRemappedConstraints(origTPs, ordinalOffset: ownCount)
+        let clones = SynthesizedClosureReifier.CloneWithRemappedConstraints(
+            origTPs,
+            ordinalOffset: ownCount,
+            preserveVariance: false
+        )
         // Setting TypeParameters flips each clone's IsMethodTypeParameter flag,
         // so the emitter encodes body/signature references as MVar(idx). Own
         // type parameters (if any) keep their existing 0..ownCount-1 ordinals
@@ -311,15 +346,49 @@ internal class UserTokenResolver {
     /// bare MethodDef handle.
     /// @param fn The lambda function whose function pointer is loaded.
     /// @returns The MethodDef or MethodSpec token for the `ldftn`.
-    internal func ResolveLambdaFunctionFtnToken(fn FunctionSymbol) EntityHandle {
-        if !this.cache.FunctionHandles.TryGetValue(fn, out var methodHandle) &&
-            !this.cache.MethodHandles.TryGetValue(fn, out methodHandle) {
-            throw InvalidOperationException("Function '${fn.Name}' has no emitted MethodDef.")
+    internal func ResolveLambdaFunctionFtnToken(fn FunctionSymbol) EntityHandle -> this.ResolveFunctionLiteralFtnToken(
+        fn,
+        default(ImmutableArray[TypeParameterSymbol]),
+        isCanonicalized: false,
+        out _
+    )
+
+    internal func ResolveFunctionLiteralFtnToken(
+        fn FunctionSymbol,
+        callSiteMethodTypeArgs ImmutableArray[TypeParameterSymbol],
+        isCanonicalized bool,
+        out declaringTypeHandle EntityHandle?
+    ) EntityHandle {
+        declaringTypeHandle = nil
+        var methodHandle EntityHandle
+        if this.outer.closures.ConstructedStaticHostByFunction.TryGetValue(fn, out var constructedStaticHost) {
+            declaringTypeHandle = this.outer.memberRefs.GetElementTypeToken(constructedStaticHost)
+            methodHandle = this.ResolveUserStaticMethodToken(constructedStaticHost, fn)
+        } else {
+            if !this.cache.FunctionHandles.TryGetValue(fn, out var defHandle) &&
+                !this.cache.MethodHandles.TryGetValue(fn, out defHandle) {
+                throw InvalidOperationException("Function '${fn.Name}' has no emitted MethodDef.")
+            }
+            methodHandle = defHandle
         }
         if this.lambdaMethodTypeArgsByFunction.TryGetValue(fn, out var typeArgs) && !typeArgs.IsDefaultOrEmpty {
-            let args = [typeArgs.Length]TypeSymbol
-            for var i = 0; i < typeArgs.Length; i++ {
-                args[i] = typeArgs[i]
+            var effectiveArgs = typeArgs
+            if isCanonicalized {
+                let suppliedCount = if callSiteMethodTypeArgs.IsDefault {
+                    0
+                } else {
+                    callSiteMethodTypeArgs.Length
+                }
+                if suppliedCount != typeArgs.Length {
+                    throw InvalidOperationException(
+                        "Canonical adapter '${fn.Name}' call-site type argument count ($suppliedCount) does not match promoted parameter count (${typeArgs.Length})."
+                    )
+                }
+                effectiveArgs = callSiteMethodTypeArgs
+            }
+            let args = [effectiveArgs.Length]TypeSymbol
+            for var i = 0; i < effectiveArgs.Length; i++ {
+                args[i] = effectiveArgs[i]
             }
             return this.BuildMethodSpec(methodHandle, args)
         }
@@ -1138,6 +1207,7 @@ internal class UserTokenResolver {
         // parameters into one CLR VAR vector. Match the MethodDef encoding.
         {
             using let _ = this.remaps.PushSmRemap(containingType.Definition ?? containingType)
+            using let _lambda = this.remaps.PushLambdaMethodRemap(openMethod)
             return this.EncodeOpenMethodSignature(openMethod)
         }
     }

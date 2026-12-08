@@ -2742,7 +2742,10 @@ internal partial class ExpressionBinder {
                             cast[IReadOnlyList[string?]](argumentNames)
                         },
                         parameterMapping: default(ImmutableArray[int32]),
-                        methodGroupSlots: out var groupSlots
+                        methodGroupSlots: out var groupSlots,
+                        declaringTypeSymbol: classSymbol.ConstructedReceiver ??
+                            classSymbol.SymbolicReceiver ??
+                            receiver?.Type
                     )
                     // Issue #4133 (hot-core translation guard finding): see
                     // MergeMethodGroupArgumentSlots's doc.
@@ -2813,7 +2816,10 @@ internal partial class ExpressionBinder {
                         cast[IReadOnlyList[string?]](argumentNames)
                     },
                     parameterMapping: staticMapping,
-                    methodGroupSlots: out var staticMethodGroupArgumentSlots
+                    methodGroupSlots: out var staticMethodGroupArgumentSlots,
+                    declaringTypeSymbol: classSymbol.ConstructedReceiver ??
+                        classSymbol.SymbolicReceiver ??
+                        receiver?.Type
                 )
                 // Issue #4133 (hot-core translation guard finding): see
                 // MergeMethodGroupArgumentSlots's doc.
@@ -4120,7 +4126,8 @@ internal partial class ExpressionBinder {
                             cast[IReadOnlyList[string?]](argumentNames)
                         },
                         parameterMapping: default(ImmutableArray[int32]),
-                        methodGroupSlots: out var recoverInstMethodGroupSlots
+                        methodGroupSlots: out var recoverInstMethodGroupSlots,
+                        declaringTypeSymbol: effectiveReceiverType
                     )
                     // Issue #4133 (hot-core translation guard finding): see
                     // MergeMethodGroupArgumentSlots's doc.
@@ -4354,7 +4361,8 @@ internal partial class ExpressionBinder {
                                 cast[IReadOnlyList[string?]](argumentNames)
                             },
                             parameterMapping: resolution.ParameterMapping,
-                            methodGroupSlots: out var instMethodGroupArgumentSlots
+                            methodGroupSlots: out var instMethodGroupArgumentSlots,
+                            declaringTypeSymbol: effectiveReceiverType
                         )
                         // Issue #4133 (hot-core translation guard finding): see
                         // MergeMethodGroupArgumentSlots's doc.
