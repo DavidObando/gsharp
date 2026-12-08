@@ -64,7 +64,15 @@ internal sealed class PrefixTokenStream {
             let documentationTokens = ImmutableArray.CreateBuilder[SyntaxToken]()
             let diagnostics = List[Diagnostic]()
             let atCut = List[Diagnostic]()
-            Lex(prefixTree, 0, cut, tokens, documentationTokens, diagnostics, atCut)
+            let endsWithUnterminatedLineComment = Lex(
+                prefixTree,
+                0,
+                cut,
+                tokens,
+                documentationTokens,
+                diagnostics,
+                atCut
+            )
             let openers = OpenDelimiters(tokens)
             let textLength = prefixTree.Text.Length
             var sealFrom = 0
@@ -121,7 +129,7 @@ internal sealed class PrefixTokenStream {
             }
             var endOfFile = cut
             for span in kept {
-                Lex(prefixTree, span.Start, span.End, tokens, documentationTokens, diagnostics)
+                let _ = Lex(prefixTree, span.Start, span.End, tokens, documentationTokens, diagnostics)
                 endOfFile = span.End
             }
             tokens.Add(SyntaxToken(prefixTree, SyntaxKind.EndOfFileToken, endOfFile, string.Empty, nil))
@@ -130,6 +138,7 @@ internal sealed class PrefixTokenStream {
             } else {
                 textLength
             }
+            let sealedArray = sealedTokens.ToImmutable()
             let facts = PrefixCut(
                 prefixTree.Text,
                 cut,
@@ -137,7 +146,7 @@ internal sealed class PrefixTokenStream {
                 Math.Max(keptStart, cut),
                 laterDeclarationsPossible,
                 openMemberStart,
-                sealedTokens.ToImmutable()
+                sealedArray
             )
             if lastToken != nil {
                 facts.LastToken = lastToken.Span
@@ -150,6 +159,12 @@ internal sealed class PrefixTokenStream {
             facts.HasKeptText = kept.Count > 0
             facts.LaterOverloadsPossible = laterOverloadsPossible
             facts.UnfinishedTokenDiagnostics = atCut.ToImmutableArray()
+            facts.RemovedIsSealOnly = remainder == PrefixRemainder.KeepDeclarations &&
+                kept.Count == 1 &&
+                kept[0].End == textLength &&
+                atCut.Count == 0 &&
+                !endsWithUnterminatedLineComment &&
+                IsRemovedRegionSealOnly(prefixTree.Text, cut, Math.Max(keptStart, cut), sealedArray)
             return PrefixTokenStream(
                 tokens.ToImmutableArray(),
                 documentationTokens.ToImmutable(),
@@ -158,7 +173,39 @@ internal sealed class PrefixTokenStream {
             )
         }
 
+        // Returns true when [cut, keptStart) contains only whitespace and the exact closing delimiter
+        // characters synthesized in sealedTokens in the same order (#6442).
+        private func IsRemovedRegionSealOnly(
+            text SourceText,
+            cut int32,
+            keptStart int32,
+            sealedTokens ImmutableArray[SyntaxToken]
+        ) bool {
+            var sealIndex = 0
+            for var pos = cut; pos < keptStart; pos++ {
+                let c = text[pos]
+                if char.IsWhiteSpace(c) {
+                    continue
+                }
+                if sealIndex >= sealedTokens.Length {
+                    return false
+                }
+                let expectedChar = switch sealedTokens[sealIndex].Kind {
+                    case SyntaxKind.CloseBraceToken: '}'
+                    case SyntaxKind.CloseParenthesisToken: ')'
+                    case SyntaxKind.CloseSquareBracketToken: ']'
+                    default: '\0'
+                }
+                if c != expectedChar {
+                    return false
+                }
+                sealIndex++
+            }
+            return sealIndex == sealedTokens.Length
+        }
+
         // Lexes [start, end) as the parser does, without the end-of-file token.
+        // Returns true when the last raw token before end was a `//` line comment without a trailing newline.
         private func Lex(
             tree SyntaxTree,
             start int32,
@@ -167,13 +214,22 @@ internal sealed class PrefixTokenStream {
             documentationTokens ImmutableArray[SyntaxToken].Builder,
             diagnostics List[Diagnostic],
             atEndOfInput List[Diagnostic]? = nil
-        ) {
+        ) bool {
             let lexer = Lexer(tree, start, end)
+            var lastWasUnterminatedLineComment = false
             while true {
                 let token = lexer.Lex()
                 if token.Kind == SyntaxKind.EndOfFileToken {
                     break
                 }
+                lastWasUnterminatedLineComment = token.Kind == SyntaxKind.CommentToken && token.Text.StartsWith(
+                    "//",
+                    StringComparison.Ordinal
+                ) &&
+                    !token.Text.EndsWith("\n", StringComparison.Ordinal) && !token.Text.EndsWith(
+                    "\r",
+                    StringComparison.Ordinal
+                )
                 if token.Kind == SyntaxKind.DocumentationCommentToken {
                     documentationTokens.Add(token)
                 } else if token.Kind != SyntaxKind.WhitespaceToken &&
@@ -184,6 +240,7 @@ internal sealed class PrefixTokenStream {
             }
             diagnostics.AddRange(lexer.Diagnostics)
             atEndOfInput?.AddRange(lexer.DiagnosticsAtEndOfInput)
+            return lastWasUnterminatedLineComment
         }
 
         // The opening delimiters that no later token closes, outermost first.

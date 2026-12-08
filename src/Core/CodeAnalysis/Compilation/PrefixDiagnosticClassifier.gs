@@ -100,10 +100,13 @@ internal sealed class PrefixDiagnosticClassifier {
             return ClassifiedDiagnostic(diagnostic, DiagnosticFinality.FutureDependent, "rest-of-statement")
         }
         // Kept text after the cut can depend on the text that the bind removed. The source compilation
-        // is a completion of the prefix, so a diagnostic that it does not report is not final.
+        // is a completion of the prefix, so a diagnostic that it does not report is not final. When the
+        // removed region contains only the closing delimiters that the seal already synthesizes, the
+        // source tree produces identical diagnostics on kept text (#6442).
         if inPrefixText &&
             location.Span.Start >= prefixCut.KeptStart &&
-            diagnostic.PrefixFinality == DiagnosticFinality.Final {
+            diagnostic.PrefixFinality == DiagnosticFinality.Final &&
+            !prefixCut.RemovedIsSealOnly {
             if sourceDiagnostics == nil {
                 sourceDiagnostics = Keys(source.GetDiagnostics(cancellationToken))
             }
