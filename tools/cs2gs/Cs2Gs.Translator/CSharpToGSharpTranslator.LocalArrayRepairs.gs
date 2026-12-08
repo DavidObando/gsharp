@@ -1269,12 +1269,12 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let effectiveSourceType ITypeSymbol? = userConvOp?.ReturnType ?? argType
-            let argPositions = if userConvOp == nil {
-                this.ObliviousPositionsOf(unwrapped, this.context.SemanticModel, this.ObliviousContainerFlowState())
-            } else {
-                default(ObliviousPositionSet?)
-            }
-            if argPositions?.Nullable.Contains("0") == true || argPositions?.Platform.Contains("0") == true {
+            if this.SourceProjectedElementAlreadyNullableOrPlatform(
+                unwrapped,
+                effectiveSourceType,
+                targetType,
+                userConvOp == nil
+            ) {
                 return false
             }
             let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(
@@ -1308,10 +1308,7 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
                 if effectiveSourceType is not IArrayTypeSymbol{Rank: 1} argArray ||
-                    !argArray.ElementType.IsReferenceType ||
-                    argArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                    argArray.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                    (userConvOp == nil && this.ExpressionIsObliviousWidenedArray(unwrapped)) {
+                    !argArray.ElementType.IsReferenceType {
                     return false
                 }
                 let mappedElement GTypeReference? = this.typeMapper.Map(
@@ -1324,7 +1321,7 @@ partial class CSharpToGSharpTranslator {
                 if mappedElement == nil {
                     return false
                 }
-                var translated = if targetAllowsOuterNil {
+                var translated = if userConvOp != nil || targetAllowsOuterNil {
                     this.TranslateExpression(unwrapped)
                 } else {
                     this.TranslateReceiverWithNullForgiveness(unwrapped)
@@ -1334,8 +1331,12 @@ partial class CSharpToGSharpTranslator {
                 }
                 if userConvOp != nil {
                     translated = this.ApplyMaterializedUserDefinedConversion(
+                        argument.Expression,
                         translated,
                         userConvOp,
+                        targetType,
+                        targetParameter,
+                        targetAllowsOuterNil,
                         argument.GetLocation()
                     )
                     if translated == nil {
@@ -1357,6 +1358,7 @@ partial class CSharpToGSharpTranslator {
             }
             if this.IsObliviousCompilation() &&
                 targetType is INamedTypeSymbol{IsReferenceType: true, TypeArguments: {Length: 1}} targetNamed &&
+                HasSingleFlattenedTypeArgument(targetNamed) &&
                 targetNamed.TypeArguments[0].IsReferenceType &&
                 targetNamed.TypeArguments[0].TypeKind != TypeKind.TypeParameter &&
                 targetNamed.TypeArguments[0].TypeKind != TypeKind.Error &&
@@ -1367,8 +1369,7 @@ partial class CSharpToGSharpTranslator {
                     CollectionExpressionSyntax or
                     ArrayCreationExpressionSyntax or
                     ImplicitArrayCreationExpressionSyntax
-            ) &&
-                !this.SourceContainerAlreadyHasNullableElement(unwrapped, effectiveSourceType, userConvOp == nil) {
+            ) {
                 let widenedTargetNamed = targetNamed.OriginalDefinition.Construct(
                     targetNamed.TypeArguments[0].WithNullableAnnotation(
                         Microsoft.CodeAnalysis.NullableAnnotation.Annotated
@@ -1382,7 +1383,7 @@ partial class CSharpToGSharpTranslator {
                 if mappedTarget == nil {
                     return false
                 }
-                var translated = if targetAllowsOuterNil {
+                var translated = if userConvOp != nil || targetAllowsOuterNil {
                     this.TranslateExpression(unwrapped)
                 } else {
                     this.TranslateReceiverWithNullForgiveness(unwrapped)
@@ -1392,8 +1393,12 @@ partial class CSharpToGSharpTranslator {
                 }
                 if userConvOp != nil {
                     translated = this.ApplyMaterializedUserDefinedConversion(
+                        argument.Expression,
                         translated,
                         userConvOp,
+                        targetType,
+                        targetParameter,
+                        targetAllowsOuterNil,
                         argument.GetLocation()
                     )
                     if translated == nil {

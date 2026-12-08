@@ -2277,6 +2277,280 @@ namespace CallerFixedArray6427
     }
 
     @Fact
+    func TaggedNullableSubclassOfList_BridgesProjectedListElementInCallAndStores() {
+        const externalSource = `#nullable enable
+using System.Collections.Generic;
+
+namespace ExtTaggedList6427
+{
+    public sealed class Tagged<T> : List<string>
+    {
+        public T Tag { get; }
+        public Tagged(T tag, params string[] items) : base(items) => Tag = tag;
+    }
+
+    public static class Api
+    {
+        public static Tagged<object?> Make() => new Tagged<object?>(null, "a", "b");
+    }
+}
+`
+        const appSource = `using System;
+using System.Collections.Generic;
+using ExtTaggedList6427;
+
+namespace CallerTaggedList6427
+{
+    public static class Runner
+    {
+        private static string Missing() => null;
+
+        private static string F(List<string> xs, object original)
+        {
+            xs[0] = Missing();
+            return (xs[0] == null ? "nil" : "ok") + ":" + xs.Count + ":" + object.ReferenceEquals(xs, original);
+        }
+
+        public static string Run()
+        {
+            var t1 = Api.Make();
+            var r1 = F(t1, t1);
+            var mutated1 = t1[0] == null;
+
+            var t2 = Api.Make();
+            List<string> local = t2;
+            var r2 = F(local, t2);
+            var mutated2 = t2[0] == null;
+
+            var t3 = Api.Make();
+            local = t3;
+            var r3 = F(local, t3);
+            var mutated3 = t3[0] == null;
+
+            return r1 + "|" + r2 + "|" + r3 + "|" + mutated1 + "|" + mutated2 + "|" + mutated3;
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtTaggedList6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "CallerTaggedList6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-tagged-list", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "ExtTaggedList6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CallerTaggedList6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("nil:2:True|nil:2:True|nil:2:True|True|True|True", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func NullAcceptingUserDefinedConversions_DoNotAssertNullInputForArrayAndListTargets() {
+        const externalSource = `#nullable enable
+using System.Collections.Generic;
+
+namespace ExtNullConv6427
+{
+    public sealed class Source
+    {
+        public static int NullArrayConversions;
+        public static int NullListConversions;
+        public string Text { get; }
+        public Source(string text) => Text = text;
+
+        public static implicit operator string[](Source? s)
+        {
+            if (s == null) NullArrayConversions++;
+            return new[] { s?.Text ?? "from-null-arr" };
+        }
+
+        public static implicit operator List<string>(Source? s)
+        {
+            if (s == null) NullListConversions++;
+            return new List<string> { s?.Text ?? "from-null-list" };
+        }
+    }
+}
+`
+        const appSource = `using System;
+using System.Collections.Generic;
+using ExtNullConv6427;
+
+namespace CallerNullConv6427
+{
+    public static class Runner
+    {
+        private static Source MaybeSource() => null;
+
+        private static string FArr(string[] xs)
+        {
+            var initial = xs[0];
+            xs[0] = null;
+            return initial + ":" + (xs[0] == null ? "nil" : "ok");
+        }
+
+        private static string FList(List<string> xs)
+        {
+            var initial = xs[0];
+            xs[0] = null;
+            return initial + ":" + (xs[0] == null ? "nil" : "ok");
+        }
+
+        public static string Run()
+        {
+            var rArr1 = FArr(MaybeSource());
+            string[] localArr = MaybeSource();
+            var rArr2 = FArr(localArr);
+            localArr = MaybeSource();
+            var rArr3 = FArr(localArr);
+
+            var rList1 = FList(MaybeSource());
+            List<string> localList = MaybeSource();
+            var rList2 = FList(localList);
+            localList = MaybeSource();
+            var rList3 = FList(localList);
+
+            return rArr1 + "|" + rArr2 + "|" + rArr3 + "|" + rList1 + "|" + rList2 + "|" + rList3 + "|" + Source.NullArrayConversions + "|" + Source.NullListConversions;
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtNullConv6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "CallerNullConv6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-null-conv", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "ExtNullConv6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CallerNullConv6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal(
+                "from-null-arr:nil|from-null-arr:nil|from-null-arr:nil|from-null-list:nil|from-null-list:nil|from-null-list:nil|3|3",
+                output
+            )
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func NestedGenericContainerIndexerWrite_DoesNotWidenOuterTypeArgument() {
+        const externalSource = `#nullable enable
+namespace ExtNestedCell6427
+{
+    public sealed class Outer<T>
+    {
+        public sealed class Cell<U>
+        {
+            private U? _value;
+            public U? this[int i]
+            {
+                get => _value;
+                set => _value = value;
+            }
+        }
+    }
+
+    public static class Api
+    {
+        public static Outer<string>.Cell<object> Make() => new Outer<string>.Cell<object>();
+    }
+}
+`
+        const appSource = `using System;
+using ExtNestedCell6427;
+
+namespace CallerNestedCell6427
+{
+    public static class Runner
+    {
+        private static int F(Outer<string>.Cell<object> cell)
+        {
+            cell[0] = null;
+            return cell[0] == null ? 1 : 0;
+        }
+
+        public static string Run()
+        {
+            var c = Api.Make();
+            return F(c).ToString();
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtNestedCell6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "CallerNestedCell6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        // Outer<string>'s type argument at flattened position 0 must NOT be widened to `string?`.
+        Assert.DoesNotContain("Outer[string?]", appPrinted)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-nested-cell", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "ExtNestedCell6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CallerNestedCell6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("1", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
     func CollectionExpressionConditionalArmWithNullableElementAndSpread_PreservesNullWithoutThrowing() {
         const source = `using System;
 

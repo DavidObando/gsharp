@@ -9910,11 +9910,15 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func ApplyMaterializedUserDefinedConversion(
+            sourceExpr Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             translated GExpression,
             conversionOperator IMethodSymbol,
+            targetType ITypeSymbol?,
+            targetSymbol ISymbol?,
+            targetAllowsOuterNil bool,
             location Location
         ) GExpression? {
-            let convertedType GTypeReference? = this.MapDelegateLikeReturnType(
+            var convertedType GTypeReference? = this.MapDelegateLikeReturnType(
                 conversionOperator,
                 isAsync: false,
                 location
@@ -9922,33 +9926,206 @@ partial class CSharpToGSharpTranslator {
             if convertedType == nil {
                 return nil
             }
+            if ObliviousNullabilityAnalyzer.IsDirectlyNullable(
+                ObliviousNullabilityAnalyzer.GetResultConversion(sourceExpr, this.context.SemanticModel),
+                this.context.SemanticModel,
+                respectNullGuards: true
+            ) {
+                convertedType = MakeNullable(convertedType)
+            }
             if this
                 .state
                 .MaterializedConversionResults
                 .TryGetValue(UnwrapTranslatedValue(translated)!!, out var existingOp) &&
                 SymbolEqualityComparer.Default.Equals(existingOp, conversionOperator) {
+                if !targetAllowsOuterNil && convertedType!!.IsNullable && translated is not NonNullAssertionExpression {
+                    return this.ReportStoreBridge(
+                        sourceExpr,
+                        translated,
+                        EnsureNonNullAssertion(translated),
+                        targetSymbol,
+                        targetType
+                    )
+                }
                 return translated
             }
-            // Emit `cast[ConvertedType](operand)` rather than `ConvertedType(operand)` so
-            // types with a matching single-argument constructor (e.g. `Box[object](object)`)
-            // invoke the user-defined conversion operator instead of constructing a new box.
-            let converted = ConversionExpression(convertedType, translated, isCheckedReferenceCast: true)
+            // Coerce the raw operand strictly against the conversion operator's
+            // own parameter contract (so null-accepting operators like
+            // `implicit operator string[](Source? s)` receive null without `!!`),
+            // materialize `cast[ConvertedType](operand)` so types with a matching
+            // single-argument constructor invoke the operator, and then apply the
+            // destination's outer-nullability contract to the converted result.
+            var coercedOperand GExpression? = translated
+            if conversionOperator.Parameters.Length == 1 {
+                let convParam = conversionOperator.Parameters[0]
+                coercedOperand = this.ReportStoreBridge(
+                    sourceExpr,
+                    translated,
+                    this.ForgiveNullableReferenceValueCore(
+                        sourceExpr,
+                        translated,
+                        convParam.Type,
+                        convParam,
+                        includePromotedValue: true,
+                        operatorInput: true
+                    ),
+                    convParam,
+                    convParam.Type
+                )
+                if coercedOperand == nil {
+                    return nil
+                }
+            }
+            var converted GExpression = ConversionExpression(
+                convertedType,
+                coercedOperand!!,
+                isCheckedReferenceCast: true
+            )
             this.state.MaterializedConversionResults[converted] = conversionOperator
+            if !targetAllowsOuterNil && convertedType!!.IsNullable {
+                converted = this.ReportStoreBridge(
+                    sourceExpr,
+                    converted,
+                    EnsureNonNullAssertion(converted),
+                    targetSymbol,
+                    targetType
+                )!!
+                this.state.MaterializedConversionResults[converted] = conversionOperator
+            }
             return converted
         }
 
-        private func SourceContainerAlreadyHasNullableElement(
+        private func CollectFlattenedTypeArguments(type INamedTypeSymbol, destination List[ITypeSymbol]) {
+            if type.ContainingType != nil {
+                this.CollectFlattenedTypeArguments(type.ContainingType, destination)
+            }
+            for arg in type.TypeArguments {
+                destination.Add(arg)
+            }
+        }
+
+        private func FlattenedTypeArgumentIndex(type INamedTypeSymbol, typeParam ITypeParameterSymbol) int32 {
+            let flat = List[ITypeSymbol]()
+            this.CollectFlattenedTypeArguments(type, flat)
+            for var i = 0; i < flat.Count; i++ {
+                if SymbolEqualityComparer.Default.Equals(flat[i], typeParam) {
+                    return i
+                }
+            }
+            return -1
+        }
+
+        private func TryProjectNamedTypeToTargetDefinition(
+            sourceNamed INamedTypeSymbol,
+            targetNamed INamedTypeSymbol,
+            out projected INamedTypeSymbol?,
+            out openProjected INamedTypeSymbol?
+        ) bool {
+            projected = nil
+            openProjected = nil
+            let targetDef = targetNamed.OriginalDefinition
+            var cur INamedTypeSymbol? = sourceNamed
+            var openCur INamedTypeSymbol? = sourceNamed.OriginalDefinition
+            while cur != nil {
+                if SymbolEqualityComparer.Default.Equals(cur.OriginalDefinition, targetDef) {
+                    projected = cur
+                    openProjected = openCur
+                    return true
+                }
+                cur = cur.BaseType
+                openCur = openCur?.BaseType
+            }
+            if targetNamed.TypeKind == TypeKind.Interface {
+                let closedIfaces = sourceNamed.AllInterfaces
+                let openIfaces = sourceNamed.OriginalDefinition.AllInterfaces
+                for var i = 0; i < closedIfaces.Length; i++ {
+                    let iface = closedIfaces[i]
+                    if !SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, targetDef) {
+                        continue
+                    }
+                    let conv = this.context.Compilation.ClassifyConversion(iface, targetNamed)
+                    if conv.Exists &&
+                        !conv.IsUserDefined &&
+                        (conv.IsIdentity || (conv.IsImplicit && conv.IsReference)) {
+                        projected = iface
+                        openProjected = if i < openIfaces.Length && SymbolEqualityComparer.Default.Equals(
+                            openIfaces[i].OriginalDefinition,
+                            targetDef
+                        ) {
+                            openIfaces[i]
+                        } else {
+                            default(INamedTypeSymbol?)
+                        }
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        private func SourceProjectedElementAlreadyNullableOrPlatform(
             unwrapped Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             sourceType ITypeSymbol?,
-            checkWidenedExpression bool
+            targetType ITypeSymbol?,
+            checkObliviousPositions bool
         ) bool {
-            if sourceType is IArrayTypeSymbol arr {
-                return arr.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                    arr.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                    (checkWidenedExpression && this.ExpressionIsObliviousWidenedArray(unwrapped))
+            if sourceType == nil || targetType == nil {
+                return false
             }
-            if sourceType is INamedTypeSymbol{TypeArguments: {Length: 1}} named {
-                return named.TypeArguments[0].NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            let srcPositions = if checkObliviousPositions {
+                this.ObliviousPositionsOf(unwrapped, this.context.SemanticModel, this.ObliviousContainerFlowState())
+            } else {
+                default(ObliviousPositionSet?)
+            }
+            if sourceType is IArrayTypeSymbol{Rank: 1} srcArr {
+                if srcArr.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                    srcArr.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return true
+                }
+                if checkObliviousPositions &&
+                    (
+                    srcPositions?.Nullable.Contains("0") == true || srcPositions?.Platform.Contains("0") == true ||
+                        this.ExpressionIsObliviousWidenedArray(unwrapped)
+                ) {
+                    return true
+                }
+                return false
+            }
+            if sourceType is INamedTypeSymbol srcNamed &&
+                targetType is INamedTypeSymbol{TypeArguments: {Length: 1}} targetNamed &&
+                HasSingleFlattenedTypeArgument(targetNamed) {
+                if !this.TryProjectNamedTypeToTargetDefinition(
+                    srcNamed,
+                    targetNamed,
+                    out var projected,
+                    out var openProjected
+                ) ||
+                    projected == nil ||
+                    projected.TypeArguments.Length != 1 {
+                    return false
+                }
+                if projected
+                    .TypeArguments[0]
+                    .NullableAnnotation == Microsoft
+                    .CodeAnalysis
+                    .NullableAnnotation
+                    .Annotated {
+                    return true
+                }
+                if checkObliviousPositions &&
+                    srcPositions != nil &&
+                    openProjected != nil &&
+                    openProjected.TypeArguments.Length == 1 &&
+                    openProjected.TypeArguments[0] is ITypeParameterSymbol mappedTp {
+                    let posIdx = this.FlattenedTypeArgumentIndex(srcNamed.OriginalDefinition, mappedTp)
+                    if posIdx >= 0 {
+                        let posKey = posIdx.ToString(CultureInfo.InvariantCulture)
+                        if srcPositions.Nullable.Contains(posKey) || srcPositions.Platform.Contains(posKey) {
+                            return true
+                        }
+                    }
+                }
+                return false
             }
             return false
         }
@@ -10006,17 +10183,14 @@ partial class CSharpToGSharpTranslator {
                     .Symbol is IMethodSymbol{Name: "Empty", ContainingType: {SpecialType: SpecialType.System_Array}} {
                     return translated
                 }
-                let sourcePositions = this.ObliviousPositionsOf(
-                    unwrapped,
-                    this.context.SemanticModel,
-                    this.ObliviousContainerFlowState()
-                )
-                if sourcePositions?.Nullable.Contains("0") == true || sourcePositions?.Platform.Contains("0") == true {
-                    return translated
-                }
             }
             let effectiveSourceType ITypeSymbol = userConvOp?.ReturnType ?? sourceType
-            if this.SourceContainerAlreadyHasNullableElement(unwrapped, effectiveSourceType, userConvOp == nil) {
+            if this.SourceProjectedElementAlreadyNullableOrPlatform(
+                unwrapped,
+                effectiveSourceType,
+                effectiveTargetType,
+                userConvOp == nil
+            ) {
                 return translated
             }
             let unsafeType = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
@@ -10072,8 +10246,12 @@ partial class CSharpToGSharpTranslator {
                 var operand = translated
                 if userConvOp != nil {
                     let converted = this.ApplyMaterializedUserDefinedConversion(
+                        value,
                         operand,
                         userConvOp,
+                        effectiveTargetType,
+                        targetSymbol,
+                        targetArrayRef.IsNullable,
                         value.GetLocation()
                     )
                     if converted == nil {
@@ -10090,11 +10268,9 @@ partial class CSharpToGSharpTranslator {
             }
             // Branch 2: 1-arg reference-type generic container target (`List[T?]`,
             // `IList[T?]`, `ICollection[T?]`, `Box[T?]`, etc.).
-            if emittedTargetType is NamedTypeReference ||
-                (
-                emittedTargetType == nil &&
-                    effectiveTargetType is INamedTypeSymbol{IsReferenceType: true, TypeArguments: {Length: 1}}
-            ) {
+            if effectiveTargetType is INamedTypeSymbol{IsReferenceType: true, TypeArguments: {Length: 1}} targetNamed &&
+                HasSingleFlattenedTypeArgument(targetNamed) &&
+                (emittedTargetType is NamedTypeReference || emittedTargetType == nil) {
                 var targetNamedRef NamedTypeReference? = emittedTargetType as NamedTypeReference
                 if targetNamedRef != nil {
                     if targetNamedRef.TypeArguments.Count != 1 || !targetNamedRef.TypeArguments[0].IsNullable {
@@ -10102,10 +10278,6 @@ partial class CSharpToGSharpTranslator {
                     }
                 } else {
                     if targetSymbol == nil ||
-                        effectiveTargetType is not INamedTypeSymbol{
-                        IsReferenceType: true,
-                        TypeArguments: {Length: 1}
-                    } targetNamed ||
                         !targetNamed.TypeArguments[0].IsReferenceType ||
                         targetNamed.TypeArguments[0].TypeKind == TypeKind.TypeParameter ||
                         targetNamed.TypeArguments[0].TypeKind == TypeKind.Error ||
@@ -10150,8 +10322,12 @@ partial class CSharpToGSharpTranslator {
                 var operand = translated
                 if userConvOp != nil {
                     let converted = this.ApplyMaterializedUserDefinedConversion(
+                        value,
                         operand,
                         userConvOp,
+                        effectiveTargetType,
+                        targetSymbol,
+                        targetNamedRef.IsNullable,
                         value.GetLocation()
                     )
                     if converted == nil {

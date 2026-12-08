@@ -6238,6 +6238,19 @@ partial class CSharpToGSharpTranslator {
             return scratchMapper.GetMergedAnonymousPropertyTypes(anonymousType, related, creation.GetLocation())
         }
 
+        private func HasSingleFlattenedTypeArgument(type INamedTypeSymbol) bool {
+            var total = 0
+            var cur INamedTypeSymbol? = type
+            while cur != nil {
+                total += cur.TypeArguments.Length
+                if total > 1 {
+                    return false
+                }
+                cur = cur.ContainingType
+            }
+            return total == 1
+        }
+
         private func SingleArgRefContainerParamFromElementAccess(
             elementAccess ElementAccessExpressionSyntax,
             model SemanticModel
@@ -6249,12 +6262,15 @@ partial class CSharpToGSharpTranslator {
                 return arrParam
             }
             // Only map a non-array indexer write to container position 0 when the
-            // bound indexer's own declared value type is that container's single
-            // reference type parameter (never assuming e.g. `Tagged<T>` with an
-            // unrelated `object? this[int]` stores `T`).
+            // container has exactly one flattened generic type argument (rejecting
+            // nested generics like `Outer<string>.Cell<object>` whose enclosing type
+            // occupies position 0) and the bound indexer's declared value type is
+            // that single reference type parameter (never assuming e.g. `Tagged<T>`
+            // with an unrelated `object? this[int]` stores `T`).
             if Unparenthesize(elementAccess.Expression) is {} receiver && model.GetSymbolInfo(receiver)
                 .Symbol is IParameterSymbol containerParam &&
                 containerParam.Type is INamedTypeSymbol{IsReferenceType: true, TypeArguments: {Length: 1}} namedType &&
+                HasSingleFlattenedTypeArgument(namedType) &&
                 namedType.TypeArguments[0].IsReferenceType &&
                 model.GetSymbolInfo(elementAccess).Symbol is IPropertySymbol{IsIndexer: true} indexer &&
                 indexer.OriginalDefinition.Type is ITypeParameterSymbol indexerTp &&
