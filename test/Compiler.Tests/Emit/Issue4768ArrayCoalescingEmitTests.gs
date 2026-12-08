@@ -126,7 +126,9 @@ Console.Write("partial-stdout-4768")
 Console.Out.Flush()
 Console.Error.Write("partial-stderr-4768")
 Console.Error.Flush()
-File.WriteAllText(cliArgs[1], Environment.ProcessId.ToString())
+let pidTmp = cliArgs[1] + ".tmp"
+File.WriteAllText(pidTmp, Environment.ProcessId.ToString())
+File.Move(pidTmp, cliArgs[1], overwrite: true)
 if !File.Exists(cliArgs[2]) {
     Thread.Sleep(60000)
 }
@@ -146,8 +148,9 @@ if !File.Exists(cliArgs[2]) {
                         () -> {
                             RunDotnet(
                                 []string{imagePath, pidPath, exitFlagPath},
-                                timeoutMilliseconds: 5_000,
-                                pipeDrainTimeoutMilliseconds: 5_000
+                                timeoutMilliseconds: 500,
+                                pipeDrainTimeoutMilliseconds: 5_000,
+                                readyPath: pidPath
                             )
                         }
                     )
@@ -162,7 +165,7 @@ if !File.Exists(cliArgs[2]) {
                     Assert.True(File.Exists(pidPath), "Timeout child did not flush output and record its PID.")
                     Assert.True(child == nil || child.HasExited, "Timed-out child process remained alive.")
                     Assert.NotNull(failure)
-                    Assert.Contains("timed out after 5000ms", failure!!.Message, StringComparison.Ordinal)
+                    Assert.Contains("timed out after 500ms", failure!!.Message, StringComparison.Ordinal)
                     Assert.Contains("partial-stdout-4768", failure!!.Message, StringComparison.Ordinal)
                     Assert.Contains("partial-stderr-4768", failure!!.Message, StringComparison.Ordinal)
                 } finally {
@@ -392,7 +395,8 @@ if !File.Exists(cliArgs[2]) {
         private func RunDotnet(
             arguments IEnumerable[string],
             timeoutMilliseconds int32 = DotnetTimeoutMilliseconds,
-            pipeDrainTimeoutMilliseconds int32 = PipeDrainTimeoutMilliseconds
+            pipeDrainTimeoutMilliseconds int32 = PipeDrainTimeoutMilliseconds,
+            readyPath string? = nil
         )(ExitCode int32, Output string, Stdout string) {
             let info = ProcessStartInfo("dotnet"){
                 RedirectStandardOutput = true,
@@ -408,55 +412,81 @@ if !File.Exists(cliArgs[2]) {
             let stderrBuffer = StringBuilder()
             let stdoutTask = DrainStreamAsync(process.StandardOutput, stdoutBuffer, drainCts.Token)
             let stderrTask = DrainStreamAsync(process.StandardError, stderrBuffer, drainCts.Token)
-            if !process.WaitForExit(timeoutMilliseconds) {
-                let notes = List[string]()
-                try {
-                    process.Kill(entireProcessTree: true)
-                } catch (ex InvalidOperationException) {
-                    if !TryCheckHasExited(process) {
-                        notes.Add("kill failed (${ex.GetType().Name}): ${ex.Message}")
+            var drainSettled = false
+            try {
+                if readyPath != nil {
+                    let startupWatch = Stopwatch.StartNew()
+                    while !File.Exists(readyPath) &&
+                        !process.HasExited &&
+                        startupWatch.ElapsedMilliseconds < DotnetTimeoutMilliseconds {
+                        process.WaitForExit(20)
                     }
-                } catch (ex Win32Exception) {
-                    if !TryCheckHasExited(process) {
-                        notes.Add("kill failed (${ex.GetType().Name}): ${ex.Message}")
-                    }
-                } catch (ex AggregateException) {
-                    let innerDetails = string.Join(
-                        "; ",
-                        ex
-                            .Flatten()
-                            .InnerExceptions
-                            .Select((error Exception) -> "${error.GetType().Name}: ${error.Message}")
-                    )
-                    notes.Add("kill failed (AggregateException): $innerDetails")
                 }
-                if !process.WaitForExit(pipeDrainTimeoutMilliseconds) {
-                    notes.Add("process still running ${pipeDrainTimeoutMilliseconds}ms after Kill.")
+                if !process.WaitForExit(timeoutMilliseconds) {
+                    let notes = List[string]()
+                    try {
+                        process.Kill(entireProcessTree: true)
+                    } catch (ex InvalidOperationException) {
+                        if !TryCheckHasExited(process) {
+                            notes.Add("kill failed (${ex.GetType().Name}): ${ex.Message}")
+                        }
+                    } catch (ex Win32Exception) {
+                        if !TryCheckHasExited(process) {
+                            notes.Add("kill failed (${ex.GetType().Name}): ${ex.Message}")
+                        }
+                    } catch (ex AggregateException) {
+                        let innerDetails = string.Join(
+                            "; ",
+                            ex
+                                .Flatten()
+                                .InnerExceptions
+                                .Select((error Exception) -> "${error.GetType().Name}: ${error.Message}")
+                        )
+                        notes.Add("kill failed (AggregateException): $innerDetails")
+                    }
+                    if !process.WaitForExit(pipeDrainTimeoutMilliseconds) {
+                        notes.Add("process still running ${pipeDrainTimeoutMilliseconds}ms after Kill.")
+                    }
+                    let drainNote = WaitForPipes(stdoutTask, stderrTask, drainCts, pipeDrainTimeoutMilliseconds)
+                    drainSettled = true
+                    if drainNote.Length > 0 {
+                        notes.Add(drainNote)
+                    }
+                    let partialOut = SnapshotBuffer(stdoutBuffer)
+                    let partialErr = SnapshotBuffer(stderrBuffer)
+                    let details = if notes.Count == 0 {
+                        ""
+                    } else {
+                        "\n" + string.Join('\n', notes)
+                    }
+                    Assert.Fail(
+                        "dotnet process timed out after ${timeoutMilliseconds}ms.$details\nstdout:\n$partialOut\nstderr:\n$partialErr"
+                    )
                 }
                 let drainNote = WaitForPipes(stdoutTask, stderrTask, drainCts, pipeDrainTimeoutMilliseconds)
+                drainSettled = true
+                let outText = SnapshotBuffer(stdoutBuffer)
+                let errText = SnapshotBuffer(stderrBuffer)
                 if drainNote.Length > 0 {
-                    notes.Add(drainNote)
+                    Assert.Fail(
+                        "dotnet process exited (${process.ExitCode}) with pipe drain error:\n$drainNote\nstdout:\n$outText\nstderr:\n$errText"
+                    )
                 }
-                let partialOut = SnapshotBuffer(stdoutBuffer)
-                let partialErr = SnapshotBuffer(stderrBuffer)
-                let details = if notes.Count == 0 {
-                    ""
-                } else {
-                    "\n" + string.Join('\n', notes)
+                return (process.ExitCode, outText + errText, outText.ReplaceLineEndings(Environment.NewLine))
+            } finally {
+                if !drainSettled {
+                    drainCts.Cancel()
+                    let drainTask = Task.WhenAll(stdoutTask, stderrTask)
+                    drainTask.ContinueWith((task Task) -> task.Exception, TaskContinuationOptions.OnlyOnFaulted)
+                    stdoutTask.ContinueWith((task Task) -> task.Exception, TaskContinuationOptions.OnlyOnFaulted)
+                    stderrTask.ContinueWith((task Task) -> task.Exception, TaskContinuationOptions.OnlyOnFaulted)
+                    try {
+                        drainTask.Wait(1_000)
+                    } catch (AggregateException) { }
                 }
-                Assert.Fail(
-                    "dotnet process timed out after ${timeoutMilliseconds}ms.$details\nstdout:\n$partialOut\nstderr:\n$partialErr"
-                )
+                process.StandardOutput.Dispose()
+                process.StandardError.Dispose()
             }
-            let drainNote = WaitForPipes(stdoutTask, stderrTask, drainCts, pipeDrainTimeoutMilliseconds)
-            let outText = SnapshotBuffer(stdoutBuffer)
-            let errText = SnapshotBuffer(stderrBuffer)
-            if drainNote.Length > 0 {
-                Assert.Fail(
-                    "dotnet process exited (${process.ExitCode}) with pipe drain error:\n$drainNote\nstdout:\n$outText\nstderr:\n$errText"
-                )
-            }
-            return (process.ExitCode, outText + errText, outText.ReplaceLineEndings(Environment.NewLine))
         }
 
         private async func DrainStreamAsync(
@@ -464,29 +494,14 @@ if !File.Exists(cliArgs[2]) {
             buffer StringBuilder,
             cancellationToken CancellationToken
         ) Task {
-            let stream = reader.BaseStream
-            let encoding = reader.CurrentEncoding
-            let decoder = encoding.GetDecoder()
-            let byteBuf = GC.AllocateUninitializedArray[uint8](4096)
-            let charBuf = GC.AllocateUninitializedArray[char](encoding.GetMaxCharCount(byteBuf.Length))
+            let charBuf = GC.AllocateUninitializedArray[char](4096)
             while true {
-                let bytesRead = await stream.ReadAsync(byteBuf, 0, byteBuf.Length, cancellationToken).ConfigureAwait(
-                    false
-                )
-                if bytesRead <= 0 {
-                    let tailCount = decoder.GetChars(byteBuf, 0, 0, charBuf, 0, flush: true)
-                    if tailCount > 0 {
-                        lock buffer {
-                            buffer.Append(charBuf, 0, tailCount)
-                        }
-                    }
+                let charCount = await reader.ReadAsync(charBuf.AsMemory(), cancellationToken).ConfigureAwait(false)
+                if charCount <= 0 {
                     break
                 }
-                let charCount = decoder.GetChars(byteBuf, 0, bytesRead, charBuf, 0, flush: false)
-                if charCount > 0 {
-                    lock buffer {
-                        buffer.Append(charBuf, 0, charCount)
-                    }
+                lock buffer {
+                    buffer.Append(charBuf, 0, charCount)
                 }
             }
         }
