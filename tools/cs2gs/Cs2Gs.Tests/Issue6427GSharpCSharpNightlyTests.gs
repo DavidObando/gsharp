@@ -3198,6 +3198,56 @@ namespace CallerNullableArrToObj6427
     }
 
     @Fact
+    func WidenedNullableStringArrayCoalescedWithObjectArray_PreservesOuterNullability() {
+        const source = `using System;
+
+namespace CoalesceCovariantArr6427
+{
+    public static class Runner
+    {
+        private static string Pick(string[] xs)
+        {
+            if (xs != null)
+            {
+                xs[0] = null;
+            }
+            object[] result = xs ?? new object[] { "fallback" };
+            return result.Length + ":" + (result[0] == null ? "nil" : result[0].ToString());
+        }
+
+        public static string Run()
+        {
+            return Pick(new[] { "a", "b" }) + "|" + Pick(null);
+        }
+    }
+}
+`
+        let project = LoadProject(source, "CoalesceCovariantArr6427", NullableContextOptions.Disable, nil)
+        let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+        Assert.True(printed.Contains("Unsafe.As[[]?object?](xs)", StringComparison.Ordinal), printed)
+        let workDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "issue-6427-coalesce-covariant-arr",
+            Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(workDir)
+        try {
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CoalesceCovariantArr6427", fullApp, Array.Empty[string]())
+            let verified = IlVerifyRunner().Verify(appDll, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("2:nil|1:fallback", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
     func CollectionExpressionConditionalArmWithNullableElementAndSpread_PreservesNullWithoutThrowing() {
         const source = `using System;
 

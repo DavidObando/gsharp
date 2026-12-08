@@ -7368,7 +7368,7 @@ partial class CSharpToGSharpTranslator {
                 targetElement.TypeKind != TypeKind.Error &&
                 !SymbolEqualityComparer.Default.Equals(sourceElement, targetElement) &&
                 this.context.Compilation.ClassifyConversion(source, target).IsImplicit {
-                var effectiveTarget IArrayTypeSymbol = target
+                var effectiveTarget ITypeSymbol = target
                 let sourceHasNullableElement = source.ElementNullableAnnotation == Microsoft
                     .CodeAnalysis
                     .NullableAnnotation
@@ -7383,14 +7383,33 @@ partial class CSharpToGSharpTranslator {
                         .Compilation
                         .CreateArrayTypeSymbol(
                         targetElement.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated),
-                        rank: 1
+                        rank: 1,
+                        Microsoft.CodeAnalysis.NullableAnnotation.Annotated
                     )
+                        .WithNullableAnnotation(target.NullableAnnotation)
                 }
                 let targetRef GTypeReference? = this.typeMapper.Map(
                     effectiveTarget,
                     this.context,
                     expression.GetLocation()
                 )
+                if sourceHasNullableElement &&
+                    targetRef != nil &&
+                    translated != nil &&
+                    !this.IsWithinExpressionTreeLambda(expression) &&
+                    this
+                    .context
+                    .Compilation
+                    .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeType {
+                    let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, expression.GetLocation())
+                    let bridge = InvocationExpression(
+                        MemberAccessExpression(unsafeReceiver, "As"),
+                        []GExpression{translated},
+                        []GTypeReference{targetRef}
+                    )
+                    this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                    return bridge
+                }
                 return ConversionExpression(targetRef, translated, isCheckedReferenceCast: true)
             }
             return translated
