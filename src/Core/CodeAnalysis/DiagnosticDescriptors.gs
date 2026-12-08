@@ -1222,7 +1222,7 @@ internal shared class DiagnosticDescriptors {
     internal let InterfaceSharedMemberMustBeFunc DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0330",
         DiagnosticSeverity.Error,
-        "Only 'func' members are allowed inside the 'shared' block of interface '{0}'; interface static state is not supported in this release."
+        "Only 'func', 'prop', 'var', 'let', and 'const' members are allowed inside the 'shared' block of interface '{0}'; 'init' blocks and other members are not supported."
     )
     internal let StaticVirtualInterfaceMethodNotImplemented DiagnosticDescriptor = DiagnosticDescriptor(
         "GS0331",

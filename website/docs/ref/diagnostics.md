@@ -1496,7 +1496,7 @@ ECMA-335 II.15.4.2.4 and III.2.1).
 
 | ID | Severity | Description |
 |----|----------|-------------|
-| GS0330 | Error | An event is declared inside an interface `shared` block; interface static events are not supported. |
+| GS0330 | Error | An unsupported member (such as an `init` block or `event`) is declared inside an interface `shared` block; only `func`, `prop`, `var`, `let`, and `const` members are allowed. |
 | GS0331 | Error | `<Kind> '<C>' does not implement static-virtual interface method '<I>.<Name>', and the interface provides no default body.` |
 | GS0332 | Error | `<Kind> '<C>' declares instance method '<Name>' but interface '<I>.<Name>' is static-virtual; declare it inside a 'shared { … }' block.` |
 | GS0333 | Error | A constrained static access through a type parameter either is not a member name or names no static-virtual member on any interface constraint. |
@@ -1515,9 +1515,11 @@ Cause/fix:
 
 - **GS0330** — `func` members, `prop` (static-virtual property)
   declarations, and `var` / `let` / `const` static *state* fields
- — on both non-generic and generic interfaces — may
+  — on both non-generic and generic interfaces — may
   appear inside an interface's `shared { … }` block. The diagnostic
-  now fires only for an `event` member. Move an `event` out of the
+  fires for unsupported members such as user-written `init` blocks
+  or `event` declarations. Initialize interface static fields with
+  declaration initializers, or move unsupported members out of the
   `shared` block.
 - **GS0331** — add the missing static override inside the
   implementer's `shared { … }` block:
