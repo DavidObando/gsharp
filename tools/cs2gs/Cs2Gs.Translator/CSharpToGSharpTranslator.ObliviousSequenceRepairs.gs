@@ -538,6 +538,8 @@ partial class CSharpToGSharpTranslator {
             translated = nil
             if !this.IsObliviousCompilation() || this.IsWithinExpressionTreeLambda(argument.Expression) ||
                 targetType == nil ||
+                (targetParameter != nil && targetParameter.RefKind != RefKind.None) ||
+                !argument.RefKindKeyword.IsKind(SyntaxKind.None) ||
                 !TryGetNonNullSequenceTargetElementType(
                 targetType,
                 out var targetElementType,
@@ -546,6 +548,21 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if targetParameter != nil && this.ObliviousContainerPositions(targetParameter)?.Contains("0") == true {
+                return false
+            }
+            if targetType is IArrayTypeSymbol &&
+                targetParameter != nil &&
+                (
+                this.IsWidenedArrayElementStorage(targetParameter, "0") ||
+                    (
+                    targetParameter.IsParams &&
+                        (
+                        this.ObliviousParamsElementIsPromoted(targetParameter) || this.IsParamsElementTaintedUnfrozen(
+                            targetParameter
+                        )
+                    )
+                )
+            ) {
                 return false
             }
             if this.SinkNullablePositions(argument.Expression, targetType).Contains("0") {
@@ -568,6 +585,14 @@ partial class CSharpToGSharpTranslator {
             }
             let argExpr = Unparenthesize(argument.Expression)
             if argExpr == nil {
+                return false
+            }
+            let argType ITypeSymbol? = this.context.GetTypeInfo(argExpr).Type
+            if !this.IsIdentityOrImplicitClrReferenceConversionWithoutUserDefined(
+                argument.Expression,
+                argType,
+                targetType
+            ) {
                 return false
             }
             // Shape 1: oblivious widened 1D `[]T?` (e.g. `params ...T?`, ordinary array
@@ -995,6 +1020,18 @@ partial class CSharpToGSharpTranslator {
             ) bool {
                 elementType = nil
                 needsMaterializedArray = false
+                if targetType is IArrayTypeSymbol{Rank: 1} targetArr {
+                    let arrElem = targetArr.ElementType
+                    if !arrElem.IsReferenceType ||
+                        arrElem.TypeKind == TypeKind.TypeParameter ||
+                        arrElem.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                        targetArr.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                        return false
+                    }
+                    elementType = arrElem
+                    needsMaterializedArray = true
+                    return true
+                }
                 if targetType is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} named {
                     return false
                 }

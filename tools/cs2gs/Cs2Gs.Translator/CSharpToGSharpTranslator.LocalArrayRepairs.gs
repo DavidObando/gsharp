@@ -1192,10 +1192,13 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             // Typed `default(string)` emits G# `default(string)` (non-null `string`),
-            // so only an explicitly nullable `default(T?)` or nullable-targeted bare
-            // `default` yields `ImmutableArray[T?]` without needing `CastUp`.
+            // and `default(int?)` is a `Nullable<int>` value type (retaining non-null
+            // `object` when selected into `object`), so only an explicitly nullable
+            // reference-type `default(T?)` or nullable-targeted bare `default` yields
+            // `ImmutableArray[T?]` without needing `CastUp`.
             if unwrapped is DefaultExpressionSyntax defaultExpr {
-                return defaultExpr.Type is NullableTypeSyntax
+                let defaultType ITypeSymbol? = this.context.GetTypeInfo(defaultExpr).Type
+                return defaultExpr.Type is NullableTypeSyntax && defaultType?.IsReferenceType == true
             }
             if unwrapped.IsKind(SyntaxKind.DefaultLiteralExpression) {
                 let convertedType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).ConvertedType
@@ -1251,11 +1254,26 @@ partial class CSharpToGSharpTranslator {
             if unsafeType == nil {
                 return false
             }
-            let argPositions = this.ObliviousPositionsOf(
-                unwrapped,
-                this.context.SemanticModel,
-                this.ObliviousContainerFlowState()
+            let argType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).Type
+            let directClrRefConv = this.IsIdentityOrImplicitClrReferenceConversionWithoutUserDefined(
+                argument.Expression,
+                argType,
+                targetType
             )
+            let userConvOp IMethodSymbol? = if !directClrRefConv {
+                this.GetBridgeableUserDefinedConversionOperator(argument.Expression, targetType)
+            } else {
+                default(IMethodSymbol?)
+            }
+            if !directClrRefConv && userConvOp == nil {
+                return false
+            }
+            let effectiveSourceType ITypeSymbol? = userConvOp?.ReturnType ?? argType
+            let argPositions = if userConvOp == nil {
+                this.ObliviousPositionsOf(unwrapped, this.context.SemanticModel, this.ObliviousContainerFlowState())
+            } else {
+                default(ObliviousPositionSet?)
+            }
             if argPositions?.Nullable.Contains("0") == true || argPositions?.Platform.Contains("0") == true {
                 return false
             }
@@ -1281,18 +1299,19 @@ partial class CSharpToGSharpTranslator {
                 if !targetPromoted {
                     return false
                 }
-                if unwrapped is InvocationExpressionSyntax emptyInv &&
+                if userConvOp == nil &&
+                    unwrapped is InvocationExpressionSyntax emptyInv &&
                     this
                     .context
                     .GetSymbolInfo(emptyInv)
                     .Symbol is IMethodSymbol{Name: "Empty", ContainingType: {SpecialType: SpecialType.System_Array}} {
                     return false
                 }
-                if this.context.GetTypeInfo(unwrapped).Type is not IArrayTypeSymbol{Rank: 1} argArray ||
+                if effectiveSourceType is not IArrayTypeSymbol{Rank: 1} argArray ||
                     !argArray.ElementType.IsReferenceType ||
                     argArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
                     argArray.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                    this.ExpressionIsObliviousWidenedArray(unwrapped) {
+                    (userConvOp == nil && this.ExpressionIsObliviousWidenedArray(unwrapped)) {
                     return false
                 }
                 let mappedElement GTypeReference? = this.typeMapper.Map(
@@ -1305,13 +1324,23 @@ partial class CSharpToGSharpTranslator {
                 if mappedElement == nil {
                     return false
                 }
-                let translated = if targetAllowsOuterNil {
+                var translated = if targetAllowsOuterNil {
                     this.TranslateExpression(unwrapped)
                 } else {
                     this.TranslateReceiverWithNullForgiveness(unwrapped)
                 }
                 if translated == nil {
                     return false
+                }
+                if userConvOp != nil {
+                    translated = this.ApplyMaterializedUserDefinedConversion(
+                        translated,
+                        userConvOp,
+                        argument.GetLocation()
+                    )
+                    if translated == nil {
+                        return false
+                    }
                 }
                 let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.GetLocation())
                 let nullableArrayRef GTypeReference = if targetAllowsOuterNil {
@@ -1332,22 +1361,14 @@ partial class CSharpToGSharpTranslator {
                 targetNamed.TypeArguments[0].TypeKind != TypeKind.TypeParameter &&
                 targetNamed.TypeArguments[0].TypeKind != TypeKind.Error &&
                 this.ObliviousContainerPositions(targetParameter)?.Contains("0") == true &&
-                !(unwrapped is BaseObjectCreationExpressionSyntax or CollectionExpressionSyntax) &&
-                this
-                .context
-                .GetTypeInfo(unwrapped)
-                .Type is INamedTypeSymbol{IsReferenceType: true, TypeArguments: {Length: 1}} argNamed &&
-                argNamed.TypeArguments[0].IsReferenceType &&
-                argNamed.TypeArguments[0].NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                (
-                SymbolEqualityComparer.Default.Equals(argNamed.OriginalDefinition, targetNamed.OriginalDefinition) ||
-                    argNamed.AllInterfaces.Any(
-                    (iface INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(
-                        iface.OriginalDefinition,
-                        targetNamed.OriginalDefinition
-                    )
-                )
-            ) {
+                !(
+                userConvOp == nil &&
+                    unwrapped is BaseObjectCreationExpressionSyntax or
+                    CollectionExpressionSyntax or
+                    ArrayCreationExpressionSyntax or
+                    ImplicitArrayCreationExpressionSyntax
+            ) &&
+                !this.SourceContainerAlreadyHasNullableElement(unwrapped, effectiveSourceType, userConvOp == nil) {
                 let widenedTargetNamed = targetNamed.OriginalDefinition.Construct(
                     targetNamed.TypeArguments[0].WithNullableAnnotation(
                         Microsoft.CodeAnalysis.NullableAnnotation.Annotated
@@ -1361,13 +1382,23 @@ partial class CSharpToGSharpTranslator {
                 if mappedTarget == nil {
                     return false
                 }
-                let translated = if targetAllowsOuterNil {
+                var translated = if targetAllowsOuterNil {
                     this.TranslateExpression(unwrapped)
                 } else {
                     this.TranslateReceiverWithNullForgiveness(unwrapped)
                 }
                 if translated == nil {
                     return false
+                }
+                if userConvOp != nil {
+                    translated = this.ApplyMaterializedUserDefinedConversion(
+                        translated,
+                        userConvOp,
+                        argument.GetLocation()
+                    )
+                    if translated == nil {
+                        return false
+                    }
                 }
                 let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.GetLocation())
                 let targetRef GTypeReference = if targetAllowsOuterNil {

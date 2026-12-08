@@ -1911,6 +1911,372 @@ namespace InlineSeqCaller6427
     }
 
     @Fact
+    func UserDefinedBoxConversionIntoWidenedBoxParameterAndLocal_ExecutesOperator() {
+        const externalSource = `#nullable enable
+using System;
+
+namespace ExtUserConvBox6427
+{
+    public sealed class Box<T>
+    {
+        private T _value;
+        public Box(T value) => _value = value;
+        public T this[int i]
+        {
+            get => _value;
+            set => _value = value;
+        }
+    }
+
+    public sealed class TextBox<T> where T : IComparable
+    {
+        public static int Conversions;
+        private readonly T _value;
+        public TextBox(T value) => _value = value;
+        public static implicit operator Box<object>(TextBox<T> source)
+        {
+            Conversions++;
+            return new Box<object>(source._value);
+        }
+    }
+
+    public static class Api
+    {
+        public static TextBox<string> MakeText() => new TextBox<string>("hi");
+    }
+}
+`
+        const appSource = `using System;
+using ExtUserConvBox6427;
+
+namespace CallerUserConvBox6427
+{
+    public static class Runner
+    {
+        private static string F(Box<object> b)
+        {
+            b[0] = null;
+            return b[0] == null ? "nil" : "ok";
+        }
+
+        public static string Run()
+        {
+            var r1 = F(Api.MakeText());
+            Box<object> local = Api.MakeText();
+            local = Api.MakeText();
+            var r2 = F(local);
+            return r1 + "|" + r2 + "|" + TextBox<string>.Conversions;
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtUserConvBox6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "CallerUserConvBox6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-user-conv-box", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "ExtUserConvBox6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CallerUserConvBox6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("nil|nil|3", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ImmutableArraySelectDefaultNullableValueType_StillBridgesWithCastUp() {
+        const source = `#nullable enable
+using System;
+using System.Collections.Immutable;
+using System.Linq;
+
+namespace ImmutableDefaultNullableInt6427
+{
+    public static class Runner
+    {
+        private static string Consume(ImmutableArray<object?> items) => items.Length.ToString();
+
+        public static string Run()
+        {
+            ImmutableArray<object> values = Enumerable.Select<int, object>(Array.Empty<int>(), _ => default(int?)).ToImmutableArray();
+            return Consume(values);
+        }
+    }
+}
+`
+        let project = LoadProject(source, "ImmutableDefaultNullableInt6427", NullableContextOptions.Enable, nil)
+        let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+        Assert.Contains("CastUp", printed, StringComparison.Ordinal)
+
+        let workDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "issue-6427-imm-nullable-int",
+            Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(workDir)
+        try {
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "ImmutableDefaultNullableInt6427", fullApp, Array.Empty[string]())
+            let verified = IlVerifyRunner().Verify(appDll, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("0", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func WidenedIListParameter_CalledWithMetadataArray_BridgesZeroCopyAndPreservesMutation() {
+        const source = `using System;
+using System.Collections.Generic;
+
+namespace IListMetaArray6427
+{
+    public static class Runner
+    {
+        private static string Missing() => null;
+
+        private static int F(IList<string> xs)
+        {
+            xs[0] = Missing();
+            return xs[0] == null ? xs.Count : -1;
+        }
+
+        private static bool MutateAndCheckIdentity(IList<string> xs, object original)
+        {
+            xs[0] = Missing();
+            return xs[0] == null && ReferenceEquals(xs, original);
+        }
+
+        public static string Run()
+        {
+            var directCount = F(Environment.GetCommandLineArgs());
+            IList<string> xs = Environment.GetCommandLineArgs();
+            xs = Environment.GetCommandLineArgs();
+            var same = MutateAndCheckIdentity(xs, xs);
+            return (directCount >= 1) + "|" + same + "|" + (xs[0] == null);
+        }
+    }
+}
+`
+        let project = LoadProject(source, "IListMetaArray6427", NullableContextOptions.Disable, nil)
+        let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-ilist-array", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "IListMetaArray6427", fullApp, Array.Empty[string]())
+            let verified = IlVerifyRunner().Verify(appDll, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("True|True|True", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func WidenedListParameter_CalledWithDerivedMetadataList_BridgesZeroCopyAndPreservesMutation() {
+        const externalSource = `#nullable enable
+using System.Collections.Generic;
+
+namespace ExtDerivedList6427
+{
+    public sealed class DerivedList<T> : List<T>
+    {
+        public DerivedList(IEnumerable<T> items) : base(items) { }
+    }
+
+    public static class Api
+    {
+        public static DerivedList<string> MakeDerived() => new DerivedList<string>(new[] { "a", "b" });
+    }
+}
+`
+        const appSource = `using System;
+using System.Collections.Generic;
+using ExtDerivedList6427;
+
+namespace CallerDerivedList6427
+{
+    public static class Runner
+    {
+        private static string Missing() => null;
+
+        private static int F(List<string> xs)
+        {
+            xs[0] = Missing();
+            return xs[0] == null ? xs.Count : -1;
+        }
+
+        private static bool MutateAndCheckIdentity(List<string> xs, object original)
+        {
+            xs[0] = Missing();
+            return xs[0] == null && ReferenceEquals(xs, original);
+        }
+
+        public static string Run()
+        {
+            var directCount = F(Api.MakeDerived());
+            List<string> list = Api.MakeDerived();
+            list = Api.MakeDerived();
+            var same = MutateAndCheckIdentity(list, list);
+            return directCount + "|" + same + "|" + (list[0] == null);
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtDerivedList6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "CallerDerivedList6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-derived-list", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "ExtDerivedList6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CallerDerivedList6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("2|True|True", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func WidenedArrayParameter_ForwardedToFixedExternalArray_PreservesEarlyNullAndIdentity() {
+        const externalSource = `#nullable enable
+namespace ExtFixedArray6427
+{
+    public static class External
+    {
+        public static int Count(string[] xs) => xs.Length;
+        public static bool SameIdentity(string[] xs, object original) => ReferenceEquals(xs, original);
+    }
+}
+`
+        const appSource = `using System;
+using ExtFixedArray6427;
+
+namespace CallerFixedArray6427
+{
+    public static class Runner
+    {
+        private static string Missing() => null;
+
+        private static int F(string[] xs, bool writeNull)
+        {
+            if (writeNull)
+            {
+                xs[0] = Missing();
+            }
+            if (xs[0] == null)
+            {
+                return xs.Length;
+            }
+            return External.Count(xs);
+        }
+
+        private static bool CheckIdentity(string[] xs, bool writeNull)
+        {
+            if (writeNull)
+            {
+                xs[0] = Missing();
+            }
+            if (xs[0] == null)
+            {
+                return External.SameIdentity(xs, xs);
+            }
+            return External.SameIdentity(xs, xs);
+        }
+
+        public static string Run()
+        {
+            var a = new[] { "x", "y" };
+            var b = new[] { "x", "y", "z" };
+            var c = new[] { "p", "q" };
+            return F(a, true) + "|" + F(b, false) + "|" + CheckIdentity(c, true);
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtFixedArray6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "CallerFixedArray6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-ext-arr", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "ExtFixedArray6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CallerFixedArray6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("2|3|True", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
     func CollectionExpressionConditionalArmWithNullableElementAndSpread_PreservesNullWithoutThrowing() {
         const source = `using System;
 
