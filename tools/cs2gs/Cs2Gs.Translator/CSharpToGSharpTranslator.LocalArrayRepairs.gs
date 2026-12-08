@@ -1251,11 +1251,18 @@ partial class CSharpToGSharpTranslator {
                 !argArray.ElementType.IsReferenceType {
                 return false
             }
-            if this.ExpressionIsObliviousWidenedArray(unwrapped) ||
-                this
-                .ObliviousPositionsOf(unwrapped, this.context.SemanticModel, this.ObliviousContainerFlowState())
-                ?.Nullable
-                .Contains("0") == true {
+            let argPositions = this.ObliviousPositionsOf(
+                unwrapped,
+                this.context.SemanticModel,
+                this.ObliviousContainerFlowState()
+            )
+            if this.ExpressionIsObliviousWidenedArray(unwrapped) || argPositions?.Nullable.Contains("0") == true ||
+                argPositions?.Platform.Contains("0") == true {
+                return false
+            }
+            if this.ObliviousContainerPositions(targetParameter) is {} targetPositions && targetPositions.Any(
+                (p string) -> p.StartsWith("0.", StringComparison.Ordinal)
+            ) {
                 return false
             }
             let unsafeType = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")

@@ -1131,6 +1131,7 @@ namespace ExtReadOnly6427
         public static int CountReadOnlyCollection(IReadOnlyCollection<string> items) => items.Count;
         public static bool SameListIdentity(IReadOnlyList<string> items, object original) => ReferenceEquals(items, original);
         public static bool SameCollectionIdentity(IReadOnlyCollection<string> items, object original) => ReferenceEquals(items, original);
+        public static bool SameEnumerableIdentity(IEnumerable<string> items, object original) => ReferenceEquals(items, original);
     }
 }
 `
@@ -1142,6 +1143,7 @@ namespace ParamsExtReadOnly6427
     public static class Runner
     {
         private static string MaybeNull(bool flag) => flag ? "ok" : null;
+        private static string Missing() => null;
 
         private static int CountList(params string[] xs)
         {
@@ -1161,22 +1163,54 @@ namespace ParamsExtReadOnly6427
             return External.CountReadOnlyCollection(xs);
         }
 
+        private static int CountOrdinaryArray(string[] xs, bool writeNull)
+        {
+            if (writeNull)
+            {
+                xs[0] = Missing();
+            }
+            if (xs[0] == null)
+            {
+                return xs.Length;
+            }
+            return External.CountReadOnlyList(xs);
+        }
+
         private static string CheckIdentity(params string[] xs)
         {
-            return External.SameListIdentity(xs, xs) + ":" + External.SameCollectionIdentity(xs, xs);
+            return External.SameListIdentity(xs, xs) + ":" +
+                External.SameCollectionIdentity(xs, xs) + ":" +
+                External.SameEnumerableIdentity(xs, xs);
+        }
+
+        private static string CheckOrdinaryIdentity(string[] xs, bool writeNull)
+        {
+            if (writeNull)
+            {
+                xs[0] = Missing();
+            }
+            return External.SameListIdentity(xs, xs) + ":" +
+                External.SameEnumerableIdentity(xs, xs);
         }
 
         public static string Run()
         {
             var original = new[] { "a", "b" };
+            var ordinaryA = new[] { "x", "y" };
+            var ordinaryB = new[] { "x", "y", "z" };
+            var ordinaryC = new[] { "p", "q" };
             return CountList(MaybeNull(false), "x") + "|" +
                 CountList("a", MaybeNull(false)) + "|" +
                 CountList("a", "b", "c") + "|" +
                 CountCollection(MaybeNull(false), "x") + "|" +
                 CountCollection("a", MaybeNull(false)) + "|" +
                 CountCollection("a", "b", "c") + "|" +
+                CountOrdinaryArray(ordinaryA, true) + "|" +
+                CountOrdinaryArray(ordinaryB, false) + "|" +
                 CheckIdentity(original) + "|" +
-                CheckIdentity(MaybeNull(false), "x");
+                CheckIdentity(MaybeNull(false), "x") + "|" +
+                CheckIdentity(null, "x") + "|" +
+                CheckOrdinaryIdentity(ordinaryC, true);
         }
     }
 }
@@ -1207,7 +1241,7 @@ namespace ParamsExtReadOnly6427
                 .UTF8
                 .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
                 .Trim()
-            Assert.Equal("2|2|3|2|2|3|True:True|True:True", output)
+            Assert.Equal("2|2|3|2|2|3|2|3|True:True:True|True:True:True|True:True:True|True:True", output)
         } finally {
             Directory.Delete(workDir, recursive: true)
         }

@@ -5335,6 +5335,8 @@ partial class CSharpToGSharpTranslator {
             let awaitedDelegateLocals = List[
                 (Local ILocalSymbol, Target ISymbol, Model SemanticModel, Scope SyntaxNode?)
             ]()
+            let elementAssignedArrayParams = List[IParameterSymbol]()
+            let seenElementAssignedArrayParams = HashSet[ISymbol](SymbolEqualityComparer.Default)
             let anonymousGroups = Dictionary[
                 string,
                 List[
@@ -5386,6 +5388,22 @@ partial class CSharpToGSharpTranslator {
                             let destination ISymbol? = model.GetSymbolInfo(assignment.Left).Symbol
                             if destination is ILocalSymbol {
                                 assignedLocals.Add(destination)
+                            }
+                            if assignment.Left is ElementAccessExpressionSyntax && !model.GetNullableContext(
+                                assignment.SpanStart
+                            )
+                                .HasFlag(NullableContext.AnnotationsEnabled) {
+                                let (arrStorage, arrDepth) = ObliviousNullabilityAnalyzer.RefArrayStorage(
+                                    assignment.Left,
+                                    model
+                                )
+                                if arrDepth == 1 &&
+                                    arrStorage is IParameterSymbol arrParam &&
+                                    arrParam.Type is IArrayTypeSymbol{Rank: 1, ElementType: {IsReferenceType: true}} &&
+                                    IsObliviousContainerStorageCandidate(UnreducedDefinition(arrParam), compilation) &&
+                                    seenElementAssignedArrayParams.Add(UnreducedDefinition(arrParam)) {
+                                    elementAssignedArrayParams.Add(arrParam)
+                                }
                             }
                             edges.Add((destination, assignment.Right, model, "", 0))
                             if destination != nil && StorageType(
@@ -5629,7 +5647,8 @@ partial class CSharpToGSharpTranslator {
             // shapes, widened array literals, or dependency groups) so a
             // container flowing into a fixed non-null external sink is never
             // pre-seeded with nullable element position "0".
-            flow.FrozenContainers = this.ComputeFrozenContainers(flow, edges, compilation)
+            let covariantExemptArrays = HashSet[ISymbol](SymbolEqualityComparer.Default)
+            flow.FrozenContainers = this.ComputeFrozenContainers(flow, edges, compilation, covariantExemptArrays)
             for group in anonymousGroups.Values {
                 let propertyCount = group[0].Properties.Length
                 let mergedByItem = List[IReadOnlyList[GTypeReference]](group.Count)
@@ -5671,6 +5690,24 @@ partial class CSharpToGSharpTranslator {
                             )
                         }
                     }
+                }
+            }
+            for arrayParam in elementAssignedArrayParams {
+                let unreducedParam = UnreducedDefinition(arrayParam)
+                let key ISymbol? = SignatureKey(flow, unreducedParam, compilation)
+                if IsFrozenContainerPosition(flow.FrozenContainers, unreducedParam, "0") ||
+                    (key != nil && IsFrozenContainerPosition(flow.FrozenContainers, key, "0")) {
+                    continue
+                }
+                if (
+                    covariantExemptArrays.Contains(unreducedParam) || this.ArrayParameterHasDirectNullWriteOrNullCheck(
+                        arrayParam
+                    )
+                ) &&
+                    this.ElementWrittenMaybeNil(arrayParam, "0", checkRefStorage: false) && key != nil {
+                    let seeded = ObliviousPositionSet()
+                    seeded.Nullable.Add("0")
+                    AddDeclaredPositions(flow, key, StorageType(key), seeded)
                 }
             }
             for edge in live {
@@ -6182,10 +6219,54 @@ partial class CSharpToGSharpTranslator {
             return scratchMapper.GetMergedAnonymousPropertyTypes(anonymousType, related, creation.GetLocation())
         }
 
+        private func ArrayParameterHasDirectNullWriteOrNullCheck(arrayParam IParameterSymbol) bool {
+            let scope_ SyntaxNode? = this.GetNullabilityScope(arrayParam)
+            if scope_ == nil {
+                return false
+            }
+            using let _ = this.context.UseSemanticModelFor(scope_.SyntaxTree)
+            let model = this.context.SemanticModel
+            for node in scope_.DescendantNodes() {
+                if node is AssignmentExpressionSyntax assignment && assignment.IsKind(
+                    SyntaxKind.SimpleAssignmentExpression
+                ) &&
+                    assignment.Left is ElementAccessExpressionSyntax &&
+                    IsNullOrSuppressedNull(assignment.Right) {
+                    let (storage, depth) = ObliviousNullabilityAnalyzer.RefArrayStorage(assignment.Left, model)
+                    if depth == 1 && SymbolEqualityComparer.Default.Equals(storage, arrayParam) {
+                        return true
+                    }
+                } else if node is BinaryExpressionSyntax binary &&
+                    (binary.IsKind(SyntaxKind.EqualsExpression) || binary.IsKind(SyntaxKind.NotEqualsExpression)) {
+                    let checkedExpr ExpressionSyntax? = if IsNullOrDefaultLiteral(binary.Right) {
+                        Unparenthesize(binary.Left)
+                    } else if IsNullOrDefaultLiteral(binary.Left) {
+                        Unparenthesize(binary.Right)
+                    } else {
+                        default(ExpressionSyntax?)
+                    }
+                    if checkedExpr is ElementAccessExpressionSyntax {
+                        let (storage, depth) = ObliviousNullabilityAnalyzer.RefArrayStorage(checkedExpr, model)
+                        if depth == 1 && SymbolEqualityComparer.Default.Equals(storage, arrayParam) {
+                            return true
+                        }
+                    }
+                } else if node is IsPatternExpressionSyntax isPattern &&
+                    Unparenthesize(isPattern.Expression) is ElementAccessExpressionSyntax elemAccess {
+                    let (storage, depth) = ObliviousNullabilityAnalyzer.RefArrayStorage(elemAccess, model)
+                    if depth == 1 && SymbolEqualityComparer.Default.Equals(storage, arrayParam) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
         private func ComputeFrozenContainers(
             flow ObliviousContainerFlow,
             edges List[(Destination ISymbol?, Value ExpressionSyntax, Model SemanticModel, Prefix string, Kind int32)],
-            compilation Compilation
+            compilation Compilation,
+            covariantExemptArrays HashSet[ISymbol]
         ) Dictionary[ISymbol, HashSet[string]] {
             let frozen = Dictionary[ISymbol, HashSet[string]](SymbolEqualityComparer.Default)
             let directEdges = List[(Destination ISymbol, Source ISymbol)]()
@@ -6215,14 +6296,16 @@ partial class CSharpToGSharpTranslator {
                 if !IsObliviousContainerStorageCandidate(destUnreduced, compilation) {
                     let destNamed = cast[INamedTypeSymbol](destType)
                     let destElem = destNamed.TypeArguments[0]
-                    // Do not freeze a `params T[]` parameter solely for an external
+                    // Do not freeze a 1D reference-element array solely for an external
                     // covariant sequence consumer (`IEnumerable<T>`, `IReadOnlyCollection<T>`,
                     // `IReadOnlyList<T>`): `TryBridgeObliviousNullableSequenceArgument`
-                    // narrows `[]T?` at that call site so early-return null paths
-                    // (e.g. `if (xs[0] == null) return xs.Length; return External.Count(xs);`)
-                    // never get forced into throwing `!!` assertions at callers.
-                    if srcUnreduced is IParameterSymbol{IsParams: true} &&
+                    // bridges `[]T?` zero-copy via `Unsafe.As[[]T]` at that call site so
+                    // early-return null paths and element writes before a guard never get
+                    // forced into throwing `!!` assertions.
+                    if srcIsArray &&
+                        srcType is IArrayTypeSymbol{ElementType: {IsReferenceType: true}} &&
                         IsCovariantOneArgReferenceSequence(destType) {
+                        covariantExemptArrays.Add(srcUnreduced)
                         continue
                     }
                     if destElem.IsReferenceType &&

@@ -568,8 +568,12 @@ partial class CSharpToGSharpTranslator {
             if argExpr == nil {
                 return false
             }
-            // Shape 1: oblivious widened `[]T?` (e.g. `params ...T?` or local widened array)
-            // passed to a non-null `IEnumerable[T]` parameter (`new List<T>(arguments)`).
+            // Shape 1: oblivious widened 1D `[]T?` (e.g. `params ...T?`, ordinary array
+            // parameter, local widened array, or expression) passed to a non-null
+            // covariant sequence parameter (`IEnumerable[T]`, `IReadOnlyCollection[T]`,
+            // `IReadOnlyList[T]`). CLR erases reference-type element nullability on 1D
+            // arrays, so `Unsafe.As[[]T]` bridges zero-copy while preserving reference
+            // identity and any null elements without eager `!!` evaluation.
             if this.context.GetTypeInfo(argExpr).Type is IArrayTypeSymbol arrayType &&
                 arrayType.ElementType.IsReferenceType &&
                 arrayType.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
@@ -584,26 +588,35 @@ partial class CSharpToGSharpTranslator {
                 if mappedElement == nil {
                     return false
                 }
-                if needsMaterializedArray {
-                    if arrayType.Rank != 1 ||
-                        this
-                        .context
-                        .Compilation
-                        .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is not{} unsafeType {
-                        return false
-                    }
-                    // CLR erases reference-type element nullability on 1D arrays, so
-                    // `Unsafe.As[[]T]` bridges `[]T?` to external `IReadOnlyList[T]` /
-                    // `IReadOnlyCollection[T]` zero-copy, preserving both reference
-                    // identity and any null elements without eager `!!` evaluation.
+                if arrayType.Rank == 1 &&
+                    this
+                    .context
+                    .Compilation
+                    .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeType {
                     let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.Expression.GetLocation())
-                    let rawExpr = this.TranslateExpression(argument.Expression)
+                    let targetAllowsOuterNil = targetType.NullableAnnotation == Microsoft
+                        .CodeAnalysis
+                        .NullableAnnotation
+                        .Annotated
+                    let rawExpr = if targetAllowsOuterNil {
+                        this.TranslateExpression(argument.Expression)
+                    } else {
+                        this.TranslateReceiverWithNullForgiveness(argument.Expression)
+                    }
+                    let targetArrayRef GTypeReference = if targetAllowsOuterNil {
+                        MakeNullable(ArrayTypeReference(mappedElement, 1))!!
+                    } else {
+                        ArrayTypeReference(mappedElement, 1)
+                    }
                     translated = InvocationExpression(
                         MemberAccessExpression(unsafeReceiver, "As"),
                         []GExpression{rawExpr!!},
-                        []GTypeReference{ArrayTypeReference(mappedElement, 1)}
+                        []GTypeReference{targetArrayRef}
                     )
                     return true
+                }
+                if needsMaterializedArray {
+                    return false
                 }
                 let rawTranslated = this.TranslateReceiverWithNullForgiveness(argument.Expression)
                 translated = this.BuildNonNullSelectExpression(
@@ -679,14 +692,16 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let symbol ISymbol? = this.context.GetSymbolInfo(expr).Symbol
-            if symbol == nil {
-                return false
+            if symbol != nil {
+                if symbol is IParameterSymbol param &&
+                    (this.ObliviousParamsElementIsPromoted(param) || this.IsParamsElementTaintedUnfrozen(param)) {
+                    return true
+                }
+                if this.IsWidenedArrayElementStorage(symbol) {
+                    return true
+                }
             }
-            if symbol is IParameterSymbol param &&
-                (this.ObliviousParamsElementIsPromoted(param) || this.IsParamsElementTaintedUnfrozen(param)) {
-                return true
-            }
-            return this.IsWidenedArrayElementStorage(symbol)
+            return this.ObliviousValuePositions(expr)?.Nullable.Contains("0") == true
         }
 
         private func IsNullExcludingWhereOverNullableSequence(
