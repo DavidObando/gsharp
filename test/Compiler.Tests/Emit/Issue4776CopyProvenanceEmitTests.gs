@@ -2369,7 +2369,7 @@ public static class Probe {
                 typeof(string)
             }
         )
-        let tree = Assert.IsAssignableFrom[ExpressionsLambdaExpression](method.Invoke(nil, []object{originalObject}))
+        let tree = Assert.IsAssignableFrom[ExpressionsLambdaExpression](method.Invoke(nil, []object? {originalObject}))
         let visitor = CopyVisitor()
         visitor.Visit(tree.Body)
         let clone = Assert.Single(visitor.Clones)

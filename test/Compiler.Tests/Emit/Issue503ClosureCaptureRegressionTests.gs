@@ -61,7 +61,7 @@ class Probe {
         let sourceType = assembly.GetTypes().Single((t Type) -> t.Name == "Source")
         let counterType = assembly.GetTypes().Single((t Type) -> t.Name == "Counter")
         let probe = Activator.CreateInstance(probeType)!!
-        probeType.GetMethod("Subscribe")!!.Invoke(probe, Array.Empty[object]())
+        probeType.GetMethod("Subscribe")!!.Invoke(probe, Array.Empty[object?]())
         let src = probeType.GetField("Src")!!.GetValue(probe)!!
         let cnt = probeType.GetField("Cnt")!!.GetValue(probe)!!
         InvokeBackingDelegate(sourceType, src, "Changed")

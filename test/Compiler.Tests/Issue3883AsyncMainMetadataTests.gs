@@ -149,7 +149,7 @@ Console.WriteLine("tls ran")`, Array.Empty[string]())
 
     /// Renders metadata signature types as short display strings for the
     /// assertions above.
-    private class SignatureNames : ISignatureTypeProvider[string, object] {
+    private class SignatureNames : ISignatureTypeProvider[string, object?] {
         func GetArrayType(elementType string, shape ArrayShape) string -> elementType + "[]"
 
         func GetByReferenceType(elementType string) string -> elementType + "&"
@@ -160,9 +160,9 @@ Console.WriteLine("tls ran")`, Array.Empty[string]())
             "<" +
             string.Join(",", typeArguments) + ">"
 
-        func GetGenericMethodParameter(genericContext object, index int32) string -> "!!" + index.ToString()
+        func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString()
 
-        func GetGenericTypeParameter(genericContext object, index int32) string -> "!" + index.ToString()
+        func GetGenericTypeParameter(genericContext object?, index int32) string -> "!" + index.ToString()
 
         func GetModifiedType(modifier string, unmodifiedType string, isRequired bool) string -> unmodifiedType
 
@@ -198,7 +198,7 @@ Console.WriteLine("tls ran")`, Array.Empty[string]())
 
         func GetTypeFromSpecification(
             reader MetadataReader,
-            genericContext object,
+            genericContext object?,
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader

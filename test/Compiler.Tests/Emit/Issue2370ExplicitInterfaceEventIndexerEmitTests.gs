@@ -105,10 +105,10 @@ open class Issue2370ExplicitInterfaceEventIndexerEmitTests {
         let handler() -> void = () -> { }
         let stdout = CaptureConsoleOut(
             () -> {
-                publicAdd.Invoke(instance, []object{handler})
-                explicitAdd.Invoke(instance, []object{handler})
-                publicRemove.Invoke(instance, []object{handler})
-                explicitRemove.Invoke(instance, []object{handler})
+                publicAdd.Invoke(instance, []object? {handler})
+                explicitAdd.Invoke(instance, []object? {handler})
+                publicRemove.Invoke(instance, []object? {handler})
+                explicitRemove.Invoke(instance, []object? {handler})
             }
         )
         Assert.Equal(
@@ -170,8 +170,8 @@ open class Issue2370ExplicitInterfaceEventIndexerEmitTests {
             "GapCheck.IRepo.get_Item",
             BindingFlags.NonPublic | BindingFlags.Instance
         )!!
-        Assert.Equal(1, publicGetter.Invoke(instance, []object{"k"}))
-        Assert.Equal(2, explicitGetter.Invoke(instance, []object{"k"}))
+        Assert.Equal(1, publicGetter.Invoke(instance, []object? {"k"}))
+        Assert.Equal(2, explicitGetter.Invoke(instance, []object? {"k"}))
     }
 
     @Fact
@@ -197,8 +197,8 @@ open class Issue2370ExplicitInterfaceEventIndexerEmitTests {
         let instance = Activator.CreateInstance(storeType)!!
         let aGetter = storeType.GetMethod("GapCheck.IRepoA.get_Item", BindingFlags.NonPublic | BindingFlags.Instance)!!
         let bGetter = storeType.GetMethod("GapCheck.IRepoB.get_Item", BindingFlags.NonPublic | BindingFlags.Instance)!!
-        Assert.Equal(1, aGetter.Invoke(instance, []object{"k"}))
-        Assert.Equal(2, bGetter.Invoke(instance, []object{"k"}))
+        Assert.Equal(1, aGetter.Invoke(instance, []object? {"k"}))
+        Assert.Equal(2, bGetter.Invoke(instance, []object? {"k"}))
     }
 
     @Fact
@@ -1043,9 +1043,9 @@ stderr:
             entry!!.Invoke(
                 nil,
                 if entry!!.GetParameters().Length == 0 {
-                    default([]?object)
+                    default([]?object?)
                 } else {
-                    []object{Array.Empty[string]()}
+                    []object? {Array.Empty[string]()}
                 }
             )
             return int32(resultField!!.GetValue(nil)!!)

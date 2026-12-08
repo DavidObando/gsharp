@@ -126,7 +126,7 @@ open class Issue3764CrossContextValueTypeCallShapeTests {
             let instance object? = Activator.CreateInstance(formatter!!)
             let describe MethodInfo? = formatter!!.GetMethod("Describe", BindingFlags.Public | BindingFlags.Instance)
             Assert.NotNull(describe)
-            Assert.Equal("name=widget count=  07!", describe!!.Invoke(instance, []object{"widget", 7}))
+            Assert.Equal("name=widget count=  07!", describe!!.Invoke(instance, []object? {"widget", 7}))
         } finally {
             context.Unload()
         }

@@ -107,7 +107,7 @@ class Issue5819TrimmerRootPreparationTests : IDisposable {
         noChannels string,
         noValues string,
         workingDirectory string? = nil,
-        extraArguments[]string? = nil
+        extraArguments[]?string = nil
     )(Exit int32, Output string) {
         let extensionsPath = Path.Combine(directory, "Gsharp.Extensions.dll")
         let channelsPath = Path.Combine(directory, "Gsharp.Runtime.Channels.dll")

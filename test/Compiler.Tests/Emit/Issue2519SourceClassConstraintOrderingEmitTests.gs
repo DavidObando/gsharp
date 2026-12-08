@@ -47,10 +47,10 @@ class Issue2519SourceClassConstraintOrderingEmitTests {
                 let concrete object? = Activator.CreateInstance(concreteType)
                 var subscriptions = 0
                 let handler() -> void = () -> subscriptions++
-                holderType.GetMethod("Subscribe")!!.Invoke(holder, []object{concrete, handler})
+                holderType.GetMethod("Subscribe")!!.Invoke(holder, []object? {concrete, handler})
                 concreteType.GetMethod("Raise")!!.Invoke(concrete, nil)
-                Assert.Equal(10, holderType.GetMethod("Read")!!.Invoke(holder, []object{concrete}))
-                Assert.Same(concrete, holderType.GetMethod("Upcast")!!.Invoke(holder, []object{concrete}))
+                Assert.Equal(10, holderType.GetMethod("Read")!!.Invoke(holder, []object? {concrete}))
+                Assert.Same(concrete, holderType.GetMethod("Upcast")!!.Invoke(holder, []object? {concrete}))
                 Assert.Equal(1, subscriptions)
             } finally {
                 loadContext.Unload()

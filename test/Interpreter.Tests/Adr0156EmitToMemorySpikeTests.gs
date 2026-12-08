@@ -131,10 +131,10 @@ Console.WriteLine(x * 2)
                 Console.SetOut(writer)
                 var returnValue object?
                 try {
-                    let arguments[]?object = if entryPoint!!.GetParameters().Length == 0 {
-                        default([]?object)
+                    let arguments[]?object? = if entryPoint!!.GetParameters().Length == 0 {
+                        default([]?object?)
                     } else {
-                        []object{Array.Empty[string]()}
+                        []object? {Array.Empty[string]()}
                     }
                     returnValue = entryPoint!!.Invoke(nil, arguments)
                 } finally {

@@ -68,7 +68,7 @@ open class Issue3394InlineOutTupleBindingTests {
             ConversionClassifier.TrySubstituteParameterTypeFromMethodTypeArgs(
                 select_,
                 1,
-                ImmutableArray.Create[TypeSymbol](item, TypeSymbol.Error)
+                ImmutableArray.Create[TypeSymbol?](item, TypeSymbol.Error)
             )
         )
         Assert.True(MemberLookup.TryGetDelegateFunctionTypeFromSymbol(parameterType, out var functionType))
@@ -128,7 +128,7 @@ open class Issue3394InlineOutTupleBindingTests {
                 Assert.Single(
                     MemberLookup.InferSymbolicMethodTypeArguments(
                         invariant,
-                        ImmutableArray.Create[TypeSymbol](listObject, listSourceType)
+                        ImmutableArray.Create[TypeSymbol?](listObject, listSourceType)
                     )
                 )
             )
@@ -142,7 +142,7 @@ open class Issue3394InlineOutTupleBindingTests {
                 Assert.Single(
                     MemberLookup.InferSymbolicMethodTypeArguments(
                         invariantParams,
-                        ImmutableArray.Create[TypeSymbol](listObject, listSourceType),
+                        ImmutableArray.Create[TypeSymbol?](listObject, listSourceType),
                         isExpanded: true
                     )
                 )
@@ -157,7 +157,7 @@ open class Issue3394InlineOutTupleBindingTests {
                 Assert.Single(
                     MemberLookup.InferSymbolicMethodTypeArguments(
                         byRef,
-                        ImmutableArray.Create[TypeSymbol](TypeSymbol.Object, sourceTypeParameter)
+                        ImmutableArray.Create[TypeSymbol?](TypeSymbol.Object, sourceTypeParameter)
                     )
                 )
             )
@@ -171,7 +171,7 @@ open class Issue3394InlineOutTupleBindingTests {
             Assert.Single(
                 MemberLookup.InferSymbolicMethodTypeArguments(
                     direct,
-                    ImmutableArray.Create[TypeSymbol](sourceTypeParameter, TypeSymbol.Error)
+                    ImmutableArray.Create[TypeSymbol?](sourceTypeParameter, TypeSymbol.Error)
                 )
             )
         )
@@ -200,7 +200,7 @@ open class Issue3394InlineOutTupleBindingTests {
             Assert.Single(
                 MemberLookup.InferSymbolicMethodTypeArguments(
                     upper,
-                    ImmutableArray.Create[TypeSymbol](baseAction, derivedAction)
+                    ImmutableArray.Create[TypeSymbol?](baseAction, derivedAction)
                 )
             )!!.ClrType
         )
@@ -211,7 +211,7 @@ open class Issue3394InlineOutTupleBindingTests {
             Assert.Single(
                 MemberLookup.InferSymbolicMethodTypeArguments(
                     upper,
-                    ImmutableArray.Create[TypeSymbol](derivedAction, baseAction)
+                    ImmutableArray.Create[TypeSymbol?](derivedAction, baseAction)
                 )
             )!!.ClrType
         )

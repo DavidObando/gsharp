@@ -379,7 +379,7 @@ open data class Quality(SampleRate int32?) : IQuality {
             let quality = asm.GetTypes().First((t Type) -> t.Name == "Quality")
             let iquality = asm.GetTypes().First((t Type) -> t.Name == "IQuality")
             Assert.True(iquality.IsAssignableFrom(quality), "Quality must implement IQuality")
-            let instance object? = Activator.CreateInstance(quality, []object{int32?(44100)})
+            let instance object? = Activator.CreateInstance(quality, []object? {int32?(44100)})
             // Dispatch through the interface's get accessor (not the field).
             let getter MethodInfo? = iquality.GetMethod("get_SampleRate")
             Assert.NotNull(getter)

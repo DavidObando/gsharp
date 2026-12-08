@@ -108,7 +108,7 @@ class Derived : Middle, IChanges {
             observed = value
         }
         contract.GetEvent("Changed")!!.AddEventHandler(instance, handler)
-        type.GetMethod("Raise")!!.Invoke(instance, []object{17})
+        type.GetMethod("Raise")!!.Invoke(instance, []object? {17})
         Assert.Equal(17, observed)
         Assert.All(
             type.GetInterfaceMap(contract).TargetMethods,

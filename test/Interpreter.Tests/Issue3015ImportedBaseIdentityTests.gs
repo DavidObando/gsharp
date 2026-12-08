@@ -274,9 +274,9 @@ Issue3015.GenericDrivers.Box` + "`" + `1[[Issue3015.GenericDrivers.Box` + "`" + 
                             entryPoint.Invoke(
                                 nil,
                                 if entryPoint.GetParameters().Length == 0 {
-                                    default([]?object)
+                                    default([]?object?)
                                 } else {
-                                    []object{Array.Empty[string]()}
+                                    []object? {Array.Empty[string]()}
                                 }
                             )
                             return 0

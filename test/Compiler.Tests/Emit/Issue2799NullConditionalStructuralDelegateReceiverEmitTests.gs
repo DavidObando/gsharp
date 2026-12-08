@@ -88,7 +88,7 @@ class C {
         let instance = Activator.CreateInstance(c)!!
         let run = c.GetMethod("Run")!!
         let del = MakeDelegate(run.GetParameters()[0].ParameterType, "IntDoubler")
-        Assert.Equal(10, run.Invoke(instance, []object{del}))
+        Assert.Equal(10, run.Invoke(instance, []object? {del}))
     }
 
     @Fact
@@ -144,7 +144,7 @@ class C {
         Assert.Equal(-1, runField.Invoke(nil, nil))
         Assert.Equal(-1, runProp.Invoke(nil, nil))
         let setSf = c.GetMethod("SetSf")!!
-        setSf.Invoke(nil, []object{MakeDelegate(setSf.GetParameters()[0].ParameterType, "IntDoubler")})
+        setSf.Invoke(nil, []object? {MakeDelegate(setSf.GetParameters()[0].ParameterType, "IntDoubler")})
         Assert.Equal(10, runField.Invoke(nil, nil))
         Assert.Equal(10, runProp.Invoke(nil, nil))
     }
@@ -190,7 +190,7 @@ class C {
             counter,
             typeof(SinkCounter).GetMethod("Sink")!!
         )
-        setSink.Invoke(instance, []object{del})
+        setSink.Invoke(instance, []object? {del})
         run.Invoke(instance, nil)
         Assert.Equal(1, counter.Hits)
     }
@@ -335,7 +335,7 @@ class C {
         Assert.Equal(-1, runField.Invoke(nil, nil))
         Assert.Equal(-1, runProp.Invoke(nil, nil))
         let setSf = c.GetMethod("SetSf")!!
-        setSf.Invoke(nil, []object{MakeDelegate(setSf.GetParameters()[0].ParameterType, "IntDoubler")})
+        setSf.Invoke(nil, []object? {MakeDelegate(setSf.GetParameters()[0].ParameterType, "IntDoubler")})
         Assert.Equal(10, runField.Invoke(nil, nil))
         Assert.Equal(10, runProp.Invoke(nil, nil))
     }
@@ -358,7 +358,7 @@ class C {
         private func SetDelegate(owner Type, instance object, setterName string, handlerName string) {
             let setter = owner.GetMethod(setterName)!!
             let del = MakeDelegate(setter.GetParameters()[0].ParameterType, handlerName)
-            setter.Invoke(instance, []object{del})
+            setter.Invoke(instance, []object? {del})
         }
 
         private func MakeDelegate(delegateType Type, handlerName string) Delegate -> Delegate.CreateDelegate(

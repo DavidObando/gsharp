@@ -126,12 +126,12 @@ public int Read(int @scope) => @scope;
         Assert.Equal([]string{"scope", "U"}, echo!!.GetGenericArguments().Select((parameter Type) -> parameter.Name))
         let closedType = genericType.MakeGenericType(typeof(int32))
         let instance object? = Activator.CreateInstance(closedType)
-        Assert.Equal(7, closedType.GetMethod("Identity")!!.Invoke(instance, []object{7}))
+        Assert.Equal(7, closedType.GetMethod("Identity")!!.Invoke(instance, []object? {7}))
         Assert.Equal(
             "ok",
             closedType.GetMethod("Echo")!!.MakeGenericMethod(typeof(int32), typeof(string)).Invoke(
                 instance,
-                []object{3, "ok"}
+                []object? {3, "ok"}
             )
         )
         Assert.Equal("scope", closedType.GetMethod("Name")!!.MakeGenericMethod(typeof(int32)).Invoke(instance, nil))

@@ -638,12 +638,12 @@ class TupleLiteralExpression : GExpression {
     /// @param elements The tuple element expressions.
     /// @param elementNames Optional per-element labels parallel to [`elements`](paramref), null where
     /// unlabeled; pass null for a fully unlabeled literal.
-    init(elements IReadOnlyList[GExpression], elementNames IReadOnlyList[string]? = nil) {
+    init(elements IReadOnlyList[GExpression], elementNames IReadOnlyList[string?]? = nil) {
         Elements = elements ?? List[GExpression]()
-        ElementNames = if elementNames != nil && elementNames.Any((n string) -> n != nil) {
+        ElementNames = if elementNames != nil && elementNames.Any((n string?) -> n != nil) {
             elementNames
         } else {
-            default(IReadOnlyList[string]?)
+            default(IReadOnlyList[string?]?)
         }
     }
 
@@ -654,7 +654,7 @@ class TupleLiteralExpression : GExpression {
 
     /// Gets the per-element labels parallel to (cref:Elements) (`null` entries where unlabeled), or `null`
     /// when fully unlabeled (ADR-0172).
-    prop ElementNames IReadOnlyList[string]? {
+    prop ElementNames IReadOnlyList[string?]? {
         get;
     }
 }

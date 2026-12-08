@@ -66,7 +66,7 @@ class Totals {
         // Runtime witness through the List carrier (spans cannot box through
         // reflection): the pack really produced a List the body could Count.
         let lst = totals.GetMethod("Lst")!!
-        Assert.Equal(9, lst.Invoke(nil, []object{List[int32]{4, 5}}))
+        Assert.Equal(9, lst.Invoke(nil, []object? {List[int32]{4, 5}}))
     }
 
     @Fact

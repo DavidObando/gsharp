@@ -133,7 +133,7 @@ open class Issue3834GenericMethodClosureDiagnosticsTests {
             )
             let open_ MethodInfo? = firstFixture.GetMethod("Mixed", BindingFlags.Public | BindingFlags.Static)
             let erased = TypeParameterSymbol("TErased", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
-            let recovered = ImmutableArray.Create[TypeSymbol](erased, TypeSymbol.FromClrType(secondDerived))
+            let recovered = ImmutableArray.Create[TypeSymbol?](erased, TypeSymbol.FromClrType(secondDerived))
             let exception = Assert.Throws[InvalidOperationException](
                 func () object? {
                     return ClrOverloadResolution.Resolve(

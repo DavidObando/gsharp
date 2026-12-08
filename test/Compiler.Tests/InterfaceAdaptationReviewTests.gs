@@ -1583,7 +1583,7 @@ func Bad() {
                 let constructor ConstructorInfo? = typeof(UnscopedRefAttribute).GetConstructor(Type.EmptyTypes)
                 Assert.NotNull(constructor)
                 getter.DefineParameter(0, ParameterAttributes.Retval, nil).SetCustomAttribute(
-                    CustomAttributeBuilder(constructor!!, Array.Empty[object]())
+                    CustomAttributeBuilder(constructor!!, Array.Empty[object?]())
                 )
             }
             let property = type.DefineProperty("RefValue", PropertyAttributes.None, byRefInt, Type.EmptyTypes)

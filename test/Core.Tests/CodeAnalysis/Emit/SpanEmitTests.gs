@@ -109,9 +109,9 @@ Console.WriteLine(roundTrip([]int32{1, 2, 3}))
                     entry!!.Invoke(
                         nil,
                         if entry!!.GetParameters().Length == 0 {
-                            default([]?object)
+                            default([]?object?)
                         } else {
-                            []object{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } finally {

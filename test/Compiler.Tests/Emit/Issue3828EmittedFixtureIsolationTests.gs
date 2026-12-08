@@ -37,7 +37,7 @@ open class Issue3828EmittedFixtureIsolationTests {
             .Single((t Type) -> t.Name == "<Program>")
             .GetMethod("ToInt", BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic)
         Assert.NotNull(toInt)
-        Assert.Equal(2, toInt!!.Invoke(nil, []object{Enum.ToObject(firstColor, 2)}))
+        Assert.Equal(2, toInt!!.Invoke(nil, []object? {Enum.ToObject(firstColor, 2)}))
         // The compile that GS0156 used to fail.
         let second = CompileAndLoad(SecondFixture, "second")
         let secondColor = second.GetTypes().Single((t Type) -> t.Name == "Color")
@@ -46,7 +46,7 @@ open class Issue3828EmittedFixtureIsolationTests {
             .Single((t Type) -> t.Name == "<Program>")
             .GetMethod("FromInt", BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic)
         Assert.NotNull(fromInt)
-        let value object? = fromInt!!.Invoke(nil, []object{1})
+        let value object? = fromInt!!.Invoke(nil, []object? {1})
         Assert.NotNull(value)
         Assert.Equal(secondColor, value!!.GetType())
         Assert.Equal("Green", value!!.ToString())

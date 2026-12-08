@@ -288,12 +288,12 @@ stderr:
             // Invoke via reflection using the C#-style expanded array
             // (which is exactly what the C# compiler lowers a `params`
             // call to). The IL accepts the packed array as-is.
-            let result object? = sumMethod!!.Invoke(nil, []object{[]int32{1, 2, 3, 4, 5}})
+            let result object? = sumMethod!!.Invoke(nil, []object? {[]int32{1, 2, 3, 4, 5}})
             Assert.Equal(15, result)
-            let mixedResult object? = mixed!!.Invoke(nil, []object{100, []int32{1, 2, 3}})
+            let mixedResult object? = mixed!!.Invoke(nil, []object? {100, []int32{1, 2, 3}})
             Assert.Equal(106, mixedResult)
             // Empty variadic call: caller supplies an empty array.
-            let emptyResult object? = sumMethod!!.Invoke(nil, []object{Array.Empty[int32]()})
+            let emptyResult object? = sumMethod!!.Invoke(nil, []object? {Array.Empty[int32]()})
             Assert.Equal(0, emptyResult)
         } finally {
             try {
@@ -540,7 +540,7 @@ public class Tags {
             // Sanity: invoke the class instance method via reflection using
             // the C#-style expanded array (what `params` lowers to).
             let instance object? = Activator.CreateInstance(joinerType)
-            let sumResult object? = sumMethod!!.Invoke(instance, []object{[]int32{1, 2, 3, 4, 5}})
+            let sumResult object? = sumMethod!!.Invoke(instance, []object? {[]int32{1, 2, 3, 4, 5}})
             Assert.Equal(15, sumResult)
         } finally {
             try {

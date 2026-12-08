@@ -337,7 +337,7 @@ class Issue4853StopAfterTests : IDisposable {
                 BindingFlags.NonPublic | BindingFlags.Static
             )
             Assert.NotNull(parse)
-            return parse!!.Invoke(nil, []object{args, false})
+            return parse!!.Invoke(nil, []object? {args, false})
         }
     }
 }

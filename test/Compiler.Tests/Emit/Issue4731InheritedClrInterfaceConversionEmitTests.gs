@@ -332,28 +332,31 @@ public func CountCalls() int32 {
         Assert.Equal(interfaceType, Assert.Single(unbox.GetParameters()).ParameterType)
         Assert.Equal(wrapperType, unbox.ReturnType)
         Assert.Equal(1, FindMethod(assembly, "CountCalls").Invoke(nil, nil))
-        let boxed = Assert.IsAssignableFrom[object](box.Invoke(nil, []object{values}))
-        Assert.Equal(values, unbox.Invoke(nil, []object{boxed}))
-        Assert.Same(boxed, checkedCast.MakeGenericMethod(interfaceType).Invoke(nil, []object{boxed}))
+        let boxed = Assert.IsAssignableFrom[object](box.Invoke(nil, []object? {values}))
+        Assert.Equal(values, unbox.Invoke(nil, []object? {boxed}))
+        Assert.Same(boxed, checkedCast.MakeGenericMethod(interfaceType).Invoke(nil, []object? {boxed}))
         let genericBox = Assert.IsAssignableFrom[object](
-            checkedCast.MakeGenericMethod(wrapperType).Invoke(nil, []object{values})
+            checkedCast.MakeGenericMethod(wrapperType).Invoke(nil, []object? {values})
         )
-        Assert.Equal(values, unbox.Invoke(nil, []object{genericBox}))
+        Assert.Equal(values, unbox.Invoke(nil, []object? {genericBox}))
         Assert.Equal(
             values,
-            unbox.Invoke(nil, []object{checkedOpen.MakeGenericMethod(wrapperType, kind).Invoke(nil, []object{values})})
+            unbox.Invoke(
+                nil,
+                []object? {checkedOpen.MakeGenericMethod(wrapperType, kind).Invoke(nil, []object? {values})}
+            )
         )
-        Assert.Same(boxed, checkedOpen.MakeGenericMethod(interfaceType, kind).Invoke(nil, []object{boxed}))
+        Assert.Same(boxed, checkedOpen.MakeGenericMethod(interfaceType, kind).Invoke(nil, []object? {boxed}))
         let selfCast = Assert.Throws[TargetInvocationException](
             func () object? {
-                return checkedSelf.MakeGenericMethod(kind).Invoke(nil, []object{Enum.ToObject(kind, 1)})
+                return checkedSelf.MakeGenericMethod(kind).Invoke(nil, []object? {Enum.ToObject(kind, 1)})
             }
         )
         Assert.IsType[InvalidCastException](selfCast.InnerException)
         for (type, value) in[](Type, object){(typeof(object), SystemObject()), (kind, Enum.ToObject(kind, 1))} {
             let exception = Assert.Throws[TargetInvocationException](
                 func () object? {
-                    return checkedCast.MakeGenericMethod(type).Invoke(nil, []object{value})
+                    return checkedCast.MakeGenericMethod(type).Invoke(nil, []object? {value})
                 }
             )
             Assert.IsType[InvalidCastException](exception.InnerException)
@@ -367,7 +370,7 @@ public func CountCalls() int32 {
             let getEnumerator MethodInfo? = interfaceType.GetMethod("GetAsyncEnumerator")
             Assert.NotNull(getEnumerator)
             let enumerator = Assert.IsAssignableFrom[object](
-                getEnumerator!!.Invoke(genericBox, []object{CancellationToken.None})
+                getEnumerator!!.Invoke(genericBox, []object? {CancellationToken.None})
             )
             let enumeratorType = typeof(IAsyncEnumerator[_]).MakeGenericType(kind)
             let moveNext MethodInfo? = enumeratorType.GetMethod("MoveNextAsync")
@@ -387,13 +390,13 @@ public func CountCalls() int32 {
         }
         let wrongUnbox = Assert.Throws[TargetInvocationException](
             func () object? {
-                return unbox.Invoke(nil, []object{other})
+                return unbox.Invoke(nil, []object? {other})
             }
         )
         Assert.IsType[InvalidCastException](wrongUnbox.InnerException)
         let merge = FindMethod(assembly, "Merge")
-        Assert.Equal(values, unbox.Invoke(nil, []object{merge.Invoke(nil, []object{object(true), values, other})}))
-        Assert.Same(other, merge.Invoke(nil, []object{object(false), values, other}))
+        Assert.Equal(values, unbox.Invoke(nil, []object? {merge.Invoke(nil, []object? {object(true), values, other})}))
+        Assert.Same(other, merge.Invoke(nil, []object? {object(false), values, other}))
         for (method, opcode, tokenType) in[](MethodInfo, OpCode, Type){
             (box, OpCodes.Box, wrapperType),
             (unbox, OpCodes.Unbox_Any, wrapperType),
@@ -571,7 +574,7 @@ sealed class Sample : IContract
                 case "Constructors": (owner as object)
                 default: cast[object](implementation)
             }
-            let values = Assert.IsAssignableFrom[IEnumerable[ISymbol]](method.Invoke(nil, []object{argument}))
+            let values = Assert.IsAssignableFrom[IEnumerable[ISymbol]](method.Invoke(nil, []object? {argument}))
             let symbol = Assert.Single(values)
             Assert.Equal(
                 if name == "Implementations" {

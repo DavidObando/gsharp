@@ -751,7 +751,7 @@ open class Issue5144ReferenceImageSetTests {
             return Serialize(metadata)
         }
 
-        private func ForwardedTypes(assembly Assembly)[]Type? {
+        private func ForwardedTypes(assembly Assembly) IReadOnlyList[Type?] {
             try {
                 return assembly.GetForwardedTypes()
             } catch (ex ReflectionTypeLoadException) {
@@ -760,7 +760,7 @@ open class Issue5144ReferenceImageSetTests {
         }
 
         private func ReflectionNames(assembly Assembly) List[string] {
-            var defined[]Type?
+            var defined IReadOnlyList[Type?]
             try {
                 defined = assembly.GetTypes()
             } catch (ex ReflectionTypeLoadException) {

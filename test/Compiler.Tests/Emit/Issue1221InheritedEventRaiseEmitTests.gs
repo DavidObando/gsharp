@@ -43,7 +43,7 @@ class Derived : Base {
             observed = v
         }
         ev.AddEventHandler(instance, handler)
-        derivedType.GetMethod("RaiseFromDerived")!!.Invoke(instance, []object{42})
+        derivedType.GetMethod("RaiseFromDerived")!!.Invoke(instance, []object? {42})
         Assert.Equal(42, observed)
     }
 
@@ -65,7 +65,7 @@ class Derived : Base {
         // so raising must be a no-op rather than throwing a
         // NullReferenceException (or a FieldAccessException for the base field).
         let raise = derivedType.GetMethod("RaiseFromDerived")!!
-        let ex = Record.Exception(() -> raise.Invoke(instance, []object{5}))
+        let ex = Record.Exception(() -> raise.Invoke(instance, []object? {5}))
         Assert.Null(ex)
     }
 
@@ -92,7 +92,7 @@ class C : B {
             observed = v
         }
         ev.AddEventHandler(instance, handler)
-        cType.GetMethod("RaiseFromC")!!.Invoke(instance, []object{99})
+        cType.GetMethod("RaiseFromC")!!.Invoke(instance, []object? {99})
         Assert.Equal(99, observed)
     }
 
@@ -116,7 +116,7 @@ class Derived : Base {
             observed = v
         }
         ev.AddEventHandler(instance, handler)
-        derivedType.GetMethod("RaiseFromDerived")!!.Invoke(instance, []object{7})
+        derivedType.GetMethod("RaiseFromDerived")!!.Invoke(instance, []object? {7})
         Assert.Equal(7, observed)
     }
 
@@ -143,9 +143,9 @@ class Derived : Base {
         ev.AddEventHandler(instance, handler)
         // The same-type raise (declared on Base) and the inherited raise (from
         // Derived) both bind to the one backing field and reach the handler.
-        derivedType.GetMethod("RaiseFromBase")!!.Invoke(instance, []object{11})
+        derivedType.GetMethod("RaiseFromBase")!!.Invoke(instance, []object? {11})
         Assert.Equal(11, observed)
-        derivedType.GetMethod("RaiseFromDerived")!!.Invoke(instance, []object{22})
+        derivedType.GetMethod("RaiseFromDerived")!!.Invoke(instance, []object? {22})
         Assert.Equal(22, observed)
     }
 

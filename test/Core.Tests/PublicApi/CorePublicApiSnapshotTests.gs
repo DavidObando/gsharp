@@ -210,7 +210,7 @@ public class SnapshotFixture
     /// (nested types with `+`), primitives by their CLR type name
     /// (`Int32`, `String`, `Void`), generic parameters by
     /// position (`!0`, `!!0`).
-    private class SignatureNames : ISignatureTypeProvider[string, object] {
+    private class SignatureNames : ISignatureTypeProvider[string, object?] {
         private let reader MetadataReader
 
         init(reader MetadataReader) {
@@ -231,9 +231,9 @@ public class SnapshotFixture
 
         func GetPrimitiveType(typeCode PrimitiveTypeCode) string -> typeCode.ToString()
 
-        func GetGenericTypeParameter(genericContext object, index int32) string -> "!" + index.ToString()
+        func GetGenericTypeParameter(genericContext object?, index int32) string -> "!" + index.ToString()
 
-        func GetGenericMethodParameter(genericContext object, index int32) string -> "!!" + index.ToString()
+        func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString()
 
         func GetTypeFromDefinition(
             reader MetadataReader,

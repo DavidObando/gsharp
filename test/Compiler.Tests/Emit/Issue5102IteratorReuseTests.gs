@@ -19,7 +19,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
     func FirstEnumerator_RespectsThreadAffinityAndSingleUse() {
         WithProbe(
             (probe Type) -> {
-                let values = Create(probe, "Values", []object{3})
+                let values = Create(probe, "Values", []object? {3})
                 let first = values.GetEnumerator()
                 Assert.Same(values, first)
                 Assert.NotSame(first, values.GetEnumerator())
@@ -32,7 +32,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
                 Assert.Equal[int32]([]int32{3, 13}, values.ToArray())
                 Assert.NotSame(values, values.GetEnumerator())
 
-                let untyped = cast[IEnumerable](Create(probe, "Values", []object{4}))
+                let untyped = cast[IEnumerable](Create(probe, "Values", []object? {4}))
                 let untypedFirst = untyped.GetEnumerator()
                 Assert.Same(untyped, untypedFirst)
                 Assert.True(untypedFirst.MoveNext())
@@ -40,7 +40,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
                 Assert.NotSame(untyped, untyped.GetEnumerator())
                 cast[IDisposable](untypedFirst).Dispose()
 
-                let crossThread = Create(probe, "Values", []object{5})
+                let crossThread = Create(probe, "Values", []object? {5})
                 var foreign IEnumerator[int32]? = nil
                 let thread = Thread(
                     ThreadStart(
@@ -57,7 +57,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
                 Assert.Equal[int32]([]int32{5, 15}, Drain(foreign!!))
                 Assert.Equal[int32]([]int32{5, 15}, crossThread.ToArray())
 
-                let concurrent = Create(probe, "Values", []object{6})
+                let concurrent = Create(probe, "Values", []object? {6})
                 let owner = concurrent.GetEnumerator()
                 Assert.True(owner.MoveNext())
                 var left[]int32 = []int32{}
@@ -92,7 +92,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
         WithProbe(
             (probe Type) -> {
                 let events = List[string]()
-                let values = Create(probe, "Cleanup", []object{events, false})
+                let values = Create(probe, "Cleanup", []object? {events, false})
                 Assert.Empty(events)
                 let neverStarted = values.GetEnumerator()
                 Assert.Same(values, neverStarted)
@@ -103,7 +103,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
                 Assert.Equal[string]([]string{"start", "inner", "outer"}, events)
 
                 events.Clear()
-                let early = Create(probe, "Cleanup", []object{events, false})
+                let early = Create(probe, "Cleanup", []object? {events, false})
                 let iterator = early.GetEnumerator()
                 Assert.True(iterator.MoveNext())
                 iterator.Dispose()
@@ -113,7 +113,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
                 Assert.Equal[int32]([]int32{7, 8}, early.ToArray())
 
                 events.Clear()
-                let exceptional = Create(probe, "Cleanup", []object{events, true})
+                let exceptional = Create(probe, "Cleanup", []object? {events, true})
                 let failing = exceptional.GetEnumerator()
                 Assert.True(failing.MoveNext())
                 Assert.Throws[InvalidOperationException](
@@ -124,32 +124,32 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
                 failing.Dispose()
                 Assert.Equal[string]([]string{"start", "inner", "outer"}, events)
 
-                let disposedSequence = Create(probe, "Values", []object{9})
+                let disposedSequence = Create(probe, "Values", []object? {9})
                 cast[IDisposable](disposedSequence).Dispose()
                 Assert.NotSame(disposedSequence, disposedSequence.GetEnumerator())
                 Assert.Equal[int32]([]int32{9, 19}, disposedSequence.ToArray())
 
                 let box = []int32{20}
-                let captured = Create(probe, "Captured", []object{box})
+                let captured = Create(probe, "Captured", []object? {box})
                 box[0] = 21
                 Assert.Equal[int32]([]int32{21, 99}, captured.ToArray())
                 box[0] = 22
                 Assert.Equal[int32]([]int32{22, 99}, captured.ToArray())
 
-                let receiver = Create(probe, "Receiver", []object{})
+                let receiver = Create(probe, "Receiver", []object? {})
                 let receiverFirst = receiver.GetEnumerator()
                 Assert.Same(receiver, receiverFirst)
                 Assert.Equal[int32]([]int32{30, 31}, Drain(receiverFirst))
                 Assert.Equal[int32]([]int32{30, 31}, receiver.ToArray())
-                let referenceReceiver = Create(probe, "ReferenceReceiver", []object{})
+                let referenceReceiver = Create(probe, "ReferenceReceiver", []object? {})
                 Assert.Equal[int32]([]int32{70, 71}, referenceReceiver.ToArray())
                 Assert.Equal[int32]([]int32{71, 72}, referenceReceiver.ToArray())
-                let nested = Create(probe, "Nested", []object{})
+                let nested = Create(probe, "Nested", []object? {})
                 let nestedFirst = nested.GetEnumerator()
                 Assert.Same(nested, nestedFirst)
                 Assert.Equal[int32]([]int32{40, 50}, Drain(nestedFirst))
                 Assert.Equal[int32]([]int32{40, 50}, nested.ToArray())
-                Assert.Equal(60, cast[int32](probe.GetMethod("Explicit")!!.Invoke(nil, []object{})!!))
+                Assert.Equal(60, cast[int32](probe.GetMethod("Explicit")!!.Invoke(nil, []object? {})!!))
             }
         )
     }
@@ -167,7 +167,9 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
                 } else {
                     "DirectObject"
                 }
-                let direct = cast[IEnumerator](probe.GetMethod(directName)!!.Invoke(nil, []object{events, argument})!!)
+                let direct = cast[IEnumerator](
+                    probe.GetMethod(directName)!!.Invoke(nil, []object? {events, argument})!!
+                )
                 Assert.Empty(events)
                 argument[0] = 4
                 Assert.True(direct.MoveNext())
@@ -180,7 +182,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
 
                 events.Clear()
                 let neverStarted = cast[IEnumerator](
-                    probe.GetMethod(directName)!!.Invoke(nil, []object{events, argument})!!
+                    probe.GetMethod(directName)!!.Invoke(nil, []object? {events, argument})!!
                 )
                 cast[IDisposable](neverStarted).Dispose()
                 Assert.False(neverStarted.MoveNext())
@@ -191,7 +193,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
                 } else {
                     "NestedDirectObject"
                 }
-                let nested = cast[IEnumerator](probe.GetMethod(nestedName)!!.Invoke(nil, []object{events})!!)
+                let nested = cast[IEnumerator](probe.GetMethod(nestedName)!!.Invoke(nil, []object? {events})!!)
                 Assert.Empty(events)
                 Assert.True(nested.MoveNext())
                 Assert.Equal(40, cast[int32](nested.Current))
@@ -208,7 +210,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
                     "EnumerableObject"
                 }
                 let enumerable = cast[IEnumerable](
-                    probe.GetMethod(enumerableName)!!.Invoke(nil, []object{events, 12})!!
+                    probe.GetMethod(enumerableName)!!.Invoke(nil, []object? {events, 12})!!
                 )
                 Assert.Empty(events)
                 let first = enumerable.GetEnumerator()
@@ -263,7 +265,7 @@ open class Issue5102IteratorReuseTests(output ITestOutputHelper) {
             return allocated
         }
 
-        private func Create(probe Type, name string, args[]object) IEnumerable[int32] ->
+        private func Create(probe Type, name string, args[]object?) IEnumerable[int32] ->
         cast[IEnumerable[int32]](probe.GetMethod(name)!!.Invoke(nil, args)!!)
 
         private func Drain(iterator IEnumerator[int32])[]int32 {

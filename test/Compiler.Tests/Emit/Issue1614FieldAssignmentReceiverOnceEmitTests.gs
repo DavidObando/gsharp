@@ -176,9 +176,9 @@ public var finalCount = shared.Count`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(15, int32(finalCountField!!.GetValue(nil)!!))
@@ -200,9 +200,9 @@ public var finalCount = shared.Count`
             entry!!.Invoke(
                 nil,
                 if entry!!.GetParameters().Length == 0 {
-                    default([]?object)
+                    default([]?object?)
                 } else {
-                    []object{Array.Empty[string]()}
+                    []object? {Array.Empty[string]()}
                 }
             )
             return (int32(first!!.GetValue(nil)!!), int32(second!!.GetValue(nil)!!))
@@ -225,9 +225,9 @@ public var finalCount = shared.Count`
             entry!!.Invoke(
                 nil,
                 if entry!!.GetParameters().Length == 0 {
-                    default([]?object)
+                    default([]?object?)
                 } else {
-                    []object{Array.Empty[string]()}
+                    []object? {Array.Empty[string]()}
                 }
             )
             return (int32(first!!.GetValue(nil)!!), int32(second!!.GetValue(nil)!!), int32(third!!.GetValue(nil)!!))
