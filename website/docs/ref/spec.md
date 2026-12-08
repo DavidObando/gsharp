@@ -2727,9 +2727,12 @@ InterfaceBody     ::= '{' InterfaceMember* '}'
 InterfaceMember   ::= Annotation* (InterfaceMethodDecl | PropertyDecl | EventDecl | InterfaceSharedBlock)
 InterfaceMethodDecl ::= 'private'? 'func' identifier TypeParamList? '(' Parameters? ')' TypeClause? (Block | ';')
                       (* Block => default-interface method; ';' => abstract no-body marker *)
-InterfaceSharedBlock ::= 'shared' '{' InterfaceSharedMember* '}'           (* static-virtual interface members,  *)
-InterfaceSharedMember ::= 'private'? 'func' identifier TypeParamList? '(' Parameters? ')' TypeClause? (Block | ';')
-                      | 'prop' identifier TypeClause ( '{' PropertyAccessor* '}' | ';' )   (* static-virtual interface property,  /  *)
+InterfaceSharedBlock ::= 'shared' '{' InterfaceSharedMember* '}'           (* static-virtual interface members and interface static state *)
+InterfaceSharedMember ::= Annotation*
+                      ( 'private'? 'func' identifier TypeParamList? '(' Parameters? ')' TypeClause? (Block | ';')
+                      | 'prop' identifier TypeClause ( '{' PropertyAccessor* '}' | ';' )   (* static-virtual interface property *)
+                      | FieldDecl                                                          (* interface static 'var' / 'let' field *)
+                      | Accessibility? 'const' identifier TypeClause? '=' Expression )     (* interface static constant *)
 
 ArrayTypePrefix   ::= '[' Number? ']' | '[' ',' (',')* ']'
 TypeClause        ::= NamedTypeTarget '?'?
