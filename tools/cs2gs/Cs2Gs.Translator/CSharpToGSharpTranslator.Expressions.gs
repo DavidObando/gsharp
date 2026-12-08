@@ -3976,7 +3976,12 @@ partial class CSharpToGSharpTranslator {
             if this.GSharpExpressionIsStaticallyNonNull(value, translated) || this.PlatformTypedImportNeedsNoBridge(
                 value
             ) {
-                return translated
+                return this.TryBridgeNonNullMetadataArrayToWidenedArrayTarget(
+                    value,
+                    translated,
+                    targetType,
+                    targetSymbol
+                )
             }
             // Issue #3848: the unconditional branch below predates any promotion
             // that could make a RETURN position nullable, so it asserts without
@@ -9830,24 +9835,121 @@ partial class CSharpToGSharpTranslator {
             ) is {} wrappedDelegateLocal {
                 return wrappedDelegateLocal
             }
-            return this.BridgeWidenedImplicitArrayConsumer(
+            return this.TryBridgeNonNullMetadataArrayToWidenedArrayTarget(
                 value,
-                this.ReportStoreBridge(
+                this.BridgeWidenedImplicitArrayConsumer(
                     value,
-                    translated,
-                    this.ForgiveNullableReferenceValueCore(
+                    this.ReportStoreBridge(
                         value,
                         translated,
-                        targetType,
-                        targetSymbol,
-                        includePromotedValue,
-                        fixedSink: fixedSink
+                        this.ForgiveNullableReferenceValueCore(
+                            value,
+                            translated,
+                            targetType,
+                            targetSymbol,
+                            includePromotedValue,
+                            fixedSink: fixedSink
+                        ),
+                        targetSymbol ?? reportedTarget,
+                        reportedSlotType
                     ),
-                    targetSymbol ?? reportedTarget,
-                    reportedSlotType
+                    targetType,
+                    targetSymbol
                 ),
                 targetType,
-                targetSymbol
+                targetSymbol ?? reportedTarget
+            )
+        }
+
+        private func TryBridgeNonNullMetadataArrayToWidenedArrayTarget(
+            value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?,
+            translated GExpression?,
+            targetType ITypeSymbol?,
+            targetSymbol ISymbol?,
+            emittedTargetArrayType ArrayTypeReference? = nil
+        ) GExpression? {
+            if !this.IsObliviousCompilation() || value == nil || translated == nil {
+                return translated
+            }
+            if UnwrapTranslatedValue(translated) is ArrayLiteralExpression ||
+                UnwrapTranslatedValue(translated) is InvocationExpression{
+                Target: MemberAccessExpression{MemberName: "As"},
+                TypeArguments: {Count: 1}
+            } {
+                return translated
+            }
+            let unwrapped = Unparenthesize(value)
+            if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) || this.IsWithinExpressionTreeLambda(unwrapped) ||
+                unwrapped is Microsoft.CodeAnalysis.CSharp.Syntax.ArrayCreationExpressionSyntax or
+                ImplicitArrayCreationExpressionSyntax or
+                CollectionExpressionSyntax {
+                return translated
+            }
+            if unwrapped is InvocationExpressionSyntax emptyInv &&
+                this
+                .context
+                .GetSymbolInfo(emptyInv)
+                .Symbol is IMethodSymbol{Name: "Empty", ContainingType: {SpecialType: SpecialType.System_Array}} {
+                return translated
+            }
+            if this.context.GetTypeInfo(unwrapped).Type is not IArrayTypeSymbol{Rank: 1} sourceArr ||
+                !sourceArr.ElementType.IsReferenceType ||
+                sourceArr.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                sourceArr.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                this.ExpressionIsObliviousWidenedArray(unwrapped) {
+                return translated
+            }
+            let sourcePositions = this.ObliviousPositionsOf(
+                unwrapped,
+                this.context.SemanticModel,
+                this.ObliviousContainerFlowState()
+            )
+            if sourcePositions?.Nullable.Contains("0") == true || sourcePositions?.Platform.Contains("0") == true {
+                return translated
+            }
+            var targetArrayRef ArrayTypeReference? = emittedTargetArrayType
+            if targetArrayRef == nil {
+                if targetSymbol == nil ||
+                    targetType is not IArrayTypeSymbol{Rank: 1} targetArr ||
+                    !targetArr.ElementType.IsReferenceType ||
+                    targetArr.ElementType.TypeKind == TypeKind.TypeParameter ||
+                    targetArr.ElementType.TypeKind == TypeKind.Error ||
+                    this.TargetContractIsFrozenInMetadata(targetSymbol) || !this.IsWidenedArrayElementStorage(
+                    targetSymbol,
+                    "0"
+                ) {
+                    return translated
+                }
+                if this.ObliviousContainerPositions(targetSymbol) is {} targetPositions && targetPositions.Any(
+                    (p string) -> p.StartsWith("0.", StringComparison.Ordinal)
+                ) {
+                    return translated
+                }
+                let mappedElement GTypeReference? = this.typeMapper.Map(
+                    targetArr.ElementType.WithNullableAnnotation(
+                        Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
+                    ),
+                    this.context,
+                    value.GetLocation()
+                )
+                if mappedElement == nil {
+                    return translated
+                }
+                let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(targetType, targetSymbol, value)
+                targetArrayRef = ArrayTypeReference(MakeNullable(mappedElement)!!, 1){IsNullable = targetAllowsOuterNil}
+            }
+            if targetArrayRef == nil || targetArrayRef.Rank != 1 || !targetArrayRef.ElementType.IsNullable {
+                return translated
+            }
+            let unsafeType = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
+            if unsafeType == nil {
+                return translated
+            }
+            let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, value.GetLocation())
+            return InvocationExpression(
+                MemberAccessExpression(unsafeReceiver, "As"),
+                []GExpression{translated},
+                []GTypeReference{targetArrayRef}
             )
         }
 

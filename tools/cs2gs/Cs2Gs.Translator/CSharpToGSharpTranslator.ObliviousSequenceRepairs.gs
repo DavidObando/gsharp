@@ -541,7 +541,14 @@ partial class CSharpToGSharpTranslator {
             if needsMaterializedArray &&
                 targetParameter != nil &&
                 IsObliviousContainerStorageCandidate(UnreducedDefinition(targetParameter), this.context.Compilation) {
-                return false
+                let flow = this.ObliviousContainerFlowState()
+                let unreducedTarget = UnreducedDefinition(targetParameter)
+                let targetSigKey ISymbol? = SignatureKey(flow, unreducedTarget, this.context.Compilation)
+                let targetFrozen = IsFrozenContainerPosition(flow.FrozenContainers, unreducedTarget, "0") ||
+                    (targetSigKey != nil && IsFrozenContainerPosition(flow.FrozenContainers, targetSigKey, "0"))
+                if !targetFrozen {
+                    return false
+                }
             }
             if targetParameter != nil && this.ObliviousContainerPositions(targetParameter)?.Contains("0") == true {
                 return false
@@ -594,10 +601,11 @@ partial class CSharpToGSharpTranslator {
                     .Compilation
                     .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeType {
                     let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.Expression.GetLocation())
-                    let targetAllowsOuterNil = targetType.NullableAnnotation == Microsoft
-                        .CodeAnalysis
-                        .NullableAnnotation
-                        .Annotated
+                    let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(
+                        targetType,
+                        targetParameter,
+                        argument.Expression
+                    )
                     let rawExpr = if targetAllowsOuterNil {
                         this.TranslateExpression(argument.Expression)
                     } else {

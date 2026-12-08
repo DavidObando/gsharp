@@ -1275,6 +1275,7 @@ namespace OrdinaryMetaArray6427
             var unmutated = Environment.GetCommandLineArgs();
             var localCount = F(unmutated);
             var arr = Environment.GetCommandLineArgs();
+            arr = Environment.GetCommandLineArgs();
             var sameIdentity = MutateAndCheckIdentity(arr, arr);
             var mutatedVisible = arr[0] == null;
             return (directCount >= 1) + "|" + (localCount >= 1) + "|" + sameIdentity + "|" + mutatedVisible;
@@ -1298,6 +1299,151 @@ namespace OrdinaryMetaArray6427
                 .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
                 .Trim()
             Assert.Equal("True|True|True|True", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func FrozenSourceReadOnlyListForwarder_BridgesPromotedParamsArrayZeroCopy() {
+        const externalSource = `#nullable enable
+using System.Collections.Generic;
+
+namespace ExtFrozenFwd6427
+{
+    public static class External
+    {
+        public static int CountReadOnlyList(IReadOnlyList<string> items) => items.Count;
+        public static bool SameListIdentity(IReadOnlyList<string> items, object original) => ReferenceEquals(items, original);
+    }
+}
+`
+        const appSource = `using System;
+using System.Collections.Generic;
+using ExtFrozenFwd6427;
+
+namespace FrozenSourceFwd6427
+{
+    public static class Runner
+    {
+        private static string MaybeNull(bool flag) => flag ? "ok" : null;
+
+        private static int Forward(IReadOnlyList<string> items) => External.CountReadOnlyList(items);
+
+        private static bool ForwardIdentity(IReadOnlyList<string> items, object original) =>
+            External.SameListIdentity(items, original);
+
+        private static int CountViaForward(params string[] xs)
+        {
+            if (xs[0] == null)
+            {
+                return xs.Length;
+            }
+            return Forward(xs);
+        }
+
+        private static bool CheckIdentity(params string[] xs) => ForwardIdentity(xs, xs);
+
+        public static string Run() =>
+            CountViaForward(MaybeNull(false), "x") + "|" +
+            CountViaForward("a", MaybeNull(false)) + "|" +
+            CountViaForward("a", "b", "c") + "|" +
+            CheckIdentity(MaybeNull(false), "x");
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtFrozenFwd6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "FrozenSourceFwd6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-frozen-src-fwd", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "ExtFrozenFwd6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "FrozenSourceFwd6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("2|2|3|True", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ObliviousExternalReadOnlyListConsumer_PreservesNullOuterArrayWithoutAsserting() {
+        const externalSource = `using System.Collections.Generic;
+
+namespace ExtObliviousRo6427
+{
+    public static class ExternalOblivious
+    {
+        public static int Count(IReadOnlyList<string> items) => items == null ? -1 : items.Count;
+    }
+}
+`
+        const appSource = `using System;
+using ExtObliviousRo6427;
+
+namespace ObliviousOuterNull6427
+{
+    public static class Runner
+    {
+        private static string Missing() => null;
+
+        private static int Call(bool setNull)
+        {
+            string[] xs = new string[] { null, "ok" };
+            if (setNull)
+            {
+                xs = null;
+            }
+            return ExternalOblivious.Count(xs);
+        }
+
+        public static string Run() => Call(true) + "|" + Call(false);
+    }
+}
+`
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-obliv-ext-null", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = Path.Combine(workDir, "ExtObliviousRo6427.dll")
+            EmitCSharpAssembly(externalSource, "ExtObliviousRo6427", extDll, Array.Empty[MetadataReference](), false)
+            let extRef = MetadataReference.CreateFromFile(extDll)
+            let appProject = LoadProject(
+                appSource,
+                "ObliviousOuterNull6427",
+                NullableContextOptions.Disable,
+                []MetadataReference{extRef}
+            )
+            let appPrinted = TranslateSingle(appProject, []CSharpCompilation{appProject.Compilation})
+            Assert.DoesNotContain("(xs!!)", appPrinted, StringComparison.Ordinal)
+
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "ObliviousOuterNull6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("-1|2", output)
         } finally {
             Directory.Delete(workDir, recursive: true)
         }
