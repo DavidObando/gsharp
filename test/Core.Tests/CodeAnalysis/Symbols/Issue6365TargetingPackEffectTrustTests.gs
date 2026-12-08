@@ -157,13 +157,37 @@ open class Issue6365TargetingPackEffectTrustTests {
 
     @Fact
     func WithReferences_EmptyReferencesAndEmptyHostPathsWithPacks_PreservesPackPolicy() {
-        // PR #6436 R2: explicit targetingPacks must still govern trust even when hostPaths is empty,
-        // rather than falling back to Default() host discovery.
+        // PR #6436 R3: with empty referencePaths AND empty hostPaths, the true empty-host branch must
+        // preserve default host references under the explicit pack policy (not repopulating hostPaths
+        // into MLC and not unconditionally trusting CanonicalRuntimeEffectAnchors).
         using let pack = Issue6365TargetingPackFixture()
-        let diagnostics = Compile(
-            ReferenceResolver.WithReferences(Array.Empty[string](), Array.Empty[string](), []string{pack.PackRoot})
+        let untrusted = ReferenceResolver.WithReferences(
+            Array.Empty[string](),
+            Array.Empty[string](),
+            []string{pack.PackRoot}
         )
-        AssertNarrowingLost(diagnostics)
+        Assert.Contains(typeof(object).Assembly, untrusted.Assemblies)
+        AssertNarrowingLost(Compile(untrusted))
+
+        let hostPackRoot = System.IO.Path.Combine(pack.Root, "empty-host-trusted-pack")
+        let hostRefFolder = "ref/net${Environment.Version.Major}.0"
+        let hostRefDir = System.IO.Path.Combine(hostPackRoot, hostRefFolder)
+        System.IO.Directory.CreateDirectory(hostRefDir)
+        for source in pack.HostReferencePaths {
+            System.IO.File.Copy(source, System.IO.Path.Combine(hostRefDir, System.IO.Path.GetFileName(source)))
+        }
+        Issue6365TargetingPackFixture.WriteManifest(
+            hostPackRoot,
+            Issue6365TargetingPackFixture.CopiedNames,
+            hostRefFolder
+        )
+        let trusted = ReferenceResolver.WithReferences(
+            Array.Empty[string](),
+            Array.Empty[string](),
+            []string{hostPackRoot}
+        )
+        Assert.Contains(typeof(object).Assembly, trusted.Assemblies)
+        Assert.DoesNotContain(Compile(trusted), (diagnostic Diagnostic) -> diagnostic.IsError)
     }
 
     shared {

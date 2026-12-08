@@ -104,12 +104,21 @@ shared class ProjectDiscovery {
         string
     ] {
         let raw = ParseSwitchValuesFromResponseFile(rspPath, "targetingpack")
-        if string.IsNullOrEmpty(baseDirectory) || raw.Count == 0 {
+        if raw.Count == 0 {
             return raw
         }
         let resolved = List[string](raw.Count)
         for path in raw {
-            resolved.Add(ResolvePathAgainstDirectory(path, baseDirectory))
+            if string.IsNullOrWhiteSpace(path) {
+                continue
+            }
+            resolved.Add(
+                if string.IsNullOrEmpty(baseDirectory) {
+                    path
+                } else {
+                    ResolvePathAgainstDirectory(path, baseDirectory)
+                }
+            )
         }
         return resolved
     }

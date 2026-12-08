@@ -240,16 +240,30 @@ Console.WriteLine(MidTokenApi.Make().First())`)
         let run1 = Capture(() -> Program.Main(args1.ToArray()))
         Assert.True(run1.ExitCode == 0, "run1 stderr: ${run1.StandardError}")
         Assert.Equal("10${Environment.NewLine}", run1.StandardOutput)
+        // Reclaim run1's unloaded collectible AssemblyLoadContext so path-backed LoadFromAssemblyPath
+        // does not observe the still-alive v1 PE mapping on run2.
+        for var gcPass = 0; gcPass < 3; gcPass++ {
+            GC.Collect()
+            GC.WaitForPendingFinalizers()
+        }
 
-        // Rebuild Dep in-place adding Second(); second in-process run must NOT see stale cached bytes.
+        // Rebuild Dep atomically (new inode, matching MSBuild/compiler output replacement) adding Second();
+        // second in-process run must NOT see stale cached bytes from SharedHostAssemblyBytes.
         File.WriteAllText(depSrc, `package DepRebuild6371
 
 class DepToken {
     func First() int32 -> 10
     func Second() int32 -> 99
 }`)
-        let dep2 = Capture(() -> GSharp.Compiler.Program.Main([]string{"/target:library", "/out:" + depDll, depSrc}))
+        let depNext = depDll + ".next"
+        let dep2 = Capture(
+            () -> GSharp
+                .Compiler
+                .Program
+                .Main([]string{"/target:library", "/assemblyname:DepRebuild6371", "/out:" + depNext, depSrc})
+        )
         Assert.True(dep2.ExitCode == 0, dep2.StandardOutput + dep2.StandardError)
+        File.Move(depNext, depDll, overwrite: true)
 
         let script2 = Path.Combine(pack.Root, "rebuild_2.gs")
         File.WriteAllText(script2, `import System
@@ -327,6 +341,29 @@ class MidRefApi {
 func Probe() int32 -> MidRefApi.Get().Count()`)
         let result = Capture(() -> Program.Main([]string{"/r:" + midRef, script}))
         Assert.True(result.ExitCode == 0, "stderr: ${result.StandardError}")
+    }
+
+    @Fact
+    func GsiScript_ReferencedAssembly_PreservesAssemblyLocation() {
+        using let pack = Issue6365TargetingPackFixture()
+        let dir = Path.Combine(pack.Root, "loc-probe")
+        Directory.CreateDirectory(dir)
+        let libSrc = Path.Combine(dir, "LocProbe6371.gs")
+        let libDll = Path.Combine(dir, "LocProbe6371.dll")
+        File.WriteAllText(libSrc, `package LocProbe6371
+
+class LocMarker { }`)
+        let compile = Capture(() -> GSharp.Compiler.Program.Main([]string{"/target:library", "/out:" + libDll, libSrc}))
+        Assert.True(compile.ExitCode == 0, compile.StandardOutput + compile.StandardError)
+
+        let script = Path.Combine(pack.Root, "loc_script.gs")
+        File.WriteAllText(script, `import System
+import LocProbe6371
+
+Console.WriteLine(typeof(LocMarker).Assembly.Location)`)
+        let result = Capture(() -> Program.Main([]string{"/r:" + libDll, script}))
+        Assert.True(result.ExitCode == 0, "stderr: ${result.StandardError}")
+        Assert.Equal(Path.GetFullPath(libDll) + Environment.NewLine, result.StandardOutput)
     }
 
     shared {

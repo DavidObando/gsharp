@@ -195,10 +195,7 @@ shared class EmittedProgramHost {
                 }
             }
             if match != nil {
-                // Load from an in-memory copy so overwriting a referenced DLL between in-process
-                // script runs neither locks the file on Windows nor triggers mmap SIGBUS on Unix.
-                using let stream = MemoryStream(File.ReadAllBytes(Path.GetFullPath(match)), writable: false)
-                return context.LoadFromStream(stream)
+                return context.LoadFromAssemblyPath(Path.GetFullPath(match))
             }
         }
         // Framework and transitive dependencies fall back to the default

@@ -203,6 +203,29 @@ open class Issue6371TargetingPackLanguageServerTests {
     }
 
     @Fact
+    func DiscoverProject_WhitespaceOnlyTargetingPack_IsIgnoredAndUsesHostDiscovery() {
+        using let pack = Issue6365TargetingPackFixture()
+        let (projectPath, _, rspPath) = CreateProjectWithRsp(pack, includeTargetingPack: false)
+        let projectDir = Path.GetDirectoryName(projectPath)!!
+        let lines = List[string]()
+        for reference in pack.HostReferencePaths {
+            lines.Add("\"/r:" + reference + "\"")
+        }
+        lines.Add("/targetingpack:\"   \"")
+        File.WriteAllLines(rspPath, lines)
+
+        let discovered DiscoveredProject? = ProjectDiscovery.DiscoverProject(projectPath)
+        Assert.NotNull(discovered)
+        Assert.Empty(discovered!!.TargetingPacks)
+
+        let workspace = WorkspaceState()
+        WorkspaceInitializer.Initialize(workspace, projectDir)
+        let project = workspace.GetProject(projectPath)!!
+        let diagnostics = project.GetCompilation().GetDiagnostics().ToArray()
+        Assert.DoesNotContain(diagnostics, (diagnostic CoreDiagnostic) -> diagnostic.IsError)
+    }
+
+    @Fact
     func ColdStartCache_ReloadAfterClean_RestoresTargetingPackTrust() {
         using let pack = Issue6365TargetingPackFixture()
         let (projectPath, _, _) = CreateProjectWithRsp(pack, includeTargetingPack: true)

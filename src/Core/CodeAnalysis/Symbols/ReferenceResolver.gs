@@ -63,6 +63,7 @@ class ReferenceResolver : IDisposable {
     private let hostFallbackAssemblyNames ImmutableHashSet[string]
     private let explicitReferenceAssemblies ImmutableHashSet[Assembly]
     private let conflictingExplicitReferenceNames ImmutableHashSet[string]
+    private let targetingPackPolicy TargetingPackEffectImages?
     private let resolveCache ConcurrentDictionary[string, Type] = ConcurrentDictionary[string, Type](
         StringComparer.Ordinal
     )
@@ -158,6 +159,20 @@ class ReferenceResolver : IDisposable {
 
     internal func HasConflictingExplicitReference(simpleName string) bool ->
     conflictingExplicitReferenceNames.Contains(simpleName)
+
+    /// Evaluates framework effect trust under this resolver's explicit targeting-pack policy when
+    /// one is configured, including for canonical host assemblies exposed without an MLC image (#6371).
+    internal func IsTrustedEffectAssemblyForResolver(assembly Assembly) bool {
+        if targetingPackPolicy is {} policy {
+            let name = assembly.GetName()
+            if AssemblyContentFingerprints.TryGetValue(assembly, out var packFingerprint) {
+                return policy.Contains(name.FullName, packFingerprint.Value)
+            }
+            let hostFingerprint = TryGetHostAssemblyFingerprint(assembly)
+            return hostFingerprint != nil && policy.Contains(name.FullName, hostFingerprint)
+        }
+        return IsTrustedEffectAssembly(assembly)
+    }
 
     /// Immutable metadata snapshot tied either to an exact PE image captured at load/probe time
     /// or directly to the live in-memory CLR metadata blob of a loaded assembly (never re-reading
@@ -778,7 +793,8 @@ class ReferenceResolver : IDisposable {
         typeNameIndex Lazy[ReferenceTypeNameIndex]? = nil,
         hostFallbackAssemblyNames ImmutableHashSet[string]? = nil,
         explicitReferenceAssemblies ImmutableHashSet[Assembly]? = nil,
-        conflictingExplicitReferenceNames ImmutableHashSet[string]? = nil
+        conflictingExplicitReferenceNames ImmutableHashSet[string]? = nil,
+        targetingPackPolicy TargetingPackEffectImages? = nil
     ) {
         this.assemblies = assemblies
         this.ownAssemblies = ImmutableHashSet.CreateRange[Assembly](ReferenceEqualityComparer.Instance, assemblies)
@@ -794,6 +810,7 @@ class ReferenceResolver : IDisposable {
         this.conflictingExplicitReferenceNames = conflictingExplicitReferenceNames ?? ImmutableHashSet.Create[string](
             StringComparer.OrdinalIgnoreCase
         )
+        this.targetingPackPolicy = targetingPackPolicy
         this.typeNameIndex = typeNameIndex ?? CreateTypeNameIndex(assemblies)
         this.namespaceIndex = Lazy[ImmutableHashSet[string]](
             BuildNamespaceIndex,
@@ -3352,6 +3369,31 @@ class ReferenceResolver : IDisposable {
         private let TargetingPackEffectTrust ConditionalWeakTable[Assembly, TargetingPackEffectImages] =
         ConditionalWeakTable[Assembly, TargetingPackEffectImages]()
 
+        private let HostAssemblyFingerprints ConditionalWeakTable[Assembly, Lazy[string?]] =
+        ConditionalWeakTable[Assembly, Lazy[string?]]()
+
+        private func TryGetHostAssemblyFingerprint(assembly Assembly) string? ->
+        HostAssemblyFingerprints.GetValue(
+            assembly,
+            (key Assembly) -> Lazy[string?](
+                () -> {
+                    try {
+                        let location = key.Location
+                        if string.IsNullOrEmpty(location) || !File.Exists(location) {
+                            return nil
+                        }
+                        using let stream = File.OpenRead(location)
+                        return Convert.ToHexString(SHA256.HashData(stream))
+                    } catch (error IOException) {
+                        return nil
+                    } catch (error UnauthorizedAccessException) {
+                        return nil
+                    }
+                }
+            )
+        )
+            .Value
+
         internal func AddTrustedEffectReferencePack(
             version string,
             supported HashSet[string],
@@ -3835,11 +3877,25 @@ class ReferenceResolver : IDisposable {
                     }
                 }
             }
-            var effectiveHostPaths = hostPaths
+            let packPolicy TargetingPackEffectImages? = if packs.Length > 0 {
+                TargetingPackEffectImages(packs)
+            } else {
+                default(TargetingPackEffectImages?)
+            }
             let fallbackToDefault = paths.Count == 0
             if fallbackToDefault {
-                if packs.Length == 0 {
+                if packPolicy == nil {
                     return Default()
+                }
+                // True empty-host fallback: preserve default host references under the explicit
+                // targeting-pack policy instead of repopulating hostPaths or trusting host anchors (#6371).
+                if hostPaths.Count == 0 {
+                    return ReferenceResolver(
+                        BuildHostAssemblies(),
+                        metadataContext: nil,
+                        missingTransitiveReferences: ImmutableArray[string].Empty,
+                        targetingPackPolicy: packPolicy
+                    )
                 }
                 // Preserve the supplied targeting-pack policy over default references instead of
                 // falling back to Default() host discovery (#6371).
@@ -3847,16 +3903,6 @@ class ReferenceResolver : IDisposable {
                     if !string.IsNullOrWhiteSpace(path) && File.Exists(path) {
                         paths.Add(path)
                     }
-                }
-                if effectiveHostPaths.Count == 0 {
-                    effectiveHostPaths = GetHostTrustedPlatformAssemblies()
-                }
-                if paths.Count == 0 && effectiveHostPaths.Count == 0 {
-                    return ReferenceResolver(
-                        ImmutableArray[Assembly].Empty,
-                        metadataContext: nil,
-                        missingTransitiveReferences: ImmutableArray[string].Empty
-                    )
                 }
             }
             let fallbackRefs = List[string]()
@@ -3875,22 +3921,13 @@ class ReferenceResolver : IDisposable {
             // not enumerate (typical when a user DLL pulls in extra BCL pieces).
             let resolverPaths = List[string](paths)
             resolverPaths.AddRange(fallbackRefs)
-            resolverPaths.AddRange(effectiveHostPaths)
-            let resolver = FallbackMetadataAssemblyResolver(
-                paths,
-                effectiveHostPaths,
-                if packs.Length > 0 {
-                    TargetingPackEffectImages(packs)
-                } else {
-                    default(TargetingPackEffectImages?)
-                },
-                fallbackRefs
-            )
+            resolverPaths.AddRange(hostPaths)
+            let resolver = FallbackMetadataAssemblyResolver(paths, hostPaths, packPolicy, fallbackRefs)
             let userAssemblyNames = paths
                 .Select(resolver.GetAssemblyNameFromPath)
                 .OfType[string]()
                 .ToHashSet(StringComparer.OrdinalIgnoreCase)
-            let fallbackHostPaths = effectiveHostPaths.Where(
+            let fallbackHostPaths = hostPaths.Where(
                 (path string) -> !userAssemblyNames.Contains(resolver.GetAssemblyNameFromPath(path) ?? string.Empty)
             )
                 .ToList()
@@ -3967,7 +4004,8 @@ class ReferenceResolver : IDisposable {
                     .Select(resolver.GetAssemblyNameFromPath)
                     .OfType[string]()
                     .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase),
-                conflictingExplicitReferenceNames: resolver.ConflictingExplicitNames
+                conflictingExplicitReferenceNames: resolver.ConflictingExplicitNames,
+                targetingPackPolicy: packPolicy
             )
             AttachImageSet(created, resolver, resolverPaths)
             return created
