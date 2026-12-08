@@ -7926,7 +7926,7 @@ internal partial class StatementBinder {
             }
         }
 
-        if !DefersImportedCallbackArguments(method) {
+        if !DefersImportedCallbackArguments(method, binderCtx.References) {
             for p in method.GetParameters() {
                 if ClrTypeUtilities.IsDelegateType(p.ParameterType) {
                     summary.InvokesCallbackParameter = true
@@ -8033,7 +8033,7 @@ internal partial class StatementBinder {
                 enumerableType = importedEnumerable ?? enumerableType
             }
             for method in enumerableType.GetMethods(BindingFlags.Public | BindingFlags.Static) {
-                if DefersImportedCallbackArguments(method) {
+                if DefersImportedCallbackArguments(method, binderCtx.References) {
                     names.Add(method.Name)
                     if !callbackPositions.TryGetValue(method.Name, out var positions) {
                         positions = HashSet[int32]()
@@ -8404,7 +8404,7 @@ internal partial class StatementBinder {
         if cache.TryGetValue(asm, out var cached) {
             return cached
         }
-        let trusted = ReferenceResolver.IsTrustedEffectAssembly(asm)
+        let trusted = binderCtx.References.IsTrustedEffectAssemblyForResolver(asm)
         cache[asm] = trusted
         return trusted
     }
@@ -8815,7 +8815,7 @@ internal partial class StatementBinder {
                 MayInvokeToStringCallback(owner, name)
         )
 
-        internal func DefersImportedCallbackArguments(method MethodInfo) bool {
+        internal func DefersImportedCallbackArguments(method MethodInfo, references ReferenceResolver? = nil) bool {
             if method.DeclaringType is not{} owner || owner.FullName != "System.Linq.Enumerable" {
                 return false
             }
@@ -8833,8 +8833,12 @@ internal partial class StatementBinder {
                 }
             ).FullName ??
                 ""
-            return IsDeferredEnumerableFactory(owner.FullName ?? "", resultName) &&
+            let trusted = if references != nil {
+                references.IsTrustedEffectAssemblyForResolver(owner.Assembly)
+            } else {
                 ReferenceResolver.IsTrustedEffectAssembly(owner.Assembly)
+            }
+            return IsDeferredEnumerableFactory(owner.FullName ?? "", resultName) && trusted
         }
 
         // Use the unsubstituted method definition's return contract, not a closed type argument.
