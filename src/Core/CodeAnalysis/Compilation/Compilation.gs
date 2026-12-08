@@ -2335,6 +2335,11 @@ open class Compilation : IDisposable {
     /// @returns An emit result.
     func Emit() EmitResult {
         ThrowIfDisposed()
+        if TryCreateFreshDebugEmitCompilation() is {} freshDebug {
+            using let ownedFresh = freshDebug
+            using let clearOverlay = SymbolMemberOverlayContext.Enter(nil)
+            return ownedFresh.Emit()
+        }
         using let overlayScope = EnterSymbolOverlay()
         // ADR-0186: see the stream-based overload.
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
@@ -2440,6 +2445,19 @@ open class Compilation : IDisposable {
         ThrowIfDisposed()
         let effectiveAssemblyName = assemblyName ?? AssemblyName
         AssemblyName = effectiveAssemblyName
+        if TryCreateFreshDebugEmitCompilation() is {} freshDebug {
+            using let ownedFresh = freshDebug
+            using let clearOverlay = SymbolMemberOverlayContext.Enter(nil)
+            return ownedFresh.Emit(
+                peStream,
+                pdbStream,
+                refStream,
+                docStream,
+                effectiveAssemblyName,
+                assemblyVersion,
+                targetFrameworkMoniker
+            )
+        }
         using let overlayScope = EnterSymbolOverlay()
         // ADR-0186: emit re-reads declaration nullability through
         // `NullableFlagsBuilder`, so the mode must still be installed here and
@@ -2544,6 +2562,27 @@ open class Compilation : IDisposable {
         assemblyName: nil
     )
 
+    // When debug/PDB emission is requested and this compilation retains any member body or static
+    // initializer anchored to an older syntax tree, bind and emit on a clean isolated successor so
+    // sequence points, document checksums, suspension rewrites, and structural adapters match a fresh
+    // compilation identically without mutating this compilation or its base (#6442).
+    private func TryCreateFreshDebugEmitCompilation() Compilation? {
+        if DebugInformation is not{} debugInfo || debugInfo.Format == DebugInformationFormat.None {
+            return nil
+        }
+        using let overlayScope = EnterSymbolOverlay()
+        using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
+        let program = BoundProgram
+        if !Binder.HasStaleTreeBodiesForDebugEmit(program) {
+            return nil
+        }
+        let fresh = CreateSuccessor(SyntaxTrees, shareBodyCache: false)
+        fresh.DebugInformation = debugInfo
+        fresh.EmbeddedResources = EmbeddedResources
+        fresh.WorkBudget = WorkBudget
+        return fresh
+    }
+
     // A missing lowering result marks a preparation failure.
     private func PrepareForEmit()(
         Lowered LoweredProgram?,
@@ -2556,12 +2595,6 @@ open class Compilation : IDisposable {
         let allDiagnostics = syntaxDiagnostics.Concat(program.Diagnostics).ToImmutableArray()
         if allDiagnostics.Any((d Diagnostic) -> d.IsError) {
             return (nil, program, allDiagnostics)
-        }
-        // When emitting debug info (Portable/Embedded PDB), rebind any retained bodies or static
-        // initializers anchored to an older syntax tree so sequence points and document checksums
-        // match a fresh compilation without mutating any base compilation (#6442).
-        if DebugInformation is {} debugInfo && debugInfo.Format != DebugInformationFormat.None {
-            program = Binder.RebindStaleTreeBodiesForDebugEmit(GlobalScope, References, program, CurrentSymbolOverlay)
         }
         let documentationDiagnostics = ValidateDocumentation(program)
         // Issue #5767: fold each conversion of a constant floating operand to its literal before

@@ -222,14 +222,14 @@ internal sealed class PrefixTokenStream {
                 if token.Kind == SyntaxKind.EndOfFileToken {
                     break
                 }
-                lastWasUnterminatedLineComment = token.Kind == SyntaxKind.CommentToken && token.Text.StartsWith(
-                    "//",
+                lastWasUnterminatedLineComment = (
+                    token.Kind == SyntaxKind.CommentToken || token.Kind == SyntaxKind.DocumentationCommentToken
+                ) &&
+                    token.Text.StartsWith("//", StringComparison.Ordinal) && !token.Text.EndsWith(
+                    "\n",
                     StringComparison.Ordinal
                 ) &&
-                    !token.Text.EndsWith("\n", StringComparison.Ordinal) && !token.Text.EndsWith(
-                    "\r",
-                    StringComparison.Ordinal
-                )
+                    !token.Text.EndsWith("\r", StringComparison.Ordinal)
                 if token.Kind == SyntaxKind.DocumentationCommentToken {
                     documentationTokens.Add(token)
                 } else if token.Kind != SyntaxKind.WhitespaceToken &&

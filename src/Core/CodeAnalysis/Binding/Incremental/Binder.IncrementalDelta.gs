@@ -1327,29 +1327,21 @@ partial class Binder {
             }
         }
 
-        /// Rebinds retained member bodies and static initializers anchored to an older syntax tree before
-        /// debug/PDB emission so Portable PDB sequence points and document checksums match a fresh bind
-        /// without mutating any base compilation (#6442).
-        internal func RebindStaleTreeBodiesForDebugEmit(
-            globalScope BoundGlobalScope,
-            references ReferenceResolver?,
-            program BoundProgram,
-            activeOverlay SymbolMemberOverlay?
-        ) BoundProgram {
+        /// Returns true when [`program`](paramref) retains any member body or `shared { init { ... } }`
+        /// statement anchored to an older syntax tree than its current overlay declaration (#6442).
+        internal func HasStaleTreeBodiesForDebugEmit(program BoundProgram) bool {
             if program.DeltaSnapshot is not{} delta {
-                return program
+                return false
             }
-            let staleMembers = List[MemberBindDescriptor]()
             for (function, body) in program.Functions {
                 if body.Syntax is {} bodySyntax && delta.Descriptors.TryGetValue(function, out var descriptor) &&
                     descriptor.GetCurrentBodySyntax() is {} currentBody && !object.ReferenceEquals(
                     bodySyntax.SyntaxTree,
                     currentBody.SyntaxTree
                 ) {
-                    staleMembers.Add(descriptor)
+                    return true
                 }
             }
-            let staleStaticInits = List[StructSymbol]()
             for structSym in program.Structs {
                 if structSym.StaticInitializerStatements.IsDefaultOrEmpty {
                     continue
@@ -1359,7 +1351,6 @@ partial class Binder {
                 if initBlocks.IsDefaultOrEmpty {
                     continue
                 }
-                var hasStaleStmt = false
                 for stmt in structSym.StaticInitializerStatements {
                     if stmt.Syntax is {} stmtSyntax {
                         var matchesAnyCurrent = false
@@ -1370,136 +1361,12 @@ partial class Binder {
                             }
                         }
                         if !matchesAnyCurrent {
-                            hasStaleStmt = true
-                            break
+                            return true
                         }
                     }
                 }
-                if hasStaleStmt {
-                    staleStaticInits.Add(structSym)
-                }
             }
-            if staleMembers.Count == 0 && staleStaticInits.Count == 0 {
-                return program
-            }
-
-            // Rebind stale static initializers onto the active overlay (or retired symbol) without touching base.
-            for structSym in staleStaticInits {
-                let reboundStmts = BindStaticInitializersForSemanticModel(globalScope, references, program, structSym)
-                if !reboundStmts.IsDefaultOrEmpty {
-                    if activeOverlay != nil {
-                        activeOverlay.SetStaticInitializerStatements(structSym, reboundStmts)
-                    } else {
-                        structSym.SetStaticInitializerStatements(reboundStmts)
-                    }
-                }
-            }
-            if staleMembers.Count == 0 {
-                return program
-            }
-
-            staleMembers.Sort((a MemberBindDescriptor, b MemberBindDescriptor) -> a.OrderIndex.CompareTo(b.OrderIndex))
-            let parentScope = CreateBodyPassScope(
-                globalScope,
-                references,
-                default(BodyBindingOptions),
-                recordedBodyDiagnostics: nil,
-                recordedBodyFailedCalls: nil,
-                speculative: true
-            )
-            if program.BodyPassAnonymousTypeCache is {} progAnonCache {
-                parentScope.InstallAnonymousTypeCache(progAnonCache.CreateBodyPassCopy())
-            }
-            if program.BodyPassRefDelegateCache is {} progRefDelCache {
-                parentScope.InstallSynthesizedRefDelegateCache(progRefDelCache.CreateSpeculativeCopy())
-            }
-
-            let reboundBodies = List[KeyValuePair[FunctionSymbol, BoundBlockStatement]](staleMembers.Count)
-            for descriptor in staleMembers {
-                let member = descriptor.Function
-                let bodySyntax = descriptor.GetCurrentBodySyntax()
-                if bodySyntax == nil {
-                    continue
-                }
-                let (packageName, blockSyntax, owner, allPathsReturnLocation, convenienceCtor) = ResolveMemberBindArgs(
-                    descriptor,
-                    bodySyntax
-                )
-                let previousPackage = parentScope.SetCurrentDeclaringPackage(packageName)
-                let previousTree = parentScope.SetCurrentReferencingSyntaxTree(bodySyntax.SyntaxTree)
-                var result BodyBindResult
-                try {
-                    result = BindAndLowerMemberBody(
-                        parentScope,
-                        member,
-                        bodySyntax,
-                        blockSyntax,
-                        owner,
-                        allPathsReturnLocation,
-                        convenienceCtor
-                    )
-                } finally {
-                    parentScope.SetCurrentDeclaringPackage(previousPackage)
-                    parentScope.SetCurrentReferencingSyntaxTree(previousTree)
-                }
-                SyntaxAnchoringWalker.Anchor(result.Body, member.Declaration)
-                reboundBodies.Add(KeyValuePair[FunctionSymbol, BoundBlockStatement](member, result.Body))
-            }
-            if reboundBodies.Count == 0 {
-                return program
-            }
-
-            let suspensionDiags = ImmutableArray.CreateBuilder[Diagnostic]()
-            let inferenceBinders = Dictionary[FunctionSymbol, Binder]()
-            var postSuspensionBodies = reboundBodies
-            if SuspensionInference.TryRunDelta(
-                reboundBodies,
-                globalScope.EntryPoint,
-                parentScope.References,
-                delta.HasAnySuspendingFunction,
-                suspensionDiags,
-                (container FunctionSymbol, group BoundMethodGroupExpression) -> {
-                    if !inferenceBinders.TryGetValue(container, out var inferenceBinder) {
-                        inferenceBinder = Binder(parentScope, container)
-                        inferenceBinders.Add(container, inferenceBinder)
-                    }
-                    return inferenceBinder.Lambdas.CreateUserMethodGroupAdapter(group)
-                },
-                out var rewrittenBodies
-            ) {
-                postSuspensionBodies = rewrittenBodies
-            }
-
-            let updatedFunctions = program.Functions.SetItems(postSuspensionBodies)
-            let lazyOrderedFactory = () -> BoundProgramOrder.SortFunctions(updatedFunctions)
-            return BoundProgram(
-                globalScope.Package,
-                globalScope.Packages,
-                program.Diagnostics,
-                updatedFunctions,
-                program.EntryPoint,
-                program.Statement,
-                program.Structs,
-                program.Interfaces,
-                program.Enums,
-                program.Globals,
-                program.Delegates
-            ){
-                OrderedFunctionsFactory = lazyOrderedFactory,
-                BodyDiagnostics = program.BodyDiagnostics,
-                BodyFailedCalls = program.BodyFailedCalls,
-                RecordedMemberGroups = program.RecordedMemberGroups,
-                BodyPassAnonymousTypeCache = program.BodyPassAnonymousTypeCache,
-                BodyPassRefDelegateCache = program.BodyPassRefDelegateCache,
-                DeltaSnapshot = program.DeltaSnapshot,
-                Imports = program.Imports,
-                FriendAssemblies = program.FriendAssemblies,
-                AssemblyAttributes = program.AssemblyAttributes,
-                ModuleAttributes = program.ModuleAttributes,
-                ConsumerAssemblyName = program.ConsumerAssemblyName,
-                HasExplicitConsumerAssemblyName = program.HasExplicitConsumerAssemblyName,
-                NativeProtocols = program.NativeProtocols
-            }
+            return false
         }
 
         /// Checks whether any dirty member's call-effect summary or struct member-ref status changed

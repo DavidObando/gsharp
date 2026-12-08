@@ -821,4 +821,148 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         Assert.Equal(DescribeResult(freshResult), DescribeResult(reusedResult))
         Assert.DoesNotContain(reusedResult.Diagnostics, (cd ClassifiedDiagnostic) -> cd.Diagnostic.Id == "GS0536")
     }
+
+    /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87BeT3Z):
+    /// Debug/PDB emission of an ordinary `Fork` when the channel runtime is available and another file
+    /// contains a suspending function must preserve hidden suspension Context rewrites on unchanged callers
+    /// and match a fresh compilation's emitted PE and Portable PDB identically.
+    @Fact
+    func OrdinaryFork_PortablePdbEmit_SuspendingCrossFileCaller_MatchesFreshEmitAndPdb() {
+        let channelsDll = Path.Combine(AppContext.BaseDirectory, "Gsharp.Runtime.Channels.dll")
+        Assert.True(File.Exists(channelsDll), "Expected Gsharp.Runtime.Channels.dll in test output directory.")
+        let refs = ReferenceResolver.WithRuntimeReferences([]string{channelsDll})
+
+        let chanSrc = "package SuspPdb6442\n\n" +
+            "public func Pause(ch chan[int32]) int32 {\n" +
+            "    return <-ch\n" +
+            "}\n"
+        let baseCallersSrc = "package SuspPdb6442\n\n" +
+            "public func Edited(x int32) int32 {\n" +
+            "    return x + 1\n" +
+            "}\n\n" +
+            "public func Caller(ch chan[int32]) int32 {\n" +
+            "    let v = Pause(ch)\n" +
+            "    return v + 1\n" +
+            "}\n"
+        let editedCallersSrc = baseCallersSrc.Replace(
+            "    return x + 1",
+            "    let a = x + 1\n    let b = a + 2\n    return b"
+        )
+
+        let chanTree = SyntaxTree.Parse(SourceText.From(chanSrc, "chan.gs"))
+        let baseTree = SyntaxTree.Parse(SourceText.From(baseCallersSrc, "callers.gs"))
+        let editedTree = SyntaxTree.Parse(SourceText.From(editedCallersSrc, "callers.gs"))
+
+        let baseComp = Compilation(refs, chanTree, baseTree){
+            IsLibrary = true,
+            IncrementalBodyReuse = true,
+            DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
+        }
+        Assert.Empty(baseComp.GetDiagnostics())
+
+        let fork = baseComp.Fork(baseTree, editedTree)
+        fork.DebugInformation = DebugInformationOptions(){
+            Format = DebugInformationFormat.Portable,
+            Deterministic = true
+        }
+        Assert.Empty(fork.GetDiagnostics())
+
+        let fresh = Compilation(refs, chanTree, editedTree){
+            IsLibrary = true,
+            DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
+        }
+
+        let (forkPe, forkPdb) = EmitPeAndPdbBytes(fork, "SuspPdb6442")
+        let (freshPe, freshPdb) = EmitPeAndPdbBytes(fresh, "SuspPdb6442")
+        Assert.Equal(freshPe, forkPe)
+        Assert.Equal(DescribePortablePdb(freshPdb), DescribePortablePdb(forkPdb))
+    }
+
+    /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87BeT4K):
+    /// Debug/PDB emission of an ordinary `Fork` when an unchanged sibling contains `adapt[I](source)`
+    /// must emit valid adapter types/metadata and match a fresh compilation's PE and Portable PDB.
+    @Fact
+    func OrdinaryFork_PortablePdbEmit_UnchangedSiblingWithStructuralAdapter_MatchesFreshEmitAndPdb() {
+        let baseSrc = "package AdaptPdb6442\n\n" +
+            "public interface IGreeter {\n" +
+            "    func Greet() int32;\n" +
+            "}\n\n" +
+            "public class Source {\n" +
+            "    public func Greet() int32 {\n" +
+            "        return 7\n" +
+            "    }\n" +
+            "}\n\n" +
+            "public class Host {\n" +
+            "    public func Edited(x int32) int32 {\n" +
+            "        return x + 1\n" +
+            "    }\n\n" +
+            "    public func UseAdapter(s Source) int32 {\n" +
+            "        let g = adapt[IGreeter](s)\n" +
+            "        return g.Greet()\n" +
+            "    }\n" +
+            "}\n"
+        let editedSrc = baseSrc.Replace(
+            "        return x + 1",
+            "        let p = x + 1\n        let q = p + 2\n        return q"
+        )
+        let baseTree = SyntaxTree.Parse(SourceText.From(baseSrc, "adapter.gs"))
+        let editedTree = SyntaxTree.Parse(SourceText.From(editedSrc, "adapter.gs"))
+
+        let baseComp = Compilation(baseTree){
+            IsLibrary = true,
+            IncrementalBodyReuse = true,
+            DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
+        }
+        Assert.Empty(baseComp.GetDiagnostics())
+
+        let fork = baseComp.Fork(baseTree, editedTree)
+        fork.DebugInformation = DebugInformationOptions(){
+            Format = DebugInformationFormat.Portable,
+            Deterministic = true
+        }
+        Assert.Empty(fork.GetDiagnostics())
+        let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+        Assert.Equal(1, report.ReboundBodyCount)
+
+        let fresh = Compilation(editedTree){
+            IsLibrary = true,
+            DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
+        }
+
+        let (forkPe, forkPdb) = EmitPeAndPdbBytes(fork, "AdaptPdb6442")
+        let (freshPe, freshPdb) = EmitPeAndPdbBytes(fresh, "AdaptPdb6442")
+        Assert.Equal(freshPe, forkPe)
+        Assert.Equal(DescribePortablePdb(freshPdb), DescribePortablePdb(forkPdb))
+    }
+
+    private func EmitPeAndPdbBytes(compilation Compilation, assemblyName string)(Pe[]uint8, Pdb[]uint8) {
+        using let pe = MemoryStream()
+        using let pdb = MemoryStream()
+        let result = compilation.Emit(pe, pdb, refStream: nil, assemblyName: assemblyName)
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.ToString())))
+        Assert.True(pe.Length > 0)
+        Assert.True(pdb.Length > 0)
+        return (pe.ToArray(), pdb.ToArray())
+    }
+
+    /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87BeT45):
+    /// Cutting immediately before `func` inside an unterminated `///` documentation comment must not set
+    /// `RemovedIsSealOnly`, so the commented-out method's `GS0536` is classified as `FutureDependent`
+    /// (`rest-of-body`) rather than `Final`.
+    @Fact
+    func CutInsideDocumentationCommentBeforeKeptMethod_ClassifiesKeptDiagnosticAsRestOfBody() {
+        let src = "package DocCut6442\n/// func Bad(s string) string -> s!!\n"
+        let tree = SyntaxTree.Parse(SourceText.From(src, "doccut.gs"))
+        let cut = src.IndexOf("func", StringComparison.Ordinal)
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        let comp = Compilation(tree){IsLibrary = true}
+        let result = comp.BindPrefix(tree, cut, options)
+
+        let gs0536 = result.Diagnostics.FirstOrDefault((cd ClassifiedDiagnostic) -> cd.Diagnostic.Id == "GS0536")
+        Assert.NotNull(gs0536)
+        let nonNull = gs0536!!
+        Assert.Equal(DiagnosticFinality.FutureDependent, nonNull.Finality)
+        Assert.Equal("rest-of-body", nonNull.Reason)
+    }
 }
