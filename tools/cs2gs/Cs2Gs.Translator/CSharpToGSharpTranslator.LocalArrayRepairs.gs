@@ -11,6 +11,7 @@ import Microsoft.CodeAnalysis.CSharp.Syntax
 import Microsoft.CodeAnalysis.Operations
 import System
 import System.Collections.Generic
+import System.Globalization
 import System.Linq
 
 partial class CSharpToGSharpTranslator {
@@ -1451,6 +1452,169 @@ partial class CSharpToGSharpTranslator {
                 return true
             }
             return false
+        }
+
+        /// Issue #6447: zero-copy `Unsafe.As[Target](arg)` bridge when an oblivious
+        /// generic reference argument (e.g. `ImmutableDictionary<string, string>`)
+        /// is passed to an explicitly nullable-annotated generic reference parameter
+        /// (e.g. `ImmutableDictionary<string, string?>?`) whose invariant or
+        /// contravariant type arguments differ only in reference-type nullability.
+        /// Without the bridge, strict inner nullability (#6265) rejects the intended
+        /// overload or silently falls back to a `params object?[]` overload.
+        private func TryBridgeAnnotatedGenericReferenceArgument(
+            argument ArgumentSyntax,
+            targetType ITypeSymbol?,
+            targetParameter IParameterSymbol?,
+            out bridged GExpression?
+        ) bool {
+            bridged = nil
+            if targetParameter == nil || targetParameter.RefKind != RefKind.None || !argument.RefKindKeyword.IsKind(
+                SyntaxKind.None
+            ) ||
+                !this.IsObliviousCompilation() ||
+                this
+                .context
+                .SemanticModel
+                .GetNullableContext(argument.SpanStart)
+                .HasFlag(NullableContext.AnnotationsEnabled) ||
+                targetType is not INamedTypeSymbol{IsReferenceType: true, IsGenericType: true} targetNamed ||
+                ContainsTypeParameter(targetNamed) {
+                return false
+            }
+            let unwrapped = Unparenthesize(argument.Expression)
+            if unwrapped == nil || this.IsWithinExpressionTreeLambda(unwrapped) {
+                return false
+            }
+            let unsafeType = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
+            if unsafeType == nil {
+                return false
+            }
+            let argType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).Type
+            let directClrRefConv = this.IsIdentityOrImplicitClrReferenceConversionWithoutUserDefined(
+                argument.Expression,
+                argType,
+                targetType
+            )
+            let userConvOp IMethodSymbol? = if !directClrRefConv {
+                this.GetBridgeableUserDefinedConversionOperator(argument.Expression, targetType)
+            } else {
+                default(IMethodSymbol?)
+            }
+            if !directClrRefConv && userConvOp == nil {
+                return false
+            }
+            if userConvOp == nil && IsNullOrDefaultLiteral(unwrapped) {
+                return false
+            }
+            let effectiveSourceType ITypeSymbol? = userConvOp?.ReturnType ?? argType
+            if effectiveSourceType is not INamedTypeSymbol{IsReferenceType: true} sourceNamed ||
+                !this.TryProjectNamedTypeToTargetDefinition(
+                sourceNamed,
+                targetNamed,
+                out var projected,
+                out var openProjected
+            ) ||
+                projected == nil ||
+                projected.TypeArguments.Length != targetNamed.TypeArguments.Length {
+                return false
+            }
+            let srcPositions = if userConvOp == nil {
+                this.ObliviousPositionsOf(unwrapped, this.context.SemanticModel, this.ObliviousContainerFlowState())
+            } else {
+                default(ObliviousPositionSet?)
+            }
+            var hasMismatch = false
+            for var i = 0; i < targetNamed.TypeArguments.Length; i++ {
+                let tgtArg = targetNamed.TypeArguments[i]
+                let srcArg = projected.TypeArguments[i]
+                if tgtArg.TypeKind == TypeKind.Error || srcArg.TypeKind == TypeKind.Error {
+                    return false
+                }
+                if !SymbolEqualityComparer.Default.Equals(srcArg, tgtArg) {
+                    continue
+                }
+                let tp = targetNamed.OriginalDefinition.TypeParameters[i]
+                if tp.Variance == VarianceKind.Out {
+                    continue
+                }
+                if tgtArg.IsReferenceType &&
+                    tgtArg.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    srcArg.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    var sourceAlreadyWidened = false
+                    if userConvOp == nil &&
+                        openProjected != nil &&
+                        i < openProjected.TypeArguments.Length &&
+                        openProjected.TypeArguments[i] is ITypeParameterSymbol mappedTp {
+                        let posIdx = this.FlattenedTypeArgumentIndex(sourceNamed.OriginalDefinition, mappedTp)
+                        if posIdx >= 0 {
+                            let posKey = posIdx.ToString(CultureInfo.InvariantCulture)
+                            if srcPositions != nil &&
+                                (srcPositions.Nullable.Contains(posKey) || srcPositions.Platform.Contains(posKey)) {
+                                sourceAlreadyWidened = true
+                            } else if unwrapped is BaseObjectCreationExpressionSyntax &&
+                                this.EffectiveCreationPositions(unwrapped, sourceNamed).Nullable.Contains(posKey) {
+                                sourceAlreadyWidened = true
+                            }
+                        }
+                    }
+                    if !sourceAlreadyWidened {
+                        hasMismatch = true
+                        break
+                    }
+                }
+            }
+            if !hasMismatch {
+                return false
+            }
+            let mappedTarget GTypeReference? = this.typeMapper.Map(targetNamed, this.context, argument.GetLocation())
+            if mappedTarget == nil {
+                return false
+            }
+            let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(
+                targetType,
+                targetParameter,
+                unwrapped
+            )
+            var translated = if userConvOp != nil || targetAllowsOuterNil {
+                this.TranslateExpression(unwrapped)
+            } else {
+                this.TranslateReceiverWithNullForgiveness(unwrapped)
+            }
+            if translated == nil {
+                return false
+            }
+            if userConvOp != nil {
+                translated = this.ApplyMaterializedUserDefinedConversion(
+                    argument.Expression,
+                    translated,
+                    userConvOp,
+                    targetType,
+                    targetParameter,
+                    targetAllowsOuterNil,
+                    argument.GetLocation()
+                )
+                if translated == nil {
+                    return false
+                }
+            }
+            let targetRef GTypeReference = if targetAllowsOuterNil {
+                MakeNullable(mappedTarget)!!
+            } else {
+                mappedTarget
+            }
+            if IsExistingUnsafeAsBridge(UnwrapTranslatedValue(translated), targetRef) {
+                bridged = translated
+                return true
+            }
+            let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.GetLocation())
+            let bridge = InvocationExpression(
+                MemberAccessExpression(unsafeReceiver, "As"),
+                []GExpression{translated},
+                []GTypeReference{targetRef}
+            )
+            this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+            bridged = bridge
+            return true
         }
 
         /// Zero-copy `Unsafe.As[[]?object?](parameters)` bridge for

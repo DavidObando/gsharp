@@ -1,0 +1,497 @@
+// <copyright file="Issue6447NightlySelfMigTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package Cs2Gs.Tests
+
+import Cs2Gs.CodeModel.Printing
+import Cs2Gs.Pipeline
+import Cs2Gs.ProjectLoading
+import Cs2Gs.Translator
+import Cs2Gs.Translator.Loading
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
+import System
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.IO
+import System.Linq
+import System.Text
+import Xunit
+
+/// Issue #6447: regression coverage for the remaining gsharp-csharp nightly
+/// self-migration failures:
+/// (1) oblivious invariant multi-arg generic reference arguments passed to
+/// `#nullable enable` overloaded APIs (Core.Tests Adr0169DiagnosticEnrichmentTests),
+/// (2) conditional null-arm element-nullability alignment with nullable-element
+/// array literals (Compiler.Tests Issue2390 / Issue2601 GS0159 on Unsafe.As),
+/// (3) cross-project migrated sibling optional `= null` sequence parameters
+/// keeping outer-nullable Unsafe.As without spurious `!!` (Cs2Gs.Tests &
+/// GeneratorHost.Tests VisitAggregateCore NRE), and
+/// (4) passing main's baseline/allowlist paths to `cs2gs validate`.
+@Collection("IlVerifyPipeline")
+open class Issue6447NightlySelfMigTests {
+    @Fact
+    func ObliviousImmutableDictionary_ToEnabledOverloadedApi_SelectsDictionaryOverloadNotParams() {
+        const depSource = `#nullable enable
+using System.Collections.Immutable;
+
+namespace Dep6447Dict
+{
+    public readonly struct Loc
+    {
+        public int Pos { get; }
+        public Loc(int pos) => Pos = pos;
+    }
+
+    public sealed class Diag
+    {
+        public ImmutableArray<Loc> Extra { get; }
+        public ImmutableDictionary<string, string?> Properties { get; }
+        public string Message { get; }
+
+        private Diag(
+            string message,
+            ImmutableArray<Loc> extra,
+            ImmutableDictionary<string, string?> properties)
+        {
+            Message = message;
+            Extra = extra;
+            Properties = properties;
+        }
+
+        public static Diag Create(string format, Loc loc, params object?[] messageArgs)
+            => Create(
+                format,
+                loc,
+                ImmutableArray<Loc>.Empty,
+                ImmutableDictionary<string, string?>.Empty,
+                messageArgs);
+
+        public static Diag Create(
+            string format,
+            Loc loc,
+            ImmutableArray<Loc> additionalLocations,
+            ImmutableDictionary<string, string?>? properties,
+            params object?[] messageArgs)
+        {
+            var msg = messageArgs.Length > 0 ? string.Format(format, messageArgs) : format;
+            return new Diag(
+                msg,
+                additionalLocations.IsDefault ? ImmutableArray<Loc>.Empty : additionalLocations,
+                properties ?? ImmutableDictionary<string, string?>.Empty);
+        }
+    }
+}
+`
+        const appSource = `using System;
+using System.Collections.Immutable;
+using Dep6447Dict;
+
+namespace App6447Dict
+{
+    public static class Runner
+    {
+        public static string Run()
+        {
+            var extra = ImmutableArray.Create(new Loc(42));
+            var properties = ImmutableDictionary<string, string>.Empty.Add("fixKind", "removeRead");
+            var d1 = Diag.Create("V={0}", default, extra, properties, "x");
+            var d2 = Diag.Create("V={0}", default, ImmutableArray<Loc>.Empty, null, "y");
+            return d1.Message + "|" + d1.Extra.Length + "|" + d1.Properties["fixKind"] + "|" +
+                d2.Message + "|" + d2.Extra.Length + "|" + d2.Properties.Count;
+        }
+    }
+}
+`
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6447-dict-overload", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let depDll = Path.Combine(workDir, "Dep6447Dict.dll")
+            EmitCSharpAssembly(depSource, "Dep6447Dict", depDll, NullableContextOptions.Enable)
+            let depRef = MetadataReference.CreateFromFile(depDll)
+            let project = LoadProject(
+                appSource,
+                "App6447Dict",
+                NullableContextOptions.Disable,
+                []MetadataReference{depRef}
+            )
+            let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "App6447Dict", fullApp, []string{depDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{depDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("V=x|1|removeRead|V=y|0|0", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func ConditionalNullArm_WithNullableElementArrayLiteral_BridgesCleanlyIntoWidenedSequence() {
+        const appSource = `using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace App6447Cond
+{
+    public static class Verifier
+    {
+        public static string Verify(
+            string path,
+            IEnumerable<string> additionalReferences = null,
+            IEnumerable<string> ignoredCodes = null)
+        {
+            var refs = additionalReferences == null ? "none" : string.Join(",", additionalReferences.Select(r => r ?? "nil"));
+            var codes = ignoredCodes == null ? "none" : string.Join(",", ignoredCodes.Select(c => c ?? "nil"));
+            return path + "|" + refs + "|" + codes;
+        }
+    }
+
+    public static class Runner
+    {
+        private static string CallNamed(string additionalReference = null)
+        {
+            return Verifier.Verify(
+                "a.dll",
+                additionalReferences: additionalReference == null ? null : new[] { additionalReference });
+        }
+
+        private static string CallPositional(string helperSource = null)
+        {
+            var helperPath = helperSource == null ? null : helperSource + ".dll";
+            return Verifier.Verify(
+                "b.dll",
+                helperPath == null ? null : new[] { helperPath },
+                helperPath == null ? new[] { "StackUnexpected" } : null);
+        }
+
+        private static string CallReverse(string helperSource = null)
+        {
+            var helperPath = helperSource == null ? null : helperSource + ".dll";
+            return Verifier.Verify(
+                "c.dll",
+                helperPath != null ? new[] { helperPath } : null);
+        }
+
+        private static void SeedNullableElement()
+        {
+            Verifier.Verify("seed.dll", new string[] { null }, new string[] { null });
+        }
+
+        public static string Run()
+        {
+            SeedNullableElement();
+            return CallNamed(null) + ";" + CallNamed("ref.dll") + ";" +
+                CallPositional(null) + ";" + CallPositional("helper") + ";" +
+                CallReverse(null) + ";" + CallReverse("rev");
+        }
+    }
+}
+`
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6447-cond-null-array", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let project = LoadProject(appSource, "App6447Cond", NullableContextOptions.Disable, nil)
+            let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "App6447Cond", fullApp, Array.Empty[string]())
+            let verified = IlVerifyRunner().Verify(appDll, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal(
+                "a.dll|none|none;a.dll|ref.dll|none;b.dll|none|StackUnexpected;b.dll|helper.dll|none;c.dll|none|none;c.dll|rev.dll|none",
+                output
+            )
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func MigratedSiblingOptionalNullSequenceParam_DoesNotEmitSpuriousNullAssertionInUnsafeAsBridge() {
+        const depSource = `using System.Collections.Generic;
+
+namespace Dep6447Sibling
+{
+    public sealed class Expr
+    {
+        public string Text { get; }
+        public Expr(string text) => Text = text;
+    }
+
+    public sealed class TypeDecl
+    {
+        public IReadOnlyList<Expr> BaseConstructorArguments { get; }
+
+        public TypeDecl(IReadOnlyList<Expr> baseConstructorArguments = null)
+        {
+            BaseConstructorArguments = baseConstructorArguments;
+        }
+
+        public static int RequireNonNull(IReadOnlyList<Expr> items)
+        {
+            return items.Count;
+        }
+    }
+}
+`
+        const appSource = `using System;
+using System.Collections.Generic;
+using System.Linq;
+using Dep6447Sibling;
+
+namespace App6447Sibling
+{
+    public static class Runner
+    {
+        private static Expr MakeExpr(string text)
+        {
+            if (text == null)
+            {
+                return null;
+            }
+
+            return new Expr(text);
+        }
+
+        private static List<Expr> BuildArgs(bool include)
+        {
+            if (!include)
+            {
+                return null;
+            }
+
+            return new[] { "arg1" }.Select(MakeExpr).ToList();
+        }
+
+        public static string Run()
+        {
+            List<Expr> none = BuildArgs(false);
+            var d0 = new TypeDecl(baseConstructorArguments: none);
+            List<Expr> some = BuildArgs(true);
+            var d1 = new TypeDecl(baseConstructorArguments: some);
+            var count = TypeDecl.RequireNonNull(some);
+            return (d0.BaseConstructorArguments == null ? "nil" : "nonnull") + "|" +
+                (d1.BaseConstructorArguments == null ? "nil" : d1.BaseConstructorArguments[0].Text) + "|" +
+                count;
+        }
+    }
+}
+`
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6447-sibling-seq", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let csDir = Path.Combine(workDir, "cs")
+            Directory.CreateDirectory(csDir)
+            let depDll = Path.Combine(csDir, "Dep6447Sibling.dll")
+            EmitCSharpAssembly(depSource, "Dep6447Sibling", depDll, NullableContextOptions.Disable)
+            let depProject = LoadProject(depSource, "Dep6447Sibling", NullableContextOptions.Disable, nil)
+            let depRef = MetadataReference.CreateFromFile(depDll)
+            let appProject = LoadProject(
+                appSource,
+                "App6447Sibling",
+                NullableContextOptions.Disable,
+                []MetadataReference{depRef}
+            )
+            let allCompilations = []CSharpCompilation{depProject.Compilation, appProject.Compilation}
+            let depPrinted = TranslateSingle(depProject, allCompilations)
+            let appPrinted = TranslateSingle(appProject, allCompilations)
+
+            Assert.DoesNotContain("none!!", appPrinted, StringComparison.Ordinal)
+            Assert.Contains("Unsafe.As[IReadOnlyList[Expr]?](none)", appPrinted, StringComparison.Ordinal)
+            Assert.Contains("Unsafe.As[IReadOnlyList[Expr]](some!!)", appPrinted, StringComparison.Ordinal)
+
+            let depGsDll = CompileLib(workDir, "Dep6447Sibling.gs", depPrinted, "Dep6447Sibling", Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "App6447Sibling", fullApp, []string{depGsDll})
+            let depVerified = IlVerifyRunner().Verify(depGsDll, Array.Empty[string]())
+            Assert.True(depVerified.Status == IlVerifyStatus.Passed, depVerified.Output)
+            let appVerified = IlVerifyRunner().Verify(appDll, []string{depGsDll})
+            Assert.True(appVerified.Status == IlVerifyStatus.Passed, appVerified.Output)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("nil|arg1|1", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func SelfMigValidateScripts_PassRepoRootBaselineAndAllowListPaths() {
+        let repoRoot = FindRepoRoot()
+        let validateScript = File.ReadAllText(Path.Combine(repoRoot, "build", "run-cs2gs-selfmig-validate.sh"))
+        Assert.Contains(
+            `--test-name-baseline "$repo_root/tools/cs2gs/selfmig-test-name-baseline.json"`,
+            validateScript,
+            StringComparison.Ordinal
+        )
+        Assert.Contains(
+            `--test-allowlist "$repo_root/tools/cs2gs/selfmig-test-allowlist.json"`,
+            validateScript,
+            StringComparison.Ordinal
+        )
+        let singleJobScript = File.ReadAllText(Path.Combine(repoRoot, "build", "run-cs2gs-selfmig.sh"))
+        Assert.Contains(
+            `--test-name-baseline "$repo_root/tools/cs2gs/selfmig-test-name-baseline.json"`,
+            singleJobScript,
+            StringComparison.Ordinal
+        )
+        Assert.Contains(
+            `--test-allowlist "$repo_root/tools/cs2gs/selfmig-test-allowlist.json"`,
+            singleJobScript,
+            StringComparison.Ordinal
+        )
+    }
+
+    shared {
+        private func FindRepoRoot() string {
+            var current string? = AppContext.BaseDirectory
+            while !string.IsNullOrEmpty(current) {
+                if File.Exists(Path.Combine(current, "GSharp.slnx")) {
+                    return current
+                }
+                current = Path.GetDirectoryName(current)
+            }
+            throw InvalidOperationException("Could not locate repository root containing GSharp.slnx.")
+        }
+
+        private func EmitCSharpAssembly(
+            source string,
+            assemblyName string,
+            outputPath string,
+            nullable NullableContextOptions
+        ) {
+            let tree = CSharpSyntaxTree.ParseText(source)
+            let references = CSharpProjectLoader.RuntimeReferences()
+            let compilation = CSharpCompilation.Create(
+                assemblyName,
+                []SyntaxTree{tree},
+                references,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: nullable)
+            )
+            let emit = compilation.Emit(outputPath)
+            Assert.True(
+                emit.Success,
+                "C# emit failed for $assemblyName: " + string.Join(Environment.NewLine, emit.Diagnostics)
+            )
+        }
+
+        private func LoadProject(
+            source string,
+            assemblyName string,
+            nullable NullableContextOptions,
+            extraReferences IReadOnlyList[MetadataReference]?
+        ) LoadedCSharpProject {
+            let references IReadOnlyList[MetadataReference] = if extraReferences == nil {
+                CSharpProjectLoader.RuntimeReferences()
+            } else {
+                cast[IReadOnlyList[MetadataReference]](
+                    CSharpProjectLoader.RuntimeReferences().Concat(extraReferences).ToList()
+                )
+            }
+            let baseProject = CSharpProjectLoader.LoadInMemory(
+                [](string, source string){(assemblyName + ".cs", source)},
+                references,
+                assemblyName
+            )
+            let project = if nullable == NullableContextOptions.Disable {
+                baseProject
+            } else {
+                let enabledComp = baseProject.Compilation.WithOptions(
+                    baseProject.Compilation.Options.WithNullableContextOptions(nullable)
+                )
+                let doc = Assert.Single(baseProject.Documents)
+                let tree = doc.SyntaxTree
+                LoadedCSharpProject(
+                    enabledComp,
+                    []LoadedDocument{LoadedDocument(doc.FilePath, tree, enabledComp.GetSemanticModel(tree))},
+                    enabledComp.GetDiagnostics()
+                )
+            }
+            Assert.True(
+                project.BoundWithoutErrors,
+                "$assemblyName should bind with no C# errors: " + string.Join(
+                    Environment.NewLine,
+                    project.ErrorDiagnostics
+                )
+            )
+            return project
+        }
+
+        private func TranslateSingle(project LoadedCSharpProject, siblings IReadOnlyList[CSharpCompilation]) string {
+            let doc = Assert.Single(project.Documents)
+            let ctx = TranslationContext(
+                project.Compilation,
+                doc.SemanticModel,
+                doc.FilePath,
+                siblingCompilations: siblings,
+                repositoryCompilations: siblings
+            )
+            let unit = CSharpToGSharpTranslator().TranslateDocument(doc, ctx)
+            return GSharpPrinter.Print(unit)
+        }
+
+        private func CompileLib(
+            workDir string,
+            fileName string,
+            source string,
+            assemblyName string,
+            referenceDlls IReadOnlyList[string]
+        ) string {
+            let gsPath = Path.Combine(workDir, fileName)
+            let dllPath = Path.Combine(workDir, assemblyName + ".dll")
+            File.WriteAllText(gsPath, source)
+            let args = List[string]{
+                LiteralConstructionRuntimeParity.FindCompiler(),
+                "/target:library",
+                "/targetframework:net10.0",
+                "/assemblyname:" + assemblyName,
+                "/out:" + dllPath
+            }
+            for r in referenceDlls {
+                args.Add("/reference:" + r)
+            }
+            args.Add(gsPath)
+            LiteralConstructionRuntimeParity.RunDotnet(args.ToArray(), source)
+            return dllPath
+        }
+
+        private func CompileExe(
+            workDir string,
+            name string,
+            source string,
+            referenceDlls IReadOnlyList[string]
+        ) string {
+            let gsPath = Path.Combine(workDir, name + ".gs")
+            let dllPath = Path.Combine(workDir, name + ".dll")
+            File.WriteAllText(gsPath, source)
+            let args = List[string]{
+                LiteralConstructionRuntimeParity.FindCompiler(),
+                "/target:exe",
+                "/targetframework:net10.0",
+                "/assemblyname:" + name,
+                "/out:" + dllPath
+            }
+            for r in referenceDlls {
+                args.Add("/reference:" + r)
+            }
+            args.Add(gsPath)
+            LiteralConstructionRuntimeParity.RunDotnet(args.ToArray(), source)
+            return dllPath
+        }
+    }
+}

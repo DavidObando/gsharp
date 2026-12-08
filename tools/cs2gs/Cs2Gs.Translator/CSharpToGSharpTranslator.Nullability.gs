@@ -3497,7 +3497,65 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return false
             }
+            // Issue #6447: a member another project of THIS run emits also carries
+            // any widening that its own declaring compilation decided (for example,
+            // an oblivious optional `= null` parameter in a sibling library). Query
+            // only the owner compilation (never consumer-side taint, #2521).
+            if !targetDeclaredInThisCompilation && targetSymbol != nil && this.FindMigratedSiblingOwnerCompilation(
+                targetSymbol
+            ) is {} ownerCompilation {
+                if targetSymbol is IParameterSymbol defaultedParam &&
+                    EffectiveDefaultParameter(defaultedParam) is {HasExplicitDefaultValue: true} defaulted &&
+                    defaulted.ExplicitDefaultValue == nil &&
+                    defaulted.Type.TypeKind == TypeKind.Delegate {
+                    return false
+                }
+                if targetType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
+                    PartialPartnerAllowsObliviousPromotion(targetSymbol) &&
+                    ObliviousNullabilityAnalyzer.IsTaintedInOwnerCompilation(
+                    ownerCompilation,
+                    NormalizePositionalRecordProperty(targetSymbol),
+                    this.context.RepositoryCompilations ?? this.context.SiblingCompilations,
+                    includeAllCompilations: IsStoredMemberNullabilitySymbol(targetSymbol)
+                ) {
+                    return false
+                }
+            }
             return !(targetDeclaredInThisCompilation && this.IsTranslatorWidenedDeclaration(targetSymbol))
+        }
+
+        private func FindMigratedSiblingOwnerCompilation(symbol ISymbol) CSharpCompilation? {
+            if this.context.SourceCompilation(symbol) is {} directOwner && !object.ReferenceEquals(
+                directOwner,
+                this.context.Compilation
+            ) {
+                return directOwner
+            }
+            let assembly = symbol as IAssemblySymbol ?? symbol.ContainingAssembly
+            if assembly == nil || SymbolEqualityComparer.Default.Equals(assembly, this.context.Compilation.Assembly) {
+                return nil
+            }
+            let candidates = this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            if candidates == nil {
+                return nil
+            }
+            let identity = assembly.Identity
+            for candidate in candidates {
+                if candidate != nil && !object.ReferenceEquals(candidate, this.context.Compilation) &&
+                    candidate.Assembly.Identity.Equals(identity) {
+                    return candidate
+                }
+            }
+            let assemblyName = assembly.Name
+            if !string.IsNullOrEmpty(assemblyName) && assemblyName != this.context.Compilation.AssemblyName {
+                for candidate in candidates {
+                    if candidate != nil && !object.ReferenceEquals(candidate, this.context.Compilation) &&
+                        candidate.AssemblyName == assemblyName {
+                        return candidate
+                    }
+                }
+            }
+            return nil
         }
 
         // The callee must own the slot, with no dependencies elsewhere in its signature contract.

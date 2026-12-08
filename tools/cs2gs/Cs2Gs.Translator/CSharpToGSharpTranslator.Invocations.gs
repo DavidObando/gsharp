@@ -2226,6 +2226,17 @@ partial class CSharpToGSharpTranslator {
             if !IsNameOfArgument(argument) &&
                 !isXunitNullAssertion &&
                 !expandedParamsArgument &&
+                this.TryBridgeAnnotatedGenericReferenceArgument(
+                argument,
+                targetType,
+                targetParameter,
+                out var bridgedAnnotatedGeneric
+            ) {
+                return bridgedAnnotatedGeneric
+            }
+            if !IsNameOfArgument(argument) &&
+                !isXunitNullAssertion &&
+                !expandedParamsArgument &&
                 this.TryBridgeConstrainedNullableEnumerableArgument(
                 argument,
                 targetType,
