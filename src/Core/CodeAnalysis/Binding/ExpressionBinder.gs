@@ -2831,66 +2831,129 @@ internal partial class ExpressionBinder {
     /// @param name The member name to find.
     /// @returns The visible property, or `null`.
     private func SafeGetVisibleInstanceProperty(clrReceiverType Type, name string) PropertyInfo? {
-        let property = SafeGetVisibleInstancePropertyCore(clrReceiverType, name)
-        return if IsHiddenByTheReceiversOwnField(clrReceiverType, property, name) {
-            default(PropertyInfo?)
-        } else {
-            property
-        }
+        SafeLookupVisibleInstancePropertyOrField(clrReceiverType, name, out var property, out _, out _)
+        return property
     }
 
-    /// Issue #3705: the interface-aware property probe itself. Callers go
-    /// through (cref:SafeGetVisibleInstanceProperty), which applies the
-    /// #3704 ordering rule on top.
-    /// @param clrReceiverType The receiver's CLR type.
-    /// @param name The member name to find.
-    /// @returns The visible property, or `null`.
-    private func SafeGetVisibleInstancePropertyCore(clrReceiverType Type, name string) PropertyInfo? {
-        let property PropertyInfo? = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
-            clrReceiverType,
-            name,
-            BindingFlags.Public | BindingFlags.Instance
-        )
-        if property != nil {
-            return property
-        }
-        let candidate = ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
-            clrReceiverType,
-            name,
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
-        )
-        return if ClrMemberVisibility.IsVisible(candidate, CanAccessInternalsOf(candidate?.DeclaringType)) {
-            candidate
-        } else {
-            default(PropertyInfo?)
-        }
-    }
-
-    /// The property probe runs before the field probe. Keep the nearest
-    /// declaration when a field hides an inherited property. A field in the
-    /// class hierarchy also takes precedence over an interface property.
-    /// @param clrReceiverType The receiver's CLR type.
-    /// @param property The property the probe found, if any.
-    /// @param name The member name being looked up.
-    /// @returns `true` when a same-named field is at least as near as the property.
-    private func IsHiddenByTheReceiversOwnField(clrReceiverType Type?, property PropertyInfo?, name string) bool {
-        let propertyOwner = property?.DeclaringType
-        if propertyOwner == nil || clrReceiverType == nil || clrReceiverType.IsInterface {
-            return false
-        }
-        let fieldOwner = SafeGetVisibleInstanceField(clrReceiverType, name)?.DeclaringType
-        if fieldOwner == nil {
-            return false
-        }
-        for var current Type? = clrReceiverType; current != nil; current = current?.BaseType {
-            if ClrTypeUtilities.AreSame(current, fieldOwner) {
-                return true
+    /// Issue #3705 / #6425: unified level-by-level lookup of a visible instance
+    /// non-indexer property or field on [`clrReceiverType`](paramref) (and its
+    /// implemented interfaces). Checks both public and per-assembly friend-internal
+    /// declarations (healthy and unavailable) at each hierarchy level before
+    /// ascending to `BaseType`, so a visible unavailable property or field on a
+    /// derived type blocks both property and field lookups on base types and
+    /// interfaces while inaccessible (`private` or non-friend `internal`)
+    /// declarations leave accessible base members available.
+    private func SafeLookupVisibleInstancePropertyOrField(
+        clrReceiverType Type,
+        name string,
+        out property PropertyInfo?,
+        out field FieldInfo?,
+        out blockedByUnavailable bool
+    ) {
+        property = nil
+        field = nil
+        blockedByUnavailable = false
+        for var current Type? = clrReceiverType; current != nil; current = ClrTypeUtilities.SafeGetBaseType(current) {
+            let allowInternal = CanAccessInternalsOf(current)
+            let levelFlags = ClrMemberVisibility.Widen(BindingFlags.Public | BindingFlags.Instance, allowInternal) |
+            BindingFlags.DeclaredOnly
+            // Include `NonPublic` when enumerating properties so mixed-visibility
+            // properties like `{ private get; public set; }` are surfaced and filtered
+            // by `ClrMemberVisibility.IsVisible` (blocking extension-getter fallback, #6335).
+            let propLevelFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
+            BindingFlags.DeclaredOnly
+            var foundField FieldInfo? = nil
+            for candidate in ClrTypeUtilities.SafeGetFields(current, levelFlags) {
+                if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) && ClrMemberVisibility.IsVisible(
+                    candidate,
+                    allowInternal
+                ) {
+                    foundField = candidate
+                    break
+                }
             }
-            if ClrTypeUtilities.AreSame(current, propertyOwner) {
-                return false
+            if foundField != nil {
+                field = foundField
+                return
+            }
+            var foundProp PropertyInfo? = nil
+            for candidate in ClrTypeUtilities.SafeGetProperties(current, propLevelFlags) {
+                if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) && candidate.GetIndexParameters()
+                    .Length == 0 &&
+                    ClrMemberVisibility.IsVisible(candidate, allowInternal) {
+                    foundProp = candidate
+                    break
+                }
+            }
+            if foundProp != nil {
+                property = foundProp
+                return
+            }
+            for uf in ClrTypeUtilities.GetUnavailableDeclaredFields(current, levelFlags) {
+                if ClrTypeUtilities.EmittedMemberNameMatches(uf, name) && ClrMemberVisibility.IsVisible(
+                    uf,
+                    allowInternal
+                ) {
+                    blockedByUnavailable = true
+                    return
+                }
+            }
+            for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(current, propLevelFlags) {
+                if ClrTypeUtilities.EmittedMemberNameMatches(up, name) &&
+                    !MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(up) && ClrMemberVisibility.IsVisible(
+                    up,
+                    allowInternal
+                ) {
+                    blockedByUnavailable = true
+                    return
+                }
             }
         }
-        return false
+        for iface in ClrTypeUtilities.SafeGetInterfaces(clrReceiverType) {
+            let allowInternal = CanAccessInternalsOf(iface)
+            let ifaceFlags = ClrMemberVisibility.Widen(BindingFlags.Public | BindingFlags.Instance, allowInternal) |
+            BindingFlags.DeclaredOnly
+            let ifacePropFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
+            BindingFlags.DeclaredOnly
+            for candidate in ClrTypeUtilities.SafeGetProperties(iface, ifacePropFlags) {
+                if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) && candidate.GetIndexParameters()
+                    .Length == 0 &&
+                    ClrMemberVisibility.IsVisible(candidate, allowInternal) {
+                    property = candidate
+                    return
+                }
+            }
+            for up in ClrTypeUtilities.GetUnavailableDeclaredProperties(iface, ifacePropFlags) {
+                if ClrTypeUtilities.EmittedMemberNameMatches(up, name) &&
+                    !MissingAssemblyReferenceInspector.IsIndexedPropertyInMetadata(up) && ClrMemberVisibility.IsVisible(
+                    up,
+                    allowInternal
+                ) {
+                    blockedByUnavailable = true
+                    return
+                }
+            }
+            if clrReceiverType.IsInterface {
+                for candidate in ClrTypeUtilities.SafeGetFields(iface, ifaceFlags) {
+                    if ClrTypeUtilities.EmittedMemberNameMatches(candidate, name) && ClrMemberVisibility.IsVisible(
+                        candidate,
+                        allowInternal
+                    ) {
+                        field = candidate
+                        return
+                    }
+                }
+                for uf in ClrTypeUtilities.GetUnavailableDeclaredFields(iface, ifaceFlags) {
+                    if ClrTypeUtilities.EmittedMemberNameMatches(uf, name) && ClrMemberVisibility.IsVisible(
+                        uf,
+                        allowInternal
+                    ) {
+                        blockedByUnavailable = true
+                        return
+                    }
+                }
+            }
+        }
     }
 
     /// Issue #3705: the shared instance-field probe for CLR member lookup —
@@ -2899,24 +2962,8 @@ internal partial class ExpressionBinder {
     /// @param name The member name to find.
     /// @returns The visible field, or `null`.
     private func SafeGetVisibleInstanceField(clrReceiverType Type, name string) FieldInfo? {
-        let field FieldInfo? = ClrTypeUtilities.SafeGetFieldIncludingInterfaces(
-            clrReceiverType,
-            name,
-            BindingFlags.Public | BindingFlags.Instance
-        )
-        if field != nil {
-            return field
-        }
-        let candidate = ClrTypeUtilities.SafeGetFieldIncludingInterfaces(
-            clrReceiverType,
-            name,
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
-        )
-        return if ClrMemberVisibility.IsVisible(candidate, CanAccessInternalsOf(candidate?.DeclaringType)) {
-            candidate
-        } else {
-            default(FieldInfo?)
-        }
+        SafeLookupVisibleInstancePropertyOrField(clrReceiverType, name, out _, out var field, out _)
+        return field
     }
 
     /// Issue #1238: binds a (named-argument-unwrapped) call argument value,
@@ -3477,7 +3524,7 @@ internal partial class ExpressionBinder {
     /// [`receiver`](paramref): an enclosing class derives from the declaring
     /// type and, for an instance member, the receiver is of that enclosing
     /// class (or a class derived from it), the C# CS1540 rule.
-    private func IsFamilyAccessibleClrMember(declaringType Type?, receiver BoundExpression?) bool {
+    internal func IsFamilyAccessibleClrMember(declaringType Type?, receiver BoundExpression?) bool {
         if declaringType == nil || (function != nil && AccessibilityChecker.NormalizeAccessContext(function) == nil) {
             return false
         }
@@ -3944,8 +3991,8 @@ internal partial class ExpressionBinder {
             return false
         }
         var includeInternal = CanAccessInternalsOf(declaringType)
-        for var ancestor Type? = declaringType.BaseType; ancestor != nil &&
-            !includeInternal; ancestor = ancestor?.BaseType {
+        for var ancestor Type? = ClrTypeUtilities.SafeGetBaseType(declaringType); ancestor != nil &&
+            !includeInternal; ancestor = ClrTypeUtilities.SafeGetBaseType(ancestor) {
             includeInternal = CanAccessInternalsOf(ancestor)
         }
         let flags = ClrMemberVisibility.Widen(

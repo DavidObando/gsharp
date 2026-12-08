@@ -412,7 +412,9 @@ class ImportedTypeSymbol : TypeSymbol {
             hasExplicitConsumerAssemblyName bool = false
         ) bool {
             aggregate = nil
-            if type == nil || type.IsPrimitive || type.IsEnum || type.IsGenericParameter || type.IsInterface {
+            if type == nil || type.IsPrimitive || ClrTypeUtilities.SafeIsEnum(type) ||
+                type.IsGenericParameter ||
+                type.IsInterface {
                 return false
             }
             // Issue #2291: an externally-referenced assembly that was compiled by
@@ -432,7 +434,8 @@ class ImportedTypeSymbol : TypeSymbol {
             // constructors and `with`/copy resolve consistently in EVERY position.
             // Guard the payload against a value/reference mismatch so a stale
             // marker can never mis-shape the aggregate.
-            if type.IsValueType != semantics.IsValueType {
+            let isValueType = ClrTypeUtilities.SafeIsValueType(type)
+            if isValueType != semantics.IsValueType {
                 return false
             }
             // Issue #2278: a generic type's OPEN definition (e.g. `Box<>`,
@@ -450,7 +453,7 @@ class ImportedTypeSymbol : TypeSymbol {
             if type.IsGenericTypeDefinition {
                 return false
             }
-            if !type.IsValueType && !semantics.IsData {
+            if !isValueType && !semantics.IsData {
                 // All classes carry GSharp.TypeSemantics for inheritance policy (#4808);
                 // non-data reference classes stay ordinary CLR imports and do not build a semantic aggregate.
                 return false

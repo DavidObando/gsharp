@@ -223,12 +223,7 @@ shared class Program {
             .Where((path string) -> !IsReferenceOrCoreAssembly(path))
             .ToArray()
         using let resolver = if targetingPacks.Count > 0 || RequiresMetadataLoader(references) {
-            ReferenceResolver.WithReferences(
-                effectiveReferences,
-                ReferenceResolver.HostTrustedPlatformAssemblyPaths(),
-                targetingPacks,
-                transitiveSiblings
-            )
+            ReferenceResolver.WithTargetingPackReferences(effectiveReferences, targetingPacks, transitiveSiblings)
         } else {
             ReferenceResolver.WithRuntimeReferences(effectiveReferences)
         }
