@@ -9,6 +9,7 @@ import System.Collections.Generic
 import System.ComponentModel
 import System.Diagnostics
 import System.IO
+import System.IO.Pipes
 import System.Linq
 import System.Reflection
 import System.Security.Cryptography
@@ -182,6 +183,32 @@ if !File.Exists(cliArgs[2]) {
                 }
             }
         )
+    }
+
+    @Fact
+    func DrainStreamAsync_PreservesMultibyteUtf8WithBomWhenPipeStaysOpenThroughCancellation() {
+        let expected = StringBuilder().Append('é', 2046).Append('!').ToString()
+        let payload = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(expected)).ToArray()
+        Assert.Equal(4096, payload.Length)
+        using let server = AnonymousPipeServerStream(PipeDirection.Out)
+        using let client = AnonymousPipeClientStream(PipeDirection.In, server.GetClientHandleAsString())
+        using let reader = StreamReader(client, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 4096)
+        using let cts = CancellationTokenSource()
+        let buffer = StringBuilder()
+        let drainTask = DrainStreamAsync(reader, buffer, cts.Token)
+        server.Write(payload, 0, payload.Length)
+        server.Flush()
+        let watch = Stopwatch.StartNew()
+        while SnapshotBuffer(buffer).Length < expected.Length && watch.ElapsedMilliseconds < 5_000 {
+            Thread.Sleep(10)
+        }
+        Assert.False(drainTask.IsCompleted, "Pipe write end is still open; drain must remain pending.")
+        cts.Cancel()
+        try {
+            drainTask.Wait(2_000)
+        } catch (AggregateException) { }
+        Assert.True(drainTask.IsCanceled, "Drain task should cancel cleanly when the pipe stays open.")
+        Assert.Equal(expected, SnapshotBuffer(buffer))
     }
 
     private func CompareNativeAndTranslated(source string, driverName string, expected string, foreign bool) {
@@ -494,7 +521,8 @@ if !File.Exists(cliArgs[2]) {
             buffer StringBuilder,
             cancellationToken CancellationToken
         ) Task {
-            let charBuf = GC.AllocateUninitializedArray[char](4096)
+            // Read one char at a time so StreamReader.ReadAsync never awaits a second pipe read while holding decoded multibyte chars.
+            let charBuf = GC.AllocateUninitializedArray[char](1)
             while true {
                 let charCount = await reader.ReadAsync(charBuf.AsMemory(), cancellationToken).ConfigureAwait(false)
                 if charCount <= 0 {
