@@ -703,6 +703,7 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         let treeB = SyntaxTree.Parse(SourceText.From(srcB, "B.gs"))
 
         let baseComp = Compilation(baseTreeA, treeB){
+            AssemblyName = "PdbFork6442",
             IsLibrary = true,
             IncrementalBodyReuse = true,
             DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
@@ -719,8 +720,12 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
         Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
         Assert.Equal(1, report.ReboundBodyCount)
+        using let forkOverlay = fork.EnterSymbolOverlay()
+        Assert.True(Binder.HasStaleTreeBodiesForDebugEmit(fork.PublishedBoundProgram!!))
+        forkOverlay.Dispose()
 
         let fresh = Compilation(editedTreeA, treeB){
+            AssemblyName = "PdbFork6442",
             IsLibrary = true,
             DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
         }
@@ -854,6 +859,7 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         let editedTree = SyntaxTree.Parse(SourceText.From(editedCallersSrc, "callers.gs"))
 
         let baseComp = Compilation(refs, chanTree, baseTree){
+            AssemblyName = "SuspPdb6442",
             IsLibrary = true,
             IncrementalBodyReuse = true,
             DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
@@ -866,8 +872,12 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
             Deterministic = true
         }
         Assert.Empty(fork.GetDiagnostics())
+        using let forkOverlay = fork.EnterSymbolOverlay()
+        Assert.True(Binder.HasStaleTreeBodiesForDebugEmit(fork.PublishedBoundProgram!!))
+        forkOverlay.Dispose()
 
         let fresh = Compilation(refs, chanTree, editedTree){
+            AssemblyName = "SuspPdb6442",
             IsLibrary = true,
             DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
         }
@@ -909,6 +919,7 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         let editedTree = SyntaxTree.Parse(SourceText.From(editedSrc, "adapter.gs"))
 
         let baseComp = Compilation(baseTree){
+            AssemblyName = "AdaptPdb6442",
             IsLibrary = true,
             IncrementalBodyReuse = true,
             DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
@@ -924,8 +935,12 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
         Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
         Assert.Equal(1, report.ReboundBodyCount)
+        using let forkOverlay = fork.EnterSymbolOverlay()
+        Assert.True(Binder.HasStaleTreeBodiesForDebugEmit(fork.PublishedBoundProgram!!))
+        forkOverlay.Dispose()
 
         let fresh = Compilation(editedTree){
+            AssemblyName = "AdaptPdb6442",
             IsLibrary = true,
             DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
         }
