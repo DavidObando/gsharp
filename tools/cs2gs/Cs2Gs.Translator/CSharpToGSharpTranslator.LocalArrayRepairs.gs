@@ -1364,11 +1364,13 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     ArrayTypeReference(MakeNullable(mappedElement)!!, 1)
                 }
-                bridged = InvocationExpression(
+                let bridge = InvocationExpression(
                     MemberAccessExpression(unsafeReceiver, "As"),
                     []GExpression{translated},
                     []GTypeReference{nullableArrayRef}
                 )
+                this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                bridged = bridge
                 return true
             }
             if this.IsObliviousCompilation() &&
@@ -1425,11 +1427,13 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     mappedTarget
                 }
-                bridged = InvocationExpression(
+                let bridge = InvocationExpression(
                     MemberAccessExpression(unsafeReceiver, "As"),
                     []GExpression{translated},
                     []GTypeReference{targetRef}
                 )
+                this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                bridged = bridge
                 return true
             }
             return false

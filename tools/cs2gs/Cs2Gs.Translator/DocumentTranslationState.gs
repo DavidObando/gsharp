@@ -31,6 +31,7 @@ internal class DocumentTranslationState {
     init() {
         PatternBindings = Dictionary[ISymbol, GExpression](SymbolEqualityComparer.Default)
         MaterializedConversionResults = Dictionary[GExpression, IMethodSymbol](ReferenceEqualityComparer.Instance)
+        SynthesizedUnsafeAsBridges = HashSet[GExpression](ReferenceEqualityComparer.Instance)
         NativePatternConditionCache = Dictionary[SyntaxNode, bool]()
         NativePatternVariables = HashSet[ISymbol](SymbolEqualityComparer.Default)
         NativePatternVariableAliases = Dictionary[ISymbol, string](SymbolEqualityComparer.Default)
@@ -127,6 +128,13 @@ internal class DocumentTranslationState {
 
     // Distinguish a converted-result assertion from an operator-input assertion.
     prop MaterializedConversionResults Dictionary[GExpression, IMethodSymbol] {
+        get;
+    }
+
+    // Track translator-synthesized `Unsafe.As[Target](...)` bridge expressions by
+    // node identity so user-written `Other.Unsafe.As<T>()` calls are never
+    // mistaken for an already-applied container bridge.
+    prop SynthesizedUnsafeAsBridges HashSet[GExpression] {
         get;
     }
 

@@ -10266,11 +10266,13 @@ partial class CSharpToGSharpTranslator {
                     operand = converted
                 }
                 let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, value.GetLocation())
-                return InvocationExpression(
+                let bridge = InvocationExpression(
                     MemberAccessExpression(unsafeReceiver, "As"),
                     []GExpression{operand},
                     []GTypeReference{targetArrayRef}
                 )
+                this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                return bridge
             }
             // Branch 2: 1-arg reference-type generic container target (`List[T?]`,
             // `IList[T?]`, `ICollection[T?]`, `Box[T?]`, etc.).
@@ -10342,23 +10344,22 @@ partial class CSharpToGSharpTranslator {
                     operand = converted
                 }
                 let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, value.GetLocation())
-                return InvocationExpression(
+                let bridge = InvocationExpression(
                     MemberAccessExpression(unsafeReceiver, "As"),
                     []GExpression{operand},
                     []GTypeReference{targetNamedRef}
                 )
+                this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                return bridge
             }
             return translated
         }
 
         private func IsExistingUnsafeAsBridge(expression GExpression?, expectedTarget GTypeReference) bool {
-            if expression is InvocationExpression{
-                Target: MemberAccessExpression{MemberName: "As", Target: {} receiver},
-                TypeArguments: {Count: 1} typeArgs
-            } {
-                if !IsUnsafeTypeReceiverExpression(receiver) {
-                    return false
-                }
+            if expression == nil || !this.state.SynthesizedUnsafeAsBridges.Contains(expression) {
+                return false
+            }
+            if expression is InvocationExpression{TypeArguments: {Count: 1} typeArgs} {
                 return string.Equals(
                     GSharpPrinter.RenderTypeReference(typeArgs[0]),
                     GSharpPrinter.RenderTypeReference(expectedTarget),
@@ -10366,19 +10367,6 @@ partial class CSharpToGSharpTranslator {
                 )
             }
             return false
-        }
-
-        private func IsUnsafeTypeReceiverExpression(receiver GExpression) bool {
-            if receiver is IdentifierExpression{Name: "Unsafe"} {
-                return true
-            }
-            return receiver is MemberAccessExpression{
-                MemberName: "Unsafe",
-                Target: MemberAccessExpression{
-                    MemberName: "CompilerServices",
-                    Target: MemberAccessExpression{MemberName: "Runtime", Target: IdentifierExpression{Name: "System"}}
-                }
-            }
         }
 
         private var widenedImplicitArrayLocalCache Dictionary[

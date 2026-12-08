@@ -646,11 +646,13 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         ArrayTypeReference(mappedTargetElement, 1)
                     }
-                    translated = InvocationExpression(
+                    let bridge = InvocationExpression(
                         MemberAccessExpression(unsafeReceiver, "As"),
                         []GExpression{rawExpr!!},
                         []GTypeReference{targetArrayRef}
                     )
+                    this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                    translated = bridge
                     return true
                 }
                 if needsMaterializedArray {
@@ -722,11 +724,13 @@ partial class CSharpToGSharpTranslator {
                     } else {
                         mappedTarget
                     }
-                    translated = InvocationExpression(
+                    let bridge = InvocationExpression(
                         MemberAccessExpression(unsafeReceiver, "As"),
                         []GExpression{rawExpr!!},
                         []GTypeReference{bridgeTargetRef}
                     )
+                    this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                    translated = bridge
                     return true
                 }
             }
@@ -1004,6 +1008,13 @@ partial class CSharpToGSharpTranslator {
             }
 
             private func IsBridgeableOneArgReferenceSequenceInterface(type ITypeSymbol?) bool {
+                if type is IArrayTypeSymbol{Rank: 1} arr {
+                    return arr.ElementType.IsReferenceType &&
+                        arr.ElementType.TypeKind != TypeKind.TypeParameter &&
+                        arr.ElementType.TypeKind != TypeKind.Error &&
+                        arr.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                        arr.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                }
                 if type is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} named {
                     return false
                 }

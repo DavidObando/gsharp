@@ -2942,6 +2942,136 @@ namespace CallerNewStringList6427
     }
 
     @Fact
+    func InlineSelectToArrayIntoExternalArraySink_PreservesNullWithoutThrowing() {
+        const externalSource = `#nullable enable
+namespace ExtInlineArrSink6427
+{
+    public static class External
+    {
+        public static int Count(string[] items) => items.Length;
+    }
+}
+`
+        const appSource = `using System;
+using System.Linq;
+using ExtInlineArrSink6427;
+
+namespace CallerInlineArrSink6427
+{
+    public static class Runner
+    {
+        private static string Missing(string s) => null;
+
+        public static string Run()
+        {
+            var inputs = new[] { "a" };
+            return External.Count(inputs.Select(Missing).ToArray()).ToString();
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtInlineArrSink6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "CallerInlineArrSink6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-inline-arr-sink", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "ExtInlineArrSink6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CallerInlineArrSink6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("1", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func OtherUnsafeAsReturningNonNullArray_StillBridgesToWidenedArrayLocal() {
+        const externalSource = `#nullable enable
+namespace OtherUnsafe6427
+{
+    public static class Unsafe
+    {
+        public static string[] As<T>() => new[] { "a", "b" };
+    }
+}
+`
+        const appSource = `using System;
+using OtherUnsafe6427;
+
+namespace CallerOtherUnsafe6427
+{
+    public static class Runner
+    {
+        private static string Missing() => null;
+
+        private static string F(string[] xs)
+        {
+            xs[0] = Missing();
+            return (xs[0] == null ? "nil" : "ok") + ":" + xs.Length;
+        }
+
+        public static string Run()
+        {
+            string[] local = Unsafe.As<string?[]>();
+            var r1 = F(local);
+            local = Unsafe.As<string?[]>();
+            var r2 = F(local);
+            return r1 + "|" + r2;
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "OtherUnsafe6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "CallerOtherUnsafe6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-other-unsafe-as", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "OtherUnsafe6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CallerOtherUnsafe6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("nil:2|nil:2", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
     func CollectionExpressionConditionalArmWithNullableElementAndSpread_PreservesNullWithoutThrowing() {
         const source = `using System;
 
