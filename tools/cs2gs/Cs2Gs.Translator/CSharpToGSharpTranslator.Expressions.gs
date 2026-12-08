@@ -10523,8 +10523,8 @@ partial class CSharpToGSharpTranslator {
                 }
                 case _ is ArgumentSyntax {
                     if targetSymbol is IParameterSymbol param && this.IsExpandedParamsArgument(current, param) &&
-                        slotType is IArrayTypeSymbol paramsArray {
-                        slotType = paramsArray.ElementType
+                        GetParamsElementType(param) is {} paramsElement {
+                        slotType = paramsElement
                         prefix = JoinPosition(prefix, "0")
                     }
                 }
@@ -10572,11 +10572,17 @@ partial class CSharpToGSharpTranslator {
                         UnreducedDefinition(containerOwner),
                         UnreducedDefinition(targetSymbol)
                     ) {
-                        slotType = ResolveTargetSlotTypeAtPosition(slotType, containerPrefix)
-                        if slotType == nil {
+                        if !TryResolveLogicalTargetSlotPosition(
+                            slotType,
+                            containerPrefix,
+                            out var resolvedSlotType,
+                            out var clrContainerPrefix
+                        ) ||
+                            resolvedSlotType == nil {
                             return false
                         }
-                        prefix = JoinPosition(prefix, containerPrefix)
+                        slotType = resolvedSlotType
+                        prefix = JoinPosition(prefix, clrContainerPrefix)
                     }
                 }
                 default { }
@@ -10664,15 +10670,24 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
-        private func ResolveTargetSlotTypeAtPosition(rootType ITypeSymbol?, position string) ITypeSymbol? {
+        private func TryResolveLogicalTargetSlotPosition(
+            rootType ITypeSymbol?,
+            logicalPath string,
+            out resolvedType ITypeSymbol?,
+            out clrPrefix string
+        ) bool {
+            resolvedType = nil
+            clrPrefix = ""
             if rootType == nil {
-                return nil
+                return false
             }
-            if string.IsNullOrEmpty(position) {
-                return rootType
+            if string.IsNullOrEmpty(logicalPath) {
+                resolvedType = rootType
+                return true
             }
             var current ITypeSymbol? = rootType
-            for segment in position.Split('.') {
+            var builtPrefix = ""
+            for segment in logicalPath.Split('.') {
                 if !int32.TryParse(
                     segment,
                     System.Globalization.NumberStyles.None,
@@ -10680,25 +10695,34 @@ partial class CSharpToGSharpTranslator {
                     out var index
                 ) ||
                     index < 0 {
-                    return nil
+                    return false
                 }
                 if current is IArrayTypeSymbol arrayType {
                     if index != 0 {
-                        return nil
+                        return false
                     }
                     current = arrayType.ElementType
+                    builtPrefix = JoinPosition(builtPrefix, "0")
+                } else if current is INamedTypeSymbol{IsTupleType: true} tupleType {
+                    if index >= tupleType.TupleElements.Length {
+                        return false
+                    }
+                    current = tupleType.TupleElements[index].Type
+                    builtPrefix = JoinPosition(builtPrefix, TupleElementPosition(index))
                 } else if current is INamedTypeSymbol namedType {
-                    let underlying = namedType.TupleUnderlyingType ?? namedType
-                    let args = FlatTypeArguments(underlying)
+                    let args = FlatTypeArguments(namedType)
                     if index >= args.Count {
-                        return nil
+                        return false
                     }
                     current = args[index]
+                    builtPrefix = JoinPosition(builtPrefix, IndexPosition(index))
                 } else {
-                    return nil
+                    return false
                 }
             }
-            return current
+            resolvedType = current
+            clrPrefix = builtPrefix
+            return true
         }
 
         private func IsExistingUnsafeAsBridge(expression GExpression?, expectedTarget GTypeReference) bool {

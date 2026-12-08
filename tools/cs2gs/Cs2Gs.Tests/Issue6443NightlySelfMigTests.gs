@@ -423,6 +423,171 @@ namespace App6443Nested
         }
     }
 
+    @Fact
+    func ParamsCollection_WithWidenedNestedList_BridgesMetadataListAndSkipsOuterOnlyWidening() {
+        const depSource = `#nullable enable
+using System.Collections.Generic;
+
+namespace Dep6443Params
+{
+    public static class ExternalMeta
+    {
+        public static List<string> GetNames() => new List<string> { "meta" };
+    }
+
+    public sealed class Holder
+    {
+        public List<string>? MaybeList { get; }
+        public Holder(List<string>? maybeList = null) => MaybeList = maybeList;
+    }
+}
+`
+        const appSource = `using System;
+using System.Collections.Generic;
+using Dep6443Params;
+
+namespace App6443Params
+{
+    public static class Runner
+    {
+        private static string JoinWidened(params ReadOnlySpan<List<string>> items)
+        {
+            return items[0][0] == null ? "nil" : items[0][0];
+        }
+
+        private static string JoinOuterNullableOnly(params ReadOnlySpan<List<string>> items)
+        {
+            return items[0] == null ? "outer-nil" : items[0][0];
+        }
+
+        public static string Run()
+        {
+            var widenedArr = new List<string>[] { new List<string> { null } };
+            Holder missing = null;
+            var outerNullableArr = new List<string>[] { missing?.MaybeList };
+            var a = JoinWidened(new ReadOnlySpan<List<string>>(widenedArr));
+            var b = JoinWidened(ExternalMeta.GetNames());
+            var c = JoinOuterNullableOnly(new ReadOnlySpan<List<string>>(outerNullableArr));
+            var d = JoinOuterNullableOnly(ExternalMeta.GetNames());
+            return a + ":" + b + "|" + c + ":" + d;
+        }
+    }
+}
+`
+        let workDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "issue-6443-params-collection",
+            Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(workDir)
+        try {
+            let depDll = Path.Combine(workDir, "Dep6443Params.dll")
+            EmitCSharpAssembly(depSource, "Dep6443Params", depDll, NullableContextOptions.Enable)
+            let depRef = MetadataReference.CreateFromFile(depDll)
+            let project = LoadProject(
+                appSource,
+                "App6443Params",
+                NullableContextOptions.Disable,
+                []MetadataReference{depRef}
+            )
+            let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "App6443Params", fullApp, []string{depDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{depDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("nil:meta|outer-nil:meta", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func LongTupleMemberAssignment_Item9_ProjectsLogicalIndexToClrRestPosition() {
+        const depSource = `#nullable enable
+using System.Collections.Generic;
+
+namespace Dep6443LongTuple
+{
+    public static class ExternalMeta
+    {
+        public static List<string> GetNames() => new List<string> { "meta" };
+    }
+
+    public sealed class Holder
+    {
+        public string? Name { get; }
+        public Holder(string? name = null) => Name = name;
+    }
+}
+`
+        const appSource = `using System;
+using System.Collections.Generic;
+using Dep6443LongTuple;
+
+namespace App6443LongTuple
+{
+    public static class Runner
+    {
+        private static string RunWidenedItem9(bool reassign)
+        {
+            (int, int, int, int, int, int, int, int, (string Label, List<string> Items)) tuple =
+                (1, 2, 3, 4, 5, 6, 7, 8, (null, new List<string> { null }));
+            if (reassign)
+            {
+                tuple.Item9 = ("ok", ExternalMeta.GetNames());
+            }
+
+            return (tuple.Item9.Label == null ? "nil" : tuple.Item9.Label) + ":" +
+                (tuple.Item9.Items[0] == null ? "nil" : tuple.Item9.Items[0]);
+        }
+
+        private static string RunNonWidenedItem9(Holder holder)
+        {
+            (string, int, int, int, int, int, int, int, (string Label, List<string> Items)) tuple =
+                (holder?.Name, 2, 3, 4, 5, 6, 7, 8, (holder?.Name, ExternalMeta.GetNames()));
+            tuple.Item9 = (holder?.Name, ExternalMeta.GetNames());
+            return (tuple.Item9.Label == null ? "nil" : tuple.Item9.Label) + ":" + tuple.Item9.Items[0];
+        }
+
+        public static string Run() => RunWidenedItem9(false) + "|" + RunWidenedItem9(true) + "|" + RunNonWidenedItem9(null);
+    }
+}
+`
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6443-long-tuple", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let depDll = Path.Combine(workDir, "Dep6443LongTuple.dll")
+            EmitCSharpAssembly(depSource, "Dep6443LongTuple", depDll, NullableContextOptions.Enable)
+            let depRef = MetadataReference.CreateFromFile(depDll)
+            let project = LoadProject(
+                appSource,
+                "App6443LongTuple",
+                NullableContextOptions.Disable,
+                []MetadataReference{depRef}
+            )
+            let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "App6443LongTuple", fullApp, []string{depDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{depDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("nil:nil|ok:meta|nil:meta", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
     shared {
         private func EmitCSharpAssembly(
             source string,
