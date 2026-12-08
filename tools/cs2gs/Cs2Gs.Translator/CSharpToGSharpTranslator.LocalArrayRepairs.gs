@@ -1250,7 +1250,12 @@ partial class CSharpToGSharpTranslator {
                 SyntaxKind.None
             ) ||
                 targetType == nil ||
-                this.TargetContractIsFrozenInMetadata(targetParameter) {
+                this.TargetContractIsFrozenInMetadata(targetParameter) ||
+                this
+                .context
+                .SemanticModel
+                .GetNullableContext(argument.SpanStart)
+                .HasFlag(NullableContext.AnnotationsEnabled) {
                 return false
             }
             let unwrapped = Unparenthesize(argument.Expression)

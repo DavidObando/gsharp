@@ -10177,7 +10177,14 @@ partial class CSharpToGSharpTranslator {
             targetSymbol ISymbol?,
             emittedTargetType GTypeReference? = nil
         ) GExpression? {
-            if !this.IsObliviousCompilation() || value == nil || translated == nil {
+            if !this.IsObliviousCompilation() ||
+                value == nil ||
+                translated == nil ||
+                this
+                .context
+                .SemanticModel
+                .GetNullableContext(value.SpanStart)
+                .HasFlag(NullableContext.AnnotationsEnabled) {
                 return translated
             }
             let unwrapped = Unparenthesize(value)

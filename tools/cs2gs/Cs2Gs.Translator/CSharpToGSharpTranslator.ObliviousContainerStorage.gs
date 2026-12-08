@@ -2131,6 +2131,9 @@ partial class CSharpToGSharpTranslator {
             flow ObliviousContainerFlow? = nil
         ) bool {
             let activeModel = model ?? this.context.SemanticModel
+            if activeModel.GetNullableContext(literal.SpanStart).HasFlag(NullableContext.AnnotationsEnabled) {
+                return false
+            }
             let activeFlow = flow ?? this.ObliviousContainerFlowState()
             var arm ExpressionSyntax = literal
             while arm.Parent is ParenthesizedExpressionSyntax parenArm {

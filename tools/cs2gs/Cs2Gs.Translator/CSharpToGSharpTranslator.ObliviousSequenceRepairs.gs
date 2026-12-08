@@ -536,7 +536,13 @@ partial class CSharpToGSharpTranslator {
             out translated GExpression?
         ) bool {
             translated = nil
-            if !this.IsObliviousCompilation() || this.IsWithinExpressionTreeLambda(argument.Expression) ||
+            if !this.IsObliviousCompilation() ||
+                this
+                .context
+                .SemanticModel
+                .GetNullableContext(argument.SpanStart)
+                .HasFlag(NullableContext.AnnotationsEnabled) ||
+                this.IsWithinExpressionTreeLambda(argument.Expression) ||
                 targetType == nil ||
                 (targetParameter != nil && targetParameter.RefKind != RefKind.None) ||
                 !argument.RefKindKeyword.IsKind(SyntaxKind.None) ||

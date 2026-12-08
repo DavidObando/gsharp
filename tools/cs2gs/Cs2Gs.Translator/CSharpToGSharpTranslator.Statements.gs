@@ -7138,7 +7138,13 @@ partial class CSharpToGSharpTranslator {
             // result is handled by C#'s own lifting / numeric paths above).
             whenTrue = this.SharedNullArm(conditional.WhenTrue, whenTrue, typing, resultType) ?? whenTrue
             whenFalse = this.SharedNullArm(conditional.WhenFalse, whenFalse, typing, resultType) ?? whenFalse
-            if !this.IsWithinExpressionTreeLambda(conditional) &&
+            if this.IsObliviousCompilation() &&
+                !this
+                .context
+                .SemanticModel
+                .GetNullableContext(conditional.SpanStart)
+                .HasFlag(NullableContext.AnnotationsEnabled) &&
+                !this.IsWithinExpressionTreeLambda(conditional) &&
                 this
                 .context
                 .Compilation
@@ -7164,11 +7170,13 @@ partial class CSharpToGSharpTranslator {
                     ?.Nullable
                     .Contains("0") != true {
                     let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, conditional.WhenTrue.GetLocation())
-                    whenTrue = InvocationExpression(
+                    let bridge = InvocationExpression(
                         MemberAccessExpression(unsafeReceiver, "As"),
                         []GExpression{whenTrue},
                         []GTypeReference{ArrayTypeReference(falseElem, 1)}
                     )
+                    this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                    whenTrue = bridge
                 } else if unwrappedTrue is ArrayLiteralExpression{ElementType: {IsNullable: true} trueElem} &&
                     whenFalse != nil &&
                     !(unwrappedFalse is ArrayLiteralExpression) &&
@@ -7188,11 +7196,13 @@ partial class CSharpToGSharpTranslator {
                     ?.Nullable
                     .Contains("0") != true {
                     let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, conditional.WhenFalse.GetLocation())
-                    whenFalse = InvocationExpression(
+                    let bridge = InvocationExpression(
                         MemberAccessExpression(unsafeReceiver, "As"),
                         []GExpression{whenFalse},
                         []GTypeReference{ArrayTypeReference(trueElem, 1)}
                     )
+                    this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+                    whenFalse = bridge
                 }
             }
             return (whenTrue, whenFalse)
@@ -7374,7 +7384,15 @@ partial class CSharpToGSharpTranslator {
                     .NullableAnnotation
                     .Annotated ||
                     sourceElement.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                    (this.IsObliviousCompilation() && this.ExpressionIsObliviousWidenedArray(expression))
+                    (
+                    this.IsObliviousCompilation() &&
+                        !this
+                        .context
+                        .SemanticModel
+                        .GetNullableContext(expression.SpanStart)
+                        .HasFlag(NullableContext.AnnotationsEnabled) &&
+                        this.ExpressionIsObliviousWidenedArray(expression)
+                )
                 if sourceHasNullableElement &&
                     target.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
                     targetElement.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
