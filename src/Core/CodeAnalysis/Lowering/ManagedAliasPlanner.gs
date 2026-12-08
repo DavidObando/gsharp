@@ -45,11 +45,12 @@ internal class ManagedAliasPlanner : BoundTreeRewriter {
 
     protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
         let body = cast[BoundBlockStatement](this.RewriteStatement(node.Body))
-        return if body == node.Body {
-            node
+        let closedArg BoundExpression? = if node.ClosedFirstArgument != nil {
+            this.RewriteExpression(node.ClosedFirstArgument)
         } else {
-            BoundFunctionLiteralExpression(node.Syntax, node.Function, node.FunctionType, body, node.CapturedVariables)
+            default(BoundExpression?)
         }
+        return node.WithRewritten(body, node.CapturedVariables, closedArg)
     }
 
     protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {

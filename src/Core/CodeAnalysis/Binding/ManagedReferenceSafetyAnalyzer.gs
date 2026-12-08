@@ -76,6 +76,9 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
         }
         switch node {
             case literal is BoundFunctionLiteralExpression {
+                if literal.ClosedFirstArgument != nil {
+                    this.AnalyzeExpression(literal.ClosedFirstArgument)
+                }
                 this.AnalyzeFunction(literal.Function, literal.Body)
                 return
             }

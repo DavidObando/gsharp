@@ -146,14 +146,15 @@ class MyErr : Exception {
     func MethodGroup_InheritedObjectMember_BindsOnClassReceiver() {
         // ADR-0112 method-group position: a bare `obj.ToString` (no call) on a
         // user class with no explicit imported base captures the inherited
-        // System.Object.ToString as a CLR method group convertible to a delegate.
+        // System.Object.ToString (returning `string?`) as a CLR method group
+        // convertible to a delegate.
         let source = `
 class C { }
-func Use(f () -> string) string { return f() }
+func Use(f () -> string?) string? { return f() }
 class D {
-    func F() string {
+    func F() string? {
         let c = C{ }
-        let f () -> string = c.ToString
+        let f () -> string? = c.ToString
         return Use(f)
     }
 }

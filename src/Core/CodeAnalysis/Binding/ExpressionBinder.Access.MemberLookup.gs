@@ -899,7 +899,10 @@ internal partial class ExpressionBinder {
                         // delegate-conversion context it materializes as a
                         // delegate over the selected overload; the conversion
                         // classifier decides which overload (if any) applies.
-                        let staticMethods = classSymbol.GetStaticMethodGroup(ne.IdentifierToken.ValueText)
+                        let staticMethods = classSymbol.GetStaticMethodGroup(
+                            ne.IdentifierToken.ValueText,
+                            includeGenericDefinitions: true
+                        )
                         if !staticMethods.IsEmpty {
                             return BoundClrMethodGroupExpression(
                                 nil,
@@ -907,7 +910,7 @@ internal partial class ExpressionBinder {
                                 classSymbol.ClassType,
                                 ne.IdentifierToken.ValueText,
                                 staticMethods
-                            )
+                            ){DeclaringTypeSymbol = classSymbol.ConstructedReceiver}
                         }
                         if TryReportMissingAssemblyReferenceForMember(
                             ne.IdentifierToken.Location,
@@ -6687,7 +6690,8 @@ internal partial class ExpressionBinder {
                 isExpanded: isExpanded,
                 argumentNames: clrArgumentNames,
                 parameterMapping: default(ImmutableArray[int32]),
-                methodGroupSlots: out var recoverMethodGroupSlots
+                methodGroupSlots: out var recoverMethodGroupSlots,
+                declaringTypeSymbol: constraintType
             )
             // Issue #4133 (hot-core translation guard finding): see
             // MergeMethodGroupArgumentSlots's doc.
@@ -6753,7 +6757,8 @@ internal partial class ExpressionBinder {
             isExpanded: resolution.IsExpanded,
             argumentNames: clrArgumentNames,
             parameterMapping: resolution.ParameterMapping,
-            methodGroupSlots: out var finalMethodGroupSlots
+            methodGroupSlots: out var finalMethodGroupSlots,
+            declaringTypeSymbol: constraintType
         )
         // Issue #4133 (hot-core translation guard finding): see
         // MergeMethodGroupArgumentSlots's doc.
@@ -6818,23 +6823,12 @@ internal partial class ExpressionBinder {
             resolution.IsExpanded
         )
         if resolution.IsExpanded {
-            let symbolicParamsType = MemberLookup.GetClrMethodParameterTypeSymbol(
-                constraintType,
-                method,
-                parameters.Length - 1
-            )
-            let symbolicParamsElement = if symbolicParamsType is SliceTypeSymbol symbolicParams {
-                symbolicParams.ElementType
-            } else {
-                default(TypeSymbol?)
-            }
             arguments = overloads.ExpandParamsArguments(
                 arguments,
                 parameters,
                 callSyntax,
                 parameterMapping: downstreamMapping,
                 symbolicMethodTypeArgs: symbolicMethodTypeArgs,
-                paramsElementTypeOverride: symbolicParamsElement,
                 method: method,
                 receiverType: constraintType
             )

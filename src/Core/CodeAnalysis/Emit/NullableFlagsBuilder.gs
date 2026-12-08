@@ -295,6 +295,22 @@ internal shared class NullableFlagsBuilder {
                     case slice is SliceTypeSymbol: cast[TypeSymbol](
                         SliceTypeSymbol.Get(Merge(slice.ElementType, elementLayout))
                     )
+                    case szImported is ImportedTypeSymbol when szImported.ClrType is {IsArray: true, IsSZArray: true}:
+                    cast[TypeSymbol](
+                        SliceTypeSymbol.Get(
+                            Merge(
+                                if szImported.TypeArguments.Length == 1 {
+                                    szImported.TypeArguments[0]
+                                } else {
+                                    TypeSymbol.FromClrTypeWithoutNullability(
+                                        elementLayout,
+                                        NullabilityFreeReason.TypeStructure
+                                    )
+                                },
+                                elementLayout
+                            )
+                        )
+                    )
                     case rectangular is RectangularArrayTypeSymbol: cast[TypeSymbol](
                         RectangularArrayTypeSymbol.Get(Merge(rectangular.ElementType, elementLayout), rectangular.Rank)
                     )
@@ -381,6 +397,39 @@ internal shared class NullableFlagsBuilder {
                             position += ClrNullability.CountNullabilityBytes(argument)
                         }
                     }
+                } else if core is FunctionTypeSymbol fn && layout.GetGenericTypeDefinition()
+                    .FullName is {} layoutDefName &&
+                    (
+                    (
+                        layoutDefName.StartsWith("System.Action`", StringComparison.Ordinal) &&
+                            fn.ReturnType == TypeSymbol.Void &&
+                            fn.ParameterTypes.Length == layoutArguments.Length
+                    ) ||
+                        (
+                        layoutDefName.StartsWith("System.Func`", StringComparison.Ordinal) &&
+                            fn.ReturnType != TypeSymbol.Void &&
+                            fn.ParameterTypes.Length +
+                            1 == layoutArguments.Length
+                    )
+                ) {
+                    let mergedParams = ImmutableArray.CreateBuilder[TypeSymbol](fn.ParameterTypes.Length)
+                    for var i = 0; i < fn.ParameterTypes.Length; i++ {
+                        mergedParams.Add(Merge(fn.ParameterTypes[i], layoutArguments[i]))
+                    }
+                    let mergedReturn = if fn.ReturnType == TypeSymbol.Void {
+                        TypeSymbol.Void
+                    } else {
+                        Merge(fn.ReturnType, layoutArguments[^1])
+                    }
+                    var mergedFn = if !fn.IsVariadic.IsDefaultOrEmpty {
+                        FunctionTypeSymbol.Get(mergedParams.MoveToImmutable(), fn.IsVariadic, mergedReturn)
+                    } else {
+                        FunctionTypeSymbol.Get(mergedParams.MoveToImmutable(), mergedReturn)
+                    }
+                    if !fn.Parameters.IsDefaultOrEmpty {
+                        mergedFn = mergedFn.WithParameters(fn.Parameters)
+                    }
+                    merged = mergedFn
                 } else {
                     for argument in layoutArguments {
                         position += ClrNullability.CountNullabilityBytes(argument)

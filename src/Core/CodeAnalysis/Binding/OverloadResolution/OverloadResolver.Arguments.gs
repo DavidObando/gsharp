@@ -62,6 +62,9 @@ internal partial class OverloadResolver {
         let paramArrayType = parameters[paramsIndex].ParameterType
         let elementClrType Type? = paramArrayType.GetElementType()
         let PeelParamsSliceElement = func (paramType TypeSymbol?) TypeSymbol? {
+            if paramType == nil {
+                return nil
+            }
             var current = paramType
             while current is NullableTypeSymbol nullable {
                 current = nullable.UnderlyingType
@@ -69,18 +72,23 @@ internal partial class OverloadResolver {
             while current is PlatformTypeSymbol platform {
                 current = platform.UnderlyingType
             }
-            return if current is SliceTypeSymbol slice {
-                slice.ElementType
-            } else {
-                default(TypeSymbol?)
+            if current is SliceTypeSymbol slice {
+                return slice.ElementType
             }
+            if current is NullabilityAnnotatedTypeSymbol annotated {
+                let elements = annotated.GetElementPositions()
+                if elements.Length == 1 {
+                    return elements[0]
+                }
+            }
+            return nil
         }
         var overrideParamType TypeSymbol? = nil
         parameterTypeOverrides?.TryGetValue(paramsIndex, out overrideParamType)
         let resolvedParamsElement = paramsElementTypeOverride ??
             PeelParamsSliceElement(overrideParamType) ??
             (
-            if method != nil && receiverType != nil {
+            if method != nil {
                 PeelParamsSliceElement(
                     MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
                         receiverType,

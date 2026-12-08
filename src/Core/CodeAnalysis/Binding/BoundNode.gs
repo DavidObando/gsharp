@@ -200,6 +200,9 @@ abstract class BoundNode {
             // literal met as a child was recorded by Take and not entered, so
             // its body never becomes a sibling in its parent's list.
             if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument != nil {
+                    VisitExpression(literal.ClosedFirstArgument)
+                }
                 VisitStatement(literal.Body)
                 return
             }

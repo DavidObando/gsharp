@@ -78,9 +78,22 @@ internal class LambdaEnclosingTypeParameterCollector : BoundTreeWalker {
                         this.sink.Add(extra)
                     }
                 }
+                if !literal.CanonicalAdapterMethodTypeArguments.IsDefaultOrEmpty {
+                    for tp in literal.CanonicalAdapterMethodTypeArguments {
+                        this.sink.Add(tp)
+                    }
+                }
+                if literal.RuntimeInternStaticOwner is {} internStaticOwner {
+                    TypeSymbol.CollectReferencedTypeParameters(internStaticOwner, this.sink)
+                }
+                this.CheckNullableTypeArguments(literal.RuntimeInternStaticMethodTypeArguments)
                 if literal.Function?.IsGeneric != true {
                     this.VisitStatement(literal.Body)
                 }
+            }
+            case clrMethodGroup is BoundClrMethodGroupExpression {
+                TypeSymbol.CollectReferencedTypeParameters(clrMethodGroup.DeclaringTypeSymbol, this.sink)
+                this.CheckNullableTypeArguments(clrMethodGroup.SymbolicMethodTypeArguments)
             }
             case call is BoundCallExpression {
                 // Issue #4223: an implicit-receiver call to a `shared` member

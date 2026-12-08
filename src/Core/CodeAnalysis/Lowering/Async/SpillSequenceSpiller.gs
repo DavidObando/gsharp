@@ -1268,6 +1268,42 @@ shared class SpillSequenceSpiller {
                 case condAddr is BoundConditionalAddressExpression {
                     return SpillConditionalAddress(condAddr)
                 }
+                case literal is BoundFunctionLiteralExpression {
+                    if literal.ClosedFirstArgument is not{} closedArg {
+                        return Trivial(literal)
+                    }
+                    let spilledClosed = SpillExpression(closedArg)
+                    return BoundSpillSequenceExpression(
+                        nil,
+                        spilledClosed.Locals,
+                        spilledClosed.SideEffects,
+                        literal.WithRewritten(literal.Body, literal.CapturedVariables, spilledClosed.Value)
+                    )
+                }
+                case clrGroup is BoundClrMethodGroupExpression {
+                    if clrGroup.Receiver is not{} recv {
+                        return Trivial(clrGroup)
+                    }
+                    let spilledRecv = SpillExpression(recv)
+                    let rebuilt = if clrGroup.ResolvedMethod != nil && clrGroup.DelegateType != nil {
+                        BoundClrMethodGroupExpression(
+                            clrGroup.Syntax,
+                            spilledRecv.Value,
+                            clrGroup.ResolvedMethod,
+                            clrGroup.DelegateType,
+                            clrGroup.SymbolicMethodTypeArguments
+                        ){DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol}
+                    } else {
+                        BoundClrMethodGroupExpression(
+                            clrGroup.Syntax,
+                            spilledRecv.Value,
+                            clrGroup.DeclaringType,
+                            clrGroup.MethodName,
+                            clrGroup.Candidates
+                        ){DeclaringTypeSymbol = clrGroup.DeclaringTypeSymbol}
+                    }
+                    return BoundSpillSequenceExpression(nil, spilledRecv.Locals, spilledRecv.SideEffects, rebuilt)
+                }
                 case BoundLiteralExpression,
                 BoundUtf8StringExpression,
                 BoundPatternOperandExpression,
@@ -1278,8 +1314,6 @@ shared class SpillSequenceSpiller {
                 BoundSizeOfExpression,
                 BoundFunctionPointerFromMethodExpression,
                 BoundMethodGroupExpression,
-                BoundClrMethodGroupExpression,
-                BoundFunctionLiteralExpression,
                 BoundErrorExpression,
                 BoundSpillSequenceExpression,
                 BoundStateMachineAwaitOnCompleted,

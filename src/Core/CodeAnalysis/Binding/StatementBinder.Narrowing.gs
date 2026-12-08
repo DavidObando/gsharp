@@ -2412,7 +2412,13 @@ internal partial class StatementBinder {
         }
 
         open override func VisitExpression(node BoundExpression?) {
-            if Found || node == nil || node is BoundFunctionLiteralExpression {
+            if Found || node == nil {
+                return
+            }
+            if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument != nil {
+                    VisitExpression(literal.ClosedFirstArgument)
+                }
                 return
             }
             if node.Syntax != nil && ContainsUserLabel(node.Syntax, activeCode) {
@@ -2441,7 +2447,13 @@ internal partial class StatementBinder {
         }
 
         open override func VisitExpression(node BoundExpression?) {
-            if Found || node == nil || node is BoundFunctionLiteralExpression {
+            if Found || node == nil {
+                return
+            }
+            if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument != nil {
+                    VisitExpression(literal.ClosedFirstArgument)
+                }
                 return
             }
             if node.Syntax != nil && ContainsUserGotoOrLabel(node.Syntax) {
@@ -8148,6 +8160,11 @@ internal partial class StatementBinder {
                 case BoundNodeKind.ConstructorChainingExpression {
                     PushExpressionList((cast[BoundConstructorChainingExpression](node)).Arguments)
                 }
+                case BoundNodeKind.FunctionLiteralExpression {
+                    if (cast[BoundFunctionLiteralExpression](node)).ClosedFirstArgument is {} closedArg {
+                        PushExpression(closedArg)
+                    }
+                }
                 default {
                     throw InvalidOperationException("BoundTreeWalker: unexpected expression kind '${node.Kind}'.")
                 }
@@ -8165,7 +8182,6 @@ internal partial class StatementBinder {
             BoundNodeKind.TypeOfExpression,
             BoundNodeKind.SizeOfExpression,
             BoundNodeKind.FunctionPointerFromMethodExpression,
-            BoundNodeKind.FunctionLiteralExpression,
             BoundNodeKind.StateMachineAwaitOnCompleted,
             BoundNodeKind.StateMachineBuilderMoveNext: true
             default: false
@@ -10148,7 +10164,13 @@ internal partial class StatementBinder {
         }
 
         open override func VisitExpression(node BoundExpression?) {
-            if Found || node == nil || node is BoundFunctionLiteralExpression {
+            if Found || node == nil {
+                return
+            }
+            if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument != nil {
+                    VisitExpression(literal.ClosedFirstArgument)
+                }
                 return
             }
             if node is BoundBlockExpression block {

@@ -8,6 +8,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System.Collections.Immutable
+import System.Linq
 
 /// A bound function literal (Phase 4.7). Holds a synthesized
 /// (cref:FunctionSymbol) together with the bound body. The set of
@@ -96,4 +97,100 @@ class BoundFunctionLiteralExpression : BoundExpression {
     /// (cref:CapturedVariables) widens) does not report it a second
     /// time.
     internal prop EnclosingTypeParameterDiagnosticReported bool
+
+    /// Gets the reference-type receiver expression bound as argument 0 of a
+    /// closed static method-group adapter, or `null` for an ordinary literal.
+    internal prop ClosedFirstArgument BoundExpression? {
+        get;
+        init;
+    }
+
+    /// Gets a value indicating whether (cref:ClosedFirstArgument) is a raw
+    /// inner CLR delegate that must be interned via the per-assembly
+    /// weak-table delegate interner so equal runtime `(target, method)` pairs
+    /// produce equal adapted delegates across class/interface/override views.
+    internal prop InternClosedFirstArgument bool {
+        get;
+        init;
+    }
+
+    /// Gets a deterministic compilation-wide key for deduplicating identical
+    /// zero-capture method-group adapters so repeated conversions of the same
+    /// method preserve delegate equality and event unsubscription.
+    internal prop CanonicalAdapterKey string? {
+        get;
+        init;
+    }
+
+    /// Gets the ordered enclosing method type parameters referenced at this
+    /// call site when (cref:CanonicalAdapterKey) deduplicates a promoted
+    /// generic adapter across methods.
+    internal prop CanonicalAdapterMethodTypeArguments ImmutableArray[TypeParameterSymbol] {
+        get;
+        init;
+    }
+
+    /// Gets the runtime adaptation contract key used by
+    /// `<GSharp_DelegateInterner>::InternAdapted` so equivalent closed generic
+    /// and concrete CLR method-group adapters share runtime delegate identity
+    /// while adapters with distinct nil-check contracts stay separate.
+    internal prop RuntimeInternContractKey string? {
+        get;
+        init;
+    }
+
+    /// Gets the resolved static CLR method whose runtime `MethodInfo` supplies
+    /// the identity key for `<GSharp_DelegateInterner>::InternAdapted` when a
+    /// static method-group adapter has a generic owner or generic method args.
+    internal prop RuntimeInternStaticMethod System.Reflection.MethodInfo? {
+        get;
+        init;
+    }
+
+    /// Gets the symbolic declaring owner associated with
+    /// (cref:RuntimeInternStaticMethod), or `null` when non-generic.
+    internal prop RuntimeInternStaticOwner TypeSymbol? {
+        get;
+        init;
+    }
+
+    /// Gets the symbolic method type arguments associated with
+    /// (cref:RuntimeInternStaticMethod).
+    internal prop RuntimeInternStaticMethodTypeArguments ImmutableArray[TypeSymbol?] {
+        get;
+        init;
+    }
+
+    /// Rebuilds this literal with rewritten body, capture list, or closed
+    /// first argument while preserving all adapter and binder metadata.
+    internal func WithRewritten(
+        body BoundBlockStatement,
+        capturedVariables ImmutableArray[VariableSymbol],
+        closedFirstArgument BoundExpression?
+    ) BoundFunctionLiteralExpression {
+        if object.ReferenceEquals(body, Body) && capturedVariables.SequenceEqual(CapturedVariables) &&
+            object.ReferenceEquals(closedFirstArgument, ClosedFirstArgument) {
+            return this
+        }
+        return BoundFunctionLiteralExpression(Syntax, Function, FunctionType, body, capturedVariables){
+            ClosedFirstArgument = closedFirstArgument,
+            InternClosedFirstArgument = InternClosedFirstArgument,
+            CanonicalAdapterKey = CanonicalAdapterKey,
+            CanonicalAdapterMethodTypeArguments = CanonicalAdapterMethodTypeArguments,
+            RuntimeInternContractKey = RuntimeInternContractKey,
+            RuntimeInternStaticMethod = RuntimeInternStaticMethod,
+            RuntimeInternStaticOwner = RuntimeInternStaticOwner,
+            RuntimeInternStaticMethodTypeArguments = RuntimeInternStaticMethodTypeArguments,
+            LoweredBody = if object.ReferenceEquals(body, Body) {
+                LoweredBody
+            } else {
+                default(BoundBlockStatement?)
+            },
+            DeferredExpressionTreeReturnValidation = DeferredExpressionTreeReturnValidation,
+            EnclosingTypeParameterOffender = EnclosingTypeParameterOffender,
+            EnclosingTypeParameterOffenderLocation = EnclosingTypeParameterOffenderLocation,
+            RequiresLexicalOwner = RequiresLexicalOwner,
+            EnclosingTypeParameterDiagnosticReported = EnclosingTypeParameterDiagnosticReported
+        }
+    }
 }

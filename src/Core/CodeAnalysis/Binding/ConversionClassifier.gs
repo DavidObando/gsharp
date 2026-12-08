@@ -2648,7 +2648,11 @@ internal class ConversionClassifier {
                     // Invoke signature, the same way it already does for a
                     // user-defined generic function's method-group argument.
                     let isMethodGroupTarget = (argument is BoundMethodGroupExpression or BoundClrMethodGroupExpression)
-                    var effectiveTargetType = targetType
+                    var effectiveTargetType = if isMethodGroupTarget {
+                        rejectionTargetType
+                    } else {
+                        targetType
+                    }
                     var parameterConversion = Conversion.Classify(argument.Type, effectiveTargetType)
                     if !parameterConversion.Exists && !object.ReferenceEquals(
                         rejectionTargetType,
@@ -3122,68 +3126,132 @@ internal class ConversionClassifier {
         targetType TypeSymbol
     ) BoundExpression {
         let delegateClr Type? = targetType?.ClrType
-        if delegateClr == nil || !ClrTypeUtilities.IsDelegateType(delegateClr) {
-            return MethodGroupDiagnostics.ReportRequiresTarget(Diagnostics, group, diagnosticLocation)
-        }
-        // Issue #3752 (#3705, family 3): the direct `Invoke` probe is the fast
-        // path, but it is unreachable whenever the target's CLR type closed a
-        // live `System.Func`n`/`Action`n` over a type projected from the
-        // compilation's MetadataLoadContext — `(Type) -> Type` under any
-        // `/reference:` compile. `MakeGenericType` then yields a
-        // `TypeBuilderInstantiation`, whose `GetMethod("Invoke")` throws
-        // `NotSupportedException` and whose `GetMethodSafe` wrapper answers
-        // null, so EVERY method-group conversion at a function type over an
-        // imported type failed with GS0218 while the same conversion over
-        // `string`/`int32` (host runtime types) succeeded. `ClrLoadContext`
-        // already carries the cross-context decomposition the sibling delegate
-        // probes (#932, #3681, #3697) go through; this one was the outlier.
-        let invoke MethodInfo? = delegateClr.GetMethodSafe("Invoke")
         var invokeParameterTypes[]Type
         var invokeReturnType Type
         var targetParameterRefKinds ImmutableArray[RefKind]
-        if invoke != nil {
-            let invokeParams = invoke.GetParameters()
-            invokeParameterTypes = [invokeParams.Length]Type
-            for var i = 0; i < invokeParams.Length; i++ {
-                invokeParameterTypes[i] = invokeParams[i].ParameterType
-            }
-            invokeReturnType = invoke.ReturnType
-            targetParameterRefKinds = DelegateRefKindUtilities.GetParameterRefKinds(invoke)
-        } else if ClrLoadContext.TryGetDelegateSignature(
-            delegateClr,
-            out var crossContextParams,
-            out var crossContextReturn
-        ) {
-            targetParameterRefKinds = DelegateRefKindUtilities.GetDelegateParameterRefKinds(
+        var targetReturnRefKind = RefKind.None
+        if delegateClr != nil && ClrTypeUtilities.IsDelegateType(delegateClr) {
+            // Issue #3752 (#3705, family 3): the direct `Invoke` probe is the fast
+            // path, but it is unreachable whenever the target's CLR type closed a
+            // live `System.Func`n`/`Action`n` over a type projected from the
+            // compilation's MetadataLoadContext — `(Type) -> Type` under any
+            // `/reference:` compile. `MakeGenericType` then yields a
+            // `TypeBuilderInstantiation`, whose `GetMethod("Invoke")` throws
+            // `NotSupportedException` and whose `GetMethodSafe` wrapper answers
+            // null, so EVERY method-group conversion at a function type over an
+            // imported type failed with GS0218 while the same conversion over
+            // `string`/`int32` (host runtime types) succeeded. `ClrLoadContext`
+            // already carries the cross-context decomposition the sibling delegate
+            // probes (#932, #3681, #3697) go through; this one was the outlier.
+            let invoke MethodInfo? = delegateClr.GetMethodSafe("Invoke")
+            if invoke != nil {
+                let invokeParams = invoke.GetParameters()
+                invokeParameterTypes = [invokeParams.Length]Type
+                for var i = 0; i < invokeParams.Length; i++ {
+                    invokeParameterTypes[i] = invokeParams[i].ParameterType
+                }
+                invokeReturnType = invoke.ReturnType
+                targetParameterRefKinds = DelegateRefKindUtilities.GetParameterRefKinds(invoke)
+                targetReturnRefKind = RefCapabilities.GetReturnRefKind(invoke)
+            } else if ClrLoadContext.TryGetDelegateSignature(
                 delegateClr,
-                crossContextParams.Length,
-                out _
-            )
-            if targetParameterRefKinds.Length != crossContextParams.Length {
-                targetParameterRefKinds = ImmutableArray.CreateRange(
-                    Enumerable.Repeat(RefKind.None, crossContextParams.Length)
+                out var crossContextParams,
+                out var crossContextReturn
+            ) {
+                targetParameterRefKinds = DelegateRefKindUtilities.GetDelegateParameterRefKinds(
+                    delegateClr,
+                    crossContextParams.Length,
+                    out targetReturnRefKind
                 )
-            }
-            // TryGetDelegateSignature reduces by-ref slots to their pointee
-            // (#2802); candidate `MethodInfo`s still spell them `T&`, so
-            // re-form the managed-pointer shape for the ref-kind-bearing slots
-            // before overload resolution compares them.
-            invokeParameterTypes = [crossContextParams.Length]Type
-            for var i = 0; i < crossContextParams.Length; i++ {
-                invokeParameterTypes[i] = if targetParameterRefKinds[i] == RefKind.None {
-                    crossContextParams[i]
+                if targetParameterRefKinds.Length != crossContextParams.Length {
+                    targetParameterRefKinds = ImmutableArray.CreateRange(
+                        Enumerable.Repeat(RefKind.None, crossContextParams.Length)
+                    )
+                }
+                // TryGetDelegateSignature reduces by-ref slots to their pointee
+                // (#2802); candidate `MethodInfo`s still spell them `T&`, so
+                // re-form the managed-pointer shape for the ref-kind-bearing slots
+                // before overload resolution compares them.
+                invokeParameterTypes = [crossContextParams.Length]Type
+                for var i = 0; i < crossContextParams.Length; i++ {
+                    invokeParameterTypes[i] = if targetParameterRefKinds[i] == RefKind.None {
+                        crossContextParams[i]
+                    } else {
+                        crossContextParams[i].MakeByRefType()
+                    }
+                }
+                invokeReturnType = if targetReturnRefKind == RefKind.None || crossContextReturn.IsByRef {
+                    crossContextReturn
                 } else {
-                    crossContextParams[i].MakeByRefType()
+                    crossContextReturn.MakeByRefType()
+                }
+            } else {
+                Diagnostics.ReportCannotConvertMethodGroup(
+                    diagnosticLocation,
+                    group.MethodName,
+                    Invariant.Required(
+                        targetType,
+                        "method-group conversion has a target type",
+                        expression: "targetType"
+                    )
+                )
+                return BoundErrorExpression(nil)
+            }
+        } else if targetType != nil && MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+            targetType,
+            out var symbolicTargetFn
+        ) &&
+            symbolicTargetFn != nil {
+            // Synthesized by-ref function types `(ref int32) -> R` and user-declared
+            // G# delegates have `ClrType == nil`; project their symbolic signature to
+            // CLR parameter/return shapes so method-group resolution binds them identically
+            // to CLR delegate targets.
+            targetParameterRefKinds = GetMethodGroupTargetRefKinds(
+                targetType,
+                symbolicTargetFn.ParameterTypes.Length,
+                out targetReturnRefKind
+            )
+            invokeParameterTypes = [symbolicTargetFn.ParameterTypes.Length]Type
+            for var i = 0; i < symbolicTargetFn.ParameterTypes.Length; i++ {
+                let rawParam = symbolicTargetFn.ParameterTypes[i]
+                let paramPointee = if rawParam is ByRefTypeSymbol byRefParam {
+                    byRefParam.PointeeType
+                } else {
+                    rawParam
+                }
+                var paramClr Type? = NullableTypeSymbol.GetEffectiveClrType(paramPointee)
+                if paramClr == nil && !MemberLookup.TryProjectErasedClrType(paramPointee, out paramClr) {
+                    Diagnostics.ReportCannotConvertMethodGroup(diagnosticLocation, group.MethodName, targetType)
+                    return BoundErrorExpression(nil)
+                }
+                invokeParameterTypes[i] = if targetParameterRefKinds[i] == RefKind.None || paramClr.IsByRef {
+                    paramClr
+                } else {
+                    paramClr.MakeByRefType()
                 }
             }
-            invokeReturnType = crossContextReturn
+            if symbolicTargetFn.ReturnType == TypeSymbol.Void {
+                invokeReturnType = typeof(Void)
+            } else {
+                let rawReturn = symbolicTargetFn.ReturnType
+                let returnPointee = if rawReturn is ByRefTypeSymbol byRefRet {
+                    byRefRet.PointeeType
+                } else {
+                    rawReturn
+                }
+                var returnClr Type? = NullableTypeSymbol.GetEffectiveClrType(returnPointee)
+                if returnClr == nil && !MemberLookup.TryProjectErasedClrType(returnPointee, out returnClr) {
+                    Diagnostics.ReportCannotConvertMethodGroup(diagnosticLocation, group.MethodName, targetType)
+                    return BoundErrorExpression(nil)
+                }
+                invokeReturnType = if targetReturnRefKind == RefKind.None || returnClr.IsByRef {
+                    returnClr
+                } else {
+                    returnClr.MakeByRefType()
+                }
+            }
         } else {
-            Diagnostics.ReportCannotConvertMethodGroup(
-                diagnosticLocation,
-                group.MethodName,
-                Invariant.Required(targetType, "method-group conversion has a target type", expression: "targetType")
-            )
-            return BoundErrorExpression(nil)
+            return MethodGroupDiagnostics.ReportRequiresTarget(Diagnostics, group, diagnosticLocation)
         }
         var closesExtensionReceiver = group.Receiver != nil
         for candidate in group.Candidates {
@@ -3243,11 +3311,6 @@ internal class ConversionClassifier {
             if closesExtensionReceiver && DelegateRefKindUtilities.GetParameterRefKinds(candidate)[0] != RefKind.None {
                 continue
             }
-            DelegateRefKindUtilities.GetDelegateParameterRefKinds(
-                delegateClr,
-                invokeParameterTypes.Length,
-                out var targetReturnRefKind
-            )
             let deferGenericParameterChecks = candidate.IsGenericMethodDefinition &&
                 (!hasHiddenContext || !hasByRefTarget)
             if RefCapabilities.GetReturnRefKind(candidate) != targetReturnRefKind ||
@@ -3340,9 +3403,21 @@ internal class ConversionClassifier {
             } else {
                 default(FunctionTypeSymbol?)
             }
-            if closesExtensionReceiver && group.Receiver is {} extensionReceiver {
+            let declaringOwnerType TypeSymbol? = if !closesExtensionReceiver {
+                let rawOwner = group.Receiver?.Type ?? group.DeclaringTypeSymbol
+                if rawOwner is ByRefTypeSymbol byRefOwner {
+                    byRefOwner.PointeeType
+                } else {
+                    rawOwner
+                }
+            } else {
+                default(TypeSymbol?)
+            }
+            if (closesExtensionReceiver && group.Receiver != nil) || targetFunctionForSymbols != nil {
                 let symBuilder = ImmutableArray.CreateBuilder[TypeSymbol](argTypes.Length)
-                symBuilder.Add(extensionReceiver.Type)
+                if closesExtensionReceiver && group.Receiver is {} extensionReceiver {
+                    symBuilder.Add(extensionReceiver.Type)
+                }
                 for var i = 0; i < invokeParameterTypes.Length; i++ {
                     let symParam TypeSymbol = if targetFunctionForSymbols != nil &&
                         i < targetFunctionForSymbols.ParameterTypes.Length {
@@ -3367,93 +3442,51 @@ internal class ConversionClassifier {
             } else {
                 0
             }
+            let BuildEffectiveMethodArgs = func (
+                closedMethod MethodInfo,
+                candidateSymbolicArgs ImmutableArray[TypeSymbol?]
+            ) ImmutableArray[TypeSymbol?] {
+                let closedMethodArgsForSig = closedMethod.GetGenericArguments()
+                let effectiveMethodArgsBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](
+                    closedMethodArgsForSig.Length
+                )
+                for var j = 0; j < closedMethodArgsForSig.Length; j++ {
+                    let symArg TypeSymbol? = if !candidateSymbolicArgs.IsDefaultOrEmpty &&
+                        j < candidateSymbolicArgs.Length &&
+                        candidateSymbolicArgs[j] != nil {
+                        candidateSymbolicArgs[j]
+                    } else {
+                        TypeSymbol.FromClrTypeWithoutNullability(
+                            closedMethodArgsForSig[j],
+                            NullabilityFreeReason.TypeStructure
+                        )
+                    }
+                    effectiveMethodArgsBuilder.Add(symArg)
+                }
+                return effectiveMethodArgsBuilder.MoveToImmutable()
+            }
+            let IsSlotConversionSafe = func (source TypeSymbol, target TypeSymbol) bool {
+                return ConversionClassifier.IsClrMethodGroupSlotConversionSafe(source, target)
+            }
             let IsSymbolicInputSlotCompatible = func (
                 closedCandidate MethodInfo,
                 argIndex int32,
                 candidateSymbolicArgs ImmutableArray[TypeSymbol?]
             ) bool {
-                let substitutedParam TypeSymbol = if closedCandidate.IsGenericMethod {
-                    let openMethodForSig = if closedCandidate.IsGenericMethodDefinition {
-                        closedCandidate
+                return ConversionClassifier.IsClrMethodGroupInputSlotCompatible(
+                    closedCandidate,
+                    argIndex,
+                    candidateSymbolicArgs,
+                    declaringOwnerType,
+                    closesExtensionReceiver,
+                    group.Receiver?.Type,
+                    if targetFunctionForSymbols != nil {
+                        targetFunctionForSymbols.ParameterTypes
                     } else {
-                        closedCandidate.GetGenericMethodDefinition()
-                    }
-                    let openParametersForSig = ImportedFunctionSymbol.GetLogicalParameters(openMethodForSig, out _)
-                    if argIndex < 0 || argIndex >= openParametersForSig.Length {
-                        return false
-                    }
-                    let closedMethodArgsForSig = closedCandidate.GetGenericArguments()
-                    let effectiveMethodArgsBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](
-                        closedMethodArgsForSig.Length
-                    )
-                    for var j = 0; j < closedMethodArgsForSig.Length; j++ {
-                        let symArg TypeSymbol? = if !candidateSymbolicArgs.IsDefaultOrEmpty &&
-                            j < candidateSymbolicArgs.Length &&
-                            candidateSymbolicArgs[j] != nil {
-                            candidateSymbolicArgs[j]
-                        } else {
-                            TypeSymbol.FromClrTypeWithoutNullability(
-                                closedMethodArgsForSig[j],
-                                NullabilityFreeReason.TypeStructure
-                            )
-                        }
-                        effectiveMethodArgsBuilder.Add(symArg)
-                    }
-                    let effectiveMethodArgsForSig = effectiveMethodArgsBuilder.MoveToImmutable()
-                    MemberLookup.GetClrOpenParameterTypeSymbol(
-                        openParametersForSig[argIndex],
-                        openMethodForSig.DeclaringType,
-                        ImmutableArray[TypeSymbol].Empty,
-                        openMethodForSig,
-                        effectiveMethodArgsForSig
-                    )
-                } else {
-                    let closedParametersForSig = ImportedFunctionSymbol.GetLogicalParameters(closedCandidate, out _)
-                    if argIndex < 0 || argIndex >= closedParametersForSig.Length {
-                        return false
-                    }
-                    ClrNullability.GetParameterTypeSymbol(closedParametersForSig[argIndex])
-                }
-                if closesExtensionReceiver && argIndex == 0 {
-                    if group.Receiver is {} extReceiverForSig {
-                        // Match `NullableTypeSymbol.GetEffectiveClrType(receiver.Type)` above:
-                        // extension method lookup already handled top-level reference receiver
-                        // nullability (e.g. `List[int32]?` on `Enumerable.Count`), while inner
-                        // container nullability and value-type `T?` stay intact.
-                        let effectiveReceiverType = if extReceiverForSig.Type is NullableTypeSymbol nullableReceiver &&
-                            !NullableLifting.IsValueTypeNullable(nullableReceiver) {
-                            nullableReceiver.UnderlyingType
-                        } else {
-                            extReceiverForSig.Type
-                        }
-                        let recvConversion = Conversion.Classify(effectiveReceiverType, substitutedParam)
-                        return recvConversion.IsImplicit && !recvConversion.RequiresPlatformNilCheck
-                    }
-                    return true
-                }
-                let delegateIndex = argIndex - openParamOffset
-                if targetFunctionForSymbols == nil ||
-                    delegateIndex < 0 ||
-                    delegateIndex >= targetFunctionForSymbols.ParameterTypes.Length {
-                    return true
-                }
-                let delegateParam = targetFunctionForSymbols.ParameterTypes[delegateIndex]
-                if delegateIndex < targetParameterRefKinds.Length &&
-                    targetParameterRefKinds[delegateIndex] != RefKind.None {
-                    let delegatePointee = if delegateParam is ByRefTypeSymbol br {
-                        br.PointeeType
-                    } else {
-                        delegateParam
-                    }
-                    let methodPointee = if substitutedParam is ByRefTypeSymbol mbr {
-                        mbr.PointeeType
-                    } else {
-                        substitutedParam
-                    }
-                    return Binder.SameConstraintType(delegatePointee, methodPointee)
-                }
-                let paramConversion = Conversion.Classify(delegateParam, substitutedParam)
-                return paramConversion.IsImplicit && !paramConversion.RequiresPlatformNilCheck
+                        default(ImmutableArray[TypeSymbol])
+                    },
+                    targetParameterRefKinds
+                )
             }
             var groupResolution ClrOverloadResolution.Result[MethodInfo]? = nil
             var resolvedMethod MethodInfo? = if hasByRefTarget &&
@@ -3520,9 +3553,9 @@ internal class ConversionClassifier {
                 resolvedMethod = nil
             }
             var resolvedSymbolicArgs = default(ImmutableArray[TypeSymbol?])
-            if resolvedMethod != nil && !symbolicMethodGroupArgs.IsDefaultOrEmpty {
+            if resolvedMethod != nil && (targetFunctionForSymbols != nil || !symbolicMethodGroupArgs.IsDefaultOrEmpty) {
                 let selectedMethod = resolvedMethod
-                if selectedMethod.IsGenericMethod {
+                if selectedMethod.IsGenericMethod && !symbolicMethodGroupArgs.IsDefaultOrEmpty {
                     resolvedSymbolicArgs = MemberLookup.BuildSymbolicMethodTypeArgs(
                         selectedMethod,
                         ImmutableArray[TypeSymbol].Empty,
@@ -3545,63 +3578,67 @@ internal class ConversionClassifier {
                     }
                 }
                 if resolvedMethod != nil &&
-                    selectedMethod.IsGenericMethod &&
                     targetFunctionForSymbols != nil &&
                     targetFunctionForSymbols.ReturnType != TypeSymbol.Void &&
-                    targetFunctionForSymbols.ReturnType != TypeSymbol.Error {
-                    let openMethodForSig = if selectedMethod.IsGenericMethodDefinition {
-                        selectedMethod
-                    } else {
-                        selectedMethod.GetGenericMethodDefinition()
-                    }
-                    if !openMethodForSig.ReturnType.IsSameAs(typeof(Void)) {
-                        let closedMethodArgsForSig = selectedMethod.GetGenericArguments()
-                        let effectiveMethodArgsBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](
-                            closedMethodArgsForSig.Length
-                        )
-                        for var j = 0; j < closedMethodArgsForSig.Length; j++ {
-                            let symArg TypeSymbol? = if !resolvedSymbolicArgs.IsDefaultOrEmpty &&
-                                j < resolvedSymbolicArgs.Length &&
-                                resolvedSymbolicArgs[j] != nil {
-                                resolvedSymbolicArgs[j]
-                            } else {
-                                TypeSymbol.FromClrTypeWithoutNullability(
-                                    closedMethodArgsForSig[j],
-                                    NullabilityFreeReason.TypeStructure
-                                )
-                            }
-                            effectiveMethodArgsBuilder.Add(symArg)
+                    targetFunctionForSymbols.ReturnType != TypeSymbol.Error &&
+                    !selectedMethod.ReturnType.IsSameAs(typeof(Void)) {
+                    let symbolicReturn TypeSymbol = if selectedMethod.IsGenericMethod {
+                        let openMethodForSig = if selectedMethod.IsGenericMethodDefinition {
+                            selectedMethod
+                        } else {
+                            selectedMethod.GetGenericMethodDefinition()
                         }
-                        let effectiveMethodArgsForSig = effectiveMethodArgsBuilder.MoveToImmutable()
-                        let symbolicReturn = MemberLookup.GetClrOpenMethodReturnTypeSymbol(
-                            openMethodForSig,
-                            openMethodForSig.DeclaringType,
-                            ImmutableArray[TypeSymbol].Empty,
-                            effectiveMethodArgsForSig
-                        )
-                        if symbolicReturn != TypeSymbol.Void && symbolicReturn != TypeSymbol.Error {
-                            if openMethodForSig.ReturnType.IsByRef || symbolicReturn is ByRefTypeSymbol {
-                                let returnPointee = if symbolicReturn is ByRefTypeSymbol br {
-                                    br.PointeeType
-                                } else {
-                                    symbolicReturn
-                                }
-                                let targetPointee = if targetFunctionForSymbols.ReturnType is ByRefTypeSymbol tbr {
-                                    tbr.PointeeType
-                                } else {
-                                    targetFunctionForSymbols.ReturnType
-                                }
-                                if !Binder.SameConstraintType(returnPointee, targetPointee) {
-                                    resolvedMethod = nil
-                                }
+                        let effectiveMethodArgsForSig = BuildEffectiveMethodArgs(selectedMethod, resolvedSymbolicArgs)
+                        if declaringOwnerType != nil {
+                            MemberLookup.GetClrMethodReturnTypeSymbol(
+                                declaringOwnerType,
+                                selectedMethod,
+                                effectiveMethodArgsForSig
+                            )
+                        } else {
+                            MemberLookup.GetClrOpenMethodReturnTypeSymbol(
+                                openMethodForSig,
+                                openMethodForSig.DeclaringType,
+                                ImmutableArray[TypeSymbol].Empty,
+                                effectiveMethodArgsForSig
+                            )
+                        }
+                    } else if declaringOwnerType != nil {
+                        MemberLookup.GetClrMethodReturnTypeSymbol(declaringOwnerType, selectedMethod)
+                    } else {
+                        ClrNullability.GetReturnTypeSymbol(selectedMethod)
+                    }
+                    if symbolicReturn != TypeSymbol.Void && symbolicReturn != TypeSymbol.Error {
+                        if selectedMethod.ReturnType.IsByRef || symbolicReturn is ByRefTypeSymbol {
+                            let returnPointee = if symbolicReturn is ByRefTypeSymbol br {
+                                br.PointeeType
                             } else {
-                                let returnConversion = Conversion.Classify(
-                                    symbolicReturn,
-                                    targetFunctionForSymbols.ReturnType
-                                )
-                                if !returnConversion.IsImplicit || returnConversion.RequiresPlatformNilCheck {
-                                    resolvedMethod = nil
-                                }
+                                symbolicReturn
+                            }
+                            let targetPointee = if targetFunctionForSymbols.ReturnType is ByRefTypeSymbol tbr {
+                                tbr.PointeeType
+                            } else {
+                                targetFunctionForSymbols.ReturnType
+                            }
+                            if !Binder.SameConstraintType(returnPointee, targetPointee) {
+                                resolvedMethod = nil
+                            }
+                        } else {
+                            let effectiveInputTypes = ConditionalReturnNarrowing.BuildMethodGroupInputTypes(
+                                if closesExtensionReceiver {
+                                    group.Receiver?.Type
+                                } else {
+                                    default(TypeSymbol?)
+                                },
+                                targetFunctionForSymbols.ParameterTypes
+                            )
+                            let effectiveReturn = ConditionalReturnNarrowing.ApplyForParameterTypes(
+                                selectedMethod,
+                                effectiveInputTypes,
+                                symbolicReturn
+                            )
+                            if !IsSlotConversionSafe(effectiveReturn, targetFunctionForSymbols.ReturnType) {
+                                resolvedMethod = nil
                             }
                         }
                     }
@@ -3704,7 +3741,7 @@ internal class ConversionClassifier {
                         expression: "targetType"
                     ),
                     resolvedSymbolicArgs
-                )
+                ){DeclaringTypeSymbol = group.DeclaringTypeSymbol}
                 let requiredTargetType = Invariant.Required(
                     targetType,
                     "method-group conversion has a target type",
@@ -6452,6 +6489,130 @@ internal class ConversionClassifier {
     }
 
     shared {
+        internal func IsClrMethodGroupSlotConversionSafe(source TypeSymbol, target TypeSymbol) bool -> !(
+            source.ReferenceNullability == ReferenceNullabilityKind.Nullable &&
+                target.ReferenceNullability == ReferenceNullabilityKind.NotNull
+        ) &&
+            Conversion.Classify(source, target).IsImplicit
+
+        internal func IsClrMethodGroupInputSlotCompatible(
+            closedCandidate MethodInfo,
+            argIndex int32,
+            candidateSymbolicArgs ImmutableArray[TypeSymbol?],
+            declaringOwnerType TypeSymbol?,
+            closesExtensionReceiver bool,
+            extensionReceiverType TypeSymbol?,
+            targetParameterTypes ImmutableArray[TypeSymbol],
+            targetParameterRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind]),
+            deferUnresolvedInferenceTypes bool = false
+        ) bool {
+            var substitutedParam TypeSymbol
+            var parameterInfo ParameterInfo
+            if closedCandidate.IsGenericMethod {
+                let openMethodForSig = if closedCandidate.IsGenericMethodDefinition {
+                    closedCandidate
+                } else {
+                    closedCandidate.GetGenericMethodDefinition()
+                }
+                let openParametersForSig = ImportedFunctionSymbol.GetLogicalParameters(openMethodForSig, out _)
+                if argIndex < 0 || argIndex >= openParametersForSig.Length {
+                    return false
+                }
+                parameterInfo = openParametersForSig[argIndex]
+                let closedMethodArgsForSig = closedCandidate.GetGenericArguments()
+                let effectiveMethodArgsBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](
+                    closedMethodArgsForSig.Length
+                )
+                for var j = 0; j < closedMethodArgsForSig.Length; j++ {
+                    let symArg TypeSymbol? = if !candidateSymbolicArgs.IsDefaultOrEmpty &&
+                        j < candidateSymbolicArgs.Length &&
+                        candidateSymbolicArgs[j] != nil {
+                        candidateSymbolicArgs[j]
+                    } else {
+                        TypeSymbol.FromClrTypeWithoutNullability(
+                            closedMethodArgsForSig[j],
+                            NullabilityFreeReason.TypeStructure
+                        )
+                    }
+                    effectiveMethodArgsBuilder.Add(symArg)
+                }
+                let effectiveMethodArgsForSig = effectiveMethodArgsBuilder.MoveToImmutable()
+                substitutedParam = if declaringOwnerType != nil {
+                    MemberLookup.GetClrMethodParameterTypeSymbol(
+                        declaringOwnerType,
+                        closedCandidate,
+                        argIndex,
+                        effectiveMethodArgsForSig
+                    )
+                } else {
+                    MemberLookup.GetClrOpenParameterTypeSymbol(
+                        parameterInfo,
+                        openMethodForSig.DeclaringType,
+                        ImmutableArray[TypeSymbol].Empty,
+                        openMethodForSig,
+                        effectiveMethodArgsForSig
+                    )
+                }
+            } else {
+                let closedParametersForSig = ImportedFunctionSymbol.GetLogicalParameters(closedCandidate, out _)
+                if argIndex < 0 || argIndex >= closedParametersForSig.Length {
+                    return false
+                }
+                parameterInfo = closedParametersForSig[argIndex]
+                substitutedParam = if declaringOwnerType != nil {
+                    MemberLookup.GetClrMethodParameterTypeSymbol(declaringOwnerType, closedCandidate, argIndex)
+                } else {
+                    ClrNullability.GetParameterTypeSymbol(parameterInfo)
+                }
+            }
+            if !parameterInfo.ParameterType.IsByRef && ClrNullability.HasAllowNull(parameterInfo) {
+                substitutedParam = NullabilityImportRule.ApplyAllowNullInput(substitutedParam)
+            }
+            if closesExtensionReceiver && argIndex == 0 {
+                if extensionReceiverType != nil {
+                    let effectiveReceiverType = if extensionReceiverType is NullableTypeSymbol nullableReceiver &&
+                        !NullableLifting.IsValueTypeNullable(nullableReceiver) {
+                        nullableReceiver.UnderlyingType
+                    } else {
+                        extensionReceiverType
+                    }
+                    let recvConversion = Conversion.Classify(effectiveReceiverType, substitutedParam)
+                    return recvConversion.IsImplicit && !recvConversion.RequiresPlatformNilCheck
+                }
+                return true
+            }
+            let openParamOffset = if closesExtensionReceiver {
+                1
+            } else {
+                0
+            }
+            let delegateIndex = argIndex - openParamOffset
+            if targetParameterTypes.IsDefault || delegateIndex < 0 || delegateIndex >= targetParameterTypes.Length {
+                return true
+            }
+            let delegateParam = targetParameterTypes[delegateIndex]
+            if delegateParam == TypeSymbol.Error ||
+                (deferUnresolvedInferenceTypes && TypeSymbol.ContainsUnresolvedClrGenericParameter(delegateParam)) {
+                return true
+            }
+            if !targetParameterRefKinds.IsDefault &&
+                delegateIndex < targetParameterRefKinds.Length &&
+                targetParameterRefKinds[delegateIndex] != RefKind.None {
+                let delegatePointee = if delegateParam is ByRefTypeSymbol br {
+                    br.PointeeType
+                } else {
+                    delegateParam
+                }
+                let methodPointee = if substitutedParam is ByRefTypeSymbol mbr {
+                    mbr.PointeeType
+                } else {
+                    substitutedParam
+                }
+                return Binder.SameConstraintType(delegatePointee, methodPointee)
+            }
+            return IsClrMethodGroupSlotConversionSafe(delegateParam, substitutedParam)
+        }
+
         /// Gets a value indicating whether a conversion of a narrowed read to [`target`](paramref) needs the
         /// narrowing, so a backward `goto` that removes it is checked. Issue #5603: an eager conversion, the
         /// conversion of a `return` value to an inferred lambda result and the natural result of a speculative lambda
@@ -8603,14 +8764,11 @@ internal class ConversionClassifier {
             // context closure, here silently degrading a by-ref target signature
             // to all-by-value rather than failing loudly. Both now read the ref
             // kinds through the same load-context-tolerant helper.
-            if bareTarget?.ClrType == nil || !ClrTypeUtilities.IsDelegateType(bareTarget.ClrType) {
+            let delegateClr Type? = bareTarget?.ClrType ?? (bareTarget as ImportedTypeSymbol)?.OpenDefinition
+            if delegateClr == nil || !ClrTypeUtilities.IsDelegateType(delegateClr) {
                 return ImmutableArray.CreateRange(Enumerable.Repeat(RefKind.None, parameterCount))
             }
-            return DelegateRefKindUtilities.GetDelegateParameterRefKinds(
-                bareTarget.ClrType,
-                parameterCount,
-                out returnRefKind
-            )
+            return DelegateRefKindUtilities.GetDelegateParameterRefKinds(delegateClr, parameterCount, out returnRefKind)
         }
 
         // ADR-0062: an inner ref-kind modifier on a conditional ref-argument branch

@@ -42,6 +42,11 @@ internal shared class InitializationPlanner {
 
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
             let body = cast[BoundBlockStatement](this.RewriteStatement(node.Body))
+            let closedArg BoundExpression? = if node.ClosedFirstArgument != nil {
+                this.RewriteExpression(node.ClosedFirstArgument)
+            } else {
+                default(BoundExpression?)
+            }
             let captures = node
                 .CapturedVariables
                 .Where((variable VariableSymbol) -> !this.IsStoredPrimaryInput(variable))
@@ -50,17 +55,7 @@ internal shared class InitializationPlanner {
             if node.CapturedVariables.Any(this.IsStoredPrimaryInput) && !captures.Contains(this.thisParameter) {
                 captures.Add(this.thisParameter)
             }
-            return if object.ReferenceEquals(body, node.Body) && captures.SequenceEqual(node.CapturedVariables) {
-                node
-            } else {
-                BoundFunctionLiteralExpression(
-                    node.Syntax,
-                    node.Function,
-                    node.FunctionType,
-                    body,
-                    captures.ToImmutable()
-                )
-            }
+            return node.WithRewritten(body, captures.ToImmutable(), closedArg)
         }
 
         protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {

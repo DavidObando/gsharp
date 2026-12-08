@@ -258,6 +258,9 @@ internal shared class CaptureBoxingRewriter {
         /// <inheritdoc />
         /// ```
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
+            if node.ClosedFirstArgument != nil {
+                this.RewriteExpression(node.ClosedFirstArgument)
+            }
             this.nestedParameters?.UnionWith(node.Function.Parameters)
             for captured in node.CapturedVariables {
                 this.sink.Add(captured)
@@ -798,10 +801,17 @@ internal shared class CaptureBoxingRewriter {
         /// <inheritdoc />
         /// ```
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
+            let closedArg BoundExpression? = if node.ClosedFirstArgument != nil {
+                this.RewriteExpression(node.ClosedFirstArgument)
+            } else {
+                default(BoundExpression?)
+            }
             let capturesEnclosingParameter = node.CapturedVariables.Any(
                 (cv VariableSymbol) -> cv is ParameterSymbol && this.boxInfo.ContainsKey(cv)
             )
-            if !capturesEnclosingParameter && this.sharedRewrittenLiterals.TryGetValue(node, out var cachedLiteral) {
+            if !capturesEnclosingParameter &&
+                node.ClosedFirstArgument == nil &&
+                this.sharedRewrittenLiterals.TryGetValue(node, out var cachedLiteral) {
                 if !object.ReferenceEquals(cachedLiteral.Body, node.Body) {
                     this.RewrittenLambdaBodies[node.Function] = cachedLiteral.Body
                 }
@@ -843,7 +853,10 @@ internal shared class CaptureBoxingRewriter {
                     newCaptured.Add(cv)
                 }
             }
-            if object.ReferenceEquals(newBody, node.Body) && !anyCaptureChange {
+            if object.ReferenceEquals(newBody, node.Body) && !anyCaptureChange && object.ReferenceEquals(
+                closedArg,
+                node.ClosedFirstArgument
+            ) {
                 return node
             }
             // Track the rewritten body so Lower can propagate it to
@@ -851,14 +864,8 @@ internal shared class CaptureBoxingRewriter {
             if !object.ReferenceEquals(newBody, node.Body) {
                 this.RewrittenLambdaBodies[node.Function] = newBody
             }
-            let rewrittenLiteral = BoundFunctionLiteralExpression(
-                node.Syntax,
-                node.Function,
-                node.FunctionType,
-                newBody,
-                newCaptured.ToImmutable()
-            )
-            if !capturesEnclosingParameter {
+            let rewrittenLiteral = node.WithRewritten(newBody, newCaptured.ToImmutable(), closedArg)
+            if !capturesEnclosingParameter && node.ClosedFirstArgument == nil {
                 this.sharedRewrittenLiterals[node] = rewrittenLiteral
             }
             return rewrittenLiteral
