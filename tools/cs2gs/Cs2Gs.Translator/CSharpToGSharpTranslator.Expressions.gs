@@ -10258,14 +10258,21 @@ partial class CSharpToGSharpTranslator {
                         !targetArr.ElementType.IsReferenceType ||
                         targetArr.ElementType.TypeKind == TypeKind.TypeParameter ||
                         targetArr.ElementType.TypeKind == TypeKind.Error ||
-                        this.TargetContractIsFrozenInMetadata(targetSymbol) || !this.IsWidenedArrayElementStorage(
+                        this.TargetContractIsFrozenInMetadata(targetSymbol) || !this.TryResolveTargetSlotPositionPrefix(
+                        value,
                         targetSymbol,
-                        "0"
+                        effectiveTargetType,
+                        out var slotPrefix
                     ) {
                         return translated
                     }
+                    let elementPosition = JoinPosition(slotPrefix, "0")
+                    if !this.IsWidenedArrayElementStorage(targetSymbol, elementPosition) {
+                        return translated
+                    }
+                    let nestedElementPrefix = elementPosition + "."
                     if this.ObliviousContainerPositions(targetSymbol) is {} targetPositions && targetPositions.Any(
-                        (p string) -> p.StartsWith("0.", StringComparison.Ordinal)
+                        (p string) -> p.StartsWith(nestedElementPrefix, StringComparison.Ordinal)
                     ) {
                         return translated
                     }
@@ -10279,10 +10286,11 @@ partial class CSharpToGSharpTranslator {
                     if mappedElement == nil {
                         return translated
                     }
-                    let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(
+                    let targetAllowsOuterNil = this.TargetSlotAllowsOuterNil(
                         effectiveTargetType,
                         targetSymbol,
-                        value
+                        value,
+                        slotPrefix
                     )
                     targetArrayRef = ArrayTypeReference(MakeNullable(mappedElement)!!, 1){
                         IsNullable = targetAllowsOuterNil
@@ -10343,14 +10351,21 @@ partial class CSharpToGSharpTranslator {
                         !targetNamed.TypeArguments[0].IsReferenceType ||
                         targetNamed.TypeArguments[0].TypeKind == TypeKind.TypeParameter ||
                         targetNamed.TypeArguments[0].TypeKind == TypeKind.Error ||
-                        this.TargetContractIsFrozenInMetadata(targetSymbol) || this.ObliviousContainerPositions(
-                        targetSymbol
-                    )
-                        ?.Contains("0") != true {
+                        this.TargetContractIsFrozenInMetadata(targetSymbol) || !this.TryResolveTargetSlotPositionPrefix(
+                        value,
+                        targetSymbol,
+                        effectiveTargetType,
+                        out var slotPrefix
+                    ) {
                         return translated
                     }
+                    let elementPosition = JoinPosition(slotPrefix, "0")
+                    if this.ObliviousContainerPositions(targetSymbol)?.Contains(elementPosition) != true {
+                        return translated
+                    }
+                    let nestedElementPrefix = elementPosition + "."
                     if this.ObliviousContainerPositions(targetSymbol) is {} targetPositions && targetPositions.Any(
-                        (p string) -> p.StartsWith("0.", StringComparison.Ordinal)
+                        (p string) -> p.StartsWith(nestedElementPrefix, StringComparison.Ordinal)
                     ) {
                         return translated
                     }
@@ -10366,10 +10381,11 @@ partial class CSharpToGSharpTranslator {
                     ) is not NamedTypeReference mappedNamed {
                         return translated
                     }
-                    let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(
+                    let targetAllowsOuterNil = this.TargetSlotAllowsOuterNil(
                         effectiveTargetType,
                         targetSymbol,
-                        value
+                        value,
+                        slotPrefix
                     )
                     targetNamedRef = if targetAllowsOuterNil {
                         cast[NamedTypeReference](MakeNullable(mappedNamed)!!)
@@ -10407,6 +10423,282 @@ partial class CSharpToGSharpTranslator {
                 return bridge
             }
             return translated
+        }
+
+        // Issue #6443: resolves the dotted container-position prefix of [`value`](paramref)
+        // inside [`targetSymbol`](paramref) so compound targets (tuples, nested tuples,
+        // `async` task results, `yield` iterators, expanded `params`, array initializers)
+        // query their own projected element slot instead of colliding with position `"0"`.
+        private func TryResolveTargetSlotPositionPrefix(
+            value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            targetSymbol ISymbol,
+            effectiveTargetType ITypeSymbol,
+            out slotPrefix string
+        ) bool {
+            slotPrefix = ""
+            // Step markers: >= 0 denotes a tuple element index; -1 denotes an
+            // enclosing array/collection initializer element (`"0"`).
+            let steps = List[int32]()
+            var current Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax = value
+            while true {
+                let parent Microsoft.CodeAnalysis.SyntaxNode? = current.Parent
+                if parent is Microsoft.CodeAnalysis.CSharp.Syntax.ParenthesizedExpressionSyntax parenthesized {
+                    current = parenthesized
+                } else if parent is Microsoft.CodeAnalysis.CSharp.Syntax.CheckedExpressionSyntax checkedExpr {
+                    current = checkedExpr
+                } else if parent is PostfixUnaryExpressionSyntax suppression && suppression.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.SuppressNullableWarningExpression
+                ) {
+                    current = suppression
+                } else if parent is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax conditional &&
+                    (conditional.WhenTrue == current || conditional.WhenFalse == current) {
+                    current = conditional
+                } else if parent is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .SwitchExpressionArmSyntax{
+                    Parent: Microsoft.CodeAnalysis.CSharp.Syntax.SwitchExpressionSyntax switchExpr
+                } arm &&
+                    arm.Expression == current {
+                    current = switchExpr
+                } else if parent is Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax coalesce &&
+                    coalesce.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) &&
+                    (coalesce.Left == current || coalesce.Right == current) {
+                    current = coalesce
+                } else if parent is ArgumentSyntax{Parent: TupleExpressionSyntax tuple} tupleArg {
+                    let index = tuple.Arguments.IndexOf(tupleArg)
+                    if index < 0 {
+                        return false
+                    }
+                    steps.Add(index)
+                    current = tuple
+                } else if parent is InitializerExpressionSyntax arrayInit && arrayInit.IsKind(
+                    Microsoft.CodeAnalysis.CSharp.SyntaxKind.ArrayInitializerExpression
+                ) {
+                    let enclosing = EnclosingArrayLiteral(arrayInit, 1, this.context.SemanticModel)
+                    if enclosing == current {
+                        break
+                    }
+                    steps.Add(-1)
+                    current = enclosing
+                } else if parent is ExpressionElementSyntax{Parent: CollectionExpressionSyntax collection} {
+                    steps.Add(-1)
+                    current = collection
+                } else {
+                    break
+                }
+            }
+            var prefix = ""
+            var slotType ITypeSymbol? = StorageType(targetSymbol) ?? StorageType(UnreducedDefinition(targetSymbol))
+            if slotType == nil {
+                return false
+            }
+            var stepCursor = steps.Count - 1
+            switch current.Parent {
+                case _ is Microsoft.CodeAnalysis.CSharp.Syntax.YieldStatementSyntax {
+                    if slotType is INamedTypeSymbol{TypeArguments: {Length: 1}} yieldEnvelope {
+                        slotType = yieldEnvelope.TypeArguments[0]
+                        prefix = JoinPosition(prefix, "0")
+                    } else {
+                        return false
+                    }
+                }
+                case _ is Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax or ArrowExpressionClauseSyntax {
+                    let enclosingAsyncLambda = this.FindResultLambda(current) is {} resultLambda &&
+                        resultLambda.AsyncKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsyncKeyword)
+                    if targetSymbol is IMethodSymbol method &&
+                        (method.IsAsync || enclosingAsyncLambda) &&
+                        IsGenericTaskLike(slotType) {
+                        slotType = (slotType as INamedTypeSymbol)!!.TypeArguments[0]
+                        prefix = JoinPosition(prefix, "0")
+                    }
+                }
+                case lambda is AnonymousFunctionExpressionSyntax when lambda.Body == current {
+                    if lambda.AsyncKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AsyncKeyword) &&
+                        IsGenericTaskLike(slotType) {
+                        slotType = (slotType as INamedTypeSymbol)!!.TypeArguments[0]
+                        prefix = JoinPosition(prefix, "0")
+                    }
+                }
+                case _ is ArgumentSyntax {
+                    if targetSymbol is IParameterSymbol param && this.IsExpandedParamsArgument(current, param) &&
+                        slotType is IArrayTypeSymbol paramsArray {
+                        slotType = paramsArray.ElementType
+                        prefix = JoinPosition(prefix, "0")
+                    }
+                }
+                case assignment is Microsoft
+                    .CodeAnalysis
+                    .CSharp
+                    .Syntax
+                    .AssignmentExpressionSyntax when assignment.Right == current &&
+                    assignment.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.SimpleAssignmentExpression) {
+                    let left = Unparenthesize(assignment.Left)
+                    if left is TupleExpressionSyntax || left is DeclarationExpressionSyntax {
+                        // A deconstruction assignment distributes outer tuple steps to
+                        // individual LHS targets; consume the matched outer tuple levels.
+                        var lhsNode Microsoft.CodeAnalysis.SyntaxNode? = left
+                        while stepCursor >= 0 && steps[stepCursor] >= 0 {
+                            if lhsNode is TupleExpressionSyntax lhsTuple &&
+                                steps[stepCursor] < lhsTuple.Arguments.Count {
+                                lhsNode = Unparenthesize(lhsTuple.Arguments[steps[stepCursor]].Expression)
+                                stepCursor--
+                            } else if lhsNode is DeclarationExpressionSyntax{
+                                Designation: ParenthesizedVariableDesignationSyntax parenthesizedDesignation
+                            } &&
+                                steps[stepCursor] < parenthesizedDesignation.Variables.Count {
+                                lhsNode = parenthesizedDesignation.Variables[steps[stepCursor]]
+                                stepCursor--
+                            } else if lhsNode is ParenthesizedVariableDesignationSyntax nestedDesignation &&
+                                steps[stepCursor] < nestedDesignation.Variables.Count {
+                                lhsNode = nestedDesignation.Variables[steps[stepCursor]]
+                                stepCursor--
+                            } else {
+                                break
+                            }
+                        }
+                    } else if ObliviousNullabilityAnalyzer.TryResolveTupleContainerSource(
+                        assignment.Left,
+                        this.context.SemanticModel,
+                        out var containerOwner,
+                        out _,
+                        out var containerPrefix,
+                        unwrapSuppressions: true
+                    ) &&
+                        !string.IsNullOrEmpty(containerPrefix) &&
+                        containerOwner != nil &&
+                        SymbolEqualityComparer.Default.Equals(
+                        UnreducedDefinition(containerOwner),
+                        UnreducedDefinition(targetSymbol)
+                    ) {
+                        slotType = ResolveTargetSlotTypeAtPosition(slotType, containerPrefix)
+                        if slotType == nil {
+                            return false
+                        }
+                        prefix = JoinPosition(prefix, containerPrefix)
+                    }
+                }
+                default { }
+            }
+            for var i = stepCursor; i >= 0; i-- {
+                let step = steps[i]
+                if step < 0 {
+                    if slotType is IArrayTypeSymbol arraySlot {
+                        slotType = arraySlot.ElementType
+                        prefix = JoinPosition(prefix, "0")
+                    } else if slotType is INamedTypeSymbol{TypeArguments: {Length: 1}} collectionSlot {
+                        slotType = collectionSlot.TypeArguments[0]
+                        prefix = JoinPosition(prefix, "0")
+                    } else {
+                        return false
+                    }
+                    continue
+                }
+                while slotType is INamedTypeSymbol nullableNamed &&
+                    nullableNamed.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+                    nullableNamed.TypeArguments.Length == 1 {
+                    slotType = nullableNamed.TypeArguments[0]
+                    prefix = JoinPosition(prefix, "0")
+                }
+                if slotType is not INamedTypeSymbol tupleType || !tupleType.IsTupleType {
+                    return false
+                }
+                if step >= tupleType.TupleElements.Length {
+                    return false
+                }
+                slotType = tupleType.TupleElements[step].Type
+                prefix = JoinPosition(prefix, TupleElementPosition(step))
+            }
+            if effectiveTargetType.IsValueType &&
+                effectiveTargetType.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T {
+                while slotType is INamedTypeSymbol nullableValue &&
+                    nullableValue.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
+                    nullableValue.TypeArguments.Length == 1 {
+                    slotType = nullableValue.TypeArguments[0]
+                    prefix = JoinPosition(prefix, "0")
+                }
+            }
+            if effectiveTargetType is IArrayTypeSymbol{Rank: 1} {
+                if slotType is not IArrayTypeSymbol{Rank: 1} {
+                    return false
+                }
+            } else if effectiveTargetType is INamedTypeSymbol{TypeArguments: {Length: 1}} effNamed {
+                if slotType is not INamedTypeSymbol slotNamed || !SymbolEqualityComparer.Default.Equals(
+                    slotNamed.OriginalDefinition,
+                    effNamed.OriginalDefinition
+                ) {
+                    return false
+                }
+            } else {
+                return false
+            }
+            slotPrefix = prefix
+            return true
+        }
+
+        private func TargetSlotAllowsOuterNil(
+            effectiveTargetType ITypeSymbol,
+            targetSymbol ISymbol,
+            value Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            slotPrefix string
+        ) bool {
+            if string.IsNullOrEmpty(slotPrefix) {
+                return !this.TargetWillRemainNonNullableReference(effectiveTargetType, targetSymbol, value)
+            }
+            if effectiveTargetType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                this.ObliviousContainerPositions(targetSymbol)?.Contains(slotPrefix) == true {
+                return true
+            }
+            if slotPrefix == "0" &&
+                targetSymbol is IMethodSymbol returningMethod &&
+                returningMethod.IsAsync &&
+                this.AwaitedReturnIsTainted(effectiveTargetType, returningMethod) {
+                return true
+            }
+            if slotPrefix == "0" &&
+                targetSymbol is IParameterSymbol paramsParam &&
+                IsVariadicCarrierParameter(paramsParam) {
+                return !this.TargetWillRemainNonNullableReference(effectiveTargetType, targetSymbol, value)
+            }
+            return false
+        }
+
+        private func ResolveTargetSlotTypeAtPosition(rootType ITypeSymbol?, position string) ITypeSymbol? {
+            if rootType == nil {
+                return nil
+            }
+            if string.IsNullOrEmpty(position) {
+                return rootType
+            }
+            var current ITypeSymbol? = rootType
+            for segment in position.Split('.') {
+                if !int32.TryParse(
+                    segment,
+                    System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var index
+                ) ||
+                    index < 0 {
+                    return nil
+                }
+                if current is IArrayTypeSymbol arrayType {
+                    if index != 0 {
+                        return nil
+                    }
+                    current = arrayType.ElementType
+                } else if current is INamedTypeSymbol namedType {
+                    let underlying = namedType.TupleUnderlyingType ?? namedType
+                    let args = FlatTypeArguments(underlying)
+                    if index >= args.Count {
+                        return nil
+                    }
+                    current = args[index]
+                } else {
+                    return nil
+                }
+            }
+            return current
         }
 
         private func IsExistingUnsafeAsBridge(expression GExpression?, expectedTarget GTypeReference) bool {

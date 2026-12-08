@@ -1080,7 +1080,15 @@ partial class CSharpToGSharpTranslator {
                 .CodeAnalysis
                 .NullableAnnotation
                 .Annotated ||
-                (targetSymbol != nil && this.ObliviousContainerPositions(targetSymbol)?.Contains("0") == true) ||
+                (
+                targetSymbol != nil && this.TryResolveTargetSlotPositionPrefix(
+                    expression,
+                    targetSymbol,
+                    targetNamed,
+                    out var slotPrefix
+                ) &&
+                    this.ObliviousContainerPositions(targetSymbol)?.Contains(JoinPosition(slotPrefix, "0")) == true
+            ) ||
                 (
                 expression.Parent is ArgumentSyntax arg &&
                     arg.Parent?.Parent is ExpressionSyntax call &&
