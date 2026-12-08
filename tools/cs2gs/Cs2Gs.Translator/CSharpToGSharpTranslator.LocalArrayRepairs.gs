@@ -1218,9 +1218,11 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
-        /// Zero-copy `Unsafe.As[[]T?](arg)` bridge when a normal-form (positional or
-        /// named) non-nullable-element `[]T` array is passed to a same-run `params`
-        /// parameter whose emitted element contract was widened to `...T?`.
+        /// Zero-copy `Unsafe.As[[]T?](arg)` bridge when a non-nullable-element 1D
+        /// reference array (`[]T`, e.g. `Environment.GetCommandLineArgs()`) is passed
+        /// by value to a same-run `params` or ordinary array parameter whose emitted
+        /// element contract was widened to `...T?` / `[]T?`. Preserves exact array
+        /// identity and in-place mutations.
         private func TryBridgePromotedParamsArrayArgument(
             argument ArgumentSyntax,
             targetType ITypeSymbol?,
@@ -1228,27 +1230,42 @@ partial class CSharpToGSharpTranslator {
             out bridged GExpression?
         ) bool {
             bridged = nil
-            if targetParameter == nil ||
-                !targetParameter.IsParams ||
+            if targetParameter == nil || targetParameter.RefKind != RefKind.None || !argument.RefKindKeyword.IsKind(
+                SyntaxKind.None
+            ) ||
                 targetType is not IArrayTypeSymbol{Rank: 1} paramsArray ||
                 !paramsArray.ElementType.IsReferenceType ||
+                paramsArray.ElementType.TypeKind == TypeKind.TypeParameter ||
+                paramsArray.ElementType.TypeKind == TypeKind.Error ||
                 this.TargetContractIsFrozenInMetadata(targetParameter) {
                 return false
             }
-            let paramsPromoted = this.ObliviousParamsElementIsPromoted(targetParameter) ||
-                this.IsParamsElementTaintedUnfrozen(targetParameter) || this.IsWidenedArrayElementStorage(
-                targetParameter,
-                "0"
-            )
-            if !paramsPromoted {
+            let targetPromoted = if targetParameter.IsParams {
+                this.ObliviousParamsElementIsPromoted(targetParameter) || this.IsParamsElementTaintedUnfrozen(
+                    targetParameter
+                ) ||
+                    this.IsWidenedArrayElementStorage(targetParameter, "0")
+            } else {
+                this.IsWidenedArrayElementStorage(targetParameter, "0")
+            }
+            if !targetPromoted {
                 return false
             }
             let unwrapped = Unparenthesize(argument.Expression)
             if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) || this.IsWithinExpressionTreeLambda(unwrapped) {
                 return false
             }
+            if unwrapped is InvocationExpressionSyntax emptyInv &&
+                this
+                .context
+                .GetSymbolInfo(emptyInv)
+                .Symbol is IMethodSymbol{Name: "Empty", ContainingType: {SpecialType: SpecialType.System_Array}} {
+                return false
+            }
             if this.context.GetTypeInfo(unwrapped).Type is not IArrayTypeSymbol{Rank: 1} argArray ||
-                !argArray.ElementType.IsReferenceType {
+                !argArray.ElementType.IsReferenceType ||
+                argArray.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                argArray.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
                 return false
             }
             let argPositions = this.ObliviousPositionsOf(
@@ -1277,12 +1294,25 @@ partial class CSharpToGSharpTranslator {
             if mappedElement == nil {
                 return false
             }
-            let translated = this.TranslateExpression(unwrapped)
+            let targetAllowsOuterNil = targetType.NullableAnnotation == Microsoft
+                .CodeAnalysis
+                .NullableAnnotation
+                .Annotated ||
+                this.ShouldPromoteToNullableReference(targetParameter)
+            let translated = if targetAllowsOuterNil {
+                this.TranslateExpression(unwrapped)
+            } else {
+                this.TranslateReceiverWithNullForgiveness(unwrapped)
+            }
             if translated == nil {
                 return false
             }
             let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, argument.GetLocation())
-            let nullableArrayRef = ArrayTypeReference(MakeNullable(mappedElement)!!, 1)
+            let nullableArrayRef GTypeReference = if targetAllowsOuterNil {
+                MakeNullable(ArrayTypeReference(MakeNullable(mappedElement)!!, 1))!!
+            } else {
+                ArrayTypeReference(MakeNullable(mappedElement)!!, 1)
+            }
             bridged = InvocationExpression(
                 MemberAccessExpression(unsafeReceiver, "As"),
                 []GExpression{translated},

@@ -1248,6 +1248,62 @@ namespace ParamsExtReadOnly6427
     }
 
     @Fact
+    func WidenedOrdinaryArrayParameter_CalledWithMetadataArray_BridgesZeroCopyAndPreservesMutation() {
+        const source = `using System;
+
+namespace OrdinaryMetaArray6427
+{
+    public static class Runner
+    {
+        private static string Missing() => null;
+
+        private static int F(string[] xs)
+        {
+            xs[0] = Missing();
+            return xs[0] == null ? xs.Length : -1;
+        }
+
+        private static bool MutateAndCheckIdentity(string[] xs, object original)
+        {
+            xs[0] = Missing();
+            return xs[0] == null && ReferenceEquals(xs, original);
+        }
+
+        public static string Run()
+        {
+            var directCount = F(Environment.GetCommandLineArgs());
+            var unmutated = Environment.GetCommandLineArgs();
+            var localCount = F(unmutated);
+            var arr = Environment.GetCommandLineArgs();
+            var sameIdentity = MutateAndCheckIdentity(arr, arr);
+            var mutatedVisible = arr[0] == null;
+            return (directCount >= 1) + "|" + (localCount >= 1) + "|" + sameIdentity + "|" + mutatedVisible;
+        }
+    }
+}
+`
+        let project = LoadProject(source, "OrdinaryMetaArray6427", NullableContextOptions.Disable, nil)
+        let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6427-ord-meta-array", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "OrdinaryMetaArray6427", fullApp, Array.Empty[string]())
+            let verified = IlVerifyRunner().Verify(appDll, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("True|True|True|True", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
     func CollectionExpressionConditionalArmWithNullableElementAndSpread_PreservesNullWithoutThrowing() {
         const source = `using System;
 

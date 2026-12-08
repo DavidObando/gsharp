@@ -593,6 +593,48 @@ partial class CSharpToGSharpTranslator {
                 if this.context.GetDeclaredSymbol(declarator) is ILocalSymbol storedLocal {
                     type = this.PromoteStoredValueContract(type, storedLocal)
                 }
+                if type is ArrayTypeReference{Rank: 1, ElementType: {IsNullable: true}} targetArrayType &&
+                    initializer != nil &&
+                    !(UnwrapTranslatedValue(initializer) is ArrayLiteralExpression) &&
+                    declarator.Initializer?.Value is {} initExpr &&
+                    Unparenthesize(initExpr) is {} unwrappedInit &&
+                    !IsNullOrDefaultLiteral(unwrappedInit) &&
+                    !this.IsWithinExpressionTreeLambda(unwrappedInit) &&
+                    !(
+                    unwrappedInit is ArrayCreationExpressionSyntax or
+                        ImplicitArrayCreationExpressionSyntax or
+                        CollectionExpressionSyntax
+                ) &&
+                    !(
+                    unwrappedInit is InvocationExpressionSyntax emptyInv &&
+                        this
+                        .context
+                        .GetSymbolInfo(emptyInv)
+                        .Symbol is IMethodSymbol{Name: "Empty", ContainingType: {SpecialType: SpecialType.System_Array}}
+                ) &&
+                    this.context.GetTypeInfo(unwrappedInit).Type is IArrayTypeSymbol{Rank: 1} initArr &&
+                    initArr.ElementType.IsReferenceType &&
+                    initArr.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    initArr.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    !this.ExpressionIsObliviousWidenedArray(unwrappedInit) {
+                    let initPositions = this.ObliviousPositionsOf(
+                        unwrappedInit,
+                        this.context.SemanticModel,
+                        this.ObliviousContainerFlowState()
+                    )
+                    if initPositions?.Nullable.Contains("0") != true && initPositions?.Platform.Contains("0") != true &&
+                        this
+                        .context
+                        .Compilation
+                        .GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe") is {} unsafeType {
+                        let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, initExpr.GetLocation())
+                        initializer = InvocationExpression(
+                            MemberAccessExpression(unsafeReceiver, "As"),
+                            []GExpression{initializer},
+                            []GTypeReference{targetArrayType}
+                        )
+                    }
+                }
                 this.RecordEmittedLocalNullability(
                     this.context.GetDeclaredSymbol(declarator) as ILocalSymbol,
                     type,
