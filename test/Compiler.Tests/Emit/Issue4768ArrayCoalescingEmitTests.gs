@@ -191,7 +191,7 @@ if !File.Exists(cliArgs[2]) {
         let payload = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(expected)).ToArray()
         Assert.Equal(4096, payload.Length)
         using let server = AnonymousPipeServerStream(PipeDirection.Out)
-        using let client = AnonymousPipeClientStream(PipeDirection.In, server.GetClientHandleAsString())
+        using let client = AnonymousPipeClientStream(PipeDirection.In, server.ClientSafePipeHandle)
         using let reader = StreamReader(client, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 4096)
         using let cts = CancellationTokenSource()
         let buffer = StringBuilder()
