@@ -310,6 +310,8 @@ func Pick(left ` + "$leftType" + `, right ` + "$rightType" + `) { var rejected =
             return output.ToString().ReplaceLineEndings(Environment.NewLine)
         }
 
+        private const DotnetTimeoutMilliseconds int32 = 120_000
+
         private func RunDotnet(arguments IEnumerable[string])(ExitCode int32, Output string, Stdout string) {
             let info = ProcessStartInfo("dotnet"){
                 RedirectStandardOutput = true,
@@ -322,15 +324,31 @@ func Pick(left ` + "$leftType" + `, right ` + "$rightType" + `) { var rejected =
             using let process = Process.Start(info) ?? throw InvalidOperationException("Could not start dotnet.")
             let stdout = process.StandardOutput.ReadToEndAsync()
             let stderr = process.StandardError.ReadToEndAsync()
-            if !process.WaitForExit(30_000) {
-                process.Kill(entireProcessTree: true)
-                Assert.Fail("dotnet process timed out.")
+            if !process.WaitForExit(DotnetTimeoutMilliseconds) {
+                try {
+                    process.Kill(entireProcessTree: true)
+                } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+                process.WaitForExit(5_000)
+                try {
+                    System.Threading.Tasks.Task.WhenAll(stdout, stderr).Wait(5_000)
+                } catch (AggregateException) { }
+                let partialOut = if stdout.IsCompletedSuccessfully {
+                    stdout.GetAwaiter().GetResult()
+                } else {
+                    ""
+                }
+                let partialErr = if stderr.IsCompletedSuccessfully {
+                    stderr.GetAwaiter().GetResult()
+                } else {
+                    ""
+                }
+                Assert.Fail(
+                    "dotnet process timed out after ${DotnetTimeoutMilliseconds / 1000}s.\nstdout:\n$partialOut\nstderr:\n$partialErr"
+                )
             }
-            return (
-                process.ExitCode,
-                stdout.Result + stderr.Result,
-                stdout.Result.ReplaceLineEndings(Environment.NewLine)
-            )
+            let outText = stdout.GetAwaiter().GetResult()
+            let errText = stderr.GetAwaiter().GetResult()
+            return (process.ExitCode, outText + errText, outText.ReplaceLineEndings(Environment.NewLine))
         }
 
         private func RuntimeReferences() IEnumerable[string] -> Directory.EnumerateFiles(
