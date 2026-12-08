@@ -631,15 +631,24 @@ partial class CSharpToGSharpTranslator {
                 if this.context.GetDeclaredSymbol(declarator) is ILocalSymbol storedLocal {
                     type = this.PromoteStoredValueContract(type, storedLocal)
                 }
-                if type is ArrayTypeReference{Rank: 1, ElementType: {IsNullable: true}} targetArrayType &&
+                if (
+                    type is ArrayTypeReference{Rank: 1, ElementType: {IsNullable: true}} ||
+                        (
+                        type is NamedTypeReference{TypeArguments: {Count: 1}} namedLocalType &&
+                            namedLocalType.TypeArguments[0].IsNullable
+                    )
+                ) &&
                     initializer != nil &&
                     declarator.Initializer?.Value is {} initExpr {
+                    let localTargetType ITypeSymbol? = (
+                        this.context.GetDeclaredSymbol(declarator) as ILocalSymbol
+                    )?.Type
                     initializer = this.TryBridgeNonNullMetadataArrayToWidenedArrayTarget(
                         initExpr,
                         initializer,
-                        nil,
-                        nil,
-                        emittedTargetArrayType: targetArrayType
+                        localTargetType,
+                        this.context.GetDeclaredSymbol(declarator),
+                        emittedTargetType: type
                     )
                 }
                 this.RecordEmittedLocalNullability(

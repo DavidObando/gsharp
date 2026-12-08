@@ -262,6 +262,13 @@ partial class CSharpToGSharpTranslator {
             if sink == nil {
                 return false
             }
+            if !producesScalarElement &&
+                expression.Parent is ArgumentSyntax &&
+                sink is IParameterSymbol paramSink &&
+                this.context.GetTypeInfo(expression).Type?.IsReferenceType == true &&
+                IsBridgeableOneArgReferenceSequenceInterface(paramSink.Type) {
+                return false
+            }
             if sink is ILocalSymbol localSink && IsImplicitlyTypedLocal(localSink) {
                 return false
             }
@@ -639,7 +646,10 @@ partial class CSharpToGSharpTranslator {
                     this.IsNullExcludingWhereOverNullableSequence(whereCandidate, out _)
             ) &&
                 (
-                this.ObliviousValuePositions(argExpr)?.Nullable.Contains("0") == true ||
+                this
+                    .ObliviousPositionsOf(argExpr, this.context.SemanticModel, this.ObliviousContainerFlowState())
+                    ?.Nullable
+                    .Contains("0") == true ||
                     (
                     this.context.GetSymbolInfo(argExpr).Symbol is {} argSymbol && this.ObliviousContainerPositions(
                         argSymbol
@@ -758,7 +768,10 @@ partial class CSharpToGSharpTranslator {
                     return true
                 }
             }
-            return this.ObliviousValuePositions(expr)?.Nullable.Contains("0") == true
+            return this
+                .ObliviousPositionsOf(expr, this.context.SemanticModel, this.ObliviousContainerFlowState())
+                ?.Nullable
+                .Contains("0") == true
         }
 
         private func IsNullExcludingWhereOverNullableSequence(
@@ -955,6 +968,26 @@ partial class CSharpToGSharpTranslator {
                 }
             }
 
+            private func IsBridgeableOneArgReferenceSequenceInterface(type ITypeSymbol?) bool {
+                if type is not INamedTypeSymbol{IsGenericType: true, TypeArguments: {Length: 1}} named {
+                    return false
+                }
+                let elem = named.TypeArguments[0]
+                if !elem.IsReferenceType ||
+                    elem.TypeKind == TypeKind.TypeParameter ||
+                    elem.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    return false
+                }
+                return switch named.OriginalDefinition.SpecialType {
+                    case SpecialType.System_Collections_Generic_IEnumerable_T: true
+                    case SpecialType.System_Collections_Generic_IReadOnlyCollection_T: true
+                    case SpecialType.System_Collections_Generic_IReadOnlyList_T: true
+                    case SpecialType.System_Collections_Generic_ICollection_T: true
+                    case SpecialType.System_Collections_Generic_IList_T: true
+                    default: false
+                }
+            }
+
             private func TryGetNonNullSequenceTargetElementType(
                 targetType ITypeSymbol,
                 out elementType ITypeSymbol?,
@@ -969,7 +1002,9 @@ partial class CSharpToGSharpTranslator {
                 if special == SpecialType.System_Collections_Generic_IEnumerable_T {
                     needsMaterializedArray = false
                 } else if special == SpecialType.System_Collections_Generic_IReadOnlyCollection_T ||
-                    special == SpecialType.System_Collections_Generic_IReadOnlyList_T {
+                    special == SpecialType.System_Collections_Generic_IReadOnlyList_T ||
+                    special == SpecialType.System_Collections_Generic_ICollection_T ||
+                    special == SpecialType.System_Collections_Generic_IList_T {
                     needsMaterializedArray = true
                 } else {
                     return false

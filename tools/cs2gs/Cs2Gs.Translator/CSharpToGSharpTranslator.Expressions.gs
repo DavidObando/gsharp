@@ -9866,7 +9866,7 @@ partial class CSharpToGSharpTranslator {
             translated GExpression?,
             targetType ITypeSymbol?,
             targetSymbol ISymbol?,
-            emittedTargetArrayType ArrayTypeReference? = nil
+            emittedTargetType GTypeReference? = nil
         ) GExpression? {
             if !this.IsObliviousCompilation() || value == nil || translated == nil {
                 return translated
@@ -9878,7 +9878,8 @@ partial class CSharpToGSharpTranslator {
             if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) || this.IsWithinExpressionTreeLambda(unwrapped) ||
                 unwrapped is Microsoft.CodeAnalysis.CSharp.Syntax.ArrayCreationExpressionSyntax or
                 ImplicitArrayCreationExpressionSyntax or
-                CollectionExpressionSyntax {
+                CollectionExpressionSyntax or
+                BaseObjectCreationExpressionSyntax {
                 return translated
             }
             if unwrapped is InvocationExpressionSyntax emptyInv &&
@@ -9888,13 +9889,7 @@ partial class CSharpToGSharpTranslator {
                 .Symbol is IMethodSymbol{Name: "Empty", ContainingType: {SpecialType: SpecialType.System_Array}} {
                 return translated
             }
-            if this.context.GetTypeInfo(unwrapped).Type is not IArrayTypeSymbol{Rank: 1} sourceArr ||
-                !sourceArr.ElementType.IsReferenceType ||
-                sourceArr.ElementNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                sourceArr.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                this.ExpressionIsObliviousWidenedArray(unwrapped) {
-                return translated
-            }
+            let sourceType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).Type
             let sourcePositions = this.ObliviousPositionsOf(
                 unwrapped,
                 this.context.SemanticModel,
@@ -9903,56 +9898,159 @@ partial class CSharpToGSharpTranslator {
             if sourcePositions?.Nullable.Contains("0") == true || sourcePositions?.Platform.Contains("0") == true {
                 return translated
             }
-            var targetArrayRef ArrayTypeReference? = emittedTargetArrayType
-            if targetArrayRef == nil {
-                if targetSymbol == nil ||
-                    targetType is not IArrayTypeSymbol{Rank: 1} targetArr ||
-                    !targetArr.ElementType.IsReferenceType ||
-                    targetArr.ElementType.TypeKind == TypeKind.TypeParameter ||
-                    targetArr.ElementType.TypeKind == TypeKind.Error ||
-                    this.TargetContractIsFrozenInMetadata(targetSymbol) || !this.IsWidenedArrayElementStorage(
-                    targetSymbol,
-                    "0"
-                ) {
-                    return translated
-                }
-                if this.ObliviousContainerPositions(targetSymbol) is {} targetPositions && targetPositions.Any(
-                    (p string) -> p.StartsWith("0.", StringComparison.Ordinal)
-                ) {
-                    return translated
-                }
-                let mappedElement GTypeReference? = this.typeMapper.Map(
-                    targetArr.ElementType.WithNullableAnnotation(
-                        Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
-                    ),
-                    this.context,
-                    value.GetLocation()
-                )
-                if mappedElement == nil {
-                    return translated
-                }
-                let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(targetType, targetSymbol, value)
-                targetArrayRef = ArrayTypeReference(MakeNullable(mappedElement)!!, 1){IsNullable = targetAllowsOuterNil}
-            }
-            if targetArrayRef == nil || targetArrayRef.Rank != 1 || !targetArrayRef.ElementType.IsNullable {
-                return translated
-            }
-            if IsExistingUnsafeAsArrayBridge(UnwrapTranslatedValue(translated), targetArrayRef) {
-                return translated
-            }
             let unsafeType = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
             if unsafeType == nil {
                 return translated
             }
-            let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, value.GetLocation())
-            return InvocationExpression(
-                MemberAccessExpression(unsafeReceiver, "As"),
-                []GExpression{translated},
-                []GTypeReference{targetArrayRef}
-            )
+            // Branch 1: 1D reference-element array (`[]T` -> `[]T?` / `[]?T?`).
+            if sourceType is IArrayTypeSymbol{Rank: 1} sourceArr &&
+                sourceArr.ElementType.IsReferenceType &&
+                sourceArr.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                sourceArr.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                !this.ExpressionIsObliviousWidenedArray(unwrapped) {
+                var targetArrayRef ArrayTypeReference? = emittedTargetType as ArrayTypeReference
+                if targetArrayRef == nil {
+                    if targetSymbol == nil ||
+                        targetType is not IArrayTypeSymbol{Rank: 1} targetArr ||
+                        !targetArr.ElementType.IsReferenceType ||
+                        targetArr.ElementType.TypeKind == TypeKind.TypeParameter ||
+                        targetArr.ElementType.TypeKind == TypeKind.Error ||
+                        this.TargetContractIsFrozenInMetadata(targetSymbol) || !this.IsWidenedArrayElementStorage(
+                        targetSymbol,
+                        "0"
+                    ) {
+                        return translated
+                    }
+                    if this.ObliviousContainerPositions(targetSymbol) is {} targetPositions && targetPositions.Any(
+                        (p string) -> p.StartsWith("0.", StringComparison.Ordinal)
+                    ) {
+                        return translated
+                    }
+                    let mappedElement GTypeReference? = this.typeMapper.Map(
+                        targetArr.ElementType.WithNullableAnnotation(
+                            Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
+                        ),
+                        this.context,
+                        value.GetLocation()
+                    )
+                    if mappedElement == nil {
+                        return translated
+                    }
+                    let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(
+                        targetType,
+                        targetSymbol,
+                        value
+                    )
+                    targetArrayRef = ArrayTypeReference(MakeNullable(mappedElement)!!, 1){
+                        IsNullable = targetAllowsOuterNil
+                    }
+                }
+                if targetArrayRef == nil || targetArrayRef.Rank != 1 || !targetArrayRef.ElementType.IsNullable {
+                    return translated
+                }
+                if IsExistingUnsafeAsBridge(UnwrapTranslatedValue(translated), targetArrayRef) {
+                    return translated
+                }
+                let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, value.GetLocation())
+                return InvocationExpression(
+                    MemberAccessExpression(unsafeReceiver, "As"),
+                    []GExpression{translated},
+                    []GTypeReference{targetArrayRef}
+                )
+            }
+            // Branch 2: 1-arg reference-type generic container (`List<T>` -> `List<T?>`,
+            // `IList<T>` -> `IList<T?>`, `ICollection<T>` -> `ICollection<T?>`, etc.).
+            if sourceType is INamedTypeSymbol{IsReferenceType: true, TypeArguments: {Length: 1}} sourceNamed &&
+                sourceNamed.TypeArguments[0].IsReferenceType &&
+                sourceNamed.TypeArguments[0].NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                var targetNamedRef NamedTypeReference? = emittedTargetType as NamedTypeReference
+                if targetNamedRef != nil {
+                    if targetNamedRef.TypeArguments.Count != 1 || !targetNamedRef.TypeArguments[0].IsNullable {
+                        return translated
+                    }
+                    if targetType is INamedTypeSymbol{IsReferenceType: true} explicitTargetNamed &&
+                        !SymbolEqualityComparer.Default.Equals(
+                        sourceNamed.OriginalDefinition,
+                        explicitTargetNamed.OriginalDefinition
+                    ) &&
+                        !sourceNamed.AllInterfaces.Any(
+                        (iface INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(
+                            iface.OriginalDefinition,
+                            explicitTargetNamed.OriginalDefinition
+                        )
+                    ) {
+                        return translated
+                    }
+                } else {
+                    if targetSymbol == nil ||
+                        targetType is not INamedTypeSymbol{
+                        IsReferenceType: true,
+                        TypeArguments: {Length: 1}
+                    } targetNamed ||
+                        !targetNamed.TypeArguments[0].IsReferenceType ||
+                        targetNamed.TypeArguments[0].TypeKind == TypeKind.TypeParameter ||
+                        targetNamed.TypeArguments[0].TypeKind == TypeKind.Error ||
+                        this.TargetContractIsFrozenInMetadata(targetSymbol) || this.ObliviousContainerPositions(
+                        targetSymbol
+                    )
+                        ?.Contains("0") != true {
+                        return translated
+                    }
+                    if !SymbolEqualityComparer.Default.Equals(
+                        sourceNamed.OriginalDefinition,
+                        targetNamed.OriginalDefinition
+                    ) &&
+                        !sourceNamed.AllInterfaces.Any(
+                        (iface INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(
+                            iface.OriginalDefinition,
+                            targetNamed.OriginalDefinition
+                        )
+                    ) {
+                        return translated
+                    }
+                    if this.ObliviousContainerPositions(targetSymbol) is {} targetPositions && targetPositions.Any(
+                        (p string) -> p.StartsWith("0.", StringComparison.Ordinal)
+                    ) {
+                        return translated
+                    }
+                    let widenedTargetNamed = targetNamed.OriginalDefinition.Construct(
+                        targetNamed.TypeArguments[0].WithNullableAnnotation(
+                            Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                        )
+                    )
+                    if this.typeMapper.Map(
+                        widenedTargetNamed,
+                        this.context,
+                        value.GetLocation()
+                    ) is not NamedTypeReference mappedNamed {
+                        return translated
+                    }
+                    let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(
+                        targetType,
+                        targetSymbol,
+                        value
+                    )
+                    targetNamedRef = if targetAllowsOuterNil {
+                        cast[NamedTypeReference](MakeNullable(mappedNamed)!!)
+                    } else {
+                        mappedNamed
+                    }
+                }
+                if targetNamedRef == nil ||
+                    IsExistingUnsafeAsBridge(UnwrapTranslatedValue(translated), targetNamedRef) {
+                    return translated
+                }
+                let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, value.GetLocation())
+                return InvocationExpression(
+                    MemberAccessExpression(unsafeReceiver, "As"),
+                    []GExpression{translated},
+                    []GTypeReference{targetNamedRef}
+                )
+            }
+            return translated
         }
 
-        private func IsExistingUnsafeAsArrayBridge(expression GExpression?, expectedTarget ArrayTypeReference) bool {
+        private func IsExistingUnsafeAsBridge(expression GExpression?, expectedTarget GTypeReference) bool {
             if expression is InvocationExpression{
                 Target: MemberAccessExpression{MemberName: "As", Target: {} receiver},
                 TypeArguments: {Count: 1} typeArgs
@@ -9960,10 +10058,20 @@ partial class CSharpToGSharpTranslator {
                 if !IsUnsafeTypeReceiverExpression(receiver) {
                     return false
                 }
-                return typeArgs[0] is ArrayTypeReference existingArr &&
-                    existingArr.Rank == expectedTarget.Rank &&
-                    existingArr.IsNullable == expectedTarget.IsNullable &&
-                    existingArr.ElementType.IsNullable == expectedTarget.ElementType.IsNullable
+                if expectedTarget is ArrayTypeReference expectedArr {
+                    return typeArgs[0] is ArrayTypeReference existingArr &&
+                        existingArr.Rank == expectedArr.Rank &&
+                        existingArr.IsNullable == expectedArr.IsNullable &&
+                        existingArr.ElementType.IsNullable == expectedArr.ElementType.IsNullable
+                }
+                if expectedTarget is NamedTypeReference expectedNamed {
+                    return typeArgs[0] is NamedTypeReference existingNamed &&
+                        existingNamed.Name == expectedNamed.Name &&
+                        existingNamed.IsNullable == expectedNamed.IsNullable &&
+                        existingNamed.TypeArguments.Count == 1 &&
+                        expectedNamed.TypeArguments.Count == 1 &&
+                        existingNamed.TypeArguments[0].IsNullable == expectedNamed.TypeArguments[0].IsNullable
+                }
             }
             return false
         }

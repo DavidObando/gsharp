@@ -4941,9 +4941,21 @@ partial class CSharpToGSharpTranslator {
                                     }
                                 }
                             }
+                            if parent is ArgumentSyntax &&
+                                pos == "0" &&
+                                currentType.IsReferenceType &&
+                                IsBridgeableOneArgReferenceSequenceInterface(boundParamType) {
+                                continue
+                            }
                             if this.StorageSinkRejectsPosition(outerParam, boundParamType, pos, model, flow) {
                                 return true
                             }
+                            continue
+                        }
+                        if parent is ArgumentSyntax &&
+                            pos == "0" &&
+                            currentType.IsReferenceType &&
+                            IsBridgeableOneArgReferenceSequenceInterface(boundParamType) {
                             continue
                         }
                         if this.StorageSinkRejectsPosition(outerParam, boundParamType, pos, model, flow) {
@@ -6236,10 +6248,18 @@ partial class CSharpToGSharpTranslator {
                 arrParam.Type is IArrayTypeSymbol{Rank: 1, ElementType: {IsReferenceType: true}} {
                 return arrParam
             }
+            // Only map a non-array indexer write to container position 0 when the
+            // bound indexer's own declared value type is that container's single
+            // reference type parameter (never assuming e.g. `Tagged<T>` with an
+            // unrelated `object? this[int]` stores `T`).
             if Unparenthesize(elementAccess.Expression) is {} receiver && model.GetSymbolInfo(receiver)
                 .Symbol is IParameterSymbol containerParam &&
                 containerParam.Type is INamedTypeSymbol{IsReferenceType: true, TypeArguments: {Length: 1}} namedType &&
-                namedType.TypeArguments[0].IsReferenceType {
+                namedType.TypeArguments[0].IsReferenceType &&
+                model.GetSymbolInfo(elementAccess).Symbol is IPropertySymbol{IsIndexer: true} indexer &&
+                indexer.OriginalDefinition.Type is ITypeParameterSymbol indexerTp &&
+                indexerTp.Ordinal == 0 &&
+                SymbolEqualityComparer.Default.Equals(indexerTp.ContainingType, namedType.OriginalDefinition) {
                 return containerParam
             }
             return nil
@@ -6380,7 +6400,7 @@ partial class CSharpToGSharpTranslator {
                                 srcNamed.TypeArguments[0].IsReferenceType
                         )
                     )
-                    if srcIsRefSingleElemContainer && IsCovariantOneArgReferenceSequence(destType) {
+                    if srcIsRefSingleElemContainer && IsBridgeableOneArgReferenceSequenceInterface(destType) {
                         covariantExemptArrays.Add(srcUnreduced)
                         continue
                     }

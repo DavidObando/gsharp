@@ -55,6 +55,23 @@ func Main() {
         Assert.True(output.Contains("GS0155", StringComparison.Ordinal), output)
     }
 
+    @Fact
+    func ConcurrentDictionary_GetOrAdd_InferredGenericMethodTypeArg_BindsLambdaAndRuns() {
+        const source = `package Issue6427.InferredInstance
+
+import System
+import System.Collections.Concurrent
+
+func Main() {
+    let dict = ConcurrentDictionary[string, int32]()
+    let value = dict.GetOrAdd("a", (key, n) -> key.Length + n, 2)
+    Console.WriteLine(value)
+}`
+        using let artifacts = Compile(source)
+        IlVerifier.Verify(artifacts.OutputPath)
+        Assert.Equal("3${Environment.NewLine}", Run(artifacts.OutputPath))
+    }
+
     private class CompilationArtifacts : IDisposable {
         init(directory string, outputPath string, exitCode int32, stdout string, stderr string) {
             this.Directory = directory
