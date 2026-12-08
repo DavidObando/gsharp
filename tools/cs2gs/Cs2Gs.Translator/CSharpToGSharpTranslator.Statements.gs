@@ -7368,7 +7368,29 @@ partial class CSharpToGSharpTranslator {
                 targetElement.TypeKind != TypeKind.Error &&
                 !SymbolEqualityComparer.Default.Equals(sourceElement, targetElement) &&
                 this.context.Compilation.ClassifyConversion(source, target).IsImplicit {
-                let targetRef GTypeReference? = this.typeMapper.Map(target, this.context, expression.GetLocation())
+                var effectiveTarget IArrayTypeSymbol = target
+                let sourceHasNullableElement = source.ElementNullableAnnotation == Microsoft
+                    .CodeAnalysis
+                    .NullableAnnotation
+                    .Annotated ||
+                    sourceElement.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                    (this.IsObliviousCompilation() && this.ExpressionIsObliviousWidenedArray(expression))
+                if sourceHasNullableElement &&
+                    target.ElementNullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    targetElement.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    effectiveTarget = this
+                        .context
+                        .Compilation
+                        .CreateArrayTypeSymbol(
+                        targetElement.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated),
+                        rank: 1
+                    )
+                }
+                let targetRef GTypeReference? = this.typeMapper.Map(
+                    effectiveTarget,
+                    this.context,
+                    expression.GetLocation()
+                )
                 return ConversionExpression(targetRef, translated, isCheckedReferenceCast: true)
             }
             return translated

@@ -3072,6 +3072,132 @@ namespace CallerOtherUnsafe6427
     }
 
     @Fact
+    func NullableStringArrayIntoWidenedIListOfObject_BridgesZeroCopyInCallAndStores() {
+        const source = `using System;
+using System.Collections.Generic;
+
+namespace CovariantIListObj6427
+{
+    public static class Runner
+    {
+        private static string F(IList<object> xs, object original)
+        {
+            xs[0] = null;
+            return xs.Count + ":" + (xs[0] == null ? "nil" : "ok") + ":" + object.ReferenceEquals(xs, original);
+        }
+
+        public static string Run()
+        {
+            string[] values = new string[] { null, "b" };
+            var r1 = F(values, values);
+            IList<object> list = values;
+            var r2 = F(list, values);
+            list = values;
+            list[0] = null;
+            var r3 = F(list, values);
+            return r1 + "|" + r2 + "|" + r3;
+        }
+    }
+}
+`
+        let project = LoadProject(source, "CovariantIListObj6427", NullableContextOptions.Disable, nil)
+        let printed = TranslateSingle(project, []CSharpCompilation{project.Compilation})
+        let workDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "issue-6427-covariant-ilist-obj",
+            Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(workDir)
+        try {
+            let fullApp = printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CovariantIListObj6427", fullApp, Array.Empty[string]())
+            let verified = IlVerifyRunner().Verify(appDll, Array.Empty[string]())
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("2:nil:True|2:nil:True|2:nil:True", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func MetadataNullableStringArrayIntoWidenedObjectArray_PreservesNullableElementsInCallAndStores() {
+        const externalSource = `#nullable enable
+namespace ExtNullableArrToObj6427
+{
+    public static class Api
+    {
+        public static string?[] Make() => new string?[] { null, "b" };
+    }
+}
+`
+        const appSource = `using System;
+using ExtNullableArrToObj6427;
+
+namespace CallerNullableArrToObj6427
+{
+    public static class Runner
+    {
+        private static string F(object[] xs)
+        {
+            xs[0] = null;
+            return xs.Length + ":" + (xs[0] == null ? "nil" : "ok");
+        }
+
+        public static string Run()
+        {
+            var r1 = F(Api.Make());
+            object[] items = Api.Make();
+            var r2 = F(items);
+            items = Api.Make();
+            items[0] = null;
+            var r3 = F(items);
+            return r1 + "|" + r2 + "|" + r3;
+        }
+    }
+}
+`
+        let extProject = LoadProject(externalSource, "ExtNullableArrToObj6427", NullableContextOptions.Enable, nil)
+        let extRef = EmitPeReference(extProject)
+        let appProject = LoadProject(
+            appSource,
+            "CallerNullableArrToObj6427",
+            NullableContextOptions.Disable,
+            []MetadataReference{extRef}
+        )
+
+        let siblings = []CSharpCompilation{extProject.Compilation, appProject.Compilation}
+        let extPrinted = TranslateSingle(extProject, siblings)
+        let appPrinted = TranslateSingle(appProject, siblings)
+
+        let workDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "issue-6427-nullable-arr-to-obj",
+            Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(workDir)
+        try {
+            let extDll = CompileLibrary(workDir, "ExtNullableArrToObj6427", extPrinted, Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "CallerNullableArrToObj6427", fullApp, []string{extDll})
+            let verified = IlVerifyRunner().Verify(appDll, []string{extDll})
+            Assert.True(verified.Status == IlVerifyStatus.Passed, verified.Output)
+            Assert.Empty(verified.Errors)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("2:nil|2:nil|2:nil", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
     func CollectionExpressionConditionalArmWithNullableElementAndSpread_PreservesNullWithoutThrowing() {
         const source = `using System;
 

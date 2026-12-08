@@ -1319,7 +1319,8 @@ partial class CSharpToGSharpTranslator {
                     this
                     .context
                     .GetSymbolInfo(emptyInv)
-                    .Symbol is IMethodSymbol{Name: "Empty", ContainingType: {SpecialType: SpecialType.System_Array}} {
+                    .Symbol is IMethodSymbol{Name: "Empty", ContainingType: {SpecialType: SpecialType.System_Array}} &&
+                    this.SourceAndTargetShareElementType(effectiveSourceType, targetType) {
                     return false
                 }
                 if effectiveSourceType is not IArrayTypeSymbol{Rank: 1} argArray ||
@@ -1381,7 +1382,7 @@ partial class CSharpToGSharpTranslator {
                 targetNamed.TypeArguments[0].TypeKind != TypeKind.Error &&
                 this.ObliviousContainerPositions(targetParameter)?.Contains("0") == true &&
                 !(
-                userConvOp == nil &&
+                userConvOp == nil && this.SourceAndTargetShareElementType(effectiveSourceType, targetType) &&
                     unwrapped is CollectionExpressionSyntax or
                     ArrayCreationExpressionSyntax or
                     ImplicitArrayCreationExpressionSyntax

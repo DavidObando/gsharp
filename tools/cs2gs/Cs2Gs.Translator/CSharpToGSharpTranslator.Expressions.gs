@@ -10063,6 +10063,34 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
+        private func SourceAndTargetShareElementType(sourceType ITypeSymbol?, targetType ITypeSymbol?) bool {
+            if sourceType == nil || targetType == nil {
+                return false
+            }
+            let targetElementType ITypeSymbol? = switch targetType {
+                case targetArr is IArrayTypeSymbol{Rank: 1}: targetArr.ElementType
+                case targetNamed is INamedTypeSymbol{TypeArguments: {Length: 1}} when HasSingleFlattenedTypeArgument(
+                    targetNamed
+                ): targetNamed.TypeArguments[0]
+                default: default(ITypeSymbol?)
+            }
+            if targetElementType == nil {
+                return false
+            }
+            if sourceType is IArrayTypeSymbol{Rank: 1} srcArr {
+                return SymbolEqualityComparer.Default.Equals(srcArr.ElementType, targetElementType)
+            }
+            if sourceType is INamedTypeSymbol srcNamed &&
+                targetType is INamedTypeSymbol{TypeArguments: {Length: 1}} targetNamed &&
+                HasSingleFlattenedTypeArgument(targetNamed) &&
+                this.TryProjectNamedTypeToTargetDefinition(srcNamed, targetNamed, out var projected, out _) &&
+                projected != nil &&
+                projected.TypeArguments.Length == 1 {
+                return SymbolEqualityComparer.Default.Equals(projected.TypeArguments[0], targetElementType)
+            }
+            return false
+        }
+
         private func SourceProjectedElementAlreadyNullableOrPlatform(
             unwrapped Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             sourceType ITypeSymbol?,
@@ -10070,6 +10098,14 @@ partial class CSharpToGSharpTranslator {
             checkObliviousPositions bool
         ) bool {
             if sourceType == nil || targetType == nil {
+                return false
+            }
+            // G# arrays and generic interfaces (`[]T`, `IList[T]`, `ICollection[T]`)
+            // are invariant in their element type, so a covariant CLR conversion
+            // (`string?[]` -> `object[]`, `[]string?` -> `IList[object?]`) still needs
+            // the target-shaped zero-copy bridge even when the source element is
+            // already nullable.
+            if !this.SourceAndTargetShareElementType(sourceType, targetType) {
                 return false
             }
             let srcPositions = if checkObliviousPositions {
@@ -10144,9 +10180,6 @@ partial class CSharpToGSharpTranslator {
             if !this.IsObliviousCompilation() || value == nil || translated == nil {
                 return translated
             }
-            if UnwrapTranslatedValue(translated) is ArrayLiteralExpression {
-                return translated
-            }
             let unwrapped = Unparenthesize(value)
             if unwrapped == nil || this.IsWithinExpressionTreeLambda(unwrapped) {
                 return translated
@@ -10173,24 +10206,29 @@ partial class CSharpToGSharpTranslator {
             if !directClrRefConv && userConvOp == nil {
                 return translated
             }
+            let effectiveSourceType ITypeSymbol = userConvOp?.ReturnType ?? sourceType
             if userConvOp == nil {
                 if IsNullOrDefaultLiteral(unwrapped) {
                     return translated
                 }
-                if unwrapped is Microsoft.CodeAnalysis.CSharp.Syntax.ArrayCreationExpressionSyntax or
-                    ImplicitArrayCreationExpressionSyntax or
-                    CollectionExpressionSyntax {
+                if this.SourceAndTargetShareElementType(effectiveSourceType, effectiveTargetType) &&
+                    (
+                    UnwrapTranslatedValue(translated) is ArrayLiteralExpression ||
+                        unwrapped is Microsoft.CodeAnalysis.CSharp.Syntax.ArrayCreationExpressionSyntax or
+                        ImplicitArrayCreationExpressionSyntax or
+                        CollectionExpressionSyntax
+                ) {
                     return translated
                 }
                 if unwrapped is InvocationExpressionSyntax emptyInv &&
                     this
                     .context
                     .GetSymbolInfo(emptyInv)
-                    .Symbol is IMethodSymbol{Name: "Empty", ContainingType: {SpecialType: SpecialType.System_Array}} {
+                    .Symbol is IMethodSymbol{Name: "Empty", ContainingType: {SpecialType: SpecialType.System_Array}} &&
+                    this.SourceAndTargetShareElementType(effectiveSourceType, effectiveTargetType) {
                     return translated
                 }
             }
-            let effectiveSourceType ITypeSymbol = userConvOp?.ReturnType ?? sourceType
             if this.SourceProjectedElementAlreadyNullableOrPlatform(
                 unwrapped,
                 effectiveSourceType,
@@ -10247,6 +10285,15 @@ partial class CSharpToGSharpTranslator {
                     return translated
                 }
                 if IsExistingUnsafeAsBridge(UnwrapTranslatedValue(translated), targetArrayRef) {
+                    return translated
+                }
+                if userConvOp == nil &&
+                    UnwrapTranslatedValue(translated) is ConversionExpression{TargetType: {} convTarget} &&
+                    string.Equals(
+                    GSharpPrinter.RenderTypeReference(convTarget),
+                    GSharpPrinter.RenderTypeReference(targetArrayRef),
+                    StringComparison.Ordinal
+                ) {
                     return translated
                 }
                 var operand = translated
