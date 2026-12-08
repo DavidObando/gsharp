@@ -702,18 +702,13 @@ open partial class Parser {
         return decl
     }
 
-    /// Issue #865 revision (ADR-0089): parses a `shared { … }` block on an
-    /// interface. Each member is a `func` (optionally `private`) and
-    /// becomes a static-virtual interface member — abstract when the body is
-    /// omitted, default when present (body-vs-no-body discriminator, mirroring
-    /// the instance DIM path). The parsed functions are appended to
-    /// [`methods`](paramref) with (cref:FunctionDeclarationSyntax.StaticModifier)
-    /// set to the `shared` keyword token, so the binder routes them into
-    /// `InterfaceSymbol.StaticMethods` /
-    /// `InterfaceSymbol.StaticPrivateMethods` via the existing
-    /// (cref:FunctionDeclarationSyntax.HasStaticModifier) check.
-    /// Non-`func` members are rejected with GS0330 (interface static state
-    /// is not supported).
+    /// Parses a `shared { … }` block on an interface (ADR-0089). Accepts
+    /// `func` (optionally `private`), `prop`, and `var`/`let`/`const`
+    /// members. Appends parsed methods to [`methods`](paramref) with
+    /// (cref:FunctionDeclarationSyntax.StaticModifier) set to the `shared`
+    /// keyword token so the binder routes them through
+    /// (cref:FunctionDeclarationSyntax.HasStaticModifier). Rejects unsupported
+    /// members (such as `init` blocks and `event` declarations) with GS0330.
     private func ParseInterfaceSharedBlock(
         methods ImmutableArray[FunctionDeclarationSyntax].Builder,
         properties ImmutableArray[PropertyDeclarationSyntax].Builder,
@@ -792,13 +787,10 @@ open partial class Parser {
                 // block declares a CLR static field on the interface TypeDef.
                 fields.Add(cast[FieldDeclarationSyntax](ParseFieldDeclaration().WithAnnotations(annotations)))
             } else {
-                // Only `func` (static-virtual) members, `prop` (static-virtual
-                // properties, ADR-0089/issue #1019) and `var`/`let`/`const`
-                // (interface static state, issue #1030) are allowed inside an
-                // interface shared block. Anything else (e.g. `event`) is
-                // rejected with GS0330. Report once at the member start, then
-                // skip the remainder of the offending declaration so the
-                // diagnostic isn't repeated per token.
+                // Interface `shared` blocks accept `func`, `prop`, `var`,
+                // `let`, and `const` members. Reject unsupported members (such
+                // as `init` blocks and `event` declarations) once at the
+                // member start with GS0330, then skip to the next member.
                 Diagnostics.ReportInterfaceSharedMemberMustBeFunc(Current.Location, interfaceName)
                 while Current.Kind != SyntaxKind.CloseBraceToken &&
                     Current.Kind != SyntaxKind.EndOfFileToken &&
