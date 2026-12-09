@@ -3140,7 +3140,12 @@ partial class CSharpToGSharpTranslator {
             if node is not AnonymousFunctionExpressionSyntax lambda {
                 return false
             }
-            if this.LambdaSinkReturnPositions(lambda).Contains("") {
+            let slotPos = if this.FindResultLambda(result) == lambda {
+                this.TuplePositionFromPath(this.GetLambdaResultTuplePath(result))
+            } else {
+                ""
+            }
+            if this.LambdaSinkReturnPositions(lambda).Contains(slotPos) {
                 return true
             }
             let isAsync = lambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword)
@@ -3178,14 +3183,15 @@ partial class CSharpToGSharpTranslator {
             }
             let invoke IMethodSymbol? = (delegateType as INamedTypeSymbol)?.DelegateInvokeMethod
             // An `async` lambda returns its task's result, position `0` of the result.
+            let effectivePos = if isAsync {
+                JoinPosition("0", slotPos)
+            } else {
+                slotPos
+            }
             return invoke != nil && !invoke.ReturnsVoid && this.CallSlotIsNullable(
                 call,
                 invoke.ReturnType,
-                if isAsync {
-                    "0"
-                } else {
-                    ""
-                }
+                effectivePos
             )
         }
 
@@ -4496,6 +4502,27 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                     }
+                    if !isAsync && call is InvocationExpressionSyntax invCall {
+                        let filteredSeeded = this.CollectNullFilteredLambdaResultPositions(invCall, result, model)
+                        if filteredSeeded != nil && !filteredSeeded.IsEmpty {
+                            let candidateFound = TypeParameterMap()
+                            Unify(invoke.ReturnType, StoredValueType(result, model), filteredSeeded, candidateFound)
+                            for kv in candidateFound {
+                                let candidateTp = kv.Key
+                                let candidatePos = kv.Value
+                                let safePositions = ObliviousPositionSet()
+                                for pos in candidatePos.Nullable {
+                                    if this.ResultSinkRejectsPromotion(call, candidateTp, pos, model, flow) {
+                                        continue
+                                    }
+                                    safePositions.Nullable.Add(pos)
+                                }
+                                if !safePositions.IsEmpty {
+                                    AddTypeParameterPositions(found, candidateTp, safePositions)
+                                }
+                            }
+                        }
+                    }
                     if addTopLevelFromCall {
                         let topOnly = ObliviousPositionSet()
                         topOnly.Nullable.Add("")
@@ -4551,6 +4578,111 @@ partial class CSharpToGSharpTranslator {
             } else if callOperation is IObjectCreationOperation creationOp &&
                 creationOp.Type is INamedTypeSymbol created {
                 RefineNamedTypeArgumentBindings(created, bindings)
+            }
+        }
+
+        // Issue #6450: seed promoted nullable scalar or tuple-element positions on
+        // a selector lambda result when a downstream LINQ predicate or projection
+        // filters or observes that exact position for null.
+        private func CollectNullFilteredLambdaResultPositions(
+            call InvocationExpressionSyntax,
+            result ExpressionSyntax,
+            model SemanticModel
+        ) ObliviousPositionSet? {
+            if model.Compilation is not CSharpCompilation csharp || model.GetNullableContext(result.SpanStart).HasFlag(
+                NullableContext.AnnotationsEnabled
+            ) {
+                return nil
+            }
+            let seeded = ObliviousPositionSet()
+            let tuplePath = List[int32]()
+            using let _ = this.context.UseSemanticModelFor(call.SyntaxTree, csharp)
+            this.CollectNullFilteredLambdaResultPositionsInto(call, result, model, tuplePath, "", seeded)
+            return if seeded.IsEmpty {
+                nil
+            } else {
+                seeded
+            }
+        }
+
+        private func CollectNullFilteredLambdaResultPositionsInto(
+            call InvocationExpressionSyntax,
+            expression ExpressionSyntax?,
+            model SemanticModel,
+            tuplePath List[int32],
+            positionPrefix string,
+            seeded ObliviousPositionSet
+        ) {
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped == nil {
+                return
+            }
+            if this.UserDefinedConversionOperator(unwrapped, model) == nil {
+                if unwrapped is ConditionalExpressionSyntax conditional {
+                    this.CollectNullFilteredLambdaResultPositionsInto(
+                        call,
+                        conditional.WhenTrue,
+                        model,
+                        tuplePath,
+                        positionPrefix,
+                        seeded
+                    )
+                    this.CollectNullFilteredLambdaResultPositionsInto(
+                        call,
+                        conditional.WhenFalse,
+                        model,
+                        tuplePath,
+                        positionPrefix,
+                        seeded
+                    )
+                    return
+                }
+                if unwrapped is SwitchExpressionSyntax switchExpression {
+                    for arm in switchExpression.Arms {
+                        this.CollectNullFilteredLambdaResultPositionsInto(
+                            call,
+                            arm.Expression,
+                            model,
+                            tuplePath,
+                            positionPrefix,
+                            seeded
+                        )
+                    }
+                    return
+                }
+                if unwrapped is TupleExpressionSyntax tuple {
+                    for var i = 0; i < tuple.Arguments.Count; i++ {
+                        tuplePath.Add(i)
+                        this.CollectNullFilteredLambdaResultPositionsInto(
+                            call,
+                            tuple.Arguments[i].Expression,
+                            model,
+                            tuplePath,
+                            JoinPosition(positionPrefix, TupleElementPosition(i)),
+                            seeded
+                        )
+                        tuplePath.RemoveAt(tuplePath.Count - 1)
+                    }
+                    return
+                }
+            }
+            if unwrapped is CastExpressionSyntax castExpr &&
+                model
+                .GetTypeInfo(castExpr)
+                .Type
+                ?.NullableAnnotation != Microsoft
+                .CodeAnalysis
+                .NullableAnnotation
+                .Annotated {
+                return
+            }
+            if this.ExpressionMayBeNullAtTopLevel(unwrapped, model, allowAmbientNullability: true) &&
+                this.LambdaResultFeedsNullFilteringInvocation(
+                call,
+                includeNullHelperPredicates: true,
+                tuplePath: tuplePath
+            ) {
+                seeded.Nullable.Add(positionPrefix)
             }
         }
 
@@ -4691,6 +4823,39 @@ partial class CSharpToGSharpTranslator {
         // Issue #6422: whether a fixed non-null consumer sink rejects promoting
         // [`typeParameter`](paramref) at [`position`](paramref) on [`call`](paramref).
         // Walks strictly upward in syntax without re-entering type-argument inference.
+        // Issue #6450: checks whether every promoted sequence-element position in
+        // [`currentPositions`](paramref) feeds a downstream null-filtering or
+        // null-observing LINQ invocation, including nested tuple-element paths.
+        private func CurrentPositionsFeedNullFilteringInvocation(
+            wholeInv InvocationExpressionSyntax,
+            currentType ITypeSymbol,
+            currentPositions HashSet[string]
+        ) bool {
+            if currentPositions.Count == 0 {
+                return false
+            }
+            for pos in currentPositions {
+                if pos == "0" {
+                    if !this.LambdaResultFeedsNullFilteringInvocation(wholeInv, includeNullHelperPredicates: true) {
+                        return false
+                    }
+                    continue
+                }
+                if pos.StartsWith("0.", System.StringComparison.Ordinal) &&
+                    PositionType(currentType, "0") is INamedTypeSymbol{IsTupleType: true} elemTuple &&
+                    TryTuplePathFromClrPosition(elemTuple, pos.Substring(2), out var tuplePath) &&
+                    this.LambdaResultFeedsNullFilteringInvocation(
+                    wholeInv,
+                    includeNullHelperPredicates: true,
+                    tuplePath: tuplePath
+                ) {
+                    continue
+                }
+                return false
+            }
+            return true
+        }
+
         private func ResultSinkRejectsPromotion(
             call SyntaxNode,
             typeParameter ITypeParameterSymbol,
@@ -4811,7 +4976,7 @@ partial class CSharpToGSharpTranslator {
                 if outerCall != nil && outerParam != nil {
                     if whole is InvocationExpressionSyntax wholeInv && model.Compilation is CSharpCompilation csharp {
                         using let _ = this.context.UseSemanticModelFor(wholeInv.SyntaxTree, csharp)
-                        if this.LambdaResultFeedsNullFilteringInvocation(wholeInv, includeNullHelperPredicates: true) {
+                        if this.CurrentPositionsFeedNullFilteringInvocation(wholeInv, currentType, currentPositions) {
                             return false
                         }
                     }
@@ -9973,6 +10138,54 @@ partial class CSharpToGSharpTranslator {
 
             // The zero-based element index of a tuple field in its containing tuple type,
             // or -1.
+            private func TryTuplePathFromClrPosition(
+                tupleType INamedTypeSymbol,
+                clrPosition string,
+                out tuplePath List[int32]
+            ) bool {
+                tuplePath = List[int32]()
+                if string.IsNullOrEmpty(clrPosition) {
+                    return false
+                }
+                let rawSegments = clrPosition.Split('.')
+                let segments = List[int32](rawSegments.Length)
+                for segment in rawSegments {
+                    if !int32.TryParse(
+                        segment,
+                        System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        out var parsed
+                    ) ||
+                        parsed < 0 {
+                        return false
+                    }
+                    segments.Add(parsed)
+                }
+                var current ITypeSymbol = tupleType
+                var cursor = 0
+                while cursor < segments.Count {
+                    if current is not INamedTypeSymbol{IsTupleType: true} currentTuple {
+                        return false
+                    }
+                    var elementIndex = 0
+                    while cursor < segments.Count && segments[cursor] == 7 {
+                        elementIndex += 7
+                        cursor++
+                    }
+                    if cursor >= segments.Count || segments[cursor] < 0 || segments[cursor] > 6 {
+                        return false
+                    }
+                    elementIndex += segments[cursor]
+                    cursor++
+                    if elementIndex >= currentTuple.TupleElements.Length {
+                        return false
+                    }
+                    tuplePath.Add(elementIndex)
+                    current = currentTuple.TupleElements[elementIndex].Type
+                }
+                return tuplePath.Count > 0
+            }
+
             private func TupleFieldIndex(field IFieldSymbol) int32 {
                 let tupleType = field.ContainingType
                 if tupleType == nil || !tupleType.IsTupleType {

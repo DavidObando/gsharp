@@ -529,6 +529,168 @@ partial class CSharpToGSharpTranslator {
             return sawNonNullConsumer
         }
 
+        // Issue #6450: bridges an oblivious reference-type sequence or 1D array
+        // whose tuple element has a promoted nullable reference field (e.g.
+        // `IEnumerable[(Name string?, Id int32)]`) into a fixed non-null target
+        // (`IEnumerable[(Name string, Id int32)]`) via zero-copy `Unsafe.As[Target]`.
+        // CLR erases reference-type nullability and tuple element names, so both
+        // types share identical runtime representation.
+        private func TryBridgeObliviousNullableTupleSequenceValue(
+            value ExpressionSyntax?,
+            alreadyTranslated GExpression?,
+            targetType ITypeSymbol?,
+            targetSymbol ISymbol?
+        ) GExpression? {
+            if value == nil || targetType == nil || !this.IsObliviousCompilation() || this.IsWithinExpressionTreeLambda(
+                value
+            ) ||
+                !targetType.IsReferenceType ||
+                (targetSymbol is ILocalSymbol localTarget && IsImplicitlyTypedLocal(localTarget)) ||
+                (targetSymbol is IParameterSymbol paramTarget && paramTarget.RefKind != RefKind.None) {
+                return nil
+            }
+            let targetTuple INamedTypeSymbol? = if targetType is INamedTypeSymbol{
+                IsReferenceType: true,
+                TypeArguments: {Length: 1}
+            } targetNamed &&
+                HasSingleFlattenedTypeArgument(targetNamed) &&
+                targetNamed.TypeArguments[0] is INamedTypeSymbol{IsTupleType: true} namedTuple {
+                namedTuple
+            } else if targetType is IArrayTypeSymbol{Rank: 1} targetArr &&
+                targetArr.ElementType is INamedTypeSymbol{IsTupleType: true} arrayTuple {
+                arrayTuple
+            } else {
+                default(INamedTypeSymbol?)
+            }
+            if targetTuple == nil {
+                return nil
+            }
+            let unwrapped = Unparenthesize(value)
+            if unwrapped == nil || IsNullOrDefaultLiteral(unwrapped) {
+                return nil
+            }
+            let argType ITypeSymbol? = this.context.GetTypeInfo(unwrapped).Type
+            if argType == nil ||
+                !argType.IsReferenceType ||
+                !this.IsIdentityOrImplicitClrReferenceConversionWithoutUserDefined(value, argType, targetType) {
+                return nil
+            }
+            let unsafeType = this.context.Compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.Unsafe")
+            if unsafeType == nil {
+                return nil
+            }
+            let srcNullable = HashSet[string](System.StringComparer.Ordinal)
+            if this.ObliviousPositionsOf(
+                unwrapped,
+                this.context.SemanticModel,
+                this.ObliviousContainerFlowState()
+            ) is {} exprPositions {
+                srcNullable.UnionWith(exprPositions.Nullable)
+            }
+            if this.context.GetSymbolInfo(unwrapped).Symbol is {} argSymbol && this.ObliviousContainerPositions(
+                argSymbol
+            ) is {} symbolPositions {
+                srcNullable.UnionWith(symbolPositions)
+            }
+            if srcNullable.Count == 0 {
+                return nil
+            }
+            let sinkPositions = this.SinkNullablePositions(value, targetType)
+            let slotPrefix = if targetSymbol != nil && this.TryResolveTargetSlotPositionPrefix(
+                value,
+                targetSymbol,
+                targetType,
+                out var resolvedPrefix
+            ) {
+                resolvedPrefix
+            } else {
+                ""
+            }
+            let targetPromotedPositions = if targetSymbol != nil {
+                this.ObliviousContainerPositions(targetSymbol)
+            } else {
+                default(HashSet[string]?)
+            }
+            var needsBridge = false
+            for pos in srcNullable {
+                if !pos.StartsWith("0.", System.StringComparison.Ordinal) {
+                    continue
+                }
+                let targetPosType ITypeSymbol? = PositionType(targetType, pos)
+                if targetPosType == nil ||
+                    !targetPosType.IsReferenceType ||
+                    targetPosType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    continue
+                }
+                if sinkPositions.Contains(pos) {
+                    continue
+                }
+                if targetSymbol != nil {
+                    let fullPos = JoinPosition(slotPrefix, pos)
+                    if targetPromotedPositions?.Contains(fullPos) == true {
+                        continue
+                    }
+                    if TryTuplePathFromClrPosition(targetTuple, pos.Substring(2), out var elemPath) {
+                        let taintPath = List[int32](elemPath.Count + 1){0}
+                        taintPath.AddRange(elemPath)
+                        if ObliviousNullabilityAnalyzer.IsTupleElementTainted(
+                            this.context.Compilation,
+                            targetSymbol,
+                            taintPath,
+                            this.context.SiblingCompilations
+                        ) {
+                            continue
+                        }
+                    }
+                }
+                needsBridge = true
+                break
+            }
+            if !needsBridge {
+                return nil
+            }
+            var mappedTarget GTypeReference? = this.typeMapper.Map(targetType, this.context, value.GetLocation())
+            if mappedTarget == nil {
+                return nil
+            }
+            if targetSymbol != nil && targetPromotedPositions != nil && targetPromotedPositions.Count > 0 {
+                let relativePromoted = HashSet[string](System.StringComparer.Ordinal)
+                if slotPrefix.Length == 0 {
+                    relativePromoted.UnionWith(targetPromotedPositions)
+                } else {
+                    SubtreeInto(targetPromotedPositions, slotPrefix, relativePromoted)
+                }
+                relativePromoted.Remove("")
+                if relativePromoted.Count > 0 {
+                    mappedTarget = PromoteNestedPositions(mappedTarget, targetType, relativePromoted, "")
+                }
+            }
+            let targetAllowsOuterNil = !this.TargetWillRemainNonNullableReference(targetType, targetSymbol, value)
+            let bridgeTargetRef GTypeReference = if targetAllowsOuterNil && !mappedTarget!!.IsNullable {
+                MakeNullable(mappedTarget)!!
+            } else {
+                mappedTarget!!
+            }
+            let rawExpr GExpression? = if alreadyTranslated != nil {
+                alreadyTranslated
+            } else if targetAllowsOuterNil {
+                this.TranslateExpression(value)
+            } else {
+                this.TranslateReceiverWithNullForgiveness(value)
+            }
+            if rawExpr == nil || IsExistingUnsafeAsBridge(UnwrapTranslatedValue(rawExpr), bridgeTargetRef) {
+                return nil
+            }
+            let unsafeReceiver = this.StaticQualifierReceiver(unsafeType, value.GetLocation())
+            let bridge = InvocationExpression(
+                MemberAccessExpression(unsafeReceiver, "As"),
+                []GExpression{rawExpr},
+                []GTypeReference{bridgeTargetRef}
+            )
+            this.state.SynthesizedUnsafeAsBridges.Add(bridge)
+            return bridge
+        }
+
         private func TryBridgeObliviousNullableSequenceArgument(
             argument ArgumentSyntax,
             targetType ITypeSymbol?,
@@ -545,8 +707,19 @@ partial class CSharpToGSharpTranslator {
                 this.IsWithinExpressionTreeLambda(argument.Expression) ||
                 targetType == nil ||
                 (targetParameter != nil && targetParameter.RefKind != RefKind.None) ||
-                !argument.RefKindKeyword.IsKind(SyntaxKind.None) ||
-                !TryGetNonNullSequenceTargetElementType(
+                !argument.RefKindKeyword.IsKind(SyntaxKind.None) {
+                return false
+            }
+            if this.TryBridgeObliviousNullableTupleSequenceValue(
+                argument.Expression,
+                nil,
+                targetType,
+                targetParameter
+            ) is {} tupleBridge {
+                translated = tupleBridge
+                return true
+            }
+            if !TryGetNonNullSequenceTargetElementType(
                 targetType,
                 out var targetElementType,
                 out var needsMaterializedArray

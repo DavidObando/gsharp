@@ -1435,13 +1435,153 @@ partial class CSharpToGSharpTranslator {
         /// @param declaredType The link's declared C# type.
         /// @param link The link's syntax.
         /// @returns True when the link needs a nil guard and a single read.
-        private func IsNullablePatternLink(declaredType ITypeSymbol?, link ExpressionSyntax) bool -> (
-            declaredType != nil &&
+        private func IsNullablePatternLink(declaredType ITypeSymbol?, link ExpressionSyntax) bool {
+            if declaredType != nil &&
                 declaredType.IsReferenceType == true &&
-                declaredType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-        ) ||
-            IsNullableValueType(declaredType) ||
-            this.IsGSharpNullableAnalyzerApiMember(this.context.GetSymbolInfo(link).Symbol)
+                declaredType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return true
+            }
+            if IsNullableValueType(declaredType) {
+                return true
+            }
+            let linkSymbol ISymbol? = this.context.GetSymbolInfo(link).Symbol
+            if this.IsGSharpNullableAnalyzerApiMember(linkSymbol) {
+                return true
+            }
+            if declaredType?.IsReferenceType == true {
+                if linkSymbol != nil && this.ShouldPromoteToNullableReference(linkSymbol) {
+                    return true
+                }
+                if this.ExtendedPatternLinkIsObliviousNullableTupleSlot(link) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func ExtendedPatternLinkIsObliviousNullableTupleSlot(link ExpressionSyntax) bool -> this
+            .ResolveExtendedPatternLinkObliviousPositions(link)?.Contains("") == true
+
+        private func MapExtendedPatternLinkStorageType(
+            link ExpressionSyntax,
+            declaredType ITypeSymbol,
+            location Location? = nil
+        ) GTypeReference? {
+            let linkPositions = this.ResolveExtendedPatternLinkObliviousPositions(link)
+            if linkPositions == nil || linkPositions.Count == 0 {
+                return nil
+            }
+            let nested = HashSet[string](linkPositions, System.StringComparer.Ordinal)
+            nested.Remove("")
+            if nested.Count == 0 {
+                return nil
+            }
+            let mapped GTypeReference? = this.typeMapper.Map(declaredType, this.context, location)
+            if mapped == nil {
+                return nil
+            }
+            return PromoteNestedPositions(mapped, declaredType, nested, "")
+        }
+
+        private func ResolveExtendedPatternLinkObliviousPositions(link ExpressionSyntax) HashSet[string]? {
+            let reverseIndices = List[int32]()
+            let linkSegments = this.CollectPatternMemberAccessChain(link)
+            for var i = linkSegments.Count - 1; i >= 0; i-- {
+                if this.context.GetSymbolInfo(linkSegments[i]).Symbol is not IFieldSymbol tupleField ||
+                    tupleField.ContainingType?.IsTupleType != true {
+                    return nil
+                }
+                let tupleIndex = TupleFieldIndex(tupleField)
+                if tupleIndex < 0 {
+                    return nil
+                }
+                reverseIndices.Add(tupleIndex)
+            }
+            if reverseIndices.Count == 0 {
+                return nil
+            }
+            var subject ExpressionSyntax? = nil
+            var current SyntaxNode? = link.FirstAncestorOrSelf[SubpatternSyntax]()?.Parent
+            while current != nil {
+                if current is SubpatternSyntax outerSub {
+                    if outerSub.Parent is PositionalPatternClauseSyntax positionalClause {
+                        let posIndex = positionalClause.Subpatterns.IndexOf(outerSub)
+                        if posIndex < 0 {
+                            return nil
+                        }
+                        reverseIndices.Add(posIndex)
+                    } else if outerSub.Parent is PropertyPatternClauseSyntax {
+                        let outerMember SyntaxNode? = outerSub.ExpressionColon?.Expression ?? outerSub.NameColon?.Name
+                        if outerMember == nil {
+                            return nil
+                        }
+                        let outerSegments = this.CollectPatternMemberAccessChain(outerMember)
+                        for var i = outerSegments.Count - 1; i >= 0; i-- {
+                            if this
+                                .context
+                                .GetSymbolInfo(outerSegments[i])
+                                .Symbol is not IFieldSymbol outerTupleField ||
+                                outerTupleField.ContainingType?.IsTupleType != true {
+                                return nil
+                            }
+                            let outerIndex = TupleFieldIndex(outerTupleField)
+                            if outerIndex < 0 {
+                                return nil
+                            }
+                            reverseIndices.Add(outerIndex)
+                        }
+                    }
+                    current = outerSub.Parent
+                    continue
+                }
+                if current is IsPatternExpressionSyntax isPattern {
+                    subject = isPattern.Expression
+                    break
+                }
+                if current is SwitchExpressionArmSyntax arm && arm.Parent is SwitchExpressionSyntax switchExpression {
+                    subject = switchExpression.GoverningExpression
+                    break
+                }
+                if current is CasePatternSwitchLabelSyntax label &&
+                    label.Parent is SwitchSectionSyntax section &&
+                    section.Parent is SwitchStatementSyntax switchStatement {
+                    subject = switchStatement.Expression
+                    break
+                }
+                if current is PatternSyntax ||
+                    current is PropertyPatternClauseSyntax ||
+                    current is PositionalPatternClauseSyntax {
+                    current = current.Parent
+                    continue
+                }
+                break
+            }
+            if subject == nil {
+                return nil
+            }
+            var position = ""
+            for var i = reverseIndices.Count - 1; i >= 0; i-- {
+                position = JoinPosition(position, TupleElementPosition(reverseIndices[i]))
+            }
+            let subjectPositions = HashSet[string](System.StringComparer.Ordinal)
+            if this.ObliviousValuePositions(subject) is {} valuePositions {
+                subjectPositions.UnionWith(valuePositions.Nullable)
+            }
+            if this.context.GetSymbolInfo(Unparenthesize(subject)).Symbol is {} subjectSymbol &&
+                this.ObliviousContainerPositions(subjectSymbol) is {} containerPositions {
+                subjectPositions.UnionWith(containerPositions)
+            }
+            if subjectPositions.Count == 0 {
+                return nil
+            }
+            let relative = HashSet[string](System.StringComparer.Ordinal)
+            SubtreeInto(subjectPositions, position, relative)
+            return if relative.Count > 0 {
+                relative
+            } else {
+                nil
+            }
+        }
 
         /// Issue #4356: the declared type of a property/field a pattern slot reads
         /// (a property subpattern's member, or a positional slot's matching
@@ -3518,7 +3658,12 @@ partial class CSharpToGSharpTranslator {
                     linkSymbol,
                     declaredType,
                     intermediateExprs[index].GetLocation(),
-                    index == 0 && isRootSubject
+                    index == 0 && isRootSubject,
+                    emittedStorageType: this.MapExtendedPatternLinkStorageType(
+                        intermediateExprs[index],
+                        declaredType,
+                        intermediateExprs[index].GetLocation()
+                    )
                 )
                 let cachedLink = IdentifierExpression(entry.Value)
                 if gsharpNullableLink {
@@ -3556,7 +3701,15 @@ partial class CSharpToGSharpTranslator {
             if (sharedPrefixes != nil || PatternIntroducesBinding(leafPattern)) &&
                 declarations != nil &&
                 declaredType != nil {
-                return this.StorePatternMemberOnce(link, declaredType, gsharpNullableLink, declarations, capture)
+                let emittedStorageType = this.MapExtendedPatternLinkStorageType(intermediateExprs[index], declaredType)
+                return this.StorePatternMemberOnce(
+                    link,
+                    declaredType,
+                    gsharpNullableLink,
+                    declarations,
+                    capture,
+                    emittedStorageType: emittedStorageType
+                )
             }
             return this.BindPatternMemberOnce(link, capture)
         }
@@ -6588,7 +6741,8 @@ partial class CSharpToGSharpTranslator {
             subpatternMember ISymbol,
             memberType ITypeSymbol,
             location Location,
-            isRootSubject bool
+            isRootSubject bool,
+            emittedStorageType GTypeReference? = nil
         )(ReceiverKey string, Member ISymbol, Flag string, Value string) {
             let cache = this.activeSwitchEvaluationCache!!
             let receiverKey = if isRootSubject {
@@ -6607,7 +6761,7 @@ partial class CSharpToGSharpTranslator {
             if entry.Member == nil {
                 let flagName = this.NewSpillName()
                 let valueName = this.NewSpillName()
-                var storageType = this.typeMapper.Map(memberType, this.context, location)
+                var storageType = emittedStorageType ?? this.typeMapper.Map(memberType, this.context, location)
                 if memberType.IsReferenceType {
                     storageType = MakeNullable(storageType)
                 }
