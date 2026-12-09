@@ -2184,11 +2184,7 @@ internal partial class ExpressionBinder {
                             break
                         }
                     }
-                } else if !unwrappedSlot.IsGenericParameter ||
-                    (
-                    unwrappedSlot.GenericParameterAttributes &
-                    GenericParameterAttributes.NotNullableValueTypeConstraint
-                ) != 0 {
+                } else if !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(unwrappedSlot) {
                     allDeferredShapesValid = false
                     break
                 }

@@ -589,9 +589,7 @@ class InterpolatedStringHandlerInfo {
                 targetParamType
             }
             if openCandidate.IsGenericParameter {
-                if (
-                    openCandidate.GenericParameterAttributes & GenericParameterAttributes.NotNullableValueTypeConstraint
-                ) != 0 {
+                if !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(openCandidate) {
                     return false
                 }
                 return target.IsSameAs(typeof(object)) || target.IsSameAs(typeof(Delegate)) || target.IsSameAs(
@@ -633,20 +631,28 @@ class InterpolatedStringHandlerInfo {
                     } else {
                         GenericParameterAttributes.None
                     }
-                    let slotOk = switch variance {
-                        case GenericParameterAttributes.Covariant: ClrOverloadResolution.ClassifyImplicit(
-                            targetArgs[k],
-                            candArgs[k]
-                        ) != ClrOverloadResolution
-                            .ImplicitConversionKind
-                            .None
-                        case GenericParameterAttributes.Contravariant: ClrOverloadResolution.ClassifyImplicit(
-                            candArgs[k],
-                            targetArgs[k]
-                        ) != ClrOverloadResolution
-                            .ImplicitConversionKind
-                            .None
-                        default: ClrTypeUtilities.AreSame(candArgs[k], targetArgs[k])
+                    let slotOk = if ClrTypeUtilities.AreSame(candArgs[k], targetArgs[k]) {
+                        true
+                    } else if ClrTypeUtilities.SafeIsValueType(candArgs[k]) || ClrTypeUtilities.SafeIsValueType(
+                        targetArgs[k]
+                    ) {
+                        false
+                    } else {
+                        switch variance {
+                            case GenericParameterAttributes.Covariant: ClrOverloadResolution.ClassifyImplicit(
+                                targetArgs[k],
+                                candArgs[k]
+                            ) != ClrOverloadResolution
+                                .ImplicitConversionKind
+                                .None
+                            case GenericParameterAttributes.Contravariant: ClrOverloadResolution.ClassifyImplicit(
+                                candArgs[k],
+                                targetArgs[k]
+                            ) != ClrOverloadResolution
+                                .ImplicitConversionKind
+                                .None
+                            default: false
+                        }
                     }
                     if !slotOk {
                         return false

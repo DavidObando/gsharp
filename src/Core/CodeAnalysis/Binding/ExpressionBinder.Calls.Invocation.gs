@@ -3577,7 +3577,7 @@ internal partial class ExpressionBinder {
             return true
         }
         let reachable = HashSet[int32]()
-        let deferredParamIndices = HashSet[int32]()
+        let deferredSourceIndices = HashSet[int32](deferredIndices)
         for idx in deferredIndices {
             var paramIndex = MapSourceArgumentToParameter(parameters, ce, idx, offset)
             if paramIndex >= parameters.Length && parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(
@@ -3588,7 +3588,6 @@ internal partial class ExpressionBinder {
             if paramIndex < 0 || paramIndex >= parameters.Length {
                 continue
             }
-            deferredParamIndices.Add(paramIndex)
             try {
                 var delegateType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
                 if ClrOverloadResolution.IsParamsArrayParameter(parameters[paramIndex]) &&
@@ -3607,12 +3606,15 @@ internal partial class ExpressionBinder {
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) { }
         }
         let nonLambdaReferenced = HashSet[int32]()
-        if offset == 1 && parameters.Length > 0 && !deferredParamIndices.Contains(0) {
+        if offset == 1 && parameters.Length > 0 {
             CollectMethodGenericParameterPositions(parameters[0].ParameterType, openMethod, nonLambdaReferenced)
         }
         for var srcIdx = 0; srcIdx < ce.Arguments.Count; srcIdx++ {
+            if deferredSourceIndices.Contains(srcIdx) {
+                continue
+            }
             let paramIndex = MapSourceArgumentToParameter(parameters, ce, srcIdx, offset)
-            if paramIndex >= 0 && paramIndex < parameters.Length && !deferredParamIndices.Contains(paramIndex) {
+            if paramIndex >= 0 && paramIndex < parameters.Length {
                 CollectMethodGenericParameterPositions(
                     parameters[paramIndex].ParameterType,
                     openMethod,
@@ -3620,8 +3622,7 @@ internal partial class ExpressionBinder {
                 )
             } else if paramIndex >= parameters.Length &&
                 parameters.Length > 0 &&
-                ClrOverloadResolution.IsParamsArrayParameter(parameters[parameters.Length - 1]) &&
-                !deferredParamIndices.Contains(parameters.Length - 1) {
+                ClrOverloadResolution.IsParamsArrayParameter(parameters[parameters.Length - 1]) {
                 CollectMethodGenericParameterPositions(
                     parameters[parameters.Length - 1].ParameterType,
                     openMethod,

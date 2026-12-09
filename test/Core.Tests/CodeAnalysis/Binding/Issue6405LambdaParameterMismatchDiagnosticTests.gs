@@ -2376,6 +2376,128 @@ func Main() {
         Assert.Empty(errors)
     }
 
+    @Fact
+    func Recovery_ExpandedParamsDelegateArrayWithInvalidTrailingSibling_PreservesGS0159WithoutGS0155() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R25ParamsDelegateSibling6405 {
+    public static class ParamsDelegateSiblingHost {
+        public static R Map<T, R>(T seed, params Func<T, R>[] funcs) => funcs[0](seed);
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R25ParamsDelegateSibling6405")
+        const gsSource = `import R25ParamsDelegateSibling6405
+
+func Main() {
+    let _ = ParamsDelegateSiblingHost.Map("hi", (n int32) -> n, 123)
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r25_params_delegate_invalid_sibling.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Contains(errors, (d Diagnostic) -> d.Id == "GS0159")
+        Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0156")
+    }
+
+    @Fact
+    func StaticExtension_OrdinaryInference_ConstrainedGenericSiblingPrunedInFavorOfValidOverload() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R25StaticExtConstrainedSibling6405 {
+    public sealed class Box<T> { }
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static int Pick<R>(R extra, Func<string, int> f) where R : IDisposable => 0;
+            public static int Pick<R>(R extra, Func<T, int> f) => 1;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r25-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R25StaticExtConstrainedSibling6405",
+                csSource
+            )
+            const gsSource = `import R25StaticExtConstrainedSibling6405
+
+class Item {
+    public prop V int32 -> 42
+}
+
+func Main() {
+    let n = Box[Item].Pick((x int32) -> true, y -> y.V)
+}
+`
+            let (errors, _, _) = BindWithModel(
+                gsSource,
+                "issue6405_r25_static_ext_constrained_sibling.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(errors)
+        } finally {
+            try {
+                Directory.Delete(dir, true)
+            } catch (Exception) { }
+        }
+    }
+
+    @Fact
+    func PartialInference_InterpolatedStringHandlerForwardingOpenDelegate_RejectsNumericWideningVariance() {
+        const csSource = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace R25HandlerNumericVariance6405 {
+    [InterpolatedStringHandler]
+    public ref struct FuncIntIntHandler {
+        public FuncIntIntHandler(int literalLength, int formattedCount, Func<int, int> f) { }
+        public void AppendLiteral(string s) { }
+        public void AppendFormatted(int value) { }
+    }
+
+    public static class HandlerNumericVarianceHost {
+        public static R Map<R>(
+            Func<long, R> f,
+            [InterpolatedStringHandlerArgument("f")] FuncIntIntHandler h,
+            params int[] items
+        ) => f(0);
+        public static R Map<R>(
+            Func<int, R> f,
+            [InterpolatedStringHandlerArgument("f")] FuncIntIntHandler h,
+            params int[] items
+        ) => f(0);
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R25HandlerNumericVariance6405")
+        const gsSource = `import R25HandlerNumericVariance6405
+
+func Main() {
+    let n = 42
+    let a = HandlerNumericVarianceHost.Map(x -> x + 1, "n=${n}", 1)
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r25_handler_numeric_variance.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(errors)
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],

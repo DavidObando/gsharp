@@ -4452,6 +4452,35 @@ internal shared class ClrOverloadResolution {
         out _
     )
 
+    internal func CanDelegateSatisfyGenericParameterConstraints(tp Type) bool {
+        if !tp.IsGenericParameter {
+            return false
+        }
+        try {
+            if (
+                tp.GenericParameterAttributes &
+                (
+                    GenericParameterAttributes.NotNullableValueTypeConstraint |
+                    GenericParameterAttributes.DefaultConstructorConstraint
+                )
+            ) != GenericParameterAttributes.None {
+                return false
+            }
+            for constraint in tp.GetGenericParameterConstraints() {
+                if constraint.IsGenericParameter {
+                    continue
+                }
+                if constraint.ContainsGenericParameters ||
+                    ClassifyImplicit(constraint, typeof(MulticastDelegate)) == ImplicitConversionKind.None {
+                    return false
+                }
+            }
+            return true
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return false
+        }
+    }
+
     internal func CanBindSingleParamsNormalForm(
         openMethod MethodInfo,
         paramsParameter ParameterInfo,
