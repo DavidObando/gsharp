@@ -2201,6 +2201,181 @@ func Main() {
         Assert.Empty(errors)
     }
 
+    @Fact
+    func Recovery_ExpandedParamsDelegateArray_ReturnOnlyTypeParameterReportsGS0155WithoutGS0159() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R24ParamsDelegateRecovery6405 {
+    public static class ParamsDelegateHost {
+        public static R Map<T, R>(T seed, params Func<T, R>[] funcs) => funcs[0](seed);
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R24ParamsDelegateRecovery6405")
+        const gsSource = `import R24ParamsDelegateRecovery6405
+
+func Main() {
+    let _ = ParamsDelegateHost.Map("hi", (n int32) -> n)
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r24_params_delegate_recovery.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Contains(errors, (d Diagnostic) -> d.Id == "GS0155")
+        Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0159")
+    }
+
+    @Fact
+    func StaticExtension_OrdinaryInference_UnresolvedGenericSiblingSlotWithTypedLambda_BindsCleanly() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R24StaticExtGenericSibling6405 {
+    public sealed class Box<T> { }
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static int Pick<R>(R extra, Func<T, int> f) => 0;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r24-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R24StaticExtGenericSibling6405",
+                csSource
+            )
+            const gsSource = `import R24StaticExtGenericSibling6405
+
+class Item {
+    public prop V int32 -> 42
+}
+
+func Main() {
+    let n = Box[Item].Pick((x int32) -> true, y -> y.V)
+}
+`
+            let (errors, _, _) = BindWithModel(
+                gsSource,
+                "issue6405_r24_static_ext_generic_sibling.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(errors)
+        } finally {
+            try {
+                Directory.Delete(dir, true)
+            } catch (Exception) { }
+        }
+    }
+
+    @Fact
+    func PartialInference_InterpolatedStringHandlerForwardingOpenGenericDelegateWithExpandedParams_BindsCleanly() {
+        const csSource = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace R24OpenForwardedDelegateParams6405 {
+    [InterpolatedStringHandler]
+    public ref struct FuncStringIntHandler {
+        public FuncStringIntHandler(int literalLength, int formattedCount, Func<string, int> f) { }
+        public void AppendLiteral(string s) { }
+        public void AppendFormatted(int value) { }
+    }
+
+    [InterpolatedStringHandler]
+    public ref struct FuncIntIntHandler {
+        public FuncIntIntHandler(int literalLength, int formattedCount, Func<int, int> f) { }
+        public void AppendLiteral(string s) { }
+        public void AppendFormatted(int value) { }
+    }
+
+    public static class OpenForwardParamsHost {
+        public static R Map<R>(
+            Func<string, R> f,
+            [InterpolatedStringHandlerArgument("f")] FuncStringIntHandler h,
+            params int[] items
+        ) => f("");
+        public static R Map<R>(
+            Func<int, R> f,
+            [InterpolatedStringHandlerArgument("f")] FuncStringIntHandler h,
+            params int[] items
+        ) => f(0);
+
+        public static R MapBad<R>(
+            Func<string, R> f,
+            [InterpolatedStringHandlerArgument("f")] FuncIntIntHandler h,
+            params int[] items
+        ) => f("");
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R24OpenForwardedDelegateParams6405")
+        const gsGood = `import R24OpenForwardedDelegateParams6405
+
+func Main() {
+    let n = 42
+    let a = OpenForwardParamsHost.Map(s -> s.Length, "n=${n}", 1)
+}
+`
+        let (goodErrors, _, _) = BindWithModel(
+            gsGood,
+            "issue6405_r24_open_forward_params_good.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(goodErrors)
+
+        const gsBad = `import R24OpenForwardedDelegateParams6405
+
+func Main() {
+    let n = 42
+    let _ = OpenForwardParamsHost.MapBad((x int32) -> x, "n=${n}", 1)
+}
+`
+        let (badErrors, _, _) = BindWithModel(
+            gsBad,
+            "issue6405_r24_open_forward_params_bad.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Contains(badErrors, (d Diagnostic) -> d.Id == "GS0159")
+        Assert.DoesNotContain(badErrors, (d Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0156")
+    }
+
+    @Fact
+    func PartialInference_ParamsClassConstraintWithValueArray_RetriesExpandedForm() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R24ParamsClassConstraint6405 {
+    public static class ParamsClassHost {
+        public static R MapClass<T, R>(Func<T, R> f, params T[] items) where T : class => f(items[0]);
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R24ParamsClassConstraint6405")
+        const gsSource = `import R24ParamsClassConstraint6405
+
+func Main() {
+    let n = ParamsClassHost.MapClass(x -> x.Length, []int32{1, 2})
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r24_params_class_constraint.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(errors)
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],

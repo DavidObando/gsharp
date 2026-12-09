@@ -2184,8 +2184,7 @@ internal partial class ExpressionBinder {
                             break
                         }
                     }
-                } else if collectedTargets == nil ||
-                    !unwrappedSlot.IsGenericParameter ||
+                } else if !unwrappedSlot.IsGenericParameter ||
                     (
                     unwrappedSlot.GenericParameterAttributes &
                     GenericParameterAttributes.NotNullableValueTypeConstraint

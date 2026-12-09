@@ -176,7 +176,8 @@ class InterpolatedStringHandlerInfo {
             parameterMapping ImmutableArray[int32],
             handlerSourceIndex int32,
             argument BoundExpression,
-            resolveParameterClrType((int32) -> Type?)? = nil
+            resolveParameterClrType((int32) -> Type?)? = nil,
+            allowOpenDeferredLambdaPlaceholder bool = false
         ) bool {
             let peeled = if handlerClrType is {IsByRef: true} byRef {
                 byRef.GetElementType()
@@ -214,7 +215,8 @@ class InterpolatedStringHandlerInfo {
                     parts,
                     out _,
                     allowDeferredLambdaPlaceholder: true,
-                    resolveParameterClrType: resolveParameterClrType
+                    resolveParameterClrType: resolveParameterClrType,
+                    allowOpenDeferredLambdaPlaceholder: allowOpenDeferredLambdaPlaceholder
                 ) != nil
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
                 return false
@@ -294,7 +296,8 @@ class InterpolatedStringHandlerInfo {
             parts ImmutableArray[BoundInterpolatedStringPart],
             out failure string?,
             allowDeferredLambdaPlaceholder bool = false,
-            resolveParameterClrType((int32) -> Type?)? = nil
+            resolveParameterClrType((int32) -> Type?)? = nil,
+            allowOpenDeferredLambdaPlaceholder bool = false
         ) InterpolatedStringHandlerInfo? {
             failure = nil
             // Issue #377 sub-item 1: a `[InterpolatedStringHandler]` parameter
@@ -367,7 +370,8 @@ class InterpolatedStringHandlerInfo {
                 forwardedRefKinds.ToImmutable(),
                 out var hasOutBool,
                 forwardedParamTypes: forwardedParamTypes.ToImmutable(),
-                allowDeferredLambdaPlaceholder: allowDeferredLambdaPlaceholder
+                allowDeferredLambdaPlaceholder: allowDeferredLambdaPlaceholder,
+                allowOpenDeferredLambdaPlaceholder: allowOpenDeferredLambdaPlaceholder
             )
             if constructor == nil {
                 failure = "'${peeled.Name}' has no interpolated-string-handler constructor matching the forwarded arguments"
@@ -578,13 +582,90 @@ class InterpolatedStringHandlerInfo {
             return true
         }
 
+        private func CanOpenDeferredLambdaParamMatchTarget(openCandidate Type, targetParamType Type) bool {
+            let target = if targetParamType.IsByRef {
+                targetParamType.GetElementType() ?? targetParamType
+            } else {
+                targetParamType
+            }
+            if openCandidate.IsGenericParameter {
+                if (
+                    openCandidate.GenericParameterAttributes & GenericParameterAttributes.NotNullableValueTypeConstraint
+                ) != 0 {
+                    return false
+                }
+                return target.IsSameAs(typeof(object)) || target.IsSameAs(typeof(Delegate)) || target.IsSameAs(
+                    typeof(MulticastDelegate)
+                ) ||
+                    target.GetMethodSafe("Invoke") != nil || MemberLookup.TryGetExpressionTreeDelegateType(
+                    target,
+                    out _
+                )
+            }
+            if MemberLookup.TryGetExpressionTreeDelegateType(openCandidate, out var openExprDel) && openExprDel != nil {
+                if MemberLookup.TryGetExpressionTreeDelegateType(target, out var targetExprDel) &&
+                    targetExprDel != nil {
+                    return CanOpenDeferredLambdaParamMatchTarget(openExprDel, targetExprDel)
+                }
+                return false
+            }
+            if !openCandidate.IsGenericType || !target.IsGenericType || openCandidate.GetMethodSafe("Invoke") == nil {
+                return false
+            }
+            try {
+                let openDef = openCandidate.GetGenericTypeDefinition()
+                let targetDef = target.GetGenericTypeDefinition()
+                if !ClrTypeUtilities.AreSame(openDef, targetDef) {
+                    return false
+                }
+                let openDefParams = openDef.GetGenericArguments()
+                let candArgs = openCandidate.GetGenericArguments()
+                let targetArgs = target.GetGenericArguments()
+                if candArgs.Length != targetArgs.Length {
+                    return false
+                }
+                for var k = 0; k < candArgs.Length; k++ {
+                    if candArgs[k].IsGenericParameter || candArgs[k].ContainsGenericParameters {
+                        continue
+                    }
+                    let variance = if k < openDefParams.Length {
+                        openDefParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                    } else {
+                        GenericParameterAttributes.None
+                    }
+                    let slotOk = switch variance {
+                        case GenericParameterAttributes.Covariant: ClrOverloadResolution.ClassifyImplicit(
+                            targetArgs[k],
+                            candArgs[k]
+                        ) != ClrOverloadResolution
+                            .ImplicitConversionKind
+                            .None
+                        case GenericParameterAttributes.Contravariant: ClrOverloadResolution.ClassifyImplicit(
+                            candArgs[k],
+                            targetArgs[k]
+                        ) != ClrOverloadResolution
+                            .ImplicitConversionKind
+                            .None
+                        default: ClrTypeUtilities.AreSame(candArgs[k], targetArgs[k])
+                    }
+                    if !slotOk {
+                        return false
+                    }
+                }
+                return true
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                return false
+            }
+        }
+
         private func SelectConstructor(
             handlerClrType Type,
             forwardedArgs ImmutableArray[BoundExpression],
             forwardedRefKinds ImmutableArray[RefKind],
             out hasOutBool bool,
             forwardedParamTypes ImmutableArray[Type?] = default(ImmutableArray[Type?]),
-            allowDeferredLambdaPlaceholder bool = false
+            allowDeferredLambdaPlaceholder bool = false,
+            allowOpenDeferredLambdaPlaceholder bool = false
         ) ConstructorInfo? {
             hasOutBool = false
             var match ConstructorInfo? = nil
@@ -638,8 +719,13 @@ class InterpolatedStringHandlerInfo {
                         ) == ClrOverloadResolution
                             .ImplicitConversionKind
                             .None {
-                            ok = false
-                            break
+                            if !allowOpenDeferredLambdaPlaceholder ||
+                                effectiveCandidate == nil ||
+                                !effectiveCandidate.ContainsGenericParameters ||
+                                !CanOpenDeferredLambdaParamMatchTarget(effectiveCandidate, paramType) {
+                                ok = false
+                                break
+                            }
                         }
                         continue
                     }
