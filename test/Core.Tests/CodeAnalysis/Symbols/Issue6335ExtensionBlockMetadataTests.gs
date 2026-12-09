@@ -1318,6 +1318,160 @@ func Probe() {
         }
     }
 
+    @Fact
+    func Issue6388_R17_LookupMembers_ContravariantOpenGenericSupertype_AndCovariantBoundArray() {
+        let dir = CreateWorkDir("r17_contra_array")
+        try {
+            let libSrc = `#nullable enable
+using System.Collections.Generic;
+
+namespace ExtContraArr17;
+
+public interface ICons17<in A> { }
+public sealed class ClrStrCons17 : ICons17<string> { }
+public interface IProd17<out A, out B> { }
+public interface IWrap17<T, W> { }
+
+public static class ContraArrExt17
+{
+    extension<T, U>(T c) where T : ICons17<List<U>>
+    {
+        public U this[U key] => key;
+    }
+
+    extension<T, W, U>(IWrap17<T, W> w) where T : IProd17<W, U>
+    {
+        public U this[U key, int tag] => key;
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtContraArr17", libSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            const source = `package main
+import ExtContraArr17
+
+class MyGsItem17 { }
+class GsStrCons17 : ICons17[string] { }
+class GsCustomCons17 : ICons17[MyGsItem17] { }
+class GsObjCons17 : ICons17[object] { }
+
+func Probe() {
+    let s = GsStrCons17()
+    let c = GsCustomCons17()
+    let o = GsObjCons17()
+    let _ = s
+    let _ = c
+    let _ = o
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "ContraArr17.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("let _ = s", StringComparison.Ordinal)
+            let gsStrType = Assert.IsType[StructSymbol](Assert.Single(model.LookupSymbols(offset, "GsStrCons17")))
+            let gsCustomType = Assert.IsType[StructSymbol](Assert.Single(model.LookupSymbols(offset, "GsCustomCons17")))
+            let gsObjType = Assert.IsType[StructSymbol](Assert.Single(model.LookupSymbols(offset, "GsObjCons17")))
+
+            let LookupCount = func (sym TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+
+            Assert.True(resolver.TryResolveType("ExtContraArr17.ICons17`1", out var openCons17))
+            Assert.True(resolver.TryResolveType("ExtContraArr17.ClrStrCons17", out var clrStrCons17))
+            Assert.True(resolver.TryResolveType("ExtContraArr17.IProd17`2", out var openProd17))
+            Assert.True(resolver.TryResolveType("ExtContraArr17.IWrap17`2", out var openWrap17))
+            Assert.True(resolver.TryResolveType("System.Collections.Generic.IEnumerable`1", out var openEnum))
+            Assert.True(resolver.TryResolveType("System.Collections.Generic.IDictionary`2", out var openDict))
+            let strClr = resolver.GetCoreType("System.String")
+            let objClr = resolver.GetCoreType("System.Object")
+            let intClr = resolver.GetCoreType("System.Int32")
+
+            // 1. Contravariant `ICons17<List<U>>`: rejects sealed `string` and unrelated `IDictionary<string, int>`,
+            // accepts `object` and `IEnumerable<object>`.
+            let consStr = ImportedTypeSymbol.GetConstructed(
+                openCons17.MakeGenericType([]Type{strClr}),
+                openCons17,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+            )
+            let consObj = ImportedTypeSymbol.GetConstructed(
+                openCons17.MakeGenericType([]Type{objClr}),
+                openCons17,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Object)
+            )
+            let enumObjClr = openEnum.MakeGenericType([]Type{objClr})
+            let enumObjSym = ImportedTypeSymbol.GetConstructed(
+                enumObjClr,
+                openEnum,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Object)
+            )
+            let consEnumObj = ImportedTypeSymbol.GetConstructed(
+                openCons17.MakeGenericType([]Type{enumObjClr}),
+                openCons17,
+                ImmutableArray.Create[TypeSymbol](enumObjSym)
+            )
+            let dictClr = openDict.MakeGenericType([]Type{strClr, intClr})
+            let dictSym = ImportedTypeSymbol.GetConstructed(
+                dictClr,
+                openDict,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32)
+            )
+            let consDict = ImportedTypeSymbol.GetConstructed(
+                openCons17.MakeGenericType([]Type{dictClr}),
+                openCons17,
+                ImmutableArray.Create[TypeSymbol](dictSym)
+            )
+            let clrStrConsSym = ImportedTypeSymbol.GetWithoutNullability(
+                clrStrCons17,
+                NullabilityFreeReason.TypeStructure
+            )
+            Assert.Equal(0, LookupCount(clrStrConsSym, 1))
+            Assert.Equal(0, LookupCount(gsCustomType, 1))
+            Assert.Equal(0, LookupCount(gsStrType, 1))
+            Assert.Equal(1, LookupCount(gsObjType, 1))
+            Assert.Equal(0, LookupCount(consStr, 1))
+            Assert.Equal(0, LookupCount(consDict, 1))
+            Assert.Equal(1, LookupCount(consObj, 1))
+            Assert.Equal(1, LookupCount(consEnumObj, 1))
+
+            // 2. Covariant bound array `IProd17<W, U>` with `W = []object` and open `U`:
+            // accepts `IProd17<[]string, int>`, rejects `IProd17<[]string?, int>` (element nullability mismatch).
+            let strArrClr = strClr.MakeArrayType()
+            let objArrClr = objClr.MakeArrayType()
+            let prodStrArr = ImportedTypeSymbol.GetConstructed(
+                openProd17.MakeGenericType([]Type{strArrClr, intClr}),
+                openProd17,
+                ImmutableArray.Create[TypeSymbol](SliceTypeSymbol.Get(TypeSymbol.String), TypeSymbol.Int32)
+            )
+            let prodNullStrArr = ImportedTypeSymbol.GetConstructed(
+                openProd17.MakeGenericType([]Type{strArrClr, intClr}),
+                openProd17,
+                ImmutableArray.Create[TypeSymbol](
+                    SliceTypeSymbol.Get(NullableTypeSymbol.Get(TypeSymbol.String)),
+                    TypeSymbol.Int32
+                )
+            )
+            let objArrSym = SliceTypeSymbol.Get(TypeSymbol.Object)
+            let wrapOk = ImportedTypeSymbol.GetConstructed(
+                openWrap17.MakeGenericType([]Type{openProd17.MakeGenericType([]Type{strArrClr, intClr}), objArrClr}),
+                openWrap17,
+                ImmutableArray.Create[TypeSymbol](prodStrArr, objArrSym)
+            )
+            let wrapBadNull = ImportedTypeSymbol.GetConstructed(
+                openWrap17.MakeGenericType([]Type{openProd17.MakeGenericType([]Type{strArrClr, intClr}), objArrClr}),
+                openWrap17,
+                ImmutableArray.Create[TypeSymbol](prodNullStrArr, objArrSym)
+            )
+            Assert.Equal(1, LookupCount(wrapOk, 2))
+            Assert.Equal(0, LookupCount(wrapBadNull, 2))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

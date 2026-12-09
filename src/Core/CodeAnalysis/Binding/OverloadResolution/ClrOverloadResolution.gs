@@ -10438,12 +10438,157 @@ internal shared class ClrOverloadResolution {
                 )
             }
             if variance == GenericParameterAttributes.Contravariant {
-                return ClrTypeUtilities.IsReferenceTypeForVariance(rawExpectedArg) &&
-                    IsReferenceTypeSymbolForVariance(bareActual, bareActualClr)
+                if !ClrTypeUtilities.IsReferenceTypeForVariance(rawExpectedArg) ||
+                    !IsReferenceTypeSymbolForVariance(bareActual, bareActualClr) {
+                    return false
+                }
+                return CanOpenGenericBeAssignableToContravariantTarget(
+                    rawExpectedArg,
+                    bareActual,
+                    bareActualClr,
+                    typeParams,
+                    typeArgs,
+                    typeArgSymbols,
+                    annotatedExpectedArg
+                )
             }
             return false
         }
         return true
+    }
+
+    /// Issue #6388: checks whether some instantiation of open generic `rawExpectedArg` (e.g. `List<U>`)
+    /// can be assignable to contravariant target `bareActual` (rejecting impossible sealed/unrelated targets
+    /// such as `IConsumer<string>` vs `where T : IConsumer<List<U>>`, while accepting `object`, base classes,
+    /// and implemented interfaces such as `IEnumerable<object>` or `IList<int>`).
+    private func CanOpenGenericBeAssignableToContravariantTarget(
+        rawExpectedArg Type,
+        bareActual TypeSymbol,
+        bareActualClr Type?,
+        typeParams[]Type,
+        typeArgs[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?],
+        annotatedExpectedArg TypeSymbol?
+    ) bool {
+        if bareActualClr != nil && string.Equals(bareActualClr.FullName, "System.Object", StringComparison.Ordinal) {
+            return true
+        }
+        if bareActual is StructSymbol or InterfaceSymbol {
+            return false
+        }
+        try {
+            let expectedDef = rawExpectedArg.GetGenericTypeDefinition()
+            let expectedDefParams = expectedDef.GetGenericArguments()
+            let expectedArgs = rawExpectedArg.GetGenericArguments()
+            let annotatedPositions = annotatedExpectedArg?.GetElementPositions() ?? ImmutableArray[TypeSymbol].Empty
+            let SubstituteOpenExpected = func (t Type) Type {
+                var current = t
+                for var i = 0; i < expectedDefParams.Length && i < expectedArgs.Length; i++ {
+                    current = SubstituteClrType(current, expectedDefParams[i], expectedArgs[i])
+                }
+                return current
+            }
+            let supertypes = List[Type]()
+            supertypes.Add(expectedDef)
+            for var b Type? = ClrTypeUtilities.SafeGetBaseType(expectedDef);
+                b != nil;
+                b = ClrTypeUtilities.SafeGetBaseType(b) {
+                supertypes.Add(b)
+            }
+            for iface in ClrTypeUtilities.SafeGetInterfaces(expectedDef) {
+                supertypes.Add(iface)
+            }
+            var actualDef Type? = nil
+            var actualArgs = ImmutableArray[TypeSymbol].Empty
+            if bareActual is ImportedTypeSymbol impActual && !impActual.TypeArguments.IsDefaultOrEmpty {
+                actualDef = impActual.OpenDefinition ??
+                    (
+                    if impActual.ClrType is {IsGenericType: true} gc {
+                        gc.GetGenericTypeDefinition()
+                    } else {
+                        default(Type?)
+                    }
+                )
+                actualArgs = impActual.TypeArguments
+            } else if bareActualClr is {IsGenericType: true} genericActualClr {
+                actualDef = genericActualClr.GetGenericTypeDefinition()
+                let clrArgs = genericActualClr.GetGenericArguments()
+                let b = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)
+                for ca in clrArgs {
+                    b.Add(TypeSymbol.FromClrTypeWithoutNullability(ca, NullabilityFreeReason.TypeStructure))
+                }
+                actualArgs = b.MoveToImmutable()
+            }
+            if actualDef == nil {
+                if bareActualClr == nil {
+                    return false
+                }
+                for superType in supertypes {
+                    if !superType.IsGenericType && ClrTypeUtilities.AreSame(superType, bareActualClr) {
+                        return true
+                    }
+                }
+                return false
+            }
+            let actualDefParams = actualDef.GetGenericArguments()
+            for superType in supertypes {
+                if !superType.IsGenericType || !ClrTypeUtilities.AreSame(
+                    superType.GetGenericTypeDefinition(),
+                    actualDef
+                ) {
+                    continue
+                }
+                let rawSuperArgs = superType.GetGenericArguments()
+                if rawSuperArgs.Length != actualArgs.Length {
+                    continue
+                }
+                var allMatch = true
+                for var k = 0; k < rawSuperArgs.Length; k++ {
+                    let subSuperArg = SubstituteOpenExpected(rawSuperArgs[k])
+                    let annotatedSuperArg TypeSymbol? = if rawSuperArgs[k].IsGenericParameter {
+                        let defIdx = IndexOfGenericParameter(expectedDefParams, rawSuperArgs[k])
+                        if defIdx >= 0 && defIdx < annotatedPositions.Length {
+                            annotatedPositions[defIdx]
+                        } else {
+                            default(TypeSymbol?)
+                        }
+                    } else {
+                        default(TypeSymbol?)
+                    }
+                    // Flip variance for the contravariant target: `expected` must flow into `actual`,
+                    // so a covariant slot on `actualDef` (`IEnumerable<out E>`) requires `superArg -> actualArg`
+                    // (which is `Contravariant` in `MaySatisfyOpenTypeArgument`'s `(expected, actual)` order).
+                    let slotVar = if k < actualDefParams.Length {
+                        actualDefParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                    } else {
+                        GenericParameterAttributes.None
+                    }
+                    let checkVar = switch slotVar {
+                        case GenericParameterAttributes.Covariant: GenericParameterAttributes.Contravariant
+                        case GenericParameterAttributes.Contravariant: GenericParameterAttributes.Covariant
+                        default: GenericParameterAttributes.None
+                    }
+                    if !MaySatisfyOpenTypeArgument(
+                        subSuperArg,
+                        actualArgs[k],
+                        checkVar,
+                        typeParams,
+                        typeArgs,
+                        typeArgSymbols,
+                        annotatedSuperArg
+                    ) {
+                        allMatch = false
+                        break
+                    }
+                }
+                if allMatch {
+                    return true
+                }
+            }
+            return false
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
     }
 
     /// Issue #4041: answers a DEPENDENT bound from the SYMBOLIC vector.
@@ -10659,7 +10804,7 @@ internal shared class ClrOverloadResolution {
         }
         let l = PlatformTypeSymbol.StripTopLevel(actualArg)
         let r = PlatformTypeSymbol.StripTopLevel(expectedArg)
-        if (l is SliceTypeSymbol || l is ArrayTypeSymbol) && (r is SliceTypeSymbol || r is ArrayTypeSymbol) {
+        if l is ArrayTypeSymbol || r is ArrayTypeSymbol {
             return false
         }
         return switch variance & GenericParameterAttributes.VarianceMask {

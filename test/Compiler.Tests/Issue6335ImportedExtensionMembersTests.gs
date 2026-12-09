@@ -6324,6 +6324,149 @@ func main() { }
         }
     }
 
+    @Fact
+    func Issue6388_R17_CompoundStructGetter_TrailingOptionalClr_AndOpImplicit_ExecuteAndVerify() {
+        let dir = CreateWorkDir("r17_polish_exec")
+        try {
+            let libSrc = `#nullable enable
+using System;
+
+namespace ExtR17Polish;
+
+public interface ICounter17
+{
+    int this[int i] { get; set; }
+}
+
+public interface IOptClr17
+{
+    int this[int i] { get; }
+    int this[int i, int tag = 0] { get; }
+}
+
+public class OptClrImpl17 : IOptClr17
+{
+    public int this[int i] => 100 + i;
+    public int this[int i, int tag = 0] => 200 + i + tag;
+}
+
+public readonly struct Key17
+{
+    public readonly int V;
+    public Key17(int v) => V = v;
+}
+
+public readonly struct WrapKey17
+{
+    public readonly int V;
+    public WrapKey17(int v) => V = v;
+    public static implicit operator Key17(WrapKey17 w) => new Key17(w.V);
+}
+
+public interface IOpImplicitIdx17
+{
+    int this[Key17 k] { get; }
+}
+
+public class OpImplicitIdxImpl17 : IOpImplicitIdx17
+{
+    public int this[Key17 k] => 300 + k.V;
+}
+
+public static class OpImplicitExt17
+{
+    extension(object o)
+    {
+        public int this[WrapKey17 w] => 999;
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR17Polish", libSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            let okSrc = `package main
+
+import System
+import ExtR17Polish
+
+struct MutCounter17 : ICounter17 {
+    public var GetCalls int32
+    public var Val int32
+    public prop this[i int32] int32 {
+        get {
+            this.GetCalls += 1
+            return this.Val + i
+        }
+        set {
+            this.Val = value
+        }
+    }
+}
+
+func Inc[T ICounter17](ref x T) { x[0] += 1 }
+func ReadOpt[T IOptClr17](x T) int32 -> x[7]
+func ReadImplicit[T IOpImplicitIdx17](x T, w WrapKey17) int32 -> x[w]
+
+func Main() {
+    var mc = MutCounter17{GetCalls: 0, Val: 10}
+    Inc(ref mc)
+    Console.WriteLine("cmp:" + mc.GetCalls.ToString() + ":" + mc.Val.ToString())
+
+    let opt = OptClrImpl17()
+    Console.WriteLine("opt:" + ReadOpt(opt).ToString())
+
+    let imp = OpImplicitIdxImpl17()
+    Console.WriteLine("imp:" + ReadImplicit(imp, WrapKey17(5)).ToString())
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R17 polish execution test must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"cmp:1:11", "opt:107", "imp:305"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R17_UnrelatedSourceInterfaceIntAmbiguity_AndOutModifierRejected_ReportDiagnostics() {
+        let dir = CreateWorkDir("r17_diag_guards")
+        try {
+            let ExpectFail = func (tag string, src string, expectedDiag string?) {
+                let outDll = Path.Combine(dir, tag + ".dll")
+                let log = Compile(dir, tag + ".gs", src, outDll, "/target:exe")
+                Assert.False(File.Exists(outDll), tag + " must fail compilation:\n" + log)
+                Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+                if expectedDiag != nil {
+                    Assert.Contains(expectedDiag, log, StringComparison.Ordinal)
+                }
+            }
+
+            // 1. Unrelated source interfaces with identical `this[int32]` must report GS0266.
+            ExpectFail("src_unrelated_int_ambig", `package main
+interface ISrcIntA17 { prop this[i int32] int32 { get } }
+interface ISrcIntB17 { prop this[i int32] int32 { get } }
+interface ISrcIntAB17 : ISrcIntA17, ISrcIntB17 { }
+func Read[T ISrcIntAB17](x T) int32 -> x[1]
+func Main() { }
+`, "GS0266")
+
+            // 2. Sole `this[in int32]` must reject `out n` modifier with GS0235.
+            ExpectFail("in_indexer_rejects_out", `package main
+interface IInOnly17 { prop this[in i int32] int32 { get } }
+func Read[T IInOnly17](x T) int32 {
+    var n int32 = 0
+    return x[out n]
+}
+func Main() { }
+`, "GS0235")
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()
