@@ -1711,6 +1711,7 @@ internal partial class ExpressionBinder {
             let supplied = [parameters.Length]bool
             let sourceIndexByParam = [parameters.Length]int32
             var expandedParamsSourceIndices List[int32]? = nil
+            var isExpandedParams = false
             for var p = 0; p < sourceIndexByParam.Length; p++ {
                 sourceIndexByParam[p] = -1
             }
@@ -1723,12 +1724,11 @@ internal partial class ExpressionBinder {
             for var sourceIndex = 0; sourceIndex < boundArgs.Length; sourceIndex++ {
                 let paramIndex = MapSourceArgumentToParameter(parameters, ce, sourceIndex, offset)
                 if paramIndex >= parameters.Length && hasParams {
-                    if deferred.Contains(sourceIndex) {
-                        mappingValid = false
-                        break
+                    isExpandedParams = true
+                    if !deferred.Contains(sourceIndex) {
+                        expandedParamsSourceIndices ??= List[int32]()
+                        expandedParamsSourceIndices.Add(sourceIndex)
                     }
-                    expandedParamsSourceIndices ??= List[int32]()
-                    expandedParamsSourceIndices.Add(sourceIndex)
                     supplied[paramsIndex] = true
                     continue
                 }
@@ -1741,6 +1741,11 @@ internal partial class ExpressionBinder {
                 if !deferred.Contains(sourceIndex) {
                     candidateArgTypes[paramIndex] = sourceArgClrTypes[sourceIndex]
                     mappedSymbolicArgs[paramIndex] = boundArgs[sourceIndex]?.Type
+                    if hasParams && paramIndex == paramsIndex && sourceArgClrTypes[sourceIndex]?.IsArray != true {
+                        isExpandedParams = true
+                    }
+                } else if hasParams && paramIndex == paramsIndex {
+                    isExpandedParams = true
                 }
             }
             if !mappingValid {
@@ -1758,20 +1763,39 @@ internal partial class ExpressionBinder {
                 continue
             }
             let lambdaParamIndices = List[int32](deferredIndices.Count)
+            let lambdaSourceIndices = List[int32](deferredIndices.Count)
             let arities = List[int32](deferredIndices.Count)
-            let sourceIndexByParamIndex = Dictionary[int32, int32](deferredIndices.Count)
             for idx in deferredIndices {
-                let paramIndex = MapSourceArgumentToParameter(parameters, ce, idx, offset)
+                var paramIndex = MapSourceArgumentToParameter(parameters, ce, idx, offset)
+                if paramIndex >= parameters.Length && hasParams {
+                    paramIndex = paramsIndex
+                }
                 if paramIndex < 0 || paramIndex >= parameters.Length {
                     mappingValid = false
                     break
                 }
                 lambdaParamIndices.Add(paramIndex)
+                lambdaSourceIndices.Add(idx)
                 arities.Add(arityBySourceIndex[idx])
-                sourceIndexByParamIndex[paramIndex] = idx
             }
             if !mappingValid {
                 continue
+            }
+            var expandedParamsArgTypes List[Type]? = nil
+            if isExpandedParams && hasParams {
+                expandedParamsArgTypes = List[Type]()
+                let firstParamsSrc = sourceIndexByParam[paramsIndex]
+                if firstParamsSrc >= 0 && !deferred.Contains(firstParamsSrc) &&
+                    sourceArgClrTypes[firstParamsSrc] is {} firstClr {
+                    expandedParamsArgTypes.Add(firstClr)
+                }
+                if expandedParamsSourceIndices != nil {
+                    for extraSrcIdx in expandedParamsSourceIndices {
+                        if sourceArgClrTypes[extraSrcIdx] is {} extraClr {
+                            expandedParamsArgTypes.Add(extraClr)
+                        }
+                    }
+                }
             }
             let preSymbolicInferred = if !explicitTypeArgSymbols.IsDefaultOrEmpty {
                 ImmutableArray[TypeSymbol?].CastUp[TypeSymbol](explicitTypeArgSymbols)
@@ -1788,7 +1812,8 @@ internal partial class ExpressionBinder {
                 out var closed,
                 out var inferredBounds,
                 symbolicMethodTypeArguments: preSymbolicInferred,
-                explicitMethodTypeArguments: explicitTypeArgs
+                explicitMethodTypeArguments: explicitTypeArgs,
+                expandedParamsArgTypes: expandedParamsArgTypes
             ) {
                 continue
             }
@@ -1874,14 +1899,15 @@ internal partial class ExpressionBinder {
                     continue
                 }
             }
-            if requireNonDeferredApplicability || hasExplicitTypeArgs {
+            if requireNonDeferredApplicability || hasExplicitTypeArgs || isExpandedParams {
                 var nonDeferredOk = true
                 for var p = 0; p < openParamsForNullability.Length; p++ {
                     if !supplied[p] {
                         continue
                     }
                     let srcIdx = sourceIndexByParam[p]
-                    if srcIdx >= 0 && deferred.Contains(srcIdx) {
+                    let isExpandedParamsSlot = hasParams && p == paramsIndex && expandedParamsSourceIndices != nil
+                    if srcIdx >= 0 && deferred.Contains(srcIdx) && !isExpandedParamsSlot {
                         continue
                     }
                     if !AllMethodTypeParametersResolved(
@@ -1898,7 +1924,7 @@ internal partial class ExpressionBinder {
                         openMethodForNullability,
                         symbolicMethodTypeArgs
                     )
-                    if srcIdx < 0 {
+                    if srcIdx < 0 && !isExpandedParamsSlot {
                         if receiverType == nil ||
                             !IsNonDeferredClrReceiverApplicable(
                             receiver,
@@ -1909,12 +1935,12 @@ internal partial class ExpressionBinder {
                             nonDeferredOk = false
                             break
                         }
-                    } else if hasParams && p == paramsIndex && expandedParamsSourceIndices != nil {
+                    } else if isExpandedParamsSlot {
                         if VariadicCarriers.GetElementType(expectedParam) is not{} paramsElem {
                             nonDeferredOk = false
                             break
                         }
-                        if srcIdx >= 0 &&
+                        if srcIdx >= 0 && !deferred.Contains(srcIdx) &&
                             !IsNonDeferredClrArgumentApplicable(
                             boundArgs[srcIdx],
                             openParamsForNullability[p],
@@ -1930,7 +1956,7 @@ internal partial class ExpressionBinder {
                             nonDeferredOk = false
                             break
                         }
-                        for extraSrcIdx in expandedParamsSourceIndices {
+                        for extraSrcIdx in expandedParamsSourceIndices!! {
                             if !IsNonDeferredClrArgumentApplicable(
                                 boundArgs[extraSrcIdx],
                                 openParamsForNullability[p],
@@ -1988,16 +2014,19 @@ internal partial class ExpressionBinder {
             let candidateTargets = Dictionary[
                 int32,
                 (FunctionType FunctionTypeSymbol, RefKinds ImmutableArray[RefKind])
-            ](closed.Count)
+            ](lambdaParamIndices.Count)
             var candidateUsable = true
-            for kv in closed {
-                let paramIndex = kv.Key
-                let sourceIndex = sourceIndexByParamIndex[paramIndex]
-                if paramIndex < 0 || paramIndex >= openParamsForNullability.Length {
+            for var k = 0; k < lambdaParamIndices.Count; k++ {
+                let paramIndex = lambdaParamIndices[k]
+                let sourceIndex = lambdaSourceIndices[k]
+                if paramIndex < 0 || paramIndex >= openParamsForNullability.Length || !closed.TryGetValue(
+                    paramIndex,
+                    out var closedParamTypes
+                ) {
                     candidateUsable = false
                     break
                 }
-                let paramTypeSymbol = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                var paramTypeSymbol = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
                     openParamsForNullability[paramIndex],
                     ownerOpenDefForNullability,
                     ownerTypeArgsForNullability,
@@ -2005,8 +2034,17 @@ internal partial class ExpressionBinder {
                     symbolicMethodTypeArgs
                 )
                 if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramTypeSymbol, out var mergedFn) ||
-                    mergedFn == nil ||
-                    mergedFn.ParameterTypes.Length != kv.Value.Length {
+                    mergedFn == nil {
+                    if ClrOverloadResolution.IsParamsArrayParameter(openParamsForNullability[paramIndex]) {
+                        paramTypeSymbol = VariadicCarriers.GetElementType(paramTypeSymbol)
+                        if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(paramTypeSymbol, out mergedFn) {
+                            mergedFn = nil
+                        }
+                    } else {
+                        mergedFn = nil
+                    }
+                }
+                if mergedFn == nil || mergedFn.ParameterTypes.Length != closedParamTypes.Length {
                     candidateUsable = false
                     break
                 }

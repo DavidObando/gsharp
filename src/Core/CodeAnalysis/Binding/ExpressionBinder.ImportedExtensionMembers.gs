@@ -2179,7 +2179,7 @@ internal partial class ExpressionBinder {
                                 )
                             )
                         )
-                        if collectedTargets == nil || !acceptsDelegateValue {
+                        if !acceptsDelegateValue {
                             allDeferredShapesValid = false
                             break
                         }

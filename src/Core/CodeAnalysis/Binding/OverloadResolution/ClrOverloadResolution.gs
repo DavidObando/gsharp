@@ -4460,7 +4460,8 @@ internal shared class ClrOverloadResolution {
         @NotNullWhen(true) out closedLambdaParameterTypes Dictionary[int32, []Type]?,
         out inferredBounds Dictionary[string, Type]?,
         symbolicMethodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
-        explicitMethodTypeArguments[]?Type = nil
+        explicitMethodTypeArguments[]?Type = nil,
+        expandedParamsArgTypes IReadOnlyList[Type]? = nil
     ) bool {
         closedLambdaParameterTypes = nil
         inferredBounds = nil
@@ -4508,7 +4509,16 @@ internal shared class ClrOverloadResolution {
                 return false
             }
         } else {
+            let paramsIndex = parameters.Length - 1
+            let hasParamsElem = expandedParamsArgTypes != nil &&
+                paramsIndex >= 0 &&
+                IsParamsArrayParameter(parameters[paramsIndex]) &&
+                parameters[paramsIndex].ParameterType.IsArray &&
+                parameters[paramsIndex].ParameterType.GetElementType() != nil
             for var i = 0; i < argTypes.Count; i++ {
+                if hasParamsElem && i == paramsIndex {
+                    continue
+                }
                 let arg Type? = argTypes[i]
                 if arg == nil {
                     continue
@@ -4520,11 +4530,38 @@ internal shared class ClrOverloadResolution {
                     } else {
                         ClrInferenceBoundKind.Lower
                     }
-                    if !UnifyForInference(parameters[i].ParameterType, arg, bounds, initialBoundKind, collectedBounds) {
+                    let targetParamType = if i == paramsIndex &&
+                        IsParamsArrayParameter(parameters[i]) &&
+                        parameters[i].ParameterType.IsArray &&
+                        !arg.IsArray &&
+                        parameters[i].ParameterType.GetElementType() is {} singleParamsElem {
+                        singleParamsElem
+                    } else {
+                        parameters[i].ParameterType
+                    }
+                    if !UnifyForInference(targetParamType, arg, bounds, initialBoundKind, collectedBounds) {
                         return false
                     }
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                     return false
+                }
+            }
+            if hasParamsElem && expandedParamsArgTypes != nil {
+                let paramsElemType = parameters[paramsIndex].ParameterType.GetElementType()!!
+                for elemArg in expandedParamsArgTypes {
+                    try {
+                        if !UnifyForInference(
+                            paramsElemType,
+                            elemArg,
+                            bounds,
+                            ClrInferenceBoundKind.Lower,
+                            collectedBounds
+                        ) {
+                            return false
+                        }
+                    } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                        return false
+                    }
                 }
             }
         }
@@ -4538,6 +4575,11 @@ internal shared class ClrOverloadResolution {
                         continue
                     }
                     var delegateType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
+                    if IsParamsArrayParameter(parameters[paramIndex]) &&
+                        delegateType.IsArray &&
+                        delegateType.GetElementType() is {} paramsDelegateElem {
+                        delegateType = paramsDelegateElem
+                    }
                     if delegateType.IsGenericType && !delegateType.IsGenericTypeDefinition && string.Equals(
                         delegateType.GetGenericTypeDefinition().FullName,
                         "System.Linq.Expressions.Expression`1",
@@ -4601,6 +4643,11 @@ internal shared class ClrOverloadResolution {
             var invokeParams[]ParameterInfo
             try {
                 var delegateType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
+                if IsParamsArrayParameter(parameters[paramIndex]) &&
+                    delegateType.IsArray &&
+                    delegateType.GetElementType() is {} paramsDelegateElem {
+                    delegateType = paramsDelegateElem
+                }
                 // Issue #2375: mirror UnifyForInference's #2142 unwrap — a
                 // deferred lambda slot whose delegate parameter is
                 // `Expression<TDelegate>` (e.g. `HasOne<TRelated>(Expression<Func<TEntity, TRelated>>)`)

@@ -211,7 +211,8 @@ class InterpolatedStringHandlerInfo {
                     parameterMapping,
                     effectiveSourceIndex,
                     parts,
-                    out _
+                    out _,
+                    allowDeferredLambdaPlaceholder: true
                 ) != nil
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
                 return false
@@ -289,17 +290,20 @@ class InterpolatedStringHandlerInfo {
             parameterMapping ImmutableArray[int32],
             handlerSourceIndex int32,
             parts ImmutableArray[BoundInterpolatedStringPart],
-            out failure string?
+            out failure string?,
+            allowDeferredLambdaPlaceholder bool = false
         ) InterpolatedStringHandlerInfo? {
             failure = nil
             // Issue #377 sub-item 1: a `[InterpolatedStringHandler]` parameter
             // may be byref (typical for `ref struct` handlers such as
-            // DefaultInterpolatedStringHandler). Peel the byref before walking
-            // attributes / constructors, and capture the RefKind so the call
-            // emitter feeds the constructed handler local by-ref/in/out.
+            // DefaultInterpolatedStringHandler). Peel the supplied handler type
+            // (which preserves closed generic arguments such as `H<int32>`)
+            // before walking attributes / constructors, and capture the RefKind
+            // from `parameter.ParameterType` so the call emitter feeds the
+            // constructed handler local by-ref/in/out.
             let paramType = parameter.ParameterType
-            let peeled Type? = if paramType.IsByRef {
-                paramType.GetElementType()
+            let peeled Type? = if handlerClrType.IsByRef {
+                handlerClrType.GetElementType()
             } else {
                 handlerClrType
             }
@@ -310,6 +314,7 @@ class InterpolatedStringHandlerInfo {
             let names = ReadForwardedNames(parameter)
             let forwarded = ImmutableArray.CreateBuilder[BoundExpression](names.Length)
             let forwardedRefKinds = ImmutableArray.CreateBuilder[RefKind](names.Length)
+            let forwardedParamTypes = ImmutableArray.CreateBuilder[Type?](names.Length)
             let sources = ImmutableArray.CreateBuilder[int32](names.Length)
             for name in names {
                 if string.IsNullOrEmpty(name) {
@@ -319,6 +324,7 @@ class InterpolatedStringHandlerInfo {
                     }
                     forwarded.Add(receiver)
                     forwardedRefKinds.Add(RefKind.None)
+                    forwardedParamTypes.Add(nil)
                     sources.Add(-1)
                     continue
                 }
@@ -348,6 +354,7 @@ class InterpolatedStringHandlerInfo {
                 forwarded.Add(arguments[sourceIndex])
                 // Preserve the source parameter's ref kind before capture changes the argument representation.
                 forwardedRefKinds.Add(RefCapabilities.GetParameterRefKind(parameters[index]))
+                forwardedParamTypes.Add(parameters[index].ParameterType)
                 sources.Add(sourceIndex)
             }
             let forwardedArgs = forwarded.ToImmutable()
@@ -355,7 +362,9 @@ class InterpolatedStringHandlerInfo {
                 peeled,
                 forwardedArgs,
                 forwardedRefKinds.ToImmutable(),
-                out var hasOutBool
+                out var hasOutBool,
+                forwardedParamTypes: forwardedParamTypes.ToImmutable(),
+                allowDeferredLambdaPlaceholder: allowDeferredLambdaPlaceholder
             )
             if constructor == nil {
                 failure = "'${peeled.Name}' has no interpolated-string-handler constructor matching the forwarded arguments"
@@ -570,7 +579,9 @@ class InterpolatedStringHandlerInfo {
             handlerClrType Type,
             forwardedArgs ImmutableArray[BoundExpression],
             forwardedRefKinds ImmutableArray[RefKind],
-            out hasOutBool bool
+            out hasOutBool bool,
+            forwardedParamTypes ImmutableArray[Type?] = default(ImmutableArray[Type?]),
+            allowDeferredLambdaPlaceholder bool = false
         ) ConstructorInfo? {
             hasOutBool = false
             var match ConstructorInfo? = nil
@@ -586,14 +597,50 @@ class InterpolatedStringHandlerInfo {
                 }
                 var ok = true
                 for var i = 0; i < forwardedArgs.Length; i++ {
-                    if forwardedArgs[i].Type == TypeSymbol.Error {
-                        ok = false
-                        break
-                    }
                     let parameter = ps[2 + i]
                     let paramType = parameter.ParameterType
-                    let argType Type? = forwardedArgs[i].Type?.ClrType
                     let parameterRefKind = RefCapabilities.GetParameterRefKind(parameter)
+                    if forwardedArgs[i].Type == TypeSymbol.Error {
+                        if !allowDeferredLambdaPlaceholder ||
+                            !(forwardedArgs[i] is BoundErrorExpression{Syntax: LambdaExpressionSyntax}) ||
+                            (parameterRefKind is RefKind.Ref or RefKind.Out) {
+                            ok = false
+                            break
+                        }
+                        let candidateParamType Type? = if !forwardedParamTypes.IsDefault &&
+                            i < forwardedParamTypes.Length {
+                            forwardedParamTypes[i]
+                        } else {
+                            nil
+                        }
+                        let effectiveCandidate = if candidateParamType is {IsByRef: true} byRefCand {
+                            byRefCand.GetElementType()
+                        } else {
+                            candidateParamType
+                        }
+                        let deferredArgClr Type? = if effectiveCandidate == nil {
+                            nil
+                        } else if !effectiveCandidate.ContainsGenericParameters {
+                            effectiveCandidate
+                        } else if MemberLookup.TryGetExpressionTreeDelegateType(effectiveCandidate, out _) {
+                            typeof(System.Linq.Expressions.LambdaExpression)
+                        } else if effectiveCandidate.GetMethodSafe("Invoke") != nil {
+                            typeof(Delegate)
+                        } else {
+                            nil
+                        }
+                        if deferredArgClr == nil || ClrOverloadResolution.ClassifyImplicit(
+                            paramType,
+                            deferredArgClr
+                        ) == ClrOverloadResolution
+                            .ImplicitConversionKind
+                            .None {
+                            ok = false
+                            break
+                        }
+                        continue
+                    }
+                    let argType Type? = forwardedArgs[i].Type?.ClrType
                     if parameterRefKind != RefKind.None &&
                         forwardedRefKinds[i] != RefKind.None &&
                         parameterRefKind != forwardedRefKinds[i] {

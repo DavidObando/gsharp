@@ -1880,6 +1880,197 @@ func Check(maybeText string?) {
         Assert.Empty(errors)
     }
 
+    @Fact
+    func StaticExtension_OrdinaryInference_ObjectSiblingWithTypedLambdaAndUntypedSymbolicLambda_BindsCleanly() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R22StaticExtObjOrdinary6405 {
+    public sealed class Box<T> {}
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static R PickObj<R>(object extra, Func<T, R> f) => default!;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r22-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R22StaticExtObjOrdinary6405",
+                csSource
+            )
+            const gsSource = `import R22StaticExtObjOrdinary6405
+
+class Item {
+    var V int32
+    init(v int32) { V = v }
+}
+
+func Main() {
+    let a = Box[Item].PickObj((x int32) -> true, y -> y.V)
+}
+`
+            let (errors, _, _) = BindWithModel(
+                gsSource,
+                "issue6405_r22_static_ext_obj_ordinary.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(errors)
+        } finally {
+            try {
+                if Directory.Exists(dir) {
+                    Directory.Delete(dir, recursive: true)
+                }
+            } catch (Exception) { }
+        }
+    }
+
+    @Fact
+    func PartialInference_GenericRefInterpolatedStringHandler_AppendsClosedTypeParameter() {
+        const csSource = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace R22GenericRefHandler6405 {
+    [InterpolatedStringHandler]
+    public struct TypedHandler<T> {
+        public TypedHandler(int literalLength, int formattedCount) {}
+        public void AppendLiteral(string s) {}
+        public void AppendFormatted(T value) {}
+    }
+
+    public static class GenericHandlerHost {
+        public static int Map<T>(ref TypedHandler<T> text, Func<string, int> f) => f("");
+        public static bool Map<T>(ref TypedHandler<T> text, Func<string, bool> f) => f("");
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R22GenericRefHandler6405")
+        const gsSource = `import R22GenericRefHandler6405
+
+func Main() {
+    let n = 42
+    let a = GenericHandlerHost.Map[int32]("n=${n}", s -> s.Length)
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r22_generic_ref_handler.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(errors)
+    }
+
+    @Fact
+    func PartialInference_InterpolatedStringHandlerForwardingDeferredLambdaPlaceholder_BindsCleanly() {
+        const csSource = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace R22ForwardLambdaHandler6405 {
+    [InterpolatedStringHandler]
+    public struct ObjForwardHandler {
+        public ObjForwardHandler(int literalLength, int formattedCount, object f) {}
+        public void AppendLiteral(string s) {}
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    [InterpolatedStringHandler]
+    public struct IntForwardHandler {
+        public IntForwardHandler(int literalLength, int formattedCount, int f) {}
+        public void AppendLiteral(string s) {}
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    public static class ForwardLambdaHost {
+        public static int Map<T>(
+            Func<string, int> f,
+            [InterpolatedStringHandlerArgument("f")] ObjForwardHandler h
+        ) => f("");
+        public static bool Map<T>(
+            Func<string, bool> f,
+            [InterpolatedStringHandlerArgument("f")] ObjForwardHandler h
+        ) => f("");
+
+        public static int MapBad<T>(
+            Func<string, int> f,
+            [InterpolatedStringHandlerArgument("f")] IntForwardHandler h
+        ) => f("");
+        public static bool MapBad<T>(
+            Func<string, bool> f,
+            [InterpolatedStringHandlerArgument("f")] IntForwardHandler h
+        ) => f("");
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R22ForwardLambdaHandler6405")
+        const gsGood = `import R22ForwardLambdaHandler6405
+
+func Main() {
+    let n = 42
+    let a = ForwardLambdaHost.Map[int32](s -> s.Length, "n=${n}")
+}
+`
+        let (goodErrors, _, _) = BindWithModel(
+            gsGood,
+            "issue6405_r22_forward_lambda_good.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(goodErrors)
+
+        const gsBad = `import R22ForwardLambdaHandler6405
+
+func Main() {
+    let n = 42
+    let _ = ForwardLambdaHost.MapBad[int32]((x int32) -> x, "n=${n}")
+}
+`
+        let (badErrors, _, _) = BindWithModel(
+            gsBad,
+            "issue6405_r22_forward_lambda_bad.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Contains(badErrors, (d Diagnostic) -> d.Id == "GS0159")
+        Assert.DoesNotContain(badErrors, (d Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0156")
+    }
+
+    @Fact
+    func PartialInference_ExpandedParams_InfersElementTypeTargetsLambdasAndPrunesIncompatibleOverload() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R22ExpandedParams6405 {
+    public static class ExpandedParamsHost {
+        public static R MapAll<T, R>(Func<T, R> f, params T[] items) => f(items[0]);
+        public static int ApplyAll<T>(T seed, params Func<T, int>[] funcs) => funcs[0](seed);
+
+        public static R Choose<R>(Func<string, R> f, params int[] items) => f("");
+        public static R Choose<R>(Func<int, R> f, params string[] items) => f(1);
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R22ExpandedParams6405")
+        const gsSource = `import R22ExpandedParams6405
+
+func Main() {
+    let a = ExpandedParamsHost.MapAll(x -> x.ToString(), "a", cast[object]("b"))
+    let b = ExpandedParamsHost.MapAll(x -> x.Length, "a", "b")
+    let c = ExpandedParamsHost.ApplyAll("hi", s -> s.Length, s -> s.Length + 1)
+    let d = ExpandedParamsHost.Choose(n -> n + 1, "a", "b")
+}
+`
+        let (errors, _, _) = BindWithModel(gsSource, "issue6405_r22_expanded_params.gs", []string{fixture.AssemblyPath})
+        Assert.Empty(errors)
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],
