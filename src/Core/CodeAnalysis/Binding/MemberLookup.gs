@@ -245,16 +245,16 @@ internal class MemberLookup {
                     break
                 }
             }
-            if hasRequiredOmitted {
-                continue
-            }
             var parameterType = GetIndexerParameterTypeSymbol(targetType, property, 0)
             if parameterType is ByRefTypeSymbol parameterByRef && parameters[0].ParameterType.IsByRef {
                 parameterType = parameterByRef.PointeeType
             }
             let parameterRefKind = RefCapabilities.GetParameterRefKind(parameters[0])
             let synthetic = MakeSyntheticClrIndexer(property, parameters, parameterType, parameterRefKind)
-            var isApplicable = true
+            // Retain multi-parameter declarations whose trailing parameters are non-optional with
+            // `isApplicable = false` so joint resolution applies ancestry + full-signature hiding
+            // BEFORE filtering applicability (e.g. `IDerived.this[int, int]` hides `IBase.this[int, int = 0]`) (#6388).
+            var isApplicable = !hasRequiredOmitted
             if indexArg.Syntax is RefArgumentExpressionSyntax refArgSyntax {
                 let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
                 if explicitRefKind != RefKind.None && explicitRefKind != parameterRefKind {

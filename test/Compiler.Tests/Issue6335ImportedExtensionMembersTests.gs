@@ -7418,6 +7418,118 @@ func Main() { }
         }
     }
 
+    @Fact
+    func Issue6388_R23_DerivedRequiredParamHidesBaseOptionalIndexer_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r23-derived-hides-opt")
+        try {
+            let libSrc = `#nullable enable
+namespace ExtR23HideOpt
+{
+    public interface IBaseOpt23
+    {
+        int this[int i, int tag = 0] { get; set; }
+    }
+    public interface IDerivedReq23 : IBaseOpt23
+    {
+        new int this[int i, int tag] { get; set; }
+    }
+    public sealed class Impl23 : IDerivedReq23
+    {
+        private int _v = 10;
+        int IBaseOpt23.this[int i, int tag]
+        {
+            get => 100 + i + tag;
+            set => _v = -1;
+        }
+        public int this[int i, int tag]
+        {
+            get => _v + i * 10 + tag;
+            set => _v = value + i + tag;
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR23HideOpt", libSrc, nullable: true)
+            let okCode = `package main
+import System
+import ExtR23HideOpt
+
+interface ISub23 : IBaseOpt23, IDerivedReq23 { }
+
+func ReadBaseOpt[T IBaseOpt23](x T) int32 {
+    return x[1]
+}
+
+func UseDerivedTwoArgs(x IDerivedReq23) int32 {
+    x[1, 2] = 50
+    return x[1, 2]
+}
+
+func Main() {
+    let impl = Impl23()
+    Console.WriteLine(ReadBaseOpt[Impl23](impl).ToString() + ":" + UseDerivedTwoArgs(impl).ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", okCode, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "Compile failed:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"101:65"}, NonEmptyLines(output))
+
+            let ExpectHiddenError = func (tag string, gsCode string) {
+                let outDll = Path.Combine(dir, tag + ".dll")
+                let failLog = Compile(dir, tag + ".gs", gsCode, outDll, "/target:exe", "/reference:" + libPath)
+                Assert.False(File.Exists(outDll), "Expected compile error for " + tag + ":\n" + failLog)
+                Assert.DoesNotContain("GS9998", failLog, StringComparison.Ordinal)
+            }
+            // Source interface inheriting both CLR IBaseOpt23 (optional 2nd param) and IDerivedReq23 (required 2nd param):
+            // 1-arg read and write MUST NOT select the hidden base optional indexer.
+            ExpectHiddenError("clr_sub_read_hidden", `package main
+import ExtR23HideOpt
+interface ISub23 : IBaseOpt23, IDerivedReq23 { }
+func Read[T ISub23](x T) int32 {
+    return x[0]
+}
+func Main() { }
+`)
+            ExpectHiddenError("clr_sub_write_hidden", `package main
+import ExtR23HideOpt
+interface ISub23 : IBaseOpt23, IDerivedReq23 { }
+func Write[T ISub23](x T) {
+    x[0] = 7
+}
+func Main() { }
+`)
+            // Direct multi-constraint type parameter `T IBaseOpt23 IDerivedReq23`
+            ExpectHiddenError("clr_direct_read_hidden", `package main
+import ExtR23HideOpt
+func Read[T IBaseOpt23 IDerivedReq23](x T) int32 {
+    return x[0]
+}
+func Main() { }
+`)
+            // Source-only equivalent: derived interface redeclares optional 2nd param as required
+            ExpectHiddenError("src_derived_read_hidden", `package main
+interface IGsBaseOpt23 {
+    prop this[i int32, tag int32 = 0] int32 { get }
+}
+interface IGsDerivedReq23 : IGsBaseOpt23 {
+    prop this[i int32, tag int32] int32 { get }
+}
+interface IGsSub23 : IGsBaseOpt23, IGsDerivedReq23 { }
+func Read[T IGsSub23](x T) int32 {
+    return x[0]
+}
+func Main() { }
+`)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

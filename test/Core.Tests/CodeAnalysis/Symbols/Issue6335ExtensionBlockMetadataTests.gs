@@ -2234,6 +2234,147 @@ func Probe[
         }
     }
 
+    @Fact
+    func Issue6388_R23_LookupMembers_BoundCrossParam_TransitiveVariantBounds_TransitiveValueTypeParam_InvariantNullable_AndDepPruning() {
+        let dir = CreateWorkDir("issue6388-r23-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+namespace ExtR23Meta
+{
+    public interface IBox23<T> { }
+    public interface IWrap23<TV, TT> { }
+    public interface IProd23<out T> { }
+    public interface ICons23<in T> { }
+    public interface IShape23<TA, out TB> { }
+    public interface IChain23<T1, T2, T3, T4, T5, T6, T7, T8, TV> { }
+
+    public sealed class GoodWrap23 : IWrap23<string?, IBox23<string?>> { }
+    public sealed class BadWrap23 : IWrap23<Uri?, IBox23<string?>> { }
+    public sealed class BadTransVariant23 : IProd23<IBox23<string?>>, ICons23<IBox23<string>> { }
+    public sealed class GoodTransVariant23 : IProd23<IBox23<string>>, ICons23<IBox23<string>> { }
+    public sealed class BadNonNullShape23 : IShape23<string, object> { }
+    public sealed class GoodNullableShape23 : IShape23<string?, object> { }
+    public sealed class GoodValueShape23 : IShape23<int, object> { }
+    public sealed class BadChain23 : IChain23<string?, string?, string?, string?, string?, string?, string?, string?, Uri?> { }
+    public sealed class GoodChain23 : IChain23<string?, string?, string?, string?, string?, string?, string?, string?, object?> { }
+
+    public static class Ext23
+    {
+        // 1-arg: bound-param cross-constraint V : U with invariant U?
+        extension<V, T, U>(IWrap23<V, T> self) where T : IBox23<U?> where V : U where U : class?
+        {
+            public int this[U key] => 1;
+        }
+        // 2-arg: transitive variant bounds U : V (IProd<U>, ICons<V>)
+        extension<T, U, V>(T self) where T : IProd23<U>, ICons23<V> where U : V
+        {
+            public int this[U a, V b] => 2;
+        }
+        // 3-arg: contravariant List<U> shape (must reject X : struct and transitive X : B, B : struct)
+        extension<T, U>(T self) where T : ICons23<List<U>>
+        {
+            public int this[U a, int b, int c] => 3;
+        }
+        // 4-arg: contravariant U : class (must reject X : struct and transitive X : B, B : struct)
+        extension<T, U>(T self) where T : ICons23<U> where U : class
+        {
+            public int this[U a, int b, int c, int d] => 4;
+        }
+        // 5-arg: invariant U? with open covariant V (must reject non-null string, accept string? and int)
+        extension<T, U, V>(T self) where T : IShape23<U?, V>
+        {
+            public int this[U a, V b, int c, int d, int e] => 5;
+        }
+        // 9-arg: chained U1..U8 : V with arc-consistency + dependency-first ordering
+        extension<T, U1, U2, U3, U4, U5, U6, U7, U8, V>(T self)
+            where T : IChain23<U1?, U2?, U3?, U4?, U5?, U6?, U7?, U8?, V?>
+            where U1 : class?, V
+            where U2 : class?, V
+            where U3 : class?, V
+            where U4 : class?, V
+            where U5 : class?, V
+            where U6 : class?, V
+            where U7 : class?, V
+            where U8 : class?, V
+            where V : class?
+        {
+            public int this[U1 a, U2 b, U3 c, U4 d, U5 e, U6 f, U7 g, U8 h, V v] => 6;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR23Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSource = `package main
+import ExtR23Meta
+class GsCons23[X] : ICons23[X] { }
+func Probe[B struct, X B, S struct, Y class](
+    directStruct GsCons23[S],
+    transStruct GsCons23[X],
+    refParam GsCons23[Y]
+) {
+    let _ = directStruct
+    let _ = transStruct
+    let _ = refParam
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSource, "Meta23.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSource.IndexOf("let _ = directStruct", StringComparison.Ordinal)
+            let LookupCount = func (sym TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ResolveSym = func (name string) TypeSymbol {
+                Assert.True(resolver.TryResolveType(name, out var t))
+                return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
+            }
+
+            // 2. Bound-param cross-constraint V : U with U? preserves U = string? solution.
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR23Meta.GoodWrap23"), 1))
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR23Meta.BadWrap23"), 1))
+
+            // 3. Transitive variant bounds U : V reject IProd<IBox<string?>>, ICons<IBox<string>>.
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR23Meta.BadTransVariant23"), 2))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR23Meta.GoodTransVariant23"), 2))
+
+            // 4. Direct and transitive value-type parameters rejected for List<U> and U : class.
+            let directStructParam = Assert.IsAssignableFrom[ParameterSymbol](
+                Assert.Single(model.LookupSymbols(offset, "directStruct"))
+            )
+            let transStructParam = Assert.IsAssignableFrom[ParameterSymbol](
+                Assert.Single(model.LookupSymbols(offset, "transStruct"))
+            )
+            let refParam = Assert.IsAssignableFrom[ParameterSymbol](
+                Assert.Single(model.LookupSymbols(offset, "refParam"))
+            )
+            Assert.Equal(0, LookupCount(directStructParam.Type, 3))
+            Assert.Equal(0, LookupCount(transStructParam.Type, 3))
+            Assert.Equal(1, LookupCount(refParam.Type, 3))
+            Assert.Equal(0, LookupCount(directStructParam.Type, 4))
+            Assert.Equal(0, LookupCount(transStructParam.Type, 4))
+            Assert.Equal(1, LookupCount(refParam.Type, 4))
+
+            // 6. Invariant U? rejects non-null string while accepting string? and value type int.
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR23Meta.BadNonNullShape23"), 5))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR23Meta.GoodNullableShape23"), 5))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR23Meta.GoodValueShape23"), 5))
+
+            // 5. Arc-consistency + dependency-first ordering prunes chained U1..U8 : V cleanly.
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR23Meta.BadChain23"), 9))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR23Meta.GoodChain23"), 9))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

@@ -8401,7 +8401,7 @@ internal partial class ExpressionBinder {
             anyVisible = true
             for cand in candidates {
                 let candidate = cand.Indexer
-                if !AcceptsIndexArgumentCount(candidate, 1) {
+                if candidate.Parameters.Length < 1 {
                     continue
                 }
                 let candidateSub = cand.Sub
@@ -8422,8 +8422,11 @@ internal partial class ExpressionBinder {
                     SubstituteIndexerType(candidate.Type, candidateSub)
                 )
                 let param0Type = syntheticFunc.Parameters[0].Type
-                let isApplicable = overloads.IsUserCallableApplicable(syntheticFunc, 1, idxArgs) ||
-                    IsSingleUserIndexerArgumentApplicable(idxArgs[0], candidate.Parameters[0], param0Type)
+                let isApplicable = AcceptsIndexArgumentCount(candidate, 1) &&
+                    (
+                    overloads.IsUserCallableApplicable(syntheticFunc, 1, idxArgs) ||
+                        IsSingleUserIndexerArgumentApplicable(idxArgs[0], candidate.Parameters[0], param0Type)
+                )
                 var seen = false
                 for existing in collected {
                     if object.ReferenceEquals(existing.Indexer, candidate) && Binder.SameConstraintType(
@@ -8538,7 +8541,17 @@ internal partial class ExpressionBinder {
         let total = remUsers.Count + remClrs.Count
         if total == 0 {
             if survivingUsers.Count == 1 && survivingClrs.Count == 0 {
-                soleInapplicableUserIndex = survivingUsers[0].Index
+                let soleParams = survivingUsers[0].Synthetic.Parameters
+                var acceptsSingleArg = soleParams.Length >= 1
+                for var pi = 1; pi < soleParams.Length; pi++ {
+                    if !soleParams[pi].HasExplicitDefaultValue {
+                        acceptsSingleArg = false
+                        break
+                    }
+                }
+                if acceptsSingleArg {
+                    soleInapplicableUserIndex = survivingUsers[0].Index
+                }
             }
             return false
         }
