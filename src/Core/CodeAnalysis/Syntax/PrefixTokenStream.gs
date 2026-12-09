@@ -64,15 +64,7 @@ internal sealed class PrefixTokenStream {
             let documentationTokens = ImmutableArray.CreateBuilder[SyntaxToken]()
             let diagnostics = List[Diagnostic]()
             let atCut = List[Diagnostic]()
-            let endsWithUnterminatedLineComment = Lex(
-                prefixTree,
-                0,
-                cut,
-                tokens,
-                documentationTokens,
-                diagnostics,
-                atCut
-            )
+            let lastPrefixRawToken = Lex(prefixTree, 0, cut, tokens, documentationTokens, diagnostics, atCut)
             let openers = OpenDelimiters(tokens)
             let textLength = prefixTree.Text.Length
             var sealFrom = 0
@@ -163,14 +155,25 @@ internal sealed class PrefixTokenStream {
                 kept.Count == 1 &&
                 kept[0].End == textLength &&
                 atCut.Count == 0 &&
-                !endsWithUnterminatedLineComment &&
-                IsRemovedRegionSealOnly(prefixTree.Text, cut, Math.Max(keptStart, cut), sealedArray)
+                IsRemovedRegionSealOnly(prefixTree.Text, cut, Math.Max(keptStart, cut), sealedArray) &&
+                CutPreservesLastPrefixToken(prefixTree, lastPrefixRawToken, cut)
             return PrefixTokenStream(
                 tokens.ToImmutableArray(),
                 documentationTokens.ToImmutable(),
                 diagnostics.ToImmutableArray(),
                 facts
             )
+        }
+
+        // Returns true when cutting at `cut` does not split the last raw token before `cut`
+        // (e.g. inside `//` or `///`, between `/` and `/` or `*`, or mid-identifier/operator/literal).
+        private func CutPreservesLastPrefixToken(tree SyntaxTree, lastRawToken SyntaxToken?, cut int32) bool {
+            if lastRawToken == nil || lastRawToken.Kind == SyntaxKind.WhitespaceToken {
+                return true
+            }
+            let probe = Lexer(tree, lastRawToken.Position, tree.Text.Length)
+            let fullToken = probe.Lex()
+            return fullToken.Kind == lastRawToken.Kind && fullToken.Span.End == cut
         }
 
         // Returns true when [cut, keptStart) contains only whitespace and the exact closing delimiter
@@ -205,7 +208,7 @@ internal sealed class PrefixTokenStream {
         }
 
         // Lexes [start, end) as the parser does, without the end-of-file token.
-        // Returns true when the last raw token before end was a `//` line comment without a trailing newline.
+        // Returns the last raw token lexed before end (including whitespace and comments), or nil if none.
         private func Lex(
             tree SyntaxTree,
             start int32,
@@ -214,22 +217,15 @@ internal sealed class PrefixTokenStream {
             documentationTokens ImmutableArray[SyntaxToken].Builder,
             diagnostics List[Diagnostic],
             atEndOfInput List[Diagnostic]? = nil
-        ) bool {
+        ) SyntaxToken? {
             let lexer = Lexer(tree, start, end)
-            var lastWasUnterminatedLineComment = false
+            var lastRawToken SyntaxToken? = nil
             while true {
                 let token = lexer.Lex()
                 if token.Kind == SyntaxKind.EndOfFileToken {
                     break
                 }
-                lastWasUnterminatedLineComment = (
-                    token.Kind == SyntaxKind.CommentToken || token.Kind == SyntaxKind.DocumentationCommentToken
-                ) &&
-                    token.Text.StartsWith("//", StringComparison.Ordinal) && !token.Text.EndsWith(
-                    "\n",
-                    StringComparison.Ordinal
-                ) &&
-                    !token.Text.EndsWith("\r", StringComparison.Ordinal)
+                lastRawToken = token
                 if token.Kind == SyntaxKind.DocumentationCommentToken {
                     documentationTokens.Add(token)
                 } else if token.Kind != SyntaxKind.WhitespaceToken &&
@@ -240,7 +236,7 @@ internal sealed class PrefixTokenStream {
             }
             diagnostics.AddRange(lexer.Diagnostics)
             atEndOfInput?.AddRange(lexer.DiagnosticsAtEndOfInput)
-            return lastWasUnterminatedLineComment
+            return lastRawToken
         }
 
         // The opening delimiters that no later token closes, outermost first.

@@ -980,4 +980,39 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         Assert.Equal(DiagnosticFinality.FutureDependent, nonNull.Finality)
         Assert.Equal("rest-of-body", nonNull.Reason)
     }
+
+    /// Regression guards for PR #6445 review finding (thread PRRT_kwDOCzQNb87BhZRT):
+    /// Cutting between the characters of a comment opener (`//` or `/*`) must not set
+    /// `RemovedIsSealOnly`, so re-lexing the kept suffix cannot misclassify exposed diagnostics as `Final`.
+    @Fact
+    func CutSplittingLineCommentOpener_ClassifiesKeptDiagnosticAsRestOfBody() {
+        let src = "package LineCommentSplit6442\n// ; func Bad(s string) string -> s!!\n"
+        let tree = SyntaxTree.Parse(SourceText.From(src, "linesplit.gs"))
+        let cut = src.IndexOf("//", StringComparison.Ordinal) + 1
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        let comp = Compilation(tree){IsLibrary = true}
+        let result = comp.BindPrefix(tree, cut, options)
+
+        let gs0536 = result.Diagnostics.FirstOrDefault((cd ClassifiedDiagnostic) -> cd.Diagnostic.Id == "GS0536")
+        Assert.NotNull(gs0536)
+        let nonNull = gs0536!!
+        Assert.Equal(DiagnosticFinality.FutureDependent, nonNull.Finality)
+        Assert.Equal("rest-of-body", nonNull.Reason)
+    }
+
+    @Fact
+    func CutSplittingBlockCommentOpener_ClassifiesKeptDiagnosticAsRestOfBody() {
+        let src = "package BlockCommentSplit6442\n/* ; func Bad(s string) string -> s!! */"
+        let tree = SyntaxTree.Parse(SourceText.From(src, "blocksplit.gs"))
+        let cut = src.IndexOf("/*", StringComparison.Ordinal) + 1
+        let options = PrefixBindOptions(PrefixRemainder.KeepDeclarations, false)
+        let comp = Compilation(tree){IsLibrary = true}
+        let result = comp.BindPrefix(tree, cut, options)
+
+        let gs0536 = result.Diagnostics.FirstOrDefault((cd ClassifiedDiagnostic) -> cd.Diagnostic.Id == "GS0536")
+        Assert.NotNull(gs0536)
+        let nonNull = gs0536!!
+        Assert.Equal(DiagnosticFinality.FutureDependent, nonNull.Finality)
+        Assert.Equal("rest-of-body", nonNull.Reason)
+    }
 }
