@@ -768,6 +768,138 @@ namespace Dep6447IndirectBApp
     }
 
     @Fact
+    func SharedDocumentSiblingParameter_TaintedOnlyInPeerProject_EmitsOuterNullableUnsafeAsWithoutBangBang() {
+        const sharedSource = `using System.Collections.Generic;
+
+namespace Shared6447
+{
+    public static class SharedHelper
+    {
+        public static string Describe(IReadOnlyList<string> items)
+        {
+            object raw = items;
+            return raw == null ? "nil" : items[0];
+        }
+    }
+}
+`
+        const peerBSource = `using System.Collections.Generic;
+using Shared6447;
+
+namespace Peer6447B
+{
+    public static class PeerB
+    {
+        private static List<string> MaybeList(bool present)
+        {
+            return present ? new List<string> { "b" } : null;
+        }
+
+        public static string Use() => SharedHelper.Describe(MaybeList(false));
+    }
+}
+`
+        const appCSource = `using System;
+using System.Collections.Generic;
+using System.Linq;
+using Shared6447;
+
+namespace App6447C
+{
+    public static class Runner
+    {
+        private static string MaybeWord(string s)
+        {
+            if (s == null)
+            {
+                return null;
+            }
+
+            return s;
+        }
+
+        private static List<string> BuildWords(bool include)
+        {
+            if (!include)
+            {
+                return null;
+            }
+
+            return new[] { "ok" }.Select(MaybeWord).ToList();
+        }
+
+        public static string Run()
+        {
+            List<string> none = BuildWords(false);
+            List<string> some = BuildWords(true);
+            return SharedHelper.Describe(none) + "|" + SharedHelper.Describe(some);
+        }
+    }
+}
+`
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6447-shared-doc", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let csDir = Path.Combine(workDir, "cs")
+            Directory.CreateDirectory(csDir)
+            let sharedPath = Path.Combine(workDir, "Shared6447Helper.cs")
+            let depADll = Path.Combine(csDir, "Dep6447SharedA.dll")
+            EmitCSharpAssembly(sharedSource, "Dep6447SharedA", depADll, NullableContextOptions.Disable)
+            let depAProject = LoadProjectFiles(
+                [](string, source string){(sharedPath, sharedSource)},
+                "Dep6447SharedA",
+                NullableContextOptions.Disable,
+                nil
+            )
+            let peerBProject = LoadProjectFiles(
+                [](string, source string){(sharedPath, sharedSource), (Path.Combine(workDir, "PeerB.cs"), peerBSource)},
+                "Dep6447SharedB",
+                NullableContextOptions.Disable,
+                nil
+            )
+            let depARef = MetadataReference.CreateFromFile(depADll)
+            let appCProject = LoadProject(
+                appCSource,
+                "App6447SharedC",
+                NullableContextOptions.Disable,
+                []MetadataReference{depARef}
+            )
+            let allCompilations = []CSharpCompilation{
+                depAProject.Compilation,
+                peerBProject.Compilation,
+                appCProject.Compilation
+            }
+            let depAPrinted = TranslateSingle(depAProject, allCompilations)
+            let appCPrinted = TranslateSingle(appCProject, allCompilations)
+
+            Assert.Contains("items IReadOnlyList[string]?", depAPrinted, StringComparison.Ordinal)
+            Assert.DoesNotContain("none!!", appCPrinted, StringComparison.Ordinal)
+            Assert.Contains("Unsafe.As[IReadOnlyList[string]?](none)", appCPrinted, StringComparison.Ordinal)
+
+            let depAGsDll = CompileLib(
+                workDir,
+                "Dep6447SharedA.gs",
+                depAPrinted,
+                "Dep6447SharedA",
+                Array.Empty[string]()
+            )
+            let fullApp = appCPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "App6447SharedC", fullApp, []string{depAGsDll})
+            let depAVerified = IlVerifyRunner().Verify(depAGsDll, Array.Empty[string]())
+            Assert.True(depAVerified.Status == IlVerifyStatus.Passed, depAVerified.Output)
+            let appVerified = IlVerifyRunner().Verify(appDll, []string{depAGsDll})
+            Assert.True(appVerified.Status == IlVerifyStatus.Passed, appVerified.Output)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("nil|ok", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
     func SelfMigValidateScripts_PassRepoRootBaselineAndAllowListPaths() {
         let repoRoot = FindRepoRoot()
         let validateScript = File.ReadAllText(Path.Combine(repoRoot, "build", "run-cs2gs-selfmig-validate.sh"))
@@ -839,6 +971,18 @@ namespace Dep6447IndirectBApp
             assemblyName string,
             nullable NullableContextOptions,
             extraReferences IReadOnlyList[MetadataReference]?
+        ) LoadedCSharpProject -> LoadProjectFiles(
+            [](string, source string){(assemblyName + ".cs", source)},
+            assemblyName,
+            nullable,
+            extraReferences
+        )
+
+        private func LoadProjectFiles(
+            files[](string, source string),
+            assemblyName string,
+            nullable NullableContextOptions,
+            extraReferences IReadOnlyList[MetadataReference]?
         ) LoadedCSharpProject {
             let references IReadOnlyList[MetadataReference] = if extraReferences == nil {
                 CSharpProjectLoader.RuntimeReferences()
@@ -847,24 +991,24 @@ namespace Dep6447IndirectBApp
                     CSharpProjectLoader.RuntimeReferences().Concat(extraReferences).ToList()
                 )
             }
-            let baseProject = CSharpProjectLoader.LoadInMemory(
-                [](string, source string){(assemblyName + ".cs", source)},
-                references,
-                assemblyName
-            )
+            let baseProject = CSharpProjectLoader.LoadInMemory(files, references, assemblyName)
             let project = if nullable == NullableContextOptions.Disable {
                 baseProject
             } else {
                 let enabledComp = baseProject.Compilation.WithOptions(
                     baseProject.Compilation.Options.WithNullableContextOptions(nullable)
                 )
-                let doc = Assert.Single(baseProject.Documents)
-                let tree = doc.SyntaxTree
-                LoadedCSharpProject(
-                    enabledComp,
-                    []LoadedDocument{LoadedDocument(doc.FilePath, tree, enabledComp.GetSemanticModel(tree))},
-                    enabledComp.GetDiagnostics()
+                let docs = baseProject
+                    .Documents
+                    .Select(
+                    (d LoadedDocument) -> LoadedDocument(
+                        d.FilePath,
+                        d.SyntaxTree,
+                        enabledComp.GetSemanticModel(d.SyntaxTree)
+                    )
                 )
+                    .ToList()
+                LoadedCSharpProject(enabledComp, docs, enabledComp.GetDiagnostics())
             }
             Assert.True(
                 project.BoundWithoutErrors,

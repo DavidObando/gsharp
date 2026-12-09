@@ -3302,6 +3302,14 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
+        private func GetRepositorySharedDocumentPaths() IReadOnlySet[string]? {
+            if this.context.RepositoryCompilations is not{Count: > 1} {
+                return nil
+            }
+            this.EnsureRepositorySharedDocumentPaths()
+            return this.repositorySharedDocumentPaths
+        }
+
         private func EnsureRepositorySharedDocumentPaths() {
             if this.repositorySharedDocumentPaths != nil {
                 return
@@ -3514,7 +3522,8 @@ partial class CSharpToGSharpTranslator {
                         ownerCompilation,
                         NormalizePositionalRecordProperty(targetSymbol),
                         this.context.RepositoryCompilations ?? this.context.SiblingCompilations,
-                        includeAllCompilations: IsStoredMemberNullabilitySymbol(targetSymbol)
+                        includeAllCompilations: IsStoredMemberNullabilitySymbol(targetSymbol),
+                        sharedDocumentPaths: this.GetRepositorySharedDocumentPaths()
                     ) {
                         return false
                     }

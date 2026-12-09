@@ -1657,27 +1657,44 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     /// Issue #6447: whether [`symbol`](paramref) is null-tainted in its own
     /// declaring sibling compilation (and that compilation's own upstream
-    /// references, or all compilations for stored members), excluding
-    /// downstream consumer-side taint (#2521).
+    /// references, or repository-wide compilations for stored members and
+    /// shared documents), excluding downstream consumer-side taint (#2521).
     /// @param ownerCompilation The sibling compilation that declares [`symbol`](paramref).
     /// @param symbol The symbol resolved from a downstream compilation.
     /// @param allCompilations Other compilations loaded in the same migration run.
     /// @param includeAllCompilations True for stored members whose promotion uses the whole run.
+    /// @param sharedDocumentPaths File paths linked into multiple repository compilations, or `null`.
     /// @returns `true` when the declaring compilation promotes [`symbol`](paramref).
     func IsTaintedInOwnerCompilation(
         ownerCompilation CSharpCompilation?,
         symbol ISymbol?,
         allCompilations IReadOnlyList[CSharpCompilation]?,
-        includeAllCompilations bool
+        includeAllCompilations bool,
+        sharedDocumentPaths IReadOnlySet[string]? = nil
     ) bool {
         if ownerCompilation == nil ||
             symbol == nil ||
             ownerCompilation.Options.NullableContextOptions != NullableContextOptions.Disable {
             return false
         }
+        let normalizedSymbol ISymbol = if symbol is IParameterSymbol parameter {
+            ReducedExtensionParameter(parameter)
+        } else {
+            symbol
+        }
+        let remapped ISymbol? = RemapToCompilation(ownerCompilation, Canonical(normalizedSymbol))
+        if remapped == nil {
+            return false
+        }
+        let isSharedDocument = sharedDocumentPaths != nil &&
+            sharedDocumentPaths.Count > 0 &&
+            remapped.DeclaringSyntaxReferences.Any(
+            (reference SyntaxReference) -> reference.SyntaxTree?.FilePath is {} path && !string.IsNullOrEmpty(path) &&
+                sharedDocumentPaths.Contains(path)
+        )
         var ownerSiblings IReadOnlyList[CSharpCompilation]? = nil
         if allCompilations != nil {
-            if includeAllCompilations {
+            if includeAllCompilations || isSharedDocument {
                 ownerSiblings = allCompilations.Where(
                     (c CSharpCompilation) -> c != nil && !object.ReferenceEquals(c, ownerCompilation)
                 )
@@ -1691,16 +1708,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     .ToList()
             }
         }
-        let normalizedSymbol ISymbol = if symbol is IParameterSymbol parameter {
-            ReducedExtensionParameter(parameter)
-        } else {
-            symbol
-        }
         using let catalogScope = UseCatalogScope(ownerCompilation, ownerSiblings)
-        let remapped ISymbol? = RemapToCompilation(ownerCompilation, Canonical(normalizedSymbol))
-        if remapped == nil {
-            return false
-        }
         return IsTaintedCore(
             ownerCompilation,
             Canonical(remapped),
