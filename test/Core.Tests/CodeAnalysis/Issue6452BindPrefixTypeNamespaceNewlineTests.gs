@@ -829,6 +829,182 @@ public class C {
         Assert.DoesNotContain(nothingResult.Diagnostics, (d ClassifiedDiagnostic) -> d.Reason == "rest-of-statement")
     }
 
+    @Fact
+    func NestedTypeArgumentConstraintViolation_UnqualifiedAndQualified_StayFinalAfterNewline() {
+        let cases = [](Name string, Source string){("unqualified-comparer-bad-nested-arg", `package Repro
+
+import System.Collections.Generic
+
+public class Bad[T struct] {
+}
+
+public class C {
+    func M() {
+        let a = Comparer[Bad[string]]
+/*CUT*/
+    }
+}
+`), ("qualified-clr-comparer-bad-nested-arg", `package Repro
+
+public class Bad[T struct] {
+}
+
+public class C {
+    func M() {
+        let a = System.Collections.Generic.Comparer[Bad[string]]
+/*CUT*/
+    }
+}
+`), ("package-qualified-source-bad-nested-arg", `package Repro
+
+public class Bad[T struct] {
+}
+
+public class Outer[T] {
+    public shared class Inner {
+        public func Read() int32 {
+            return 1
+        }
+    }
+}
+
+public class C {
+    func M() {
+        let a = Repro.Outer[Bad[string]].Inner
+/*CUT*/
+    }
+}
+`), ("unqualified-source-invalid-constraint", `package Repro
+
+public class Bad[T struct] {
+    shared {
+        public func Read() int32 {
+            return 1
+        }
+    }
+}
+
+public class C {
+    func M() {
+        let a = Bad[string]
+/*CUT*/
+    }
+}
+`)}
+        for testCase in cases {
+            let keepResult = BindAtCut(testCase.Source, PrefixRemainder.KeepDeclarations)
+            let keepFinal = keepResult
+                .Diagnostics
+                .Where((d ClassifiedDiagnostic) -> d.Finality == DiagnosticFinality.Final)
+                .ToList()
+            Assert.True(
+                keepFinal.Count > 0,
+                "${testCase.Name} (KeepDeclarations): expected Final diagnostic, got ${string.Join("; ", keepResult.Diagnostics)}"
+            )
+            let nothingResult = BindAtCut(testCase.Source, PrefixRemainder.Nothing)
+            Assert.DoesNotContain(
+                nothingResult.Diagnostics,
+                (d ClassifiedDiagnostic) -> d.Reason == "rest-of-statement"
+            )
+        }
+    }
+
+    @Fact
+    func PackageQualifiedConstructedGenericNestedSourceType_AfterNewline_IsFutureDependentRestOfStatement() {
+        let positiveCases = [](Name string, Source string, BeforeMarker string, AfterMarker string){
+            ("package-qualified-outer-generic-nested-nongeneric", `package Repro
+
+public class Outer[T] {
+    public shared class Inner {
+        public func Read() int32 {
+            return 1
+        }
+    }
+}
+
+public class C {
+    func M() int32 {
+        let a = Repro.Outer[int32].Inner
+            .Read()
+        return a
+    }
+}
+`, "let a = Repro.Outer[int32].Inner", "let a = Repro.Outer[int32].Inner\n"),
+            ("package-qualified-outer-generic-nested-generic", `package Repro
+
+public class Outer[T] {
+    public class Inner[U] {
+        shared {
+            public func Read() int32 {
+                return 1
+            }
+        }
+    }
+}
+
+public class C {
+    func M() int32 {
+        let a = Repro.Outer[int32].Inner[string]
+            .Read()
+        return a
+    }
+}
+`, "let a = Repro.Outer[int32].Inner[string]", "let a = Repro.Outer[int32].Inner[string]\n")
+        }
+        for testCase in positiveCases {
+            AssertCompleteHasNoDiagnostics(testCase.Source)
+            for marker in[]string{testCase.BeforeMarker, testCase.AfterMarker} {
+                for remainder in[]PrefixRemainder{PrefixRemainder.KeepDeclarations, PrefixRemainder.Nothing} {
+                    let result = BindAfterMarker(testCase.Source, marker, remainder)
+                    let receiverErrors = result
+                        .Diagnostics
+                        .Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id != "GS0100")
+                        .ToList()
+                    Assert.NotEmpty(receiverErrors)
+                    Assert.All(
+                        receiverErrors,
+                        (d ClassifiedDiagnostic) -> {
+                            Assert.Equal(DiagnosticFinality.FutureDependent, d.Finality)
+                            Assert.Equal("rest-of-statement", d.Reason)
+                        }
+                    )
+                    Assert.DoesNotContain(
+                        result.Diagnostics,
+                        (d ClassifiedDiagnostic) -> d.Finality == DiagnosticFinality.Final
+                    )
+                }
+            }
+        }
+
+        const inaccessibleQualifiedSource = `package Repro
+
+public class Outer[T] {
+    private interface Hidden {
+        public shared class Child {
+            public func Read() int32 {
+                return 1
+            }
+        }
+    }
+}
+
+public class C {
+    func M() int32 {
+        let a = Repro.Outer[int32].Hidden.Child
+/*CUT*/            .Read()
+        return a
+    }
+}
+`
+        let keepResult = BindAtCut(inaccessibleQualifiedSource, PrefixRemainder.KeepDeclarations)
+        let keepDiag = AssertSingleDiagnostic(keepResult, "GS0472")
+        Assert.Equal(DiagnosticFinality.Final, keepDiag.Finality)
+        Assert.Equal(string.Empty, keepDiag.Reason)
+        let nothingResult = BindAtCut(inaccessibleQualifiedSource, PrefixRemainder.Nothing)
+        let nothingDiag = AssertSingleDiagnostic(nothingResult, "GS0472")
+        Assert.NotEqual("rest-of-statement", nothingDiag.Reason)
+    }
+
     shared {
         private func EmitImportedGenericNestedLibrary(outputPath string) {
             let compilation = Compilation(SyntaxTree.Parse(SourceText.From(`package glib

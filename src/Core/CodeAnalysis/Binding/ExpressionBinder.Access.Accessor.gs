@@ -1047,7 +1047,8 @@ internal partial class ExpressionBinder {
     private func TryResolveUserNestedTypeExpressionCore(
         expr ExpressionSyntax,
         @NotNullWhen(true) out nestedType TypeSymbol?,
-        out failureHandled bool
+        out failureHandled bool,
+        resolvedHeadDef TypeSymbol? = nil
     ) bool {
         nestedType = nil
         failureHandled = false
@@ -1060,8 +1061,13 @@ internal partial class ExpressionBinder {
         } else {
             segments[0].Args.Length
         }
-        if !TryLookupSourceTypeWithImportPrecedence(segments[0].Name, headArity, expr, out var headDef) ||
-            !IsUserAggregateType(headDef) {
+        var headDef = resolvedHeadDef
+        if headDef == nil {
+            if !TryLookupSourceTypeWithImportPrecedence(segments[0].Name, headArity, expr, out headDef) {
+                return false
+            }
+        }
+        if headDef == nil || !IsUserAggregateType(headDef) {
             return false
         }
         let definitions = [segments.Count]TypeSymbol
@@ -2078,36 +2084,53 @@ internal partial class ExpressionBinder {
                 return IsMemberAccessTypeOrNamespaceReceiverName(nameSyntax)
             }
             case accessor is AccessorExpressionSyntax when !accessor.IsNullConditional {
-                let mark = Diagnostics.Count
-                try {
-                    return IsQualifiedMemberAccessTypeOrNamespaceReceiver(accessor)
-                } finally {
-                    Diagnostics.TruncateTo(mark)
-                }
+                return IsQualifiedMemberAccessTypeOrNamespaceReceiver(accessor)
             }
             case index is IndexExpressionSyntax when !index.IsNullConditional {
-                let mark = Diagnostics.Count
-                try {
-                    return TryResolveConstructedGenericTypeReceiver(index, out _, out _, out _) ||
-                        (
-                        TryResolveUserNestedTypeExpression(index, out var nestedIndexType, out _) &&
-                            IsSourceTypeChainAccessibleForContinuation(nestedIndexType)
-                    )
-                } finally {
-                    Diagnostics.TruncateTo(mark)
-                }
+                return ProbeReceiverWithoutErrors(
+                    () -> TryResolveConstructedGenericTypeReceiver(
+                        index,
+                        out var constructedStruct,
+                        out var constructedInterface,
+                        out _
+                    ) &&
+                        IsSourceTypeChainAccessibleForContinuation(
+                        cast[TypeSymbol?](constructedStruct) ?? constructedInterface
+                    ) &&
+                        AreSourceTypeConstraintsSatisfied(constructedStruct, index.Location)
+                ) ||
+                    ProbeReceiverWithoutErrors(
+                    () -> TryResolveUserNestedTypeExpression(index, out var nestedIndexType, out _) &&
+                        IsSourceTypeChainAccessibleForContinuation(nestedIndexType) &&
+                        AreSourceTypeConstraintsSatisfied(nestedIndexType, index.Location)
+                )
             }
             case generic is GenericNameExpressionSyntax {
-                let mark = Diagnostics.Count
-                try {
-                    return TryResolveConstructedGenericTypeReceiver(generic, out _, out _, out _)
-                } finally {
-                    Diagnostics.TruncateTo(mark)
-                }
+                return ProbeReceiverWithoutErrors(
+                    () -> TryResolveConstructedGenericTypeReceiver(
+                        generic,
+                        out var constructedStruct,
+                        out var constructedInterface,
+                        out _
+                    ) &&
+                        IsSourceTypeChainAccessibleForContinuation(
+                        cast[TypeSymbol?](constructedStruct) ?? constructedInterface
+                    ) &&
+                        AreSourceTypeConstraintsSatisfied(constructedStruct, generic.Location)
+                )
             }
             default {
                 return false
             }
+        }
+    }
+
+    private func ProbeReceiverWithoutErrors(probe() -> bool) bool {
+        let mark = Diagnostics.Count
+        try {
+            return probe() && !Diagnostics.HasErrorSince(mark)
+        } finally {
+            Diagnostics.TruncateTo(mark)
         }
     }
 
@@ -2158,17 +2181,24 @@ internal partial class ExpressionBinder {
         if QualifiedAccessStartsWithValue(accessor) {
             return false
         }
+        if ProbeReceiverWithoutErrors(() -> TryResolvePackageQualifiedSourceReceiverForContinuation(accessor)) {
+            return true
+        }
         if accessor.LeftPart is NameExpressionSyntax headName {
             let head = headName.IdentifierToken.ValueText
             if $scope.TryLookupImport(head, out var matchedImport) {
                 if $scope.TryResolveType(matchedImport.Target, out var aliasClrType) &&
-                    TryResolveNestedTypeFromAccessorLeft(
-                    $scope.CreateImportedClassSymbol(aliasClrType, headName),
-                    accessor.RightPart,
-                    out _,
-                    out _
-                ) {
-                    return true
+                    aliasClrType is {} resolvedAliasClr {
+                    if ProbeReceiverWithoutErrors(
+                        () -> TryResolveNestedTypeFromAccessorLeft(
+                            $scope.CreateImportedClassSymbol(resolvedAliasClr, headName),
+                            accessor.RightPart,
+                            out _,
+                            out _
+                        )
+                    ) {
+                        return true
+                    }
                 }
                 if CanContinueQualifiedClrOrPackagePath(matchedImport.Target, accessor.RightPart) {
                     return true
@@ -2178,32 +2208,97 @@ internal partial class ExpressionBinder {
                 return true
             }
             if $scope.TryLookupImportedClass(head, declaration: nil, out var importedHead) &&
-                TryResolveNestedTypeFromAccessorLeft(importedHead, accessor.RightPart, out _, out _) {
+                importedHead is {} resolvedImportedHead &&
+                ProbeReceiverWithoutErrors(
+                () -> TryResolveNestedTypeFromAccessorLeft(resolvedImportedHead, accessor.RightPart, out _, out _)
+            ) {
                 return true
             }
         } else if accessor.LeftPart is (IndexExpressionSyntax or GenericNameExpressionSyntax) &&
-            TryResolveConstructedGenericTypeReceiver(accessor.LeftPart, out _, out _, out var headImported) &&
-            headImported != nil &&
-            TryResolveNestedTypeFromAccessorLeft(headImported, accessor.RightPart, out _, out _) {
+            ProbeReceiverWithoutErrors(
+            () -> TryResolveConstructedGenericTypeReceiver(accessor.LeftPart, out _, out _, out var headImported) &&
+                headImported != nil &&
+                TryResolveNestedTypeFromAccessorLeft(headImported, accessor.RightPart, out _, out _)
+        ) {
             return true
         }
-        if TryResolveQualifiedUserNestedType(accessor, out var nestedSourceType, out _) &&
-            IsSourceTypeChainAccessibleForContinuation(nestedSourceType) {
+        if ProbeReceiverWithoutErrors(
+            () -> TryResolveQualifiedUserNestedType(accessor, out var nestedSourceType, out _) &&
+                IsSourceTypeChainAccessibleForContinuation(nestedSourceType) &&
+                AreSourceTypeConstraintsSatisfied(nestedSourceType, accessor.Location)
+        ) {
             return true
         }
-        return TryResolveInheritedImportedNestedType(accessor, out _, out _)
+        return ProbeReceiverWithoutErrors(() -> TryResolveInheritedImportedNestedType(accessor, out _, out _))
+    }
+
+    private func TryResolvePackageQualifiedSourceReceiverForContinuation(accessor AccessorExpressionSyntax) bool {
+        if !TryResolveQualifiedSourceType(accessor, out var remainder, out var sourceType) {
+            return false
+        }
+        if remainder is NameExpressionSyntax {
+            return IsSourceTypeChainAccessibleForContinuation(sourceType)
+        }
+        if remainder is (IndexExpressionSyntax or GenericNameExpressionSyntax) {
+            if ProbeReceiverWithoutErrors(
+                () -> TryResolveConstructedGenericTypeReceiver(
+                    remainder,
+                    out var constructedStruct,
+                    out var constructedInterface,
+                    out _,
+                    out _,
+                    resolvedType: sourceType
+                ) &&
+                    IsSourceTypeChainAccessibleForContinuation(
+                    cast[TypeSymbol?](constructedStruct) ?? constructedInterface
+                ) &&
+                    AreSourceTypeConstraintsSatisfied(constructedStruct, remainder.Location)
+            ) {
+                return true
+            }
+            return ProbeReceiverWithoutErrors(
+                () -> TryResolveUserNestedTypeExpressionCore(
+                    remainder,
+                    out var nestedIndexType,
+                    out _,
+                    resolvedHeadDef: sourceType
+                ) &&
+                    IsSourceTypeChainAccessibleForContinuation(nestedIndexType) &&
+                    AreSourceTypeConstraintsSatisfied(nestedIndexType, remainder.Location)
+            )
+        }
+        if remainder is AccessorExpressionSyntax {
+            return ProbeReceiverWithoutErrors(
+                () -> TryResolveUserNestedTypeExpressionCore(
+                    remainder,
+                    out var nestedType,
+                    out _,
+                    resolvedHeadDef: sourceType
+                ) &&
+                    IsSourceTypeChainAccessibleForContinuation(nestedType) &&
+                    AreSourceTypeConstraintsSatisfied(nestedType, remainder.Location)
+            )
+        }
+        return false
     }
 
     private func CanContinueQualifiedClrOrPackagePath(startPath string, rightPart ExpressionSyntax) bool {
         // Reuse the CLR type-path walker and nested-CLR resolver so constructed generic segments
         // (`glib.Outer[int32].Color`, `System.Environment.SpecialFolder`) enforce constraints and
         // visibility through the same code paths as ordinary member access (#6452).
-        var remaining = rightPart
-        if TryWalkQualifiedClrTypePath(startPath, &remaining, out var resolvedClr) {
-            if object.ReferenceEquals(resolvedClr.Declaration, remaining) {
-                return true
+        if ProbeReceiverWithoutErrors(
+            () -> {
+                var remaining = rightPart
+                if !TryWalkQualifiedClrTypePath(startPath, &remaining, out var resolvedClr) {
+                    return false
+                }
+                if object.ReferenceEquals(resolvedClr.Declaration, remaining) {
+                    return true
+                }
+                return TryResolveNestedTypeFromAccessorLeft(resolvedClr, remaining, out _, out _)
             }
-            return TryResolveNestedTypeFromAccessorLeft(resolvedClr, remaining, out _, out _)
+        ) {
+            return true
         }
         let segments = List[string]()
         if !TryFlattenQualifiedTailSegments(
@@ -2222,60 +2317,28 @@ internal partial class ExpressionBinder {
         if trailingArity < 0 && TryClassifyQualifiedNamespaceOrPackage(fullPath, out _) {
             return true
         }
-        if trailingGenericSegment != nil && trailingArity > 0 {
-            if $scope.TryResolveType(fullPath + "`" + trailingArity.ToString(), out var openClrType) {
-                if !TryBindGenericImportSegmentTypeArguments(
-                    trailingGenericSegment,
-                    trailingArity,
-                    out var clrTypeArgs
-                ) {
-                    return false
-                }
-                return TryCloseImportedGenericTypeReceiver(
-                    openClrType,
-                    clrTypeArgs,
-                    trailingGenericSegment,
-                    out _,
-                    out _
-                )
-            }
-            if $scope.TryLookupQualifiedSourceType(fullPath, trailingArity, out var qualifiedGenericSource) &&
-                IsSourceTypeChainAccessibleForContinuation(qualifiedGenericSource) {
-                return TryResolveConstructedGenericTypeReceiver(
-                    trailingGenericSegment,
-                    out _,
-                    out _,
-                    out _,
-                    out _,
-                    resolvedType: qualifiedGenericSource
+        if trailingGenericSegment is {} genericSegment && trailingArity > 0 {
+            let openName = fullPath + "`" + trailingArity.ToString()
+            if $scope.TryResolveType(openName, out var openClrType) && openClrType is {} resolvedOpenClr {
+                return ProbeReceiverWithoutErrors(
+                    () -> TryBindGenericImportSegmentTypeArguments(
+                        genericSegment,
+                        trailingArity,
+                        out var clrTypeArgs
+                    ) &&
+                        TryCloseImportedGenericTypeReceiver(resolvedOpenClr, clrTypeArgs, genericSegment, out _, out _)
                 )
             }
             return false
         }
-        if $scope.TryResolveType(fullPath, out _) ||
+        return $scope.TryResolveType(fullPath, out _) ||
             (
             $scope.References?.HasTypeNameAtAnyArity(
                 fullPath,
                 $scope.ConsumerAssemblyName,
                 $scope.HasExplicitConsumerAssemblyName
             ) == true
-        ) {
-            return true
-        }
-        if $scope.TryLookupQualifiedSourceType(fullPath, preferredArity: -1, out var qualifiedSource) &&
-            IsSourceTypeChainAccessibleForContinuation(qualifiedSource) {
-            return true
-        }
-        var prefix = startPath
-        for var i = 0; i < segments.Count; i++ {
-            if $scope.TryLookupQualifiedSourceType(prefix, preferredArity: -1, out var sourceContainer) &&
-                IsSourceTypeChainAccessibleForContinuation(sourceContainer) &&
-                ResolvesToAccessibleNestedSourceTypeChain(sourceContainer, segments, i) {
-                return true
-            }
-            prefix = prefix + "." + segments[i]
-        }
-        return false
+        )
     }
 
     private func TryFlattenQualifiedTailSegments(
@@ -2308,20 +2371,30 @@ internal partial class ExpressionBinder {
         return false
     }
 
-    private func ResolvesToAccessibleNestedSourceTypeChain(
-        container TypeSymbol,
-        segments List[string],
-        startIndex int32
-    ) bool {
-        var current = container
-        for var i = startIndex; i < segments.Count; i++ {
-            if !$scope.TryLookupNestedTypeAliasInHierarchy(current, segments[i], -1, out var next, out _) ||
-                !IsSourceTypeChainAccessibleForContinuation(next) {
-                return false
-            }
-            current = next
+    private func AreSourceTypeConstraintsSatisfied(type TypeSymbol?, location TextLocation) bool {
+        if type is not StructSymbol s {
+            return true
         }
-        return true
+        let def = s.Definition ?? s
+        let enclosingParams = StructSymbol.CollectEnclosingTypeParameters(def)
+        let ownParams = def.DeclaredTypeParameters
+        let hasEnclosing = !enclosingParams.IsDefaultOrEmpty &&
+            !s.EnclosingTypeArguments.IsDefaultOrEmpty &&
+            enclosingParams.Length == s.EnclosingTypeArguments.Length
+        let hasOwn = !ownParams.IsDefaultOrEmpty &&
+            !s.TypeArguments.IsDefaultOrEmpty &&
+            ownParams.Length == s.TypeArguments.Length
+        if !hasEnclosing && !hasOwn {
+            return true
+        }
+        let (checkParams, checkArgs) = if hasEnclosing && hasOwn {
+            (enclosingParams.AddRange(ownParams), s.EnclosingTypeArguments.AddRange(s.TypeArguments))
+        } else if hasEnclosing {
+            (enclosingParams, s.EnclosingTypeArguments)
+        } else {
+            (ownParams, s.TypeArguments)
+        }
+        return !Binder.CheckUserGenericTypeClauseConstraints($scope, Diagnostics, checkParams, checkArgs, location)
     }
 
     private func IsSourceTypeChainAccessibleForContinuation(type TypeSymbol?) bool {
