@@ -10175,17 +10175,21 @@ internal shared class ClrOverloadResolution {
         let actualNull = actualSym.ReferenceNullability
         let expectedNull = annotatedExpectedArg.ReferenceNullability
         if actualNull == ReferenceNullabilityKind.NotApplicable ||
-            actualNull == ReferenceNullabilityKind.Platform ||
-            expectedNull == ReferenceNullabilityKind.NotApplicable ||
-            expectedNull == ReferenceNullabilityKind.Platform {
+            expectedNull == ReferenceNullabilityKind.NotApplicable {
             return true
         }
+        // Issue #6388: enforce directional platform nullability matching
+        // `Conversion.IsVarianceArgumentCompatible(allowPlatformNilCheck: false)` and
+        // `Binder.SameConstraintType`: an oblivious `T!` does NOT satisfy a covariant or
+        // invariant non-null `NotNull` contract while type parameters remain open.
         return switch variance & GenericParameterAttributes.VarianceMask {
-            case GenericParameterAttributes.Covariant: actualNull != ReferenceNullabilityKind.Nullable ||
-                expectedNull == ReferenceNullabilityKind.Nullable
-            case GenericParameterAttributes.Contravariant: expectedNull != ReferenceNullabilityKind.Nullable ||
-                actualNull == ReferenceNullabilityKind.Nullable
-            default: actualNull == expectedNull
+            case GenericParameterAttributes.Covariant: actualNull == ReferenceNullabilityKind.NotNull ||
+                expectedNull == ReferenceNullabilityKind.Nullable ||
+                expectedNull == ReferenceNullabilityKind.Platform
+            case GenericParameterAttributes.Contravariant: expectedNull == ReferenceNullabilityKind.NotNull ||
+                actualNull == ReferenceNullabilityKind.Nullable ||
+                actualNull == ReferenceNullabilityKind.Platform
+            default: actualNull == expectedNull || expectedNull == ReferenceNullabilityKind.Platform
         }
     }
 

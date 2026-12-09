@@ -1173,6 +1173,28 @@ func Probe(a NonNullListBox14) {
             )
             Assert.Equal(0, LookupSymCount(consNonNull))
             Assert.Equal(1, LookupSymCount(consNullable))
+
+            // Directional platform nullability (`List<string>!` oblivious node):
+            // must NOT satisfy covariant non-null `IProd14<List<U>>` or invariant `IBox14<List<U>?, int>`.
+            let platformListStrSym = PlatformTypeSymbol.Get(listStrSym)
+            let prodPlatform = ImportedTypeSymbol.GetConstructed(
+                openProd14.MakeGenericType([]Type{listStrClr}),
+                openProd14,
+                ImmutableArray.Create[TypeSymbol](platformListStrSym)
+            )
+            Assert.Equal(0, LookupSymCount(prodPlatform))
+            let boxPlatform = ImportedTypeSymbol.GetConstructed(
+                openBox14.MakeGenericType([]Type{listStrClr, intClr}),
+                openBox14,
+                ImmutableArray.Create[TypeSymbol](platformListStrSym, TypeSymbol.Int32)
+            )
+            Assert.Equal(0, LookupSymCount(boxPlatform))
+            let consPlatform = ImportedTypeSymbol.GetConstructed(
+                openCons14.MakeGenericType([]Type{listStrClr}),
+                openCons14,
+                ImmutableArray.Create[TypeSymbol](platformListStrSym)
+            )
+            Assert.Equal(1, LookupSymCount(consPlatform))
         } finally {
             Directory.Delete(dir, recursive: true)
         }

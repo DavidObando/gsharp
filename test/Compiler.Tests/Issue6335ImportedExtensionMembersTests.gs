@@ -5708,7 +5708,7 @@ import System
 import ExtR14Diag
 func Read[T ISetterOnlyIdx14](x T) int32 -> x[^1]
 func main() { }
-`, nil)
+`, "GS0116")
 
             // 2. Getter-only native CLR counted `this[int]` must fail write (never fall back to extension Index setter).
             ExpectFail("readonly_clr_int", `package main
@@ -5716,7 +5716,7 @@ import System
 import ExtR14Diag
 func Write[T IReadOnlyIntCounted14](x T) { x[^1] = 1 }
 func main() { }
-`, nil)
+`, "GS0116")
 
             // 3. Getter-only native source counted `this[int]` must fail write (never fall back to extension Index setter).
             ExpectFail("readonly_src_int", `package main
@@ -5728,7 +5728,7 @@ interface ISrcReadOnlyInt14 {
 }
 func Write[T ISrcReadOnlyInt14](x T) { x[^1] = 1 }
 func main() { }
-`, nil)
+`, "GS0116")
 
             // 4. Variant interface inheritance `ICov<string>` + `ICov<object>` must report GS0266 (concrete & constrained).
             ExpectFail("cov_concrete", `package main
@@ -5779,6 +5779,286 @@ func main() { }
 import System
 import ExtR14Diag
 func Cut(x IAmbigSlice14) int32 -> x[1..2]
+func main() { }
+`, "GS0266")
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R15_GenericSliceIgnored_InReceiverReadOnly_AmbigLenFallback_ClrInIndex_AndProtectedIndex_ExecuteAndVerify() {
+        let dir = CreateWorkDir("r15_polish_exec")
+        try {
+            let libSrc = `#nullable enable
+using System;
+
+namespace ExtR15Polish;
+
+public interface IGenericAndRealSlice15
+{
+    int Length { get; }
+    int Slice<U>(int start, int length);
+    int Slice(int start, int length);
+}
+
+public interface IGenericSliceOnly15
+{
+    int Length { get; }
+    int Slice<U>(int start, int length);
+}
+
+public class SliceImpl15 : IGenericAndRealSlice15, IGenericSliceOnly15
+{
+    public int Length => 6;
+    public int Slice<U>(int start, int length) => -999;
+    public int Slice(int start, int length) => start * 10 + length;
+}
+
+public interface IInSlice15
+{
+    int Length { get; }
+    int Slice(int start, int length);
+}
+
+public interface ILenOnlyA15 { int Length { get; } }
+public interface ILenOnlyB15 { int Length { get; } }
+public interface IAmbigLenNoCompanion15 : ILenOnlyA15, ILenOnlyB15 { }
+
+public class AmbigLenOnlyImpl15 : IAmbigLenNoCompanion15
+{
+    int ILenOnlyA15.Length => 2;
+    int ILenOnlyB15.Length => 3;
+}
+
+public interface IClrInIndexers15
+{
+    int Length { get; }
+    int this[in Index idx] { get; set; }
+    int this[in Range r] { get; }
+}
+
+public class ClrInIndexersImpl15 : IClrInIndexers15
+{
+    public int LastWritten;
+    public int Length => 4;
+    public int this[in Index idx]
+    {
+        get => 500 + idx.Value;
+        set => LastWritten = idx.Value * 10 + value;
+    }
+    public int this[in Range r] => 600 + r.Start.Value;
+}
+
+public interface IClrInCounted15
+{
+    int Length { get; }
+    int this[in int i] { get; set; }
+}
+
+public class ClrInCountedImpl15 : IClrInCounted15
+{
+    private readonly int[] _a = { 10, 20, 30 };
+    public int Length => _a.Length;
+    public int this[in int i]
+    {
+        get => _a[i];
+        set => _a[i] = value;
+    }
+}
+
+public class ProtectedIndexBase15
+{
+    public int Length => 3;
+    public int this[int i] => 100 + i;
+    protected int this[Index idx] => 700 + idx.Value;
+    protected int this[Range r] => 800 + r.Start.Value;
+}
+
+public static class FallbackExt15
+{
+    extension(object o)
+    {
+        public int this[Index idx] => 900 + idx.Value;
+        public int this[Range r] => 950 + r.Start.Value;
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR15Polish", libSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            let okSrc = `package main
+
+import System
+import ExtR15Polish
+
+struct InMutSliceStruct15 : IInSlice15 {
+    public var LenCalls int32
+    public var SliceCalls int32
+    public prop Length int32 {
+        get {
+            this.LenCalls += 1
+            return 5
+        }
+    }
+    public func Slice(start int32, length int32) int32 {
+        this.SliceCalls += 1
+        return start * 10 + length
+    }
+}
+
+open class DerivedProt15 : ProtectedIndexBase15 {
+    public func ReadDirectIdx() int32 -> this[^1]
+    public func ReadDirectRng() int32 -> this[2..3]
+    public func ReadConstrainedIdx[T DerivedProt15](x T) int32 -> x[^1]
+    public func ReadConstrainedRng[T DerivedProt15](x T) int32 -> x[2..3]
+}
+
+func CutReal[T IGenericAndRealSlice15](x T) int32 -> x[1..4]
+func CutGenOnly[T IGenericSliceOnly15](x T) int32 -> x[1..4]
+
+func CutInLit[T IInSlice15](in x T) int32 -> x[1..3]
+func CutInVal[T IInSlice15](in x T, r Range) int32 -> x[r]
+func CutRefLit[T IInSlice15](ref x T) int32 -> x[1..3]
+
+func ReadAmbigLenExt[T IAmbigLenNoCompanion15](x T) int32 -> x[^2]
+func CutAmbigLenExt[T IAmbigLenNoCompanion15](x T) int32 -> x[2..4]
+
+func UseInExact[T IClrInIndexers15](x T) int32 {
+    x[^2] = 7
+    return x[^1] + x[2..3]
+}
+
+func UseInCounted[T IClrInCounted15](x T) int32 {
+    let before = x[^1]
+    x[^1] = 77
+    return before * 100 + x[^1]
+}
+
+func Main() {
+    let si = SliceImpl15()
+    let ifaceReal IGenericAndRealSlice15 = si
+    let ifaceGenOnly IGenericSliceOnly15 = si
+    Console.WriteLine("gslice:" + ifaceReal[1..4].ToString() + ":" + CutReal(si).ToString() + ":" + ifaceGenOnly[1..4].ToString() + ":" + CutGenOnly(si).ToString())
+
+    var ms = InMutSliceStruct15{LenCalls: 0, SliceCalls: 0}
+    let rIn1 = CutInLit(in ms)
+    let rng = 2..4
+    let rIn2 = CutInVal(in ms, rng)
+    let afterIn = ms.LenCalls.ToString() + ":" + ms.SliceCalls.ToString()
+    let rRef = CutRefLit(ref ms)
+    Console.WriteLine("inro:" + rIn1.ToString() + ":" + rIn2.ToString() + ":" + afterIn + ":" + rRef.ToString() + ":" + ms.LenCalls.ToString() + ":" + ms.SliceCalls.ToString())
+
+    let al = AmbigLenOnlyImpl15()
+    let alIface IAmbigLenNoCompanion15 = al
+    Console.WriteLine("alen:" + alIface[^2].ToString() + ":" + ReadAmbigLenExt(al).ToString() + ":" + alIface[2..4].ToString() + ":" + CutAmbigLenExt(al).ToString())
+
+    let inEx = ClrInIndexersImpl15()
+    let inExDirect = inEx[^1] + inEx[2..3]
+    let inExConstrained = UseInExact(inEx)
+    let inCnt = ClrInCountedImpl15()
+    let inCntRes = UseInCounted(inCnt)
+    Console.WriteLine("clrin:" + inExDirect.ToString() + ":" + inExConstrained.ToString() + ":" + inEx.LastWritten.ToString() + ":" + inCntRes.ToString())
+
+    let dp = DerivedProt15()
+    Console.WriteLine("prot:" + dp.ReadDirectIdx().ToString() + ":" + dp.ReadDirectRng().ToString() + ":" + dp.ReadConstrainedIdx(dp).ToString() + ":" + dp.ReadConstrainedRng(dp).ToString())
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R15 polish execution test must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{
+                    "gslice:13:13:951:951",
+                    "inro:12:22:0:0:12:1:1",
+                    "alen:902:902:952:952",
+                    "clrin:1103:1103:27:3077",
+                    "prot:701:802:701:802"
+                },
+                NonEmptyLines(output)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R15_MixedObjectVsIndex_UnrelatedObjectAmbiguity_AndConstructedGenericAncestry_ReportDiagnostics() {
+        let dir = CreateWorkDir("r15_diag_guards")
+        try {
+            let libSrc = `#nullable enable
+using System;
+
+namespace ExtR15Diag;
+
+public interface IClrReadOnlyIdx15
+{
+    int this[Index i] { get; }
+}
+
+public interface IClrObjIdx15
+{
+    int this[object key] { get; set; }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR15Diag", libSrc, nullable: true)
+
+            let ExpectFail = func (tag string, src string, expectedDiag string) {
+                let outDll = Path.Combine(dir, tag + ".dll")
+                let log = Compile(dir, tag + ".gs", src, outDll, "/target:exe", "/reference:" + libPath)
+                Assert.False(File.Exists(outDll), tag + " must fail compilation:\n" + log)
+                Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+                Assert.Contains(expectedDiag, log, StringComparison.Ordinal)
+            }
+
+            // 1. Mixed source `this[object] { get set }` + getter-only CLR `this[Index] { get }`:
+            // write `x[^1] = 1` must select getter-only CLR `this[Index]` and fail with GS0116 (not write `this[object]`).
+            ExpectFail("mixed_obj_vs_ro_clr_idx", `package main
+import System
+import ExtR15Diag
+interface ISrcObj15 {
+    prop this[k object] int32 { get set }
+}
+interface IMixed15 : ISrcObj15, IClrReadOnlyIdx15 { }
+func Write[T IMixed15](x T) { x[^1] = 1 }
+func main() { }
+`, "GS0116")
+
+            // 2. Unrelated source `this[object]` + CLR `this[object]`: BOTH read and write must report GS0266.
+            ExpectFail("mixed_obj_read_ambig", `package main
+import System
+import ExtR15Diag
+interface ISrcObj15 {
+    prop this[k object] int32 { get set }
+}
+interface IBothObj15 : ISrcObj15, IClrObjIdx15 { }
+func Read[T IBothObj15](x T) int32 -> x[^1]
+func main() { }
+`, "GS0266")
+            ExpectFail("mixed_obj_write_ambig", `package main
+import System
+import ExtR15Diag
+interface ISrcObj15 {
+    prop this[k object] int32 { get set }
+}
+interface IBothObj15 : ISrcObj15, IClrObjIdx15 { }
+func Write[T IBothObj15](x T) { x[^1] = 1 }
+func main() { }
+`, "GS0266")
+
+            // 3. Constructed generic ancestry: `IDerived[string]` must NOT hide unrelated `IBase[object]`.
+            ExpectFail("constructed_generic_ancestry_ambig", `package main
+import System
+interface IBase15[T] {
+    prop this[i Index] int32 { get }
+}
+interface IDerived15[T] : IBase15[T] {
+    prop this[i Index] int32 { get }
+}
+interface IMixedGen15 : IDerived15[string], IBase15[object] { }
+func Read[T IMixedGen15](x T) int32 -> x[^1]
 func main() { }
 `, "GS0266")
         } finally {
