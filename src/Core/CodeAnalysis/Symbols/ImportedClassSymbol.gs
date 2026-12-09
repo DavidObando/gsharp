@@ -100,7 +100,8 @@ class ImportedClassSymbol : Symbol {
         let ctorRecv = overlay.MaterializeType_Locked(ConstructedReceiver) as ImportedTypeSymbol?
         let clone = ImportedClassSymbol(ClassType, decl, symRecv, References, ctorRecv){
             ConsumerAssemblyName = ConsumerAssemblyName,
-            HasExplicitConsumerAssemblyName = HasExplicitConsumerAssemblyName
+            HasExplicitConsumerAssemblyName = HasExplicitConsumerAssemblyName,
+            FamilyAccessBase = FamilyAccessBase
         }
         overlay.RegisterMaterialized_Locked(this, clone)
         return clone

@@ -1432,4 +1432,62 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
             .Single((n NameExpressionSyntax) -> n.IdentifierToken.Text == "x")
         Assert.Same(bodyVarRead, forkModel.GetBoundNode(bodyXSyntax))
     }
+
+    /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87Bo6j2):
+    /// Materializing an `ImportedClassSymbol` in a fork must preserve `FamilyAccessBase` so
+    /// protected static lookup through the cloned `ImportedClass` still succeeds.
+    @Fact
+    func Fork_MaterializedImportedClass_PreservesFamilyAccessBaseForProtectedStaticLookup() {
+        let original = "package ForkFamily6442\n\n" +
+            "import GSharp.Core.Tests.CodeAnalysis\n\n" +
+            "class Item { }\n" +
+            "class Derived : Issue6442ProtectedStaticBase[Item] {\n" +
+            "    public func Edited() int32 {\n" +
+            "        return 1\n" +
+            "    }\n" +
+            "    public func CallSecret(x Item) Item {\n" +
+            "        return Issue6442ProtectedStaticBase[Item].Secret(x)\n" +
+            "    }\n" +
+            "}\n"
+        let edited = original.Replace("return 1", "return 2")
+        let oldTree = SyntaxTree.Parse(SourceText.From(original, "family6442.gs"))
+        let newTree = SyntaxTree.Parse(SourceText.From(edited, "family6442.gs"))
+
+        using let resolver = ReferenceResolver.WithReferences(
+            []string{typeof(Issue6442ProtectedStaticBase[object]).Assembly.Location}
+        )
+        let baseComp = Compilation(resolver, oldTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics())
+        let baseModel = baseComp.GetSemanticModel(oldTree)
+        let baseCallSyntax = oldTree
+            .Root
+            .DescendantNodes()
+            .OfType[CallExpressionSyntax]()
+            .Single((c CallExpressionSyntax) -> c.Identifier.Text == "Secret")
+        let baseBoundCall = Assert.IsAssignableFrom[BoundImportedCallExpression](baseModel.GetBoundNode(baseCallSyntax))
+        Assert.NotNull(baseBoundCall.Function.ImportedClass.FamilyAccessBase)
+        Assert.True(baseBoundCall.Function.ImportedClass.HasVisibleStaticMethod("Secret"))
+
+        let fork = baseComp.Fork(oldTree, newTree)
+        Assert.Empty(fork.GetDiagnostics())
+        let forkModel = fork.GetSemanticModel(newTree)
+        let forkCallSyntax = newTree
+            .Root
+            .DescendantNodes()
+            .OfType[CallExpressionSyntax]()
+            .Single((c CallExpressionSyntax) -> c.Identifier.Text == "Secret")
+        let forkBoundCall = Assert.IsAssignableFrom[BoundImportedCallExpression](forkModel.GetBoundNode(forkCallSyntax))
+        Assert.NotSame(baseBoundCall.Function.ImportedClass, forkBoundCall.Function.ImportedClass)
+        Assert.Equal(
+            baseBoundCall.Function.ImportedClass.FamilyAccessBase,
+            forkBoundCall.Function.ImportedClass.FamilyAccessBase
+        )
+        Assert.True(forkBoundCall.Function.ImportedClass.HasVisibleStaticMethod("Secret"))
+    }
+}
+
+public open class Issue6442ProtectedStaticBase[T] {
+    shared {
+        protected func Secret(value T) T -> value
+    }
 }
