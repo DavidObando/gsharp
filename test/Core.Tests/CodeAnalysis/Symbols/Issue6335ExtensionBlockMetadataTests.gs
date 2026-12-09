@@ -662,6 +662,258 @@ public static class FnPtrExtensions
         }
     }
 
+    @Fact
+    func Issue6388_LookupMembers_ArgumentDependentGenericExtensionIndexers_PreservesOpenParamsAndChecksReceiverConstraints() {
+        let dir = CreateWorkDir("issue6388-open-idx")
+        try {
+            const openIdxSrc = `#nullable enable
+using System.Collections.Generic;
+
+namespace ExtOpenIdx6388;
+
+public class Box { }
+
+public static class OpenIndexerExtensions
+{
+    extension<T>(Box b)
+    {
+        public T this[T key] => key;
+    }
+
+    extension<TKey>(Box b) where TKey : struct
+    {
+        public TKey this[TKey key, int tag] => key;
+    }
+
+    extension<TItem, TKey>(List<TItem> list) where TItem : class
+    {
+        public TItem this[TKey key] => list[0];
+    }
+
+    extension<TItem, TKey>(List<TItem> list) where TItem : struct
+    {
+        public TItem this[TKey key, bool flag] => list[0];
+    }
+
+    extension<TItem, TKey>(List<TItem> list) where TItem : IEnumerable<TKey>
+    {
+        public TItem this[TKey key, long marker] => list[0];
+    }
+}
+`
+            let assemblyPath = CompileCSharp15(dir, "ExtOpenIdx6388", openIdxSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{assemblyPath})
+            const source = `package OpenIdxTest6388
+import System.Collections.Generic
+import ExtOpenIdx6388
+
+func Inspect(b Box) {
+    let _ = b
+}`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "OpenIdxTest6388.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("let _ = b", StringComparison.Ordinal)
+
+            Assert.True(resolver.TryResolveType("ExtOpenIdx6388.Box", out var boxClr))
+            let boxSymbol = ImportedTypeSymbol.GetWithoutNullability(boxClr, NullabilityFreeReason.TypeStructure)
+            let boxIndexers = model
+                .LookupMembers(offset, boxSymbol, "Item")
+                .OfType[PropertySymbol]()
+                .Where((p PropertySymbol) -> p.IsIndexer)
+                .ToArray()
+            Assert.Equal(2, boxIndexers.Length)
+
+            let singleParamIdx = Assert.Single(boxIndexers, (p PropertySymbol) -> p.Parameters.Length == 1)
+            Assert.True(singleParamIdx.Type.ClrType?.IsGenericParameter == true)
+            Assert.Equal("T", singleParamIdx.Type.Name)
+            Assert.True(singleParamIdx.Parameters[0].Type.ClrType?.IsGenericParameter == true)
+            Assert.Equal("T", singleParamIdx.Parameters[0].Type.Name)
+
+            let constrainedArgIdx = Assert.Single(boxIndexers, (p PropertySymbol) -> p.Parameters.Length == 2)
+            Assert.True(constrainedArgIdx.Type.ClrType?.IsGenericParameter == true)
+            Assert.Equal("TKey", constrainedArgIdx.Type.Name)
+            Assert.Equal(TypeSymbol.Int32, constrainedArgIdx.Parameters[1].Type)
+
+            // Verify SymbolDisplay handles open argument-inferred indexers cleanly.
+            for idx in boxIndexers {
+                Assert.False(
+                    string.IsNullOrEmpty(
+                        GSharp
+                            .Core
+                            .CodeAnalysis
+                            .Symbols
+                            .Display
+                            .SymbolDisplay
+                            .ToDisplayString(idx, GSharp.Core.CodeAnalysis.Symbols.Display.SymbolDisplayFormat.Hover)
+                    )
+                )
+            }
+
+            // Receiver-derived constraint validation: List[string] surfaces class-constrained indexer only;
+            // List[int32] surfaces struct-constrained indexer only.
+            Assert.True(resolver.TryResolveType("System.Collections.Generic.List`1", out var openListClr))
+            let strClr = resolver.GetCoreType("System.String")
+            let intClr = resolver.GetCoreType("System.Int32")
+            let listOfString = ImportedTypeSymbol.GetConstructed(
+                openListClr.MakeGenericType([]Type{strClr}),
+                openListClr,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+            )
+            let strListIndexers = model
+                .LookupMembers(offset, listOfString, "Item")
+                .OfType[PropertySymbol]()
+                .Where(
+                (p PropertySymbol) -> p.IsIndexer && p.Parameters.Any(
+                    (param ParameterSymbol) -> param.Type.ClrType?.IsGenericParameter == true
+                )
+            )
+                .ToArray()
+            Assert.Equal(2, strListIndexers.Length)
+            let strListIdx = Assert.Single(strListIndexers, (p PropertySymbol) -> p.Parameters.Length == 1)
+            Assert.Equal(TypeSymbol.String, strListIdx.Type)
+            Assert.Equal("TKey", strListIdx.Parameters[0].Type.Name)
+            let strSeqIdx = Assert.Single(strListIndexers, (p PropertySymbol) -> p.Parameters.Length == 2)
+            Assert.Equal(TypeSymbol.String, strSeqIdx.Type)
+            Assert.Equal(TypeSymbol.Int64, strSeqIdx.Parameters[1].Type)
+
+            let listOfInt = ImportedTypeSymbol.GetConstructed(
+                openListClr.MakeGenericType([]Type{intClr}),
+                openListClr,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+            )
+            let intListIndexers = model
+                .LookupMembers(offset, listOfInt, "Item")
+                .OfType[PropertySymbol]()
+                .Where(
+                (p PropertySymbol) -> p.IsIndexer && p.Parameters.Any(
+                    (param ParameterSymbol) -> param.Type.ClrType?.IsGenericParameter == true
+                )
+            )
+                .ToArray()
+            let intListIdx = Assert.Single(intListIndexers)
+            Assert.Equal(TypeSymbol.Int32, intListIdx.Type)
+            Assert.Equal(2, intListIdx.Parameters.Length)
+            Assert.Equal("TKey", intListIdx.Parameters[0].Type.Name)
+            Assert.Equal(TypeSymbol.Bool, intListIdx.Parameters[1].Type)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_LookupMembers_NullableValueTypeStaticExtensions_PreservesValueNullableIdentity() {
+        let dir = CreateWorkDir("issue6388-nullable-static")
+        try {
+            const nullableStaticSrc = `#nullable enable
+namespace ExtNullableStatic6388;
+
+public struct Point
+{
+    public int X;
+}
+
+public static class NullableStaticExtensions
+{
+    extension(int?)
+    {
+        public static int NullableIntSeed => 42;
+        public static int AddNullableSeed(int x) => 42 + x;
+    }
+
+    extension(int)
+    {
+        public static int PlainIntSeed => 7;
+        public static int AddPlainSeed(int x) => 7 + x;
+    }
+
+    extension<T>(T?) where T : struct
+    {
+        public static T? GenericNullableEmpty => null;
+        public static T GenericNullableOr(T fallback) => fallback;
+    }
+
+    extension(Point?)
+    {
+        public static Point NullablePointOrigin => default;
+    }
+}
+`
+            let assemblyPath = CompileCSharp15(dir, "ExtNullableStatic6388", nullableStaticSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{assemblyPath})
+            const source = `package NullableStaticTest6388
+import ExtNullableStatic6388
+
+func Inspect(n int32?) {
+    let _ = n
+}`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "NullableStaticTest6388.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("let _ = n", StringComparison.Ordinal)
+
+            let nullableInt = NullableTypeSymbol.Get(TypeSymbol.Int32)
+            let allNullableInt = model.LookupMembers(offset, nullableInt)
+            let seedByAll = Assert.Single(
+                allNullableInt.OfType[PropertySymbol]().Where((p PropertySymbol) -> p.Name == "NullableIntSeed")
+            )
+            Assert.True(seedByAll.IsStatic)
+            Assert.Equal(TypeSymbol.Int32, seedByAll.Type)
+            let seedByName = Assert.Single(
+                model.LookupMembers(offset, nullableInt, "NullableIntSeed").OfType[PropertySymbol]()
+            )
+            Assert.True(SymbolEqualityComparer.Default.Equals(seedByAll, seedByName))
+
+            let addByAll = Assert.Single(
+                allNullableInt.OfType[ImportedFunctionSymbol]().Where(
+                    (f ImportedFunctionSymbol) -> f.Name == "AddNullableSeed"
+                )
+            )
+            Assert.Equal(TypeSymbol.Int32, addByAll.Type)
+            let addByName = Assert.Single(
+                model.LookupMembers(offset, nullableInt, "AddNullableSeed").OfType[ImportedFunctionSymbol]()
+            )
+            Assert.True(SymbolEqualityComparer.Default.Equals(addByAll, addByName))
+
+            let genericEmpty = Assert.Single(
+                model.LookupMembers(offset, nullableInt, "GenericNullableEmpty").OfType[PropertySymbol]()
+            )
+            Assert.True(genericEmpty.IsStatic)
+            let genericEmptyType = Assert.IsType[NullableTypeSymbol](genericEmpty.Type)
+            Assert.Equal(TypeSymbol.Int32, genericEmptyType.UnderlyingType)
+
+            let genericOr = Assert.Single(
+                model.LookupMembers(offset, nullableInt, "GenericNullableOr").OfType[ImportedFunctionSymbol]()
+            )
+            Assert.Equal(TypeSymbol.Int32, genericOr.Type)
+
+            Assert.True(resolver.TryResolveType("ExtNullableStatic6388.Point", out var pointClr))
+            let pointSymbol = ImportedTypeSymbol.GetWithoutNullability(pointClr, NullabilityFreeReason.TypeStructure)
+            let nullablePoint = NullableTypeSymbol.Get(pointSymbol)
+            let originProp = Assert.Single(
+                model.LookupMembers(offset, nullablePoint, "NullablePointOrigin").OfType[PropertySymbol]()
+            )
+            Assert.True(originProp.IsStatic)
+            Assert.Equal(pointSymbol, originProp.Type)
+
+            // Negative isolation: Nullable<T> and T must NOT cross-surface each other's static extension members.
+            Assert.Empty(model.LookupMembers(offset, TypeSymbol.Int32, "NullableIntSeed"))
+            Assert.Empty(model.LookupMembers(offset, TypeSymbol.Int32, "AddNullableSeed"))
+            Assert.Empty(model.LookupMembers(offset, TypeSymbol.Int32, "GenericNullableEmpty"))
+            Assert.Empty(model.LookupMembers(offset, pointSymbol, "NullablePointOrigin"))
+            Assert.Empty(model.LookupMembers(offset, nullableInt, "PlainIntSeed"))
+            Assert.Empty(model.LookupMembers(offset, nullableInt, "AddPlainSeed"))
+
+            let plainSeed = Assert.Single(
+                model.LookupMembers(offset, TypeSymbol.Int32, "PlainIntSeed").OfType[PropertySymbol]()
+            )
+            Assert.True(plainSeed.IsStatic)
+            Assert.Equal(TypeSymbol.Int32, plainSeed.Type)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

@@ -390,10 +390,16 @@ internal partial class ExpressionBinder {
         ) {
             return false
         }
-        let extParams = CollectStaticExtensionCandidateParameterLists(classSymbol, methodName)
-        if extParams.Count == 0 {
+        let extProbes = CollectApplicableStaticExtensionProbeEntries(
+            classSymbol,
+            methodName,
+            explicitTypeArgs,
+            typeArgSymbols
+        )
+        if extProbes.Count == 0 {
             return false
         }
+        let targetType = GetStaticExtensionTargetType(classSymbol)
         let diagMark = Diagnostics.Count
         let preRetryNarrowing = CaptureNarrowingBindSnapshot()
         let reboundBuilder = arguments.ToBuilder()
@@ -403,9 +409,9 @@ internal partial class ExpressionBinder {
             if entry.Slot < 0 || entry.Slot >= reboundBuilder.Count {
                 continue
             }
-            if TryResolveTargetDependentBlockTarget(
-                extParams,
-                parameterOffset: 0,
+            if TryResolveStaticExtensionTargetDependentBlockTarget(
+                targetType,
+                extProbes,
                 ce.Arguments.Count,
                 entry.Slot,
                 entry.ArgName,
@@ -1110,6 +1116,7 @@ internal partial class ExpressionBinder {
                 boundArgs
             )
         }
+        var staticExtConflicted HashSet[int32]? = nil
         if classSymbol != nil && deferredIndices.Any((idx int32) -> boundArgs[idx] is BoundErrorExpression) {
             TryResolveDeferredArrowLambdaArgumentsFromStaticExtensions(
                 classSymbol,
@@ -1118,15 +1125,15 @@ internal partial class ExpressionBinder {
                 explicitTypeArgs,
                 explicitTypeArgSymbols,
                 deferredIndices,
-                boundArgs
+                boundArgs,
+                out staticExtConflicted
             )
         }
-        if classSymbol != nil && deferredIndices.Any((idx int32) -> boundArgs[idx] is BoundErrorExpression) {
-            let staticExtMethods = CollectApplicableStaticExtensionProbeMethods(
-                classSymbol,
-                methodName,
-                explicitTypeArgs
-            )
+        if classSymbol != nil && deferredIndices.Any(
+            (idx int32) -> boundArgs[idx] is BoundErrorExpression && staticExtConflicted?.Contains(idx) != true
+        ) {
+            // Keep probe methods open when passing explicitTypeArgs into ResolveDeferredArrowLambdaArgumentsWithProbes (#6388).
+            let staticExtMethods = CollectApplicableStaticExtensionProbeMethods(classSymbol, methodName)
             if staticExtMethods.Count > 0 {
                 let extProbes = List[MemberLookup.ImportedMethodProbe]{
                     MemberLookup.ImportedMethodProbe(staticExtMethods, receiverParameterOffset: 0)
@@ -2301,9 +2308,14 @@ internal partial class ExpressionBinder {
                         (
                         !ordinaryBlockConflict &&
                             classSymbol != nil &&
-                            TryResolveTargetDependentBlockTarget(
-                            CollectStaticExtensionCandidateParameterLists(classSymbol, methodName),
-                            parameterOffset: 0,
+                            TryResolveStaticExtensionTargetDependentBlockTarget(
+                            GetStaticExtensionTargetType(classSymbol),
+                            CollectApplicableStaticExtensionProbeEntries(
+                                classSymbol,
+                                methodName,
+                                explicitTypeArgs,
+                                typeArgSymbols
+                            ),
                             ce.Arguments.Count,
                             argSlot,
                             argumentName,

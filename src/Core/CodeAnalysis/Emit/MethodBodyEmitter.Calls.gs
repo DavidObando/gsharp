@@ -86,7 +86,8 @@ internal partial class MethodBodyEmitter {
         if call.IsConstrainedTypeParameterCall {
             let constraintInterface InterfaceSymbol? = (call.ConstrainedInterfaceType as InterfaceSymbol) ??
                 (call.Method.ReceiverType as InterfaceSymbol)
-            let constraintClass StructSymbol? = call.ConstrainedReceiverTypeParameter!!.ClassConstraint as StructSymbol
+            let constraintClass StructSymbol? = (call.ConstrainedInterfaceType as StructSymbol) ??
+                call.ConstrainedReceiverTypeParameter!!.UnwrappedClassConstraintStruct
             let constraintOwner StructSymbol? = if constraintClass != nil {
                 ResolveUserInstanceMethodOwner(constraintClass, call.Method)
             } else {

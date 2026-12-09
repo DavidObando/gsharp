@@ -8351,7 +8351,8 @@ internal shared class ClrOverloadResolution {
         openMethod MethodInfo?,
         typeArgs[]?Type,
         typeArgSymbols ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
-        missingArgHierarchy MissingArgHierarchyBox? = nil
+        missingArgHierarchy MissingArgHierarchyBox? = nil,
+        validateOpenGenericConstraintShapes bool = false
     ) bool {
         if openMethod == nil || typeArgs == nil {
             return true
@@ -8369,7 +8370,8 @@ internal shared class ClrOverloadResolution {
             out _,
             out _,
             missingArgHierarchy: missingArgHierarchy,
-            constraintOwnerMethod: openMethod
+            constraintOwnerMethod: openMethod,
+            validateOpenGenericConstraintShapes: validateOpenGenericConstraintShapes
         )
     }
 
@@ -8530,7 +8532,8 @@ internal shared class ClrOverloadResolution {
         out failedConstraint Type?,
         startIndex int32 = 0,
         missingArgHierarchy MissingArgHierarchyBox? = nil,
-        constraintOwnerMethod MethodInfo? = nil
+        constraintOwnerMethod MethodInfo? = nil,
+        validateOpenGenericConstraintShapes bool = false
     ) bool {
         failedIndex = -1
         failedConstraint = nil
@@ -8755,6 +8758,42 @@ internal shared class ClrOverloadResolution {
                     // the MakeGenericMethod failure is classified below.
 
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                    continue
+                }
+                // Issue #6388: only when a type argument mentioned by `rawConstraint` is genuinely open
+                // (partial-inference / LookupMembers probe), disprove impossible generic definitions,
+                // nested shapes, and non-reference variance before deferring the unresolved slots.
+                // Never bypass full symbolic constraint validation when all mentioned type arguments are closed (#6296).
+                var hasOpenMentionedTypeArg = false
+                for var p = 0; p < typeParams.Length; p++ {
+                    if typeArgs[p].IsGenericParameter && MentionsGenericParameter(rawConstraint, typeParams[p]) {
+                        hasOpenMentionedTypeArg = true
+                        break
+                    }
+                }
+                if hasOpenMentionedTypeArg {
+                    let annotatedOpenConstraint = if validateOpenGenericConstraintShapes &&
+                        !rawConstraint.IsGenericParameter &&
+                        rawConstraint.IsGenericType {
+                        TryGetSubstitutedConstraintSymbol(param, c, rawConstraint, typeParams, typeArgs, typeArgSymbols)
+                    } else {
+                        default(TypeSymbol?)
+                    }
+                    if validateOpenGenericConstraintShapes &&
+                        !rawConstraint.IsGenericParameter &&
+                        rawConstraint.IsGenericType &&
+                        !MaySatisfyOpenGenericConstraint(
+                        arg,
+                        unwrappedArgSymbol ?? argSymbol,
+                        rawConstraint,
+                        typeParams,
+                        typeArgs,
+                        typeArgSymbols,
+                        annotatedOpenConstraint
+                    ) {
+                        failedConstraint = constraint
+                        return false
+                    }
                     continue
                 }
                 let annotatedCandidate = argSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
@@ -9938,7 +9977,7 @@ internal shared class ClrOverloadResolution {
     /// @param type The type to inspect.
     /// @param parameter The generic parameter to look for.
     /// @returns `true` when the parameter occurs.
-    private func MentionsGenericParameter(type Type?, parameter Type?) bool {
+    internal func MentionsGenericParameter(type Type?, parameter Type?) bool {
         if type == nil || parameter == nil {
             return false
         }
@@ -9960,6 +9999,425 @@ internal shared class ClrOverloadResolution {
             return false
         }
         return false
+    }
+
+    /// Issue #6388: checks whether a concrete argument can satisfy a generic type constraint that still
+    /// contains unresolved open generic parameters (e.g. `where U : IEnumerable<V>` with `U = int32`
+    /// and open `V`), disproving impossible generic definitions, nested shapes, symbolic mismatches,
+    /// and non-reference variance positions before deferring only the genuinely unresolved leaves.
+    private func MaySatisfyOpenGenericConstraint(
+        arg Type,
+        argSymbol TypeSymbol?,
+        rawOpenConstraint Type,
+        typeParams[]Type,
+        typeArgs[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?],
+        annotatedOpenConstraint TypeSymbol? = nil
+    ) bool {
+        if argSymbol is TypeParameterSymbol {
+            return true
+        }
+        try {
+            let constraintDef = rawOpenConstraint.GetGenericTypeDefinition()
+            let constraintArgs = rawOpenConstraint.GetGenericArguments()
+            let defParams = constraintDef.GetGenericArguments()
+            let annotatedArgs = annotatedOpenConstraint?.GetElementPositions() ?? ImmutableArray[TypeSymbol].Empty
+            let candidateSymbol = argSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
+                arg,
+                NullabilityFreeReason.TypeStructure
+            )
+            for hierarchyArgs in MemberLookup.EnumerateConstructedTypeArgumentsThroughHierarchy(
+                candidateSymbol,
+                constraintDef
+            ) {
+                if hierarchyArgs.Length != constraintArgs.Length {
+                    continue
+                }
+                var allPositionsPossible = true
+                for var k = 0; k < constraintArgs.Length; k++ {
+                    let variance = if k < defParams.Length {
+                        defParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                    } else {
+                        GenericParameterAttributes.None
+                    }
+                    let annotatedArg TypeSymbol? = if k < annotatedArgs.Length {
+                        annotatedArgs[k]
+                    } else {
+                        default(TypeSymbol?)
+                    }
+                    if !MaySatisfyOpenTypeArgument(
+                        constraintArgs[k],
+                        hierarchyArgs[k],
+                        variance,
+                        typeParams,
+                        typeArgs,
+                        typeArgSymbols,
+                        annotatedArg
+                    ) {
+                        allPositionsPossible = false
+                        break
+                    }
+                }
+                if allPositionsPossible {
+                    return true
+                }
+            }
+            return false
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
+    }
+
+    private func IsReferenceTypeSymbolForVariance(symbol TypeSymbol, clrType Type?) bool {
+        if clrType != nil {
+            return ClrTypeUtilities.IsReferenceTypeForVariance(clrType)
+        }
+        let unwrapped = PlatformTypeSymbol.StripTopLevel(symbol)
+        if unwrapped is NullableTypeSymbol nullable {
+            return !NullableLifting.IsAnyValueTypeNullable(nullable)
+        }
+        if unwrapped is TypeParameterSymbol {
+            return false
+        }
+        return !ReflectionMetadataEmitter.IsValueTypeSymbol(unwrapped)
+    }
+
+    private func MatchesInvariantOpenGenericShape(
+        rawExpectedArg Type,
+        unwrappedActual TypeSymbol,
+        actualClr Type?,
+        typeParams[]Type,
+        typeArgs[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?],
+        annotatedExpectedArg TypeSymbol? = nil
+    ) bool {
+        let expectedDef = rawExpectedArg.GetGenericTypeDefinition()
+        let expectedArgs = rawExpectedArg.GetGenericArguments()
+        let annotatedPositions = annotatedExpectedArg?.GetElementPositions() ?? ImmutableArray[TypeSymbol].Empty
+        if unwrappedActual is NullableTypeSymbol nullableActual && NullableLifting.IsAnyValueTypeNullable(
+            nullableActual
+        ) {
+            if !ClrTypeUtilities.AreSame(expectedDef, typeof(Nullable[_])) || expectedArgs.Length != 1 {
+                return false
+            }
+            let annotatedElem TypeSymbol? = if annotatedPositions.Length == 1 {
+                annotatedPositions[0]
+            } else {
+                default(TypeSymbol?)
+            }
+            return MaySatisfyOpenTypeArgument(
+                expectedArgs[0],
+                nullableActual.UnderlyingType,
+                GenericParameterAttributes.None,
+                typeParams,
+                typeArgs,
+                typeArgSymbols,
+                annotatedElem
+            )
+        }
+        var actualDef Type? = nil
+        var actualTypeArgs = ImmutableArray[TypeSymbol].Empty
+        if unwrappedActual is ImportedTypeSymbol impActual && !impActual.TypeArguments.IsDefaultOrEmpty {
+            actualDef = impActual.OpenDefinition ??
+                (
+                if impActual.ClrType is {IsGenericType: true} gc {
+                    gc.GetGenericTypeDefinition()
+                } else {
+                    default(Type?)
+                }
+            )
+            actualTypeArgs = impActual.TypeArguments
+        } else if actualClr is {IsGenericType: true} genericActualClr {
+            actualDef = genericActualClr.GetGenericTypeDefinition()
+            let clrArgs = genericActualClr.GetGenericArguments()
+            let b = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)
+            for ca in clrArgs {
+                b.Add(TypeSymbol.FromClrTypeWithoutNullability(ca, NullabilityFreeReason.TypeStructure))
+            }
+            actualTypeArgs = b.MoveToImmutable()
+        }
+        if actualDef == nil || !ClrTypeUtilities.AreSame(expectedDef, actualDef) ||
+            actualTypeArgs.Length != expectedArgs.Length {
+            return false
+        }
+        for var i = 0; i < expectedArgs.Length; i++ {
+            let annotatedChild TypeSymbol? = if i < annotatedPositions.Length {
+                annotatedPositions[i]
+            } else {
+                default(TypeSymbol?)
+            }
+            if !MaySatisfyOpenTypeArgument(
+                expectedArgs[i],
+                actualTypeArgs[i],
+                GenericParameterAttributes.None,
+                typeParams,
+                typeArgs,
+                typeArgSymbols,
+                annotatedChild
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func MaySatisfyOpenTypeArgument(
+        rawExpectedArg Type,
+        actualSym TypeSymbol,
+        variance GenericParameterAttributes,
+        typeParams[]Type,
+        typeArgs[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?],
+        annotatedExpectedArg TypeSymbol? = nil
+    ) bool {
+        let unwrappedActual = PlatformTypeSymbol.StripTopLevel(actualSym)
+        if unwrappedActual is TypeParameterSymbol {
+            return true
+        }
+        // Preserve value-type `Nullable<T>` identity while stripping reference nullability (`?`)
+        // for open generic and array structural shape checks (#6388).
+        let bareActual = if unwrappedActual is NullableTypeSymbol nts && Binder.IsReferenceTypeForConstraint(
+            nts.UnderlyingType
+        ) {
+            nts.UnderlyingType
+        } else {
+            unwrappedActual
+        }
+        let actualClr = NullableLifting.GetEffectiveClrType(unwrappedActual) ?? unwrappedActual.ClrType
+        if rawExpectedArg.IsGenericParameter {
+            let boundIndex = IndexOfGenericParameter(typeParams, rawExpectedArg)
+            if boundIndex < 0 || boundIndex >= typeArgs.Length || typeArgs[boundIndex].IsGenericParameter {
+                return true
+            }
+            // Bound generic parameter in an open constraint (e.g. `IBox<W?, V>` with `W = string` and open `V`):
+            // prefer the annotated projected constraint symbol (which preserves `?` on `W?`) before falling back
+            // to the bare symbolic type argument (#6388).
+            let boundSym TypeSymbol = if annotatedExpectedArg is {} projectedLeaf {
+                PlatformTypeSymbol.StripTopLevel(projectedLeaf)
+            } else if !typeArgSymbols.IsDefaultOrEmpty &&
+                boundIndex < typeArgSymbols.Length &&
+                typeArgSymbols[boundIndex] is {} s {
+                PlatformTypeSymbol.StripTopLevel(s)
+            } else {
+                TypeSymbol.FromClrTypeWithoutNullability(typeArgs[boundIndex], NullabilityFreeReason.TypeStructure)
+            }
+            if GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(unwrappedActual, boundSym) {
+                return true
+            }
+            let boundClr = NullableLifting.GetEffectiveClrType(boundSym) ?? boundSym.ClrType
+            if !IsReferenceTypeSymbolForVariance(boundSym, boundClr) ||
+                !IsReferenceTypeSymbolForVariance(unwrappedActual, actualClr) {
+                return false
+            }
+            if variance == GenericParameterAttributes.Covariant {
+                return Conversion.IsVarianceArgumentCompatible(unwrappedActual, boundSym, allowPlatformNilCheck: false)
+            }
+            if variance == GenericParameterAttributes.Contravariant {
+                return Conversion.IsVarianceArgumentCompatible(boundSym, unwrappedActual, allowPlatformNilCheck: false)
+            }
+            return false
+        }
+        let bareActualClr = NullableLifting.GetEffectiveClrType(bareActual) ?? bareActual.ClrType
+        if !rawExpectedArg.ContainsGenericParameters {
+            if bareActualClr != nil {
+                if ClrTypeUtilities.AreSame(rawExpectedArg, bareActualClr) {
+                    return true
+                }
+                if !ClrTypeUtilities.IsReferenceTypeForVariance(rawExpectedArg) ||
+                    !ClrTypeUtilities.IsReferenceTypeForVariance(bareActualClr) {
+                    return false
+                }
+                if variance == GenericParameterAttributes.Covariant {
+                    return ClrTypeUtilities.IsAssignableByName(rawExpectedArg, bareActualClr)
+                }
+                if variance == GenericParameterAttributes.Contravariant {
+                    return ClrTypeUtilities.IsAssignableByName(bareActualClr, rawExpectedArg)
+                }
+                return false
+            }
+            if variance == GenericParameterAttributes.Covariant && ClrTypeUtilities.IsReferenceTypeForVariance(
+                rawExpectedArg
+            ) &&
+                IsReferenceTypeSymbolForVariance(bareActual, clrType: nil) {
+                if string.Equals(rawExpectedArg.FullName, "System.Object", StringComparison.Ordinal) {
+                    return true
+                }
+                if rawExpectedArg.IsGenericType {
+                    return MaySatisfyOpenGenericConstraint(
+                        typeof(object),
+                        bareActual,
+                        rawExpectedArg,
+                        typeParams,
+                        typeArgs,
+                        typeArgSymbols
+                    )
+                }
+                // Issue #6388: cover reference classes, interfaces, and symbolic arrays (`Derived : Exception`,
+                // `[]Item : System.Array`, etc.).
+                if bareActual is SliceTypeSymbol or ArrayTypeSymbol or RectangularArrayTypeSymbol && string.Equals(
+                    rawExpectedArg.FullName,
+                    "System.Array",
+                    StringComparison.Ordinal
+                ) {
+                    return true
+                }
+                if bareActual is StructSymbol or
+                    InterfaceSymbol or
+                    SliceTypeSymbol or
+                    ArrayTypeSymbol or
+                    RectangularArrayTypeSymbol {
+                    let expectedSym = TypeSymbol.FromClrTypeWithoutNullability(
+                        rawExpectedArg,
+                        NullabilityFreeReason.TypeStructure
+                    )
+                    return Conversion.Classify(bareActual, expectedSym).IsImplicit
+                }
+            }
+            if variance == GenericParameterAttributes.Contravariant && ClrTypeUtilities.IsReferenceTypeForVariance(
+                rawExpectedArg
+            ) &&
+                IsReferenceTypeSymbolForVariance(bareActual, clrType: nil) {
+                return true
+            }
+            return false
+        }
+        if rawExpectedArg.IsArray {
+            let expectedElem = rawExpectedArg.GetElementType()
+            if expectedElem == nil {
+                return true
+            }
+            if variance == GenericParameterAttributes.Contravariant {
+                // Issue #6388: in contravariant position (`IConsumer<in A>` with `where U : IConsumer<V[]>` or
+                // `IConsumer<V[,]>`), any supertype of an array (`object`, `Array`, non-generic array interfaces,
+                // or SZ-array generic element interfaces `IEnumerable<T>` / `IList<T>` / ...) can accept the array.
+                if bareActualClr != nil {
+                    let sampleArray = if rawExpectedArg.IsSZArray {
+                        typeof([]object)
+                    } else {
+                        typeof([,]object)
+                    }
+                    if ClrTypeUtilities.IsAssignableByName(bareActualClr, sampleArray) {
+                        return true
+                    }
+                    if rawExpectedArg.IsSZArray && bareActualClr.IsGenericType && Conversion.IsArrayElementInterface(
+                        bareActualClr.GetGenericTypeDefinition()
+                    ) {
+                        let actualIfaceElem TypeSymbol? = if bareActual.GetElementPositions() is {Length: 1} ifacePos {
+                            ifacePos[0]
+                        } else if bareActualClr.GetGenericArguments() is {Length: 1} clrArgs {
+                            TypeSymbol.FromClrTypeWithoutNullability(clrArgs[0], NullabilityFreeReason.TypeStructure)
+                        } else {
+                            default(TypeSymbol?)
+                        }
+                        if actualIfaceElem != nil &&
+                            MaySatisfyOpenTypeArgument(
+                            expectedElem,
+                            actualIfaceElem,
+                            GenericParameterAttributes.Contravariant,
+                            typeParams,
+                            typeArgs,
+                            typeArgSymbols
+                        ) {
+                            return true
+                        }
+                    }
+                }
+            }
+            let annotatedElem TypeSymbol? = if annotatedExpectedArg?.GetElementPositions() is {Length: 1} annArrPos {
+                annArrPos[0]
+            } else {
+                default(TypeSymbol?)
+            }
+            if rawExpectedArg.IsSZArray {
+                let actualIsSz = bareActual is SliceTypeSymbol or ArrayTypeSymbol || bareActualClr is {IsSZArray: true}
+                if !actualIsSz {
+                    return false
+                }
+                let positions = bareActual.GetElementPositions()
+                let actualElemSym TypeSymbol? = if positions.Length == 1 {
+                    positions[0]
+                } else if bareActualClr is {IsSZArray: true} szClr && szClr.GetElementType() is {} szElem {
+                    TypeSymbol.FromClrTypeWithoutNullability(szElem, NullabilityFreeReason.TypeStructure)
+                } else {
+                    default(TypeSymbol?)
+                }
+                if actualElemSym == nil {
+                    return false
+                }
+                return MaySatisfyOpenTypeArgument(
+                    expectedElem,
+                    actualElemSym,
+                    variance,
+                    typeParams,
+                    typeArgs,
+                    typeArgSymbols,
+                    annotatedElem
+                )
+            }
+            let expectedRank = rawExpectedArg.GetArrayRank()
+            if bareActual is RectangularArrayTypeSymbol rect {
+                return rect.Rank == expectedRank &&
+                    MaySatisfyOpenTypeArgument(
+                    expectedElem,
+                    rect.ElementType,
+                    variance,
+                    typeParams,
+                    typeArgs,
+                    typeArgSymbols,
+                    annotatedElem
+                )
+            }
+            if bareActualClr is {IsArray: true, IsSZArray: false} actualMulti &&
+                actualMulti.GetArrayRank() == expectedRank && actualMulti.GetElementType() is {} actualMultiElem {
+                return MaySatisfyOpenTypeArgument(
+                    expectedElem,
+                    TypeSymbol.FromClrTypeWithoutNullability(actualMultiElem, NullabilityFreeReason.TypeStructure),
+                    variance,
+                    typeParams,
+                    typeArgs,
+                    typeArgSymbols,
+                    annotatedElem
+                )
+            }
+            return false
+        }
+        if rawExpectedArg.IsGenericType {
+            // Issue #6388: try exact invariant generic shape match FIRST before requiring reference-type
+            // variance, so value-type generic identity matches (e.g. `KeyValuePair<V, int>` in
+            // `IEnumerable<KeyValuePair<V, int>>`, or `Nullable<V>` in contravariant `IContraBox<V?>`) succeed.
+            if MatchesInvariantOpenGenericShape(
+                rawExpectedArg,
+                bareActual,
+                bareActualClr,
+                typeParams,
+                typeArgs,
+                typeArgSymbols,
+                annotatedExpectedArg
+            ) {
+                return true
+            }
+            if variance == GenericParameterAttributes.Covariant {
+                if !ClrTypeUtilities.IsReferenceTypeForVariance(rawExpectedArg) ||
+                    !IsReferenceTypeSymbolForVariance(bareActual, bareActualClr) {
+                    return false
+                }
+                return MaySatisfyOpenGenericConstraint(
+                    bareActualClr ?? typeof(object),
+                    bareActual,
+                    rawExpectedArg,
+                    typeParams,
+                    typeArgs,
+                    typeArgSymbols,
+                    annotatedExpectedArg
+                )
+            }
+            if variance == GenericParameterAttributes.Contravariant {
+                return ClrTypeUtilities.IsReferenceTypeForVariance(rawExpectedArg) &&
+                    IsReferenceTypeSymbolForVariance(bareActual, bareActualClr)
+            }
+            return false
+        }
+        return true
     }
 
     /// Issue #4041: answers a DEPENDENT bound from the SYMBOLIC vector.
@@ -10044,6 +10502,17 @@ internal shared class ClrOverloadResolution {
             .GetClrSlotAlignedArguments(PlatformTypeSymbol.StripTopLevel(targetConstraintSymbol))
         if expectedArgs.IsDefaultOrEmpty || expectedArgs.Length != openTargetParams.Length {
             return false
+        }
+        // Issue #6388: 1D SZ arrays (including same-compilation slices/arrays with null ClrType)
+        // implement `IEnumerable<T>` / `IList<T>` / `IReadOnlyList<T>` / etc. with their element symbol.
+        let strippedArg = PlatformTypeSymbol.StripTopLevel(argSymbol)
+        if (strippedArg is SliceTypeSymbol or ArrayTypeSymbol || strippedArg.ClrType is {IsSZArray: true}) &&
+            Conversion.IsArrayElementInterface(openTargetDef) &&
+            expectedArgs.Length == 1 &&
+            strippedArg.GetElementPositions() is {Length: 1} elemPositions {
+            let variance = openTargetParams[0].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+            satisfied = IsProjectedConstraintArgumentCompatible(elemPositions[0], expectedArgs[0], variance)
+            return true
         }
         let noAncestors = ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)
         let completed = List[TypeSymbol]()
@@ -11462,7 +11931,12 @@ internal shared class ClrOverloadResolution {
             // reflection contexts. It is — #3984's base-initializer projection
             // locates it by metadata token on the open definition.
             parameters = TryGetOpenDeclaringTypeMemberParameters(rawCandidate, constructedDeclaringType)
-        } else if rawCandidate is MethodInfo{IsGenericMethodDefinition: true} openMethod {
+        } else if rawCandidate is MethodInfo{IsGenericMethod: true} genericMethod {
+            let openMethod = if genericMethod.IsGenericMethodDefinition {
+                genericMethod
+            } else {
+                genericMethod.GetGenericMethodDefinition()
+            }
             parameters = openMethod.GetParameters()
         } else {
             parameters = rawCandidate.GetParameters()

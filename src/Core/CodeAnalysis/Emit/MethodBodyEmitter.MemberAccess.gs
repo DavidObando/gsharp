@@ -985,15 +985,19 @@ internal partial class MethodBodyEmitter {
                 throw InvalidOperationException(
                 "Property '${constrainedProperty.DeclaringType?.FullName}.${constrainedProperty.Name}' has no public getter."
             )
-            this.EmitConstrainedTypeParameterReceiver(
-                Invariant.Required(
-                    access.Receiver,
-                    "a constrained property access has a receiver",
-                    expression: "access.Receiver"
-                )
+            let constrainedReceiver = Invariant.Required(
+                access.Receiver,
+                "a constrained property access has a receiver",
+                expression: "access.Receiver"
             )
-            this.il.OpCode(ILOpCode.Constrained)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(access.ConstrainedReceiverTypeParameter!!))
+            let boxed = this.TryEmitBoxedTypeParameterReceiver(constrainedReceiver, access.ConstrainedInterfaceType)
+            if !boxed {
+                this.EmitConstrainedTypeParameterReceiver(constrainedReceiver)
+            }
+            if !boxed {
+                this.il.OpCode(ILOpCode.Constrained)
+                this.il.Token(this.outer.memberRefs.GetElementTypeToken(access.ConstrainedReceiverTypeParameter!!))
+            }
             this.il.OpCode(ILOpCode.Callvirt)
             this.il.Token(
                 this.outer.memberRefs.GetMethodEntityHandle(constrainedGetter, access.ConstrainedInterfaceType)
@@ -1276,15 +1280,25 @@ internal partial class MethodBodyEmitter {
                 idx.Indexer,
                 wantSetter: false
             ) ??
+                ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(
+                idx.Indexer,
+                wantSetter: false,
+                nonPublic: true
+            ) ??
                 throw InvalidOperationException(
                 "Indexer on '${idx.Indexer.DeclaringType?.FullName}' has no public getter."
             )
-            this.EmitConstrainedTypeParameterReceiver(idx.Target)
+            let boxed = this.TryEmitBoxedTypeParameterReceiver(idx.Target, idx.ConstrainedInterfaceType)
+            if !boxed {
+                this.EmitConstrainedTypeParameterReceiver(idx.Target)
+            }
             for arg in idx.Arguments {
                 this.EmitExpression(arg)
             }
-            this.il.OpCode(ILOpCode.Constrained)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(idx.ConstrainedReceiverTypeParameter!!))
+            if !boxed {
+                this.il.OpCode(ILOpCode.Constrained)
+                this.il.Token(this.outer.memberRefs.GetElementTypeToken(idx.ConstrainedReceiverTypeParameter!!))
+            }
             this.il.OpCode(ILOpCode.Callvirt)
             this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(constrainedGetter, idx.ConstrainedInterfaceType))
             return
@@ -1347,15 +1361,20 @@ internal partial class MethodBodyEmitter {
             let constrainedReceiver = ixa.TargetExpression ??
                 BoundVariableExpression(nil, BoundNodeForm.VariableTarget(ixa))
             let constrainedValueSlot = this.indexAssignmentValueSlots[ixa]
-            this.EmitConstrainedTypeParameterReceiver(constrainedReceiver)
+            let boxed = this.TryEmitBoxedTypeParameterReceiver(constrainedReceiver, ixa.ConstrainedInterfaceType)
+            if !boxed {
+                this.EmitConstrainedTypeParameterReceiver(constrainedReceiver)
+            }
             for arg in ixa.Arguments {
                 this.EmitExpression(arg)
             }
             this.EmitExpression(ixa.Value)
             this.il.OpCode(ILOpCode.Dup)
             this.il.StoreLocal(constrainedValueSlot)
-            this.il.OpCode(ILOpCode.Constrained)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(ixa.ConstrainedReceiverTypeParameter!!))
+            if !boxed {
+                this.il.OpCode(ILOpCode.Constrained)
+                this.il.Token(this.outer.memberRefs.GetElementTypeToken(ixa.ConstrainedReceiverTypeParameter!!))
+            }
             this.il.OpCode(ILOpCode.Callvirt)
             this.il.Token(this.outer.memberRefs.GetMethodEntityHandle(setter, ixa.ConstrainedInterfaceType))
             this.il.LoadLocal(constrainedValueSlot)

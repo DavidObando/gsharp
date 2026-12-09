@@ -1965,6 +1965,3012 @@ func Main() {
         }
     }
 
+    @Fact
+    func Issue6388_SystemIndexAndRangeExtensionIndexers_ReadWriteCompoundAndPrecedence_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-index-range")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtIdx6388;
+
+public class IndexRangeBox
+{
+    public int[] Data { get; } = new int[] { 10, 20, 30, 40 };
+    public string LastRangeWrite { get; set; } = "";
+    public int RangeCounter { get; set; }
+}
+
+public struct RefPointBox
+{
+    public int A;
+    public int B;
+}
+
+public class NativeCountedBox
+{
+    public int Length => 3;
+    public int this[int i] => (i + 1) * 100;
+}
+
+public class WriteOnlyIndexRangeBox
+{
+    public int LastIndexWrite;
+    public string LastRangeWrite = "";
+}
+
+public static class IndexRangeExtensions
+{
+    extension(IndexRangeBox b)
+    {
+        public int this[Index idx]
+        {
+            get => b.Data[idx.GetOffset(b.Data.Length)];
+            set => b.Data[idx.GetOffset(b.Data.Length)] = value;
+        }
+
+        public string this[Range range]
+        {
+            get
+            {
+                var (offset, length) = range.GetOffsetAndLength(b.Data.Length);
+                return offset + ":" + length + ":" + b.Data[offset];
+            }
+            set => b.LastRangeWrite = range.ToString() + "=" + value;
+        }
+    }
+
+    extension(ref RefPointBox p)
+    {
+        public int this[Index idx]
+        {
+            get => idx.GetOffset(2) == 0 ? p.A : p.B;
+            set
+            {
+                if (idx.GetOffset(2) == 0) p.A = value;
+                else p.B = value;
+            }
+        }
+    }
+
+    extension(NativeCountedBox b)
+    {
+        public int this[Index idx] => -999;
+    }
+
+    extension(WriteOnlyIndexRangeBox b)
+    {
+        public int this[Index idx]
+        {
+            set => b.LastIndexWrite = idx.GetOffset(4) + value;
+        }
+
+        public string this[Range range]
+        {
+            set => b.LastRangeWrite = range.ToString() + "=" + value;
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtIdx6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388Idx
+import System
+import ExtIdx6388
+
+func Main() {
+    let b = IndexRangeBox()
+    Console.WriteLine(b[^1])
+    let idx = ^2
+    Console.WriteLine(b[idx])
+    b[^1] = 99
+    Console.WriteLine(b[^1])
+    b[idx] = 88
+    Console.WriteLine(b[idx])
+    b[^1] += 1
+    Console.WriteLine(b[^1])
+
+    // Single-evaluation check for side-effecting System.Index in compound assignment.
+    var evals = 0
+    let pickIdx = () -> {
+        evals++
+        return ^3
+    }
+    b[pickIdx()] += 5
+    Console.WriteLine(evals)
+    Console.WriteLine(b[^3])
+
+    // Syntactic range and System.Range value reads + writes.
+    Console.WriteLine(b[1..3])
+    let r = ^3..^1
+    Console.WriteLine(b[r])
+    b[1..3] = "hi"
+    Console.WriteLine(b.LastRangeWrite)
+    b[r] = "yo"
+    Console.WriteLine(b.LastRangeWrite)
+
+    // Null-conditional System.Index and System.Range extension reads.
+    var nb IndexRangeBox? = nil
+    let missingIdx int32? = nb?[^1]
+    let missingRange string? = nb?[1..3]
+    Console.WriteLine(missingIdx == nil)
+    Console.WriteLine(missingRange == nil)
+    nb = b
+    Console.WriteLine(nb?[^1] ?? -1)
+    Console.WriteLine(nb?[1..3] ?? "none")
+
+    // Ref-receiver struct extension indexer with System.Index read, write, and compound assignment.
+    var rp = RefPointBox{ A: 5, B: 6 }
+    Console.WriteLine(rp[^1])
+    rp[^1] = 50
+    rp[^1] += 7
+    Console.WriteLine(rp.B)
+
+    // Native/built-in indexers retain precedence over extension indexers.
+    let nbNative = NativeCountedBox()
+    Console.WriteLine(nbNative[^1])
+    let s = "hello"
+    Console.WriteLine(s[^1])
+    Console.WriteLine(s[1..3])
+
+    // Write-only System.Index and System.Range extension indexers allow writes.
+    let wo = WriteOnlyIndexRangeBox()
+    wo[^1] = 70
+    Console.WriteLine(wo.LastIndexWrite)
+    wo[1..2] = "ok"
+    Console.WriteLine(wo.LastRangeWrite)
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "Issue #6388 Index/Range extension indexers must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{
+                    "40",
+                    "30",
+                    "99",
+                    "88",
+                    "100",
+                    "1",
+                    "25",
+                    "1:2:25",
+                    "1:2:25",
+                    "1..3=hi",
+                    "^3..^1=yo",
+                    "True",
+                    "True",
+                    "100",
+                    "1:2:25",
+                    "6",
+                    "57",
+                    "300",
+                    "o",
+                    "el",
+                    "73",
+                    "1..2=ok"
+                },
+                NonEmptyLines(output)
+            )
+
+            // Negative controls: reading write-only System.Index or System.Range extension indexers must fail with GS0116.
+            for (tag, expr) in[](string, string){
+                ("wo-from-end", "Console.WriteLine(wo[^1])"),
+                ("wo-index-val", "let i = ^1\n    Console.WriteLine(wo[i])"),
+                ("wo-range-lit", "Console.WriteLine(wo[1..2])"),
+                ("wo-range-val", "let r = 1..2\n    Console.WriteLine(wo[r])")
+            } {
+                let negPath = Path.Combine(dir, tag + ".dll")
+                let negSrc = `package Neg6388Idx
+import System
+import ExtIdx6388
+
+func Main() {
+    let wo = WriteOnlyIndexRangeBox()
+    ` + expr + `
+}
+`
+                let negLog = Compile(dir, tag + ".gs", negSrc, negPath, "/target:exe", "/reference:" + libPath)
+                Assert.False(File.Exists(negPath), "Write-only indexer read must fail for " + tag + ":\n" + negLog)
+                Assert.Contains("GS0116", ErrorIds(negLog))
+            }
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_StaticExtensionExplicitTypeArgsBlockProbing_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-static-explicit-probe")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtStaticProbe6388;
+
+public class PlainTarget { }
+public class AmbigTarget { }
+
+public static class ProbeExtensionsA
+{
+    extension<T>(List<T>)
+    {
+        public static U Echo<U>(U value) => value;
+        public static U EchoStruct<U>(U value) where U : struct => value;
+        public static int ApplyExplicit<U>(Func<U, int> fn, U seed) => fn(seed);
+    }
+
+    extension(PlainTarget)
+    {
+        public static U EchoPlain<U>(U value) => value;
+    }
+
+    extension(AmbigTarget)
+    {
+        public static U EchoAmbig<U>(U value) => value;
+    }
+}
+
+public static class ProbeExtensionsB
+{
+    extension(AmbigTarget)
+    {
+        public static U EchoAmbig<U>(U value) => value;
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtStaticProbe6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388Probe
+import System
+import System.Collections.Generic
+import ExtStaticProbe6388
+
+func Main() {
+    let a = List[int32].Echo[int32]({ default })
+    let b = List[int32].Echo[string?]({ default })
+    let c = List[int32].EchoStruct[int32]({ default })
+    let d = PlainTarget.EchoPlain[int32]({ default })
+    let e = List[int32].ApplyExplicit[int32]((x int32) -> x + 5, { default })
+    Console.WriteLine(a)
+    Console.WriteLine(b == nil)
+    Console.WriteLine(c)
+    Console.WriteLine(d)
+    Console.WriteLine(e)
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "Issue #6388 explicit method type-arg probing must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"0", "True", "0", "0", "5"}, NonEmptyLines(output))
+
+            // Negative controls: arity mismatch, constraint failure, and ambiguity must fail cleanly without GS9998.
+            for (tag, callExpr) in[](string, string){
+                ("arity", "let _ = List[int32].Echo[int32, string]({ default })"),
+                ("constraint", "let _ = List[int32].EchoStruct[string]({ default })"),
+                ("ambiguous", "let _ = AmbigTarget.EchoAmbig[int32]({ default })")
+            } {
+                let negPath = Path.Combine(dir, tag + ".dll")
+                let negSrc = `package Neg6388Probe
+import System
+import System.Collections.Generic
+import ExtStaticProbe6388
+
+func Main() {
+    ` + callExpr + `
+}
+`
+                let negLog = Compile(dir, tag + ".gs", negSrc, negPath, "/target:exe", "/reference:" + libPath)
+                Assert.DoesNotContain("GS9998", negLog, StringComparison.Ordinal)
+                Assert.False(File.Exists(negPath), "Negative case must fail for " + tag + ":\n" + negLog)
+                Assert.NotEmpty(ErrorIds(negLog))
+            }
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_GenericStaticExtensionLambdaInferenceFromNonLambdaArgs_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-static-lambda-infer")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtStaticLambda6388;
+
+public static class LambdaExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static R ApplyInput<U, R>(U input, Func<U, R> map) => map(input);
+        public static R ApplyTwo<U, V, R>(U a, V b, Func<U, V, R> map) => map(a, b);
+        public static R ApplyChain<U, V, R>(U seed, Func<U, V> f1, Func<V, R> f2) => f2(f1(seed));
+        public static R OverloadedApply<U, R>(U input, Func<U, R> map) where U : struct => map(input);
+        public static int OverloadedApply(string input, Func<string, int> map) => map(input);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtStaticLambda6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388Lambda
+import System
+import System.Collections.Generic
+import ExtStaticLambda6388
+
+func Main() {
+    Console.WriteLine(List[int32].ApplyInput(3, (x) -> x + 1))
+    Console.WriteLine(List[int32].ApplyTwo(3, "hi", (n, s) -> n + s.Length))
+    Console.WriteLine(List[int32].ApplyChain(10, (x) -> x.ToString(), (s) -> s.Length))
+    let optStr string? = nil
+    Console.WriteLine(List[int32].ApplyInput(optStr, (s) -> s?.Length ?? 99))
+    Console.WriteLine(List[int32].ApplyInput("abc", (s) -> s.Length))
+    Console.WriteLine(List[int32].OverloadedApply(7, (x) -> x * 2))
+    Console.WriteLine(List[int32].OverloadedApply("abcd", (s) -> s.Length))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "Issue #6388 static lambda inference must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"4", "5", "2", "99", "3", "14", "4"}, NonEmptyLines(output))
+
+            // Negative control: nullable non-lambda argument must infer string? for lambda input (dereference fails with nilable GS0158, not GS0304).
+            let negPath = Path.Combine(dir, "NullDeref.dll")
+            const negSrc = `package Neg6388Lambda
+import System
+import System.Collections.Generic
+import ExtStaticLambda6388
+
+func Main() {
+    let optStr string? = nil
+    Console.WriteLine(List[int32].ApplyInput(optStr, (s) -> s.Length))
+}
+`
+            let negLog = Compile(dir, "NullDeref.gs", negSrc, negPath, "/target:exe", "/reference:" + libPath)
+            Assert.False(File.Exists(negPath), "Nullable lambda input dereference must fail:\n" + negLog)
+            let negErrors = ErrorIds(negLog)
+            Assert.Contains("GS0158", negErrors)
+            Assert.DoesNotContain("GS0304", negErrors)
+            Assert.Contains("?.", negLog, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R1_ExplicitTypeArgs_OpenProbeAndSameCompilationSymbolicTypes_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r1-explicit")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR1Explicit6388;
+
+public class PlainTarget { }
+
+public static class R1ExplicitExtensions
+{
+    extension(PlainTarget)
+    {
+        public static int Run<U>(Func<U, int> fn) => fn(default!);
+        public static int RunSeed<U>(U seed, Func<U, int> fn) => fn(seed);
+    }
+
+    extension<T>(List<T>)
+    {
+        public static int ApplyExplicit<U>(Func<U, int> fn, U seed) => fn(seed);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR1Explicit6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R1Explicit
+import System
+import System.Collections.Generic
+import ExtR1Explicit6388
+
+class Item {
+    public var Id int32
+}
+
+func Main() {
+    Console.WriteLine(PlainTarget.Run[int32]((x) -> x + 1))
+    Console.WriteLine(PlainTarget.RunSeed[Item](Item{ Id: 7 }, (x) -> x.Id + 3))
+    Console.WriteLine(List[int32].ApplyExplicit[Item]((x Item) -> x.Id, Item{ Id: 5 }))
+    Console.WriteLine(List[int32].ApplyExplicit[Item]((x) -> x.Id + 1, Item{ Id: 9 }))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R1 explicit type-arg probes must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"1", "10", "5", "10"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R1_ExpandedParamsStaticExtensionLambdaInference_ZeroAndSingleScalarArgs_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r1-params")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR1Params6388;
+
+public static class R1ParamsExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static R MapParams<R>(Func<T, R> map, params int[] tags) => map(default!);
+        public static int RunParams<U>(U seed, Func<U, int> map, params int[] tags) => map(seed) + tags.Length;
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR1Params6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R1Params
+import System
+import System.Collections.Generic
+import ExtR1Params6388
+
+func Main() {
+    Console.WriteLine(List[int32].MapParams((x) -> x + 1))
+    Console.WriteLine(List[int32].RunParams(3, (x) -> x + 1, 7))
+    Console.WriteLine(List[int32].RunParams(3, (x) -> x + 1, 7, 8))
+    Console.WriteLine(List[int32].RunParams(3, (x) -> x + 1, []int32{ 7, 8, 9 }))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R1 expanded params lambda inference must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"1", "5", "6", "7"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R1_AllowNullByValueParamStaticExtensionLambdaInference_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r1-allownull")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+
+namespace ExtR1AllowNull6388;
+
+public static class R1AllowNullExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static R MapAllowNull<R>([AllowNull] string input, Func<T, R> map) => map(default!);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR1AllowNull6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R1AllowNull
+import System
+import System.Collections.Generic
+import ExtR1AllowNull6388
+
+func Main() {
+    let maybe string? = nil
+    Console.WriteLine(List[int32].MapAllowNull(maybe, (x) -> x + 41))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R1 [AllowNull] lambda inference must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"41"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R1_RefParamStaticExtensionLambdaInference_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r1-ref")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR1Ref6388;
+
+public static class R1RefExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static R ApplyRef<R>(ref int n, Func<T, R> map)
+        {
+            n += 1;
+            return map(default!);
+        }
+
+        public static R ApplyRefGeneric<U, R>(ref U n, Func<U, R> map) => map(n);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR1Ref6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R1Ref
+import System
+import System.Collections.Generic
+import ExtR1Ref6388
+
+func Main() {
+    var n = 10
+    Console.WriteLine(List[int32].ApplyRef(&n, (x) -> x + 5))
+    Console.WriteLine(n)
+    var m = 20
+    Console.WriteLine(List[int32].ApplyRefGeneric(&m, (x) -> x + 2))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R1 ref-param lambda inference must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"5", "11", "22"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R1_GenericAndNonGenericStaticExtensionOverloadLambdaSelection_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r1-overload")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR1Overload6388;
+
+public static class R1OverloadExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static int Pick<U>(U seed, Func<U, int> map) => map(seed);
+        public static int Pick(int seed, Func<string, int> map) => map("hello");
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR1Overload6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R1Overload
+import System
+import System.Collections.Generic
+import ExtR1Overload6388
+
+func Main() {
+    Console.WriteLine(List[int32].Pick(1, (s) -> s.Length))
+    Console.WriteLine(List[int32].Pick(1, (n) -> n + 1))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R1 generic/non-generic overload lambda selection must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"5", "2"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R1_OpenGenericConstraintShapeDisprovesImpossibleOverload_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r1-open-constraint")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR1Constraint6388;
+
+public static class R1ConstraintExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static int BadOrGood<U, V>(U input, Func<string, int> map) where U : IEnumerable<V> => 0;
+        public static int BadOrGood<U>(U input, Func<U, int> map) => map(input);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR1Constraint6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R1Constraint
+import System
+import System.Collections.Generic
+import ExtR1Constraint6388
+
+func Main() {
+    Console.WriteLine(List[int32].BadOrGood(123, (x) -> x.ToString().Length))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R1 open generic constraint shape pruning must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"3"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R2_NativeObjectIndexerBeatsExtensionIndexAndRange_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r2-native-obj-idx")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR2NativeObj6388;
+
+public class ObjIndexerBox
+{
+    public string LastWrite { get; set; } = "";
+    public string this[object key]
+    {
+        get => "native:" + key;
+        set => LastWrite = "native:" + key + "=" + value;
+    }
+}
+
+public class WriteOnlyObjIndexerBox
+{
+    public string LastWrite { get; set; } = "";
+    public string this[object key]
+    {
+        set => LastWrite = "wo:" + key + "=" + value;
+    }
+}
+
+public class ReadOnlyObjIndexerBox
+{
+    public string this[object key] => "ro:" + key;
+}
+
+public static class R2ObjExtensions
+{
+    extension(ObjIndexerBox b)
+    {
+        public string this[Index idx]
+        {
+            get => "ext:" + idx;
+            set => b.LastWrite = "ext:" + idx + "=" + value;
+        }
+        public string this[Range range]
+        {
+            get => "ext:" + range;
+            set => b.LastWrite = "ext:" + range + "=" + value;
+        }
+    }
+
+    extension(WriteOnlyObjIndexerBox b)
+    {
+        public string this[Index idx] => "ext:" + idx;
+        public string this[Range range] => "ext:" + range;
+    }
+
+    extension(ReadOnlyObjIndexerBox b)
+    {
+        public string this[Index idx]
+        {
+            set { }
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR2NativeObj6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R2NativeObj
+import System
+import ExtR2NativeObj6388
+
+func Main() {
+    let b = ObjIndexerBox()
+    Console.WriteLine(b[^1])
+    let idx = ^2
+    Console.WriteLine(b[idx])
+    b[^1] = "v1"
+    Console.WriteLine(b.LastWrite)
+    b[idx] = "v2"
+    Console.WriteLine(b.LastWrite)
+    Console.WriteLine(b[1..3])
+    let r = ^3..^1
+    Console.WriteLine(b[r])
+    b[1..3] = "v3"
+    Console.WriteLine(b.LastWrite)
+    b[r] = "v4"
+    Console.WriteLine(b.LastWrite)
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "Native this[object] precedence must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{
+                    "native:^1",
+                    "native:^2",
+                    "native:^1=v1",
+                    "native:^2=v2",
+                    "native:1..3",
+                    "native:^3..^1",
+                    "native:1..3=v3",
+                    "native:^3..^1=v4"
+                },
+                NonEmptyLines(output)
+            )
+
+            // Negative controls: native write-only / read-only this[object] diagnostics must be preserved, not shadowed by extensions.
+            for (tag, body) in[](string, string){
+                ("wo-index", "let b = WriteOnlyObjIndexerBox()\n    Console.WriteLine(b[^1])"),
+                ("wo-range-lit", "let b = WriteOnlyObjIndexerBox()\n    Console.WriteLine(b[1..3])"),
+                ("wo-range-val", "let b = WriteOnlyObjIndexerBox()\n    let r = 1..3\n    Console.WriteLine(b[r])"),
+                ("ro-index-write", "let b = ReadOnlyObjIndexerBox()\n    b[^1] = \"x\"")
+            } {
+                let negPath = Path.Combine(dir, tag + ".dll")
+                let negSrc = `package NegR2NativeObj
+import System
+import ExtR2NativeObj6388
+
+func Main() {
+    ` + body + `
+}
+`
+                let negLog = Compile(dir, tag + ".gs", negSrc, negPath, "/target:exe", "/reference:" + libPath)
+                Assert.False(File.Exists(negPath), "Native accessor diagnostic must hold for " + tag + ":\n" + negLog)
+                Assert.Contains("GS0116", ErrorIds(negLog))
+            }
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R2_SameInputDifferentReturnOverloads_BothOrdersAndOpenReturn_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r2-ret-targets")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR2RetTargets6388;
+
+public static class R2RetExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static string PickObjFirst<U>(U seed, Func<U, object> map) => "obj:" + map(seed);
+        public static string PickObjFirst<U>(U seed, Func<U, string> map) => "str:" + map(seed);
+
+        public static string PickStrFirst<U>(U seed, Func<U, string> map) => "str:" + map(seed);
+        public static string PickStrFirst<U>(U seed, Func<U, object> map) => "obj:" + map(seed);
+
+        public static string PickOpenRet(Func<int, int> map) => "int:" + map(1);
+        public static string PickOpenRet<R>(Func<int, R> map) => "gen:" + typeof(R).Name + ":" + map(1);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR2RetTargets6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R2RetTargets
+import System
+import System.Collections.Generic
+import ExtR2RetTargets6388
+
+func Main() {
+    Console.WriteLine(List[int32].PickObjFirst(1, (x) -> "ok"))
+    Console.WriteLine(List[int32].PickStrFirst(1, (x) -> "ok"))
+    Console.WriteLine(List[int32].PickStrFirst(1, (x) -> cast[object](x)))
+    Console.WriteLine(List[int32].PickOpenRet((x) -> "ok"))
+    Console.WriteLine(List[int32].PickOpenRet((x) -> x + 1))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R2 return-target overload selection must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"str:ok", "str:ok", "obj:1", "gen:String:ok", "int:2"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R2_OverloadRankingDisambiguatesCleanlyBoundLambdaTargets_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r2-rank")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR2Rank6388;
+
+public static class R2RankExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static int PickRanked(int seed, Func<int, int> map) => 100 + map(seed);
+        public static int PickRanked(long seed, Func<string, int> map) => 200 + map("hi");
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR2Rank6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R2Rank
+import System
+import System.Collections.Generic
+import ExtR2Rank6388
+
+func Main() {
+    Console.WriteLine(List[int32].PickRanked(1, (x) -> 1))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R2 ranked lambda disambiguation must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"101"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R2_OpenConstraint_SameCompilationSliceSatisfiesIEnumerable_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r2-slice-constraint")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR2SliceConstraint6388;
+
+public static class R2SliceExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static V WalkItems<U, V>(U items, Func<U, V> map) where U : IEnumerable<V> => map(items);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR2SliceConstraint6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R2SliceConstraint
+import System
+import System.Collections.Generic
+import ExtR2SliceConstraint6388
+
+class MyItem {
+    public var Id int32
+}
+
+func Main() {
+    let arr = []MyItem{ MyItem{ Id: 7 } }
+    let first = List[int32].WalkItems(arr, (xs) -> xs[0])
+    Console.WriteLine(first.Id)
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R2 same-compilation slice IEnumerable<V> constraint must compile:\n" + log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"7"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R2_OpenConstraint_NestedGenericShapeDisprovesImpossibleOverload_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r2-nested-constraint")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR2NestedConstraint6388;
+
+public static class R2NestedExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static int NestedCheck<U, V>(U input, Func<string, int> map) where U : IEnumerable<List<V>> => 0;
+        public static int NestedCheck<U>(U input, Func<U, int> map) => map(input);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR2NestedConstraint6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R2NestedConstraint
+import System
+import System.Collections.Generic
+import ExtR2NestedConstraint6388
+
+func Main() {
+    let nums = List[int32]()
+    nums.Add(10)
+    Console.WriteLine(List[int32].NestedCheck(nums, (xs) -> (xs.ToString()?.Length ?? 0) > 0 ? 42 : 0))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R2 nested open generic constraint pruning must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"42"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R2_OpenConstraint_CovariantValueTypeBoxingDisproved_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r2-variance-constraint")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR2VarianceConstraint6388;
+
+public interface IBox<out A, B> { }
+public class IntStrBox : IBox<int, string> { }
+
+public static class R2VarianceExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static int VarianceCheck<U, V>(U input, Func<string, int> map) where U : IBox<object, V> => 0;
+        public static int VarianceCheck<U>(U input, Func<U, int> map) => map(input);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR2VarianceConstraint6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R2VarianceConstraint
+import System
+import System.Collections.Generic
+import ExtR2VarianceConstraint6388
+
+func Main() {
+    let box = IntStrBox()
+    Console.WriteLine(List[int32].VarianceCheck(box, (b) -> (b.ToString()?.Length ?? 0) > 0 ? 77 : 0))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R2 covariant value-type boxing rejection must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"77"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R3_UserDefinedImplicitConversionNonLambdaArg_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r3-user-conv")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR3UserConv6388;
+
+public readonly struct Key
+{
+    public int Value { get; }
+    public Key(int value) => Value = value;
+}
+
+public readonly struct Source
+{
+    public int Value { get; }
+    public Source(int value) => Value = value;
+    public static implicit operator Key(Source s) => new Key(s.Value);
+}
+
+public static class R3UserConvExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static R MapKey<R>(Key input, Func<T, R> map) => map(default!);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR3UserConv6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R3UserConv
+import System
+import System.Collections.Generic
+import ExtR3UserConv6388
+
+func Main() {
+    let src = Source(7)
+    Console.WriteLine(List[int32].MapKey(src, (x) -> x + 5))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R3 user-defined implicit conversion non-lambda arg must compile:\n" + log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"5"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R3_ConstrainedInterfaceAndStructCompoundWriteback_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r3-constrained-struct-wb")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR3ConstrainedStruct6388;
+
+public interface IObjIdx
+{
+    int this[object key] { get; set; }
+}
+
+public class ImplObjIdx : IObjIdx
+{
+    public int LastVal;
+    public string LastKey = "";
+    public int this[object key]
+    {
+        get => LastVal;
+        set
+        {
+            LastKey = key.ToString() ?? "";
+            LastVal = value;
+        }
+    }
+}
+
+public struct MutObjIdxStruct
+{
+    public int A;
+    public int B;
+    public int this[object key]
+    {
+        get => key is Index idx && idx.GetOffset(2) == 0 ? A : B;
+        set
+        {
+            if (key is Index idx && idx.GetOffset(2) == 0) A = value;
+            else B = value;
+        }
+    }
+}
+
+public static class R3ObjIdxExtensions
+{
+    extension(IObjIdx b)
+    {
+        public int this[Index idx]
+        {
+            get => -1;
+            set { }
+        }
+    }
+
+    extension(ref MutObjIdxStruct s)
+    {
+        public int this[Index idx]
+        {
+            get => -2;
+            set { }
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR3ConstrainedStruct6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R3ConstrainedStruct
+import System
+import ExtR3ConstrainedStruct6388
+
+func WriteConstrained[T IObjIdx](x T) {
+    x[^1] = 42
+}
+
+func Main() {
+    let impl = ImplObjIdx()
+    WriteConstrained(impl)
+    Console.WriteLine(impl.LastKey + ":" + impl.LastVal.ToString())
+
+    var s = MutObjIdxStruct{ A: 10, B: 20 }
+    s[^1] += 5
+    Console.WriteLine(s.B)
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R3 constrained-T write and struct compound writeback must compile:\n" + log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"^1:42", "25"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R3_TargetTypedDefaultLambdaBodyWithDifferingReturnOverloads_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r3-default-ret")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR3DefaultRet6388;
+
+public static class R3DefaultRetExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static string PickDef(int seed, Func<int, string?> map) => "str:" + (map(seed) ?? "nil");
+        public static string PickDef(long seed, Func<int, int> map) => "int:" + map(1);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR3DefaultRet6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R3DefaultRet
+import System
+import System.Collections.Generic
+import ExtR3DefaultRet6388
+
+func Main() {
+    Console.WriteLine(List[int32].PickDef(1, (x) -> default))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R3 target-typed default lambda body must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"str:nil"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R3_GenericWinnerOnNonGenericExtensionBlockRanking_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r3-nongeneric-block-rank")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR3NonGenBlock6388;
+
+public class PlainRankTarget { }
+
+public static class R3NonGenBlockExtensions
+{
+    extension(PlainRankTarget)
+    {
+        public static string RankGen<U>(int seed, Func<int, U> map) => "int-gen:" + map(seed);
+        public static string RankGen(long seed, Func<string, int> map) => "long:" + map("hi");
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR3NonGenBlock6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R3NonGenBlock
+import System
+import ExtR3NonGenBlock6388
+
+func Main() {
+    Console.WriteLine(PlainRankTarget.RankGen(1, (x) -> 7))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R3 generic winner on non-generic extension block must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"int-gen:7"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R3_TwoLambdasWithDecisiveNonLambdaArg_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r3-two-lambdas")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR3TwoLambdas6388;
+
+public static class R3TwoLambdaExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static string PairPick<R1, R2>(int seed, Func<int, R1> f1, Func<int, R2> f2) => "int:" + f1(seed) + ":" + f2(seed);
+        public static string PairPick<R1, R2>(long seed, Func<string, R1> f1, Func<string, R2> f2) => "long:" + f1("a") + ":" + f2("b");
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR3TwoLambdas6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R3TwoLambdas
+import System
+import System.Collections.Generic
+import ExtR3TwoLambdas6388
+
+func Main() {
+    Console.WriteLine(List[int32].PairPick(1, (x) -> 1, (y) -> 2))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R3 two-lambda call with decisive non-lambda arg must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"int:1:2"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R3_OpenConstraint_SameCompilationSymbolicInvariantTypeArg_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r3-sym-open-constraint")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR3SymConstraint6388;
+
+public interface ISymBox<A, B>
+{
+    A Head { get; }
+}
+
+public static class R3SymConstraintExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static V SymWalk<U, W, V>(U box, W witness, Func<U, V> map) where U : ISymBox<W, V> => map(box);
+        public static int SymReject<U, W, V>(U box, W witness, Func<string, int> map) where U : ISymBox<W, V> => 0;
+        public static int SymReject<U, W>(U box, W witness, Func<U, int> map) => map(box);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR3SymConstraint6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R3SymConstraint
+import System
+import System.Collections.Generic
+import ExtR3SymConstraint6388
+
+class Item {
+    public var Id int32
+}
+
+class OtherItem { }
+
+class ItemBox : ISymBox[Item, int32] {
+    public prop Head Item {
+        get
+        set
+    }
+}
+
+func Main() {
+    let b = ItemBox{ Head: Item{ Id: 9 } }
+    Console.WriteLine(List[int32].SymWalk(b, Item{ Id: 1 }, (x) -> x.Head.Id))
+    Console.WriteLine(List[int32].SymReject(b, OtherItem(), (x) -> (x.ToString()?.Length ?? 0) > 0 ? 11 : 0))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R3 symbolic invariant open-constraint check must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"9", "11"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R3_OpenConstraint_CovariantBaseClassAndValueTypeGenericIdentity_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r3-base-and-kvp")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR3BaseAndKvp6388;
+
+public interface ICovBox<out A, B>
+{
+    A Head { get; }
+}
+
+public interface IContraBox<in A> { }
+public class NullableIntContra : IContraBox<int?> { }
+
+public static class R3BaseAndKvpExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static V WalkDerivedBox<U, V>(U box, Func<U, V> map) where U : ICovBox<Exception, V> => map(box);
+        public static V WalkDict<U, V>(U dict, Func<U, V> map) where U : IEnumerable<KeyValuePair<V, int>> => map(dict);
+        public static V WalkContraNullable<U, V>(U target, Func<U, V> map) where U : IContraBox<V?> where V : struct => map(target);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR3BaseAndKvp6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R3BaseAndKvp
+import System
+import System.Collections.Generic
+import ExtR3BaseAndKvp6388
+
+class MyDerivedEx : Exception {
+    public init() : base("derived") { }
+}
+
+class DerivedBox : ICovBox[MyDerivedEx, string] {
+    public prop Head MyDerivedEx {
+        get
+        set
+    }
+}
+
+func Main() {
+    let db = DerivedBox{ Head: MyDerivedEx() }
+    Console.WriteLine(List[int32].WalkDerivedBox(db, (b) -> b.Head.Message))
+
+    let d = Dictionary[string, int32]()
+    d["k"] = 1
+    Console.WriteLine(List[int32].WalkDict(d, (xs) -> xs.Count > 0 ? "k" : ""))
+
+    let nc = NullableIntContra()
+    Console.WriteLine(List[int32].WalkContraNullable(nc, (c) -> 33))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R3 covariant base-class and value-type generic identity constraints must compile:\n" + log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"derived", "k", "33"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R4_WritableStructWithInExtension_RefStruct_MutatingGetter_ConstrainedRefAndCompound_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r4-struct-and-constrained")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR4StructConstrained6388;
+
+public struct MutStructWithInExt
+{
+    public int B;
+    public int Gets;
+    public int this[object key]
+    {
+        get
+        {
+            Gets++;
+            return B;
+        }
+        set => B = value;
+    }
+}
+
+public ref struct MutRefStruct
+{
+    public int B;
+    public int this[object key]
+    {
+        get => B;
+        set => B = value;
+    }
+}
+
+public interface IObjIdx4
+{
+    int this[object key] { get; set; }
+}
+
+public class ImplObjIdx4 : IObjIdx4
+{
+    public int Val = 10;
+    public int this[object key]
+    {
+        get => Val;
+        set => Val = value;
+    }
+}
+
+public interface IRefObjIdx4
+{
+    ref int this[object key] { get; }
+}
+
+public class ImplRefObjIdx4 : IRefObjIdx4
+{
+    public int Slot = 5;
+    public ref int this[object key] => ref Slot;
+}
+
+public static class R4InExtensions
+{
+    extension(in MutStructWithInExt s)
+    {
+        public int this[Index idx] => -99;
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR4StructConstrained6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R4StructConstrained
+import System
+import ExtR4StructConstrained6388
+
+func IncConstrained[T IObjIdx4](x T) {
+    let i = ^1
+    x[i] += 3
+}
+
+func WriteRefConstrained[T IRefObjIdx4](x T) {
+    x[^1] = 88
+}
+
+func Main() {
+    var s = MutStructWithInExt{ B: 20, Gets: 0 }
+    s[^1] += 5
+    Console.WriteLine(s.B.ToString() + ":" + s.Gets.ToString())
+
+    var rs = MutRefStruct{ B: 30 }
+    rs[^1] += 7
+    Console.WriteLine(rs.B)
+
+    let impl = ImplObjIdx4()
+    IncConstrained(impl)
+    Console.WriteLine(impl.Val)
+
+    let refImpl = ImplRefObjIdx4()
+    WriteRefConstrained(refImpl)
+    Console.WriteLine(refImpl.Slot)
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R4 struct-with-in-ext, ref-struct, constrained ref-indexer, and constrained compound must compile:\n" +
+                    log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"25:1", "37", "13", "88"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R4_JointMultiLambdaViabilityAndConstrainedPartialRanking_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r4-joint-lambda-and-constraint-rank")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR4LambdaRank6388;
+
+public static class R4LambdaRankExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static string PairPick<R1, R2>(int seed, Func<int, R1> f1, Func<int, R2> f2) => "int:" + f1(seed) + ":" + f2(seed);
+        public static string PairPick<R1, R2>(long seed, Func<string, R1> f1, Func<string, R2> f2) => "long:" + f1("a") + ":" + f2("abc");
+
+        public static string PickConstrained<U>(int seed, Func<int, U> map) where U : struct => "struct:" + map(seed);
+        public static string PickConstrained(long seed, Func<string, string> map) => "long:" + map("hi");
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR4LambdaRank6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R4LambdaRank
+import System
+import System.Collections.Generic
+import ExtR4LambdaRank6388
+
+func Main() {
+    Console.WriteLine(List[int32].PairPick(1, (x) -> 1, (y) -> y.Length))
+    Console.WriteLine(List[int32].PickConstrained(1, (x) -> "ok"))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R4 joint multi-lambda viability and constrained ranking must compile:\n" + log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"long:1:3", "long:ok"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R4_SliceOfSourceStructAndNullableDerivedAndContravariantArrayOpenConstraints_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r4-open-constraints")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR4OpenConstraints6388;
+
+public interface ICovNullBox<out A, B>
+{
+    A Head { get; }
+}
+
+public interface IConsumer4<in A> { }
+public class ObjectConsumer4 : IConsumer4<object> { }
+public class ArrayConsumer4 : IConsumer4<Array> { }
+
+public static class R4OpenConstraintExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static V WalkStructSlice<U, V>(U items, Func<U, V> map) where U : IEnumerable<V> => map(items);
+        public static V WalkNullableDerived<U, V>(U box, Func<U, V> map) where U : ICovNullBox<Exception?, V> => map(box);
+        public static V WalkContraSzArray<U, V>(U consumer, Func<U, V> map) where U : IConsumer4<V[]> => map(consumer);
+        public static V WalkContraMultiArray<U, V>(U consumer, Func<U, V> map) where U : IConsumer4<V[,]> => map(consumer);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR4OpenConstraints6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R4OpenConstraints
+import System
+import System.Collections.Generic
+import ExtR4OpenConstraints6388
+
+struct ValItem {
+    public var Id int32
+}
+
+class MyDerivedEx4 : Exception {
+    public init() : base("ex4") { }
+}
+
+class NullableDerivedBox : ICovNullBox[MyDerivedEx4?, string] {
+    public prop Head MyDerivedEx4? {
+        get
+        set
+    }
+}
+
+func Main() {
+    let vs = []ValItem{ ValItem{ Id: 12 } }
+    let first = List[int32].WalkStructSlice(vs, (xs) -> xs[0])
+    Console.WriteLine(first.Id)
+
+    let nb = NullableDerivedBox{ Head: MyDerivedEx4() }
+    Console.WriteLine(List[int32].WalkNullableDerived(nb, (b) -> b.Head?.Message ?? "nil"))
+
+    let oc = ObjectConsumer4()
+    Console.WriteLine(List[int32].WalkContraSzArray(oc, (c) -> 41))
+
+    let ac = ArrayConsumer4()
+    Console.WriteLine(List[int32].WalkContraMultiArray(ac, (c) -> 42))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R4 open-constraint regressions must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"12", "ex4", "41", "42"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R5_ConstrainedLiveStructGetter_SingleUserObjIndexer_ConstrainedRefCompoundOnce_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r5-constrained-user-ref")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR5Idx6388;
+
+public interface IObjIdx5
+{
+    int this[object key] { get; set; }
+}
+
+public struct MutConstrainedStruct5 : IObjIdx5
+{
+    public int B;
+    public int Gets;
+    public int this[object key]
+    {
+        get
+        {
+            Gets++;
+            return B;
+        }
+        set => B = value;
+    }
+}
+
+public interface IRefObjIdx5
+{
+    ref int this[object key] { get; }
+}
+
+public class ImplRefObjIdx5 : IRefObjIdx5
+{
+    public int Slot = 10;
+    public int Gets;
+    public ref int this[object key]
+    {
+        get
+        {
+            Gets++;
+            return ref Slot;
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR5Idx6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R5Idx
+import System
+import ExtR5Idx6388
+
+struct SingleUserObjIdx {
+    public var Value int32
+    public prop this[key object] int32 {
+        get {
+            return Value
+        }
+        set {
+            Value = value
+        }
+    }
+}
+
+func IncConstrainedStruct[T IObjIdx5](ref x T) {
+    x[^1] += 5
+}
+
+func IncConstrainedRefOnce[T IRefObjIdx5](x T) {
+    x[^1] += 6
+}
+
+func Main() {
+    var ms = MutConstrainedStruct5{ B: 20, Gets: 0 }
+    IncConstrainedStruct(&ms)
+    Console.WriteLine(ms.B.ToString() + ":" + ms.Gets.ToString())
+
+    let rf = ImplRefObjIdx5()
+    IncConstrainedRefOnce(rf)
+    Console.WriteLine(rf.Slot.ToString() + ":" + rf.Gets.ToString())
+
+    var u = SingleUserObjIdx{ Value: 7 }
+    let r0 = u[^1]
+    u[^1] = 40
+    u[^1] += 2
+    Console.WriteLine(r0.ToString() + ":" + u[^1].ToString())
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R5 constrained live struct getter, single user this[object], and single-eval ref compound must compile:\n" +
+                    log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"25:1", "16:1", "7:42"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R5_WarningOnlyLambdaProbe_DependentSiblingLambda_AndNonDelegateSibling_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r5-lambda-probes")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR5Lambda6388;
+
+public sealed class WarnBox5
+{
+    public string Value = "abcd";
+}
+
+public static class R5LambdaExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static string PickWarn(int seed, Func<WarnBox5, int> f) => "warn:" + f(new WarnBox5());
+        public static string PickWarn(long seed, Func<int, int> f) => "long:" + f((int)seed);
+
+        public static string PairDep<U, R>(int seed, Func<int, U> f1, Func<U, R> f2) => "int:" + f2(f1(seed));
+        public static string PairDep<U, R>(long seed, Func<string, U> f1, Func<string, R> f2) => "long:" + f1("a") + ":" + f2("abc");
+
+        public static string PickNonDel(int seed, Func<int, int> f1, string label) => "int:" + f1(seed) + ":" + label;
+        public static string PickNonDel(long seed, Func<string, int> f1, Func<string, int> f2) => "long:" + f1("a") + ":" + f2("abc");
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR5Lambda6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R5Lambda
+import System
+import System.Collections.Generic
+import ExtR5Lambda6388
+
+func Main() {
+    Console.WriteLine(List[int32].PickWarn(1, (x) -> x.Value!!.Length))
+    Console.WriteLine(List[int32].PairDep(1, (x) -> 1, (y) -> y.Length))
+    Console.WriteLine(List[int32].PickNonDel(1, (x) -> 1, (y) -> y.Length))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R5 warning-only lambda probe, dependent sibling lambda, and non-delegate sibling must compile:\n" + log
+            )
+            Assert.Contains("GS0536", log, StringComparison.Ordinal)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"warn:4", "long:1:3", "long:1:3"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R5_CovariantRectangularArrayOpenConstraint_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r5-rect-variance")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR5Rect6388;
+
+public interface ICovRectBox<out A, B>
+{
+    A Grid { get; }
+}
+
+public sealed class StrRectBox : ICovRectBox<string[,], int>
+{
+    public string[,] Grid { get; } = new string[,] { { "hi" } };
+}
+
+public static class R5RectExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static W WalkRect<U, V, W>(U box, V sample, Func<U, W> map) where U : ICovRectBox<V[,], W> => map(box);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR5Rect6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R5Rect
+import System
+import System.Collections.Generic
+import ExtR5Rect6388
+
+class MyRectEx5 : Exception {
+    public init() : base("r5") { }
+}
+
+class SymRectBox : ICovRectBox[[,]MyRectEx5, int32] {
+    public prop Grid [,]MyRectEx5 {
+        get
+        set
+    }
+}
+
+func Main() {
+    let sb = StrRectBox()
+    let obj object = "x"
+    Console.WriteLine(List[int32].WalkRect(sb, obj, (b) -> b.Grid.Length))
+
+    let ex Exception = Exception("base")
+    let sym = SymRectBox{ Grid: [1, 1]MyRectEx5 }
+    Console.WriteLine(List[int32].WalkRect(sym, ex, (b) -> b.Grid.Length))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R5 covariant rectangular-array open constraints must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"1", "1"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R6_NamedArgsWithExpandedParamsAndNormalParamsFallback_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r6-named-expanded-params")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR6Params6388;
+
+public static class R6ParamsExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static string PickNamedParams(int seed, Func<int, int> f1, Func<int, int> f2, params int[] tags)
+            => "int:" + f1(seed) + ":" + f2(seed) + ":" + tags.Length;
+        public static string PickNamedParams(long seed, Func<string, int> f1, Func<string, int> f2, params int[] tags)
+            => "long:" + f1("a") + ":" + f2("b") + ":" + tags.Length;
+
+        public static string PickNamedOnlyExpanded(int seed, Func<int, int> f1, Func<int, int> f2, params int[] tags)
+            => "int:" + f1(seed) + ":" + f2(seed) + ":" + tags.Length;
+        public static string PickNamedOnlyExpanded(long seed, Func<string, int> f1, Func<string, int> f2, int t1, int t2)
+            => "long:" + f1("a") + ":" + f2("b") + ":" + t1 + ":" + t2;
+
+        public static string PickParamsFallback<U>(int seed, Func<U, int> f1, Func<U, int> f2, params U[] tags)
+            => "int:" + f1(tags[0]) + ":" + f2(tags[0]) + ":" + tags.Length;
+        public static string PickParamsFallback(long seed, Func<string, int> f1, Func<string, int> f2, params int[] tags)
+            => "long:" + f1("a") + ":" + f2("abc") + ":" + tags.Length;
+
+        public static string PickBadNormal<U>(int seed, Func<int, int> f1, Func<U, int> f2, params U[] tags)
+            => "int:" + f1(seed) + ":" + f2(tags[0]) + ":" + tags.Length;
+        public static string PickBadNormal(long seed, Func<string, int> f1, Func<string, int> f2, params int[] tags)
+            => "long:" + f1("a") + ":" + f2("abc") + ":" + tags.Length;
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR6Params6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R6Params
+import System
+import System.Collections.Generic
+import ExtR6Params6388
+
+func Main() {
+    Console.WriteLine(List[int32].PickNamedParams(seed: 1, (x) -> 1, (y) -> 2, 7, 8))
+    Console.WriteLine(List[int32].PickNamedOnlyExpanded(seed: 1, (x) -> 1, (y) -> y + 2, 7, 8))
+    Console.WriteLine(List[int32].PickParamsFallback(1, (x) -> x.Length, (y) -> y.Length, 7))
+    Console.WriteLine(List[int32].PickBadNormal(1, (x) -> 1, (y) -> y.Length, 7))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R6 named-arg expanded params and normal-vs-expanded params fallback must compile:\n" + log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"int:1:2:2", "int:1:3:2", "long:1:3:1", "long:1:3:1"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R7_ConstrainedGenericReceiverSwap_BoxedIndexIdentity_AndInapplicableUserIndexerFallback_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r7-idx-edge-cases")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR7Idx6388;
+
+public interface IObjIdx7
+{
+    int this[object key] { get; set; }
+}
+
+public sealed class ClassIdx7 : IObjIdx7
+{
+    public int Val;
+    public int this[object key]
+    {
+        get => Val;
+        set => Val = value;
+    }
+}
+
+public struct StructIdx7 : IObjIdx7
+{
+    public int Val;
+    public int Gets;
+    public int this[object key]
+    {
+        get
+        {
+            Gets++;
+            return Val;
+        }
+        set => Val = value;
+    }
+}
+
+public sealed class IdentityBox7
+{
+    public int Val = 10;
+    public object? LastGetKey;
+    public object? LastSetKey;
+    public int this[object key]
+    {
+        get
+        {
+            LastGetKey = key;
+            return Val;
+        }
+        set
+        {
+            LastSetKey = key;
+            Val = value;
+        }
+    }
+}
+
+public static class R7ObjectIndexExtensions
+{
+    public static int LastWritten;
+    extension(object o)
+    {
+        public int this[Index idx]
+        {
+            get => idx.Value + 100;
+            set => LastWritten = value + idx.Value;
+        }
+        public int this[Range r] => r.Start.Value * 10 + r.End.Value;
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR7Idx6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R7Idx
+import System
+import ExtR7Idx6388
+
+class UserStringOnly {
+    public prop this[key string] int32 {
+        get {
+            return key.Length
+        }
+        set {
+        }
+    }
+}
+
+func SwapAndReturnIndex[T](ref slot T, replacement T) Index {
+    slot = replacement
+    return ^1
+}
+
+func IncWithSwap[T IObjIdx7](ref x T, replacement T) {
+    x[SwapAndReturnIndex(&x, replacement)] += 5
+}
+
+func Main() {
+    let orig = ClassIdx7{ Val: 10 }
+    let repl = ClassIdx7{ Val: 100 }
+    var cRef = orig
+    IncWithSwap(&cRef, repl)
+    Console.WriteLine(orig.Val.ToString() + ":" + repl.Val.ToString())
+
+    var s = StructIdx7{ Val: 20, Gets: 0 }
+    let sRepl = StructIdx7{ Val: 100, Gets: 0 }
+    IncWithSwap(&s, sRepl)
+    Console.WriteLine(s.Val.ToString() + ":" + s.Gets.ToString())
+
+    var sVar = StructIdx7{ Val: 30, Gets: 0 }
+    let idxVar = ^1
+    sVar[idxVar] += 5
+    Console.WriteLine(sVar.Val.ToString() + ":" + sVar.Gets.ToString())
+
+    let ib = IdentityBox7()
+    ib[^1] += 1
+    Console.WriteLine(ib.Val.ToString() + ":" + object.ReferenceEquals(ib.LastGetKey, ib.LastSetKey).ToString())
+
+    let u = UserStringOnly()
+    let r1 = u[^2]
+    u[^3] = 70
+    let r2 = u[1..4]
+    Console.WriteLine(r1.ToString() + ":" + R7ObjectIndexExtensions.LastWritten.ToString() + ":" + r2.ToString())
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R7 constrained swap, single-boxed Index key identity, and inapplicable user indexer fallback must compile:\n" +
+                    log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"15:100", "105:1", "35:1", "11:True", "102:73:14"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R7_NullableSliceAndSymbolicArrayToSystemArrayOpenConstraints_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r7-open-array-constraints")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR7OpenArr6388;
+
+public interface ICovNullArr7<out A, B>
+{
+    A Items { get; }
+}
+
+public interface ICovArrBase7<out A, B>
+{
+    A Data { get; }
+}
+
+public interface IInvArrBox7<A, B> { }
+public sealed class StrArrBox7 : IInvArrBox7<string[], int> { }
+
+public static class R7OpenArrExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static V WalkNullableSlice<U, V>(U box, Func<U, V> map) where U : ICovNullArr7<V[]?, int> => map(box);
+        public static W WalkArrayBase<U, W>(U box, Func<U, W> map) where U : ICovArrBase7<Array, W> => map(box);
+
+        public static string PickInvArr<U, V, W>(U box, V sample, Func<V[], W> map) where U : IInvArrBox7<V[], W> => "bad";
+        public static string PickInvArr<W>(object box, object sample, Func<StrArrBox7, W> map) => "ok:" + map((StrArrBox7)box);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR7OpenArr6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R7OpenArr
+import System
+import System.Collections.Generic
+import ExtR7OpenArr6388
+
+class MyItem7 {
+    public var Id int32
+}
+
+class NullableSliceBox7 : ICovNullArr7[[]?MyItem7, int32] {
+    public prop Items []?MyItem7 {
+        get
+        set
+    }
+}
+
+class SymSliceBox7 : ICovArrBase7[[]MyItem7, int32] {
+    public prop Data []MyItem7 {
+        get
+        set
+    }
+}
+
+func Main() {
+    let nb = NullableSliceBox7{ Items: []MyItem7{ MyItem7{ Id: 9 } } }
+    Console.WriteLine(List[int32].WalkNullableSlice(nb, (b) -> b.Items!![0]).Id)
+
+    let sb = SymSliceBox7{ Data: []MyItem7{ MyItem7{ Id: 1 }, MyItem7{ Id: 2 } } }
+    Console.WriteLine(List[int32].WalkArrayBase(sb, (b) -> b.Data.Length))
+
+    let inv = StrArrBox7()
+    let obj object = "x"
+    Console.WriteLine(List[int32].PickInvArr(inv, obj, (b) -> b.GetType().Name))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R7 nullable slice and symbolic array to System.Array open constraints must compile:\n" + log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"9", "2", "ok:StrArrBox7"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R7_ScalarAgainstOpenNormalParamsArrayDoesNotMaskCompetingOverload_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r7-open-params-array-shape")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR7OpenParams6388;
+
+public static class R7Helpers
+{
+    public static string Kind(object x) => "obj";
+    public static string Kind(object[] x) => "arr";
+}
+
+public static class R7OpenParamsExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static string PickOpenArr<U>(int seed, Func<int, int> f1, Func<int, int> f2, params U[] tags) where U : class
+            => "class:" + f1(seed) + ":" + f2(seed) + ":" + tags.Length;
+        public static string PickOpenArr(long seed, Func<string, int> f1, Func<string, int> f2, params int[] tags)
+            => "long:" + f1("a") + ":" + f2("b") + ":" + tags.Length;
+
+        public static string SingleMethodParams<U>(Func<U, string> f, Func<U, int> g, params U[] xs)
+            => f(xs[0]) + ":" + g(xs[0]) + ":" + xs.Length;
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR7OpenParams6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R7OpenParams
+import System
+import System.Collections.Generic
+import ExtR7OpenParams6388
+
+func Main() {
+    Console.WriteLine(List[int32].PickOpenArr(1, (x) -> 1, (y) -> 2, 7))
+    Console.WriteLine(List[int32].SingleMethodParams((x) -> R7Helpers.Kind(x), (y) -> y.Length, []object{}))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R7 scalar against open normal params array and single-method normal-vs-expanded params must compile:\n" +
+                    log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"long:1:2:1", "arr:0:1"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R8_ExpressionTreeTarget_ExpandedPartialRanking_AndImplicitArrayConversion_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r8-expr-tree-expanded-rank-implicit-arr")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq.Expressions;
+
+namespace ExtR8Static6388;
+
+public sealed class PlainTarget8 { }
+
+public sealed class BoxToArr8
+{
+    public static implicit operator int[](BoxToArr8 b) => new[] { 9 };
+}
+
+public static class R8StaticExtensions
+{
+    extension(PlainTarget8)
+    {
+        public static string Pick(int seed, Expression<Func<int, int>> f) => "expr:" + f.Compile()(seed);
+        public static string Pick(long seed, Func<string, int> f) => "func:" + f("a");
+    }
+
+    extension<T>(List<T>)
+    {
+        public static string PickExpRank<U, R, S>(Func<int, R> f1, Func<int, S> f2, params U[] tags)
+            => "gen:" + f1(1) + ":" + f2(2) + ":" + tags[0];
+        public static string PickExpRank<R, S>(Func<string, R> f1, Func<string, S> f2, params long[] tags)
+            => "long:" + f1("a") + ":" + f2("b") + ":" + tags[0];
+
+        public static string Go<U>(U[] arr, Func<int, U> map) => "go:" + map(arr.Length);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR8Static6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R8Static
+import System
+import System.Collections.Generic
+import ExtR8Static6388
+
+func Main() {
+    Console.WriteLine(PlainTarget8.Pick(1, (x) -> 1))
+    Console.WriteLine(List[int32].PickExpRank((x) -> 1, (y) -> 2, 7))
+    Console.WriteLine(List[int32].Go(BoxToArr8(), (x) -> x + 1))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R8 expression-tree target, expanded partial ranking, and implicit-array conversion must compile:\n" +
+                    log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"expr:1", "gen:1:2:7", "go:2"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R8_InapplicableSoleUserIndexerRangeWriteFallsBackToExtension_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r8-range-write-fallback")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR8RangeWrite6388;
+
+public static class R8RangeWriteExtensions
+{
+    public static int LastRangeWritten;
+    extension(object o)
+    {
+        public int this[Range r]
+        {
+            get => r.Start.Value * 10 + r.End.Value;
+            set => LastRangeWritten = r.Start.Value + r.End.Value + value;
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR8RangeWrite6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R8RangeWrite
+import System
+import ExtR8RangeWrite6388
+
+class UserStringOnly8 {
+    public prop this[key string] int32 {
+        get {
+            return key.Length
+        }
+        set {
+        }
+    }
+}
+
+func Main() {
+    let u = UserStringOnly8()
+    u[1..3] = 55
+    Console.WriteLine(R8RangeWriteExtensions.LastRangeWritten)
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R8 inapplicable sole user indexer Range write must fall back to imported extension:\n" + log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"59"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R9_ConstantNarrowingDefaultUserIndexerPrecedenceAndSourceImplicitArrayConversion_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r9-narrowing-default-and-src-implicit-arr")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR9Polish6388;
+
+public static class R9PolishExtensions
+{
+    public static int ExtIntWrites;
+    public static int ExtObjWrites;
+    extension(object o)
+    {
+        public int this[int i]
+        {
+            get => -1;
+            set => ExtIntWrites += value;
+        }
+        public int this[object k]
+        {
+            get => -2;
+            set => ExtObjWrites += value;
+        }
+    }
+
+    extension<T>(List<T>)
+    {
+        public static string Go9<U>(U[] arr, Func<int, U> map) => "go:" + map(arr.Length);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR9Polish6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R9Polish
+import System
+import System.Collections.Generic
+import ExtR9Polish6388
+
+class ByteIdx9 {
+    public var Val int32
+    public prop this[key uint8] int32 {
+        get {
+            return Val
+        }
+        set {
+            Val = value + cast[int32](key)
+        }
+    }
+}
+
+class IntIdx9 {
+    public var Val int32
+    public prop this[key int32] int32 {
+        get {
+            return Val
+        }
+        set {
+            Val = value + key
+        }
+    }
+}
+
+class SrcBoxToArr9 {
+    shared {
+        public func operator implicit(b SrcBoxToArr9) []int32 -> []int32{ 4, 5 }
+    }
+}
+
+func Main() {
+    let b = ByteIdx9()
+    b[1] = 9
+    Console.WriteLine(b.Val.ToString() + ":" + R9PolishExtensions.ExtIntWrites.ToString())
+
+    let u = IntIdx9()
+    u[default] = 17
+    Console.WriteLine(u.Val.ToString() + ":" + R9PolishExtensions.ExtObjWrites.ToString())
+
+    Console.WriteLine(List[int32].Go9(SrcBoxToArr9(), (x) -> x + 1))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R9 constant-narrowing / default native user indexer precedence and source op_Implicit array must compile:\n" +
+                    log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"10:0", "17:0", "go:3"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R10_GenericSourceImplicitArrayAndInterpolatedFormattableStringIndexerPrecedence_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r10-generic-implicit-arr-and-formattable-idx")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR10Final6388;
+
+public static class R10FinalExtensions
+{
+    public static int ExtStringWrites;
+    extension(object o)
+    {
+        public int this[string s]
+        {
+            get => -1;
+            set => ExtStringWrites += value;
+        }
+    }
+
+    extension<T>(List<T>)
+    {
+        public static string Go10<U>(U[] arr, Func<int, U> map) => "go:" + map(arr.Length);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR10Final6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R10Final
+import System
+import System.Collections.Generic
+import ExtR10Final6388
+
+class GenBox10[T] {
+    public var Item T
+    public init(item T) {
+        Item = item
+    }
+    shared {
+        public func operator implicit(b GenBox10[T]) T -> b.Item
+    }
+}
+
+class FormattableIdx10 {
+    public var LastFormat string = ""
+    public prop this[key FormattableString] int32 {
+        get {
+            return key.ArgumentCount
+        }
+        set {
+            LastFormat = key.Format + ":" + value.ToString()
+        }
+    }
+}
+
+func Main() {
+    let gb = GenBox10[[]int32]([]int32{ 4, 5, 6 })
+    Console.WriteLine(List[int32].Go10(gb, (x) -> x + 1))
+
+    let f = FormattableIdx10()
+    let x = 7
+    f["v=$x"] = 9
+    Console.WriteLine(f.LastFormat + ":" + R10FinalExtensions.ExtStringWrites.ToString())
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R10 generic source op_Implicit array and FormattableString native indexer precedence must compile:\n" +
+                    log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"go:4", "v={0}:9:0"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R11_ConstrainedClassAndSourceInterfaceIndexersBeatExtension_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r11-constrained-class-and-src-iface")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR11Constrained6388;
+
+public class BaseIdx11
+{
+    public int Val = 10;
+    public int this[object key]
+    {
+        get => Val;
+        set => Val = value;
+    }
+}
+
+public static class R11Extensions
+{
+    public static int ExtHits;
+    extension(object o)
+    {
+        public int this[Index idx]
+        {
+            get { ExtHits++; return -100; }
+            set { ExtHits++; }
+        }
+        public int this[Range r]
+        {
+            get { ExtHits++; return -200; }
+            set { ExtHits++; }
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR11Constrained6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R11Constrained
+import System
+import ExtR11Constrained6388
+
+interface ISrcIdx11 {
+    prop this[key object] int32 { get; set; }
+}
+
+class SrcImpl11 : ISrcIdx11 {
+    public var Val int32 = 20
+    public prop this[key object] int32 {
+        get {
+            return Val
+        }
+        set {
+            Val = value
+        }
+    }
+}
+
+class SrcBaseIdx11 {
+    public var Val int32 = 30
+    public prop this[key object] int32 {
+        get {
+            return Val
+        }
+        set {
+            Val = value
+        }
+    }
+}
+
+func ReadClrClass[T BaseIdx11](x T) int32 -> x[^1]
+func WriteClrClass[T BaseIdx11](x T, v int32) {
+    x[^1] = v
+}
+func CompoundClrClass[T BaseIdx11](x T) {
+    x[^1] += 3
+}
+func ReadClrClassRange[T BaseIdx11](x T) int32 {
+    let r = 1..3
+    return x[1..3] + x[r]
+}
+func WriteClrClassRange[T BaseIdx11](x T, v int32) {
+    x[1..3] = v
+}
+func ReadTransitive[B BaseIdx11, T B](x T) int32 -> x[^1]
+
+func ReadSrcIface[T ISrcIdx11](x T) int32 -> x[^1]
+func WriteSrcIface[T ISrcIdx11](x T, v int32) {
+    x[^1] = v
+}
+func CompoundSrcIface[T ISrcIdx11](x T) {
+    x[^1] += 4
+}
+func ReadSrcIfaceRange[T ISrcIdx11](x T) int32 -> x[1..3]
+func WriteSrcIfaceRange[T ISrcIdx11](x T, v int32) {
+    x[1..3] = v
+}
+
+func ReadSrcClass[T SrcBaseIdx11](x T) int32 -> x[^1] + x[1..3]
+func WriteSrcClass[T SrcBaseIdx11](x T, v int32) {
+    x[^1] = v
+}
+
+func Main() {
+    let b = BaseIdx11()
+    let b0 = ReadClrClass(b)
+    WriteClrClass(b, 12)
+    CompoundClrClass(b)
+    let br = ReadClrClassRange(b)
+    WriteClrClassRange(b, 18)
+    let bt = ReadTransitive[BaseIdx11, BaseIdx11](b)
+    Console.WriteLine(b0.ToString() + ":" + br.ToString() + ":" + bt.ToString())
+
+    let si = SrcImpl11()
+    let s0 = ReadSrcIface(si)
+    WriteSrcIface(si, 22)
+    CompoundSrcIface(si)
+    let sr = ReadSrcIfaceRange(si)
+    WriteSrcIfaceRange(si, 29)
+    Console.WriteLine(s0.ToString() + ":" + sr.ToString() + ":" + si.Val.ToString())
+
+    let sc = SrcBaseIdx11()
+    let c0 = ReadSrcClass(sc)
+    WriteSrcClass(sc, 35)
+    Console.WriteLine(c0.ToString() + ":" + sc.Val.ToString())
+    Console.WriteLine(R11Extensions.ExtHits)
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R11 constrained CLR class, source interface, source class, and transitive indexers must compile:\n" +
+                    log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"10:30:18", "20:26:29", "60:35", "0"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R12_MultiOverloadUserIndexerFallback_ReceiverBeforeRhs_AndConstrainedShapes_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r12-constrained-and-receiver-capture")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR12Idx6388;
+
+public interface IClrObjIdx12
+{
+    int this[object key] { get; set; }
+}
+
+public class CountedSliceBase12
+{
+    private readonly int[] _items = new[] { 10, 20, 30, 40 };
+    public int Length => _items.Length;
+    public int this[int index]
+    {
+        get => _items[index];
+        set => _items[index] = value;
+    }
+    public string Slice(int start, int length) => start + ":" + length + ":" + _items[start];
+}
+
+public class ProtectedBaseIdx12
+{
+    private int _secret = 5;
+    protected int this[object key]
+    {
+        get => _secret;
+        set => _secret = value;
+    }
+}
+
+public static class R12ObjectExtensions
+{
+    public static int ExtReads;
+    public static int ExtWrites;
+    extension(object o)
+    {
+        public int this[Index idx]
+        {
+            get { ExtReads++; return 1000 + idx.Value; }
+            set { ExtWrites += value; }
+        }
+        public int this[Range r]
+        {
+            get { ExtReads++; return 2000 + r.Start.Value * 10 + r.End.Value; }
+            set { ExtWrites += value; }
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR12Idx6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R12Idx
+import System
+import ExtR12Idx6388
+
+class MultiInapplicableIdx12 {
+    public prop this[key string] int32 {
+        get { return key.Length }
+        set { }
+    }
+    public prop this[key DateTime] int32 {
+        get { return key.Year }
+        set { }
+    }
+}
+
+interface ISwapSrc12 {
+    prop this[key object] int32 { get; set; }
+}
+
+class SwapUserIdx12 : ISwapSrc12 {
+    public var Val int32 = 0
+    public prop this[key object] int32 {
+        get { return Val }
+        set { Val = value }
+    }
+}
+
+struct SwapStruct12 : ISwapSrc12 {
+    public var Val int32
+    public prop this[key object] int32 {
+        get { return Val }
+        set { Val = value }
+    }
+}
+
+interface ISrcInheritsClr12 : IClrObjIdx12 { }
+
+class ClrIfaceImpl12 : ISrcInheritsClr12 {
+    public var Val int32 = 77
+    public prop this[key object] int32 {
+        get { return Val }
+        set { Val = value }
+    }
+}
+
+interface IFmtIdx12 {
+    prop this[key FormattableString] int32 { get; set; }
+}
+
+class FmtImpl12 : IFmtIdx12 {
+    public var LastFmt string = ""
+    public prop this[key FormattableString] int32 {
+        get { return key.Format.Length }
+        set { LastFmt = key.Format + ":" + value.ToString() }
+    }
+}
+
+class DerivedProtectedIdx12 : ProtectedBaseIdx12 {
+    public func UseProt[T DerivedProtectedIdx12](x T) int32 {
+        x[^1] = 44
+        return x[^1]
+    }
+}
+
+func SwapAndReturn[T](ref slot T, repl T, value int32) int32 {
+    slot = repl
+    return value
+}
+
+func ReadMulti[T MultiInapplicableIdx12](x T) int32 -> x[^2] + x[1..4]
+func WriteMulti[T MultiInapplicableIdx12](x T, v int32) {
+    x[^1] = v
+}
+func SetConstrainedSwap[T ISwapSrc12](ref x T, repl T, value int32) {
+    x[^1] = SwapAndReturn(&x, repl, value)
+}
+func ReadInheritedClrIface[T ISrcInheritsClr12](x T) int32 -> x[^1]
+func UseCountedSlice[T CountedSliceBase12](x T) string {
+    let last = x[^1]
+    x[^1] = last + 5
+    let sl = x[1..3]
+    let r = 2..4
+    let sl2 = x[r]
+    return last.ToString() + ":" + x[^1].ToString() + ":" + sl + ":" + sl2
+}
+func UseFmt[T IFmtIdx12](x T) int32 {
+    let n = 7
+    x["k=$n"] = 12
+    return x["r=$n"]
+}
+
+func Main() {
+    let m = MultiInapplicableIdx12()
+    let m1 = m[^1] + m[1..3]
+    m[^1] = 10
+    let m2 = ReadMulti(m)
+    WriteMulti(m, 20)
+    Console.WriteLine(m1.ToString() + ":" + m2.ToString() + ":" + R12ObjectExtensions.ExtWrites.ToString())
+
+    let orig1 = SwapUserIdx12()
+    let repl1 = SwapUserIdx12()
+    var b1 = orig1
+    b1[^1] = SwapAndReturn(&b1, repl1, 99)
+    Console.WriteLine(orig1.Val.ToString() + ":" + repl1.Val.ToString())
+
+    let orig2 = SwapUserIdx12()
+    let repl2 = SwapUserIdx12()
+    var b2 = orig2
+    SetConstrainedSwap(&b2, repl2, 88)
+    Console.WriteLine(orig2.Val.ToString() + ":" + repl2.Val.ToString())
+
+    var st = SwapStruct12{ Val: 1 }
+    let stRepl = SwapStruct12{ Val: 2 }
+    SetConstrainedSwap(&st, stRepl, 66)
+    Console.WriteLine(st.Val)
+
+    let extBefore = R12ObjectExtensions.ExtReads
+    let ci = ClrIfaceImpl12()
+    let ciVal = ReadInheritedClrIface(ci)
+
+    let cs = CountedSliceBase12()
+    let csOut = UseCountedSlice(cs)
+
+    let fi = FmtImpl12()
+    let fiLen = UseFmt(fi)
+
+    let dp = DerivedProtectedIdx12()
+    let dpVal = dp.UseProt(dp)
+
+    let extDelta = R12ObjectExtensions.ExtReads - extBefore
+    Console.WriteLine(ciVal.ToString() + "|" + csOut + "|" + fi.LastFmt + ":" + fiLen.ToString() + "|" + dpVal.ToString() + "|" + extDelta.ToString())
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R12 multi-overload fallback, receiver-before-RHS, and constrained shapes must compile:\n" + log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{"3014:3016:30", "99:0", "88:0", "66", "77|40:45:1:2:20:2:2:30|k={0}:12:5|44|0"},
+                NonEmptyLines(output)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R12_ExplicitDelegateTypeParam_InDelegateParam_AndNullableConstraintLeaf_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r12-delegate-param-in-and-nullable-leaf")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR12Static6388;
+
+public interface IInvNullBox12<A, B>
+{
+    int Tag { get; }
+}
+
+public sealed class NullableStringBox12 : IInvNullBox12<string?, int>
+{
+    public int Tag => 55;
+}
+
+public static class R12StaticExtensions
+{
+    extension<T>(List<T>)
+    {
+        public static string PickDel<D>(int seed, D del) where D : Delegate
+            => "del:" + ((Func<int, int>)(object)del)(seed);
+        public static string PickDel<D>(long seed, Func<string, int> f) where D : Delegate
+            => "long:" + f("a");
+
+        public static string PickIn(int seed, in Func<int, int> f) => "in:" + f(seed);
+        public static string PickIn(long seed, Func<string, int> f) => "long:" + f("a");
+
+        public static string MapNullLeaf<W, U, V>(W seed, U box, Func<U, V> map)
+            where W : class
+            where U : IInvNullBox12<W?, V>
+            => "leaf:" + map(box);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR12Static6388", fixtureSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            const okSrc = `package App6388R12Static
+import System
+import System.Collections.Generic
+import ExtR12Static6388
+
+func Main() {
+    Console.WriteLine(List[int32].PickDel[Func[int32, int32]](1, (x) -> 1))
+    Console.WriteLine(List[int32].PickIn(1, (x) -> 1))
+    Console.WriteLine(List[int32].MapNullLeaf("hi", NullableStringBox12(), (b) -> b.Tag))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R12 explicit Delegate type arg, in Func param, and nullable constraint leaf must compile:\n" + log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"del:1", "in:1", "leaf:55"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

@@ -175,12 +175,39 @@ internal partial class ExpressionBinder {
         out boundArguments ImmutableArray[BoundExpression],
         out reported bool,
         out view TypeSymbol?
+    ) bool -> TryResolveUserIndexer(
+        receiverType,
+        argumentCount,
+        bindArguments,
+        location,
+        out indexer,
+        out substitution,
+        out boundArguments,
+        out reported,
+        out view,
+        deferNoApplicableDiagnostic: false,
+        out _
+    )
+
+    private func TryResolveUserIndexer(
+        receiverType TypeSymbol,
+        argumentCount int32,
+        bindArguments() -> ImmutableArray[BoundExpression],
+        location TextLocation,
+        @NotNullWhen(true) out indexer PropertySymbol?,
+        out substitution Dictionary[TypeParameterSymbol, TypeSymbol]?,
+        out boundArguments ImmutableArray[BoundExpression],
+        out reported bool,
+        out view TypeSymbol?,
+        deferNoApplicableDiagnostic bool,
+        out noApplicable bool
     ) bool {
         indexer = nil
         substitution = nil
         view = nil
         boundArguments = default(ImmutableArray[BoundExpression])
         reported = false
+        noApplicable = false
         let visible = GetVisibleUserIndexers(receiverType)
         if visible.IsEmpty {
             return false
@@ -196,6 +223,10 @@ internal partial class ExpressionBinder {
         }
         if arityMatches.Count == 0 {
             if visible.Length > 1 && !hasInheritedClrIndexer {
+                if deferNoApplicableDiagnostic {
+                    noApplicable = true
+                    return false
+                }
                 let _ = bindArguments()
                 Diagnostics.ReportNoApplicableOverload(location, "this[]")
                 reported = true
@@ -249,14 +280,24 @@ internal partial class ExpressionBinder {
                 parameters.MoveToImmutable(),
                 SubstituteIndexerType(candidate.Type, candidateSubstitution)
             )
-            if hasInheritedClrIndexer && !overloads.IsUserCallableApplicable(function, argumentCount, boundArguments) {
+            if (hasInheritedClrIndexer || deferNoApplicableDiagnostic) && !overloads.IsUserCallableApplicable(
+                function,
+                argumentCount,
+                boundArguments
+            ) {
                 continue
             }
             synthetic.Add(function)
             byFunction[function] = visibleCandidate
         }
-        if synthetic.Count == 0 && hasInheritedClrIndexer {
-            return false
+        if synthetic.Count == 0 {
+            if hasInheritedClrIndexer {
+                return false
+            }
+            if deferNoApplicableDiagnostic {
+                noApplicable = true
+                return false
+            }
         }
         let selected FunctionSymbol? = overloads.SelectBestInstanceOverload(
             synthetic.ToImmutable(),
@@ -268,6 +309,10 @@ internal partial class ExpressionBinder {
         )
         if selected == nil {
             if !ambiguous && hasInheritedClrIndexer {
+                return false
+            }
+            if !ambiguous && deferNoApplicableDiagnostic {
+                noApplicable = true
                 return false
             }
             if ambiguous {
@@ -357,7 +402,9 @@ internal partial class ExpressionBinder {
         convert(int32, TypeSymbol) -> BoundExpression,
         targetLocation TextLocation,
         writtenArgumentCount int32? = nil,
-        receiverTypeOverride TypeSymbol? = nil
+        receiverTypeOverride TypeSymbol? = nil,
+        constrainedReceiverTypeParameter TypeParameterSymbol? = nil,
+        constrainedInterfaceType TypeSymbol? = nil
     ) BoundExpression {
         let argumentCount = writtenArgumentCount ?? indexer.Parameters.Length
         if indexer.GetterSymbol == nil {
@@ -405,7 +452,9 @@ internal partial class ExpressionBinder {
             target,
             indexer.GetterSymbol!!,
             arguments.MoveToImmutable(),
-            SubstituteIndexerType(indexer.Type, substitution)
+            SubstituteIndexerType(indexer.Type, substitution),
+            constrainedReceiverTypeParameter,
+            constrainedInterfaceType
         )
     }
 

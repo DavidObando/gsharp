@@ -257,6 +257,10 @@ internal class MemberLookup {
                         candidateApplicable = false
                         break
                     }
+                    if boundArguments[i].Syntax is InterpolatedStringExpressionSyntax &&
+                        ExpressionBinder.IsFormattableStringTargetType(parameterType) {
+                        continue
+                    }
                     let conversion = ClassifySymbolicIndexerConversion(boundArguments[i], parameterType)
                     if !conversion.IsImplicit {
                         if missingSymbolicArg == nil &&
@@ -349,9 +353,17 @@ internal class MemberLookup {
             nativeConversions: nil,
             receiverType: targetType
         )
+        var interpolatedStringArgs[]?bool = nil
+        for var i = 0; i < boundArguments.Length; i++ {
+            if boundArguments[i].Syntax is InterpolatedStringExpressionSyntax {
+                interpolatedStringArgs ??= [boundArguments.Length]bool
+                interpolatedStringArgs[i] = true
+            }
+        }
         let resolution = ClrOverloadResolution.Resolve[MethodInfo](
             getterMethods,
             argTypes,
+            interpolatedStringArgs: interpolatedStringArgs,
             constantNarrowingArgumentCheck: ExpressionBinder.MakeConstantNarrowingArgumentCheck(boundArguments),
             symbolicArgumentConversionClassifier: if byRefClassifier == nil {
                 default(
@@ -7974,10 +7986,15 @@ internal class MemberLookup {
             source TypeSymbol,
             targetOpenDefinition Type
         ) sequence[ImmutableArray[TypeSymbol]] {
-            if source.ClrType is {IsSZArray: true} && Conversion.IsArrayElementInterface(targetOpenDefinition) {
+            if (source is SliceTypeSymbol or ArrayTypeSymbol || source.ClrType is {IsSZArray: true}) &&
+                Conversion.IsArrayElementInterface(targetOpenDefinition) {
                 let positions = source.GetElementPositions()
                 if positions.Length == 1 {
                     yield positions
+                } else if source.ClrType is {IsSZArray: true} szClr && szClr.GetElementType() is {} szElem {
+                    yield ImmutableArray.Create(
+                        TypeSymbol.FromClrTypeWithoutNullability(szElem, NullabilityFreeReason.TypeStructure)
+                    )
                 }
                 yield break
             }
