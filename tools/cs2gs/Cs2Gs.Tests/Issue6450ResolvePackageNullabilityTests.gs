@@ -1,0 +1,290 @@
+// <copyright file="Issue6450ResolvePackageNullabilityTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package Cs2Gs.Tests
+
+import Cs2Gs.Pipeline
+import Microsoft.CodeAnalysis
+import Microsoft.CodeAnalysis.CSharp
+import System
+import System.Collections.Generic
+import System.IO
+import Xunit
+
+/// Issue #6450: oblivious generic selector lambdas returning tuples whose
+/// elements are null-filtered or null-observed downstream (such as
+/// `CSharpToGSharpTranslator.ResolvePackage`) must not assert `!!` on the
+/// filtered tuple element before the downstream LINQ predicate runs, and must
+/// propagate the nullable tuple element type to downstream lambda parameters.
+@Collection("IlVerifyPipeline")
+open class Issue6450ResolvePackageNullabilityTests {
+    @Fact
+    func ResolvePackageShape_SelectTupleWithPromotedNullableElement_WhereConditionalAccessRecursivePattern_PreservesNullAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public sealed class NsInfo
+{
+    public bool IsGlobalNamespace { get; }
+    public string FullName { get; }
+    public NsInfo(bool isGlobal, string fullName)
+    {
+        IsGlobalNamespace = isGlobal;
+        FullName = fullName;
+    }
+}
+
+public sealed class SymInfo
+{
+    public NsInfo ContainingNamespace { get; }
+    public SymInfo(NsInfo ns) { ContainingNamespace = ns; }
+}
+
+public sealed class DeclNode
+{
+    public SymInfo Declared { get; }
+    public string Location { get; }
+    public DeclNode(SymInfo declared, string location)
+    {
+        Declared = declared;
+        Location = location;
+    }
+}
+
+public static class P
+{
+    static SymInfo GetDeclaredSymbol(DeclNode node)
+    {
+        if (node.Declared == null)
+        {
+            return null;
+        }
+        return node.Declared;
+    }
+
+    static string GetNamespaceName(NsInfo ns) => ns.IsGlobalNamespace ? null : ns.FullName;
+
+    static string ResolvePackage(IEnumerable<DeclNode> members)
+    {
+        List<(string Name, string Location)> namespaces = members
+            .Select(member => (
+                Symbol: GetDeclaredSymbol(member),
+                Location: member.Location))
+            .Where(item => item.Symbol?.ContainingNamespace is { IsGlobalNamespace: false })
+            .Select(item => (
+                GetNamespaceName(item.Symbol.ContainingNamespace)!,
+                item.Location))
+            .ToList();
+
+        if (namespaces.Count == 0)
+        {
+            return null;
+        }
+
+        return namespaces[0].Name + "@" + namespaces[0].Location + ":" + namespaces.Count;
+    }
+
+    public static void Main()
+    {
+        var onlyTopLevel = new[]
+        {
+            new DeclNode(null, "L1"),
+            new DeclNode(null, "L2"),
+        };
+        var mixed = new[]
+        {
+            new DeclNode(null, "L1"),
+            new DeclNode(new SymInfo(new NsInfo(true, "")), "L2"),
+            new DeclNode(new SymInfo(new NsInfo(false, "App.Core")), "L3"),
+            new DeclNode(null, "L4"),
+            new DeclNode(new SymInfo(new NsInfo(false, "App.Extra")), "L5"),
+        };
+        string a = ResolvePackage(onlyTopLevel) ?? "<global>";
+        string b = ResolvePackage(mixed) ?? "<global>";
+        Console.Write($"{a}|{b}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "GetDeclaredSymbol(member)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func TupleElementNullFilters_BinaryPatternHelperNestedChainedAndSelect_PreserveNullAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public sealed class Item
+{
+    public string Text { get; }
+    public bool Active { get; }
+    public Item(string text, bool active) { Text = text; Active = active; }
+}
+
+public static class P
+{
+    static string MaybeText(string raw) => raw == null ? null : raw.Trim();
+    static Item MaybeItem(string raw) => raw == null ? null : new Item(raw, raw.Length > 1);
+
+    static List<string> ViaBinaryNotNull(string[] inputs) =>
+        inputs
+            .Select(s => (Text: MaybeText(s), Len: s == null ? 0 : s.Length))
+            .Where(x => x.Text != null)
+            .Select(x => x.Text.ToUpperInvariant() + ":" + x.Len)
+            .ToList();
+
+    static List<string> ViaPositionalAndPattern(string[] inputs) =>
+        inputs
+            .Select(s => (MaybeText(s), s == null ? 0 : s.Length))
+            .Where(x => x is (not null, _))
+            .Select(x => x.Item1 + "#" + x.Item2)
+            .ToList();
+
+    static List<string> ViaPropertyPatternAndIsNullOrEmpty(string[] inputs) =>
+        inputs
+            .Select(s => (Name: MaybeText(s), Tag: 1))
+            .Where(x => !string.IsNullOrEmpty(x.Name))
+            .Select(x => x.Name)
+            .ToList();
+
+    static List<string> ViaNestedAndChainedReverse(string[] inputs) =>
+        inputs
+            .Select(s => (Inner: (Node: MaybeItem(s), Id: 7), Raw: s ?? ""))
+            .Reverse()
+            .Where(x => x.Inner.Node?.Active == true)
+            .Select(x => x.Inner.Node.Text)
+            .ToList();
+
+    static List<string> ViaReferenceEqualsAndSelectFallback(string[] inputs)
+    {
+        bool anyNull = inputs
+            .Select(s => (Name: MaybeText(s), Id: 1))
+            .Any(x => object.ReferenceEquals(x.Name, null));
+        List<string> mapped = inputs
+            .Select(s => (Name: MaybeText(s), Id: 1))
+            .Select(x => x.Name ?? "nil")
+            .ToList();
+        mapped.Add(anyNull ? "has-null" : "no-null");
+        return mapped;
+    }
+
+    public static void Main()
+    {
+        var xs = new[] { null, "", "a", "hi", null, "ok" };
+        Console.Write(
+            string.Join(",", ViaBinaryNotNull(xs)) + "|" +
+            string.Join(",", ViaPositionalAndPattern(xs)) + "|" +
+            string.Join(",", ViaPropertyPatternAndIsNullOrEmpty(xs)) + "|" +
+            string.Join(",", ViaNestedAndChainedReverse(xs)) + "|" +
+            string.Join(",", ViaReferenceEqualsAndSelectFallback(xs)));
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "MaybeText(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+                Assert.DoesNotContain(
+                    "MaybeItem(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func ScalarLambdaNullFilteredChain_SelectWhereSelectAndFallback_PreserveNullAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public static class P
+{
+    static string MaybeName(string raw) => raw == "drop" ? null : raw;
+
+    static List<string> Filtered(string[] xs) =>
+        xs.Select(s => MaybeName(s))
+          .Where(x => x != null)
+          .Select(x => x.ToUpperInvariant())
+          .ToList();
+
+    static List<string> Replaced(string[] xs) =>
+        xs.Select(s => MaybeName(s))
+          .Select(x => x ?? "fallback")
+          .ToList();
+
+    public static void Main()
+    {
+        var xs = new[] { "drop", "keep", "drop" };
+        Console.Write(string.Join(",", Filtered(xs)) + "|" + string.Join(",", Replaced(xs)));
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "MaybeName(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func NegativeControl_UnfilteredSiblingTupleElement_KeepsNonNullContractAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public static class P
+{
+    static string MaybeA(string raw) => raw == "drop" ? null : raw;
+    static string MaybeB(string raw) => raw == null ? null : raw.ToUpperInvariant();
+
+    static List<(string B, int Len)> FilterOnlyFirstElement(string[] xs) =>
+        xs.Select(s => (A: MaybeA(s), B: MaybeB(s)))
+          .Where(x => x.A != null)
+          .Select(x => (x.B, x.A.Length))
+          .ToList();
+
+    public static void Main()
+    {
+        var res = FilterOnlyFirstElement(new[] { "drop", "ok" });
+        Console.Write($"{res.Count}:{res[0].B}:{res[0].Len}");
+    }
+}
+`, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    shared {
+        private func VerifyStrictIL(assembly string) {
+            let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
+            for reference in Directory.EnumerateFiles(
+                Path.GetDirectoryName(typeof(object).Assembly.Location)!!,
+                "*.dll"
+            ) {
+                arguments.Add("-r")
+                arguments.Add(reference)
+            }
+            let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
+            Assert.False(result.TimedOut, result.Output)
+            Assert.True(result.ExitCode == 0, result.Output)
+        }
+    }
+}

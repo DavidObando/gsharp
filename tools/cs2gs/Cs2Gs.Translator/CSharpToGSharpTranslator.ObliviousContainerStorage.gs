@@ -3140,7 +3140,12 @@ partial class CSharpToGSharpTranslator {
             if node is not AnonymousFunctionExpressionSyntax lambda {
                 return false
             }
-            if this.LambdaSinkReturnPositions(lambda).Contains("") {
+            let slotPos = if this.FindResultLambda(result) == lambda {
+                this.TuplePositionFromPath(this.GetLambdaResultTuplePath(result))
+            } else {
+                ""
+            }
+            if this.LambdaSinkReturnPositions(lambda).Contains(slotPos) {
                 return true
             }
             let isAsync = lambda.AsyncKeyword.IsKind(SyntaxKind.AsyncKeyword)
@@ -3178,14 +3183,15 @@ partial class CSharpToGSharpTranslator {
             }
             let invoke IMethodSymbol? = (delegateType as INamedTypeSymbol)?.DelegateInvokeMethod
             // An `async` lambda returns its task's result, position `0` of the result.
+            let effectivePos = if isAsync {
+                JoinPosition("0", slotPos)
+            } else {
+                slotPos
+            }
             return invoke != nil && !invoke.ReturnsVoid && this.CallSlotIsNullable(
                 call,
                 invoke.ReturnType,
-                if isAsync {
-                    "0"
-                } else {
-                    ""
-                }
+                effectivePos
             )
         }
 
@@ -4496,6 +4502,27 @@ partial class CSharpToGSharpTranslator {
                             }
                         }
                     }
+                    if !isAsync && call is InvocationExpressionSyntax invCall {
+                        let filteredSeeded = this.CollectNullFilteredLambdaResultPositions(invCall, result, model)
+                        if filteredSeeded != nil && !filteredSeeded.IsEmpty {
+                            let candidateFound = TypeParameterMap()
+                            Unify(invoke.ReturnType, StoredValueType(result, model), filteredSeeded, candidateFound)
+                            for kv in candidateFound {
+                                let candidateTp = kv.Key
+                                let candidatePos = kv.Value
+                                let safePositions = ObliviousPositionSet()
+                                for pos in candidatePos.Nullable {
+                                    if this.ResultSinkRejectsPromotion(call, candidateTp, pos, model, flow) {
+                                        continue
+                                    }
+                                    safePositions.Nullable.Add(pos)
+                                }
+                                if !safePositions.IsEmpty {
+                                    AddTypeParameterPositions(found, candidateTp, safePositions)
+                                }
+                            }
+                        }
+                    }
                     if addTopLevelFromCall {
                         let topOnly = ObliviousPositionSet()
                         topOnly.Nullable.Add("")
@@ -4551,6 +4578,99 @@ partial class CSharpToGSharpTranslator {
             } else if callOperation is IObjectCreationOperation creationOp &&
                 creationOp.Type is INamedTypeSymbol created {
                 RefineNamedTypeArgumentBindings(created, bindings)
+            }
+        }
+
+        // Issue #6450: seed promoted nullable scalar or tuple-element positions on
+        // a selector lambda result when a downstream LINQ predicate or projection
+        // filters or observes that exact position for null.
+        private func CollectNullFilteredLambdaResultPositions(
+            call InvocationExpressionSyntax,
+            result ExpressionSyntax,
+            model SemanticModel
+        ) ObliviousPositionSet? {
+            if model.Compilation is not CSharpCompilation csharp {
+                return nil
+            }
+            let seeded = ObliviousPositionSet()
+            let tuplePath = List[int32]()
+            using let _ = this.context.UseSemanticModelFor(call.SyntaxTree, csharp)
+            this.CollectNullFilteredLambdaResultPositionsInto(call, result, model, tuplePath, "", seeded)
+            return if seeded.IsEmpty {
+                nil
+            } else {
+                seeded
+            }
+        }
+
+        private func CollectNullFilteredLambdaResultPositionsInto(
+            call InvocationExpressionSyntax,
+            expression ExpressionSyntax?,
+            model SemanticModel,
+            tuplePath List[int32],
+            positionPrefix string,
+            seeded ObliviousPositionSet
+        ) {
+            let unwrapped = Unparenthesize(expression)
+            if unwrapped == nil {
+                return
+            }
+            if this.UserDefinedConversionOperator(unwrapped, model) == nil {
+                if unwrapped is ConditionalExpressionSyntax conditional {
+                    this.CollectNullFilteredLambdaResultPositionsInto(
+                        call,
+                        conditional.WhenTrue,
+                        model,
+                        tuplePath,
+                        positionPrefix,
+                        seeded
+                    )
+                    this.CollectNullFilteredLambdaResultPositionsInto(
+                        call,
+                        conditional.WhenFalse,
+                        model,
+                        tuplePath,
+                        positionPrefix,
+                        seeded
+                    )
+                    return
+                }
+                if unwrapped is SwitchExpressionSyntax switchExpression {
+                    for arm in switchExpression.Arms {
+                        this.CollectNullFilteredLambdaResultPositionsInto(
+                            call,
+                            arm.Expression,
+                            model,
+                            tuplePath,
+                            positionPrefix,
+                            seeded
+                        )
+                    }
+                    return
+                }
+                if unwrapped is TupleExpressionSyntax tuple {
+                    for var i = 0; i < tuple.Arguments.Count; i++ {
+                        tuplePath.Add(i)
+                        this.CollectNullFilteredLambdaResultPositionsInto(
+                            call,
+                            tuple.Arguments[i].Expression,
+                            model,
+                            tuplePath,
+                            JoinPosition(positionPrefix, TupleElementPosition(i)),
+                            seeded
+                        )
+                        tuplePath.RemoveAt(tuplePath.Count - 1)
+                    }
+                    return
+                }
+            }
+            if this.ExpressionMayBeNullAtTopLevel(unwrapped, model, allowAmbientNullability: true) &&
+                this.LambdaResultFeedsNullFilteringInvocation(
+                call,
+                includeNullHelperPredicates: true,
+                tuplePath: tuplePath
+            ) {
+                seeded.Nullable.Add(positionPrefix)
             }
         }
 
