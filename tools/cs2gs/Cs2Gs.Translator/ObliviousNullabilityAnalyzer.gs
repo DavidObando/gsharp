@@ -1695,8 +1695,13 @@ internal shared class ObliviousNullabilityAnalyzer {
                     .ToList()
             }
         }
+        let normalizedSymbol ISymbol = if symbol is IParameterSymbol parameter {
+            ReducedExtensionParameter(parameter)
+        } else {
+            symbol
+        }
         using let catalogScope = UseCatalogScope(ownerCompilation, ownerSiblings)
-        let remapped ISymbol? = RemapToCompilation(ownerCompilation, Canonical(symbol))
+        let remapped ISymbol? = RemapToCompilation(ownerCompilation, Canonical(normalizedSymbol))
         if remapped == nil {
             return false
         }

@@ -331,6 +331,307 @@ namespace App6447Sibling
     }
 
     @Fact
+    func MigratedSiblingUnconstrainedGenericDefault_KeepsNonNullBridgeForConstructedDelegateAndReference() {
+        const depSource = `using System;
+
+namespace Dep6447Generic
+{
+    public sealed class Box<T>
+    {
+        public T Value { get; }
+
+        public Box(T value = default)
+        {
+            Value = value;
+        }
+    }
+
+    public static class TaintSeed
+    {
+        public static Box<string> MakeNull() => new Box<string>(null);
+    }
+}
+`
+        const appSource = `using System;
+using Dep6447Generic;
+
+namespace App6447Generic
+{
+    public static class Runner
+    {
+        private static Action MaybeAction(bool present)
+        {
+            if (!present)
+            {
+                return null;
+            }
+
+            return () => { };
+        }
+
+        private static string MaybeText(bool present)
+        {
+            return present ? "ok" : null;
+        }
+
+        public static string Run()
+        {
+            Action cb = MaybeAction(true);
+            var b1 = new Box<Action>(cb);
+            string text = MaybeText(true);
+            var b2 = new Box<string>(text);
+            return (b1.Value != null ? "cb" : "nil") + "|" + b2.Value;
+        }
+    }
+}
+`
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6447-generic-default", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let csDir = Path.Combine(workDir, "cs")
+            Directory.CreateDirectory(csDir)
+            let depDll = Path.Combine(csDir, "Dep6447Generic.dll")
+            EmitCSharpAssembly(depSource, "Dep6447Generic", depDll, NullableContextOptions.Disable)
+            let depProject = LoadProject(depSource, "Dep6447Generic", NullableContextOptions.Disable, nil)
+            let depRef = MetadataReference.CreateFromFile(depDll)
+            let appProject = LoadProject(
+                appSource,
+                "App6447Generic",
+                NullableContextOptions.Disable,
+                []MetadataReference{depRef}
+            )
+            let allCompilations = []CSharpCompilation{depProject.Compilation, appProject.Compilation}
+            let depPrinted = TranslateSingle(depProject, allCompilations)
+            let appPrinted = TranslateSingle(appProject, allCompilations)
+
+            Assert.Contains("cb!!", appPrinted, StringComparison.Ordinal)
+            Assert.Contains("text!!", appPrinted, StringComparison.Ordinal)
+
+            let depGsDll = CompileLib(workDir, "Dep6447Generic.gs", depPrinted, "Dep6447Generic", Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "App6447Generic", fullApp, []string{depGsDll})
+            let depVerified = IlVerifyRunner().Verify(depGsDll, Array.Empty[string]())
+            Assert.True(depVerified.Status == IlVerifyStatus.Passed, depVerified.Output)
+            let appVerified = IlVerifyRunner().Verify(appDll, []string{depGsDll})
+            Assert.True(appVerified.Status == IlVerifyStatus.Passed, appVerified.Output)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("cb|ok", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func FrozenVersionMismatchAssembly_IsNotMisclassifiedAsMigratedSibling() {
+        const frozenV1Source = `#nullable enable
+using System;
+using System.Reflection;
+
+[assembly: AssemblyVersion("1.0.0.0")]
+
+namespace Dep6447Ver
+{
+    public static class Gate
+    {
+        public static string Invoke(Action callback = null!)
+        {
+            callback();
+            return "invoked";
+        }
+    }
+}
+`
+        const siblingV2Source = `using System;
+using System.Reflection;
+
+[assembly: AssemblyVersion("2.0.0.0")]
+
+namespace Dep6447Ver
+{
+    public static class Gate
+    {
+        public static string Invoke(Action callback = null)
+        {
+            if (callback != null)
+            {
+                callback();
+            }
+
+            return "v2";
+        }
+    }
+}
+`
+        const appSource = `using System;
+using Dep6447Ver;
+
+namespace App6447Ver
+{
+    public static class Runner
+    {
+        private static Action MaybeCallback(bool present)
+        {
+            if (!present)
+            {
+                return null;
+            }
+
+            return () => { };
+        }
+
+        public static string Run()
+        {
+            Action cb = MaybeCallback(true);
+            return Gate.Invoke(cb);
+        }
+    }
+}
+`
+        let workDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "issue-6447-version-mismatch",
+            Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(workDir)
+        try {
+            let frozenV1Dll = Path.Combine(workDir, "Dep6447Ver.dll")
+            EmitCSharpAssembly(frozenV1Source, "Dep6447Ver", frozenV1Dll, NullableContextOptions.Enable)
+            let siblingV2Project = LoadProject(siblingV2Source, "Dep6447Ver", NullableContextOptions.Disable, nil)
+            let frozenRef = MetadataReference.CreateFromFile(frozenV1Dll)
+            let appProject = LoadProject(
+                appSource,
+                "App6447Ver",
+                NullableContextOptions.Disable,
+                []MetadataReference{frozenRef}
+            )
+            let allCompilations = []CSharpCompilation{siblingV2Project.Compilation, appProject.Compilation}
+            let appPrinted = TranslateSingle(appProject, allCompilations)
+
+            Assert.Contains("cb!!", appPrinted, StringComparison.Ordinal)
+
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "App6447Ver", fullApp, []string{frozenV1Dll})
+            let appVerified = IlVerifyRunner().Verify(appDll, []string{frozenV1Dll})
+            Assert.True(appVerified.Status == IlVerifyStatus.Passed, appVerified.Output)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("invoked", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
+    func MigratedSiblingReducedExtensionOptionalNullSequenceParam_DoesNotEmitSpuriousNullAssertion() {
+        const depSource = `using System.Collections.Generic;
+
+namespace Dep6447Ext
+{
+    public sealed class Item
+    {
+        public string Name { get; }
+        public Item(string name) => Name = name;
+    }
+
+    public sealed class Receiver
+    {
+        public string Tag { get; }
+        public Receiver(string tag) => Tag = tag;
+    }
+
+    public static class ReceiverExtensions
+    {
+        public static string Format(this Receiver receiver, IReadOnlyList<Item> items = null)
+        {
+            return receiver.Tag + ":" + (items == null ? "nil" : items[0].Name);
+        }
+    }
+}
+`
+        const appSource = `using System;
+using System.Collections.Generic;
+using System.Linq;
+using Dep6447Ext;
+
+namespace App6447Ext
+{
+    public static class Runner
+    {
+        private static Item MakeItem(string name)
+        {
+            if (name == null)
+            {
+                return null;
+            }
+
+            return new Item(name);
+        }
+
+        private static List<Item> BuildItems(bool include)
+        {
+            if (!include)
+            {
+                return null;
+            }
+
+            return new[] { "a" }.Select(MakeItem).ToList();
+        }
+
+        public static string Run()
+        {
+            var receiver = new Receiver("r");
+            List<Item> none = BuildItems(false);
+            List<Item> some = BuildItems(true);
+            return receiver.Format(none) + "|" + receiver.Format(some);
+        }
+    }
+}
+`
+        let workDir = Path.Combine(AppContext.BaseDirectory, "issue-6447-reduced-ext", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(workDir)
+        try {
+            let csDir = Path.Combine(workDir, "cs")
+            Directory.CreateDirectory(csDir)
+            let depDll = Path.Combine(csDir, "Dep6447Ext.dll")
+            EmitCSharpAssembly(depSource, "Dep6447Ext", depDll, NullableContextOptions.Disable)
+            let depProject = LoadProject(depSource, "Dep6447Ext", NullableContextOptions.Disable, nil)
+            let depRef = MetadataReference.CreateFromFile(depDll)
+            let appProject = LoadProject(
+                appSource,
+                "App6447Ext",
+                NullableContextOptions.Disable,
+                []MetadataReference{depRef}
+            )
+            let allCompilations = []CSharpCompilation{depProject.Compilation, appProject.Compilation}
+            let depPrinted = TranslateSingle(depProject, allCompilations)
+            let appPrinted = TranslateSingle(appProject, allCompilations)
+
+            Assert.DoesNotContain("none!!", appPrinted, StringComparison.Ordinal)
+            Assert.Contains("Unsafe.As[IReadOnlyList[Item]?](none)", appPrinted, StringComparison.Ordinal)
+
+            let depGsDll = CompileLib(workDir, "Dep6447Ext.gs", depPrinted, "Dep6447Ext", Array.Empty[string]())
+            let fullApp = appPrinted + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "App6447Ext", fullApp, []string{depGsDll})
+            let depVerified = IlVerifyRunner().Verify(depGsDll, Array.Empty[string]())
+            Assert.True(depVerified.Status == IlVerifyStatus.Passed, depVerified.Output)
+            let appVerified = IlVerifyRunner().Verify(appDll, []string{depGsDll})
+            Assert.True(appVerified.Status == IlVerifyStatus.Passed, appVerified.Output)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("r:nil|r:a", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
     func SelfMigValidateScripts_PassRepoRootBaselineAndAllowListPaths() {
         let repoRoot = FindRepoRoot()
         let validateScript = File.ReadAllText(Path.Combine(repoRoot, "build", "run-cs2gs-selfmig-validate.sh"))

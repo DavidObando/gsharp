@@ -2148,15 +2148,7 @@ partial class CSharpToGSharpTranslator {
                 argumentLocal
             )
             let targetIsPromotedMigratedSibling = targetParameter is {} siblingParameter &&
-                !SymbolEqualityComparer.Default.Equals(
-                siblingParameter.ContainingAssembly,
-                this.context.Compilation.Assembly
-            ) &&
-                siblingParameter.ContainingAssembly?.Name is {} targetAssemblyName &&
-                targetAssemblyName != this.context.Compilation.AssemblyName &&
-                (this.context.RepositoryCompilations ?? this.context.SiblingCompilations)?.Any(
-                (compilation CSharpCompilation) -> compilation.AssemblyName == targetAssemblyName
-            ) == true &&
+                this.FindMigratedSiblingOwnerCompilation(siblingParameter) != nil &&
                 this.ShouldPromoteToNullableReference(siblingParameter)
             // Issue #4356: a `T?`-only-in-G# analyzer value passed where the
             // EMITTED parameter type is certainly non-null (a struct SyntaxToken,
