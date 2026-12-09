@@ -2997,12 +2997,7 @@ internal partial class ExpressionBinder {
         if target.Type is TypeParameterSymbol tpIndexTarget &&
             HasProvenNonNullTypeParameterReceiver(target, tpIndexTarget) &&
             HasConstrainedIndexerConstraint(tpIndexTarget) {
-            let nativeTarget = if capturedReceiverAddress != nil && !Binder.IsReferenceTypeForConstraint(target.Type) &&
-                !RefCapabilities.IsReadOnlyValueReference(capturedReceiverAddress) {
-                BoundDereferenceExpression(nil, capturedReceiverAddress)
-            } else {
-                target
-            }
+            let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
             if TryBindConstrainedTypeParameterIndexerRead(
                 tpIndexTarget,
                 target,
@@ -5145,8 +5140,9 @@ internal partial class ExpressionBinder {
             out var substitution,
             out var indexView
         ) {
+            let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
             return BindUserIndexerRead(
-                ViewIndexerReceiver(target, indexView, targetLocation),
+                ViewIndexerReceiver(nativeTarget, indexView, targetLocation),
                 userIndexer,
                 substitution,
                 (i int32, parameterType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
@@ -5190,8 +5186,9 @@ internal partial class ExpressionBinder {
                     indexLocation,
                     singleIndexSyntax: indexSyntax as ExpressionSyntax
                 )
+                let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
                 return ConversionClassifier.AutoDereferenceRefReturn(
-                    BoundClrIndexExpression(nil, target, indexIndexer, convertedIdx, resultType)
+                    BoundClrIndexExpression(nil, nativeTarget, indexIndexer, convertedIdx, resultType)
                 )
             }
             if indexIndexerAmbiguous {
@@ -5328,6 +5325,8 @@ internal partial class ExpressionBinder {
     ) BoundExpression {
         var target = target
         var hasNarrowedTarget = hasNarrowedTarget
+        let liveWriteTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
+        let useLiveWriteTarget = hasNarrowedTarget || !object.ReferenceEquals(liveWriteTarget, target)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         let element TypeSymbol? = GetArraySliceElementType(targetType)
         if element != nil {
@@ -5354,7 +5353,7 @@ internal partial class ExpressionBinder {
             out var substitution,
             out var indexView
         ) {
-            target = ViewIndexerReceiver(target, indexView, diagnosticLocation)
+            let userWriteTarget = ViewIndexerReceiver(liveWriteTarget, indexView, diagnosticLocation)
             let parameterType = SubstituteIndexerType(userIndexer.Parameters[0].Type, substitution)
             if userIndexer.SetterSymbol != nil {
                 if isReadOnlyReceiver {
@@ -5380,7 +5379,7 @@ internal partial class ExpressionBinder {
                 }
                 return BoundUserInstanceCallExpression(
                     nil,
-                    target,
+                    userWriteTarget,
                     userIndexer.SetterSymbol!!,
                     ImmutableArray.Create(convertedIndex, value)
                 )
@@ -5409,7 +5408,7 @@ internal partial class ExpressionBinder {
                 }
                 let refGetCall = BoundUserInstanceCallExpression(
                     nil,
-                    target,
+                    userWriteTarget,
                     refGetter,
                     ImmutableArray.Create(convertedIndex),
                     refElementType
@@ -5627,10 +5626,10 @@ internal partial class ExpressionBinder {
                         valueType
                     }
                 }
-                let assignment = if hasNarrowedTarget {
+                let assignment = if useLiveWriteTarget {
                     BoundClrIndexAssignmentExpression.WithExpressionTarget(
                         nil,
-                        target,
+                        liveWriteTarget,
                         indexer,
                         arguments,
                         bindValue(valueType),
@@ -6021,7 +6020,7 @@ internal partial class ExpressionBinder {
             diagnosticLocation,
             isReadOnlyReceiver,
             capturedReceiverAddress,
-            applyNarrowingToArgs: false,
+            applyNarrowingToArgs: true,
             out var constrainedFallbackWrite,
             out clrIndexerOutcome,
             deferUserNoApplicable: true,
@@ -6096,6 +6095,7 @@ internal partial class ExpressionBinder {
                         userIndexer.Parameters[0],
                         1
                     )
+                    ApplySubExpressionNarrowingEffects(indexSyntax, convertedIndex)
                     let value = bindValue(elementType)
                     if !CheckUserIndexerAccessibility(
                         userIndexer,
@@ -6143,6 +6143,7 @@ internal partial class ExpressionBinder {
                         userIndexer.Parameters[0],
                         1
                     )
+                    ApplySubExpressionNarrowingEffects(indexSyntax, convertedIndex)
                     let refValue = bindValue(refElementType)
                     if !CheckUserIndexerAccessibility(
                         userIndexer,
@@ -6224,6 +6225,9 @@ internal partial class ExpressionBinder {
                     indexSyntax.Location,
                     singleIndexSyntax: indexSyntax
                 )
+                for convertedArg in convertedIdxArgs {
+                    ApplySubExpressionNarrowingEffects(indexSyntax, convertedArg)
+                }
                 if GetVisibleSetter(idxProp!!, fromDerivedType: allowProtectedIndexer) == nil {
                     let refGetter MethodInfo? = GetVisibleGetter(idxProp!!, fromDerivedType: allowProtectedIndexer)
                     if refGetter != nil && refGetter.ReturnType.IsByRef {
@@ -7092,8 +7096,7 @@ internal partial class ExpressionBinder {
                 for level in userStruct.GetHierarchy() {
                     let sub = LevelSubstitution(level, outer: nil)
                     for m in(level.Definition ?? level).Methods {
-                        if !m.IsStatic &&
-                            !m.IsGeneric &&
+                        if !m.IsStatic && !m.IsGeneric && MemberLookup.IsImplicitInterfaceImplementationCandidate(m) &&
                             m.Name == "Slice" &&
                             m.Parameters.Length == 2 &&
                             m.Parameters[0].RefKind == RefKind.None &&
@@ -9480,8 +9483,9 @@ internal partial class ExpressionBinder {
             out var rangeView
         ) {
             let rangeValue = BuildSystemRangeValue($range)
+            let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
             return BindUserIndexerRead(
-                ViewIndexerReceiver(target, rangeView, targetLocation),
+                ViewIndexerReceiver(nativeTarget, rangeView, targetLocation),
                 userRangeIndexer,
                 rangeSubstitution,
                 (i int32, parameterType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
@@ -9516,7 +9520,11 @@ internal partial class ExpressionBinder {
                     Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
                     return BoundErrorExpression.WithFailedOperands(target)
                 }
-                return BindRangeIndexerSlice(target, $range, rangeIndexer)
+                return BindRangeIndexerSlice(
+                    ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress),
+                    $range,
+                    rangeIndexer
+                )
             }
             if rangeIndexerAmbiguous {
                 Diagnostics.ReportAmbiguousOverloadResolution($range.Location, "this[]")
@@ -9776,6 +9784,24 @@ internal partial class ExpressionBinder {
         return BoundBlockExpression($range, statements.ToImmutable(), call)
     }
 
+    /// Reuses a captured writable value/generic receiver address for native indexer getters so compound
+    /// assignments on mutable structs preserve getter mutations, while keeping defensive copies for readonly receivers (#6388).
+    private func ResolveCapturedWritableNativeReceiver(
+        target BoundExpression,
+        capturedReceiverAddress BoundExpression?
+    ) BoundExpression {
+        if capturedReceiverAddress != nil && !Binder.IsReferenceTypeForConstraint(target.Type) &&
+            !RefCapabilities.IsReadOnlyValueReference(capturedReceiverAddress) && !RefCapabilities.IsReadOnlyReference(
+            target
+        ) &&
+            !(
+            target is BoundVariableExpression{Variable: ParameterSymbol{RefKind: RefKind.In or RefKind.RefReadOnly}}
+        ) {
+            return BoundDereferenceExpression(nil, capturedReceiverAddress)
+        }
+        return target
+    }
+
     private func BindRangeIndexerSlice(
         target BoundExpression,
         $range RangeExpressionSyntax,
@@ -9893,8 +9919,9 @@ internal partial class ExpressionBinder {
             out var rangeSubstitution,
             out var rangeView
         ) {
+            let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
             return BindUserIndexerRead(
-                ViewIndexerReceiver(target, rangeView, targetLocation),
+                ViewIndexerReceiver(nativeTarget, rangeView, targetLocation),
                 userRangeIndexer,
                 rangeSubstitution,
                 (i int32, parameterType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
@@ -9938,8 +9965,9 @@ internal partial class ExpressionBinder {
                     indexLocation,
                     singleIndexSyntax: indexSyntax as ExpressionSyntax
                 )
+                let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
                 return ConversionClassifier.AutoDereferenceRefReturn(
-                    BoundClrIndexExpression(nil, target, rangeIndexer, convertedRangeVal, resultType)
+                    BoundClrIndexExpression(nil, nativeTarget, rangeIndexer, convertedRangeVal, resultType)
                 )
             }
             if rangeValIndexerAmbiguous {

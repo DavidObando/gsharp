@@ -10203,9 +10203,6 @@ internal shared class ClrOverloadResolution {
         annotatedExpectedArg TypeSymbol? = nil
     ) bool {
         let unwrappedActual = PlatformTypeSymbol.StripTopLevel(actualSym)
-        if unwrappedActual is TypeParameterSymbol {
-            return true
-        }
         // Preserve value-type `Nullable<T>` identity while stripping reference nullability (`?`)
         // for open generic and array structural shape checks (#6388).
         let bareActual = if unwrappedActual is NullableTypeSymbol nts && Binder.IsReferenceTypeForConstraint(
@@ -10219,27 +10216,105 @@ internal shared class ClrOverloadResolution {
         if rawExpectedArg.IsGenericParameter {
             let boundIndex = IndexOfGenericParameter(typeParams, rawExpectedArg)
             if boundIndex < 0 || boundIndex >= typeArgs.Length || typeArgs[boundIndex].IsGenericParameter {
-                // Issue #6388: enforce unresolved open type-parameter special constraints
-                // (`struct` / `class`): value types have no CLR variance conversions, so
-                // `U : struct` cannot satisfy a reference type (`IEnumerable<object>`) or
-                // `Nullable<T>`, and `U : class` cannot satisfy a value type (`int32`).
+                // Issue #6388: enforce unresolved open type-parameter special constraints (`struct`/`class`),
+                // reference nullability (`class` non-null / `notnull` / non-null type bounds), and declared
+                // closed type bounds (e.g. `U : Exception`) across concrete types and symbolic type parameters.
                 let gpAttrs = rawExpectedArg.GenericParameterAttributes
                 if (gpAttrs & GenericParameterAttributes.NotNullableValueTypeConstraint) !=
                 GenericParameterAttributes.None {
-                    if bareActual is NullableTypeSymbol nullableAct && NullableLifting.IsAnyValueTypeNullable(
-                        nullableAct
-                    ) {
-                        return false
-                    }
-                    if IsReferenceTypeSymbolForVariance(bareActual, bareActualClr) {
-                        return false
+                    if bareActual is TypeParameterSymbol actualTp {
+                        if GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(actualTp) {
+                            return false
+                        }
+                    } else {
+                        if bareActual is NullableTypeSymbol nullableAct && NullableLifting.IsAnyValueTypeNullable(
+                            nullableAct
+                        ) {
+                            return false
+                        }
+                        if IsReferenceTypeSymbolForVariance(bareActual, bareActualClr) {
+                            return false
+                        }
                     }
                 } else if (gpAttrs & GenericParameterAttributes.ReferenceTypeConstraint) !=
                 GenericParameterAttributes.None {
-                    if !IsReferenceTypeSymbolForVariance(bareActual, bareActualClr) {
+                    if bareActual is TypeParameterSymbol actualTp {
+                        if actualTp.HasValueTypeConstraint || actualTp.HasUnmanagedConstraint {
+                            return false
+                        }
+                    } else if !IsReferenceTypeSymbolForVariance(bareActual, bareActualClr) {
                         return false
                     }
                 }
+                // Note: in `[Nullable]` metadata, an unannotated open type-parameter slot `IBox<U>` carries
+                // byte `0` (placeholder -> `Platform`), whereas `IBox<U?>` carries byte `2` (`Nullable`).
+                // Only explicit `Nullable` widens `U` at the slot itself.
+                let slotAllowsNull = annotatedExpectedArg?.ReferenceNullability == ReferenceNullabilityKind.Nullable
+                if variance != GenericParameterAttributes.Contravariant && !slotAllowsNull {
+                    let isNullableRefActual = actualSym.ReferenceNullability == ReferenceNullabilityKind.Nullable
+                    let isNullableValActual = bareActual is NullableTypeSymbol nullableVal &&
+                        NullableLifting.IsAnyValueTypeNullable(nullableVal)
+                    if isNullableRefActual {
+                        let nonNullClassConstraint = (gpAttrs & GenericParameterAttributes.ReferenceTypeConstraint) !=
+                        GenericParameterAttributes.None && ClrNullability.GetGenericParameterTypeSymbol(rawExpectedArg)
+                            .ReferenceNullability ==
+                        ReferenceNullabilityKind.NotNull
+                        if nonNullClassConstraint || HasDeclaredNotNullConstraint(rawExpectedArg) {
+                            return false
+                        }
+                        for cSym in ClrNullability.GetGenericParameterConstraintTypeSymbols(rawExpectedArg) {
+                            if cSym.ReferenceNullability == ReferenceNullabilityKind.NotNull && !string.Equals(
+                                cSym.ClrType?.FullName,
+                                "System.ValueType",
+                                StringComparison.Ordinal
+                            ) {
+                                return false
+                            }
+                        }
+                    } else if isNullableValActual && HasDeclaredNotNullConstraint(rawExpectedArg) {
+                        return false
+                    }
+                }
+                if !(bareActual is TypeParameterSymbol) {
+                    for uConstraint in ClrTypeUtilities.SafeGetGenericParameterConstraints(rawExpectedArg) {
+                        if uConstraint.ContainsGenericParameters || string.Equals(
+                            uConstraint.FullName,
+                            "System.ValueType",
+                            StringComparison.Ordinal
+                        ) ||
+                            string.Equals(uConstraint.FullName, "System.Object", StringComparison.Ordinal) {
+                            continue
+                        }
+                        if variance == GenericParameterAttributes.Contravariant {
+                            if !uConstraint.IsInterface &&
+                                bareActualClr != nil &&
+                                !bareActualClr.IsInterface &&
+                                !ClrTypeUtilities.IsAssignableByName(bareActualClr, uConstraint) &&
+                                !ClrTypeUtilities.IsAssignableByName(uConstraint, bareActualClr) {
+                                return false
+                            }
+                        } else {
+                            let satisfiesBound = if bareActualClr != nil {
+                                ClrTypeUtilities.IsAssignableByName(uConstraint, bareActualClr)
+                            } else {
+                                Conversion.Classify(
+                                    bareActual,
+                                    TypeSymbol.FromClrTypeWithoutNullability(
+                                        uConstraint,
+                                        NullabilityFreeReason.TypeStructure
+                                    )
+                                )
+                                    .IsImplicit
+                            }
+                            if !satisfiesBound {
+                                return false
+                            }
+                        }
+                    }
+                }
+                return true
+            }
+            if unwrappedActual is TypeParameterSymbol {
                 return true
             }
             // Bound generic parameter in an open constraint (e.g. `IBox<W?, V>` or `IBox<W, V>` with
@@ -10255,6 +10330,9 @@ internal shared class ClrOverloadResolution {
                 TypeSymbol.FromClrTypeWithoutNullability(typeArgs[boundIndex], NullabilityFreeReason.TypeStructure)
             }
             return IsProjectedConstraintArgumentCompatible(actualSym, boundSym, variance)
+        }
+        if unwrappedActual is TypeParameterSymbol {
+            return true
         }
         if !rawExpectedArg.ContainsGenericParameters {
             if annotatedExpectedArg is {} annotatedClosedExpected {
@@ -10530,14 +10608,11 @@ internal shared class ClrOverloadResolution {
             } else {
                 []Type{}
             }
-            let pending = Queue[(Raw Type, Annotated TypeSymbol?, Depth int32)]()
+            let pending = Queue[(Raw Type, Annotated TypeSymbol?)]()
             let seen = HashSet[(Type, string)]()
-            pending.Enqueue((rawExpectedArg, annotatedExpectedArg, 0))
+            pending.Enqueue((rawExpectedArg, annotatedExpectedArg))
             while pending.Count > 0 {
-                let (rawCurrent, annCurrent, depth) = pending.Dequeue()
-                if depth >= 64 {
-                    continue
-                }
+                let (rawCurrent, annCurrent) = pending.Dequeue()
                 let flagsKey = if annCurrent != nil {
                     Convert.ToBase64String(NullableFlagsBuilder.Build(annCurrent).ToArray())
                 } else {
@@ -10652,7 +10727,7 @@ internal shared class ClrOverloadResolution {
                 }
                 if ClrTypeUtilities.SafeGetBaseType(currDef) is {} rawDirectBase {
                     let annBase = ClrNullability.GetBaseTypeSymbol(currDef, projectCurrent)
-                    pending.Enqueue((SubstituteCurrent(rawDirectBase), annBase, depth + 1))
+                    pending.Enqueue((SubstituteCurrent(rawDirectBase), annBase))
                 }
                 let rawDirectIfaces = ClrSignatureMetadata.Interfaces(currDef)
                 let annDirectIfaces = ClrNullability.GetInterfaceTypeSymbols(currDef, projectCurrent)
@@ -10663,7 +10738,7 @@ internal shared class ClrOverloadResolution {
                     } else {
                         default(TypeSymbol?)
                     }
-                    pending.Enqueue((rawSubIface, annIface, depth + 1))
+                    pending.Enqueue((rawSubIface, annIface))
                 }
             }
             return false

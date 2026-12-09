@@ -3416,7 +3416,11 @@ internal partial class ExpressionBinder {
                                 callArgumentNames,
                                 out var rankRes,
                                 out _,
-                                out _
+                                out _,
+                                interpolatedStringArgs: ComputeInterpolatedStringArgFlags(
+                                    ce.Arguments,
+                                    boundArgs.Length
+                                )
                             ) == ExtensionMemberResolutionKind.Resolved &&
                                 rankRes.Best is {} rankWinner &&
                                 (

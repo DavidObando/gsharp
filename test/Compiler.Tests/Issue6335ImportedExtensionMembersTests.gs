@@ -6718,6 +6718,199 @@ func Main() { }
         }
     }
 
+    @Fact
+    func Issue6388_R19_MutableStructIndexRangeCompound_ExplicitSliceExcluded_AndFormattableLambdaRank_ExecuteAndVerify() {
+        let dir = CreateWorkDir("r19_polish_exec")
+        try {
+            let libSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR19Exec;
+
+public struct MutIdxRng19
+{
+    public int GetCalls;
+    public int Val;
+    public MutIdxRng19(int initial) { GetCalls = 0; Val = initial; }
+
+    public int this[Index i]
+    {
+        get { GetCalls++; return Val + i.Value; }
+        set { Val = value; }
+    }
+
+    public int this[Range r]
+    {
+        get { GetCalls++; return Val + r.Start.Value; }
+        set { Val = value; }
+    }
+}
+
+public static class R19StaticRankExt
+{
+    extension(List<int>)
+    {
+        public static int Pick(FormattableString fmt, int x, Func<int, int> fn)
+            => 100 + fn(x) + fmt.ArgumentCount;
+
+        public static int Pick(FormattableString fmt, long x, Func<string, int> fn)
+            => 200 + fn("a");
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR19Exec", libSrc, nullable: true)
+
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR19Exec
+
+interface ISlice19 {
+    func Slice(s int32, l int32) string;
+}
+
+class SliceImpl19 : ISlice19 {
+    prop Length int32 { get -> 5 }
+    func (ISlice19) Slice(s int32, l int32) string -> "explicit"
+    func Slice(s int32, l int32) string -> "ordinary:" + s.ToString() + ":" + l.ToString()
+}
+
+func ReadSlice[T SliceImpl19](x T) string -> x[1..3]
+
+func Main() {
+    // 1. Compound assignment on mutable imported struct Index, literal Range, and Range value preserves getter mutations.
+    var s = MutIdxRng19(10)
+    s[^1] += 5
+    let afterIdx = s.GetCalls.ToString() + ":" + s.Val.ToString()
+    s[0..1] += 3
+    let afterLitRng = s.GetCalls.ToString() + ":" + s.Val.ToString()
+    let r = 0..1
+    s[r] += 2
+    let afterValRng = s.GetCalls.ToString() + ":" + s.Val.ToString()
+    Console.WriteLine("mut:" + afterIdx + "|" + afterLitRng + "|" + afterValRng)
+
+    // 3. Explicit interface Slice must be excluded on constrained T : SliceImpl19.
+    Console.WriteLine("slice:" + ReadSlice(SliceImpl19()))
+
+    // 4. Static extension lambda ranking preserves FormattableString interpolation flags.
+    let picked = List[int32].Pick("n=${1}", 7, (x) -> x + 1)
+    Console.WriteLine("pick:" + picked.ToString())
+}
+`
+            let appPath = Path.Combine(dir, "App.dll")
+            let log = Compile(dir, "App.gs", gsSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(appPath), "R19 polish execution test must compile:\n" + log)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"mut:1:16|2:19|3:21", "slice:ordinary:1:2", "pick:109"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R19_IndexRangeWriteKeyConversionNarrowingInvalidation_ReportsDiagnostic() {
+        let dir = CreateWorkDir("r19_keyconv_narrow")
+        try {
+            let libSrc = `#nullable enable
+using System;
+
+namespace ExtR19KeyConv;
+
+public sealed class ClrKey19
+{
+    public static implicit operator ClrKey19(Index i) => new ClrKey19();
+}
+
+public sealed class ClrKeyBox19
+{
+    public int this[ClrKey19 k] { get => 0; set { } }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR19KeyConv", libSrc, nullable: true)
+
+            let ExpectFail = func (tag string, src string, extraRef string?) {
+                let outDll = Path.Combine(dir, tag + ".dll")
+                let log = if extraRef != nil {
+                    Compile(dir, tag + ".gs", src, outDll, "/target:exe", "/reference:" + extraRef)
+                } else {
+                    Compile(dir, tag + ".gs", src, outDll, "/target:exe")
+                }
+                Assert.False(
+                    File.Exists(outDll),
+                    tag + " must reject stale non-null proof after key conversion:\n" + log
+                )
+                Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+                Assert.Contains("GS0158", log, StringComparison.Ordinal)
+                Assert.Contains("may be nil", log, StringComparison.Ordinal)
+            }
+
+            // 1. Source setter indexer with user-defined Index -> Key19 conversion.
+            ExpectFail("src_setter_keyconv", `package main
+import System
+class State19 { let Text string? = "hi" }
+class Key19 {
+    shared {
+        func operator implicit(i Index) Key19 -> Key19()
+    }
+}
+class KeyBox19 {
+    prop this[k Key19] int32 {
+        get -> 0
+        set { }
+    }
+}
+func Write(box KeyBox19, state State19) {
+    if state.Text != nil {
+        box[^1] = state.Text.Length
+    }
+}
+func Main() { }
+`, nil)
+
+            // 2. Source ref-returning indexer with user-defined Index -> Key19 conversion.
+            ExpectFail("src_ref_keyconv", `package main
+import System
+class State19 { let Text string? = "hi" }
+class Key19 {
+    shared {
+        func operator implicit(i Index) Key19 -> Key19()
+    }
+}
+class RefKeyBox19 {
+    private let arr []int32 = []int32{0}
+    prop this[k Key19] ref int32 {
+        get -> ref this.arr[0]
+    }
+}
+func Write(box RefKeyBox19, state State19) {
+    if state.Text != nil {
+        box[^1] = state.Text.Length
+    }
+}
+func Main() { }
+`, nil)
+
+            // 3. CLR indexer with user-defined Index -> ClrKey19 conversion.
+            ExpectFail("clr_keyconv", `package main
+import System
+import ExtR19KeyConv
+class State19 { let Text string? = "hi" }
+func Write(box ClrKeyBox19, state State19) {
+    if state.Text != nil {
+        box[^1] = state.Text.Length
+    }
+}
+func Main() { }
+`, libPath)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

@@ -1593,6 +1593,129 @@ func Probe() {
         }
     }
 
+    @Fact
+    func Issue6388_R19_LookupMembers_OpenParamBoundsAndNullability_AndActualTypeParamConflict() {
+        let dir = CreateWorkDir("r19_open_bounds")
+        try {
+            let libSrc = `#nullable enable
+using System;
+
+namespace ExtR19Meta;
+
+public interface IBox19<A> { }
+
+public static class R19MetaExt
+{
+    // 1. Open U : Exception (non-null): rejects string & Exception?, accepts ArgumentException.
+    extension<T, U>(T b) where T : IBox19<U> where U : Exception
+    {
+        public U this[U key] => key;
+    }
+
+    // 2. Open U : class (non-null): rejects string? & XStruct, accepts string & XClass.
+    extension<T, U>(T b) where T : IBox19<U> where U : class
+    {
+        public U this[U key, int tag] => key;
+    }
+
+    // 3. Open U : class? (nullable): accepts string?.
+    extension<T, U>(T b) where T : IBox19<U> where U : class?
+    {
+        public U this[U key, int a, int b2] => key;
+    }
+
+    // 4. Open U : struct: rejects XClass, accepts XStruct.
+    extension<T, U>(T b) where T : IBox19<U> where U : struct
+    {
+        public U this[U key, int a, int b2, int c] => key;
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR19Meta", libSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            const source = `package main
+import ExtR19Meta
+
+class GsBox19[A] : IBox19[A] { }
+
+func Probe[XClass class, XStruct struct](a GsBox19[XClass], b GsBox19[XStruct]) {
+    let _ = a
+    let _ = b
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "Meta19.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("let _ = a", StringComparison.Ordinal)
+
+            let LookupCount = func (sym TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+
+            Assert.True(resolver.TryResolveType("ExtR19Meta.IBox19`1", out var openBox19))
+            let strClr = resolver.GetCoreType("System.String")
+            let exClr = resolver.GetCoreType("System.Exception")
+            let argExClr = resolver.GetCoreType("System.ArgumentException")
+
+            let boxStr = ImportedTypeSymbol.GetConstructed(
+                openBox19.MakeGenericType([]Type{strClr}),
+                openBox19,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+            )
+            let boxNullStr = ImportedTypeSymbol.GetConstructed(
+                openBox19.MakeGenericType([]Type{strClr}),
+                openBox19,
+                ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String))
+            )
+            let boxNullEx = ImportedTypeSymbol.GetConstructed(
+                openBox19.MakeGenericType([]Type{exClr}),
+                openBox19,
+                ImmutableArray.Create[TypeSymbol](
+                    NullableTypeSymbol.Get(
+                        ImportedTypeSymbol.GetWithoutNullability(exClr, NullabilityFreeReason.TypeStructure)
+                    )
+                )
+            )
+            let boxArgEx = ImportedTypeSymbol.GetConstructed(
+                openBox19.MakeGenericType([]Type{argExClr}),
+                openBox19,
+                ImmutableArray.Create[TypeSymbol](
+                    ImportedTypeSymbol.GetWithoutNullability(argExClr, NullabilityFreeReason.TypeStructure)
+                )
+            )
+
+            // 1. Open U : Exception: rejects string and Exception?, accepts ArgumentException.
+            Assert.Equal(0, LookupCount(boxStr, 1))
+            Assert.Equal(0, LookupCount(boxNullEx, 1))
+            Assert.Equal(1, LookupCount(boxArgEx, 1))
+
+            // 2. Open U : class (non-null) vs U : class? (nullable).
+            Assert.Equal(0, LookupCount(boxNullStr, 2))
+            Assert.Equal(1, LookupCount(boxStr, 2))
+            Assert.Equal(1, LookupCount(boxNullStr, 3))
+
+            // 3. Actual symbolic TypeParameterSymbol conflict: XStruct vs U : class (0), XClass vs U : class (1) / U : struct (0), int32 vs U : struct (1).
+            let intClr = resolver.GetCoreType("System.Int32")
+            let boxInt = ImportedTypeSymbol.GetConstructed(
+                openBox19.MakeGenericType([]Type{intClr}),
+                openBox19,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+            )
+            let aParam = Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, "a")))
+            let bParam = Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, "b")))
+            Assert.Equal(0, LookupCount(aParam.Type, 4))
+            Assert.Equal(1, LookupCount(boxInt, 4))
+            Assert.Equal(1, LookupCount(aParam.Type, 2))
+            Assert.Equal(0, LookupCount(bParam.Type, 2))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))
