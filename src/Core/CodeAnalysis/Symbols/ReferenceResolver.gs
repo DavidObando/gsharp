@@ -1238,6 +1238,7 @@ class ReferenceResolver : IDisposable {
         ClrTypeUtilities.ClearCache()
         ClrSignatureMetadata.ClearCache()
         ClrOperatorResolution.ClearCache()
+        MemberLookup.ClearRelationshipCaches()
     }
 
     /// Gets the assemblies this resolver searches, in priority order.
@@ -3645,6 +3646,7 @@ class ReferenceResolver : IDisposable {
             ClrTypeUtilities.ClearCache()
             ClrSignatureMetadata.ClearCache()
             ClrOperatorResolution.ClearCache()
+            MemberLookup.ClearRelationshipCaches()
             FallbackMetadataAssemblyResolver.ClearSharedHostAssemblyBytes()
             ImageTypeNameIndexes.Clear()
             lock DefaultTypeNameIndexGate {

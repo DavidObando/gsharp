@@ -193,4 +193,41 @@ class BoundFunctionLiteralExpression : BoundExpression {
             EnclosingTypeParameterDiagnosticReported = EnclosingTypeParameterDiagnosticReported
         }
     }
+
+    /// Rebuilds this literal with materialized fork-view symbols, types, and body
+    /// while preserving all adapter and binder metadata (#6442).
+    internal func WithMaterialized(
+        function FunctionSymbol,
+        functionType FunctionTypeSymbol,
+        body BoundBlockStatement,
+        capturedVariables ImmutableArray[VariableSymbol],
+        closedFirstArgument BoundExpression?,
+        runtimeInternStaticOwner TypeSymbol?,
+        runtimeInternStaticMethodTypeArguments ImmutableArray[TypeSymbol?]
+    ) BoundFunctionLiteralExpression -> BoundFunctionLiteralExpression(
+        Syntax,
+        function,
+        functionType,
+        body,
+        capturedVariables
+    ){
+        ClosedFirstArgument = closedFirstArgument,
+        InternClosedFirstArgument = InternClosedFirstArgument,
+        CanonicalAdapterKey = CanonicalAdapterKey,
+        CanonicalAdapterMethodTypeArguments = CanonicalAdapterMethodTypeArguments,
+        RuntimeInternContractKey = RuntimeInternContractKey,
+        RuntimeInternStaticMethod = RuntimeInternStaticMethod,
+        RuntimeInternStaticOwner = runtimeInternStaticOwner,
+        RuntimeInternStaticMethodTypeArguments = runtimeInternStaticMethodTypeArguments,
+        LoweredBody = if object.ReferenceEquals(body, Body) {
+            LoweredBody
+        } else {
+            default(BoundBlockStatement?)
+        },
+        DeferredExpressionTreeReturnValidation = DeferredExpressionTreeReturnValidation,
+        EnclosingTypeParameterOffender = EnclosingTypeParameterOffender,
+        EnclosingTypeParameterOffenderLocation = EnclosingTypeParameterOffenderLocation,
+        RequiresLexicalOwner = RequiresLexicalOwner,
+        EnclosingTypeParameterDiagnosticReported = EnclosingTypeParameterDiagnosticReported
+    }
 }

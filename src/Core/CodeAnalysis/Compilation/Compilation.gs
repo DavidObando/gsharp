@@ -79,6 +79,7 @@ open class Compilation : IDisposable {
     private var forkBaseProgram BoundProgram?
     private var reusedBaseProgram BoundProgram?
     private var forkOriginScope BoundGlobalScope?
+    private var forkOriginCompilation Compilation?
     private var forkOriginOldTreeByNewTree Dictionary[SyntaxTree, SyntaxTree]?
     private var isForkCompilation bool
     private var isBodyOnlyReuse bool
@@ -87,7 +88,106 @@ open class Compilation : IDisposable {
     // ReplaceSyntaxTree calls from mutating shared symbols in place (#6269).
     private var sharedWithForks bool
     private var dirtyBodyMembers ImmutableHashSet[FunctionSymbol]?
+    private var relocatedBodyDiagnostics ImmutableArray[RelocatedMemberDiagnostics]
+    private var boundGlobalScopeOptions BindingOptionsSnapshot?
+    private var boundProgramOptions BindingOptionsSnapshot?
+    private var reusedGlobalScopeOptions BindingOptionsSnapshot?
+    private var reusedBaseProgramOptions BindingOptionsSnapshot?
     private var identifierBodyIndex IdentifierBodyIndex?
+
+    private sealed class BindingOptionsSnapshot {
+        internal init(
+            explicitReferences ReferenceResolver?,
+            resolvedReferences ReferenceResolver?,
+            implicitSystemImport bool,
+            nullability NullabilityMode,
+            platformNilChecks bool,
+            isLibrary bool,
+            optimize bool,
+            runtimeAsync bool,
+            warnOnMissingDocumentation bool,
+            submission SubmissionBindingOptions?,
+            recordMemberGroups bool,
+            assemblyName string?,
+            preprocessorSymbols ImmutableHashSet[string]?
+        ) {
+            ExplicitReferences = explicitReferences
+            ResolvedReferences = resolvedReferences
+            ImplicitSystemImport = implicitSystemImport
+            Nullability = nullability
+            PlatformNilChecks = platformNilChecks
+            IsLibrary = isLibrary
+            Optimize = optimize
+            RuntimeAsync = runtimeAsync
+            WarnOnMissingDocumentation = warnOnMissingDocumentation
+            Submission = submission
+            RecordMemberGroups = recordMemberGroups
+            AssemblyName = assemblyName
+            PreprocessorSymbols = preprocessorSymbols
+        }
+
+        internal prop ExplicitReferences ReferenceResolver? {
+            get;
+        }
+        internal prop ResolvedReferences ReferenceResolver? {
+            get;
+        }
+        internal prop ImplicitSystemImport bool {
+            get;
+        }
+        internal prop Nullability NullabilityMode {
+            get;
+        }
+        internal prop PlatformNilChecks bool {
+            get;
+        }
+        internal prop IsLibrary bool {
+            get;
+        }
+        internal prop Optimize bool {
+            get;
+        }
+        internal prop RuntimeAsync bool {
+            get;
+        }
+        internal prop WarnOnMissingDocumentation bool {
+            get;
+        }
+        internal prop Submission SubmissionBindingOptions? {
+            get;
+        }
+        internal prop RecordMemberGroups bool {
+            get;
+        }
+        internal prop AssemblyName string? {
+            get;
+        }
+        internal prop PreprocessorSymbols ImmutableHashSet[string]? {
+            get;
+        }
+
+        internal func Matches(target Compilation) bool {
+            let sameRefs = if ExplicitReferences == nil && target.References == nil {
+                true
+            } else {
+                let leftRef = ExplicitReferences ?? ResolvedReferences
+                let rightRef = target.References ?? target.PublishedGlobalScope?.References
+                object.ReferenceEquals(leftRef, rightRef)
+            }
+            return sameRefs &&
+                ImplicitSystemImport == target.ImplicitSystemImport &&
+                Nullability == target.Nullability &&
+                PlatformNilChecks == target.PlatformNilChecks &&
+                IsLibrary == target.IsLibrary &&
+                Optimize == target.Optimize &&
+                RuntimeAsync == target.RuntimeAsync &&
+                WarnOnMissingDocumentation == target.WarnOnMissingDocumentation &&
+                object.ReferenceEquals(Submission, target.Submission) &&
+                RecordMemberGroups == target.RecordMemberGroups &&
+                string.Equals(AssemblyName, target.assemblyName, StringComparison.Ordinal) &&
+                target.SamePreprocessorSymbols(PreprocessorSymbols, target.PreprocessorSymbols)
+        }
+    }
 
     internal prop CurrentSymbolOverlay SymbolMemberOverlay? -> Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
 
@@ -149,11 +249,17 @@ open class Compilation : IDisposable {
             Volatile.Write[BoundProgram?](&this.reusedBaseProgram, nil)
             Volatile.Write[Compilation?](&this.forkBaseCompilation, nil)
             Volatile.Write[BoundGlobalScope?](&this.forkOriginScope, nil)
+            Volatile.Write[Compilation?](&this.forkOriginCompilation, nil)
             forkOriginOldTreeByNewTree = nil
             Volatile.Write[IdentifierBodyIndex?](&this.identifierBodyIndex, nil)
             isForkCompilation = false
             isBodyOnlyReuse = false
             dirtyMembersOnly = false
+            relocatedBodyDiagnostics = default(ImmutableArray[RelocatedMemberDiagnostics])
+            Volatile.Write[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions, nil)
+            Volatile.Write[BindingOptionsSnapshot?](&this.boundProgramOptions, nil)
+            Volatile.Write[BindingOptionsSnapshot?](&this.reusedGlobalScopeOptions, nil)
+            Volatile.Write[BindingOptionsSnapshot?](&this.reusedBaseProgramOptions, nil)
             Volatile.Write[DiagnosticSuppressionMap?](&this.diagnosticSuppressions, nil)
             Volatile.Write[DiagnosticList?](&this.declarationDiagnostics, nil)
             Volatile.Write[DiagnosticList?](&this.bodyDiagnostics, nil)
@@ -452,11 +558,17 @@ open class Compilation : IDisposable {
         Volatile.Write[BoundProgram?](&this.reusedBaseProgram, nil)
         Volatile.Write[Compilation?](&this.forkBaseCompilation, nil)
         Volatile.Write[BoundGlobalScope?](&this.forkOriginScope, nil)
+        Volatile.Write[Compilation?](&this.forkOriginCompilation, nil)
         forkOriginOldTreeByNewTree = nil
         Volatile.Write[IdentifierBodyIndex?](&this.identifierBodyIndex, nil)
         isForkCompilation = false
         isBodyOnlyReuse = false
         dirtyMembersOnly = false
+        relocatedBodyDiagnostics = default(ImmutableArray[RelocatedMemberDiagnostics])
+        Volatile.Write[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions, nil)
+        Volatile.Write[BindingOptionsSnapshot?](&this.boundProgramOptions, nil)
+        Volatile.Write[BindingOptionsSnapshot?](&this.reusedGlobalScopeOptions, nil)
+        Volatile.Write[BindingOptionsSnapshot?](&this.reusedBaseProgramOptions, nil)
         Volatile.Write[DiagnosticSuppressionMap?](&this.diagnosticSuppressions, nil)
         declarationDiagnostics = nil
         bodyDiagnostics = nil
@@ -590,6 +702,18 @@ open class Compilation : IDisposable {
         }
     }
 
+    internal func MaterializeBoundNodeForCaller(node BoundNode?) BoundNode? {
+        if node == nil {
+            return nil
+        }
+        let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
+        return if overlay != nil {
+            overlay.MaterializeBoundNode(node)
+        } else {
+            node
+        }
+    }
+
     internal func MaterializeSymbolsForCaller(symbols ImmutableArray[Symbol]) ImmutableArray[Symbol] {
         let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
         return if overlay != nil {
@@ -649,11 +773,29 @@ open class Compilation : IDisposable {
             let generation = Volatile.Read(&this.bindingGeneration)
             // The declaration bind takes the gate itself, so it must finish before this thread holds it.
             let declarations = GetGlobalScope(cancellationToken)
-            var baseProgram BoundProgram? = Volatile.Read[BoundProgram?](&this.forkBaseProgram) ??
-                Volatile.Read[BoundProgram?](&this.reusedBaseProgram)
-            if isForkCompilation && baseProgram == nil {
-                if Volatile.Read[Compilation?](&this.forkBaseCompilation) is {} baseComp {
-                    baseProgram = baseComp.TryGetBoundProgramForFork(cancellationToken)
+            let forkBase = Volatile.Read[BoundProgram?](&this.forkBaseProgram)
+            let reusedBase = Volatile.Read[BoundProgram?](&this.reusedBaseProgram)
+            var baseProgram BoundProgram? = forkBase ??
+                (
+                if reusedBase != nil && Volatile.Read[BindingOptionsSnapshot?](
+                    &this.reusedBaseProgramOptions
+                ) is {} reusedProgOpts &&
+                    reusedProgOpts.Matches(this) {
+                    reusedBase
+                } else {
+                    default(BoundProgram?)
+                }
+            )
+            if isForkCompilation && Volatile.Read[Compilation?](&this.forkBaseCompilation) is {} baseComp {
+                if baseProgram != nil {
+                    if !baseComp.MatchesBoundProgramOptions(this) {
+                        baseProgram = nil
+                    }
+                } else if baseComp.CanReuseBoundStateFor(this) {
+                    let candidateProgram = baseComp.TryGetBoundProgramForFork(cancellationToken)
+                    if candidateProgram != nil && baseComp.MatchesBoundProgramOptions(this) {
+                        baseProgram = candidateProgram
+                    }
                 }
             }
             buildGate.Wait(cancellationToken)
@@ -688,7 +830,8 @@ open class Compilation : IDisposable {
                         isForkCompilation,
                         reuseCounter,
                         IsBodyOnlyDelta: isBodyOnlyReuse,
-                        DirtyMembersOnly: dirtyMembersOnly
+                        DirtyMembersOnly: dirtyMembersOnly,
+                        RelocatedBodyDiagnostics: relocatedBodyDiagnostics
                     ),
                     WorkBudget
                 )
@@ -703,6 +846,10 @@ open class Compilation : IDisposable {
                 }
                 // #6177: the body bind reports these; a diagnostic of the declarations keeps its phase.
                 Diagnostic.StampPhase(bp.Diagnostics, DiagnosticPhase.Body)
+                Volatile.Write[BindingOptionsSnapshot?](
+                    &this.boundProgramOptions,
+                    CaptureCurrentBindingOptions(declarations.References)
+                )
                 Volatile.Write[BoundProgram?](&this.boundProgram, bp)
                 Volatile.Write[BoundProgram?](&this.forkBaseProgram, nil)
                 Volatile.Write[BoundProgram?](&this.reusedBaseProgram, nil)
@@ -720,7 +867,12 @@ open class Compilation : IDisposable {
             return globalScope!!
         }
         ThrowIfCannotBuild_Locked()
-        let reused = if ReusedGlobalScope is {} candidate &&
+        let forkBaseForReuse = Volatile.Read[Compilation?](&this.forkBaseCompilation)
+        let pendingScopeOpts = Volatile.Read[BindingOptionsSnapshot?](&this.reusedGlobalScopeOptions)
+        let forkBaseOptionsValid = (forkBaseForReuse == nil || forkBaseForReuse.CanReuseBoundStateFor(this)) &&
+            (pendingScopeOpts == nil || pendingScopeOpts.Matches(this))
+        let reused = if forkBaseOptionsValid &&
+            ReusedGlobalScope is {} candidate &&
             !candidate.HasNativeProtocols &&
             (
             !candidate.HasExplicitConsumerAssemblyName || string.Equals(
@@ -736,6 +888,17 @@ open class Compilation : IDisposable {
         if ReusedGlobalScope != nil && reused == nil {
             ReusedGlobalScope = nil
             DirtyBodyTrees = nil
+            dirtyBodyMembers = nil
+            dirtyMembersOnly = false
+            relocatedBodyDiagnostics = default(ImmutableArray[RelocatedMemberDiagnostics])
+            isForkCompilation = false
+            isBodyOnlyReuse = false
+            Volatile.Write[SymbolMemberOverlay?](&this.symbolOverlay, nil)
+            Volatile.Write[BoundProgram?](&this.forkBaseProgram, nil)
+            Volatile.Write[BoundProgram?](&this.reusedBaseProgram, nil)
+            Volatile.Write[Compilation?](&this.forkBaseCompilation, nil)
+            Volatile.Write[BindingOptionsSnapshot?](&this.reusedGlobalScopeOptions, nil)
+            Volatile.Write[BindingOptionsSnapshot?](&this.reusedBaseProgramOptions, nil)
             bodyCache = if incrementalBodyReuse {
                 BoundBodyCache()
             } else {
@@ -789,6 +952,10 @@ open class Compilation : IDisposable {
         }
         // #6177: the declaration bind reports these. A reused scope keeps the phase of its first bind.
         Diagnostic.StampPhase(bound.Diagnostics, DiagnosticPhase.Declaration)
+        Volatile.Write[BindingOptionsSnapshot?](
+            &this.boundGlobalScopeOptions,
+            CaptureCurrentBindingOptions(bound.References)
+        )
         Volatile.Write[BoundGlobalScope?](&this.globalScope, bound)
         return bound
     }
@@ -1081,6 +1248,7 @@ open class Compilation : IDisposable {
         var declarationsForFork BoundGlobalScope? = nil
         var shouldTryForkReuse = false
         var originScopeForChainedFork BoundGlobalScope? = nil
+        var originCompilationForChainedFork Compilation? = nil
         var originOldTreeForChainedFork SyntaxTree? = nil
         var immediateMiss IncrementalReuseReport? = nil
         try {
@@ -1115,7 +1283,10 @@ open class Compilation : IDisposable {
                 if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
                     declarations = BuildGlobalScope_Locked()
                 }
-                if !isForkCompilation && !sharedWithForks && IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(
+                if !isForkCompilation &&
+                    !sharedWithForks &&
+                    CanReuseBoundStateFor(successor) &&
+                    IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(
                     declarations,
                     oldTree,
                     newTree,
@@ -1133,7 +1304,19 @@ open class Compilation : IDisposable {
                     }
                     successor.DirtyBodyTrees = dirty
                     successor.isBodyOnlyReuse = true
-                    successor.reusedBaseProgram = boundProgram ?? Volatile.Read[BoundProgram?](&this.reusedBaseProgram)
+                    let carriedBaseProgram = boundProgram ?? Volatile.Read[BoundProgram?](&this.reusedBaseProgram)
+                    successor.reusedBaseProgram = carriedBaseProgram
+                    successor.reusedGlobalScopeOptions = Volatile.Read[BindingOptionsSnapshot?](
+                        &this.boundGlobalScopeOptions
+                    ) ??
+                        Volatile.Read[BindingOptionsSnapshot?](&this.reusedGlobalScopeOptions)
+                    successor.reusedBaseProgramOptions = if boundProgram != nil {
+                        Volatile.Read[BindingOptionsSnapshot?](&this.boundProgramOptions)
+                    } else if carriedBaseProgram != nil {
+                        Volatile.Read[BindingOptionsSnapshot?](&this.reusedBaseProgramOptions)
+                    } else {
+                        default(BindingOptionsSnapshot?)
+                    }
                     successor.incrementalReuse = IncrementalReuseReport(
                         IncrementalReuseKind.BodyOnlyReuse,
                         IncrementalReuseMissReason.None,
@@ -1163,6 +1346,7 @@ open class Compilation : IDisposable {
                     savedOriginMap.Count == 1 &&
                     savedOriginMap.TryGetValue(oldTree, out var savedOriginOldTree) {
                     originScopeForChainedFork = savedOriginScope
+                    originCompilationForChainedFork = Volatile.Read[Compilation?](&this.forkOriginCompilation)
                     originOldTreeForChainedFork = savedOriginOldTree
                 } else {
                     immediateMiss = IncrementalReuseReport(
@@ -1188,7 +1372,13 @@ open class Compilation : IDisposable {
                 ImmutableArray.Create(newTree)
             )
         } else if originScopeForChainedFork != nil && originOldTreeForChainedFork != nil {
-            ApplyForkPlanFromOrigin(successor, originScopeForChainedFork, originOldTreeForChainedFork, newTree)
+            ApplyForkPlanFromOrigin(
+                successor,
+                originScopeForChainedFork,
+                originCompilationForChainedFork,
+                originOldTreeForChainedFork,
+                newTree
+            )
         }
         return successor
     }
@@ -1347,8 +1537,20 @@ open class Compilation : IDisposable {
         successor Compilation,
         baseScope BoundGlobalScope?,
         oldTrees ImmutableArray[SyntaxTree],
-        newTrees ImmutableArray[SyntaxTree]
+        newTrees ImmutableArray[SyntaxTree],
+        computeDirtyMembers bool = true
     ) {
+        if !CanReuseBoundStateFor(successor) {
+            successor.incrementalReuse = IncrementalReuseReport(
+                IncrementalReuseKind.FullRebind,
+                IncrementalReuseMissReason.OverlayMappingFailed,
+                "Compilation options changed since the base compilation was bound.",
+                changedTreeCount: oldTrees.Length,
+                changedMemberCount: 0,
+                dependentBodyCount: 0
+            )
+            return
+        }
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
         let plan = IncrementalForkPlanner.TryPlan(this, baseScope, oldTrees, newTrees)
         if plan.Succeeded {
@@ -1360,26 +1562,61 @@ open class Compilation : IDisposable {
             successor.DirtyBodyTrees = plan.DirtyTrees
             successor.dirtyBodyMembers = plan.DirtyMembers
             successor.forkBaseCompilation = this
-            successor.forkBaseProgram = PublishedBoundProgram
+            let baseProgram = PublishedBoundProgram
+            successor.forkBaseProgram = baseProgram
             if successor.isBodyOnlyReuse && baseScope != nil {
                 successor.forkOriginScope = baseScope
+                successor.forkOriginCompilation = this
                 let originMap = Dictionary[SyntaxTree, SyntaxTree](oldTrees.Length, ReferenceEqualityComparer.Instance)
                 for var i = 0; i < oldTrees.Length; i++ {
                     originMap[newTrees[i]] = oldTrees[i]
                 }
                 successor.forkOriginOldTreeByNewTree = originMap
+                if computeDirtyMembers && plan.ForkGlobalScope is {} forkScope && baseProgram != nil {
+                    if Binder.ComputeDirtyBodyOnlyMembers(
+                        forkScope,
+                        oldTrees,
+                        newTrees,
+                        CurrentSymbolOverlay,
+                        plan.Overlay,
+                        baseProgram,
+                        RecordMemberGroups,
+                        out var relocated
+                    ) is {} dirtyMembers {
+                        successor.dirtyBodyMembers = dirtyMembers
+                        successor.dirtyMembersOnly = true
+                        successor.relocatedBodyDiagnostics = relocated
+                    }
+                }
             }
         }
         successor.incrementalReuse = plan.Report
     }
 
-    /// Re-plans a single-level body-only fork directly from the unmutated origin scope (#6426).
+    /// Re-plans a single-level body-only fork directly from the unmutated origin scope (#6426, #6442).
     private func ApplyForkPlanFromOrigin(
         successor Compilation,
         originScope BoundGlobalScope,
+        originCompilation Compilation?,
         originOldTree SyntaxTree,
-        newTree SyntaxTree
+        newTree SyntaxTree,
+        explicitBaseCompilation Compilation? = nil,
+        explicitBaseProgram BoundProgram? = nil,
+        copyPrevOverlay bool = true
     ) {
+        let baseSource = explicitBaseCompilation ?? this
+        if !baseSource.CanReuseBoundStateFor(successor) ||
+            (originCompilation != nil && !originCompilation.CanReuseBoundStateFor(successor)) {
+            successor.incrementalReuse = IncrementalReuseReport(
+                IncrementalReuseKind.FullRebind,
+                IncrementalReuseMissReason.OverlayMappingFailed,
+                "Compilation options changed since the base compilation was bound.",
+                changedTreeCount: 1,
+                changedMemberCount: 0,
+                dependentBodyCount: 0
+            )
+            return
+        }
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
         let plan = IncrementalForkPlanner.TryPlanBodyOnlyFromOrigin(
             originScope,
@@ -1388,7 +1625,7 @@ open class Compilation : IDisposable {
             ImmutableArray.Create(newTree)
         )
         if plan.Succeeded {
-            if plan.Overlay is {} nextOverlay && Volatile.Read[SymbolMemberOverlay?](
+            if copyPrevOverlay && plan.Overlay is {} nextOverlay && Volatile.Read[SymbolMemberOverlay?](
                 &this.symbolOverlay
             ) is {} prevOverlay {
                 nextOverlay.CopyBoundStateFrom(prevOverlay)
@@ -1399,12 +1636,44 @@ open class Compilation : IDisposable {
             successor.symbolOverlay = plan.Overlay
             successor.DirtyBodyTrees = plan.DirtyTrees
             successor.dirtyBodyMembers = plan.DirtyMembers
-            successor.forkBaseCompilation = this
-            successor.forkBaseProgram = PublishedBoundProgram
+            successor.forkBaseCompilation = explicitBaseCompilation ?? this
+            successor.forkBaseProgram = explicitBaseProgram ?? PublishedBoundProgram
             successor.forkOriginScope = originScope
+            successor.forkOriginCompilation = originCompilation
             let originMap = Dictionary[SyntaxTree, SyntaxTree](1, ReferenceEqualityComparer.Instance)
             originMap[newTree] = originOldTree
             successor.forkOriginOldTreeByNewTree = originMap
+            successor.incrementalReuse = plan.Report
+            return
+        }
+        if originCompilation != nil {
+            let memberPlan = IncrementalForkPlanner.TryPlan(
+                originCompilation,
+                originScope,
+                ImmutableArray.Create(originOldTree),
+                ImmutableArray.Create(newTree)
+            )
+            if memberPlan.Succeeded {
+                let hasMappedIndex = memberPlan.ForkGlobalScope?.HasMappedTreeIndex == true
+                successor.isForkCompilation = true
+                successor.isBodyOnlyReuse = memberPlan.Report.Kind == IncrementalReuseKind.BodyOnlyReuse &&
+                    hasMappedIndex
+                successor.ReusedGlobalScope = memberPlan.ForkGlobalScope
+                successor.symbolOverlay = memberPlan.Overlay
+                successor.DirtyBodyTrees = memberPlan.DirtyTrees
+                successor.dirtyBodyMembers = memberPlan.DirtyMembers
+                successor.forkBaseCompilation = originCompilation
+                successor.forkBaseProgram = originCompilation.PublishedBoundProgram
+                if successor.isBodyOnlyReuse {
+                    successor.forkOriginScope = originScope
+                    successor.forkOriginCompilation = originCompilation
+                    let originMap = Dictionary[SyntaxTree, SyntaxTree](1, ReferenceEqualityComparer.Instance)
+                    originMap[newTree] = originOldTree
+                    successor.forkOriginOldTreeByNewTree = originMap
+                }
+                successor.incrementalReuse = memberPlan.Report
+                return
+            }
         }
         successor.incrementalReuse = plan.Report
     }
@@ -1618,10 +1887,12 @@ open class Compilation : IDisposable {
                     prevBodySpans,
                     successor.CurrentSymbolOverlay,
                     prevProgram,
-                    RecordMemberGroups
+                    RecordMemberGroups,
+                    out var relocated
                 ) is {} dirtyMembers {
                     successor.dirtyBodyMembers = dirtyMembers
                     successor.dirtyMembersOnly = true
+                    successor.relocatedBodyDiagnostics = relocated
                 }
             }
             // Fallback for chains that cannot use the delta program snapshot (e.g. native protocols):
@@ -1639,7 +1910,8 @@ open class Compilation : IDisposable {
                 }
             }
         } else {
-            successor = CreateSuccessor(SyntaxTrees.SetItem(index, prefixTree), shareBodyCache: false)
+            successor = TryCreateFirstPrefixBindSuccessor(tree, index, prefixTree, prefixCut, options) ??
+                CreateSuccessor(SyntaxTrees.SetItem(index, prefixTree), shareBodyCache: false)
         }
         let diagnostics = successor.GetDiagnostics(cancellationToken)
         let classified = ImmutableArray.CreateBuilder[ClassifiedDiagnostic](diagnostics.Length)
@@ -1691,6 +1963,170 @@ open class Compilation : IDisposable {
         )
     }
 
+    // Reuses an already-bound base compilation for the root BindPrefix check (previous == nil) when
+    // KeepDeclarations keeps every declaration intact and the cut lies inside a member body (#6442).
+    // Never mutates or retires this compilation or its base.
+    private func TryCreateFirstPrefixBindSuccessor(
+        tree SyntaxTree,
+        index int32,
+        prefixTree SyntaxTree,
+        prefixCut PrefixCut,
+        options PrefixBindOptions
+    ) Compilation? {
+        if options.Remainder != PrefixRemainder.KeepDeclarations ||
+            prefixCut.LaterDeclarationsPossible ||
+            prefixCut.LaterOverloadsPossible ||
+            prefixCut.OpenMemberStart < 0 ||
+            Submission != nil ||
+            tree.Prefix != nil {
+            return nil
+        }
+
+        if isBodyOnlyReuse && Volatile.Read[BoundGlobalScope?](&this.forkOriginScope) is {} originScope &&
+            Volatile.Read[Compilation?](&this.forkOriginCompilation) is {} originComp &&
+            forkOriginOldTreeByNewTree is {} originMap &&
+            originMap.Count == 1 &&
+            originMap.TryGetValue(tree, out var originOldTree) && originOldTree.Prefix == nil {
+            // Pair originScope/originOldTree strictly with originComp's BoundProgram, never an
+            // intermediate fork's forkBaseProgram whose bodies may diverge from originOldTree (#6442).
+            let originProgram = originComp.PublishedBoundProgram ??
+                (
+                if object.ReferenceEquals(Volatile.Read[Compilation?](&this.forkBaseCompilation), originComp) {
+                    Volatile.Read[BoundProgram?](&this.forkBaseProgram)
+                } else {
+                    default(BoundProgram?)
+                }
+            )
+            if originProgram != nil &&
+                (!RecordMemberGroups || originProgram.RecordedMemberGroups) &&
+                originComp.MatchesBoundProgramOptions(this) {
+                let candidate = CreateSuccessor(SyntaxTrees.SetItem(index, prefixTree), shareBodyCache: false)
+                ApplyForkPlanFromOrigin(
+                    candidate,
+                    originScope,
+                    originComp,
+                    originOldTree,
+                    prefixTree,
+                    explicitBaseCompilation: originComp,
+                    explicitBaseProgram: originProgram,
+                    copyPrevOverlay: false
+                )
+                if candidate.isBodyOnlyReuse && candidate.ReusedGlobalScope is {} reusedScope {
+                    let originBodySpans = Binder.SnapshotPrefixBodySpans(originScope, originOldTree, nil, originProgram)
+                    if Binder.ComputeDirtyPrefixMembers(
+                        reusedScope,
+                        originOldTree,
+                        prefixTree,
+                        originBodySpans,
+                        candidate.CurrentSymbolOverlay,
+                        originProgram,
+                        RecordMemberGroups,
+                        out var relocated
+                    ) is {} dirtyMembers {
+                        candidate.dirtyBodyMembers = dirtyMembers
+                        candidate.dirtyMembersOnly = true
+                        candidate.relocatedBodyDiagnostics = relocated
+                        return candidate
+                    }
+                }
+            }
+            return nil
+        }
+
+        if !isForkCompilation {
+            var baseScope BoundGlobalScope? = nil
+            var baseProgram BoundProgram? = nil
+            buildGate.Wait()
+            try {
+                if !retired &&
+                    globalScope is {} boundScope &&
+                    !boundScope.HasNativeProtocols &&
+                    boundProgram is {} boundProg &&
+                    (!RecordMemberGroups || boundProg.RecordedMemberGroups) &&
+                    MatchesBoundProgramOptions(this) {
+                    baseScope = boundScope
+                    baseProgram = boundProg
+                    sharedWithForks = true
+                }
+            } finally {
+                buildGate.Release()
+            }
+            if baseScope != nil && baseProgram != nil {
+                let candidate = CreateSuccessor(SyntaxTrees.SetItem(index, prefixTree), shareBodyCache: false)
+                ApplyForkPlan(
+                    candidate,
+                    baseScope,
+                    ImmutableArray.Create(tree),
+                    ImmutableArray.Create(prefixTree),
+                    computeDirtyMembers: false
+                )
+                if candidate.isBodyOnlyReuse && candidate.ReusedGlobalScope is {} reusedScope {
+                    let baseBodySpans = Binder.SnapshotPrefixBodySpans(baseScope, tree, nil, baseProgram)
+                    if Binder.ComputeDirtyPrefixMembers(
+                        reusedScope,
+                        tree,
+                        prefixTree,
+                        baseBodySpans,
+                        candidate.CurrentSymbolOverlay,
+                        baseProgram,
+                        RecordMemberGroups,
+                        out var relocated
+                    ) is {} dirtyMembers {
+                        candidate.dirtyBodyMembers = dirtyMembers
+                        candidate.dirtyMembersOnly = true
+                        candidate.relocatedBodyDiagnostics = relocated
+                        return candidate
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    private func CaptureCurrentBindingOptions(resolvedReferences ReferenceResolver?) BindingOptionsSnapshot ->
+    BindingOptionsSnapshot(
+        References,
+        References ?? resolvedReferences,
+        ImplicitSystemImport,
+        Nullability,
+        PlatformNilChecks,
+        IsLibrary,
+        Optimize,
+        RuntimeAsync,
+        WarnOnMissingDocumentation,
+        Submission,
+        RecordMemberGroups,
+        assemblyName,
+        PreprocessorSymbols
+    )
+
+    private func CanReuseBoundStateFor(target Compilation) bool {
+        let scopeOpts = Volatile.Read[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions) ??
+            Volatile.Read[BindingOptionsSnapshot?](&this.reusedGlobalScopeOptions)
+        if scopeOpts != nil && !scopeOpts.Matches(target) {
+            return false
+        }
+        if PublishedBoundProgram != nil && !MatchesBoundProgramOptions(target) {
+            return false
+        }
+        if Volatile.Read[BoundProgram?](&this.reusedBaseProgram) != nil {
+            let reusedProgOpts = Volatile.Read[BindingOptionsSnapshot?](&this.reusedBaseProgramOptions)
+            if reusedProgOpts == nil || !reusedProgOpts.Matches(target) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func MatchesBoundProgramOptions(target Compilation) bool {
+        let scopeOpts = Volatile.Read[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions)
+        let progOpts = Volatile.Read[BindingOptionsSnapshot?](&this.boundProgramOptions)
+        if scopeOpts == nil || progOpts == nil {
+            return false
+        }
+        return scopeOpts.Matches(target) && progOpts.Matches(target)
+    }
+
     // ADR-0225 D6.6: the previous prefix compilation binds like a successor of this compilation when
     // it holds the same other trees, the same resolver and the same options. Only the prefix tree differs.
     private func CanReusePrefixBind(previous PrefixBindResult, index int32, options PrefixBindOptions) bool {
@@ -1713,12 +2149,16 @@ open class Compilation : IDisposable {
         // The previous prefix compilation holds the options that its bind used; the host can have changed
         // its own since then.
         let bound = previous.Compilation
+        if bound.PublishedBoundProgram != nil && !bound.MatchesBoundProgramOptions(this) {
+            return false
+        }
         return object.ReferenceEquals(host.References, References) &&
             bound.ImplicitSystemImport == ImplicitSystemImport &&
             bound.Nullability == Nullability &&
             bound.PlatformNilChecks == PlatformNilChecks &&
             bound.IsLibrary == IsLibrary &&
             bound.Optimize == Optimize &&
+            bound.RuntimeAsync == RuntimeAsync &&
             bound.WarnOnMissingDocumentation == WarnOnMissingDocumentation &&
             bound.Submission == nil &&
             Submission == nil &&
@@ -2004,6 +2444,11 @@ open class Compilation : IDisposable {
     /// @returns An emit result.
     func Emit() EmitResult {
         ThrowIfDisposed()
+        if TryCreateFreshEmitCompilation() is {} freshEmit {
+            using let ownedFresh = freshEmit
+            using let clearOverlay = SymbolMemberOverlayContext.Enter(nil)
+            return ownedFresh.Emit()
+        }
         using let overlayScope = EnterSymbolOverlay()
         // ADR-0186: see the stream-based overload.
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
@@ -2109,6 +2554,19 @@ open class Compilation : IDisposable {
         ThrowIfDisposed()
         let effectiveAssemblyName = assemblyName ?? AssemblyName
         AssemblyName = effectiveAssemblyName
+        if TryCreateFreshEmitCompilation() is {} freshEmit {
+            using let ownedFresh = freshEmit
+            using let clearOverlay = SymbolMemberOverlayContext.Enter(nil)
+            return ownedFresh.Emit(
+                peStream,
+                pdbStream,
+                refStream,
+                docStream,
+                effectiveAssemblyName,
+                assemblyVersion,
+                targetFrameworkMoniker
+            )
+        }
         using let overlayScope = EnterSymbolOverlay()
         // ADR-0186: emit re-reads declaration nullability through
         // `NullableFlagsBuilder`, so the mode must still be installed here and
@@ -2212,6 +2670,23 @@ open class Compilation : IDisposable {
         docStream: nil,
         assemblyName: nil
     )
+
+    // When this compilation retains any member body or static initializer anchored to an older syntax
+    // tree, bind and emit on a clean isolated successor so location-sensitive metadata/messages
+    // (`PlatformCheckMessage`, sequence points, document checksums), suspension rewrites, and
+    // structural adapters match a fresh compilation identically without mutating this compilation or
+    // its base (#6442).
+    private func TryCreateFreshEmitCompilation() Compilation? {
+        using let overlayScope = EnterSymbolOverlay()
+        using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
+        let program = BoundProgram
+        if !Binder.HasStaleTreeBodiesForEmit(program) {
+            return nil
+        }
+        let fresh = CreateSuccessor(SyntaxTrees, shareBodyCache: false)
+        fresh.WorkBudget = WorkBudget
+        return fresh
+    }
 
     // A missing lowering result marks a preparation failure.
     private func PrepareForEmit()(

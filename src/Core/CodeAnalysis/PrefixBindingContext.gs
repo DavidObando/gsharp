@@ -129,6 +129,14 @@ internal sealed class PrefixCut {
         set;
     }
 
+    /// Gets or sets a value that tells whether the text removed between (cref:Cut) and (cref:KeptStart)
+    /// contains only whitespace and the closing delimiters that (cref:SealedTokens) already synthesize (#6442).
+    /// When true, the prefix tree and source tree have identical token streams on all kept text.
+    internal prop RemovedIsSealOnly bool {
+        get;
+        set;
+    }
+
     /// Gets or sets the conditional-compilation activity map of the prefix compilation (#6229).
     internal prop ActiveCode ConditionalCompilationMap? {
         get;

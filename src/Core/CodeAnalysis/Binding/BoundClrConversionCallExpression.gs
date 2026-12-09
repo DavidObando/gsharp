@@ -79,6 +79,21 @@ class BoundClrConversionCallExpression : BoundExpression {
         _type
     )
 
+    internal func WithMaterialized(
+        source BoundExpression,
+        function FunctionSymbol?,
+        functionOwnerType StructSymbol?,
+        resolvedType TypeSymbol
+    ) BoundClrConversionCallExpression -> BoundClrConversionCallExpression(
+        Syntax,
+        source,
+        Method,
+        function,
+        functionOwnerType,
+        IsLifted,
+        resolvedType
+    )
+
     prop Source BoundExpression {
         get;
     }

@@ -355,7 +355,7 @@ partial class SemanticModel {
             AddRecordedConstructorCandidates(failed.ConstructorGroup, failed.ReceiverType, call, result)
             return result
         }
-        let bound = GetBoundNode(call, cancellationToken)
+        let bound = GetBoundNodeCore(call, cancellationToken)
         if bound is BoundClrConstructorCallExpression clrCtor {
             if !clrCtor.ConstructorGroup.IsDefaultOrEmpty {
                 AddRecordedConstructorCandidates(clrCtor.ConstructorGroup, clrCtor.Type, call, result)
@@ -985,10 +985,10 @@ partial class SemanticModel {
             ExpressionBinder.IsTargetTypedBranchyArgumentSyntax(expr) {
             type = GetSpeculativeTypeInfo(expr.Span.Start, expr, cancellationToken).Type
         } else {
-            var bound = GetBoundNode(expr, cancellationToken)
+            var bound = GetBoundNodeCore(expr, cancellationToken)
             if bound == nil &&
                 expr is RefArgumentExpressionSyntax{IsInlineDeclaration: false, Expression: {} refTarget} {
-                bound = GetBoundNode(refTarget, cancellationToken)
+                bound = GetBoundNodeCore(refTarget, cancellationToken)
             }
             while bound != nil {
                 if bound is BoundExpression boundExpr && boundExpr.ImplicitConversionOperand is {} originalOperand {

@@ -81,8 +81,8 @@ class Unrelated {
             Assert.True(report.Reused)
             Assert.Equal(IncrementalReuseMissReason.None, report.MissReason)
             Assert.Equal(1, report.ChangedTreeCount)
-            Assert.True(report.ReusedBodyCount >= 2)
-            Assert.True(report.ReboundBodyCount >= 2)
+            Assert.True(report.ReusedBodyCount >= 3)
+            Assert.Equal(1, report.ReboundBodyCount)
             Assert.Equal(FormatDiagnostics(freshDiags), FormatDiagnostics(forkDiags))
             if i % 2 != 0 {
                 Assert.Equal(EmitBytes(fresh), EmitBytes(fork))

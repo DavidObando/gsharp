@@ -1053,8 +1053,8 @@ open class Issue6426BindPrefixIncrementalReuseTests {
             (d ClassifiedDiagnostic) -> d.Diagnostic.Message.Contains("Length", StringComparison.Ordinal)
         )
 
-        // Check 3: cut advances inside `Other` while `Touch` keeps the same summary -> `Touch` is reused
-        // (`Use` rebinds only because it carries the `s.Length` diagnostic on the new SourceText).
+        // Check 3: cut advances inside `Other` while `Touch` keeps the same summary -> both `Touch` and
+        // `Use` are reused (`Use`'s `s.Length` diagnostic relocates cleanly onto the new SourceText, #6442).
         let src3 = prefix + "    let x = 1\n    b.Item = nil\n" + middle + "    let a = v + 1\n    return a\n" + tail
         let cut3 = src3.IndexOf("return a", StringComparison.Ordinal) + "return a".Length
         let tree3 = SyntaxTree.Parse(SourceText.From(src3, "effects.gs"))
@@ -1064,7 +1064,7 @@ open class Issue6426BindPrefixIncrementalReuseTests {
         Assert.Equal(DescribeResult(fresh3), DescribeResult(r3))
         let rep3 = Assert.IsType[IncrementalReuseReport](r3.Compilation.IncrementalReuse)
         Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, rep3.Kind)
-        Assert.Equal(2, rep3.ReboundBodyCount)
+        Assert.Equal(1, rep3.ReboundBodyCount)
 
         // Check 4: `Touch` removes `b.Item = nil` -> summary shrinks back to empty -> `Use` MUST rebind and clear error.
         let src4 = prefix + "    let x = 1\n" + middle + "    let a = v + 1\n    return a\n" + tail

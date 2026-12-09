@@ -3165,7 +3165,7 @@ internal shared class IncrementalForkPlanner {
         return true
     }
 
-    private func TryRelocateDiagnostic(
+    internal func TryRelocateDiagnostic(
         d Diagnostic,
         oldText SourceText,
         newText SourceText,
