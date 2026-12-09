@@ -582,6 +582,55 @@ class InterpolatedStringHandlerInfo {
             return true
         }
 
+        private func IsSameOpenGenericVarianceConvertible(target Type, source Type) bool {
+            if !target.IsGenericType ||
+                !source.IsGenericType ||
+                target.IsGenericTypeDefinition ||
+                source.IsGenericTypeDefinition {
+                return false
+            }
+            try {
+                let targetDef = target.GetGenericTypeDefinition()
+                let sourceDef = source.GetGenericTypeDefinition()
+                if !ClrTypeUtilities.AreSame(targetDef, sourceDef) {
+                    return false
+                }
+                let defParams = targetDef.GetGenericArguments()
+                let targetArgs = target.GetGenericArguments()
+                let sourceArgs = source.GetGenericArguments()
+                if targetArgs.Length != sourceArgs.Length {
+                    return false
+                }
+                for var k = 0; k < targetArgs.Length; k++ {
+                    if ClrTypeUtilities.AreSame(sourceArgs[k], targetArgs[k]) {
+                        continue
+                    }
+                    let variance = if k < defParams.Length {
+                        defParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                    } else {
+                        GenericParameterAttributes.None
+                    }
+                    let slotOk = switch variance {
+                        case GenericParameterAttributes.Covariant: IsClrReferenceVarianceConvertible(
+                            targetArgs[k],
+                            sourceArgs[k]
+                        )
+                        case GenericParameterAttributes.Contravariant: IsClrReferenceVarianceConvertible(
+                            sourceArgs[k],
+                            targetArgs[k]
+                        )
+                        default: false
+                    }
+                    if !slotOk {
+                        return false
+                    }
+                }
+                return true
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                return false
+            }
+        }
+
         private func IsClrReferenceVarianceConvertible(target Type, source Type) bool {
             if ClrTypeUtilities.AreSame(target, source) {
                 return true
@@ -589,16 +638,59 @@ class InterpolatedStringHandlerInfo {
             if ClrTypeUtilities.SafeIsValueType(source) || ClrTypeUtilities.SafeIsValueType(target) {
                 return false
             }
-            if source.IsSZArray && target.IsSZArray && source.GetElementType() is {} srcElem &&
-                target.GetElementType() is {} dstElem {
-                return IsClrReferenceVarianceConvertible(dstElem, srcElem)
+            if string.Equals(target.FullName, "System.Object", StringComparison.Ordinal) {
+                return true
             }
-            let conv = ClrOverloadResolution.ClassifyImplicit(target, source)
-            return conv is ClrOverloadResolution.ImplicitConversionKind.Identity or
-                ClrOverloadResolution.ImplicitConversionKind.Reference
+            if source.IsArray && target.IsArray {
+                return source.GetArrayRank() == target.GetArrayRank() &&
+                    source.IsSZArray == target.IsSZArray &&
+                    source.GetElementType() is {} srcElem && target.GetElementType() is {} dstElem &&
+                    IsClrReferenceVarianceConvertible(dstElem, srcElem)
+            }
+            if ClrTypeUtilities.IsDelegateType(source) && ClrTypeUtilities.IsDelegateType(target) &&
+                IsSameOpenGenericVarianceConvertible(target, source) {
+                return true
+            }
+            if !target.IsInterface {
+                for var baseType Type? = ClrTypeUtilities.SafeGetBaseType(source);
+                    baseType != nil;
+                    baseType = ClrTypeUtilities.SafeGetBaseType(baseType) {
+                    if ClrTypeUtilities.AreSame(baseType, target) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if source.IsSZArray &&
+                target.IsGenericType &&
+                !target.IsGenericTypeDefinition &&
+                source.GetElementType() is {} szElem {
+                let targetDefName = target.GetGenericTypeDefinition().FullName
+                if targetDefName is
+                "System.Collections.Generic.IEnumerable`1" or
+                    "System.Collections.Generic.IReadOnlyCollection`1" or
+                    "System.Collections.Generic.IReadOnlyList`1" or
+                    "System.Collections.Generic.ICollection`1" or
+                    "System.Collections.Generic.IList`1" {
+                    let targetArgs = target.GetGenericArguments()
+                    if targetArgs.Length == 1 && IsClrReferenceVarianceConvertible(targetArgs[0], szElem) {
+                        return true
+                    }
+                }
+            }
+            for iface in ClrTypeUtilities.EnumerateSelfAndInterfaces(source, includeSelfWhenClass: false) {
+                if ClrTypeUtilities.AreSame(iface, target) || IsSameOpenGenericVarianceConvertible(target, iface) {
+                    return true
+                }
+            }
+            return false
         }
 
-        private func CanOpenDeferredLambdaParamMatchTarget(openCandidate Type, targetParamType Type) bool {
+        private func CanOpenDeferredLambdaParamMatchTarget(
+            openCandidate Type,
+            targetParamType Type,
+            requireExactSlots bool = false
+        ) bool {
             let target = if targetParamType.IsByRef {
                 targetParamType.GetElementType() ?? targetParamType
             } else {
@@ -619,7 +711,7 @@ class InterpolatedStringHandlerInfo {
             if MemberLookup.TryGetExpressionTreeDelegateType(openCandidate, out var openExprDel) && openExprDel != nil {
                 if MemberLookup.TryGetExpressionTreeDelegateType(target, out var targetExprDel) &&
                     targetExprDel != nil {
-                    return CanOpenDeferredLambdaParamMatchTarget(openExprDel, targetExprDel)
+                    return CanOpenDeferredLambdaParamMatchTarget(openExprDel, targetExprDel, requireExactSlots: true)
                 }
                 return false
             }
@@ -645,7 +737,7 @@ class InterpolatedStringHandlerInfo {
                     if candArgs[k].IsGenericParameter || candArgs[k].ContainsGenericParameters {
                         continue
                     }
-                    let variance = if k < openDefParams.Length {
+                    let variance = if !requireExactSlots && k < openDefParams.Length {
                         openDefParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
                     } else {
                         GenericParameterAttributes.None
@@ -768,7 +860,8 @@ class InterpolatedStringHandlerInfo {
                         !(
                         !argType.ContainsGenericParameters &&
                             !paramType.ContainsGenericParameters &&
-                            CanOpenDeferredLambdaParamMatchTarget(argType, paramType)
+                            ClrTypeUtilities.IsDelegateType(argType) && ClrTypeUtilities.IsDelegateType(paramType) &&
+                            IsSameOpenGenericVarianceConvertible(paramType, argType)
                     ) {
                         ok = false
                         break

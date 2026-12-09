@@ -4475,7 +4475,10 @@ internal shared class ClrOverloadResolution {
                         let pos = constraint.GenericParameterPosition
                         if pos >= 0 && pos < methodTypeArguments.Length && methodTypeArguments[pos] is {} boundSym {
                             let stripped = boundSym.StripToBareShape()
-                            if stripped == TypeSymbol.Object {
+                            if stripped == TypeSymbol.Object ||
+                                stripped is FunctionTypeSymbol ||
+                                stripped is DelegateTypeSymbol ||
+                                ClrTypeUtilities.IsDelegateType(stripped.ClrType) {
                                 continue
                             }
                             if TypeSymbol.ContainsSameCompilationUserType(stripped) {

@@ -2647,6 +2647,168 @@ func Main() {
         Assert.Empty(errors)
     }
 
+    @Fact
+    func InterpolatedStringHandler_ExistingExpressionTreeForwardedToDifferentExpressionType_IsRejected() {
+        const csSource = `#nullable enable
+using System;
+using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
+
+namespace R27InvariantExprHandler6405 {
+    [InterpolatedStringHandler]
+    public ref struct ExprObjHandler {
+        public ExprObjHandler(int literalLength, int formattedCount, Expression<Func<object>> expr) { }
+        public void AppendLiteral(string s) { }
+        public void AppendFormatted(int value) { }
+    }
+
+    public static class ExprHandlerHost {
+        public static int UseExpr(
+            Expression<Func<string>> expr,
+            [InterpolatedStringHandlerArgument("expr")] ExprObjHandler h
+        ) => 0;
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R27InvariantExprHandler6405")
+        const gsSource = `import System
+import System.Linq.Expressions
+import R27InvariantExprHandler6405
+
+func Main() {
+    let e Expression[Func[string]] = () -> "a"
+    let _ = ExprHandlerHost.UseExpr(e, "n=${1}")
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r27_invariant_expr_handler.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.NotEmpty(errors)
+    }
+
+    @Fact
+    func PartialInference_InterpolatedStringHandlerForwardingOpenDelegate_NestedDelegateRectArrayAndDelegateRejection() {
+        const csSource = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace R27NestedDelegateVariance6405 {
+    [InterpolatedStringHandler]
+    public ref struct FuncFuncStringIntHandler {
+        public FuncFuncStringIntHandler(int literalLength, int formattedCount, Func<Func<string>, int> f) { }
+        public void AppendLiteral(string s) { }
+        public void AppendFormatted(int value) { }
+    }
+
+    [InterpolatedStringHandler]
+    public ref struct FuncStringRectIntHandler {
+        public FuncStringRectIntHandler(int literalLength, int formattedCount, Func<string[,], int> f) { }
+        public void AppendLiteral(string s) { }
+        public void AppendFormatted(int value) { }
+    }
+
+    [InterpolatedStringHandler]
+    public ref struct FuncDelegateIntHandler {
+        public FuncDelegateIntHandler(int literalLength, int formattedCount, Func<Delegate, int> f) { }
+        public void AppendLiteral(string s) { }
+        public void AppendFormatted(int value) { }
+    }
+
+    public static class NestedVarianceHost {
+        public static R MapNested<R>(
+            Func<Func<object>, R> f,
+            [InterpolatedStringHandlerArgument("f")] FuncFuncStringIntHandler h,
+            params int[] items
+        ) => f(() => new object());
+
+        public static R MapRect<R>(
+            Func<object[,], R> f,
+            [InterpolatedStringHandlerArgument("f")] FuncStringRectIntHandler h,
+            params int[] items
+        ) => f(new object[0, 0]);
+
+        public static R MapDel<R>(
+            Func<MulticastDelegate, R> f,
+            [InterpolatedStringHandlerArgument("f")] FuncDelegateIntHandler h,
+            params int[] items
+        ) => default!;
+        public static R MapDel<R>(
+            Func<Delegate, R> f,
+            [InterpolatedStringHandlerArgument("f")] FuncDelegateIntHandler h,
+            params int[] items
+        ) => default!;
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R27NestedDelegateVariance6405")
+        const gsSource = `import R27NestedDelegateVariance6405
+
+func Main() {
+    let a = NestedVarianceHost.MapNested(g -> 1, "n=${1}", 1)
+    let b = NestedVarianceHost.MapRect(arr -> arr.Length, "n=${1}", 1)
+    let c = NestedVarianceHost.MapDel(d -> 1, "n=${1}", 1)
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r27_nested_delegate_variance.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(errors)
+    }
+
+    @Fact
+    func StaticExtension_OrdinaryInference_TypeParamConstrainedToConcreteDelegateOwner_BindsCleanly() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R27StaticExtDelegateOwnerConstraint6405 {
+    public sealed class Box<T> { }
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static int Pick<R>(R extra, Func<T, bool> f) where R : T => 1;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r27-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R27StaticExtDelegateOwnerConstraint6405",
+                csSource
+            )
+            const gsSource = `import System
+import R27StaticExtDelegateOwnerConstraint6405
+
+class Item { }
+
+func Main() {
+    let a = Box[Func[int32, bool]].Pick((x int32) -> true, y -> y(0))
+    let b = Box[Func[Item, bool]].Pick((x Item) -> true, y -> y(Item()))
+}
+`
+            let (errors, _, _) = BindWithModel(
+                gsSource,
+                "issue6405_r27_static_ext_delegate_owner.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(errors)
+        } finally {
+            try {
+                Directory.Delete(dir, true)
+            } catch (Exception) { }
+        }
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],
