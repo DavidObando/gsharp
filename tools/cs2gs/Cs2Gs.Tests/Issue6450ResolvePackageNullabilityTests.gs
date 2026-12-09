@@ -462,6 +462,90 @@ public static class P
             }, librarySource: consumerLibrary, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
+    @Fact
+    func GenericExternalNonNullTupleSequenceConsumer_UnconstrainedFieldTypeParameter_PreservesNullAndStrictIL() {
+        const consumerLibrary = `#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Library
+{
+    public interface IGenericSource<T>
+    {
+        IEnumerable<(string Name, T Value)> GetItems(string?[] xs, T value);
+    }
+
+    public static class GenericConsumer<T>
+    {
+        public static string Consume(IEnumerable<(string Name, T Value)> items) =>
+            string.Join(",", items.Select(x => $"{x.Name}={x.Value}"));
+
+        public static string ConsumeList(IReadOnlyList<(string Name, T Value)> items) =>
+            string.Join(",", items.Select(x => $"{x.Name}#{x.Value}"));
+    }
+}
+`
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Library;
+
+public sealed class GenericSourceImpl<T> : IGenericSource<T>
+{
+    static string MaybeText(string raw) => raw == null ? null : raw.Trim();
+
+    public IEnumerable<(string Name, T Value)> GetItems(string[] xs, T value) =>
+        xs.Select(s => (Name: MaybeText(s), Value: value)).Where(x => x.Name != null);
+}
+
+public static class P
+{
+    static string MaybeText(string raw) => raw == null ? null : raw.Trim();
+
+    static string RunGeneric<T>(string[] xs, T value) =>
+        GenericConsumer<T>.Consume(
+            xs.Select(s => (Name: MaybeText(s), Value: value))
+              .Where(x => x.Name != null)) +
+        ";" +
+        GenericConsumer<T>.ConsumeList(
+            xs.Select(s => (Name: MaybeText(s), Value: value))
+              .Where(x => x.Name != null)
+              .ToList());
+
+    public static void Main()
+    {
+        var xs = new[] { null, "ok", null, "hi" };
+        string a = RunGeneric(xs, 42);
+        string b = RunGeneric(xs, "tag");
+        IGenericSource<int> intSrc = new GenericSourceImpl<int>();
+        string c = GenericConsumer<int>.Consume(intSrc.GetItems(xs, 7));
+        IGenericSource<string> strSrc = new GenericSourceImpl<string>();
+        string d = GenericConsumer<string>.Consume(strSrc.GetItems(xs, "v"));
+        Console.Write($"{a}|{b}|{c}|{d}");
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "MaybeText(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+                if printed.Contains(
+                    "RunGeneric",
+                    StringComparison.Ordinal
+                ) {
+                    Assert.Contains(
+                        "Unsafe.As",
+                        printed,
+                        StringComparison.Ordinal
+                    )
+                }
+            }, librarySource: consumerLibrary, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
     shared {
         private func VerifyStrictIL(assembly string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}

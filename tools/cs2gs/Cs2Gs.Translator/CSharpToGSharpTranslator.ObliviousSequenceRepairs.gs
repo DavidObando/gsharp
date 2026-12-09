@@ -545,7 +545,6 @@ partial class CSharpToGSharpTranslator {
                 value
             ) ||
                 !targetType.IsReferenceType ||
-                ContainsTypeParameter(targetType) ||
                 (targetSymbol is ILocalSymbol localTarget && IsImplicitlyTypedLocal(localTarget)) ||
                 (targetSymbol is IParameterSymbol paramTarget && paramTarget.RefKind != RefKind.None) {
                 return nil
