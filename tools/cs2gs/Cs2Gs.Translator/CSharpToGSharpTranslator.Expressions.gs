@@ -10200,6 +10200,14 @@ partial class CSharpToGSharpTranslator {
             if sourceType == nil || effectiveTargetType == nil {
                 return translated
             }
+            if targetSymbol != nil && this.TryBridgeObliviousNullableTupleSequenceValue(
+                value,
+                translated,
+                effectiveTargetType,
+                targetSymbol
+            ) is {} tupleBridge {
+                return tupleBridge
+            }
             let directClrRefConv = this.IsIdentityOrImplicitClrReferenceConversionWithoutUserDefined(
                 value,
                 sourceType,

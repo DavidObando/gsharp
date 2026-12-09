@@ -384,6 +384,84 @@ public static class P
             }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
+    @Fact
+    func FixedExternalNonNullTupleSequenceConsumer_SelectWhereWithoutProjection_PreservesNullAndStrictIL() {
+        const consumerLibrary = `#nullable enable
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Library
+{
+    public interface IItemSource
+    {
+        IEnumerable<(string Name, int Id)> GetItems(string?[] xs);
+    }
+
+    public static class Consumer
+    {
+        public static string Consume(IEnumerable<(string Name, int Id)> items) =>
+            string.Join(",", items.Select(x => $"{x.Name}:{x.Id}"));
+
+        public static string ConsumeList(IReadOnlyList<(string Name, int Id)> items) =>
+            string.Join(",", items.Select(x => $"{x.Name}#{x.Id}"));
+
+        public static string ConsumeNested(IEnumerable<(int Tag, (string Name, int Code) Inner)> items) =>
+            string.Join(",", items.Select(x => $"{x.Tag}/{x.Inner.Name}/{x.Inner.Code}"));
+    }
+}
+`
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Library;
+
+public sealed class SourceImpl : IItemSource
+{
+    static string MaybeText(string raw) => raw == null ? null : raw.Trim();
+
+    public IEnumerable<(string Name, int Id)> GetItems(string[] xs) =>
+        xs.Select(s => (Name: MaybeText(s), Id: 4)).Where(x => x.Name != null);
+}
+
+public static class P
+{
+    static string MaybeText(string raw) => raw == null ? null : raw.Trim();
+
+    static string Run(string[] xs)
+    {
+        string a = Consumer.Consume(
+            xs.Select(s => (Name: MaybeText(s), Id: 1))
+              .Where(x => x.Name != null));
+        string b = Consumer.ConsumeList(
+            xs.Select(s => (Name: MaybeText(s), Id: 2))
+              .Where(x => x.Name != null)
+              .ToList());
+        string c = Consumer.ConsumeNested(
+            xs.Select(s => (Tag: 1, Inner: (Name: MaybeText(s), Code: 3)))
+              .Where(x => x is { Inner.Name: not null }));
+        IItemSource src = new SourceImpl();
+        string d = Consumer.Consume(src.GetItems(xs));
+        return $"{a}|{b}|{c}|{d}";
+    }
+
+    public static void Main()
+    {
+        var xs = new[] { null, "ok", null, "hi" };
+        Console.Write(Run(xs));
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "MaybeText(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, librarySource: consumerLibrary, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
     shared {
         private func VerifyStrictIL(assembly string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
@@ -393,6 +471,19 @@ public static class P
             ) {
                 arguments.Add("-r")
                 arguments.Add(reference)
+            }
+            if Path.GetDirectoryName(assembly) is {} assemblyDir {
+                for sibling in Directory.EnumerateFiles(assemblyDir, "*.dll") {
+                    let fileName = Path.GetFileName(sibling)
+                    if !string.Equals(sibling, assembly, StringComparison.OrdinalIgnoreCase) && !string.Equals(
+                        fileName,
+                        "Native.dll",
+                        StringComparison.OrdinalIgnoreCase
+                    ) {
+                        arguments.Add("-r")
+                        arguments.Add(sibling)
+                    }
+                }
             }
             let result = ProcessRunner.Run("dotnet", arguments, IlVerifyRunner().RepoRoot)
             Assert.False(result.TimedOut, result.Output)

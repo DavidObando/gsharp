@@ -4811,6 +4811,39 @@ partial class CSharpToGSharpTranslator {
         // Issue #6422: whether a fixed non-null consumer sink rejects promoting
         // [`typeParameter`](paramref) at [`position`](paramref) on [`call`](paramref).
         // Walks strictly upward in syntax without re-entering type-argument inference.
+        // Issue #6450: checks whether every promoted sequence-element position in
+        // [`currentPositions`](paramref) feeds a downstream null-filtering or
+        // null-observing LINQ invocation, including nested tuple-element paths.
+        private func CurrentPositionsFeedNullFilteringInvocation(
+            wholeInv InvocationExpressionSyntax,
+            currentType ITypeSymbol,
+            currentPositions HashSet[string]
+        ) bool {
+            if currentPositions.Count == 0 {
+                return false
+            }
+            for pos in currentPositions {
+                if pos == "0" {
+                    if !this.LambdaResultFeedsNullFilteringInvocation(wholeInv, includeNullHelperPredicates: true) {
+                        return false
+                    }
+                    continue
+                }
+                if pos.StartsWith("0.", System.StringComparison.Ordinal) &&
+                    PositionType(currentType, "0") is INamedTypeSymbol{IsTupleType: true} elemTuple &&
+                    TryTuplePathFromClrPosition(elemTuple, pos.Substring(2), out var tuplePath) &&
+                    this.LambdaResultFeedsNullFilteringInvocation(
+                    wholeInv,
+                    includeNullHelperPredicates: true,
+                    tuplePath: tuplePath
+                ) {
+                    continue
+                }
+                return false
+            }
+            return true
+        }
+
         private func ResultSinkRejectsPromotion(
             call SyntaxNode,
             typeParameter ITypeParameterSymbol,
@@ -4931,7 +4964,7 @@ partial class CSharpToGSharpTranslator {
                 if outerCall != nil && outerParam != nil {
                     if whole is InvocationExpressionSyntax wholeInv && model.Compilation is CSharpCompilation csharp {
                         using let _ = this.context.UseSemanticModelFor(wholeInv.SyntaxTree, csharp)
-                        if this.LambdaResultFeedsNullFilteringInvocation(wholeInv, includeNullHelperPredicates: true) {
+                        if this.CurrentPositionsFeedNullFilteringInvocation(wholeInv, currentType, currentPositions) {
                             return false
                         }
                     }
@@ -10093,6 +10126,54 @@ partial class CSharpToGSharpTranslator {
 
             // The zero-based element index of a tuple field in its containing tuple type,
             // or -1.
+            private func TryTuplePathFromClrPosition(
+                tupleType INamedTypeSymbol,
+                clrPosition string,
+                out tuplePath List[int32]
+            ) bool {
+                tuplePath = List[int32]()
+                if string.IsNullOrEmpty(clrPosition) {
+                    return false
+                }
+                let rawSegments = clrPosition.Split('.')
+                let segments = List[int32](rawSegments.Length)
+                for segment in rawSegments {
+                    if !int32.TryParse(
+                        segment,
+                        System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        out var parsed
+                    ) ||
+                        parsed < 0 {
+                        return false
+                    }
+                    segments.Add(parsed)
+                }
+                var current ITypeSymbol = tupleType
+                var cursor = 0
+                while cursor < segments.Count {
+                    if current is not INamedTypeSymbol{IsTupleType: true} currentTuple {
+                        return false
+                    }
+                    var elementIndex = 0
+                    while cursor < segments.Count && segments[cursor] == 7 {
+                        elementIndex += 7
+                        cursor++
+                    }
+                    if cursor >= segments.Count || segments[cursor] < 0 || segments[cursor] > 6 {
+                        return false
+                    }
+                    elementIndex += segments[cursor]
+                    cursor++
+                    if elementIndex >= currentTuple.TupleElements.Length {
+                        return false
+                    }
+                    tuplePath.Add(elementIndex)
+                    current = currentTuple.TupleElements[elementIndex].Type
+                }
+                return tuplePath.Count > 0
+            }
+
             private func TupleFieldIndex(field IFieldSymbol) int32 {
                 let tupleType = field.ContainingType
                 if tupleType == nil || !tupleType.IsTupleType {
