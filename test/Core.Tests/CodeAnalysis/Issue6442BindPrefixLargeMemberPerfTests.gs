@@ -1015,4 +1015,46 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         Assert.Equal(DiagnosticFinality.FutureDependent, nonNull.Finality)
         Assert.Equal("rest-of-body", nonNull.Reason)
     }
+
+    /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87Bh1GP):
+    /// After binding under `PlatformTypes`, changing `Nullability` to `Oblivious` and calling ordinary
+    /// `Fork` on an edit to another method must not reuse `Closed`'s cached `GS0155` diagnostic.
+    @Fact
+    func OrdinaryForkAfterNullabilityOptionChange_PlatformTypesToOblivious_MatchesFreshBind() {
+        let original = "package ForkOpt6442\n\n" +
+            "class Holder {\n" +
+            "    func Closed() {\n" +
+            "        var value string = nil\n" +
+            "    }\n\n" +
+            "    func Other() int32 {\n" +
+            "        return 1\n" +
+            "    }\n" +
+            "}\n"
+        let edited = original.Replace("return 1", "return 2")
+        let oldTree = SyntaxTree.Parse(SourceText.From(original, "forkopt.gs"))
+        let newTree = SyntaxTree.Parse(SourceText.From(edited, "forkopt.gs"))
+
+        let baseComp = Compilation(oldTree){IsLibrary = true, Nullability = NullabilityMode.PlatformTypes}
+        let baseDiags = baseComp.GetDiagnostics()
+        Assert.Contains(baseDiags, (d Diagnostic) -> d.Id == "GS0155")
+
+        baseComp.Nullability = NullabilityMode.Oblivious
+        let fork = baseComp.Fork(oldTree, newTree)
+        let forkDiags = fork.GetDiagnostics()
+
+        let fresh = Compilation(newTree){IsLibrary = true, Nullability = NullabilityMode.Oblivious}
+        let freshDiags = fresh.GetDiagnostics()
+
+        Assert.DoesNotContain(forkDiags, (d Diagnostic) -> d.Id == "GS0155")
+        Assert.Equal(
+            freshDiags.Select(
+                (d Diagnostic) -> "${d.Id}|${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Message}"
+            )
+                .ToArray(),
+            forkDiags.Select(
+                (d Diagnostic) -> "${d.Id}|${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Message}"
+            )
+                .ToArray()
+        )
+    }
 }

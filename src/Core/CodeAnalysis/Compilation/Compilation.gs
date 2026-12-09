@@ -757,9 +757,16 @@ open class Compilation : IDisposable {
             let declarations = GetGlobalScope(cancellationToken)
             var baseProgram BoundProgram? = Volatile.Read[BoundProgram?](&this.forkBaseProgram) ??
                 Volatile.Read[BoundProgram?](&this.reusedBaseProgram)
-            if isForkCompilation && baseProgram == nil {
-                if Volatile.Read[Compilation?](&this.forkBaseCompilation) is {} baseComp {
-                    baseProgram = baseComp.TryGetBoundProgramForFork(cancellationToken)
+            if isForkCompilation && Volatile.Read[Compilation?](&this.forkBaseCompilation) is {} baseComp {
+                if baseProgram != nil {
+                    if !baseComp.MatchesBoundProgramOptions(this) {
+                        baseProgram = nil
+                    }
+                } else if baseComp.CanReuseBoundStateFor(this) {
+                    let candidateProgram = baseComp.TryGetBoundProgramForFork(cancellationToken)
+                    if candidateProgram != nil && baseComp.MatchesBoundProgramOptions(this) {
+                        baseProgram = candidateProgram
+                    }
                 }
             }
             buildGate.Wait(cancellationToken)
@@ -831,7 +838,10 @@ open class Compilation : IDisposable {
             return globalScope!!
         }
         ThrowIfCannotBuild_Locked()
-        let reused = if ReusedGlobalScope is {} candidate &&
+        let forkBaseForReuse = Volatile.Read[Compilation?](&this.forkBaseCompilation)
+        let forkBaseOptionsValid = forkBaseForReuse == nil || forkBaseForReuse.CanReuseBoundStateFor(this)
+        let reused = if forkBaseOptionsValid &&
+            ReusedGlobalScope is {} candidate &&
             !candidate.HasNativeProtocols &&
             (
             !candidate.HasExplicitConsumerAssemblyName || string.Equals(
@@ -847,6 +857,15 @@ open class Compilation : IDisposable {
         if ReusedGlobalScope != nil && reused == nil {
             ReusedGlobalScope = nil
             DirtyBodyTrees = nil
+            dirtyBodyMembers = nil
+            dirtyMembersOnly = false
+            relocatedBodyDiagnostics = default(ImmutableArray[RelocatedMemberDiagnostics])
+            isForkCompilation = false
+            isBodyOnlyReuse = false
+            Volatile.Write[SymbolMemberOverlay?](&this.symbolOverlay, nil)
+            Volatile.Write[BoundProgram?](&this.forkBaseProgram, nil)
+            Volatile.Write[BoundProgram?](&this.reusedBaseProgram, nil)
+            Volatile.Write[Compilation?](&this.forkBaseCompilation, nil)
             bodyCache = if incrementalBodyReuse {
                 BoundBodyCache()
             } else {
@@ -1231,7 +1250,10 @@ open class Compilation : IDisposable {
                 if declarations == nil && !WorkBudget.CancellationToken.IsCancellationRequested {
                     declarations = BuildGlobalScope_Locked()
                 }
-                if !isForkCompilation && !sharedWithForks && IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(
+                if !isForkCompilation &&
+                    !sharedWithForks &&
+                    CanReuseBoundStateFor(successor) &&
+                    IncrementalGlobalScopeReuse.TryRepointBodyOnlyEdit(
                     declarations,
                     oldTree,
                     newTree,
@@ -1473,6 +1495,17 @@ open class Compilation : IDisposable {
         newTrees ImmutableArray[SyntaxTree],
         computeDirtyMembers bool = true
     ) {
+        if !CanReuseBoundStateFor(successor) {
+            successor.incrementalReuse = IncrementalReuseReport(
+                IncrementalReuseKind.FullRebind,
+                IncrementalReuseMissReason.OverlayMappingFailed,
+                "Compilation options changed since the base compilation was bound.",
+                changedTreeCount: oldTrees.Length,
+                changedMemberCount: 0,
+                dependentBodyCount: 0
+            )
+            return
+        }
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
         let plan = IncrementalForkPlanner.TryPlan(this, baseScope, oldTrees, newTrees)
         if plan.Succeeded {
@@ -1526,6 +1559,19 @@ open class Compilation : IDisposable {
         explicitBaseProgram BoundProgram? = nil,
         copyPrevOverlay bool = true
     ) {
+        let baseSource = explicitBaseCompilation ?? this
+        if !baseSource.CanReuseBoundStateFor(successor) ||
+            (originCompilation != nil && !originCompilation.CanReuseBoundStateFor(successor)) {
+            successor.incrementalReuse = IncrementalReuseReport(
+                IncrementalReuseKind.FullRebind,
+                IncrementalReuseMissReason.OverlayMappingFailed,
+                "Compilation options changed since the base compilation was bound.",
+                changedTreeCount: 1,
+                changedMemberCount: 0,
+                dependentBodyCount: 0
+            )
+            return
+        }
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
         let plan = IncrementalForkPlanner.TryPlanBodyOnlyFromOrigin(
             originScope,
@@ -2008,6 +2054,18 @@ open class Compilation : IDisposable {
         assemblyName,
         PreprocessorSymbols
     )
+
+    private func CanReuseBoundStateFor(target Compilation) bool {
+        if Volatile.Read[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions) is {} scopeOpts && !scopeOpts.Matches(
+            target
+        ) {
+            return false
+        }
+        if PublishedBoundProgram != nil && !MatchesBoundProgramOptions(target) {
+            return false
+        }
+        return true
+    }
 
     private func MatchesBoundProgramOptions(target Compilation) bool {
         let scopeOpts = Volatile.Read[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions)
