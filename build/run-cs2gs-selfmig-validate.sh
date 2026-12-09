@@ -97,6 +97,8 @@ selfmig_with_corpus_runtime dotnet "$repo_root/out/bin/Release/Cs2Gs.Cli/cs2gs.d
   --manifests "$manifest_run_dir" \
   --config Release \
   --csharp-test-oracle "$shard_out/csharp-tests" \
+  --test-allowlist "$repo_root/tools/cs2gs/selfmig-test-allowlist.json" \
+  --test-name-baseline "$repo_root/tools/cs2gs/selfmig-test-name-baseline.json" \
   "${selfmig_project_filters[@]}" \
   "${app_args[@]}" \
   | tee "$shard_out/validate.log"
