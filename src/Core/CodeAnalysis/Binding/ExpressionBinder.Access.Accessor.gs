@@ -35,6 +35,19 @@ internal partial class ExpressionBinder {
         if syntax.IsNullConditional {
             return BindNullConditionalAccessExpression(syntax)
         }
+        // ADR-0225 D3 (#6452): a leading-dot member access can follow a qualified type or namespace
+        // receiver that ends at the last source token before the cut.
+        let pushed = Diagnostics.PushStandaloneTypeReceiverContinuationIf(
+            CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax)
+        )
+        try {
+            return BindAccessorExpressionCore(syntax)
+        } finally {
+            Diagnostics.PopStandaloneTypeReceiverContinuationIf(pushed)
+        }
+    }
+
+    private func BindAccessorExpressionCore(syntax AccessorExpressionSyntax) BoundExpression {
         var missingQualifiedType SyntaxToken? = nil
         var invalidQualifiedGenericType SyntaxToken? = nil
         var invalidQualifiedGenericExpectedArity = 0
@@ -1033,7 +1046,8 @@ internal partial class ExpressionBinder {
     private func TryResolveUserNestedTypeExpressionCore(
         expr ExpressionSyntax,
         @NotNullWhen(true) out nestedType TypeSymbol?,
-        out failureHandled bool
+        out failureHandled bool,
+        resolvedHeadDef TypeSymbol? = nil
     ) bool {
         nestedType = nil
         failureHandled = false
@@ -1046,8 +1060,13 @@ internal partial class ExpressionBinder {
         } else {
             segments[0].Args.Length
         }
-        if !TryLookupSourceTypeWithImportPrecedence(segments[0].Name, headArity, expr, out var headDef) ||
-            !IsUserAggregateType(headDef) {
+        var headDef = resolvedHeadDef
+        if headDef == nil {
+            if !TryLookupSourceTypeWithImportPrecedence(segments[0].Name, headArity, expr, out headDef) {
+                return false
+            }
+        }
+        if headDef == nil || !IsUserAggregateType(headDef) {
             return false
         }
         let definitions = [segments.Count]TypeSymbol
@@ -1274,6 +1293,19 @@ internal partial class ExpressionBinder {
                     InterfaceSymbol.Construct(ifaceDef, ownArgs, $scope.References!!.MapClrTypeToReferences)
                 } else {
                     ifaceDef
+                }
+                if binderCtx.HasUnclosedEnclosingTypeParameters(nestedType, getCurrentFunction()) {
+                    nestedType = nil
+                    return false
+                }
+                return true
+            }
+            case nestedEnum is EnumSymbol {
+                let enumDef = nestedEnum.Definition ?? nestedEnum
+                nestedType = if !enclosingArgs.IsDefaultOrEmpty {
+                    EnumSymbol.ConstructNested(enumDef, enclosingArgs)
+                } else {
+                    enumDef
                 }
                 if binderCtx.HasUnclosedEnclosingTypeParameters(nestedType, getCurrentFunction()) {
                     nestedType = nil
@@ -2044,12 +2076,417 @@ internal partial class ExpressionBinder {
             isPackage = exactPackage
             return true
         }
-        if $scope.References!!.ContainsNamespace(prefix) {
+        if $scope.References?.ContainsNamespace(prefix) == true {
             isPackage = false
             return true
         }
         isPackage = false
         return false
+    }
+
+    /// ADR-0225 D3 (#6452): tells whether [`syntax`](paramref) ends at the last source token before the
+    /// cut and resolves to an accessible, constraint-valid type, namespace, package, or alias that a
+    /// leading-dot member access can continue on the next line.
+    private func CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax ExpressionSyntax) bool {
+        if !PrefixBindingContext.IsLastTokenBeforeCut(syntax) {
+            return false
+        }
+        switch syntax {
+            case nameSyntax is NameExpressionSyntax {
+                return IsMemberAccessTypeOrNamespaceReceiverName(nameSyntax)
+            }
+            case accessor is AccessorExpressionSyntax when !accessor.IsNullConditional {
+                return IsQualifiedMemberAccessTypeOrNamespaceReceiver(accessor)
+            }
+            case index is IndexExpressionSyntax when !index.IsNullConditional {
+                return ProbeReceiverWithoutErrors(
+                    () -> TryResolveConstructedGenericTypeReceiver(
+                        index,
+                        out var constructedStruct,
+                        out var constructedInterface,
+                        out _
+                    ) &&
+                        IsSourceTypeChainAccessibleForContinuation(
+                        cast[TypeSymbol?](constructedStruct) ?? constructedInterface
+                    ) &&
+                        AreSourceTypeConstraintsSatisfied(
+                        cast[TypeSymbol?](constructedStruct) ?? constructedInterface,
+                        index.Location
+                    )
+                ) ||
+                    ProbeReceiverWithoutErrors(
+                    () -> TryResolveUserNestedTypeExpression(index, out var nestedIndexType, out _) &&
+                        IsSourceTypeChainAccessibleForContinuation(nestedIndexType) &&
+                        AreSourceTypeConstraintsSatisfied(nestedIndexType, index.Location)
+                )
+            }
+            case generic is GenericNameExpressionSyntax {
+                return ProbeReceiverWithoutErrors(
+                    () -> TryResolveConstructedGenericTypeReceiver(
+                        generic,
+                        out var constructedStruct,
+                        out var constructedInterface,
+                        out _
+                    ) &&
+                        IsSourceTypeChainAccessibleForContinuation(
+                        cast[TypeSymbol?](constructedStruct) ?? constructedInterface
+                    ) &&
+                        AreSourceTypeConstraintsSatisfied(
+                        cast[TypeSymbol?](constructedStruct) ?? constructedInterface,
+                        generic.Location
+                    )
+                )
+            }
+            default {
+                return false
+            }
+        }
+    }
+
+    private func ProbeReceiverWithoutErrors(probe() -> bool) bool {
+        let mark = Diagnostics.Count
+        try {
+            return probe() && !Diagnostics.HasErrorSince(mark)
+        } finally {
+            Diagnostics.TruncateTo(mark)
+        }
+    }
+
+    private func IsMemberAccessTypeOrNamespaceReceiverName(syntax NameExpressionSyntax) bool {
+        let name = syntax.IdentifierToken.ValueText
+        if string.IsNullOrEmpty(name) {
+            return false
+        }
+        if binderCtx.TryLookupSourceType(
+            $scope,
+            name,
+            preferredArity: -1,
+            getCurrentFunction(),
+            out var sourceType,
+            out var sourceAmbiguous
+        ) &&
+            !sourceAmbiguous &&
+            IsSourceTypeChainAccessibleForContinuation(sourceType) {
+            return true
+        }
+        if $scope.TryLookupImport(name, out _) {
+            return true
+        }
+        let foundImported = $scope.TryLookupImportedClass(name, declaration: nil, out _, out var importedAmbiguity)
+        if importedAmbiguity != nil {
+            return false
+        }
+        if foundImported || ($scope.References != nil && $scope.HasImportedTypeName(name)) {
+            return true
+        }
+        if binderCtx.CurrentTypeParameters != nil && binderCtx.CurrentTypeParameters!!.ContainsKey(name) {
+            return true
+        }
+        if syntax.IdentifierToken.Text == "bytestring" && binderCtx.CanUseIntrinsicAlias(
+            $scope,
+            syntax.IdentifierToken,
+            getCurrentFunction(),
+            expression: true
+        ) {
+            return true
+        }
+        if TryResolvePredefinedTypeReceiver(name, syntax, out _) {
+            return true
+        }
+        if TryClassifyQualifiedNamespaceOrPackage(name, out _) {
+            return true
+        }
+        return IsContextualBaseKeyword(syntax) && GetEffectiveThisParameter() != nil
+    }
+
+    private func IsQualifiedMemberAccessTypeOrNamespaceReceiver(accessor AccessorExpressionSyntax) bool {
+        if QualifiedAccessStartsWithValue(accessor) {
+            return false
+        }
+        if ProbeReceiverWithoutErrors(() -> TryResolvePackageQualifiedSourceReceiverForContinuation(accessor)) {
+            return true
+        }
+        if accessor.LeftPart is NameExpressionSyntax headName {
+            let head = headName.IdentifierToken.ValueText
+            if $scope.TryLookupImport(head, out var matchedImport) {
+                if $scope.TryResolveType(matchedImport.Target, out var aliasClrType) &&
+                    aliasClrType is {} resolvedAliasClr {
+                    if ProbeReceiverWithoutErrors(
+                        () -> TryResolveNestedTypeFromAccessorLeft(
+                            $scope.CreateImportedClassSymbol(resolvedAliasClr, headName),
+                            accessor.RightPart,
+                            out _,
+                            out _
+                        )
+                    ) {
+                        return true
+                    }
+                }
+                if CanContinueQualifiedClrOrPackagePath(matchedImport.Target, accessor.RightPart) {
+                    return true
+                }
+            }
+            if CanContinueQualifiedClrOrPackagePath(head, accessor.RightPart) {
+                return true
+            }
+            if $scope.TryLookupImportedClass(head, declaration: nil, out var importedHead, out var headAmbiguity) &&
+                headAmbiguity == nil &&
+                importedHead is {} resolvedImportedHead &&
+                ProbeReceiverWithoutErrors(
+                () -> TryResolveNestedTypeFromAccessorLeft(resolvedImportedHead, accessor.RightPart, out _, out _)
+            ) {
+                return true
+            }
+        } else if accessor.LeftPart is (IndexExpressionSyntax or GenericNameExpressionSyntax) &&
+            ProbeReceiverWithoutErrors(
+            () -> TryResolveConstructedGenericTypeReceiver(accessor.LeftPart, out _, out _, out var headImported) &&
+                headImported != nil &&
+                TryResolveNestedTypeFromAccessorLeft(headImported, accessor.RightPart, out _, out _)
+        ) {
+            return true
+        }
+        if ProbeReceiverWithoutErrors(
+            () -> TryResolveQualifiedUserNestedType(accessor, out var nestedSourceType, out _) &&
+                IsSourceTypeChainAccessibleForContinuation(nestedSourceType) &&
+                AreSourceTypeConstraintsSatisfied(nestedSourceType, accessor.Location)
+        ) {
+            return true
+        }
+        return ProbeReceiverWithoutErrors(() -> TryResolveInheritedImportedNestedType(accessor, out _, out _))
+    }
+
+    private func TryResolvePackageQualifiedSourceReceiverForContinuation(accessor AccessorExpressionSyntax) bool {
+        if !TryResolveQualifiedSourceType(accessor, out var remainder, out var sourceType) {
+            return false
+        }
+        if remainder is NameExpressionSyntax {
+            return IsSourceTypeChainAccessibleForContinuation(sourceType)
+        }
+        if remainder is (IndexExpressionSyntax or GenericNameExpressionSyntax) {
+            if ProbeReceiverWithoutErrors(
+                () -> TryResolveConstructedGenericTypeReceiver(
+                    remainder,
+                    out var constructedStruct,
+                    out var constructedInterface,
+                    out _,
+                    out _,
+                    resolvedType: sourceType
+                ) &&
+                    IsSourceTypeChainAccessibleForContinuation(
+                    cast[TypeSymbol?](constructedStruct) ?? constructedInterface
+                ) &&
+                    AreSourceTypeConstraintsSatisfied(
+                    cast[TypeSymbol?](constructedStruct) ?? constructedInterface,
+                    remainder.Location
+                )
+            ) {
+                return true
+            }
+            return ProbeReceiverWithoutErrors(
+                () -> TryResolveUserNestedTypeExpressionCore(
+                    remainder,
+                    out var nestedIndexType,
+                    out _,
+                    resolvedHeadDef: sourceType
+                ) &&
+                    IsSourceTypeChainAccessibleForContinuation(nestedIndexType) &&
+                    AreSourceTypeConstraintsSatisfied(nestedIndexType, remainder.Location)
+            )
+        }
+        if remainder is AccessorExpressionSyntax {
+            return ProbeReceiverWithoutErrors(
+                () -> TryResolveUserNestedTypeExpressionCore(
+                    remainder,
+                    out var nestedType,
+                    out _,
+                    resolvedHeadDef: sourceType
+                ) &&
+                    IsSourceTypeChainAccessibleForContinuation(nestedType) &&
+                    AreSourceTypeConstraintsSatisfied(nestedType, remainder.Location)
+            )
+        }
+        return false
+    }
+
+    private func CanContinueQualifiedClrOrPackagePath(startPath string, rightPart ExpressionSyntax) bool {
+        // Reuse the CLR type-path walker and nested-CLR resolver so constructed generic segments
+        // (`glib.Outer[int32].Color`, `System.Environment.SpecialFolder`) enforce constraints and
+        // visibility through the same code paths as ordinary member access (#6452).
+        if ProbeReceiverWithoutErrors(
+            () -> {
+                var remaining = rightPart
+                if !TryWalkQualifiedClrTypePath(startPath, &remaining, out var resolvedClr) {
+                    return false
+                }
+                if object.ReferenceEquals(resolvedClr.Declaration, remaining) {
+                    return true
+                }
+                return TryResolveNestedTypeFromAccessorLeft(resolvedClr, remaining, out _, out _)
+            }
+        ) {
+            return true
+        }
+        let segments = List[string]()
+        if !TryFlattenQualifiedTailSegments(
+            rightPart,
+            segments,
+            out var trailingGenericSegment,
+            out var trailingArity
+        ) ||
+            segments.Count == 0 {
+            return false
+        }
+        var fullPath = startPath
+        for segment in segments {
+            fullPath = fullPath + "." + segment
+        }
+        if trailingArity < 0 && TryClassifyQualifiedNamespaceOrPackage(fullPath, out _) {
+            return true
+        }
+        if trailingGenericSegment is {} genericSegment && trailingArity > 0 {
+            let openName = fullPath + "`" + trailingArity.ToString()
+            if $scope.TryResolveType(openName, out var openClrType) && openClrType is {} resolvedOpenClr {
+                return ProbeReceiverWithoutErrors(
+                    () -> TryBindGenericImportSegmentTypeArguments(
+                        genericSegment,
+                        trailingArity,
+                        out var clrTypeArgs
+                    ) &&
+                        TryCloseImportedGenericTypeReceiver(resolvedOpenClr, clrTypeArgs, genericSegment, out _, out _)
+                )
+            }
+            return false
+        }
+        return $scope.TryResolveType(fullPath, out _) ||
+            (
+            $scope.References?.HasTypeNameAtAnyArity(
+                fullPath,
+                $scope.ConsumerAssemblyName,
+                $scope.HasExplicitConsumerAssemblyName
+            ) == true
+        )
+    }
+
+    private func TryFlattenQualifiedTailSegments(
+        tail ExpressionSyntax,
+        segments List[string],
+        out trailingGenericSegment ExpressionSyntax?,
+        out trailingArity int32
+    ) bool {
+        trailingGenericSegment = nil
+        trailingArity = -1
+        var current ExpressionSyntax = tail
+        while current is AccessorExpressionSyntax step {
+            if step.IsNullConditional || step.LeftPart is not NameExpressionSyntax leftName {
+                return false
+            }
+            segments.Add(leftName.IdentifierToken.ValueText)
+            current = step.RightPart
+        }
+        if current is NameExpressionSyntax tailName {
+            segments.Add(tailName.IdentifierToken.ValueText)
+            return true
+        }
+        if (current is IndexExpressionSyntax or GenericNameExpressionSyntax) &&
+            TryGetGenericSegmentNameAndArity(current, out var genericIdent, out var arity) {
+            segments.Add(genericIdent.ValueText)
+            trailingGenericSegment = current
+            trailingArity = arity
+            return true
+        }
+        return false
+    }
+
+    private func AreSourceTypeConstraintsSatisfied(type TypeSymbol?, location TextLocation) bool {
+        if type is InterfaceSymbol iface {
+            let ifaceDef = iface.Definition ?? iface
+            return !CheckNestedInterfaceConstraints(
+                ifaceDef,
+                iface.EnclosingTypeArguments,
+                iface.TypeArguments,
+                location
+            )
+        }
+        if type is EnumSymbol enumSym {
+            let enumDef = enumSym.Definition ?? enumSym
+            let enumEnclosingParams = StructSymbol.CollectEnclosingTypeParameters(enumDef)
+            if !enumEnclosingParams.IsDefaultOrEmpty &&
+                !enumSym.EnclosingTypeArguments.IsDefaultOrEmpty &&
+                enumEnclosingParams.Length == enumSym.EnclosingTypeArguments.Length {
+                return !Binder.CheckUserGenericTypeClauseConstraints(
+                    $scope,
+                    Diagnostics,
+                    enumEnclosingParams,
+                    enumSym.EnclosingTypeArguments,
+                    location
+                )
+            }
+            return true
+        }
+        if type is not StructSymbol s {
+            return true
+        }
+        let def = s.Definition ?? s
+        let enclosingParams = StructSymbol.CollectEnclosingTypeParameters(def)
+        let ownParams = def.DeclaredTypeParameters
+        let hasEnclosing = !enclosingParams.IsDefaultOrEmpty &&
+            !s.EnclosingTypeArguments.IsDefaultOrEmpty &&
+            enclosingParams.Length == s.EnclosingTypeArguments.Length
+        let hasOwn = !ownParams.IsDefaultOrEmpty &&
+            !s.TypeArguments.IsDefaultOrEmpty &&
+            ownParams.Length == s.TypeArguments.Length
+        if !hasEnclosing && !hasOwn {
+            return true
+        }
+        let (checkParams, checkArgs) = if hasEnclosing && hasOwn {
+            (enclosingParams.AddRange(ownParams), s.EnclosingTypeArguments.AddRange(s.TypeArguments))
+        } else if hasEnclosing {
+            (enclosingParams, s.EnclosingTypeArguments)
+        } else {
+            (ownParams, s.TypeArguments)
+        }
+        return !Binder.CheckUserGenericTypeClauseConstraints($scope, Diagnostics, checkParams, checkArgs, location)
+    }
+
+    private func IsSourceTypeChainAccessibleForContinuation(type TypeSymbol?) bool {
+        var current = type
+        while current != nil {
+            switch current {
+                case iface is InterfaceSymbol {
+                    let ifaceDef = iface.Definition ?? iface
+                    if !IsNestedInterfaceAccessible(ifaceDef) {
+                        return false
+                    }
+                    current = ifaceDef.ContainingType
+                }
+                case structure is StructSymbol {
+                    let structDef = structure.Definition ?? structure
+                    if structDef.ContainingType != nil && !AccessibilityChecker.IsAccessible(
+                        structDef.Accessibility,
+                        structDef.ContainingType,
+                        getCurrentFunction()
+                    ) {
+                        return false
+                    }
+                    current = structDef.ContainingType
+                }
+                case enumSym is EnumSymbol {
+                    let enumDef = enumSym.Definition ?? enumSym
+                    if enumDef.ContainingType != nil && !AccessibilityChecker.IsAccessible(
+                        enumDef.Accessibility,
+                        enumDef.ContainingType,
+                        getCurrentFunction()
+                    ) {
+                        return false
+                    }
+                    current = enumDef.ContainingType
+                }
+                default {
+                    return true
+                }
+            }
+        }
+        return true
     }
 
     /// Issue #2209: binds the type-argument(s) of a generic-instantiation

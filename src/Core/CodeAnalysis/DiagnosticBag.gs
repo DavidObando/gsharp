@@ -633,7 +633,11 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         // ADR-0225: the binder states the premise when it reports, so the finality is fixed at
         // creation. A copy after Add would break the reference identity that the bag tracks.
         let stack List[PrefixPremise]? = premises
-        if stack != nil && stack.Count > 0 {
+        if standaloneTypeReceiverDepth > 0 && IsStandaloneTypeReceiverDiagnostic(descriptor) {
+            Add(
+                created.WithPrefixFinality(PrefixPremise.RestOfStatement.Finality, PrefixPremise.RestOfStatement.Reason)
+            )
+        } else if stack != nil && stack.Count > 0 {
             let premise PrefixPremise = stack[stack.Count - 1]
             Add(created.WithPrefixFinality(premise.Finality, premise.Reason))
         } else if callFrames is {Count: > 0} && ArgumentPremise(location) is {} argumentPremise {
@@ -859,6 +863,36 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         premises!!.RemoveAt(premises!!.Count - 1)
     }
 
+    // ADR-0225 D3 (#6452): nesting depth of a standalone type, namespace, or alias receiver at the
+    // last source token before the cut. Only standalone-value receiver errors receive `RestOfStatement`;
+    // unrelated diagnostics such as `@Obsolete` warnings (GS0204), accessibility errors (GS0472),
+    // ambiguity (GS0547), or constraint violations (GS0152) keep their own finality.
+    private var standaloneTypeReceiverDepth int32
+
+    internal func PushStandaloneTypeReceiverContinuationIf(holds bool) bool {
+        if holds {
+            standaloneTypeReceiverDepth++
+        }
+        return holds
+    }
+
+    internal func PopStandaloneTypeReceiverContinuationIf(pushed bool) {
+        if pushed {
+            standaloneTypeReceiverDepth--
+        }
+    }
+
+    private func IsStandaloneTypeReceiverDiagnostic(descriptor DiagnosticDescriptor) bool ->
+    object.ReferenceEquals(descriptor, DiagnosticDescriptors.UndefinedVariable) || object.ReferenceEquals(
+        descriptor,
+        DiagnosticDescriptors.NotAVariable
+    ) ||
+        object.ReferenceEquals(descriptor, DiagnosticDescriptors.UnableToFindType) || object.ReferenceEquals(
+        descriptor,
+        DiagnosticDescriptors.UnableToFindMember
+    ) ||
+        object.ReferenceEquals(descriptor, DiagnosticDescriptors.ExpressionMustHaveValue)
+
     // ADR-0225: a report for a failed lookup. A premise of the binder wins. Otherwise the open
     // declarations at the cut decide whether a later declaration can declare the name.
     private func ReportFailedLookup(
@@ -876,7 +910,10 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         messageArguments ...object?
     ) {
         let stack List[PrefixPremise]? = premises
-        let premise PrefixPremise? = if stack == nil || stack.Count == 0 {
+        let premise PrefixPremise? = if standaloneTypeReceiverDepth > 0 &&
+            IsStandaloneTypeReceiverDiagnostic(descriptor) {
+            PrefixPremise.RestOfStatement
+        } else if stack == nil || stack.Count == 0 {
             PrefixBindingContext.ClassifyFailedLookup(location, kind)
         } else {
             default(PrefixPremise?)
