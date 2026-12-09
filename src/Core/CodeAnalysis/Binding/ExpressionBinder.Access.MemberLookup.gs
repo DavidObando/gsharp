@@ -5207,12 +5207,16 @@ internal partial class ExpressionBinder {
                 fromDerivedType: allowProtectedConcrete
             ) {
                 let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-                let reuseTarget = TryGetNonNegativeConstantFromEndIndex(indexValue, out _) &&
-                    CanReuseCountedIndexReceiverWithoutSpill(target, allowCountedClr: true)
+                let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
+                let reuseTarget = !object.ReferenceEquals(nativeTarget, target) ||
+                    (
+                    TryGetNonNegativeConstantFromEndIndex(indexValue, out _) &&
+                        CanReuseCountedIndexReceiverWithoutSpill(target, allowCountedClr: true)
+                )
                 let srcRef BoundExpression = if reuseTarget {
-                    target
+                    nativeTarget
                 } else {
-                    let srcLocal = DeclareRangeTemp("src", target.Type, target, statements)
+                    let srcLocal = DeclareRangeTemp("src", nativeTarget.Type, nativeTarget, statements)
                     BoundVariableExpression(nil, srcLocal)
                 }
                 if !TryBuildCountedReceiverLength(
@@ -5325,8 +5329,8 @@ internal partial class ExpressionBinder {
     ) BoundExpression {
         var target = target
         var hasNarrowedTarget = hasNarrowedTarget
-        let liveWriteTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
-        let useLiveWriteTarget = hasNarrowedTarget || !object.ReferenceEquals(liveWriteTarget, target)
+        var liveWriteTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
+        var useLiveWriteTarget = hasNarrowedTarget || !object.ReferenceEquals(liveWriteTarget, target)
         let statements = ImmutableArray.CreateBuilder[BoundStatement]()
         let element TypeSymbol? = GetArraySliceElementType(targetType)
         if element != nil {
@@ -5397,7 +5401,6 @@ internal partial class ExpressionBinder {
                     userIndexer.Parameters[0],
                     1
                 )
-                let value = bindValue(refElementType)
                 if !CheckUserIndexerAccessibility(
                     userIndexer,
                     requireGetter: true,
@@ -5413,6 +5416,8 @@ internal partial class ExpressionBinder {
                     ImmutableArray.Create(convertedIndex),
                     refElementType
                 )
+                ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
+                let value = bindValue(refElementType)
                 return BoundIndirectAssignmentExpression(
                     nil,
                     BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
@@ -5476,9 +5481,11 @@ internal partial class ExpressionBinder {
                         let srcLocal = DeclareRangeTemp("src", targetType, target, statements)
                         target = BoundVariableExpression(nil, srcLocal)
                         hasNarrowedTarget = true
+                        liveWriteTarget = target
+                        useLiveWriteTarget = true
                     }
                     if !TryBuildCountedReceiverLength(
-                        target,
+                        liveWriteTarget,
                         lengthMember,
                         diagnosticLocation,
                         indexSyntax,
@@ -5498,7 +5505,7 @@ internal partial class ExpressionBinder {
                     out var intView
                 ) {
                     let offsetLocal = DeclareRangeTemp("offset", TypeSymbol.Int32, offsetExpr, statements)
-                    let userTarget = ViewIndexerReceiver(target, intView, diagnosticLocation)
+                    let userTarget = ViewIndexerReceiver(liveWriteTarget, intView, diagnosticLocation)
                     let intParameterType = SubstituteIndexerType(userIntIndexer.Parameters[0].Type, intSubstitution)
                     let convertedOffset = conversions.BindCallArgumentWithRefKind(
                         diagnosticLocation,
@@ -5546,7 +5553,6 @@ internal partial class ExpressionBinder {
                             return BoundErrorExpression(nil)
                         }
                         let refElementType = SubstituteIndexerType(refIntGetter.Type, intSubstitution)
-                        let value = bindValue(refElementType)
                         if !CheckUserIndexerAccessibility(
                             userIntIndexer,
                             requireGetter: true,
@@ -5562,6 +5568,8 @@ internal partial class ExpressionBinder {
                             ImmutableArray.Create(convertedOffset),
                             refElementType
                         )
+                        ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
+                        let value = bindValue(refElementType)
                         let assignment = BoundIndirectAssignmentExpression(
                             nil,
                             BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
@@ -6144,7 +6152,6 @@ internal partial class ExpressionBinder {
                         1
                     )
                     ApplySubExpressionNarrowingEffects(indexSyntax, convertedIndex)
-                    let refValue = bindValue(refElementType)
                     if !CheckUserIndexerAccessibility(
                         userIndexer,
                         requireGetter: true,
@@ -6161,6 +6168,8 @@ internal partial class ExpressionBinder {
                         TrailingIndexerDefaults(userIndexer, 1, writeSubstitution).Insert(0, convertedIndex),
                         refElementType
                     )
+                    ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
+                    let refValue = bindValue(refElementType)
                     result = BoundIndirectAssignmentExpression(
                         nil,
                         BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
@@ -6252,25 +6261,31 @@ internal partial class ExpressionBinder {
                                 }
                             )
                         }
-                        let refValue = bindValue(pointeeType)
-                        result = if useLiveExpressionTarget {
-                            BoundClrIndexAssignmentExpression.WithExpressionTarget(
-                                nil,
-                                liveWriteTarget,
-                                idxProp!!,
-                                convertedIdxArgs,
-                                refValue,
-                                pointeeType
-                            )
+                        let refElementType = if resolvedElementType is ByRefTypeSymbol {
+                            resolvedElementType
                         } else {
-                            BoundClrIndexAssignmentExpression(
-                                nil,
-                                variable,
-                                idxProp!!,
-                                convertedIdxArgs,
-                                refValue,
-                                pointeeType
-                            )
+                            ByRefTypeSymbol.Get(pointeeType)
+                        }
+                        let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+                        let capturedTarget = CaptureUserIndexerWriteReceiver(
+                            liveWriteTarget,
+                            statements,
+                            alreadyCaptured: capturedReceiverAddress != nil
+                        )
+                        let refReadExpr = BoundClrIndexExpression(
+                            nil,
+                            capturedTarget,
+                            idxProp!!,
+                            convertedIdxArgs,
+                            refElementType
+                        )
+                        ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refReadExpr)
+                        let refValue = bindValue(pointeeType)
+                        let assign = BoundIndirectAssignmentExpression(nil, refReadExpr, refValue)
+                        result = if statements.Count > 0 {
+                            BoundBlockExpression(nil, statements.ToImmutable(), assign)
+                        } else {
+                            assign
                         }
                         return true
                     }
@@ -7570,7 +7585,6 @@ internal partial class ExpressionBinder {
                         statements,
                         alreadyCaptured: capturedReceiverAddress != nil
                     )
-                    let refValue = bindValue(refElementType)
                     let refGetCall = BoundUserInstanceCallExpression(
                         nil,
                         capturedTarget,
@@ -7580,6 +7594,8 @@ internal partial class ExpressionBinder {
                         tp,
                         constrainedOwner
                     )
+                    ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
+                    let refValue = bindValue(refElementType)
                     let assign = BoundIndirectAssignmentExpression(
                         nil,
                         BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
@@ -7670,6 +7686,7 @@ internal partial class ExpressionBinder {
                     tp,
                     idxOwner
                 )
+                ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refReadExpr)
                 let refValue = bindValue(pointeeType)
                 let assign = BoundIndirectAssignmentExpression(nil, refReadExpr, refValue)
                 result = if statements.Count > 0 {
@@ -7814,7 +7831,6 @@ internal partial class ExpressionBinder {
                             alreadyCaptured: capturedReceiverAddress != nil
                         )
                         let convertedOffset = BuildOffset(capturedTarget)
-                        let refValue = bindValue(refElementType)
                         let refGetCall = BoundUserInstanceCallExpression(
                             nil,
                             capturedTarget,
@@ -7824,6 +7840,8 @@ internal partial class ExpressionBinder {
                             tp,
                             constrainedOwner
                         )
+                        ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
+                        let refValue = bindValue(refElementType)
                         result = BoundBlockExpression(
                             nil,
                             statements.ToImmutable(),
@@ -7923,6 +7941,7 @@ internal partial class ExpressionBinder {
                         tp,
                         idxOwner
                     )
+                    ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refReadExpr)
                     let refValue = bindValue(pointeeType)
                     result = BoundBlockExpression(
                         nil,
@@ -8898,7 +8917,6 @@ internal partial class ExpressionBinder {
                 if applyNarrowingToArgs {
                     ApplySubExpressionNarrowingEffects(indexSyntax, convertedIndex)
                 }
-                let refValue = bindValue(refElementType)
                 if !CheckUserIndexerAccessibility(
                     userIndexer,
                     requireGetter: true,
@@ -8922,6 +8940,8 @@ internal partial class ExpressionBinder {
                     tpIndexTarget,
                     constrainedOwner
                 )
+                ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
+                let refValue = bindValue(refElementType)
                 let assign = BoundIndirectAssignmentExpression(
                     nil,
                     BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
@@ -9080,6 +9100,7 @@ internal partial class ExpressionBinder {
                     tpIndexTarget,
                     declaringOwner
                 )
+                ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refReadExpr)
                 let refValue = bindValue(pointeeType)
                 let assign = BoundIndirectAssignmentExpression(nil, refReadExpr, refValue)
                 result = if statements.Count > 0 {

@@ -1716,6 +1716,191 @@ func Probe[XClass class, XStruct struct](a GsBox19[XClass], b GsBox19[XStruct]) 
         }
     }
 
+    @Fact
+    func Issue6388_R20_LookupMembers_ProvisionalBindings_NewConstraint_TpNullabilityAndBounds_SelfRef_AndSealedContra() {
+        let dir = CreateWorkDir("r20_provisional_bounds")
+        try {
+            let libSrc = `#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+
+namespace ExtR20Meta;
+
+public interface IPair20<A, B> { }
+public interface IBox20<A> { }
+public interface ICons20<in A> { }
+
+public sealed class NoDefault20 { public NoDefault20(int x) { } }
+public sealed class HasDefault20 { public HasDefault20() { } }
+
+public sealed class SelfSeq20 : IEnumerable<SelfSeq20>
+{
+    public IEnumerator<SelfSeq20> GetEnumerator() { yield break; }
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
+public sealed class MultiPair20 : IPair20<string, string?>, IPair20<int, int> { }
+public sealed class ClrStrCons20 : ICons20<string> { }
+public sealed class ClrObjCons20 : ICons20<object> { }
+
+public static class R20MetaExt
+{
+    // 1. Repeated open U in IPair20<U, U> requires consistent invariant binding per projection.
+    extension<T, U>(T p) where T : IPair20<U, U>
+    {
+        public U this[U key] => key;
+    }
+
+    // 2. Open U : new() requires accessible parameterless constructor.
+    extension<T, U>(T b) where T : IBox20<U> where U : new()
+    {
+        public U this[U key, int a] => key;
+    }
+
+    // 3. Open U : class (non-null) rejects X : class?; U : Exception rejects X : Stream.
+    extension<T, U>(T b) where T : IBox20<U> where U : class
+    {
+        public U this[U key, int a, int b2] => key;
+    }
+    extension<T, U>(T b) where T : IBox20<U> where U : Exception
+    {
+        public U this[U key, int a, int b2, int c] => key;
+    }
+
+    // 4. Self-referential U : IEnumerable<U> rejects int, accepts SelfSeq20.
+    extension<T, U>(T b) where T : IBox20<U> where U : IEnumerable<U>
+    {
+        public U this[U key, int a, int b2, int c, int d] => key;
+    }
+
+    // 5. Sealed contravariant ICons20<string> rejects U : IDisposable, accepts U : IComparable<string>.
+    extension<T, U>(T c) where T : ICons20<U> where U : IDisposable
+    {
+        public U this[U key, int a, int b2, int c2, int d, int e] => key;
+    }
+    extension<T, U>(T c) where T : ICons20<U> where U : IComparable<string>
+    {
+        public U this[U key, int a, int b2, int c2, int d, int e, int f] => key;
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR20Meta", libSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            const source = `package main
+import System
+import ExtR20Meta
+
+class GsBox20[A] : IBox20[A] { }
+
+func Probe[XNullClass class?, XNoNew class, XHasNew class init()](
+    n GsBox20[XNullClass],
+    noNew GsBox20[XNoNew],
+    hasNew GsBox20[XHasNew]
+) {
+    let _ = n
+    let _ = noNew
+    let _ = hasNew
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "Meta20.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("let _ = n", StringComparison.Ordinal)
+
+            let LookupCount = func (sym TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ResolveSym = func (name string) TypeSymbol {
+                Assert.True(resolver.TryResolveType(name, out var t))
+                return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
+            }
+
+            Assert.True(resolver.TryResolveType("ExtR20Meta.IPair20`2", out var openPair20))
+            Assert.True(resolver.TryResolveType("ExtR20Meta.IBox20`1", out var openBox20))
+            Assert.True(resolver.TryResolveType("ExtR20Meta.NoDefault20", out var noDefClr))
+            Assert.True(resolver.TryResolveType("ExtR20Meta.HasDefault20", out var hasDefClr))
+            Assert.True(resolver.TryResolveType("ExtR20Meta.SelfSeq20", out var selfSeqClr))
+            let strClr = resolver.GetCoreType("System.String")
+            let intClr = resolver.GetCoreType("System.Int32")
+
+            // 1. IPair20<U, U>: rejects IPair20<string, string?>, accepts IPair20<string, string> & MultiPair20.
+            let pairMismatch = ImportedTypeSymbol.GetConstructed(
+                openPair20.MakeGenericType([]Type{strClr, strClr}),
+                openPair20,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, NullableTypeSymbol.Get(TypeSymbol.String))
+            )
+            let pairMatch = ImportedTypeSymbol.GetConstructed(
+                openPair20.MakeGenericType([]Type{strClr, strClr}),
+                openPair20,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.String)
+            )
+            Assert.Equal(0, LookupCount(pairMismatch, 1))
+            Assert.Equal(1, LookupCount(pairMatch, 1))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR20Meta.MultiPair20"), 1))
+
+            // 2. U : new(): rejects NoDefault20, accepts HasDefault20.
+            let boxNoDef = ImportedTypeSymbol.GetConstructed(
+                openBox20.MakeGenericType([]Type{noDefClr}),
+                openBox20,
+                ImmutableArray.Create[TypeSymbol](
+                    ImportedTypeSymbol.GetWithoutNullability(noDefClr, NullabilityFreeReason.TypeStructure)
+                )
+            )
+            let boxHasDef = ImportedTypeSymbol.GetConstructed(
+                openBox20.MakeGenericType([]Type{hasDefClr}),
+                openBox20,
+                ImmutableArray.Create[TypeSymbol](
+                    ImportedTypeSymbol.GetWithoutNullability(hasDefClr, NullabilityFreeReason.TypeStructure)
+                )
+            )
+            Assert.Equal(0, LookupCount(boxNoDef, 2))
+            Assert.Equal(1, LookupCount(boxHasDef, 2))
+
+            // 3. Symbolic TypeParameterSymbol nullability & new() constraint: XNullClass vs U : class (0),
+            // XNoNew vs U : class (1) and U : new() (0), XHasNew vs U : new() (1).
+            let nParam = Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, "n")))
+            let noNewParam = Assert.IsAssignableFrom[ParameterSymbol](
+                Assert.Single(model.LookupSymbols(offset, "noNew"))
+            )
+            let hasNewParam = Assert.IsAssignableFrom[ParameterSymbol](
+                Assert.Single(model.LookupSymbols(offset, "hasNew"))
+            )
+            Assert.Equal(0, LookupCount(nParam.Type, 3))
+            Assert.Equal(1, LookupCount(noNewParam.Type, 3))
+            Assert.Equal(0, LookupCount(noNewParam.Type, 2))
+            Assert.Equal(1, LookupCount(hasNewParam.Type, 2))
+
+            // 4. Self-referential U : IEnumerable<U>: rejects int32, accepts SelfSeq20.
+            let boxInt = ImportedTypeSymbol.GetConstructed(
+                openBox20.MakeGenericType([]Type{intClr}),
+                openBox20,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+            )
+            let boxSelfSeq = ImportedTypeSymbol.GetConstructed(
+                openBox20.MakeGenericType([]Type{selfSeqClr}),
+                openBox20,
+                ImmutableArray.Create[TypeSymbol](
+                    ImportedTypeSymbol.GetWithoutNullability(selfSeqClr, NullabilityFreeReason.TypeStructure)
+                )
+            )
+            Assert.Equal(0, LookupCount(boxInt, 5))
+            Assert.Equal(1, LookupCount(boxSelfSeq, 5))
+
+            // 5. Sealed contravariant ICons20<string>: rejects U : IDisposable, accepts U : IComparable<string>;
+            // unsealed ICons20<object> accepts U : IDisposable.
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR20Meta.ClrStrCons20"), 6))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR20Meta.ClrObjCons20"), 6))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR20Meta.ClrStrCons20"), 7))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

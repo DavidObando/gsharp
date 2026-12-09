@@ -6911,6 +6911,227 @@ func Main() { }
         }
     }
 
+    @Fact
+    func Issue6388_R20_SetterlessClrRefOrder_CountedSwapReceiver_AndCountedMutStructCompound_ExecuteAndVerify() {
+        let dir = CreateWorkDir("r20_polish_exec")
+        try {
+            let libSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR20Exec;
+
+public sealed class RefOrderBox20
+{
+    public readonly List<string> Log = new();
+    private int _slot;
+    public int Value => _slot;
+    public ref int this[object key]
+    {
+        get
+        {
+            Log.Add("get");
+            return ref _slot;
+        }
+    }
+}
+
+public sealed class CountedSwap20
+{
+    private readonly int[] _items;
+    public CountedSwap20(int v) { _items = new[] { v }; }
+    public int Length => _items.Length;
+    public int this[int i]
+    {
+        get => _items[i];
+        set => _items[i] = value;
+    }
+}
+
+public struct MutCountedStruct20
+{
+    public int GetCalls;
+    public int Val;
+    public MutCountedStruct20(int v) { GetCalls = 0; Val = v; }
+    public int Length => 1;
+    public int this[int i]
+    {
+        get { GetCalls++; return Val; }
+        set { Val = value; }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR20Exec", libSrc, nullable: true)
+
+            let gsSrc = `package main
+import System
+import ExtR20Exec
+
+func RecordRhs(box RefOrderBox20) int32 {
+    box.Log.Add("rhs")
+    return 77
+}
+
+func SwapAndReturn(ref target CountedSwap20, replacement CountedSwap20) Index {
+    target = replacement
+    return ^1
+}
+
+func Main() {
+    // 1. Setter-less CLR ref-return write evaluates getter BEFORE RHS.
+    let rb = RefOrderBox20()
+    rb[^1] = RecordRhs(rb)
+    Console.WriteLine("order:" + string.Join(",", rb.Log) + ":" + rb.Value.ToString())
+
+    // 2. Counted write captures receiver before evaluating index (index swapping variable writes to original).
+    let orig = CountedSwap20(1)
+    let repl = CountedSwap20(2)
+    var cur = orig
+    cur[SwapAndReturn(ref cur, repl)] = 99
+    Console.WriteLine("swap:" + orig[0].ToString() + ":" + repl[0].ToString())
+
+    // 3. Counted mutable struct compound assignment preserves getter mutations on live storage.
+    var ms = MutCountedStruct20(10)
+    ms[^1] += 5
+    Console.WriteLine("mut:" + ms.GetCalls.ToString() + ":" + ms.Val.ToString())
+}
+`
+            let appPath = Path.Combine(dir, "App.dll")
+            let log = Compile(dir, "App.gs", gsSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(appPath), "R20 polish execution test must compile:\n" + log)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"order:get,rhs:77", "swap:99:2", "mut:1:15"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R20_RefReturnIndexerGetterNarrowingInvalidation_ReportsDiagnostic() {
+        let dir = CreateWorkDir("r20_refget_narrow")
+        try {
+            let libSrc = `#nullable enable
+using System;
+
+namespace ExtR20RefNarrow;
+
+public interface IClrRefIdx20 { ref int this[Index i] { get; } }
+public interface IClrRefObj20 { ref int this[object k] { get; } }
+public sealed class ClrRefObjBox20 : IClrRefObj20
+{
+    private int _v;
+    public ref int this[object k] => ref _v;
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR20RefNarrow", libSrc, nullable: true)
+
+            let ExpectFail = func (tag string, src string, extraRef string?) {
+                let outDll = Path.Combine(dir, tag + ".dll")
+                let log = if extraRef != nil {
+                    Compile(dir, tag + ".gs", src, outDll, "/target:exe", "/reference:" + extraRef)
+                } else {
+                    Compile(dir, tag + ".gs", src, outDll, "/target:exe")
+                }
+                Assert.False(File.Exists(outDll), tag + " must reject stale non-null proof after ref getter:\n" + log)
+                Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+                Assert.Contains("GS0158", log, StringComparison.Ordinal)
+                Assert.Contains("may be nil", log, StringComparison.Ordinal)
+            }
+
+            // 1. Direct source ref-return fallback (`this[object]`) invalidates `state.Text != nil`.
+            ExpectFail("direct_src_ref", `package main
+import System
+class State20 { let Text string? = "hi" }
+class SrcRefObjBox20 {
+    private let arr []int32 = []int32{0}
+    prop this[k object] ref int32 { get -> ref this.arr[0] }
+}
+func Write(box SrcRefObjBox20, state State20) {
+    if state.Text != nil {
+        box[^1] = state.Text.Length
+    }
+}
+func Main() { }
+`, nil)
+
+            // 2. Direct CLR ref-return fallback (`this[object]`) invalidates `state.Text != nil`.
+            ExpectFail("direct_clr_ref", `package main
+import System
+import ExtR20RefNarrow
+class State20 { let Text string? = "hi" }
+func Write(box ClrRefObjBox20, state State20) {
+    if state.Text != nil {
+        box[^1] = state.Text.Length
+    }
+}
+func Main() { }
+`, libPath)
+
+            // 3. Constrained exact source ref-return (`T : SrcRefIdx20`) invalidates `state.Text != nil`.
+            ExpectFail("constrained_exact_src_ref", `package main
+import System
+class State20 { let Text string? = "hi" }
+open class SrcRefIdx20 {
+    private let arr []int32 = []int32{0}
+    prop this[i Index] ref int32 { get -> ref this.arr[0] }
+}
+func Write[T SrcRefIdx20](box T, state State20) {
+    if state.Text != nil {
+        box[^1] = state.Text.Length
+    }
+}
+func Main() { }
+`, nil)
+
+            // 4. Constrained exact CLR ref-return (`T : IClrRefIdx20`) invalidates `state.Text != nil`.
+            ExpectFail("constrained_exact_clr_ref", `package main
+import System
+import ExtR20RefNarrow
+class State20 { let Text string? = "hi" }
+func Write[T IClrRefIdx20](box T, state State20) {
+    if state.Text != nil {
+        box[^1] = state.Text.Length
+    }
+}
+func Main() { }
+`, libPath)
+
+            // 5. Constrained fallback source ref-return (`T : SrcRefObj20`) invalidates `state.Text != nil`.
+            ExpectFail("constrained_fallback_src_ref", `package main
+import System
+class State20 { let Text string? = "hi" }
+open class SrcRefObj20 {
+    private let arr []int32 = []int32{0}
+    prop this[k object] ref int32 { get -> ref this.arr[0] }
+}
+func Write[T SrcRefObj20](box T, state State20) {
+    if state.Text != nil {
+        box[^1] = state.Text.Length
+    }
+}
+func Main() { }
+`, nil)
+
+            // 6. Constrained fallback CLR ref-return (`T : IClrRefObj20`) invalidates `state.Text != nil`.
+            ExpectFail("constrained_fallback_clr_ref", `package main
+import System
+import ExtR20RefNarrow
+class State20 { let Text string? = "hi" }
+func Write[T IClrRefObj20](box T, state State20) {
+    if state.Text != nil {
+        box[^1] = state.Text.Length
+    }
+}
+func Main() { }
+`, libPath)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()
