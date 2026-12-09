@@ -631,11 +631,17 @@ class InterpolatedStringHandlerInfo {
             }
         }
 
-        private func IsClrReferenceVarianceConvertible(target Type, source Type) bool {
+        internal func IsClrReferenceVarianceConvertible(target Type, source Type) bool {
             if ClrTypeUtilities.AreSame(target, source) {
                 return true
             }
-            if ClrTypeUtilities.SafeIsValueType(source) || ClrTypeUtilities.SafeIsValueType(target) {
+            if source.IsPointer ||
+                target.IsPointer ||
+                source.IsByRef ||
+                target.IsByRef ||
+                source.IsFunctionPointer ||
+                target.IsFunctionPointer ||
+                ClrTypeUtilities.SafeIsValueType(source) || ClrTypeUtilities.SafeIsValueType(target) {
                 return false
             }
             if string.Equals(target.FullName, "System.Object", StringComparison.Ordinal) {
@@ -643,7 +649,7 @@ class InterpolatedStringHandlerInfo {
             }
             if source.IsArray && target.IsArray {
                 return source.GetArrayRank() == target.GetArrayRank() &&
-                    source.IsSZArray == target.IsSZArray &&
+                    (source.IsSZArray == target.IsSZArray || (source.IsSZArray && target.GetArrayRank() == 1)) &&
                     source.GetElementType() is {} srcElem && target.GetElementType() is {} dstElem &&
                     IsClrReferenceVarianceConvertible(dstElem, srcElem)
             }

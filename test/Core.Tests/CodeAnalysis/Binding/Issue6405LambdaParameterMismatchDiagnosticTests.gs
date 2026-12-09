@@ -2809,6 +2809,107 @@ func Main() {
         }
     }
 
+    @Fact
+    func InterpolatedStringHandler_FuncObjectArrayForwardedToFuncPointerArray_IsRejected() {
+        const csSource = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace R28PointerArrayVariance6405 {
+    [InterpolatedStringHandler]
+    public unsafe ref struct FuncIntPtrArrayHandler {
+        public FuncIntPtrArrayHandler(int literalLength, int formattedCount, Func<int*[], int> f) { }
+        public void AppendLiteral(string s) { }
+        public void AppendFormatted(int value) { }
+    }
+
+    public static class PtrHandlerHost {
+        public static int UsePtr(
+            Func<object[], int> f,
+            [InterpolatedStringHandlerArgument("f")] FuncIntPtrArrayHandler h
+        ) => 0;
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R28PointerArrayVariance6405", allowUnsafe: true)
+        const gsSource = `import System
+import R28PointerArrayVariance6405
+
+func Main() {
+    let f Func[[]object, int32] = (arr []object) -> arr.Length
+    let _ = PtrHandlerHost.UsePtr(f, "n=${1}")
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r28_pointer_array_handler.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.NotEmpty(errors)
+    }
+
+    @Fact
+    func InterpolatedStringHandler_Rank1NonSzArrayCovariance_OneWayOnly() {
+        let objectNonSz = typeof(object).MakeArrayType(1)
+        let stringNonSz = typeof(string).MakeArrayType(1)
+        let intPtrArray = typeof(int32).MakePointerType().MakeArrayType()
+        Assert.True(InterpolatedStringHandlerInfo.IsClrReferenceVarianceConvertible(objectNonSz, typeof([]string)))
+        Assert.False(InterpolatedStringHandlerInfo.IsClrReferenceVarianceConvertible(typeof([]object), stringNonSz))
+        Assert.False(InterpolatedStringHandlerInfo.IsClrReferenceVarianceConvertible(objectNonSz, typeof([]int32)))
+        Assert.False(InterpolatedStringHandlerInfo.IsClrReferenceVarianceConvertible(typeof([]object), intPtrArray))
+    }
+
+    @Fact
+    func StaticExtension_OrdinaryInference_MismatchedDelegateSiblingPrunedForConcreteDelegateConstraint() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R28StaticExtDelegateMismatch6405 {
+    public sealed class Box<T> { }
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static int Pick<R>(R extra, Func<string, int> f) where R : T => 0;
+            public static int Pick<R>(R extra, Func<T, bool> f) => 1;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r28-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R28StaticExtDelegateMismatch6405",
+                csSource
+            )
+            const gsSource = `import System
+import R28StaticExtDelegateMismatch6405
+
+class Item { }
+
+func Main() {
+    let a = Box[Func[int32, bool]].Pick((s string) -> true, y -> y(0))
+    let b = Box[Func[Item, bool]].Pick((s string) -> true, y -> y(Item()))
+}
+`
+            let (errors, _, _) = BindWithModel(
+                gsSource,
+                "issue6405_r28_static_ext_delegate_mismatch.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(errors)
+        } finally {
+            try {
+                Directory.Delete(dir, true)
+            } catch (Exception) { }
+        }
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],

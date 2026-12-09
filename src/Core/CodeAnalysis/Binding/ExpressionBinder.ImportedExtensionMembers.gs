@@ -2184,12 +2184,36 @@ internal partial class ExpressionBinder {
                             break
                         }
                     }
-                } else if !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(
-                    unwrappedSlot,
-                    symTypeArgs
-                ) {
-                    allDeferredShapesValid = false
-                    break
+                } else {
+                    let knownSiblingDelegate TypeSymbol? = if boundArgs[idx].Type is FunctionTypeSymbol {
+                        boundArgs[idx].Type
+                    } else {
+                        nil
+                    }
+                    var explicitParamTypes = default(ImmutableArray[TypeSymbol?])
+                    if knownSiblingDelegate == nil && lambdaSyntax.Parameters.Count > 0 {
+                        let diagMark = Diagnostics.Count
+                        let builder = ImmutableArray.CreateBuilder[TypeSymbol?](lambdaSyntax.Parameters.Count)
+                        for var k = 0; k < lambdaSyntax.Parameters.Count; k++ {
+                            if lambdaSyntax.Parameters[k].Type is {} paramTypeClause {
+                                builder.Add(bindTypeClause(paramTypeClause))
+                            } else {
+                                builder.Add(nil)
+                            }
+                        }
+                        Diagnostics.TruncateTo(diagMark)
+                        explicitParamTypes = builder.MoveToImmutable()
+                    }
+                    if !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(
+                        unwrappedSlot,
+                        symTypeArgs,
+                        knownDelegateType: knownSiblingDelegate,
+                        deferredLambdaParameterCount: lambdaSyntax.Parameters.Count,
+                        deferredLambdaExplicitParameterTypes: explicitParamTypes
+                    ) {
+                        allDeferredShapesValid = false
+                        break
+                    }
                 }
             }
             if allDeferredShapesValid && collectedTargets == nil {
@@ -2203,7 +2227,11 @@ internal partial class ExpressionBinder {
                     }
                     let slotType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
                     if slotType.IsGenericParameter &&
-                        !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(slotType, symTypeArgs) {
+                        !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(
+                        slotType,
+                        symTypeArgs,
+                        knownDelegateType: boundArgs[srcIdx].Type
+                    ) {
                         allDeferredShapesValid = false
                         break
                     }

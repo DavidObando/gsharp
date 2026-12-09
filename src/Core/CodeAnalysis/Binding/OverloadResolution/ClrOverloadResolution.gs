@@ -4454,7 +4454,10 @@ internal shared class ClrOverloadResolution {
 
     internal func CanDelegateSatisfyGenericParameterConstraints(
         tp Type,
-        methodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
+        methodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
+        knownDelegateType TypeSymbol? = nil,
+        deferredLambdaParameterCount int32 = -1,
+        deferredLambdaExplicitParameterTypes ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
     ) bool {
         if !tp.IsGenericParameter {
             return false
@@ -4475,10 +4478,34 @@ internal shared class ClrOverloadResolution {
                         let pos = constraint.GenericParameterPosition
                         if pos >= 0 && pos < methodTypeArguments.Length && methodTypeArguments[pos] is {} boundSym {
                             let stripped = boundSym.StripToBareShape()
-                            if stripped == TypeSymbol.Object ||
-                                stripped is FunctionTypeSymbol ||
+                            if stripped == TypeSymbol.Object {
+                                continue
+                            }
+                            if stripped is FunctionTypeSymbol ||
                                 stripped is DelegateTypeSymbol ||
                                 ClrTypeUtilities.IsDelegateType(stripped.ClrType) {
+                                if knownDelegateType != nil {
+                                    if !Conversion.Classify(knownDelegateType, stripped).IsImplicit {
+                                        return false
+                                    }
+                                } else if deferredLambdaParameterCount >= 0 &&
+                                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(stripped, out var boundFn) &&
+                                    boundFn != nil {
+                                    if boundFn.ParameterTypes.Length != deferredLambdaParameterCount {
+                                        return false
+                                    }
+                                    if !deferredLambdaExplicitParameterTypes.IsDefault {
+                                        for var k = 0; k < deferredLambdaExplicitParameterTypes.Length &&
+                                            k < boundFn.ParameterTypes.Length; k++ {
+                                            if deferredLambdaExplicitParameterTypes[k] is {} explicitParam &&
+                                                explicitParam != TypeSymbol.Error &&
+                                                !Conversion.Classify(boundFn.ParameterTypes[k], explicitParam)
+                                                .IsImplicit {
+                                                return false
+                                            }
+                                        }
+                                    }
+                                }
                                 continue
                             }
                             if TypeSymbol.ContainsSameCompilationUserType(stripped) {
