@@ -7357,6 +7357,67 @@ func Main() { }
         }
     }
 
+    @Fact
+    func Issue6388_R22_SetterlessRefIndexerYieldRhs_RejectedWithManagedRefDiagnostic() {
+        let dir = CreateWorkDir("issue6388-r22-ref-yield")
+        try {
+            let libSrc = `#nullable enable
+using System;
+namespace ExtR22RefYield
+{
+    public interface IRefBox22
+    {
+        ref int this[Index i] { get; }
+    }
+    public sealed class ClrRefBox22 : IRefBox22
+    {
+        private readonly int[] _a = new[] { 0 };
+        public ref int this[Index i] => ref _a[0];
+    }
+    public sealed class ClrRefObjBox22
+    {
+        private readonly int[] _a = new[] { 0 };
+        public ref int this[object key] => ref _a[0];
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR22RefYield", libSrc, nullable: true)
+            let ExpectSuspendedRefError = func (tag string, gsCode string) {
+                let outDll = Path.Combine(dir, tag + ".dll")
+                let failLog = Compile(dir, tag + ".gs", gsCode, outDll, "/target:exe", "/reference:" + libPath)
+                Assert.False(File.Exists(outDll), "Expected compile error for " + tag + ":\n" + failLog)
+                Assert.DoesNotContain("GS9998", failLog, StringComparison.Ordinal)
+                Assert.Contains("cannot survive suspension", failLog, StringComparison.Ordinal)
+            }
+            ExpectSuspendedRefError("direct_clr_ref_yield", `package main
+import System
+import ExtR22RefYield
+func Gen(box ClrRefBox22) sequence[int32] {
+    box[^1] = { yield 1; 7 }
+}
+func Main() { }
+`)
+            ExpectSuspendedRefError("fallback_clr_ref_yield", `package main
+import System
+import ExtR22RefYield
+func Gen(box ClrRefObjBox22) sequence[int32] {
+    box[^1] = { yield 1; 7 }
+}
+func Main() { }
+`)
+            ExpectSuspendedRefError("constrained_clr_ref_yield", `package main
+import System
+import ExtR22RefYield
+func Gen[T IRefBox22](box T) sequence[int32] {
+    box[^1] = { yield 1; 7 }
+}
+func Main() { }
+`)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

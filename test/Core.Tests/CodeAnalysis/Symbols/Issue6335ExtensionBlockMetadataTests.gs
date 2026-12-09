@@ -2071,6 +2071,169 @@ func Probe[TBaseStruct struct, TDerivedStruct TBaseStruct, TBaseClass class, TDe
         }
     }
 
+    @Fact
+    func Issue6388_R22_LookupMembers_ForwardedNewClassVsStruct_NestedBacktracking_ValueInVariant_NestedRefVariance_ClassUppers_AndNullableContra() {
+        let dir = CreateWorkDir("issue6388-r22-open-constraints")
+        try {
+            let libSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+namespace ExtR22Meta
+{
+    public interface IBox22<A> { }
+    public interface ITag22<B> { }
+    public interface IProd22<out A> { }
+    public interface ICons22<in A> { }
+    public class ClassA22 { }
+    public class ClassB22 { }
+    public class DerivedA22 : ClassA22 { }
+    public sealed class Both22 : IBox22<int>, IBox22<string> { }
+    public sealed class NestedBacktrackOk22 : IProd22<Both22>, ITag22<string> { }
+    public sealed class NestedBacktrackBad22 : IProd22<Both22>, ITag22<Guid> { }
+    public sealed class IntProd22 : IProd22<int> { }
+    public sealed class IntProdTagComp22 : IProd22<int>, ITag22<IComparable> { }
+    public sealed class OuterSeqStr22 : IProd22<IEnumerable<string>> { }
+    public sealed class OuterListStr22 : IProd22<List<string>> { }
+    public sealed class BadClassUpper22 : ICons22<ClassB22> { }
+    public sealed class GoodClassUpper22 : ICons22<DerivedA22> { }
+    public sealed class ObjCons22 : ICons22<object> { }
+    public sealed class ObjNullCons22 : ICons22<object?> { }
+    public interface IOctet22<A1, A2, A3, A4, A5, A6, A7, A8> { }
+    public sealed class BadOctet22 : IOctet22<string?, string?, string?, string?, string?, string?, string?, string?> { }
+
+    public static class Ext22
+    {
+        // 1. Forwarded new(): TDerived : TBase with TBase : class, new() must NOT satisfy U : new().
+        extension<T, U>(T self) where T : IBox22<U> where U : new()
+        {
+            public int this[U k] => 1;
+        }
+        // 2. Nested projection backtracking: IProd22<IBox22<U>>, ITag22<V> where U : V.
+        extension<T, U, V>(T self) where T : IProd22<IBox22<U>>, ITag22<V> where U : V
+        {
+            public int this[U k1, V k2] => 2;
+        }
+        // 3a. Value type in covariant slot: IProd22<int> satisfies U : IComparable.
+        extension<T, U>(T self) where T : IProd22<U> where U : IComparable
+        {
+            public int this[U k, int a, int b] => 3;
+        }
+        // 3b. Value type in covariant slot negative: IProd22<int> fails U : IDisposable.
+        extension<T, U>(T self) where T : IProd22<U> where U : IDisposable
+        {
+            public int this[U k, int a, int b, int c] => 4;
+        }
+        // 3c. Value type in covariant slot + cross-bound U : V (IProd22<int>, ITag22<IComparable>).
+        extension<T, U, V>(T self) where T : IProd22<U>, ITag22<V> where U : V
+        {
+            public int this[U k1, V k2, int a, int b, int c] => 5;
+        }
+        // 4a. Nested covariant reference generic: IProd22<IEnumerable<string>> satisfies U : new() via U = object.
+        extension<T, U>(T self) where T : IProd22<IEnumerable<U>> where U : new()
+        {
+            public int this[U k, int a, int b, int c, int d, int e] => 6;
+        }
+        // 4b. Nested invariant reference generic: IProd22<List<string>> still fixes U = string and fails U : new().
+        extension<T, U>(T self) where T : IProd22<List<U>> where U : new()
+        {
+            public int this[U k, int a, int b, int c, int d, int e, int f] => 7;
+        }
+        // 6. Pairwise incompatible non-sealed class upper bounds.
+        extension<T, U>(T self) where T : ICons22<U> where U : ClassA22
+        {
+            public int this[U k, int a, int b, int c, int d, int e, int f, int g] => 8;
+        }
+        // 7. Nullable contravariant slot ICons22<U?> rejects non-null ICons22<object>, accepts ICons22<object?>.
+        extension<T, U>(T self) where T : ICons22<U?> where U : class
+        {
+            public int this[U k, int a, int b, int c, int d, int e, int f, int g, int h] => 9;
+        }
+        // 8. Independent nullable open params pruned without 2^N blowup.
+        extension<T, U1, U2, U3, U4, U5, U6, U7, U8>(T self)
+            where T : IOctet22<U1?, U2?, U3?, U4?, U5?, U6?, U7?, U8?>
+            where U1 : class? where U2 : class? where U3 : class? where U4 : class?
+            where U5 : class? where U6 : class? where U7 : class? where U8 : IDisposable
+        {
+            public int this[U1 k1, U2 k2, U3 k3, U4 k4, U5 k5, U6 k6, U7 k7, U8 k8, int a, int b] => 10;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR22Meta", libSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            const gsSource = `package main
+import System
+import ExtR22Meta
+class GsBox22[A] : IBox22[A] { }
+func Probe[
+    TBaseClassNew class init(),
+    TDerivedClassNew TBaseClassNew,
+    TBaseStruct struct,
+    TDerivedStruct TBaseStruct
+](
+    badClassNew GsBox22[TDerivedClassNew],
+    goodStructNew GsBox22[TDerivedStruct]
+) {
+    let _ = badClassNew
+    let _ = goodStructNew
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSource, "Meta22.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSource.IndexOf("let _ = badClassNew", StringComparison.Ordinal)
+            let LookupCount = func (sym TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ResolveSym = func (name string) TypeSymbol {
+                Assert.True(resolver.TryResolveType(name, out var t))
+                return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
+            }
+
+            // 1. Forwarded new(): class new() NOT forwarded (0), struct IS forwarded (1).
+            let badClassNewParam = Assert.IsAssignableFrom[ParameterSymbol](
+                Assert.Single(model.LookupSymbols(offset, "badClassNew"))
+            )
+            let goodStructNewParam = Assert.IsAssignableFrom[ParameterSymbol](
+                Assert.Single(model.LookupSymbols(offset, "goodStructNew"))
+            )
+            Assert.Equal(0, LookupCount(badClassNewParam.Type, 1))
+            Assert.Equal(1, LookupCount(goodStructNewParam.Type, 1))
+
+            // 2. Nested projection backtracking across `IProd22<Both22>, ITag22<string>`.
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR22Meta.NestedBacktrackOk22"), 2))
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR22Meta.NestedBacktrackBad22"), 2))
+
+            // 3. Value type in covariant slot: `IProd22<int>` satisfies `U : IComparable` and `U : V` (`V = IComparable`).
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR22Meta.IntProd22"), 3))
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR22Meta.IntProd22"), 4))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR22Meta.IntProdTagComp22"), 5))
+
+            // 4. Nested covariant reference generic `IProd22<IEnumerable<string>>` satisfies `U : new()` (via `object`),
+            // while invariant `IProd22<List<string>>` fixes `U = string` and fails `U : new()`.
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR22Meta.OuterSeqStr22"), 6))
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR22Meta.OuterListStr22"), 7))
+
+            // 6. Pairwise incompatible non-sealed class upper bounds (`ClassB22` vs `ClassA22` -> 0; `DerivedA22` -> 1).
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR22Meta.BadClassUpper22"), 8))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR22Meta.GoodClassUpper22"), 8))
+
+            // 7. Nullable contravariant slot `ICons22<U?>` rejects `ICons22<object>`, accepts `ICons22<object?>`.
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR22Meta.ObjCons22"), 9))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR22Meta.ObjNullCons22"), 9))
+
+            // 8. Incremental pruning rejects BadOctet22 cleanly without 2^8 blowup.
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR22Meta.BadOctet22"), 10))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

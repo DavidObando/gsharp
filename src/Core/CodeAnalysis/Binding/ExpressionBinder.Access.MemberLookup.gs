@@ -11028,7 +11028,7 @@ internal partial class ExpressionBinder {
         value BoundExpression,
         statements ImmutableArray[BoundStatement].Builder? = nil
     ) BoundExpression {
-        if AsyncBoundTreeQueries.HasAwait(value) {
+        if HasExtensionSuspension(value) {
             Diagnostics.ReportManagedReference(
                 location,
                 "a ref-returning assignment target cannot survive suspension; evaluate the value before selecting the target"

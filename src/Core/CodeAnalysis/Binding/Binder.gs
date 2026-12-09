@@ -17031,19 +17031,16 @@ partial class Binder {
             if SameConstraintType(actualArg, expectedArg) {
                 return true
             }
-            let l = PlatformTypeSymbol.StripTopLevel(actualArg)
-            let r = PlatformTypeSymbol.StripTopLevel(expectedArg)
-            if (l is SliceTypeSymbol || l is ArrayTypeSymbol) && (r is SliceTypeSymbol || r is ArrayTypeSymbol) {
-                return false
-            }
             return switch variance & GenericParameterAttributes.VarianceMask {
-                case GenericParameterAttributes.Covariant: Conversion.IsImplicitReferenceVariantSlot(
+                case GenericParameterAttributes.Covariant: Conversion.IsVarianceArgumentCompatible(
                     actualArg,
-                    expectedArg
-                )
-                case GenericParameterAttributes.Contravariant: Conversion.IsImplicitReferenceVariantSlot(
                     expectedArg,
-                    actualArg
+                    allowPlatformNilCheck: false
+                )
+                case GenericParameterAttributes.Contravariant: Conversion.IsVarianceArgumentCompatible(
+                    expectedArg,
+                    actualArg,
+                    allowPlatformNilCheck: false
                 )
                 default: false
             }
