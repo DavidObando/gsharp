@@ -2200,10 +2200,29 @@ internal partial class ExpressionBinder {
                         let diagMark = Diagnostics.Count
                         let builder = ImmutableArray.CreateBuilder[TypeSymbol?](lambdaSyntax.Parameters.Count)
                         for var k = 0; k < lambdaSyntax.Parameters.Count; k++ {
-                            if lambdaSyntax.Parameters[k].Type is {} paramTypeClause {
+                            let paramSyntax = lambdaSyntax.Parameters[k]
+                            if paramSyntax.Type is {} paramTypeClause {
                                 let paramType = bindTypeClause(paramTypeClause)
                                 builder.Add(paramType)
                                 if paramType == TypeSymbol.Error {
+                                    allParamsExplicit = false
+                                }
+                            } else if paramSyntax.DeconstructionPattern is {} pattern &&
+                                pattern.Elements.Count >= 2 &&
+                                pattern.Elements.All((element ParameterSyntax) -> element.Type != nil) {
+                                let elemTypes = ImmutableArray.CreateBuilder[TypeSymbol](pattern.Elements.Count)
+                                var validElements = true
+                                for element in pattern.Elements {
+                                    let elemType = bindTypeClause(element.Type!!) ?? TypeSymbol.Error
+                                    if elemType == TypeSymbol.Error {
+                                        validElements = false
+                                    }
+                                    elemTypes.Add(elemType)
+                                }
+                                if validElements {
+                                    builder.Add(TupleTypeSymbol.Get(elemTypes.MoveToImmutable()))
+                                } else {
+                                    builder.Add(nil)
                                     allParamsExplicit = false
                                 }
                             } else {

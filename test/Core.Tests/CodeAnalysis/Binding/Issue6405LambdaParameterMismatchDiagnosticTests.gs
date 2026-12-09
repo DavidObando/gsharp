@@ -2971,6 +2971,173 @@ func Main() {
         }
     }
 
+    @Fact
+    func StaticExtension_OrdinaryInference_ConcreteDelegateConstraintAllowsReferenceVariance() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R30StaticExtDelegateVariance6405 {
+    public sealed class Box<T> { }
+    public class ClrBase { }
+    public sealed class ClrDerived : ClrBase { }
+    public sealed class SourceType { }
+    public sealed class TargetType {
+        public static implicit operator TargetType(SourceType s) => new TargetType();
+    }
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static int Pick<R>(R extra, Func<string, int> f) where R : T => 0;
+            public static int Pick<R>(R extra, Func<int, int> f) => 1;
+
+            public static int PickOnlyConstrained<R>(R extra, Func<T, object> f) where R : T => 2;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r30-var-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R30StaticExtDelegateVariance6405",
+                csSource
+            )
+            const gsSource = `import System
+import R30StaticExtDelegateVariance6405
+
+func Main() {
+    let fObj Func[object, bool] = (o object) -> true
+    let fStr Func[string, string] = (s string) -> s
+    let fBase Func[ClrBase, bool] = (b ClrBase) -> true
+    let fDer Func[ClrDerived, ClrDerived] = (d ClrDerived) -> d
+    let fInt Func[int32, int32] = (x int32) -> 1
+    let fSrc Func[string, SourceType] = (s string) -> SourceType()
+
+    let a = Box[Func[string, bool]].PickOnlyConstrained(fObj, y -> y(""))
+    let b = Box[Func[string, bool]].PickOnlyConstrained((o object) -> true, y -> y(""))
+    let c = Box[Func[string, object]].PickOnlyConstrained(fStr, y -> y(""))
+    let d = Box[Func[string, object]].PickOnlyConstrained((s string) -> s, y -> y(""))
+    let e = Box[Func[ClrDerived, bool]].PickOnlyConstrained(fBase, y -> y(ClrDerived()))
+    let f = Box[Func[ClrDerived, bool]].PickOnlyConstrained((x ClrBase) -> true, y -> y(ClrDerived()))
+    let g = Box[Func[ClrDerived, ClrBase]].PickOnlyConstrained(fDer, y -> y(ClrDerived()))
+    let j = Box[Func[ClrDerived, ClrBase]].PickOnlyConstrained((x ClrDerived) -> x, y -> y(ClrDerived()))
+
+    let h = Box[Func[int32, int64]].Pick(fInt, y -> y + 1)
+    let k = Box[Func[string, TargetType]].Pick(fSrc, y -> y + 1)
+    let m = Box[Func[string, TargetType]].Pick((s string) -> SourceType(), y -> y + 1)
+}
+`
+            let (errors, _, _) = BindWithModel(
+                gsSource,
+                "issue6405_r30_static_ext_delegate_variance.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(errors)
+
+            const sourceHierarchyGs = `import System
+import R30StaticExtDelegateVariance6405
+
+open class BaseItem { }
+class DerivedItem : BaseItem { }
+
+func Main() {
+    let e = Box[Func[DerivedItem, bool]].PickOnlyConstrained((x BaseItem) -> true, y -> y(DerivedItem()))
+    let g = Box[Func[DerivedItem, BaseItem]].PickOnlyConstrained((x DerivedItem) -> x, y -> y(DerivedItem()))
+}
+`
+            let (sourceErrors, _, _) = BindWithModel(
+                sourceHierarchyGs,
+                "issue6405_r30_static_ext_source_variance.gs",
+                []string{assemblyPath}
+            )
+            Assert.DoesNotContain(
+                sourceErrors,
+                (d Diagnostic) -> d.Message.Contains("Cannot infer the type of lambda parameter")
+            )
+            Assert.DoesNotContain(sourceErrors, (d Diagnostic) -> d.Message.Contains("is not a function"))
+        } finally {
+            try {
+                Directory.Delete(dir, true)
+            } catch (Exception) { }
+        }
+    }
+
+    @Fact
+    func StaticExtension_OrdinaryInference_TypedDestructuringLambdaConcreteDelegateConstraint() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R30StaticExtDestructuring6405 {
+    public sealed class Box<T> { }
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static int Pick<R>(R extra, Func<string, int> f) where R : T => 0;
+            public static int Pick<R>(R extra, Func<int, int> f) => 1;
+
+            public static int PickOnlyConstrained<R>(R extra, Func<T, int> f) where R : T => 2;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r30-destr-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R30StaticExtDestructuring6405",
+                csSource
+            )
+            const gsSource = `import System
+import R30StaticExtDestructuring6405
+
+func Main() {
+    let a = Box[Func[(string, int32), int64]].Pick(((s string, n int32)) -> 1, y -> y + 1)
+    let b = Box[Func[(int32, int32), int32]].Pick(((s string, n int32)) -> 1, y -> y + 1)
+    let c = Box[Func[(string, int32), int32]].PickOnlyConstrained(((s string, n int32)) -> 1, y -> y(("a", 1)))
+}
+`
+            let (errors, _, _) = BindWithModel(
+                gsSource,
+                "issue6405_r30_static_ext_destructuring.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(errors)
+
+            const sourceDestrGs = `import System
+import R30StaticExtDestructuring6405
+
+class Item { }
+
+func Main() {
+    let d = Box[Func[(Item, int32), int64]].Pick(((i Item, n int32)) -> 1, y -> y + 1)
+}
+`
+            let (sourceErrors, _, _) = BindWithModel(
+                sourceDestrGs,
+                "issue6405_r30_static_ext_source_destructuring.gs",
+                []string{assemblyPath}
+            )
+            Assert.DoesNotContain(
+                sourceErrors,
+                (d Diagnostic) -> d.Message.Contains("Cannot infer the type of lambda parameter")
+            )
+        } finally {
+            try {
+                Directory.Delete(dir, true)
+            } catch (Exception) { }
+        }
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],

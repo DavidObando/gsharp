@@ -4473,6 +4473,70 @@ internal shared class ClrOverloadResolution {
         )
     }
 
+    private func IsRuntimeReferenceVarianceCompatible(source TypeSymbol, target TypeSymbol) bool {
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target) {
+            return true
+        }
+        return Conversion.IsVarianceArgumentCompatible(
+            source.StripToBareShape(),
+            target.StripToBareShape(),
+            allowPlatformNilCheck: true
+        )
+    }
+
+    private func GetSymbolicGenericTypeArguments(sym TypeSymbol, clr Type) ImmutableArray[TypeSymbol] {
+        if sym is ImportedTypeSymbol imp && !imp.TypeArguments.IsDefaultOrEmpty {
+            return imp.TypeArguments
+        }
+        let clrArgs = clr.GetGenericArguments()
+        let builder = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)
+        for arg in clrArgs {
+            builder.Add(TypeSymbol.FromClrTypeWithoutNullability(arg, NullabilityFreeReason.IdentityComparison))
+        }
+        return builder.MoveToImmutable()
+    }
+
+    private func AreSameOpenDelegateVarianceCompatible(source TypeSymbol, target TypeSymbol) bool {
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target) {
+            return true
+        }
+        if source is DelegateTypeSymbol || target is DelegateTypeSymbol {
+            return Conversion.IsVarianceArgumentCompatible(source, target, allowPlatformNilCheck: true)
+        }
+        if source.ClrType is not{} srcClr ||
+            target.ClrType is not{} dstClr ||
+            !srcClr.IsGenericType ||
+            !dstClr.IsGenericType {
+            return false
+        }
+        let srcOpen = srcClr.GetGenericTypeDefinition()
+        let dstOpen = dstClr.GetGenericTypeDefinition()
+        if !ClrTypeUtilities.AreSame(srcOpen, dstOpen) {
+            return false
+        }
+        let openParams = dstOpen.GetGenericArguments()
+        let srcArgs = GetSymbolicGenericTypeArguments(source, srcClr)
+        let dstArgs = GetSymbolicGenericTypeArguments(target, dstClr)
+        if srcArgs.Length != openParams.Length || dstArgs.Length != openParams.Length {
+            return false
+        }
+        for var k = 0; k < openParams.Length; k++ {
+            let variance = openParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+            let slotOk = switch variance {
+                case GenericParameterAttributes.Covariant: IsRuntimeReferenceVarianceCompatible(srcArgs[k], dstArgs[k])
+                case GenericParameterAttributes.Contravariant: IsRuntimeReferenceVarianceCompatible(
+                    dstArgs[k],
+                    srcArgs[k]
+                )
+                default: TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(srcArgs[k], dstArgs[k])
+            }
+            if !slotOk {
+                return false
+            }
+        }
+        return true
+    }
+
     private func DoesDelegateSatisfyConcreteDelegateConstraint(
         boundSym TypeSymbol,
         knownDelegateType TypeSymbol?,
@@ -4492,7 +4556,7 @@ internal shared class ClrOverloadResolution {
         if knownDelegateType != nil {
             let strippedKnown = knownDelegateType.StripToBareShape()
             if strippedKnown is not FunctionTypeSymbol knownFn {
-                return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(strippedKnown, boundSym)
+                return AreSameOpenDelegateVarianceCompatible(strippedKnown, boundSym)
             }
             if !IsFuncOrActionDelegateSymbol(boundSym) || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
                 boundSym,
@@ -4505,14 +4569,16 @@ internal shared class ClrOverloadResolution {
                 return false
             }
             for var k = 0; k < boundFn.ParameterTypes.Length; k++ {
-                if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                    boundFn.ParameterTypes[k],
-                    knownFn.ParameterTypes[k]
-                ) {
+                if !IsRuntimeReferenceVarianceCompatible(boundFn.ParameterTypes[k], knownFn.ParameterTypes[k]) {
                     return false
                 }
             }
-            return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(boundFn.ReturnType, knownFn.ReturnType)
+            let boundIsVoid = FunctionTypeSymbol.IsVoidReturn(boundFn.ReturnType)
+            let knownIsVoid = FunctionTypeSymbol.IsVoidReturn(knownFn.ReturnType)
+            if boundIsVoid || knownIsVoid {
+                return boundIsVoid == knownIsVoid
+            }
+            return IsRuntimeReferenceVarianceCompatible(knownFn.ReturnType, boundFn.ReturnType)
         }
         if deferredLambdaParameterCount >= 0 {
             if !IsFuncOrActionDelegateSymbol(boundSym) || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
@@ -4538,10 +4604,7 @@ internal shared class ClrOverloadResolution {
                             allExplicit = false
                             continue
                         }
-                        if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                            boundFn.ParameterTypes[k],
-                            explicitParam
-                        ) {
+                        if !IsRuntimeReferenceVarianceCompatible(boundFn.ParameterTypes[k], explicitParam) {
                             return false
                         }
                     } else {
@@ -4551,10 +4614,12 @@ internal shared class ClrOverloadResolution {
             }
             if allExplicit && resolveDeferredNaturalDelegateType != nil {
                 if resolveDeferredNaturalDelegateType()?.StripToBareShape() is FunctionTypeSymbol naturalFn {
-                    return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                        boundFn.ReturnType,
-                        naturalFn.ReturnType
-                    )
+                    let boundIsVoid = FunctionTypeSymbol.IsVoidReturn(boundFn.ReturnType)
+                    let naturalIsVoid = FunctionTypeSymbol.IsVoidReturn(naturalFn.ReturnType)
+                    if boundIsVoid || naturalIsVoid {
+                        return boundIsVoid == naturalIsVoid
+                    }
+                    return IsRuntimeReferenceVarianceCompatible(naturalFn.ReturnType, boundFn.ReturnType)
                 }
             }
         }
