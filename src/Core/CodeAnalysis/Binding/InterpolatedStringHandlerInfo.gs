@@ -167,7 +167,16 @@ class InterpolatedStringHandlerInfo {
             return false
         }
 
-        internal func CanBindHandler(handlerClrType Type?, parameter ParameterInfo, argument BoundExpression) bool {
+        internal func CanBindHandler(
+            handlerClrType Type?,
+            parameter ParameterInfo,
+            parameters[]?ParameterInfo,
+            arguments ImmutableArray[BoundExpression],
+            receiver BoundExpression?,
+            parameterMapping ImmutableArray[int32],
+            handlerSourceIndex int32,
+            argument BoundExpression
+        ) bool {
             let peeled = if handlerClrType is {IsByRef: true} byRef {
                 byRef.GetElementType()
             } else {
@@ -181,42 +190,29 @@ class InterpolatedStringHandlerInfo {
             } else {
                 ImmutableArray[BoundInterpolatedStringPart].Empty
             }
+            let effectiveParameters = parameters ?? []ParameterInfo{parameter}
+            let effectiveArguments = if arguments.IsDefault {
+                ImmutableArray.Create(argument)
+            } else {
+                arguments
+            }
+            let effectiveSourceIndex = if handlerSourceIndex >= 0 {
+                handlerSourceIndex
+            } else {
+                0
+            }
             try {
-                let names = ReadForwardedNames(parameter)
-                if names.IsEmpty {
-                    if SelectConstructor(
-                        peeled,
-                        ImmutableArray[BoundExpression].Empty,
-                        ImmutableArray[RefKind].Empty,
-                        out _
-                    ) == nil {
-                        return false
-                    }
-                } else {
-                    var hasMatchingCtor = false
-                    for ctor in peeled.GetConstructors(BindingFlags.Public | BindingFlags.Instance) {
-                        let ps = ctor.GetParameters()
-                        if (
-                            ps.Length == 2 +
-                                names.Length ||
-                                (
-                                ps.Length == 3 + names.Length && RefCapabilities.GetParameterRefKind(
-                                    ps[ps.Length - 1]
-                                ) == RefKind.Out &&
-                                    IsBoolean(ps[ps.Length - 1].ParameterType)
-                            )
-                        ) &&
-                            IsInt32(ps[0].ParameterType) &&
-                            IsInt32(ps[1].ParameterType) {
-                            hasMatchingCtor = true
-                            break
-                        }
-                    }
-                    if !hasMatchingCtor {
-                        return false
-                    }
-                }
-                return ValidateAppendMethods(peeled, parts, out _)
+                return TryCreate(
+                    peeled,
+                    parameter,
+                    effectiveParameters,
+                    effectiveArguments,
+                    receiver,
+                    parameterMapping,
+                    effectiveSourceIndex,
+                    parts,
+                    out _
+                ) != nil
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
                 return false
             }
@@ -590,6 +586,10 @@ class InterpolatedStringHandlerInfo {
                 }
                 var ok = true
                 for var i = 0; i < forwardedArgs.Length; i++ {
+                    if forwardedArgs[i].Type == TypeSymbol.Error {
+                        ok = false
+                        break
+                    }
                     let parameter = ps[2 + i]
                     let paramType = parameter.ParameterType
                     let argType Type? = forwardedArgs[i].Type?.ClrType

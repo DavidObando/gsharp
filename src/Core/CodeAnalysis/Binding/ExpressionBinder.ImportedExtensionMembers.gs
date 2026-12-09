@@ -2218,21 +2218,24 @@ internal partial class ExpressionBinder {
                 } else {
                     slotType
                 }
-                if unwrappedSlot.GetMethodSafe("Invoke") is not{} invoke {
-                    continue
-                }
-                let invokeParams = invoke.GetParameters()
-                if invokeParams.Length != lambdaSyntax.Parameters.Count {
-                    continue
-                }
-                var allInputsKnown = true
-                for p in invokeParams {
-                    if !AllMethodTypeParametersResolved(p.ParameterType, impl, symTypeArgsArray) {
-                        allInputsKnown = false
-                        break
+                var inferReturn = false
+                if unwrappedSlot.GetMethodSafe("Invoke") is {} invoke {
+                    let invokeParams = invoke.GetParameters()
+                    if invokeParams.Length != lambdaSyntax.Parameters.Count {
+                        continue
                     }
-                }
-                if !allInputsKnown {
+                    var allInputsKnown = true
+                    for p in invokeParams {
+                        if !AllMethodTypeParametersResolved(p.ParameterType, impl, symTypeArgsArray) {
+                            allInputsKnown = false
+                            break
+                        }
+                    }
+                    if !allInputsKnown {
+                        continue
+                    }
+                    inferReturn = !AllMethodTypeParametersResolved(invoke.ReturnType, impl, symTypeArgsArray)
+                } else if !AllMethodTypeParametersResolved(unwrappedSlot, impl, symTypeArgsArray) {
                     continue
                 }
                 let substitutedParamType = MemberLookup.GetClrMethodParameterTypeSymbol(
@@ -2246,17 +2249,17 @@ internal partial class ExpressionBinder {
                     fnType.ParameterTypes.Length != lambdaSyntax.Parameters.Count {
                     continue
                 }
+                var allInputsValid = true
                 for pType in fnType.ParameterTypes {
                     if pType == TypeSymbol.Error {
-                        allInputsKnown = false
+                        allInputsValid = false
                         break
                     }
                 }
-                if !allInputsKnown {
+                if !allInputsValid {
                     continue
                 }
-                let inferReturn = !AllMethodTypeParametersResolved(invoke.ReturnType, impl, symTypeArgsArray) ||
-                    fnType.ReturnType == TypeSymbol.Error
+                inferReturn = inferReturn || fnType.ReturnType == TypeSymbol.Error
                 let effectiveFnType = if inferReturn {
                     FunctionTypeSymbol.Get(fnType.ParameterTypes, TypeSymbol.Object)
                 } else {
@@ -2394,7 +2397,16 @@ internal partial class ExpressionBinder {
                 continue
             }
             let expectedParam = MemberLookup.GetClrMethodParameterTypeSymbol(targetType, impl, p, resolvedSymTypeArgs)
-            if !IsNonDeferredClrArgumentApplicable(boundArgs[sourceIndex], parameters[p], expectedParam) {
+            if !IsNonDeferredClrArgumentApplicable(
+                boundArgs[sourceIndex],
+                parameters[p],
+                expectedParam,
+                allParameters: parameters,
+                call: ce,
+                allArguments: boundArgs,
+                argumentOffset: 0,
+                sourceIndex: sourceIndex
+            ) {
                 return false
             }
         }

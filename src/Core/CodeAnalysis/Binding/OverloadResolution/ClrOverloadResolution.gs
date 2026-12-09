@@ -4492,6 +4492,7 @@ internal shared class ClrOverloadResolution {
             return false
         }
         let bounds = Dictionary[string, Type](StringComparer.Ordinal)
+        let collectedBounds = ClrInferenceBounds()
         var hasExplicitTypeArgs = false
         if explicitMethodTypeArguments is {} explicitArgs && explicitArgs.Length > 0 {
             hasExplicitTypeArgs = true
@@ -4507,20 +4508,19 @@ internal shared class ClrOverloadResolution {
                 return false
             }
         } else {
-            let collectedBounds = ClrInferenceBounds()
             for var i = 0; i < argTypes.Count; i++ {
                 let arg Type? = argTypes[i]
                 if arg == nil {
                     continue
                 }
                 try {
-                    if !UnifyForInference(
-                        parameters[i].ParameterType,
-                        arg,
-                        bounds,
-                        ClrInferenceBoundKind.Lower,
-                        collectedBounds
-                    ) {
+                    let initialBoundKind = if parameters[i].ParameterType.IsByRef &&
+                        RefCapabilities.GetParameterRefKind(parameters[i]) != RefKind.In {
+                        ClrInferenceBoundKind.Exact
+                    } else {
+                        ClrInferenceBoundKind.Lower
+                    }
+                    if !UnifyForInference(parameters[i].ParameterType, arg, bounds, initialBoundKind, collectedBounds) {
                         return false
                     }
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
@@ -4562,7 +4562,8 @@ internal shared class ClrOverloadResolution {
             for var g = 0; g < genericParams.Length; g++ {
                 if refinableReturnParams != nil && refinableReturnParams.Contains(
                     genericParams[g].GenericParameterPosition
-                ) {
+                ) &&
+                    !collectedBounds.Exact.ContainsKey(genericParams[g].Name) {
                     clrTypeArgs[g] = genericParams[g]
                     if !symbolicMethodTypeArguments.IsDefaultOrEmpty && g < symbolicMethodTypeArguments.Length {
                         symbolicBuilder ??= symbolicMethodTypeArguments.ToArray()

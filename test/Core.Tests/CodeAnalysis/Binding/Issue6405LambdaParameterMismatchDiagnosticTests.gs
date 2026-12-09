@@ -1665,6 +1665,221 @@ func Main() {
         Assert.Empty(validParamsErrors)
     }
 
+    @Fact
+    func PartialInference_NullableParamsArrayWithNullableElement_BindsLambdaCleanly() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R21NullableParams6405 {
+    public static class NullableParamsHost {
+        public static int Map<T>(Func<string, int> f, params string?[]? items) => f("");
+        public static bool Map<T>(Func<string, bool> f, params string?[]? items) => f("");
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R21NullableParams6405")
+        const gsSource = `import R21NullableParams6405
+
+func Check(maybeText string?) {
+    let a = NullableParamsHost.Map[int32](s -> s.Length, maybeText)
+}
+`
+        let (errors, _, _) = BindWithModel(gsSource, "issue6405_r21_nullable_params.gs", []string{fixture.AssemblyPath})
+        Assert.Empty(errors)
+    }
+
+    @Fact
+    func Recovery_InterpolatedStringHandlerForwardedArgumentTypeMismatch_PreservesGS0159WithoutGS0155() {
+        const csSource = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace R21ForwardedHandler6405 {
+    [InterpolatedStringHandler]
+    public struct StringLevelHandler {
+        public StringLevelHandler(int literalLength, int formattedCount, string level) {}
+        public void AppendLiteral(string s) {}
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    [InterpolatedStringHandler]
+    public struct IntLevelHandler {
+        public IntLevelHandler(int literalLength, int formattedCount, int level) {}
+        public void AppendLiteral(string s) {}
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    public static class ForwardedHandlerHost {
+        public static R MapBad<R>(
+            int level,
+            [InterpolatedStringHandlerArgument("level")] StringLevelHandler text,
+            Func<string, R> f
+        ) => f("");
+
+        public static int MapGood<T>(
+            int level,
+            [InterpolatedStringHandlerArgument("level")] IntLevelHandler text,
+            Func<string, int> f
+        ) => f("");
+        public static bool MapGood<T>(
+            int level,
+            [InterpolatedStringHandlerArgument("level")] IntLevelHandler text,
+            Func<string, bool> f
+        ) => f("");
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R21ForwardedHandler6405")
+        const gsBad = `import R21ForwardedHandler6405
+
+func Main() {
+    let n = 42
+    let _ = ForwardedHandlerHost.MapBad(1, "n=${n}", (x int32) -> x)
+}
+`
+        let (badErrors, _, _) = BindWithModel(
+            gsBad,
+            "issue6405_r21_forwarded_handler_bad.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Contains(badErrors, (d Diagnostic) -> d.Id == "GS0159")
+        Assert.DoesNotContain(badErrors, (d Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0156")
+
+        const gsGood = `import R21ForwardedHandler6405
+
+func Main() {
+    let n = 42
+    let a = ForwardedHandlerHost.MapGood[int32](1, "n=${n}", s -> s.Length)
+}
+`
+        let (goodErrors, _, _) = BindWithModel(
+            gsGood,
+            "issue6405_r21_forwarded_handler_good.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(goodErrors)
+    }
+
+    @Fact
+    func PartialInference_ExactByRefReturnBound_StillEnforcesConstraintsWithoutPoisoningOverloads() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R21ExactRefBound6405 {
+    public static class ExactRefHost {
+        public static R Choose<R>(ref R slot, Func<string, R> f) where R : struct => f("");
+        public static R Choose<R>(ref string slot, Func<int, R> f) => f(1);
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R21ExactRefBound6405")
+        const gsSource = `import R21ExactRefBound6405
+
+func Main() {
+    var text = "hi"
+    let a = ExactRefHost.Choose(ref text, n -> n + 1)
+}
+`
+        let (errors, _, _) = BindWithModel(gsSource, "issue6405_r21_exact_ref_bound.gs", []string{fixture.AssemblyPath})
+        Assert.Empty(errors)
+    }
+
+    @Fact
+    func StaticExtension_SubstitutedGenericDelegateSlot_BindsUntypedLambdaCleanly() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R21StaticExtDelegateSlot6405 {
+    public sealed class Box<T> {}
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static int Apply(T fn) => 0;
+            public static R ApplyWithSeed<R>(T fn, R seed) => seed;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r21-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R21StaticExtDelegateSlot6405",
+                csSource
+            )
+            const gsSource = `import System
+import R21StaticExtDelegateSlot6405
+
+class Item {
+    var V int32
+    init(v int32) { V = v }
+}
+
+func Main() {
+    let a = Box[Func[Item, int32]].Apply((x) -> x.V)
+    let b = Box[Func[int32, int32]].ApplyWithSeed((x) -> x + 1, "hi")
+}
+`
+            let (errors, _, _) = BindWithModel(
+                gsSource,
+                "issue6405_r21_static_ext_delegate_slot.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(errors)
+        } finally {
+            try {
+                if Directory.Exists(dir) {
+                    Directory.Delete(dir, recursive: true)
+                }
+            } catch (Exception) { }
+        }
+    }
+
+    @Fact
+    func PartialInference_MultipleExpandedParamsHandlers_BindsLambdaCleanly() {
+        const csSource = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace R21MultiExpandedParams6405 {
+    [InterpolatedStringHandler]
+    public struct ValidCustomHandler {
+        public ValidCustomHandler(int literalLength, int formattedCount) {}
+        public void AppendLiteral(string s) {}
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    public static class MultiParamsHost {
+        public static int MapMulti<T>(Func<string, int> f, params ValidCustomHandler[] texts) => f("");
+        public static bool MapMulti<T>(Func<string, bool> f, params ValidCustomHandler[] texts) => f("");
+
+        public static int MapMultiStrings<T>(Func<string, int> f, params string?[]? items) => f("");
+        public static bool MapMultiStrings<T>(Func<string, bool> f, params string?[]? items) => f("");
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R21MultiExpandedParams6405")
+        const gsSource = `import R21MultiExpandedParams6405
+
+func Check(maybeText string?) {
+    let n = 42
+    let a = MultiParamsHost.MapMulti[int32](s -> s.Length, "a=${n}", "b=${n}")
+    let b = MultiParamsHost.MapMultiStrings[int32](s -> s.Length, maybeText, nil)
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r21_multi_expanded_params.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(errors)
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],

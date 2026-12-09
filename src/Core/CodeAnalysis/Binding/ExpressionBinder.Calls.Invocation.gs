@@ -1446,7 +1446,13 @@ internal partial class ExpressionBinder {
                             boundArgs[srcIdx],
                             parameters[paramsIndex],
                             paramsElem,
-                            applyAllowNull: false
+                            applyAllowNull: false,
+                            allParameters: parameters,
+                            call: ce,
+                            allArguments: boundArgs,
+                            argumentOffset: offset,
+                            sourceIndex: srcIdx,
+                            receiver: receiver
                         ) {
                             nonDeferredOk = false
                             break
@@ -1463,14 +1469,30 @@ internal partial class ExpressionBinder {
                     } else {
                         ClrNullability.GetParameterTypeSymbol(parameters[paramIndex])
                     }
-                    if !IsNonDeferredClrArgumentApplicable(boundArgs[srcIdx], parameters[paramIndex], expectedParam) {
+                    if !IsNonDeferredClrArgumentApplicable(
+                        boundArgs[srcIdx],
+                        parameters[paramIndex],
+                        expectedParam,
+                        allParameters: parameters,
+                        call: ce,
+                        allArguments: boundArgs,
+                        argumentOffset: offset,
+                        sourceIndex: srcIdx,
+                        receiver: receiver
+                    ) {
                         if ClrOverloadResolution.IsParamsArrayParameter(parameters[paramIndex]) &&
                             VariadicCarriers.GetElementType(expectedParam) is {} paramsElem &&
                             IsNonDeferredClrArgumentApplicable(
                             boundArgs[srcIdx],
                             parameters[paramIndex],
                             paramsElem,
-                            applyAllowNull: false
+                            applyAllowNull: false,
+                            allParameters: parameters,
+                            call: ce,
+                            allArguments: boundArgs,
+                            argumentOffset: offset,
+                            sourceIndex: srcIdx,
+                            receiver: receiver
                         ) {
                             continue
                         }
@@ -1675,15 +1697,20 @@ internal partial class ExpressionBinder {
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
                 continue
             }
-            if parameters.Length < boundArgs.Length + offset {
+            let hasParams = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(
+                parameters[parameters.Length - 1]
+            )
+            let paramsIndex = parameters.Length - 1
+            if !hasParams && parameters.Length < boundArgs.Length + offset {
                 continue
             }
-            // Map source arguments (including reordered named arguments) into this candidate's
-            // parameter order and reject candidates with omitted required parameters.
+            // Map source arguments (including reordered named arguments and expanded params) into
+            // this candidate's parameter order and reject candidates with omitted required parameters.
             let candidateArgTypes = [parameters.Length]Type?
             let mappedSymbolicArgs = [parameters.Length]TypeSymbol?
             let supplied = [parameters.Length]bool
             let sourceIndexByParam = [parameters.Length]int32
+            var expandedParamsSourceIndices List[int32]? = nil
             for var p = 0; p < sourceIndexByParam.Length; p++ {
                 sourceIndexByParam[p] = -1
             }
@@ -1695,6 +1722,16 @@ internal partial class ExpressionBinder {
             var mappingValid = true
             for var sourceIndex = 0; sourceIndex < boundArgs.Length; sourceIndex++ {
                 let paramIndex = MapSourceArgumentToParameter(parameters, ce, sourceIndex, offset)
+                if paramIndex >= parameters.Length && hasParams {
+                    if deferred.Contains(sourceIndex) {
+                        mappingValid = false
+                        break
+                    }
+                    expandedParamsSourceIndices ??= List[int32]()
+                    expandedParamsSourceIndices.Add(sourceIndex)
+                    supplied[paramsIndex] = true
+                    continue
+                }
                 if paramIndex < 0 || paramIndex >= parameters.Length || supplied[paramIndex] {
                     mappingValid = false
                     break
@@ -1872,10 +1909,57 @@ internal partial class ExpressionBinder {
                             nonDeferredOk = false
                             break
                         }
+                    } else if hasParams && p == paramsIndex && expandedParamsSourceIndices != nil {
+                        if VariadicCarriers.GetElementType(expectedParam) is not{} paramsElem {
+                            nonDeferredOk = false
+                            break
+                        }
+                        if srcIdx >= 0 &&
+                            !IsNonDeferredClrArgumentApplicable(
+                            boundArgs[srcIdx],
+                            openParamsForNullability[p],
+                            paramsElem,
+                            applyAllowNull: false,
+                            allParameters: openParamsForNullability,
+                            call: ce,
+                            allArguments: boundArgs,
+                            argumentOffset: offset,
+                            sourceIndex: srcIdx,
+                            receiver: receiver
+                        ) {
+                            nonDeferredOk = false
+                            break
+                        }
+                        for extraSrcIdx in expandedParamsSourceIndices {
+                            if !IsNonDeferredClrArgumentApplicable(
+                                boundArgs[extraSrcIdx],
+                                openParamsForNullability[p],
+                                paramsElem,
+                                applyAllowNull: false,
+                                allParameters: openParamsForNullability,
+                                call: ce,
+                                allArguments: boundArgs,
+                                argumentOffset: offset,
+                                sourceIndex: extraSrcIdx,
+                                receiver: receiver
+                            ) {
+                                nonDeferredOk = false
+                                break
+                            }
+                        }
+                        if !nonDeferredOk {
+                            break
+                        }
                     } else if !IsNonDeferredClrArgumentApplicable(
                         boundArgs[srcIdx],
                         openParamsForNullability[p],
-                        expectedParam
+                        expectedParam,
+                        allParameters: openParamsForNullability,
+                        call: ce,
+                        allArguments: boundArgs,
+                        argumentOffset: offset,
+                        sourceIndex: srcIdx,
+                        receiver: receiver
                     ) {
                         if ClrOverloadResolution.IsParamsArrayParameter(openParamsForNullability[p]) &&
                             VariadicCarriers.GetElementType(expectedParam) is {} paramsElem &&
@@ -1883,7 +1967,13 @@ internal partial class ExpressionBinder {
                             boundArgs[srcIdx],
                             openParamsForNullability[p],
                             paramsElem,
-                            applyAllowNull: false
+                            applyAllowNull: false,
+                            allParameters: openParamsForNullability,
+                            call: ce,
+                            allArguments: boundArgs,
+                            argumentOffset: offset,
+                            sourceIndex: srcIdx,
+                            receiver: receiver
                         ) {
                             continue
                         }
@@ -2221,7 +2311,17 @@ internal partial class ExpressionBinder {
                             nonDeferredOk = false
                             break
                         }
-                    } else if !IsNonDeferredClrArgumentApplicable(boundArgs[srcIdx], openParameters[p], expectedParam) {
+                    } else if !IsNonDeferredClrArgumentApplicable(
+                        boundArgs[srcIdx],
+                        openParameters[p],
+                        expectedParam,
+                        allParameters: openParameters,
+                        call: ce,
+                        allArguments: boundArgs,
+                        argumentOffset: offset,
+                        sourceIndex: srcIdx,
+                        receiver: receiver
+                    ) {
                         nonDeferredOk = false
                         break
                     }
@@ -3517,7 +3617,13 @@ internal partial class ExpressionBinder {
         argument BoundExpression,
         parameter ParameterInfo,
         expectedParam TypeSymbol,
-        applyAllowNull bool = true
+        applyAllowNull bool = true,
+        allParameters[]?ParameterInfo = nil,
+        call CallExpressionSyntax? = nil,
+        allArguments[]?BoundExpression = nil,
+        argumentOffset int32 = 0,
+        sourceIndex int32 = -1,
+        receiver BoundExpression? = nil
     ) bool {
         if expectedParam == TypeSymbol.Error || argument.Type == TypeSymbol.Error {
             return false
@@ -3529,12 +3635,55 @@ internal partial class ExpressionBinder {
                 expectedParam
             }
             let handlerClrType = expectedTarget.StripToBareShape().ClrType
-            if handlerClrType != nil && InterpolatedStringHandlerInfo.CanBindHandler(
-                handlerClrType,
-                parameter,
-                argument
-            ) {
-                return true
+            if handlerClrType != nil {
+                var handlerArgs = default(ImmutableArray[BoundExpression])
+                var handlerParamMapping = default(ImmutableArray[int32])
+                var handlerSourceIndex = sourceIndex
+                if allParameters != nil && call != nil && allArguments != nil && sourceIndex >= 0 {
+                    let includeReceiverArg = argumentOffset == 1 && receiver != nil
+                    let totalArgs = allArguments.Length + if includeReceiverArg {
+                        1
+                    } else {
+                        0
+                    }
+                    let argBuilder = ImmutableArray.CreateBuilder[BoundExpression](totalArgs)
+                    let mapBuilder = ImmutableArray.CreateBuilder[int32](totalArgs)
+                    if includeReceiverArg {
+                        argBuilder.Add(receiver!!)
+                        mapBuilder.Add(0)
+                    }
+                    for var i = 0; i < allArguments.Length; i++ {
+                        argBuilder.Add(allArguments[i])
+                        var mapped = MapSourceArgumentToParameter(allParameters, call, i, argumentOffset)
+                        if mapped >= allParameters.Length &&
+                            allParameters.Length > 0 &&
+                            ClrOverloadResolution.IsParamsArrayParameter(allParameters[allParameters.Length - 1]) {
+                            mapped = allParameters.Length - 1
+                        }
+                        mapBuilder.Add(mapped)
+                    }
+                    handlerArgs = argBuilder.MoveToImmutable()
+                    handlerParamMapping = mapBuilder.MoveToImmutable()
+                    if includeReceiverArg {
+                        handlerSourceIndex = sourceIndex + 1
+                    }
+                }
+                if InterpolatedStringHandlerInfo.CanBindHandler(
+                    handlerClrType,
+                    parameter,
+                    allParameters,
+                    handlerArgs,
+                    if argumentOffset == 1 {
+                        nil
+                    } else {
+                        receiver
+                    },
+                    handlerParamMapping,
+                    handlerSourceIndex,
+                    argument
+                ) {
+                    return true
+                }
             }
         }
         if parameter.ParameterType.IsByRef {

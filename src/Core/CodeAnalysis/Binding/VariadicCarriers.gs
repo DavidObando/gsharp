@@ -122,7 +122,7 @@ internal shared class VariadicCarriers {
     /// @param carrierType The variadic parameter's declared type.
     /// @returns The element type; (cref:TypeSymbol.Error) when the shape is unrecognized.
     internal func GetElementType(carrierType TypeSymbol) TypeSymbol -> (
-        switch PlatformTypeSymbol.StripTopLevel(carrierType) {
+        switch PlatformTypeSymbol.StripTopLevel(StripReferenceNullability(carrierType)) {
             case slice is SliceTypeSymbol: slice.ElementType
             case array is ArrayTypeSymbol: array.ElementType
             case metaArray is MetadataArrayTypeSymbol: metaArray.ElementType
