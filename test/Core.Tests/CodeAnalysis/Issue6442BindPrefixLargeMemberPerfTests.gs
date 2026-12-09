@@ -721,7 +721,7 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
         Assert.Equal(1, report.ReboundBodyCount)
         using let forkOverlay = fork.EnterSymbolOverlay()
-        Assert.True(Binder.HasStaleTreeBodiesForDebugEmit(fork.PublishedBoundProgram!!))
+        Assert.True(Binder.HasStaleTreeBodiesForEmit(fork.PublishedBoundProgram!!))
         forkOverlay.Dispose()
 
         let fresh = Compilation(editedTreeA, treeB){
@@ -873,7 +873,7 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         }
         Assert.Empty(fork.GetDiagnostics())
         using let forkOverlay = fork.EnterSymbolOverlay()
-        Assert.True(Binder.HasStaleTreeBodiesForDebugEmit(fork.PublishedBoundProgram!!))
+        Assert.True(Binder.HasStaleTreeBodiesForEmit(fork.PublishedBoundProgram!!))
         forkOverlay.Dispose()
 
         let fresh = Compilation(refs, chanTree, editedTree){
@@ -936,7 +936,7 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
         Assert.Equal(1, report.ReboundBodyCount)
         using let forkOverlay = fork.EnterSymbolOverlay()
-        Assert.True(Binder.HasStaleTreeBodiesForDebugEmit(fork.PublishedBoundProgram!!))
+        Assert.True(Binder.HasStaleTreeBodiesForEmit(fork.PublishedBoundProgram!!))
         forkOverlay.Dispose()
 
         let fresh = Compilation(editedTree){
@@ -1056,5 +1056,63 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
             )
                 .ToArray()
         )
+    }
+
+    /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87BkrrY):
+    /// Inserting a line before an unchanged `@Oblivious` sibling shifts its `PlatformCheckMessage`
+    /// line number; even with `DebugInformationFormat.None`, fork emission must match a fresh
+    /// compilation byte-for-byte.
+    @Fact
+    func OrdinaryFork_NonDebugEmit_ShiftedObliviousPlatformCheckMessage_MatchesFreshEmit() {
+        let original = "package NonDebugOblivious6442\n\n" +
+            "public class Holder {\n" +
+            "    public func Edited(x int32) int32 {\n" +
+            "        return x + 1\n" +
+            "    }\n\n" +
+            "    @Oblivious\n" +
+            "    public func Sibling(s string) int32 {\n" +
+            "        return s.Length\n" +
+            "    }\n" +
+            "}\n"
+        let edited = original.Replace("        return x + 1\n", "        let y = x + 1\n        return y\n")
+        let oldTree = SyntaxTree.Parse(SourceText.From(original, "oblivious.gs"))
+        let newTree = SyntaxTree.Parse(SourceText.From(edited, "oblivious.gs"))
+
+        let baseComp = Compilation(oldTree){
+            AssemblyName = "NonDebugOblivious6442",
+            IsLibrary = true,
+            PlatformNilChecks = true,
+            DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.None, Deterministic = true}
+        }
+        Assert.Empty(baseComp.GetDiagnostics())
+
+        let fork = baseComp.Fork(oldTree, newTree)
+        fork.DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.None, Deterministic = true}
+        Assert.Empty(fork.GetDiagnostics())
+        let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+        Assert.Equal(1, report.ReboundBodyCount)
+        using let forkOverlay = fork.EnterSymbolOverlay()
+        Assert.True(Binder.HasStaleTreeBodiesForEmit(fork.PublishedBoundProgram!!))
+        forkOverlay.Dispose()
+
+        let fresh = Compilation(newTree){
+            AssemblyName = "NonDebugOblivious6442",
+            IsLibrary = true,
+            PlatformNilChecks = true,
+            DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.None, Deterministic = true}
+        }
+
+        let forkPe = EmitPeOnlyBytes(fork, "NonDebugOblivious6442")
+        let freshPe = EmitPeOnlyBytes(fresh, "NonDebugOblivious6442")
+        Assert.Equal(freshPe, forkPe)
+    }
+
+    private func EmitPeOnlyBytes(compilation Compilation, assemblyName string)[]uint8 {
+        using let pe = MemoryStream()
+        let result = compilation.Emit(pe, pdbStream: nil, refStream: nil, assemblyName: assemblyName)
+        Assert.True(result.Success, string.Join("; ", result.Diagnostics.Select((d Diagnostic) -> d.ToString())))
+        Assert.True(pe.Length > 0)
+        return pe.ToArray()
     }
 }

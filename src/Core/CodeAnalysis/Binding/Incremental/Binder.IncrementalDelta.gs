@@ -1329,7 +1329,7 @@ partial class Binder {
 
         /// Returns true when [`program`](paramref) retains any member body or `shared { init { ... } }`
         /// statement anchored to an older syntax tree than its current overlay declaration (#6442).
-        internal func HasStaleTreeBodiesForDebugEmit(program BoundProgram) bool {
+        internal func HasStaleTreeBodiesForEmit(program BoundProgram) bool {
             if program.DeltaSnapshot is not{} delta {
                 return false
             }
