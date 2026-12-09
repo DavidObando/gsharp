@@ -1683,14 +1683,10 @@ internal shared class ObliviousNullabilityAnalyzer {
                 )
                     .ToList()
             } else {
-                let ownerRefs = HashSet[string](
-                    ownerCompilation.ReferencedAssemblyNames.Select((id AssemblyIdentity) -> id.Name),
-                    StringComparer.OrdinalIgnoreCase
-                )
+                let ownerRefs = HashSet[AssemblyIdentity](ownerCompilation.ReferencedAssemblyNames)
                 ownerSiblings = allCompilations.Where(
                     (c CSharpCompilation) -> c != nil && !object.ReferenceEquals(c, ownerCompilation) &&
-                        c.AssemblyName != nil &&
-                        ownerRefs.Contains(c.AssemblyName)
+                        ownerRefs.Contains(c.Assembly.Identity)
                 )
                     .ToList()
             }

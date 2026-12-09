@@ -632,6 +632,142 @@ namespace App6447Ext
     }
 
     @Fact
+    func OwnerDependencyFilter_MatchesFullAssemblyIdentity_NotSimpleName() {
+        const frozenBV1Source = `using System.Reflection;
+
+[assembly: AssemblyVersion("1.0.0.0")]
+
+namespace Dep6447IndirectB
+{
+    public sealed class Anchor
+    {
+        public string Id => "v1";
+    }
+}
+`
+        const depASource = `using System.Collections.Generic;
+using Dep6447IndirectB;
+
+namespace Dep6447IndirectA
+{
+    public static class Service
+    {
+        public static string AnchorId() => new Anchor().Id;
+
+        public static int CountItems(IReadOnlyList<string> items)
+        {
+            return items.Count;
+        }
+    }
+}
+`
+        const appBV2Source = `using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Dep6447IndirectA;
+
+[assembly: AssemblyVersion("2.0.0.0")]
+
+namespace Dep6447IndirectBApp
+{
+    public static class Runner
+    {
+        private static string MaybeWord(string s)
+        {
+            if (s == null)
+            {
+                return null;
+            }
+
+            return s;
+        }
+
+        private static List<string> BuildWords(bool include)
+        {
+            if (!include)
+            {
+                return null;
+            }
+
+            return new[] { "ok" }.Select(MaybeWord).ToList();
+        }
+
+        public static string Run()
+        {
+            List<string> some = BuildWords(true);
+            return Service.AnchorId() + ":" + Service.CountItems(some);
+        }
+    }
+}
+`
+        let workDir = Path.Combine(
+            AppContext.BaseDirectory,
+            "issue-6447-indirect-version",
+            Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(workDir)
+        try {
+            let csDir = Path.Combine(workDir, "cs")
+            Directory.CreateDirectory(csDir)
+            let frozenBV1Dll = Path.Combine(workDir, "Dep6447IndirectB.dll")
+            EmitCSharpAssembly(frozenBV1Source, "Dep6447IndirectB", frozenBV1Dll, NullableContextOptions.Disable)
+            let frozenBRef = MetadataReference.CreateFromFile(frozenBV1Dll)
+
+            let depADll = Path.Combine(csDir, "Dep6447IndirectA.dll")
+            EmitCSharpAssembly(
+                depASource,
+                "Dep6447IndirectA",
+                depADll,
+                NullableContextOptions.Disable,
+                []MetadataReference{frozenBRef}
+            )
+            let depAProject = LoadProject(
+                depASource,
+                "Dep6447IndirectA",
+                NullableContextOptions.Disable,
+                []MetadataReference{frozenBRef}
+            )
+            let depARef = MetadataReference.CreateFromFile(depADll)
+
+            // Downstream compilation shares simple name `Dep6447IndirectB` at Version=2.0.0.0
+            // while referencing Dep6447IndirectA (which itself references frozen v1.0.0.0).
+            let appBV2Project = LoadProject(
+                appBV2Source,
+                "Dep6447IndirectB",
+                NullableContextOptions.Disable,
+                []MetadataReference{depARef}
+            )
+            let allCompilations = []CSharpCompilation{depAProject.Compilation, appBV2Project.Compilation}
+            let depAPrinted = TranslateSingle(depAProject, []CSharpCompilation{depAProject.Compilation})
+            let appBV2Printed = TranslateSingle(appBV2Project, allCompilations)
+
+            Assert.Contains("Unsafe.As[IReadOnlyList[string]](some!!)", appBV2Printed, StringComparison.Ordinal)
+
+            let depAGsDll = CompileLib(
+                workDir,
+                "Dep6447IndirectA.gs",
+                depAPrinted,
+                "Dep6447IndirectA",
+                []string{frozenBV1Dll}
+            )
+            let fullApp = appBV2Printed + Environment.NewLine + "Console.WriteLine(Runner.Run())" + Environment.NewLine
+            let appDll = CompileExe(workDir, "App6447IndirectB", fullApp, []string{depAGsDll, frozenBV1Dll})
+            let depAVerified = IlVerifyRunner().Verify(depAGsDll, []string{frozenBV1Dll})
+            Assert.True(depAVerified.Status == IlVerifyStatus.Passed, depAVerified.Output)
+            let appVerified = IlVerifyRunner().Verify(appDll, []string{depAGsDll, frozenBV1Dll})
+            Assert.True(appVerified.Status == IlVerifyStatus.Passed, appVerified.Output)
+            let output = Encoding
+                .UTF8
+                .GetString(LiteralConstructionRuntimeParity.RunDotnet([]string{appDll}, fullApp))
+                .Trim()
+            Assert.Equal("v1:1", output)
+        } finally {
+            Directory.Delete(workDir, recursive: true)
+        }
+    }
+
+    @Fact
     func SelfMigValidateScripts_PassRepoRootBaselineAndAllowListPaths() {
         let repoRoot = FindRepoRoot()
         let validateScript = File.ReadAllText(Path.Combine(repoRoot, "build", "run-cs2gs-selfmig-validate.sh"))
@@ -674,10 +810,17 @@ namespace App6447Ext
             source string,
             assemblyName string,
             outputPath string,
-            nullable NullableContextOptions
+            nullable NullableContextOptions,
+            extraReferences IReadOnlyList[MetadataReference]? = nil
         ) {
             let tree = CSharpSyntaxTree.ParseText(source)
-            let references = CSharpProjectLoader.RuntimeReferences()
+            let references IReadOnlyList[MetadataReference] = if extraReferences == nil {
+                CSharpProjectLoader.RuntimeReferences()
+            } else {
+                cast[IReadOnlyList[MetadataReference]](
+                    CSharpProjectLoader.RuntimeReferences().Concat(extraReferences).ToList()
+                )
+            }
             let compilation = CSharpCompilation.Create(
                 assemblyName,
                 []SyntaxTree{tree},
