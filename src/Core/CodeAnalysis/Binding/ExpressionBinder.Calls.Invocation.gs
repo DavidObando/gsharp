@@ -1357,6 +1357,48 @@ internal partial class ExpressionBinder {
                 default(ImmutableArray[TypeSymbol?])
             }
             if collectedTargets != nil {
+                if probeMethod.IsGenericMethod {
+                    let openProbe = if probeMethod.IsGenericMethodDefinition {
+                        probeMethod
+                    } else {
+                        probeMethod.GetGenericMethodDefinition()
+                    }
+                    let probeMethodTypeArgs = if !explicitTypeArgSymbols.IsDefaultOrEmpty {
+                        methodTypeArgs
+                    } else {
+                        let openParameters = openProbe.GetParameters()
+                        let mappedSymbolicArgs = [openParameters.Length]TypeSymbol?
+                        if offset == 1 && receiverType != nil && openParameters.Length > 0 {
+                            mappedSymbolicArgs[0] = receiverType
+                        }
+                        for var srcIdx = 0; srcIdx < boundArgs.Length; srcIdx++ {
+                            if deferred.Contains(srcIdx) {
+                                continue
+                            }
+                            let paramIndex = MapSourceArgumentToParameter(openParameters, ce, srcIdx, offset)
+                            if paramIndex >= 0 && paramIndex < openParameters.Length {
+                                mappedSymbolicArgs[paramIndex] = boundArgs[srcIdx].Type
+                            }
+                        }
+                        let inferredSym = MemberLookup.InferSymbolicMethodTypeArguments(
+                            openProbe,
+                            ImmutableArray.Create(mappedSymbolicArgs)
+                        )
+                        MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(
+                            probeMethod,
+                            ImmutableArray.Create(inferredSym)
+                        )
+                    }
+                    if !probeMethodTypeArgs.IsDefaultOrEmpty &&
+                        !AreBoundClrMethodConstraintsSatisfied(
+                        receiverType,
+                        openProbe,
+                        probeMethodTypeArgs.ToArray(),
+                        probeMethodTypeArgs
+                    ) {
+                        continue
+                    }
+                }
                 if offset == 1 && receiverType != nil {
                     if parameters.Length == 0 {
                         continue
@@ -3479,6 +3521,10 @@ internal partial class ExpressionBinder {
     ) bool {
         if expectedParam == TypeSymbol.Error || argument.Type == TypeSymbol.Error {
             return false
+        }
+        if (argument is BoundInterpolatedStringExpression || argument.Syntax is InterpolatedStringExpressionSyntax) &&
+            InterpolatedStringHandlerInfo.IsHandlerType(parameter.ParameterType) {
+            return true
         }
         if parameter.ParameterType.IsByRef {
             let expectedPointee = if expectedParam is ByRefTypeSymbol byRefParam {

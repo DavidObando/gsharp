@@ -10249,11 +10249,7 @@ internal shared class ClrOverloadResolution {
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return true
         }
-        if argSymbol == nil ||
-            (
-            !IsErasedForDependentCheck(argSymbol) &&
-                !AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgSymbols)
-        ) {
+        if argSymbol == nil {
             return MatchesPartialOpenClrConstraint(arg, openTargetDef, openTargetParams, substitutedArgs)
         }
         let targetConstraintSymbol = TryGetSubstitutedConstraintSymbol(
@@ -10364,7 +10360,8 @@ internal shared class ClrOverloadResolution {
             let currentOpen = TryGetGenericOpenDefinition(current)
             let currentDef = currentOpen ?? UnwrapNullableAndPlatformForProjection(current)?.ClrType
             if frame.NextIndex < 0 {
-                if currentOpen != nil && SameOpenDefinitionName(currentOpen, openTargetDef) {
+                let matchedCurrentOpen = currentOpen != nil && SameOpenDefinitionName(currentOpen, openTargetDef)
+                if matchedCurrentOpen {
                     let actualArgs = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(current)
                     if actualArgs.IsDefaultOrEmpty || actualArgs.Length != substitutedArgs.Length {
                         hasIncomplete = true
@@ -10375,17 +10372,22 @@ internal shared class ClrOverloadResolution {
                             if substitutedArgs[k].IsGenericParameter || substitutedArgs[k].ContainsGenericParameters {
                                 continue
                             }
+                            let variance = if k < openTargetParams.Length {
+                                openTargetParams[k].GenericParameterAttributes &
+                                GenericParameterAttributes.VarianceMask
+                            } else {
+                                GenericParameterAttributes.None
+                            }
                             if !expectedArgs.IsDefaultOrEmpty && k < expectedArgs.Length {
-                                let variance = if k < openTargetParams.Length {
-                                    openTargetParams[k].GenericParameterAttributes &
-                                    GenericParameterAttributes.VarianceMask
-                                } else {
-                                    GenericParameterAttributes.None
-                                }
                                 if !IsProjectedConstraintArgumentCompatible(actualArgs[k], expectedArgs[k], variance) {
                                     allMatch = false
                                     break
                                 }
+                            } else if !IsErasedForDependentCheck(actualArgs[k]) &&
+                                actualArgs[k].ClrType is {} actualClr &&
+                                !MatchesClosedClrConstraintArgument(actualClr, substitutedArgs[k], variance) {
+                                allMatch = false
+                                break
                             }
                         }
                         if allMatch {
@@ -10403,7 +10405,9 @@ internal shared class ClrOverloadResolution {
                     ex is NotSupportedException {
                     hasIncomplete = true
                 }
-                if children.Length == 0 &&
+                if !matchedCurrentOpen && children.Length == 0 && MemberLookup.GetProjectionReceiverImportedType(
+                    current
+                ) == nil &&
                     !IsErasedForDependentCheck(current) &&
                     current.ClrType is {} concreteClr &&
                     !ClrTypeUtilities.AreSame(concreteClr, typeof(object)) &&
@@ -10434,6 +10438,20 @@ internal shared class ClrOverloadResolution {
         openFullName == "System.Collections.Generic.IReadOnlyCollection`1" ||
         openFullName == "System.Collections.Generic.IReadOnlyList`1"
 
+    private func MatchesClosedClrConstraintArgument(
+        actual Type,
+        expected Type,
+        variance GenericParameterAttributes
+    ) bool {
+        if variance == GenericParameterAttributes.Covariant && !actual.IsValueType && !expected.IsValueType {
+            return ClrTypeUtilities.IsAssignableByName(expected, actual)
+        }
+        if variance == GenericParameterAttributes.Contravariant && !actual.IsValueType && !expected.IsValueType {
+            return ClrTypeUtilities.IsAssignableByName(actual, expected)
+        }
+        return ClrTypeUtilities.AreSame(expected, actual)
+    }
+
     private func MatchesPartialOpenClrConstraint(
         candidate Type,
         openTargetDef Type,
@@ -10441,15 +10459,6 @@ internal shared class ClrOverloadResolution {
         substitutedArgs[]Type
     ) bool {
         let openDefName = openTargetDef.FullName
-        let MatchesClosedArg = func (actual Type, expected Type, variance GenericParameterAttributes) bool {
-            if variance == GenericParameterAttributes.Covariant && !actual.IsValueType && !expected.IsValueType {
-                return ClrTypeUtilities.IsAssignableByName(expected, actual)
-            }
-            if variance == GenericParameterAttributes.Contravariant && !actual.IsValueType && !expected.IsValueType {
-                return ClrTypeUtilities.IsAssignableByName(actual, expected)
-            }
-            return ClrTypeUtilities.AreSame(expected, actual)
-        }
         let MatchesCandidate = func (cand Type) bool {
             if !cand.IsGenericType ||
                 !MatchesOpenDefinition(cand.GetGenericTypeDefinition(), openTargetDef, openDefName) {
@@ -10469,7 +10478,7 @@ internal shared class ClrOverloadResolution {
                 } else {
                     GenericParameterAttributes.None
                 }
-                if !MatchesClosedArg(candArgs[k], substitutedArgs[k], variance) {
+                if !MatchesClosedClrConstraintArgument(candArgs[k], substitutedArgs[k], variance) {
                     return false
                 }
             }
@@ -10488,7 +10497,7 @@ internal shared class ClrOverloadResolution {
                 } else {
                     GenericParameterAttributes.Covariant
                 }
-                if MatchesClosedArg(elemType, substitutedArgs[0], elemVariance) {
+                if MatchesClosedClrConstraintArgument(elemType, substitutedArgs[0], elemVariance) {
                     return true
                 }
             }

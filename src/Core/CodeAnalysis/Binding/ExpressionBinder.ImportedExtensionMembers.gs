@@ -2140,11 +2140,33 @@ internal partial class ExpressionBinder {
                     allDeferredShapesValid = false
                     break
                 }
-                let paramType = parameters[paramIndex].ParameterType
-                if paramType.IsByRef || paramType.GetMethod("Invoke") is not{} invoke || invoke.GetParameters()
-                    .Length != lambdaSyntax
-                    .Parameters
-                    .Count {
+                let slotType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
+                if slotType.IsByRef {
+                    allDeferredShapesValid = false
+                    break
+                }
+                let unwrappedSlot = if MemberLookup.TryGetExpressionTreeDelegateType(slotType, out var exprDelegate) {
+                    exprDelegate
+                } else {
+                    slotType
+                }
+                if unwrappedSlot.GetMethodSafe("Invoke") is {} invoke {
+                    if invoke.GetParameters().Length != lambdaSyntax.Parameters.Count {
+                        allDeferredShapesValid = false
+                        break
+                    }
+                } else if collectedTargets == nil ||
+                    !(
+                    unwrappedSlot.IsSameAs(typeof(object)) || unwrappedSlot.IsSameAs(typeof(Delegate)) ||
+                        unwrappedSlot.IsSameAs(typeof(MulticastDelegate)) ||
+                        (
+                        unwrappedSlot.IsGenericParameter &&
+                            (
+                            unwrappedSlot.GenericParameterAttributes &
+                            GenericParameterAttributes.NotNullableValueTypeConstraint
+                        ) == 0
+                    )
+                ) {
                     allDeferredShapesValid = false
                     break
                 }
@@ -2164,8 +2186,16 @@ internal partial class ExpressionBinder {
                 if paramIndex < 0 || paramIndex >= parameters.Length {
                     continue
                 }
-                let paramType = parameters[paramIndex].ParameterType
-                if paramType.IsByRef || paramType.GetMethod("Invoke") is not{} invoke {
+                let slotType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
+                if slotType.IsByRef {
+                    continue
+                }
+                let unwrappedSlot = if MemberLookup.TryGetExpressionTreeDelegateType(slotType, out var exprDelegate) {
+                    exprDelegate
+                } else {
+                    slotType
+                }
+                if unwrappedSlot.GetMethodSafe("Invoke") is not{} invoke {
                     continue
                 }
                 let invokeParams = invoke.GetParameters()

@@ -1292,6 +1292,167 @@ func CheckValid() {
         Assert.Empty(validErrors)
     }
 
+    @Fact
+    func StaticGenericCall_SourceStructViolatingClassConstraint_PreservesGS0159WithoutGS0155() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R19ClassConstraint6405 {
+    public static class Host {
+        public static R Map<T, R>(T value, Func<T, R> f) where T : class => f(value);
+        public static int Run<T>(T value, Func<T, int> f) where T : class => f(value);
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R19ClassConstraint6405")
+        const gsSource = `import R19ClassConstraint6405
+
+struct ValueItem {
+    var V int32
+}
+
+func Main() {
+    let _ = Host.Map[ValueItem, int32](ValueItem{}, (n int32) -> n)
+    let _ = Host.Run(ValueItem{}, (n int32) -> n)
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r19_struct_class_constraint.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.NotEmpty(errors)
+        Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0156")
+        Assert.Contains(errors, (d Diagnostic) -> d.Id == "GS0159")
+    }
+
+    @Fact
+    func PartialInference_InterpolatedStringHandlerByValueRefAndIn_BindsLambdaCleanly() {
+        const csSource = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace R19Handler6405 {
+    public static class HandlerHost {
+        public static int MapVal<T>(DefaultInterpolatedStringHandler text, Func<string, int> f) => f(text.ToStringAndClear());
+        public static bool MapVal<T>(DefaultInterpolatedStringHandler text, Func<string, bool> f) => f(text.ToStringAndClear());
+
+        public static int MapRef<T>(ref DefaultInterpolatedStringHandler text, Func<string, int> f) => f(text.ToStringAndClear());
+        public static bool MapRef<T>(ref DefaultInterpolatedStringHandler text, Func<string, bool> f) => f(text.ToStringAndClear());
+
+        public static int MapIn<T>(in DefaultInterpolatedStringHandler text, Func<string, int> f) => f(text.ToString());
+        public static bool MapIn<T>(in DefaultInterpolatedStringHandler text, Func<string, bool> f) => f(text.ToString());
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R19Handler6405")
+        const gsSource = `import R19Handler6405
+
+func Main() {
+    let n = 42
+    let a = HandlerHost.MapVal[int32]("n=${n}", s -> s.Length)
+    let b = HandlerHost.MapRef[int32]("n=${n}", s -> s.Length)
+    let c = HandlerHost.MapIn[int32]("n=${n}", s -> s.Length)
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r19_interpolated_handler.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(errors)
+    }
+
+    @Fact
+    func StaticExtension_SiblingObjectOrExpressionLambdaSlot_ReportsGS0155WithoutGS0159() {
+        const csSource = `#nullable enable
+using System;
+using System.Linq.Expressions;
+
+namespace R19StaticExtSibling6405 {
+    public sealed class Box<T> {}
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static R PickObj<R>(object extra, Func<T, R> f) => default!;
+            public static R PickExpr<R>(Expression<Func<T, R>> expr, Func<T, R> f) => default!;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r19-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R19StaticExtSibling6405",
+                csSource
+            )
+            const gsObj = `import R19StaticExtSibling6405
+
+func Main() {
+    let _ = Box[string].PickObj((x int32) -> true, (y int32) -> true)
+}
+`
+            let (objErrors, _, _) = BindWithModel(gsObj, "issue6405_r19_static_ext_obj.gs", []string{assemblyPath})
+            Assert.Contains(objErrors, (d Diagnostic) -> d.Id == "GS0155")
+            Assert.DoesNotContain(objErrors, (d Diagnostic) -> d.Id == "GS0159")
+
+            const gsExpr = `import R19StaticExtSibling6405
+
+func Main() {
+    let _ = Box[string].PickExpr((x int32) -> true, (y int32) -> true)
+}
+`
+            let (exprErrors, _, _) = BindWithModel(gsExpr, "issue6405_r19_static_ext_expr.gs", []string{assemblyPath})
+            Assert.Contains(exprErrors, (d Diagnostic) -> d.Id == "GS0155")
+            Assert.DoesNotContain(exprErrors, (d Diagnostic) -> d.Id == "GS0159")
+        } finally {
+            try {
+                if Directory.Exists(dir) {
+                    Directory.Delete(dir, recursive: true)
+                }
+            } catch (Exception) { }
+        }
+    }
+
+    @Fact
+    func PartialInference_ClosedSlotNullabilityMismatch_PrunesImpossibleCandidateWithoutPoisoningOverloads() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R19ClosedSlotNullability6405 {
+    public interface IPair<T1, T2> {}
+    public sealed class Pair<T1, T2> : IPair<T1, T2> {}
+
+    public static class NullSlotHost {
+        public static U Choose<T, U>(T pair, Func<string, U> f) where T : IPair<string, U> => f("");
+        public static U Choose<U>(object pair, Func<int, U> f) => f(1);
+        public static U ChooseNonNull<T, U>(T pair, Func<string, U> f) where T : IPair<string, U> => f("");
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R19ClosedSlotNullability6405")
+        const gsSource = `import R19ClosedSlotNullability6405
+
+func Check(ifacePair IPair[string?, int32]) {
+    let a = NullSlotHost.Choose(Pair[string?, int32](), n -> n + 1)
+    let b = NullSlotHost.Choose(ifacePair, n -> n + 1)
+    let c = NullSlotHost.ChooseNonNull(Pair[string, int32](), s -> s.Length)
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r19_closed_slot_nullability.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(errors)
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],
