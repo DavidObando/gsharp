@@ -1901,6 +1901,176 @@ func Probe[XNullClass class?, XNoNew class, XHasNew class init()](
         }
     }
 
+    @Fact
+    func Issue6388_R21_LookupMembers_CrossBoundConstraints_NullableInvariantOpen_VariantBoundsAndPinch_AndForwardedNew() {
+        let dir = CreateWorkDir("issue6388-r21-open-constraints")
+        try {
+            let libSrc = `#nullable enable
+using System;
+namespace ExtR21Meta
+{
+    public interface IBox21<A> { }
+    public interface ITag21<B> { }
+    public interface IPair21<A, B> { }
+    public interface IMixed21<in A, out B> { }
+    public interface ICov21<out A> { }
+    public abstract class AbstractBase21
+    {
+        public AbstractBase21() { }
+    }
+    public sealed class ConcreteDerived21 : AbstractBase21
+    {
+        public ConcreteDerived21() { }
+    }
+    public sealed class BadCross21 : IBox21<int>, ITag21<string> { }
+    public sealed class GoodCross21 : IBox21<string>, ITag21<object> { }
+    public sealed class MultiCross21 : IBox21<int>, IBox21<string>, ITag21<string> { }
+    public sealed class BadMixed21 : IMixed21<Exception, object> { }
+    public sealed class GoodMixed21 : IMixed21<object, Exception> { }
+    public sealed class BadPinch21 : ICov21<AbstractBase21> { }
+    public sealed class GoodUnpinched21 : ICov21<ConcreteDerived21> { }
+    public static class CrossExt21
+    {
+        extension<T, U, V>(T self) where T : IBox21<U>, ITag21<V> where U : V
+        {
+            public int this[U k1, V k2] => 1;
+        }
+    }
+    public static class NullablePairExt21A
+    {
+        extension<T, U>(T self) where T : IPair21<U, U?> where U : class?
+        {
+            public int this[U k1, U? k2, int a] => 2;
+        }
+    }
+    public static class NullablePairExt21B
+    {
+        extension<T, U>(T self) where T : IPair21<U?, U> where U : class?
+        {
+            public int this[U? k1, U k2, int a, int b] => 3;
+        }
+    }
+    public static class NonNullPairExt21B
+    {
+        extension<T, U>(T self) where T : IPair21<U?, U> where U : class
+        {
+            public int this[U? k1, U k2, int a, int b, int c] => 4;
+        }
+    }
+    public static class BothNullableNonNullPairExt21
+    {
+        extension<T, U>(T self) where T : IPair21<U?, U?> where U : class
+        {
+            public int this[U? k1, U? k2, int a, int b, int c, int d] => 5;
+        }
+    }
+    public static class MixedExt21
+    {
+        extension<T, U>(T self) where T : IMixed21<U, U>
+        {
+            public int this[U k, int a, int b, int c, int d, int e, int f] => 6;
+        }
+    }
+    public static class PinchNewExt21
+    {
+        extension<T, U>(T self) where T : ICov21<U> where U : AbstractBase21, new()
+        {
+            public int this[U k, int a, int b, int c, int d, int e, int f, int g] => 7;
+        }
+    }
+    public static class ForwardedNewExt21
+    {
+        extension<T, U>(T self) where T : IBox21<U> where U : new()
+        {
+            public int this[U k, int a, int b, int c, int d, int e, int f, int g, int h] => 8;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR21Meta", libSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            const gsSource = `package main
+import System
+import ExtR21Meta
+class GsBox21[A] : IBox21[A] { }
+func Probe[TBaseStruct struct, TDerivedStruct TBaseStruct, TBaseClass class, TDerivedClass TBaseClass](
+    goodFwd GsBox21[TDerivedStruct],
+    badFwd GsBox21[TDerivedClass]
+) {
+    let _ = goodFwd
+    let _ = badFwd
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSource, "Meta21.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSource.IndexOf("let _ = goodFwd", StringComparison.Ordinal)
+            let LookupCount = func (sym TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ResolveSym = func (name string) TypeSymbol {
+                Assert.True(resolver.TryResolveType(name, out var t))
+                return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
+            }
+            Assert.True(resolver.TryResolveType("ExtR21Meta.IPair21`2", out var openPair21))
+            let strClr = resolver.GetCoreType("System.String")
+            let strNull = NullableTypeSymbol.Get(TypeSymbol.String)
+
+            // 1. Cross-bound `where T : IBox21<U>, ITag21<V> where U : V`:
+            // rejects BadCross21 (int : string false), accepts GoodCross21 and MultiCross21 (backtracking).
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR21Meta.BadCross21"), 2))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR21Meta.GoodCross21"), 2))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR21Meta.MultiCross21"), 2))
+
+            // 2. Invariant `U?` reconciliation:
+            // `IPair21<string?, string?>` satisfies BOTH `IPair21<U, U?>` and `IPair21<U?, U>` when `U : class?`,
+            // fails `IPair21<U?, U>` when `U : class` (non-null), passes `IPair21<U?, U>` on `<string?, string>`,
+            // and passes `IPair21<U?, U?>` on `<string?, string?>` with `U : class` (picks `U = string`).
+            let pairNullNull = ImportedTypeSymbol.GetConstructed(
+                openPair21.MakeGenericType([]Type{strClr, strClr}),
+                openPair21,
+                ImmutableArray.Create[TypeSymbol](strNull, strNull)
+            )
+            let pairNullNonNull = ImportedTypeSymbol.GetConstructed(
+                openPair21.MakeGenericType([]Type{strClr, strClr}),
+                openPair21,
+                ImmutableArray.Create[TypeSymbol](strNull, TypeSymbol.String)
+            )
+            Assert.Equal(1, LookupCount(pairNullNull, 3))
+            Assert.Equal(1, LookupCount(pairNullNull, 4))
+            Assert.Equal(0, LookupCount(pairNullNull, 5))
+            Assert.Equal(1, LookupCount(pairNullNonNull, 5))
+            Assert.Equal(1, LookupCount(pairNullNull, 6))
+
+            // 3. Variant `(lower, upper)` bounds & pinch check:
+            // `IMixed21<Exception, object>` rejected for `IMixed21<U, U>`, `IMixed21<object, Exception>` accepted;
+            // `ICov21<AbstractBase21>` rejected for `U : AbstractBase21, new()`, `ICov21<ConcreteDerived21>` accepted.
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR21Meta.BadMixed21"), 7))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR21Meta.GoodMixed21"), 7))
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR21Meta.BadPinch21"), 8))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR21Meta.GoodUnpinched21"), 8))
+
+            // 4. Forwarded `new()` through `TypeParameterBound` chain:
+            // `TDerivedStruct : TBaseStruct : struct` satisfies `U : new()` (1),
+            // while `TDerivedClass : TBaseClass : class` does not (0).
+            let goodFwdParam = Assert.IsAssignableFrom[ParameterSymbol](
+                Assert.Single(model.LookupSymbols(offset, "goodFwd"))
+            )
+            let badFwdParam = Assert.IsAssignableFrom[ParameterSymbol](
+                Assert.Single(model.LookupSymbols(offset, "badFwd"))
+            )
+            Assert.Equal(1, LookupCount(goodFwdParam.Type, 9))
+            Assert.Equal(0, LookupCount(badFwdParam.Type, 9))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

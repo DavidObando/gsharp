@@ -7132,6 +7132,231 @@ func Main() { }
         }
     }
 
+    @Fact
+    func Issue6388_R21_IndexerNameLengthIgnored_AndDerivedHidesBaseBeforeApplicability_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r21-len-hide")
+        try {
+            let libSrc = `#nullable enable
+using System.Runtime.CompilerServices;
+namespace ExtR21LenHide
+{
+    public interface ILengthIndexer21
+    {
+        [IndexerName("Length")]
+        int this[int i] { get; }
+        int Count { get; }
+        int Slice(int start, int length);
+    }
+    public sealed class LengthIndexerBox21 : ILengthIndexer21
+    {
+        private readonly int[] _items = new[] { 10, 20, 30 };
+        [IndexerName("Length")]
+        public int this[int i] => _items[i];
+        public int Count => _items.Length;
+        public int Slice(int start, int length) => start * 100 + length;
+    }
+    public interface IBaseClrObj21
+    {
+        int this[object? key] { get; set; }
+    }
+    public interface IDerivedClrObj21 : IBaseClrObj21
+    {
+        new int this[object key] { get; set; }
+    }
+    public class ClrBaseObj21
+    {
+        public int this[object? key] { get => -1; set { } }
+    }
+    public sealed class ClrObjImpl21 : IDerivedClrObj21
+    {
+        private int _v = 42;
+        int IBaseClrObj21.this[object? key] { get => -1; set { } }
+        public int this[object key] { get => _v; set => _v = value; }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR21LenHide", libSrc, nullable: true)
+
+            // Positive runtime + ILVerify: `[IndexerName("Length")]` indexer is NOT chosen as length property
+            // (Count = 3 is used for both concrete and constrained `^1` and `1..^1`); derived `this[object]`
+            // handles non-null `"ok"`.
+            let gsSrc = `package main
+import System
+import ExtR21LenHide
+
+interface IBaseSrc21 {
+    prop this[k object?] int32 { get; set; }
+}
+interface IDerivedSrc21 : IBaseSrc21 {
+    prop this[k object] int32 { get; set; }
+}
+class SrcImpl21 : IDerivedSrc21 {
+    private var v int32 = 7
+    prop (IBaseSrc21) this[k object?] int32 {
+        get -> -1
+        set { }
+    }
+    prop this[k object] int32 {
+        get -> this.v
+        set { this.v = value }
+    }
+}
+open class SrcOverClr21 : ClrBaseObj21 {
+    private var v int32 = 99
+    prop this[k object] int32 {
+        get -> this.v
+        set { this.v = value }
+    }
+}
+func ReadLast[T ILengthIndexer21](x T) int32 -> x[^1]
+func ReadSlice[T ILengthIndexer21](x T) int32 -> x[1..^1]
+func ReadSrc[T IDerivedSrc21](x T) int32 -> x["ok"]
+func ReadClr[T IDerivedClrObj21](x T) int32 -> x["ok"]
+func ReadMixed[T SrcOverClr21](x T) int32 -> x["ok"]
+
+func Main() {
+    let b = LengthIndexerBox21()
+    Console.WriteLine("conc:" + b[^1].ToString() + ":" + b[1..^1].ToString())
+    Console.WriteLine("gen:" + ReadLast(b).ToString() + ":" + ReadSlice(b).ToString())
+    let s = SrcImpl21()
+    let c = ClrObjImpl21()
+    let m = SrcOverClr21()
+    Console.WriteLine("ok:" + ReadSrc(s).ToString() + ":" + ReadClr(c).ToString() + ":" + ReadMixed(m).ToString())
+}
+`
+            let appPath = Path.Combine(dir, "App.dll")
+            let log = Compile(dir, "App.gs", gsSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(appPath), "R21 length/hide execution test must compile:\n" + log)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"conc:30:101", "gen:30:101", "ok:7:42:99"}, NonEmptyLines(output))
+
+            // Negative controls: inapplicable derived `this[object]` hides base `this[object?]` BEFORE
+            // applicability filtering for reads and writes across source interfaces, source-over-CLR
+            // classes, and CLR interfaces on `x[nil]`.
+            let ExpectFail = func (tag string, gsCode string) {
+                let outDll = Path.Combine(dir, tag + ".dll")
+                let failLog = Compile(dir, tag + ".gs", gsCode, outDll, "/target:exe", "/reference:" + libPath)
+                Assert.False(File.Exists(outDll), "Expected compile error for " + tag + ":\n" + failLog)
+                Assert.DoesNotContain("GS9998", failLog, StringComparison.Ordinal)
+            }
+            ExpectFail("src_derived_hides_base_read", `package main
+interface IBaseSrc21 { prop this[k object?] int32 { get; set; } }
+interface IDerivedSrc21 : IBaseSrc21 { prop this[k object] int32 { get; set; } }
+func Bad[T IDerivedSrc21](x T) int32 -> x[nil]
+func Main() { }
+`)
+            ExpectFail("src_derived_hides_base_write", `package main
+interface IBaseSrc21 { prop this[k object?] int32 { get; set; } }
+interface IDerivedSrc21 : IBaseSrc21 { prop this[k object] int32 { get; set; } }
+func Bad[T IDerivedSrc21](x T) { x[nil] = 1 }
+func Main() { }
+`)
+            ExpectFail("src_class_hides_clr_base_read", `package main
+import ExtR21LenHide
+open class SrcOverClr21 : ClrBaseObj21 { prop this[k object] int32 { get -> 0; set { } } }
+func Bad[T SrcOverClr21](x T) int32 -> x[nil]
+func Main() { }
+`)
+            ExpectFail("src_class_hides_clr_base_write", `package main
+import ExtR21LenHide
+open class SrcOverClr21 : ClrBaseObj21 { prop this[k object] int32 { get -> 0; set { } } }
+func Bad[T SrcOverClr21](x T) { x[nil] = 1 }
+func Main() { }
+`)
+            ExpectFail("clr_derived_hides_base_read", `package main
+import ExtR21LenHide
+func Bad[T IDerivedClrObj21](x T) int32 -> x[nil]
+func Main() { }
+`)
+            ExpectFail("clr_derived_hides_base_write", `package main
+import ExtR21LenHide
+func Bad[T IDerivedClrObj21](x T) { x[nil] = 1 }
+func Main() { }
+`)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R21_SetterlessRefIndexerAwaitRhs_RejectedWithManagedRefDiagnostic() {
+        let dir = CreateWorkDir("issue6388-r21-ref-await")
+        try {
+            let libSrc = `#nullable enable
+using System;
+namespace ExtR21RefAwait
+{
+    public interface IRefBox21
+    {
+        ref int this[Index i] { get; }
+    }
+    public sealed class ClrRefBox21 : IRefBox21
+    {
+        private readonly int[] _a = new[] { 0 };
+        public ref int this[Index i] => ref _a[0];
+    }
+    public sealed class ClrRefObjBox21
+    {
+        private readonly int[] _a = new[] { 0 };
+        public ref int this[object key] => ref _a[0];
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR21RefAwait", libSrc, nullable: true)
+            let ExpectSuspendedRefError = func (tag string, gsCode string) {
+                let outDll = Path.Combine(dir, tag + ".dll")
+                let failLog = Compile(dir, tag + ".gs", gsCode, outDll, "/target:exe", "/reference:" + libPath)
+                Assert.False(File.Exists(outDll), "Expected compile error for " + tag + ":\n" + failLog)
+                Assert.DoesNotContain("GS9998", failLog, StringComparison.Ordinal)
+                Assert.Contains("cannot survive suspension", failLog, StringComparison.Ordinal)
+            }
+            ExpectSuspendedRefError("direct_clr_ref_await", `package main
+import System
+import System.Threading.Tasks
+import ExtR21RefAwait
+async func GetVal() Task[int32] {
+    await Task.Yield()
+    return 7
+}
+async func Run(box ClrRefBox21) Task {
+    box[^1] = await GetVal()
+}
+func Main() { }
+`)
+            ExpectSuspendedRefError("fallback_clr_ref_await", `package main
+import System
+import System.Threading.Tasks
+import ExtR21RefAwait
+async func GetVal() Task[int32] {
+    await Task.Yield()
+    return 7
+}
+async func Run(box ClrRefObjBox21) Task {
+    box[^1] = await GetVal()
+}
+func Main() { }
+`)
+            ExpectSuspendedRefError("constrained_clr_ref_await", `package main
+import System
+import System.Threading.Tasks
+import ExtR21RefAwait
+async func GetVal() Task[int32] {
+    await Task.Yield()
+    return 7
+}
+async func Run[T IRefBox21](box T) Task {
+    box[^1] = await GetVal()
+}
+func Main() { }
+`)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

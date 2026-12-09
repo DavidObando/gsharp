@@ -176,10 +176,11 @@ internal class MemberLookup {
     /// @param clrTarget The CLR receiver type whose indexers to probe.
     internal prop LastMissingIndexerReference MissingAssemblyReferenceInfo?
 
-    /// Collects every visible single-argument CLR indexer on `clrTarget` applicable to `indexArg`
-    /// without diagnosing per-constraint ambiguity early, preserving full parameter lists and
-    /// trailing optional defaults so constrained generic binding ranks source and CLR candidates
-    /// jointly across all constraints (#6388).
+    /// Collects every visible single-argument-arity CLR indexer on `clrTarget` tagged with
+    /// applicability to `indexArg` (without diagnosing per-constraint ambiguity early), preserving
+    /// full parameter lists and trailing optional defaults so constrained generic binding applies
+    /// ancestry/runtime-signature hiding across ALL visible declarations BEFORE filtering
+    /// applicability and ranking source+CLR candidates jointly (#6388).
     internal func CollectApplicableSingleArgClrIndexers(
         targetType TypeSymbol,
         clrTarget Type,
@@ -187,15 +188,15 @@ internal class MemberLookup {
         fromDerivedType bool,
         out anyVisible bool,
         out missingReference MissingAssemblyReferenceInfo?
-    ) ImmutableArray[(Property PropertyInfo, Synthetic FunctionSymbol)] {
+    ) ImmutableArray[(Property PropertyInfo, Synthetic FunctionSymbol, Applicable bool)] {
         anyVisible = false
         missingReference = nil
         let properties = CollectVisibleClrIndexers(targetType, clrTarget, fromDerivedType)
         if properties.Length == 0 {
-            return ImmutableArray[(Property PropertyInfo, Synthetic FunctionSymbol)].Empty
+            return ImmutableArray[(Property PropertyInfo, Synthetic FunctionSymbol, Applicable bool)].Empty
         }
         anyVisible = true
-        let result = ImmutableArray.CreateBuilder[(Property PropertyInfo, Synthetic FunctionSymbol)]()
+        let result = ImmutableArray.CreateBuilder[(Property PropertyInfo, Synthetic FunctionSymbol, Applicable bool)]()
         let MakeSyntheticClrIndexer = func (
             property PropertyInfo,
             parameters[]ParameterInfo,
@@ -252,53 +253,60 @@ internal class MemberLookup {
                 parameterType = parameterByRef.PointeeType
             }
             let parameterRefKind = RefCapabilities.GetParameterRefKind(parameters[0])
+            let synthetic = MakeSyntheticClrIndexer(property, parameters, parameterType, parameterRefKind)
+            var isApplicable = true
             if indexArg.Syntax is RefArgumentExpressionSyntax refArgSyntax {
                 let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
                 if explicitRefKind != RefKind.None && explicitRefKind != parameterRefKind {
-                    continue
+                    isApplicable = false
                 }
             }
-            if indexArg.Type is ByRefTypeSymbol && ByRefStorageMatching.TryGetStorageType(indexArg) is {} storageType {
+            if isApplicable && indexArg.Type is ByRefTypeSymbol && ByRefStorageMatching.TryGetStorageType(
+                indexArg
+            ) is {} storageType {
                 if parameterRefKind == RefKind.None || ByRefStorageMatching.IsExactStorageMatch(
                     storageType,
                     parameterType
                 ) == nil {
-                    continue
+                    isApplicable = false
                 }
-                result.Add((property, MakeSyntheticClrIndexer(property, parameters, parameterType, parameterRefKind)))
+                result.Add((property, synthetic, isApplicable))
                 continue
             }
-            if parameterRefKind != RefKind.None && parameterRefKind != RefKind.In {
+            if isApplicable && parameterRefKind != RefKind.None && parameterRefKind != RefKind.In {
+                isApplicable = false
+            }
+            if isApplicable &&
+                indexArg.Syntax is InterpolatedStringExpressionSyntax &&
+                ExpressionBinder.IsFormattableStringTargetType(parameterType) {
+                result.Add((property, synthetic, true))
                 continue
             }
-            if indexArg.Syntax is InterpolatedStringExpressionSyntax && ExpressionBinder.IsFormattableStringTargetType(
-                parameterType
-            ) {
-                result.Add((property, MakeSyntheticClrIndexer(property, parameters, parameterType, parameterRefKind)))
-                continue
-            }
-            if indexArg is BoundDefaultExpression &&
+            if isApplicable &&
+                indexArg is BoundDefaultExpression &&
                 indexArg.Type == TypeSymbol.Error &&
                 indexArg.Syntax is DefaultExpressionSyntax{TypeClause: nil} {
-                result.Add((property, MakeSyntheticClrIndexer(property, parameters, parameterType, parameterRefKind)))
+                result.Add((property, synthetic, true))
                 continue
             }
-            let conversion = ClassifySymbolicIndexerConversion(indexArg, parameterType)
-            let hasUserImplicit = !conversion.IsImplicit &&
-                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(indexArg.Type, parameterType)
-            if !conversion.IsImplicit && !hasUserImplicit {
-                if missingReference == nil &&
-                    indexArg.Type?.ClrType is {} argClr &&
-                    MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
-                    argClr,
-                    this.binderCtx.References,
-                    out var foundMissing
-                ) {
-                    missingReference = foundMissing
+            if isApplicable {
+                let conversion = ClassifySymbolicIndexerConversion(indexArg, parameterType)
+                let hasUserImplicit = !conversion.IsImplicit &&
+                    ConversionClassifier.HasUserDefinedImplicitConversionForTypes(indexArg.Type, parameterType)
+                if !conversion.IsImplicit && !hasUserImplicit {
+                    if missingReference == nil &&
+                        indexArg.Type?.ClrType is {} argClr &&
+                        MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                        argClr,
+                        this.binderCtx.References,
+                        out var foundMissing
+                    ) {
+                        missingReference = foundMissing
+                    }
+                    isApplicable = false
                 }
-                continue
             }
-            result.Add((property, MakeSyntheticClrIndexer(property, parameters, parameterType, parameterRefKind)))
+            result.Add((property, synthetic, isApplicable))
         }
         return result.ToImmutable()
     }

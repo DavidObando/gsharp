@@ -8540,6 +8540,16 @@ internal shared class ClrOverloadResolution {
         if typeParams.Length != typeArgs.Length {
             return true
         }
+        var pendingOpenConstraints List[
+            (
+                Arg Type,
+                ArgSymbol TypeSymbol?,
+                RawConstraint Type,
+                AnnotatedConstraint TypeSymbol?,
+                FailedConstraint Type?,
+                ParamIndex int32
+            )
+        ]? = nil
         for var i = startIndex; i < typeParams.Length; i++ {
             failedIndex = i
             failedConstraint = nil
@@ -8681,13 +8691,14 @@ internal shared class ClrOverloadResolution {
                             return false
                         }
                     } else if unwrappedArgSymbol is TypeParameterSymbol tpCtor {
-                        if !tpCtor.HasDefaultConstructorConstraint &&
-                            !tpCtor.HasValueTypeConstraint &&
-                            !tpCtor.HasUnmanagedConstraint {
+                        if !TypeParameterSatisfiesDefaultConstructorConstraint(tpCtor) {
                             return false
                         }
                     } else {
                         try {
+                            if arg.IsAbstract || arg.IsInterface {
+                                return false
+                            }
                             let ctor ConstructorInfo? = arg.GetConstructor(Type.EmptyTypes)
                             if ctor == nil ||
                                 !ctor.IsPublic ||
@@ -8778,27 +8789,41 @@ internal shared class ClrOverloadResolution {
                     }
                 }
                 if hasOpenMentionedTypeArg {
-                    let annotatedOpenConstraint = if validateOpenGenericConstraintShapes &&
-                        !rawConstraint.IsGenericParameter &&
-                        rawConstraint.IsGenericType {
-                        TryGetSubstitutedConstraintSymbol(param, c, rawConstraint, typeParams, typeArgs, typeArgSymbols)
-                    } else {
-                        default(TypeSymbol?)
-                    }
                     if validateOpenGenericConstraintShapes &&
-                        !rawConstraint.IsGenericParameter &&
-                        rawConstraint.IsGenericType &&
-                        !MaySatisfyOpenGenericConstraint(
-                        arg,
-                        unwrappedArgSymbol ?? argSymbol,
-                        rawConstraint,
-                        typeParams,
-                        typeArgs,
-                        typeArgSymbols,
-                        annotatedOpenConstraint
-                    ) {
-                        failedConstraint = constraint
-                        return false
+                        (rawConstraint.IsGenericParameter || rawConstraint.IsGenericType) {
+                        let annotatedOpenConstraint = if !rawConstraint.IsGenericParameter &&
+                            rawConstraint.IsGenericType {
+                            TryGetSubstitutedConstraintSymbol(
+                                param,
+                                c,
+                                rawConstraint,
+                                typeParams,
+                                typeArgs,
+                                typeArgSymbols
+                            )
+                        } else {
+                            default(TypeSymbol?)
+                        }
+                        pendingOpenConstraints ??= List[
+                            (
+                                Arg Type,
+                                ArgSymbol TypeSymbol?,
+                                RawConstraint Type,
+                                AnnotatedConstraint TypeSymbol?,
+                                FailedConstraint Type?,
+                                ParamIndex int32
+                            )
+                        ]()
+                        pendingOpenConstraints.Add(
+                            (
+                                arg,
+                                unwrappedArgSymbol ?? argSymbol,
+                                rawConstraint,
+                                annotatedOpenConstraint,
+                                constraint,
+                                i
+                            )
+                        )
                     }
                     continue
                 }
@@ -9014,6 +9039,19 @@ internal shared class ClrOverloadResolution {
                     return false
                 }
             }
+        }
+        if pendingOpenConstraints != nil &&
+            !MaySatisfyOpenGenericConstraintSet(
+            pendingOpenConstraints,
+            0,
+            OpenConstraintState(),
+            typeParams,
+            typeArgs,
+            typeArgSymbols
+        ) {
+            failedIndex = pendingOpenConstraints[0].ParamIndex
+            failedConstraint = pendingOpenConstraints[0].FailedConstraint
+            return false
         }
         failedIndex = -1
         failedConstraint = nil
@@ -10010,10 +10048,295 @@ internal shared class ClrOverloadResolution {
         return false
     }
 
-    /// Issue #6388: checks whether a concrete argument can satisfy a generic type constraint that still
-    /// contains unresolved open generic parameters (e.g. `where U : IEnumerable<V>` with `U = int32`
-    /// and open `V`), disproving impossible generic definitions, nested shapes, symbolic mismatches,
-    /// and non-reference variance positions before deferring only the genuinely unresolved leaves.
+    private class OpenConstraintState {
+        internal let ExactCandidates Dictionary[Type, ImmutableArray[TypeSymbol]]
+        internal let LowerBounds Dictionary[Type, List[(Symbol TypeSymbol, SlotAllowsNull bool)]]
+        internal let UpperBounds Dictionary[Type, List[(Symbol TypeSymbol, SlotAllowsNull bool)]]
+
+        internal init() {
+            ExactCandidates = Dictionary[Type, ImmutableArray[TypeSymbol]]()
+            LowerBounds = Dictionary[Type, List[(Symbol TypeSymbol, SlotAllowsNull bool)]]()
+            UpperBounds = Dictionary[Type, List[(Symbol TypeSymbol, SlotAllowsNull bool)]]()
+        }
+
+        internal func Clone() OpenConstraintState {
+            let copy = OpenConstraintState()
+            for entry in ExactCandidates {
+                copy.ExactCandidates[entry.Key] = entry.Value
+            }
+            for entry in LowerBounds {
+                copy.LowerBounds[entry.Key] = List[(Symbol TypeSymbol, SlotAllowsNull bool)](entry.Value)
+            }
+            for entry in UpperBounds {
+                copy.UpperBounds[entry.Key] = List[(Symbol TypeSymbol, SlotAllowsNull bool)](entry.Value)
+            }
+            return copy
+        }
+
+        internal func CopyFrom(other OpenConstraintState) {
+            ExactCandidates.Clear()
+            for entry in other.ExactCandidates {
+                ExactCandidates[entry.Key] = entry.Value
+            }
+            LowerBounds.Clear()
+            for entry in other.LowerBounds {
+                LowerBounds[entry.Key] = List[(Symbol TypeSymbol, SlotAllowsNull bool)](entry.Value)
+            }
+            UpperBounds.Clear()
+            for entry in other.UpperBounds {
+                UpperBounds[entry.Key] = List[(Symbol TypeSymbol, SlotAllowsNull bool)](entry.Value)
+            }
+        }
+
+        internal func AddLowerBound(param Type, bound TypeSymbol, slotAllowsNull bool) {
+            if !LowerBounds.TryGetValue(param, out var list) {
+                list = List[(Symbol TypeSymbol, SlotAllowsNull bool)]()
+                LowerBounds[param] = list
+            }
+            list.Add((bound, slotAllowsNull))
+        }
+
+        internal func AddUpperBound(param Type, bound TypeSymbol, slotAllowsNull bool) {
+            if !UpperBounds.TryGetValue(param, out var list) {
+                list = List[(Symbol TypeSymbol, SlotAllowsNull bool)]()
+                UpperBounds[param] = list
+            }
+            list.Add((bound, slotAllowsNull))
+        }
+    }
+
+    private func TypeParameterSatisfiesDefaultConstructorConstraint(tp TypeParameterSymbol) bool {
+        var visited HashSet[TypeParameterSymbol]? = nil
+        var current TypeParameterSymbol? = tp
+        while current != nil {
+            if current.HasDefaultConstructorConstraint ||
+                current.HasValueTypeConstraint ||
+                current.HasUnmanagedConstraint {
+                return true
+            }
+            let next = current.TypeParameterBound
+            if next == nil {
+                break
+            }
+            visited ??= HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            if !visited.Add(current) {
+                break
+            }
+            current = next
+        }
+        return false
+    }
+
+    private func ComputeInvariantOpenCandidates(actualSym TypeSymbol, slotAllowsNull bool) ImmutableArray[TypeSymbol] {
+        if slotAllowsNull && actualSym is NullableTypeSymbol nullableRef && !NullableLifting.IsAnyValueTypeNullable(
+            nullableRef
+        ) {
+            return ImmutableArray.Create[TypeSymbol](nullableRef.UnderlyingType, actualSym)
+        }
+        return ImmutableArray.Create[TypeSymbol](actualSym)
+    }
+
+    private func IntersectOpenCandidates(
+        existing ImmutableArray[TypeSymbol],
+        incoming ImmutableArray[TypeSymbol]
+    ) ImmutableArray[TypeSymbol] {
+        let builder = ImmutableArray.CreateBuilder[TypeSymbol](existing.Length)
+        for e in existing {
+            for inc in incoming {
+                if SameProjectedConstraintArgument(e, inc) {
+                    builder.Add(e)
+                    break
+                }
+            }
+        }
+        return builder.ToImmutable()
+    }
+
+    private func ComputePinchedCandidates(lowSym TypeSymbol, upSym TypeSymbol) ImmutableArray[TypeSymbol] {
+        let unwrappedLow = PlatformTypeSymbol.StripTopLevel(lowSym)
+        let bareLow = if unwrappedLow is NullableTypeSymbol nts &&
+            GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(nts.UnderlyingType) {
+            nts.UnderlyingType
+        } else {
+            unwrappedLow
+        }
+        if GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(bareLow) &&
+            !(bareLow is TypeParameterSymbol) {
+            return ImmutableArray.Create[TypeSymbol](bareLow, NullableTypeSymbol.Get(bareLow))
+        }
+        if !SameProjectedConstraintArgument(lowSym, upSym) {
+            return ImmutableArray.Create[TypeSymbol](lowSym, upSym)
+        }
+        return ImmutableArray.Create[TypeSymbol](lowSym)
+    }
+
+    private func IsLowerBoundCompatibleWithUpperBound(
+        lowSym TypeSymbol,
+        lowAllowsNull bool,
+        upSym TypeSymbol,
+        upAllowsNull bool
+    ) bool {
+        let effectiveLow TypeSymbol = if lowAllowsNull &&
+            lowSym is NullableTypeSymbol lowNullableRef &&
+            !NullableLifting.IsAnyValueTypeNullable(lowNullableRef) {
+            lowNullableRef.UnderlyingType
+        } else {
+            lowSym
+        }
+        let effectiveUp TypeSymbol = if upAllowsNull &&
+            GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(upSym) {
+            NullableTypeSymbol.Get(upSym)
+        } else {
+            upSym
+        }
+        return IsProjectedConstraintArgumentCompatible(effectiveLow, effectiveUp, GenericParameterAttributes.Covariant)
+    }
+
+    private func CandidateSatisfiesVariantBounds(
+        cand TypeSymbol,
+        lowers List[(Symbol TypeSymbol, SlotAllowsNull bool)]?,
+        uppers List[(Symbol TypeSymbol, SlotAllowsNull bool)]?
+    ) bool {
+        if lowers != nil {
+            for low in lowers {
+                let target = if low.SlotAllowsNull &&
+                    GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(cand) {
+                    NullableTypeSymbol.Get(cand)
+                } else {
+                    cand
+                }
+                if !IsProjectedConstraintArgumentCompatible(low.Symbol, target, GenericParameterAttributes.Covariant) {
+                    return false
+                }
+            }
+        }
+        if uppers != nil {
+            for up in uppers {
+                let target = if up.SlotAllowsNull &&
+                    GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(cand) {
+                    NullableTypeSymbol.Get(cand)
+                } else {
+                    cand
+                }
+                if !IsProjectedConstraintArgumentCompatible(
+                    up.Symbol,
+                    target,
+                    GenericParameterAttributes.Contravariant
+                ) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    /// Issue #6388: solves the COMPLETE set of open generic constraints on `typeParams` jointly
+    /// by backtracking across alternative hierarchy projections, carrying consistent provisional
+    /// exact candidates and variant `(lower, upper)` bounds across every bound, and validating the
+    /// combined assignment through canonical `ValidateOpenConstraintState` -> `SatisfiesDeclaredConstraints`.
+    private func MaySatisfyOpenGenericConstraintSet(
+        pending List[
+            (
+                Arg Type,
+                ArgSymbol TypeSymbol?,
+                RawConstraint Type,
+                AnnotatedConstraint TypeSymbol?,
+                FailedConstraint Type?,
+                ParamIndex int32
+            )
+        ],
+        index int32,
+        state OpenConstraintState,
+        typeParams[]Type,
+        typeArgs[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?]
+    ) bool {
+        if index >= pending.Count {
+            return ValidateOpenConstraintState(state, typeParams, typeArgs, typeArgSymbols)
+        }
+        let entry = pending[index]
+        if entry.ArgSymbol is TypeParameterSymbol {
+            return MaySatisfyOpenGenericConstraintSet(pending, index + 1, state, typeParams, typeArgs, typeArgSymbols)
+        }
+        if entry.RawConstraint.IsGenericParameter {
+            let candidateSymbol = entry.ArgSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
+                entry.Arg,
+                NullabilityFreeReason.TypeStructure
+            )
+            let nextState = state.Clone()
+            nextState.AddLowerBound(entry.RawConstraint, candidateSymbol, slotAllowsNull: false)
+            return MaySatisfyOpenGenericConstraintSet(
+                pending,
+                index + 1,
+                nextState,
+                typeParams,
+                typeArgs,
+                typeArgSymbols
+            )
+        }
+        try {
+            let constraintDef = entry.RawConstraint.GetGenericTypeDefinition()
+            let constraintArgs = entry.RawConstraint.GetGenericArguments()
+            let defParams = constraintDef.GetGenericArguments()
+            let annotatedArgs = entry.AnnotatedConstraint?.GetElementPositions() ?? ImmutableArray[TypeSymbol].Empty
+            let candidateSymbol = entry.ArgSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
+                entry.Arg,
+                NullabilityFreeReason.TypeStructure
+            )
+            for hierarchyArgs in MemberLookup.EnumerateConstructedTypeArgumentsThroughHierarchy(
+                candidateSymbol,
+                constraintDef
+            ) {
+                if hierarchyArgs.Length != constraintArgs.Length {
+                    continue
+                }
+                let nextState = state.Clone()
+                var allPositionsPossible = true
+                for var k = 0; k < constraintArgs.Length; k++ {
+                    let variance = if k < defParams.Length {
+                        defParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                    } else {
+                        GenericParameterAttributes.None
+                    }
+                    let annotatedArg TypeSymbol? = if k < annotatedArgs.Length {
+                        annotatedArgs[k]
+                    } else {
+                        default(TypeSymbol?)
+                    }
+                    if !MaySatisfyOpenTypeArgument(
+                        constraintArgs[k],
+                        hierarchyArgs[k],
+                        variance,
+                        typeParams,
+                        typeArgs,
+                        typeArgSymbols,
+                        annotatedArg,
+                        nextState
+                    ) {
+                        allPositionsPossible = false
+                        break
+                    }
+                }
+                if allPositionsPossible &&
+                    MaySatisfyOpenGenericConstraintSet(
+                    pending,
+                    index + 1,
+                    nextState,
+                    typeParams,
+                    typeArgs,
+                    typeArgSymbols
+                ) {
+                    return true
+                }
+            }
+            return false
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
+    }
+
+    /// Issue #6388: checks whether a concrete argument can satisfy a single nested open generic constraint
+    /// while carrying provisional exact candidates and variant bounds into `parentState`.
     private func MaySatisfyOpenGenericConstraint(
         arg Type,
         argSymbol TypeSymbol?,
@@ -10022,7 +10345,7 @@ internal shared class ClrOverloadResolution {
         typeArgs[]Type,
         typeArgSymbols ImmutableArray[TypeSymbol?],
         annotatedOpenConstraint TypeSymbol? = nil,
-        parentBindings Dictionary[Type, TypeSymbol]? = nil
+        parentState OpenConstraintState? = nil
     ) bool {
         if argSymbol is TypeParameterSymbol {
             return true
@@ -10043,10 +10366,10 @@ internal shared class ClrOverloadResolution {
                 if hierarchyArgs.Length != constraintArgs.Length {
                     continue
                 }
-                let projectionBindings = if parentBindings != nil {
-                    Dictionary[Type, TypeSymbol](parentBindings)
+                let projectionState = if parentState != nil {
+                    parentState.Clone()
                 } else {
-                    Dictionary[Type, TypeSymbol]()
+                    OpenConstraintState()
                 }
                 var allPositionsPossible = true
                 for var k = 0; k < constraintArgs.Length; k++ {
@@ -10068,18 +10391,16 @@ internal shared class ClrOverloadResolution {
                         typeArgs,
                         typeArgSymbols,
                         annotatedArg,
-                        projectionBindings
+                        projectionState
                     ) {
                         allPositionsPossible = false
                         break
                     }
                 }
                 if allPositionsPossible &&
-                    ValidateProvisionalOpenBindings(projectionBindings, typeParams, typeArgs, typeArgSymbols) {
-                    if parentBindings != nil {
-                        for entry in projectionBindings {
-                            parentBindings[entry.Key] = entry.Value
-                        }
+                    ValidateOpenConstraintState(projectionState, typeParams, typeArgs, typeArgSymbols) {
+                    if parentState != nil {
+                        parentState.CopyFrom(projectionState)
                     }
                     return true
                 }
@@ -10090,49 +10411,318 @@ internal shared class ClrOverloadResolution {
         }
     }
 
-    /// Issue #6388: validates provisionally bound open generic parameters collected across one
-    /// candidate hierarchy projection through the canonical `SatisfiesDeclaredConstraints` engine
-    /// (covering `struct`, `class`/`class?`, `notnull`, `new()`, declared nominal bounds,
-    /// self-referential/dependent bounds such as `U : IEnumerable<U>`, and symbolic type-parameter bounds).
-    private func ValidateProvisionalOpenBindings(
-        provisionalBindings Dictionary[Type, TypeSymbol],
+    /// Issue #6388: validates combined exact provisional candidates and variant `(lower, upper)` bounds
+    /// collected across all open generic constraints through the canonical `SatisfiesDeclaredConstraints`
+    /// engine (covering cross-bound `U : V`, invariant `U?` reconciliation, variant lower<=upper checks,
+    /// pinched exact bounds including `new()` on abstract/no-ctor types, and sealed contravariant targets).
+    private func ValidateOpenConstraintState(
+        state OpenConstraintState,
         typeParams[]Type,
         typeArgs[]Type,
         typeArgSymbols ImmutableArray[TypeSymbol?]
     ) bool {
-        if provisionalBindings.Count == 0 || typeParams.Length != typeArgs.Length {
+        if typeParams.Length != typeArgs.Length {
             return true
         }
-        let closedArgs = cast[[]Type](typeArgs.Clone())
-        let closedSymBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](typeParams.Length)
+        let exactOptions = Dictionary[Type, ImmutableArray[TypeSymbol]]()
+        for entry in state.ExactCandidates {
+            exactOptions[entry.Key] = entry.Value
+        }
+        let openKeys = List[Type]()
         for var i = 0; i < typeParams.Length; i++ {
-            if !typeArgSymbols.IsDefaultOrEmpty && i < typeArgSymbols.Length {
-                closedSymBuilder.Add(typeArgSymbols[i])
-            } else {
-                closedSymBuilder.Add(nil)
+            if typeArgs[i].IsGenericParameter {
+                let tp = typeParams[i]
+                if exactOptions.ContainsKey(tp) || state.LowerBounds.ContainsKey(tp) || state.UpperBounds.ContainsKey(
+                    tp
+                ) {
+                    openKeys.Add(tp)
+                }
             }
         }
-        var anyBound = false
-        for entry in provisionalBindings {
-            let idx = IndexOfGenericParameter(typeParams, entry.Key)
-            if idx >= 0 && idx < closedArgs.Length && closedArgs[idx].IsGenericParameter {
-                let sym = entry.Value
-                closedArgs[idx] = NullableLifting.GetEffectiveClrType(sym) ?? sym.ClrType ?? typeof(object)
-                closedSymBuilder[idx] = sym
-                anyBound = true
+        for tp in openKeys {
+            let hasLowers = state.LowerBounds.TryGetValue(tp, out var lowers)
+            let hasUppers = state.UpperBounds.TryGetValue(tp, out var uppers)
+            let declaredUppers = List[(Symbol TypeSymbol, SlotAllowsNull bool)]()
+            if hasLowers || hasUppers {
+                let rawConstraints = ClrTypeUtilities.SafeGetGenericParameterConstraints(tp)
+                let annConstraints = ClrNullability.GetGenericParameterConstraintTypeSymbols(tp)
+                for var c = 0; c < rawConstraints.Length; c++ {
+                    let rc = rawConstraints[c]
+                    if rc.ContainsGenericParameters || string.Equals(
+                        rc.FullName,
+                        "System.Object",
+                        StringComparison.Ordinal
+                    ) ||
+                        string.Equals(rc.FullName, "System.ValueType", StringComparison.Ordinal) {
+                        continue
+                    }
+                    let cSym = if c < annConstraints.Length {
+                        annConstraints[c]
+                    } else {
+                        TypeSymbol.FromClrTypeWithoutNullability(rc, NullabilityFreeReason.TypeStructure)
+                    }
+                    declaredUppers.Add((cSym, false))
+                }
+            }
+            if hasLowers {
+                if hasUppers {
+                    for low in lowers {
+                        for up in uppers {
+                            if !IsLowerBoundCompatibleWithUpperBound(
+                                low.Symbol,
+                                low.SlotAllowsNull,
+                                up.Symbol,
+                                up.SlotAllowsNull
+                            ) {
+                                return false
+                            }
+                        }
+                    }
+                }
+                for low in lowers {
+                    for declUp in declaredUppers {
+                        if !IsLowerBoundCompatibleWithUpperBound(
+                            low.Symbol,
+                            low.SlotAllowsNull,
+                            declUp.Symbol,
+                            declUp.SlotAllowsNull
+                        ) {
+                            return false
+                        }
+                    }
+                }
+            }
+            if !exactOptions.ContainsKey(tp) {
+                var pinched = default(ImmutableArray[TypeSymbol])
+                if hasUppers {
+                    for up in uppers {
+                        let unwrappedUp = PlatformTypeSymbol.StripTopLevel(up.Symbol)
+                        let bareUp = if unwrappedUp is NullableTypeSymbol nts &&
+                            GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(nts.UnderlyingType) {
+                            nts.UnderlyingType
+                        } else {
+                            unwrappedUp
+                        }
+                        let bareUpClr = NullableLifting.GetEffectiveClrType(bareUp) ?? bareUp.ClrType
+                        if IsSealedConcreteNonInterface(bareUp, bareUpClr) {
+                            let cands = ComputeInvariantOpenCandidates(up.Symbol, up.SlotAllowsNull)
+                            pinched = if pinched.IsDefault {
+                                cands
+                            } else {
+                                IntersectOpenCandidates(pinched, cands)
+                            }
+                            if pinched.IsEmpty {
+                                return false
+                            }
+                        }
+                    }
+                }
+                if hasLowers {
+                    if hasUppers {
+                        for low in lowers {
+                            for up in uppers {
+                                if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(low.Symbol, up.Symbol) {
+                                    let cands = ComputePinchedCandidates(low.Symbol, up.Symbol)
+                                    pinched = if pinched.IsDefault {
+                                        cands
+                                    } else {
+                                        IntersectOpenCandidates(pinched, cands)
+                                    }
+                                    if pinched.IsEmpty {
+                                        return false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for low in lowers {
+                        for declUp in declaredUppers {
+                            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(low.Symbol, declUp.Symbol) {
+                                let cands = ComputePinchedCandidates(low.Symbol, declUp.Symbol)
+                                pinched = if pinched.IsDefault {
+                                    cands
+                                } else {
+                                    IntersectOpenCandidates(pinched, cands)
+                                }
+                                if pinched.IsEmpty {
+                                    return false
+                                }
+                            }
+                        }
+                    }
+                }
+                if !pinched.IsDefault {
+                    exactOptions[tp] = pinched
+                }
             }
         }
-        if !anyBound {
+        let orderedExactKeys = List[Type]()
+        for var i = 0; i < typeParams.Length; i++ {
+            let tp = typeParams[i]
+            if exactOptions.TryGetValue(tp, out var cands) {
+                state.LowerBounds.TryGetValue(tp, out var lowers)
+                state.UpperBounds.TryGetValue(tp, out var uppers)
+                let filtered = ImmutableArray.CreateBuilder[TypeSymbol](cands.Length)
+                for cand in cands {
+                    if CandidateSatisfiesVariantBounds(cand, lowers, uppers) {
+                        filtered.Add(cand)
+                    }
+                }
+                if filtered.Count == 0 {
+                    return false
+                }
+                exactOptions[tp] = filtered.ToImmutable()
+                orderedExactKeys.Add(tp)
+            }
+        }
+        if orderedExactKeys.Count == 0 {
             return true
         }
-        return SatisfiesDeclaredConstraints(
+        let chosen = Dictionary[Type, TypeSymbol](orderedExactKeys.Count)
+        return SearchExactOpenCandidates(
+            orderedExactKeys,
+            0,
+            exactOptions,
+            chosen,
+            state,
             typeParams,
-            closedArgs,
-            closedSymBuilder.MoveToImmutable(),
-            out _,
-            out _,
-            validateOpenGenericConstraintShapes: false
+            typeArgs,
+            typeArgSymbols
         )
+    }
+
+    private func SearchExactOpenCandidates(
+        orderedKeys List[Type],
+        keyIndex int32,
+        exactOptions Dictionary[Type, ImmutableArray[TypeSymbol]],
+        chosen Dictionary[Type, TypeSymbol],
+        state OpenConstraintState,
+        typeParams[]Type,
+        typeArgs[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?]
+    ) bool {
+        if keyIndex >= orderedKeys.Count {
+            let closedArgs = cast[[]Type](typeArgs.Clone())
+            let closedSymBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](typeParams.Length)
+            for var i = 0; i < typeParams.Length; i++ {
+                if !typeArgSymbols.IsDefaultOrEmpty && i < typeArgSymbols.Length {
+                    closedSymBuilder.Add(typeArgSymbols[i])
+                } else {
+                    closedSymBuilder.Add(nil)
+                }
+            }
+            for entry in chosen {
+                let idx = IndexOfGenericParameter(typeParams, entry.Key)
+                if idx >= 0 && idx < closedArgs.Length && closedArgs[idx].IsGenericParameter {
+                    let sym = entry.Value
+                    closedArgs[idx] = NullableLifting.GetEffectiveClrType(sym) ?? sym.ClrType ?? typeof(object)
+                    closedSymBuilder[idx] = sym
+                }
+            }
+            let closedSyms = closedSymBuilder.MoveToImmutable()
+            if !SatisfiesDeclaredConstraints(
+                typeParams,
+                closedArgs,
+                closedSyms,
+                out _,
+                out _,
+                validateOpenGenericConstraintShapes: false
+            ) {
+                return false
+            }
+            // Also check any still-open parameter's lower bounds against dependent bounds that just
+            // became closed (e.g. `where T : ICov<U>, ITag<V>` + `where U : V`).
+            for var i = 0; i < typeParams.Length; i++ {
+                if !closedArgs[i].IsGenericParameter {
+                    continue
+                }
+                let openTp = typeParams[i]
+                if !state.LowerBounds.TryGetValue(openTp, out var lowers) {
+                    continue
+                }
+                let rawConstraints = ClrTypeUtilities.SafeGetGenericParameterConstraints(openTp)
+                for var c = 0; c < rawConstraints.Length; c++ {
+                    let rc = rawConstraints[c]
+                    var anyOpen = false
+                    for var p = 0; p < typeParams.Length; p++ {
+                        if closedArgs[p].IsGenericParameter && MentionsGenericParameter(rc, typeParams[p]) {
+                            anyOpen = true
+                            break
+                        }
+                    }
+                    if anyOpen {
+                        continue
+                    }
+                    var boundSym TypeSymbol? = nil
+                    if rc.IsGenericParameter {
+                        let depIdx = IndexOfGenericParameter(typeParams, rc)
+                        if depIdx >= 0 && depIdx < closedSyms.Length {
+                            boundSym = closedSyms[depIdx] ?? TypeSymbol.FromClrTypeWithoutNullability(
+                                closedArgs[depIdx],
+                                NullabilityFreeReason.TypeStructure
+                            )
+                        }
+                    } else {
+                        boundSym = TryGetSubstitutedConstraintSymbol(openTp, c, rc, typeParams, closedArgs, closedSyms)
+                    }
+                    if boundSym == nil {
+                        continue
+                    }
+                    for low in lowers {
+                        if !IsLowerBoundCompatibleWithUpperBound(low.Symbol, low.SlotAllowsNull, boundSym, false) {
+                            return false
+                        }
+                        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(low.Symbol, boundSym) {
+                            let pinchedCands = ComputePinchedCandidates(low.Symbol, boundSym)
+                            var anyPinchedOk = false
+                            for pc in pinchedCands {
+                                if !IsLowerBoundCompatibleWithUpperBound(low.Symbol, low.SlotAllowsNull, pc, false) ||
+                                    !IsLowerBoundCompatibleWithUpperBound(pc, false, boundSym, false) {
+                                    continue
+                                }
+                                let subArgs = cast[[]Type](closedArgs.Clone())
+                                let subSyms = closedSyms.ToBuilder()
+                                subArgs[i] = NullableLifting.GetEffectiveClrType(pc) ?? pc.ClrType ?? typeof(object)
+                                subSyms[i] = pc
+                                if SatisfiesDeclaredConstraints(
+                                    typeParams,
+                                    subArgs,
+                                    subSyms.MoveToImmutable(),
+                                    out _,
+                                    out _,
+                                    validateOpenGenericConstraintShapes: false
+                                ) {
+                                    anyPinchedOk = true
+                                    break
+                                }
+                            }
+                            if !anyPinchedOk {
+                                return false
+                            }
+                        }
+                    }
+                }
+            }
+            return true
+        }
+        let key = orderedKeys[keyIndex]
+        for cand in exactOptions[key] {
+            chosen[key] = cand
+            if SearchExactOpenCandidates(
+                orderedKeys,
+                keyIndex + 1,
+                exactOptions,
+                chosen,
+                state,
+                typeParams,
+                typeArgs,
+                typeArgSymbols
+            ) {
+                return true
+            }
+        }
+        chosen.Remove(key)
+        return false
     }
 
     private func IsSealedConcreteNonInterface(bareActual TypeSymbol, bareActualClr Type?) bool {
@@ -10167,7 +10757,7 @@ internal shared class ClrOverloadResolution {
         typeArgs[]Type,
         typeArgSymbols ImmutableArray[TypeSymbol?],
         annotatedExpectedArg TypeSymbol? = nil,
-        provisionalBindings Dictionary[Type, TypeSymbol]? = nil
+        state OpenConstraintState? = nil
     ) bool {
         let expectedDef = rawExpectedArg.GetGenericTypeDefinition()
         let expectedArgs = rawExpectedArg.GetGenericArguments()
@@ -10191,7 +10781,7 @@ internal shared class ClrOverloadResolution {
                 typeArgs,
                 typeArgSymbols,
                 annotatedElem,
-                provisionalBindings
+                state
             )
         }
         var actualDef Type? = nil
@@ -10233,7 +10823,7 @@ internal shared class ClrOverloadResolution {
                 typeArgs,
                 typeArgSymbols,
                 annotatedChild,
-                provisionalBindings
+                state
             ) {
                 return false
             }
@@ -10278,7 +10868,7 @@ internal shared class ClrOverloadResolution {
         typeArgs[]Type,
         typeArgSymbols ImmutableArray[TypeSymbol?],
         annotatedExpectedArg TypeSymbol? = nil,
-        provisionalBindings Dictionary[Type, TypeSymbol]? = nil
+        state OpenConstraintState? = nil
     ) bool {
         let unwrappedActual = PlatformTypeSymbol.StripTopLevel(actualSym)
         // Preserve value-type `Nullable<T>` identity while stripping reference nullability (`?`)
@@ -10298,47 +10888,56 @@ internal shared class ClrOverloadResolution {
                 // byte `0` (placeholder -> `Platform`), whereas `IBox<U?>` carries byte `2` (`Nullable`).
                 // Only explicit `Nullable` widens `U` at the slot itself.
                 let slotAllowsNull = annotatedExpectedArg?.ReferenceNullability == ReferenceNullabilityKind.Nullable
-                let provisionalCandidate TypeSymbol = if slotAllowsNull &&
-                    actualSym is NullableTypeSymbol nullableRef &&
-                    !NullableLifting.IsAnyValueTypeNullable(nullableRef) {
-                    nullableRef.UnderlyingType
-                } else {
-                    actualSym
-                }
                 if variance == GenericParameterAttributes.None {
-                    if provisionalBindings != nil {
-                        if provisionalBindings.TryGetValue(rawExpectedArg, out var priorSym) {
-                            return SameProjectedConstraintArgument(priorSym, provisionalCandidate)
+                    let incoming = ComputeInvariantOpenCandidates(actualSym, slotAllowsNull)
+                    if state != nil {
+                        if state.ExactCandidates.TryGetValue(rawExpectedArg, out var priorCands) {
+                            let merged = IntersectOpenCandidates(priorCands, incoming)
+                            if merged.IsEmpty {
+                                return false
+                            }
+                            state.ExactCandidates[rawExpectedArg] = merged
+                            return true
                         }
-                        provisionalBindings[rawExpectedArg] = provisionalCandidate
+                        state.ExactCandidates[rawExpectedArg] = incoming
                         return true
                     }
-                    let single = Dictionary[Type, TypeSymbol]()
-                    single[rawExpectedArg] = provisionalCandidate
-                    return ValidateProvisionalOpenBindings(single, typeParams, typeArgs, typeArgSymbols)
+                    let singleState = OpenConstraintState()
+                    singleState.ExactCandidates[rawExpectedArg] = incoming
+                    return ValidateOpenConstraintState(singleState, typeParams, typeArgs, typeArgSymbols)
                 }
-                if provisionalBindings != nil && provisionalBindings.TryGetValue(rawExpectedArg, out var existingSym) {
-                    let expectedForSlot = if slotAllowsNull &&
-                        GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(existingSym) {
-                        NullableTypeSymbol.Get(existingSym)
-                    } else {
-                        existingSym
+                if state != nil {
+                    if variance == GenericParameterAttributes.Covariant {
+                        state.AddLowerBound(rawExpectedArg, actualSym, slotAllowsNull)
+                    } else if variance == GenericParameterAttributes.Contravariant {
+                        state.AddUpperBound(rawExpectedArg, actualSym, slotAllowsNull)
                     }
-                    return IsProjectedConstraintArgumentCompatible(actualSym, expectedForSlot, variance)
+                    if state.ExactCandidates.TryGetValue(rawExpectedArg, out var existingCands) {
+                        let kept = ImmutableArray.CreateBuilder[TypeSymbol](existingCands.Length)
+                        for existingSym in existingCands {
+                            let expectedForSlot = if slotAllowsNull &&
+                                GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(existingSym) {
+                                NullableTypeSymbol.Get(existingSym)
+                            } else {
+                                existingSym
+                            }
+                            if IsProjectedConstraintArgumentCompatible(actualSym, expectedForSlot, variance) {
+                                kept.Add(existingSym)
+                            }
+                        }
+                        if kept.Count == 0 {
+                            return false
+                        }
+                        state.ExactCandidates[rawExpectedArg] = kept.ToImmutable()
+                        return true
+                    }
                 }
-                if variance == GenericParameterAttributes.Contravariant &&
+                if state == nil &&
+                    variance == GenericParameterAttributes.Contravariant &&
                     IsSealedConcreteNonInterface(bareActual, bareActualClr) {
-                    // Sealed concrete contravariant target (e.g. `IConsumer<string>`): no strict subtype
-                    // exists, so `U` must be instantiated at `bareActual` itself and satisfy every constraint.
-                    let sealedCandidate TypeSymbol = if actualSym is NullableTypeSymbol nullableSealed &&
-                        !NullableLifting.IsAnyValueTypeNullable(nullableSealed) {
-                        nullableSealed.UnderlyingType
-                    } else {
-                        actualSym
-                    }
-                    let single = Dictionary[Type, TypeSymbol]()
-                    single[rawExpectedArg] = sealedCandidate
-                    return ValidateProvisionalOpenBindings(single, typeParams, typeArgs, typeArgSymbols)
+                    let singleState = OpenConstraintState()
+                    singleState.AddUpperBound(rawExpectedArg, actualSym, slotAllowsNull)
+                    return ValidateOpenConstraintState(singleState, typeParams, typeArgs, typeArgSymbols)
                 }
                 // Variant non-sealed open position: check special constraints (`struct`/`class`),
                 // covariant reference nullability, and closed declared bounds across concrete types
@@ -10577,6 +11176,11 @@ internal shared class ClrOverloadResolution {
                         } else {
                             default(TypeSymbol?)
                         }
+                        let arrTrial = if state != nil {
+                            state.Clone()
+                        } else {
+                            default(OpenConstraintState?)
+                        }
                         if actualIfaceElem != nil &&
                             MaySatisfyOpenTypeArgument(
                             expectedElem,
@@ -10585,8 +11189,12 @@ internal shared class ClrOverloadResolution {
                             typeParams,
                             typeArgs,
                             typeArgSymbols,
-                            annotatedElem
+                            annotatedElem,
+                            arrTrial
                         ) {
+                            if state != nil && arrTrial != nil {
+                                state.CopyFrom(arrTrial)
+                            }
                             return true
                         }
                     }
@@ -10616,7 +11224,7 @@ internal shared class ClrOverloadResolution {
                     typeArgs,
                     typeArgSymbols,
                     annotatedElem,
-                    provisionalBindings
+                    state
                 )
             }
             let expectedRank = rawExpectedArg.GetArrayRank()
@@ -10630,7 +11238,7 @@ internal shared class ClrOverloadResolution {
                     typeArgs,
                     typeArgSymbols,
                     annotatedElem,
-                    provisionalBindings
+                    state
                 )
             }
             if bareActualClr is {IsArray: true, IsSZArray: false} actualMulti &&
@@ -10643,7 +11251,7 @@ internal shared class ClrOverloadResolution {
                     typeArgs,
                     typeArgSymbols,
                     annotatedElem,
-                    provisionalBindings
+                    state
                 )
             }
             return false
@@ -10652,10 +11260,10 @@ internal shared class ClrOverloadResolution {
             // Issue #6388: try exact invariant generic shape match FIRST before requiring reference-type
             // variance, so value-type generic identity matches (e.g. `KeyValuePair<V, int>` in
             // `IEnumerable<KeyValuePair<V, int>>`, or `Nullable<V>` in contravariant `IContraBox<V?>`) succeed.
-            let invariantTrial = if provisionalBindings != nil {
-                Dictionary[Type, TypeSymbol](provisionalBindings)
+            let invariantTrial = if state != nil {
+                state.Clone()
             } else {
-                default(Dictionary[Type, TypeSymbol]?)
+                default(OpenConstraintState?)
             }
             if MatchesInvariantOpenGenericShape(
                 rawExpectedArg,
@@ -10667,10 +11275,8 @@ internal shared class ClrOverloadResolution {
                 annotatedExpectedArg,
                 invariantTrial
             ) {
-                if provisionalBindings != nil && invariantTrial != nil {
-                    for entry in invariantTrial {
-                        provisionalBindings[entry.Key] = entry.Value
-                    }
+                if state != nil && invariantTrial != nil {
+                    state.CopyFrom(invariantTrial)
                 }
                 return true
             }
@@ -10687,7 +11293,7 @@ internal shared class ClrOverloadResolution {
                     typeArgs,
                     typeArgSymbols,
                     annotatedExpectedArg,
-                    provisionalBindings
+                    state
                 )
             }
             if variance == GenericParameterAttributes.Contravariant {
@@ -10703,7 +11309,7 @@ internal shared class ClrOverloadResolution {
                     typeArgs,
                     typeArgSymbols,
                     annotatedExpectedArg,
-                    provisionalBindings
+                    state
                 )
             }
             return false
@@ -10724,7 +11330,7 @@ internal shared class ClrOverloadResolution {
         typeArgs[]Type,
         typeArgSymbols ImmutableArray[TypeSymbol?],
         annotatedExpectedArg TypeSymbol?,
-        provisionalBindings Dictionary[Type, TypeSymbol]? = nil
+        parentState OpenConstraintState? = nil
     ) bool {
         if bareActualClr != nil && string.Equals(bareActualClr.FullName, "System.Object", StringComparison.Ordinal) {
             return true
@@ -10786,10 +11392,10 @@ internal shared class ClrOverloadResolution {
                     let rawSuperArgs = rawCurrent.GetGenericArguments()
                     let annSuperArgs = annCurrent?.GetElementPositions() ?? ImmutableArray[TypeSymbol].Empty
                     if rawSuperArgs.Length == actualArgs.Length {
-                        let superTrial = if provisionalBindings != nil {
-                            Dictionary[Type, TypeSymbol](provisionalBindings)
+                        let superTrial = if parentState != nil {
+                            parentState.Clone()
                         } else {
-                            Dictionary[Type, TypeSymbol]()
+                            OpenConstraintState()
                         }
                         var allMatch = true
                         for var k = 0; k < rawSuperArgs.Length; k++ {
@@ -10825,12 +11431,9 @@ internal shared class ClrOverloadResolution {
                                 break
                             }
                         }
-                        if allMatch &&
-                            ValidateProvisionalOpenBindings(superTrial, typeParams, typeArgs, typeArgSymbols) {
-                            if provisionalBindings != nil {
-                                for entry in superTrial {
-                                    provisionalBindings[entry.Key] = entry.Value
-                                }
+                        if allMatch && ValidateOpenConstraintState(superTrial, typeParams, typeArgs, typeArgSymbols) {
+                            if parentState != nil {
+                                parentState.CopyFrom(superTrial)
                             }
                             return true
                         }

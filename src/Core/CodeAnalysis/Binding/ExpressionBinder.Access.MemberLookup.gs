@@ -5418,8 +5418,8 @@ internal partial class ExpressionBinder {
                 )
                 ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
                 let value = bindValue(refElementType)
-                return BoundIndirectAssignmentExpression(
-                    nil,
+                return BindRefReturnIndexerAssignment(
+                    diagnosticLocation,
                     BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
                     value
                 )
@@ -5570,12 +5570,12 @@ internal partial class ExpressionBinder {
                         )
                         ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
                         let value = bindValue(refElementType)
-                        let assignment = BoundIndirectAssignmentExpression(
-                            nil,
+                        return BindRefReturnIndexerAssignment(
+                            diagnosticLocation,
                             BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
-                            value
+                            value,
+                            statements
                         )
-                        return BoundBlockExpression(nil, statements.ToImmutable(), assignment)
                     }
                     Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
                     return BoundErrorExpression(nil)
@@ -5628,11 +5628,25 @@ internal partial class ExpressionBinder {
                         Diagnostics.ReportCannotAssignReadOnlySpanElement(diagnosticLocation, targetType)
                         return BoundErrorExpression(nil)
                     }
-                    valueType = if valueType is ByRefTypeSymbol byRef {
+                    let refElementType = if valueType is ByRefTypeSymbol {
+                        valueType
+                    } else {
+                        ByRefTypeSymbol.Get(valueType)
+                    }
+                    let pointeeType = if valueType is ByRefTypeSymbol byRef {
                         byRef.PointeeType
                     } else {
                         valueType
                     }
+                    let capturedTarget = CaptureUserIndexerWriteReceiver(
+                        liveWriteTarget,
+                        statements,
+                        alreadyCaptured: capturedReceiverAddress != nil || (useLiveWriteTarget && statements.Count > 0)
+                    )
+                    let refReadExpr = BoundClrIndexExpression(nil, capturedTarget, indexer, arguments, refElementType)
+                    ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refReadExpr)
+                    let refValue = bindValue(pointeeType)
+                    return BindRefReturnIndexerAssignment(diagnosticLocation, refReadExpr, refValue, statements)
                 }
                 let assignment = if useLiveWriteTarget {
                     BoundClrIndexAssignmentExpression.WithExpressionTarget(
@@ -6170,8 +6184,8 @@ internal partial class ExpressionBinder {
                     )
                     ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
                     let refValue = bindValue(refElementType)
-                    result = BoundIndirectAssignmentExpression(
-                        nil,
+                    result = BindRefReturnIndexerAssignment(
+                        diagnosticLocation,
                         BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
                         refValue
                     )
@@ -6281,12 +6295,7 @@ internal partial class ExpressionBinder {
                         )
                         ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refReadExpr)
                         let refValue = bindValue(pointeeType)
-                        let assign = BoundIndirectAssignmentExpression(nil, refReadExpr, refValue)
-                        result = if statements.Count > 0 {
-                            BoundBlockExpression(nil, statements.ToImmutable(), assign)
-                        } else {
-                            assign
-                        }
+                        result = BindRefReturnIndexerAssignment(diagnosticLocation, refReadExpr, refValue, statements)
                         return true
                     }
                     if !allowProtectedIndexer &&
@@ -7055,11 +7064,14 @@ internal partial class ExpressionBinder {
                         BindingFlags.Public | BindingFlags.Instance,
                         allowProt || CanAccessInternalsOf(candidateType)
                     )
-                    let prop = candidateType.GetProperty(name, flags)
-                    if prop != nil && prop.PropertyType.IsSameAs(typeof(int32)) &&
-                        GetVisibleGetter(prop, fromDerivedType: allowProt) != nil {
-                        clrCandidates.Add((clrEntry.Symbol, prop))
-                    }
+                    CollectNonIndexedClrIntProperties(
+                        candidateType,
+                        name,
+                        flags,
+                        fromDerivedType: allowProt,
+                        clrEntry.Symbol,
+                        clrCandidates
+                    )
                 }
             }
             let remainingClrs = FilterRemainingConstrainedClrMembers(clrCandidates, remainingUserOwners)
@@ -7596,16 +7608,12 @@ internal partial class ExpressionBinder {
                     )
                     ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
                     let refValue = bindValue(refElementType)
-                    let assign = BoundIndirectAssignmentExpression(
-                        nil,
+                    result = BindRefReturnIndexerAssignment(
+                        diagnosticLocation,
                         BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
-                        refValue
+                        refValue,
+                        statements
                     )
-                    result = if statements.Count > 0 {
-                        BoundBlockExpression(nil, statements.ToImmutable(), assign)
-                    } else {
-                        assign
-                    }
                     return true
                 }
                 if boundExactIdx.GetterSymbol is {ReturnRefKind: RefKind.RefReadOnly} {
@@ -7688,12 +7696,7 @@ internal partial class ExpressionBinder {
                 )
                 ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refReadExpr)
                 let refValue = bindValue(pointeeType)
-                let assign = BoundIndirectAssignmentExpression(nil, refReadExpr, refValue)
-                result = if statements.Count > 0 {
-                    BoundBlockExpression(nil, statements.ToImmutable(), assign)
-                } else {
-                    assign
-                }
+                result = BindRefReturnIndexerAssignment(diagnosticLocation, refReadExpr, refValue, statements)
                 return true
             }
             let elementType = MemberLookup.GetClrPropertyTypeSymbol(ec.Symbol, exactProp)
@@ -7842,14 +7845,11 @@ internal partial class ExpressionBinder {
                         )
                         ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
                         let refValue = bindValue(refElementType)
-                        result = BoundBlockExpression(
-                            nil,
-                            statements.ToImmutable(),
-                            BoundIndirectAssignmentExpression(
-                                nil,
-                                BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
-                                refValue
-                            )
+                        result = BindRefReturnIndexerAssignment(
+                            diagnosticLocation,
+                            BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
+                            refValue,
+                            statements
                         )
                         return true
                     }
@@ -7943,11 +7943,7 @@ internal partial class ExpressionBinder {
                     )
                     ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refReadExpr)
                     let refValue = bindValue(pointeeType)
-                    result = BoundBlockExpression(
-                        nil,
-                        statements.ToImmutable(),
-                        BoundIndirectAssignmentExpression(nil, refReadExpr, refValue)
-                    )
+                    result = BindRefReturnIndexerAssignment(diagnosticLocation, refReadExpr, refValue, statements)
                     return true
                 }
                 let elementType = MemberLookup.GetClrPropertyTypeSymbol(ic.Symbol, intIndexer)
@@ -8323,19 +8319,14 @@ internal partial class ExpressionBinder {
         return true
     }
 
-    /// Collects all applicable single-argument source indexers across every source constraint without
-    /// collapsing same-signature indexers from unrelated inherited source interfaces or diagnosing
-    /// source-only ambiguity prematurely, so source and CLR candidates rank jointly (#6388).
+    /// Collects all visible single-argument-arity source indexers across every source constraint tagged
+    /// with applicability to `idxArgs` without collapsing same-signature indexers from unrelated
+    /// inherited source interfaces, so ancestry/runtime-signature hiding runs across ALL visible
+    /// declarations BEFORE applicability filtering and joint source+CLR ranking (#6388).
     private func CollectApplicableConstrainedUserIndexers(
         userConstraints List[TypeSymbol],
         idxArgs ImmutableArray[BoundExpression],
-        out anyVisible bool,
-        out fallbackInapplicable(
-            Constraint TypeSymbol,
-            Indexer PropertySymbol,
-            Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
-            View TypeSymbol?
-        )?
+        out anyVisible bool
     ) List[
         (
             Constraint TypeSymbol,
@@ -8343,19 +8334,20 @@ internal partial class ExpressionBinder {
             Indexer PropertySymbol,
             Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
             View TypeSymbol?,
-            Synthetic FunctionSymbol
+            Synthetic FunctionSymbol,
+            Applicable bool
         )
     ] {
         anyVisible = false
-        fallbackInapplicable = nil
-        let applicable = List[
+        let collected = List[
             (
                 Constraint TypeSymbol,
                 Owner TypeSymbol,
                 Indexer PropertySymbol,
                 Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
                 View TypeSymbol?,
-                Synthetic FunctionSymbol
+                Synthetic FunctionSymbol,
+                Applicable bool
             )
         ]()
         for userConstraint in userConstraints {
@@ -8407,20 +8399,11 @@ internal partial class ExpressionBinder {
                 continue
             }
             anyVisible = true
-            var arityCount = 0
-            var soleArityCandidate(
-                Owner TypeSymbol,
-                Indexer PropertySymbol,
-                Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
-                View TypeSymbol?
-            )? = nil
             for cand in candidates {
                 let candidate = cand.Indexer
                 if !AcceptsIndexArgumentCount(candidate, 1) {
                     continue
                 }
-                arityCount += 1
-                soleArityCandidate = cand
                 let candidateSub = cand.Sub
                 let parameters = ImmutableArray.CreateBuilder[ParameterSymbol](candidate.Parameters.Length)
                 for parameter in candidate.Parameters {
@@ -8441,11 +8424,8 @@ internal partial class ExpressionBinder {
                 let param0Type = syntheticFunc.Parameters[0].Type
                 let isApplicable = overloads.IsUserCallableApplicable(syntheticFunc, 1, idxArgs) ||
                     IsSingleUserIndexerArgumentApplicable(idxArgs[0], candidate.Parameters[0], param0Type)
-                if !isApplicable {
-                    continue
-                }
                 var seen = false
-                for existing in applicable {
+                for existing in collected {
                     if object.ReferenceEquals(existing.Indexer, candidate) && Binder.SameConstraintType(
                         existing.Owner,
                         cand.Owner
@@ -8455,32 +8435,39 @@ internal partial class ExpressionBinder {
                     }
                 }
                 if !seen {
-                    applicable.Add((userConstraint, cand.Owner, candidate, candidateSub, cand.View, syntheticFunc))
+                    collected.Add(
+                        (userConstraint, cand.Owner, candidate, candidateSub, cand.View, syntheticFunc, isApplicable)
+                    )
                 }
             }
-            if arityCount == 1 && applicable.Count == 0 && soleArityCandidate is {} sole {
-                fallbackInapplicable ??= (userConstraint, sole.Indexer, sole.Sub, sole.View)
-            }
         }
-        return applicable
+        return collected
     }
 
-    /// Jointly selects a single winner across ALL applicable source and CLR single-argument constrained
-    /// indexers: hides ONLY full-signature matches along true ancestry (`UserTypeIsMoreDerived`,
-    /// `UserConstraintHidesClrMember`, `MemberLookup.IsMoreDerivedClrType`), then ranks the combined set
-    /// (preserving trailing optional parameters) via `overloads.SelectBestInstanceOverload` (#6388).
+    /// Jointly selects a single winner across ALL visible source and CLR single-argument-arity constrained
+    /// indexers: applies ancestry/runtime-signature hiding (`UserTypeIsMoreDerived`,
+    /// `UserConstraintHidesClrMember`, `MemberLookup.IsMoreDerivedClrType`) across ALL visible declarations
+    /// BEFORE filtering applicability (so an inapplicable derived declaration hides a base indexer with
+    /// the same runtime signature), then ranks the surviving applicable set via
+    /// `overloads.SelectBestInstanceOverload` (#6388).
     private func TrySelectJointConstrainedIndexerWinner(
-        userMatches List[(Owner TypeSymbol, Synthetic FunctionSymbol, Index int32)],
-        clrMatches List[(Symbol TypeSymbol, Property PropertyInfo, Synthetic FunctionSymbol, Index int32)],
+        userMatches List[(Owner TypeSymbol, Synthetic FunctionSymbol, Applicable bool, Index int32)],
+        clrMatches List[
+            (Symbol TypeSymbol, Property PropertyInfo, Synthetic FunctionSymbol, Applicable bool, Index int32)
+        ],
         idxArgs ImmutableArray[BoundExpression],
         out winnerIsUser bool,
         out winnerIndex int32,
-        out ambiguous bool
+        out ambiguous bool,
+        out soleInapplicableUserIndex int32,
+        out anySurvivingClr bool
     ) bool {
         winnerIsUser = false
         winnerIndex = -1
         ambiguous = false
-        let remUsers = List[(Owner TypeSymbol, Synthetic FunctionSymbol, Index int32)]()
+        soleInapplicableUserIndex = -1
+        anySurvivingClr = false
+        let survivingUsers = List[(Owner TypeSymbol, Synthetic FunctionSymbol, Applicable bool, Index int32)]()
         for cand in userMatches {
             var hidden = false
             for other in userMatches {
@@ -8491,13 +8478,15 @@ internal partial class ExpressionBinder {
                 }
             }
             if !hidden {
-                remUsers.Add(cand)
+                survivingUsers.Add(cand)
             }
         }
-        let remClrs = List[(Symbol TypeSymbol, Property PropertyInfo, Synthetic FunctionSymbol, Index int32)]()
+        let survivingClrs = List[
+            (Symbol TypeSymbol, Property PropertyInfo, Synthetic FunctionSymbol, Applicable bool, Index int32)
+        ]()
         for cand in clrMatches {
             var seen = false
-            for existing in remClrs {
+            for existing in survivingClrs {
                 if object.ReferenceEquals(existing.Property.Module, cand.Property.Module) &&
                     existing.Property.MetadataToken == cand.Property.MetadataToken &&
                     ClrTypeUtilities.AreSame(existing.Property.DeclaringType, cand.Property.DeclaringType) {
@@ -8511,7 +8500,7 @@ internal partial class ExpressionBinder {
             var hidden = false
             let candDecl = cand.Property.DeclaringType
             if candDecl != nil {
-                for u in remUsers {
+                for u in survivingUsers {
                     if UserConstraintHidesClrMember(u.Owner, candDecl) &&
                         SameFullIndexerSignature(u.Synthetic.Parameters, cand.Synthetic.Parameters) {
                         hidden = true
@@ -8530,11 +8519,27 @@ internal partial class ExpressionBinder {
                 }
             }
             if !hidden {
-                remClrs.Add(cand)
+                survivingClrs.Add(cand)
+            }
+        }
+        anySurvivingClr = survivingClrs.Count > 0
+        let remUsers = List[(Owner TypeSymbol, Synthetic FunctionSymbol, Index int32)]()
+        for u in survivingUsers {
+            if u.Applicable {
+                remUsers.Add((u.Owner, u.Synthetic, u.Index))
+            }
+        }
+        let remClrs = List[(Symbol TypeSymbol, Property PropertyInfo, Synthetic FunctionSymbol, Index int32)]()
+        for c in survivingClrs {
+            if c.Applicable {
+                remClrs.Add((c.Symbol, c.Property, c.Synthetic, c.Index))
             }
         }
         let total = remUsers.Count + remClrs.Count
         if total == 0 {
+            if survivingUsers.Count == 1 && survivingClrs.Count == 0 {
+                soleInapplicableUserIndex = survivingUsers[0].Index
+            }
             return false
         }
         if total == 1 {
@@ -8605,24 +8610,20 @@ internal partial class ExpressionBinder {
         let indexLocation = indexSyntax?.Location ?? indexValue.Syntax?.Location ?? targetLocation
         let singleIndexSyntax = indexSyntax as ExpressionSyntax
         let idxArgs = ImmutableArray.Create(indexValue)
-        let applicableUsers = CollectApplicableConstrainedUserIndexers(
-            userConstraints,
-            idxArgs,
-            out var anyVisibleUser,
-            out var fallbackInapplicableUser
+        let visibleUsers = CollectApplicableConstrainedUserIndexers(userConstraints, idxArgs, out var anyVisibleUser)
+        let userJointMeta = List[(Owner TypeSymbol, Synthetic FunctionSymbol, Applicable bool, Index int32)](
+            visibleUsers.Count
         )
-        if anyVisibleUser && applicableUsers.Count == 0 && fallbackInapplicableUser == nil {
-            deferredUserNoApplicable = true
-        }
-        let userJointMeta = List[(Owner TypeSymbol, Synthetic FunctionSymbol, Index int32)](applicableUsers.Count)
-        for var i = 0; i < applicableUsers.Count; i++ {
-            let u = applicableUsers[i]
-            userJointMeta.Add((u.Owner, u.Synthetic, i))
+        for var i = 0; i < visibleUsers.Count; i++ {
+            let u = visibleUsers[i]
+            userJointMeta.Add((u.Owner, u.Synthetic, u.Applicable, i))
         }
         let resolvedClrs = List[
             (Symbol TypeSymbol, ClrType Type, Property PropertyInfo, Synthetic FunctionSymbol, AllowProt bool)
         ]()
-        let clrJointMeta = List[(Symbol TypeSymbol, Property PropertyInfo, Synthetic FunctionSymbol, Index int32)]()
+        let clrJointMeta = List[
+            (Symbol TypeSymbol, Property PropertyInfo, Synthetic FunctionSymbol, Applicable bool, Index int32)
+        ]()
         var anyVisibleClr = false
         for clrEntry in clrConstraints {
             let clrConstraint = clrEntry.Symbol
@@ -8647,11 +8648,8 @@ internal partial class ExpressionBinder {
             for m in clrMatches {
                 let cIdx = resolvedClrs.Count
                 resolvedClrs.Add((clrConstraint, clrConstraintType, m.Property, m.Synthetic, allowProtectedIndexer))
-                clrJointMeta.Add((clrConstraint, m.Property, m.Synthetic, cIdx))
+                clrJointMeta.Add((clrConstraint, m.Property, m.Synthetic, m.Applicable, cIdx))
             }
-        }
-        if anyVisibleClr && resolvedClrs.Count == 0 {
-            clrIndexerOutcome = ClrIndexerResolutionOutcome.NoneApplicable
         }
         if TrySelectJointConstrainedIndexerWinner(
             userJointMeta,
@@ -8659,10 +8657,12 @@ internal partial class ExpressionBinder {
             idxArgs,
             out var readWinnerIsUser,
             out var readWinnerIndex,
-            out var jointReadAmbiguous
+            out var jointReadAmbiguous,
+            out var soleInapplicableUserIndex,
+            out var anySurvivingReadClr
         ) {
             if readWinnerIsUser {
-                let u = applicableUsers[readWinnerIndex]
+                let u = visibleUsers[readWinnerIndex]
                 result = BindUserIndexerRead(
                     nativeTarget,
                     u.Indexer,
@@ -8746,7 +8746,11 @@ internal partial class ExpressionBinder {
             result = BoundErrorExpression.WithFailedOperands(target, indexValue)
             return true
         }
-        if fallbackInapplicableUser is {} fallbackUser {
+        if anyVisibleClr || anySurvivingReadClr {
+            clrIndexerOutcome = ClrIndexerResolutionOutcome.NoneApplicable
+        }
+        if soleInapplicableUserIndex >= 0 {
+            let fallbackUser = visibleUsers[soleInapplicableUserIndex]
             if TryBindImportedExtensionIndexerRead(
                 target,
                 ImmutableArray.Create(indexLocation),
@@ -8780,6 +8784,8 @@ internal partial class ExpressionBinder {
                 )
                 return true
             }
+            deferredUserNoApplicable = true
+        } else if anyVisibleUser {
             deferredUserNoApplicable = true
         }
         if deferredUserNoApplicable && !deferUserNoApplicable {
@@ -8942,41 +8948,33 @@ internal partial class ExpressionBinder {
                 )
                 ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
                 let refValue = bindValue(refElementType)
-                let assign = BoundIndirectAssignmentExpression(
-                    nil,
+                return BindRefReturnIndexerAssignment(
+                    diagnosticLocation,
                     BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
-                    refValue
+                    refValue,
+                    statements
                 )
-                return if statements.Count > 0 {
-                    BoundBlockExpression(nil, statements.ToImmutable(), assign)
-                } else {
-                    assign
-                }
             }
             Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
             return BoundErrorExpression(nil)
         }
-        let applicableWriteUsers = CollectApplicableConstrainedUserIndexers(
+        let visibleWriteUsers = CollectApplicableConstrainedUserIndexers(
             userConstraints,
             idxArgs,
-            out var anyVisibleWriteUser,
-            out var fallbackInapplicableUser
+            out var anyVisibleWriteUser
         )
-        if anyVisibleWriteUser && applicableWriteUsers.Count == 0 && fallbackInapplicableUser == nil {
-            deferredUserNoApplicable = true
-        }
-        let writeUserJointMeta = List[(Owner TypeSymbol, Synthetic FunctionSymbol, Index int32)](
-            applicableWriteUsers.Count
+        let writeUserJointMeta = List[(Owner TypeSymbol, Synthetic FunctionSymbol, Applicable bool, Index int32)](
+            visibleWriteUsers.Count
         )
-        for var i = 0; i < applicableWriteUsers.Count; i++ {
-            let u = applicableWriteUsers[i]
-            writeUserJointMeta.Add((u.Owner, u.Synthetic, i))
+        for var i = 0; i < visibleWriteUsers.Count; i++ {
+            let u = visibleWriteUsers[i]
+            writeUserJointMeta.Add((u.Owner, u.Synthetic, u.Applicable, i))
         }
         let resolvedWriteClrs = List[
             (Symbol TypeSymbol, ClrType Type, Property PropertyInfo, Synthetic FunctionSymbol, AllowProt bool)
         ]()
         let writeClrJointMeta = List[
-            (Symbol TypeSymbol, Property PropertyInfo, Synthetic FunctionSymbol, Index int32)
+            (Symbol TypeSymbol, Property PropertyInfo, Synthetic FunctionSymbol, Applicable bool, Index int32)
         ]()
         var anyVisibleWriteClr = false
         for clrEntry in clrConstraints {
@@ -9004,11 +9002,8 @@ internal partial class ExpressionBinder {
                 resolvedWriteClrs.Add(
                     (clrConstraint, clrConstraintType, m.Property, m.Synthetic, allowProtectedIndexer)
                 )
-                writeClrJointMeta.Add((clrConstraint, m.Property, m.Synthetic, cIdx))
+                writeClrJointMeta.Add((clrConstraint, m.Property, m.Synthetic, m.Applicable, cIdx))
             }
-        }
-        if anyVisibleWriteClr && resolvedWriteClrs.Count == 0 {
-            clrIndexerOutcome = ClrIndexerResolutionOutcome.NoneApplicable
         }
         if TrySelectJointConstrainedIndexerWinner(
             writeUserJointMeta,
@@ -9016,10 +9011,12 @@ internal partial class ExpressionBinder {
             idxArgs,
             out var writeWinnerIsUser,
             out var writeWinnerIndex,
-            out var jointWriteAmbiguous
+            out var jointWriteAmbiguous,
+            out var soleInapplicableWriteUserIndex,
+            out var anySurvivingWriteClr
         ) {
             if writeWinnerIsUser {
-                let u = applicableWriteUsers[writeWinnerIndex]
+                let u = visibleWriteUsers[writeWinnerIndex]
                 result = BindConstrainedUserWrite(u.Constraint, u.Indexer, u.Sub, idxArgs, u.View, wasSingle: true)
                 return true
             }
@@ -9102,12 +9099,7 @@ internal partial class ExpressionBinder {
                 )
                 ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refReadExpr)
                 let refValue = bindValue(pointeeType)
-                let assign = BoundIndirectAssignmentExpression(nil, refReadExpr, refValue)
-                result = if statements.Count > 0 {
-                    BoundBlockExpression(nil, statements.ToImmutable(), assign)
-                } else {
-                    assign
-                }
+                result = BindRefReturnIndexerAssignment(diagnosticLocation, refReadExpr, refValue, statements)
                 return true
             }
             if isReadOnlyReceiver {
@@ -9174,7 +9166,11 @@ internal partial class ExpressionBinder {
             result = BoundErrorExpression(indexSyntax)
             return true
         }
-        if fallbackInapplicableUser is {} fallbackUser {
+        if anyVisibleWriteClr || anySurvivingWriteClr {
+            clrIndexerOutcome = ClrIndexerResolutionOutcome.NoneApplicable
+        }
+        if soleInapplicableWriteUserIndex >= 0 {
+            let fallbackUser = visibleWriteUsers[soleInapplicableWriteUserIndex]
             let isIndexOrRangeWrite = idxArgs[0].Type?.ClrType is {} idxClr &&
                 (ClrTypeUtilities.AreSame(idxClr, typeof(Index)) || ClrTypeUtilities.AreSame(idxClr, typeof(Range)))
             if isIndexOrRangeWrite &&
@@ -9204,6 +9200,8 @@ internal partial class ExpressionBinder {
                 )
                 return true
             }
+            deferredUserNoApplicable = true
+        } else if anyVisibleWriteUser {
             deferredUserNoApplicable = true
         }
         if deferredUserNoApplicable && !deferUserNoApplicable {
@@ -11024,6 +11022,44 @@ internal partial class ExpressionBinder {
         fromDerivedType: fromDerivedType
     )
 
+    private func BindRefReturnIndexerAssignment(
+        location TextLocation,
+        address BoundExpression,
+        value BoundExpression,
+        statements ImmutableArray[BoundStatement].Builder? = nil
+    ) BoundExpression {
+        if AsyncBoundTreeQueries.HasAwait(value) {
+            Diagnostics.ReportManagedReference(
+                location,
+                "a ref-returning assignment target cannot survive suspension; evaluate the value before selecting the target"
+            )
+            return BoundErrorExpression(nil)
+        }
+        let assign = BoundIndirectAssignmentExpression(nil, address, value)
+        return if statements != nil && statements.Count > 0 {
+            BoundBlockExpression(nil, statements.ToImmutable(), assign)
+        } else {
+            assign
+        }
+    }
+
+    private func CollectNonIndexedClrIntProperties(
+        candidateType Type,
+        name string,
+        flags BindingFlags,
+        fromDerivedType bool,
+        symbol TypeSymbol,
+        destination List[(Symbol TypeSymbol, Member MemberInfo)]
+    ) {
+        for prop in ClrTypeUtilities.SafeGetProperties(candidateType, flags) {
+            if string.Equals(prop.Name, name, StringComparison.Ordinal) && prop.GetIndexParameters().Length == 0 &&
+                prop.PropertyType.IsSameAs(typeof(int32)) &&
+                GetVisibleGetter(prop, fromDerivedType: fromDerivedType) != nil {
+                destination.Add((symbol, prop))
+            }
+        }
+    }
+
     private func TryFindClrLengthProperty(
         clrType Type,
         @NotNullWhen(true) out lengthMember PropertyInfo?,
@@ -11042,11 +11078,14 @@ internal partial class ExpressionBinder {
                     BindingFlags.Public | BindingFlags.Instance,
                     fromDerivedType || CanAccessInternalsOf(candidateType)
                 )
-                let prop = candidateType.GetProperty(name, flags)
-                if prop != nil && prop.PropertyType.IsSameAs(typeof(int32)) &&
-                    GetVisibleGetter(prop, fromDerivedType: fromDerivedType) != nil {
-                    candidates.Add((placeholderSym, prop))
-                }
+                CollectNonIndexedClrIntProperties(
+                    candidateType,
+                    name,
+                    flags,
+                    fromDerivedType: fromDerivedType,
+                    placeholderSym,
+                    candidates
+                )
             }
             if candidates.Count == 0 {
                 continue
