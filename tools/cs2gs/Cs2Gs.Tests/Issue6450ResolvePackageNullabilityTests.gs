@@ -272,6 +272,118 @@ public static class P
 `, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
+    @Fact
+    func ExtendedPropertyPatternTupleNullFilter_DistinctOuterAndInnerIndices_PreservesNullAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public static class P
+{
+    static string MaybeText(string raw) => raw == null ? null : raw.Trim();
+
+    // Outer tuple index 1 (Inner), inner tuple index 0 (Name) — distinct indices [1, 0].
+    static List<string> ViaExtendedPropertyPattern(string[] inputs) =>
+        inputs
+            .Select(s => (Tag: 1, Inner: (Name: MaybeText(s), Code: 2)))
+            .Where(x => x is { Inner.Name: not null })
+            .Select(x => x.Inner.Name.ToUpperInvariant() + ":" + x.Inner.Code)
+            .ToList();
+
+    // Outer tuple index 1 (Inner), inner tuple index 1 (Name), plus intermediate member access .Length.
+    static List<string> ViaExtendedPropertyIntermediateNullRejectingAccess(string[] inputs) =>
+        inputs
+            .Select(s => (Tag: 1, Inner: (Code: 2, Name: MaybeText(s))))
+            .Where(x => x is { Inner.Name.Length: > 0 })
+            .Select(x => x.Inner.Name + "#" + x.Tag)
+            .ToList();
+
+    // Sibling at [0, 0] (Other.Name) must NOT match [1, 0] (Inner.Name).
+    static List<string> ViaUnrelatedSiblingNegativeControl(string[] inputs) =>
+        inputs
+            .Select(s => (Other: (Name: "ok", Code: 0), Inner: (Name: MaybeText(s), Code: 2)))
+            .Where(x => x is { Inner.Name: not null })
+            .Select(x => x.Other.Name + "/" + x.Inner.Name)
+            .ToList();
+
+    public static void Main()
+    {
+        var xs = new[] { null, "", "hi", null, "ok" };
+        Console.Write(
+            string.Join(",", ViaExtendedPropertyPattern(xs)) + "|" +
+            string.Join(",", ViaExtendedPropertyIntermediateNullRejectingAccess(xs)) + "|" +
+            string.Join(",", ViaUnrelatedSiblingNegativeControl(xs)));
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "MaybeText(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
+    @Fact
+    func SelectManyResultSelector_FluentStaticAndNamedArgs_PreserveNullAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public static class P
+{
+    static string MaybeText(string raw) => raw == null ? null : raw.Trim();
+
+    static List<string> FluentResultSelector(string[] inputs) =>
+        inputs
+            .Select(s => (Name: MaybeText(s), Id: 1))
+            .SelectMany(x => new[] { 0, 1 }, (x, i) => (x.Name ?? "nil") + ":" + i)
+            .ToList();
+
+    static List<string> StaticNamedResultSelector(string[] inputs) =>
+        Enumerable.SelectMany(
+            resultSelector: (x, i) => (x.Name ?? "nil") + "#" + i,
+            source: inputs.Select(s => (Name: MaybeText(s), Id: 2)),
+            collectionSelector: x => new[] { x.Id })
+            .ToList();
+
+    static List<string> IndexedCollectionAndResultSelector(string[] inputs) =>
+        inputs
+            .Select(s => (Name: MaybeText(s), Id: 3))
+            .SelectMany((x, idx) => new[] { idx }, (x, i) => x.Name ?? ("nil" + i))
+            .ToList();
+
+    static List<string> ScalarSelectManyResultSelector(string[] inputs) =>
+        inputs
+            .Select(s => MaybeText(s))
+            .SelectMany(x => new[] { 0 }, (x, i) => x ?? "nil")
+            .ToList();
+
+    public static void Main()
+    {
+        var xs = new[] { null, "ok", null };
+        Console.Write(
+            string.Join(",", FluentResultSelector(xs)) + "|" +
+            string.Join(",", StaticNamedResultSelector(xs)) + "|" +
+            string.Join(",", IndexedCollectionAndResultSelector(xs)) + "|" +
+            string.Join(",", ScalarSelectManyResultSelector(xs)));
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "MaybeText(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
     shared {
         private func VerifyStrictIL(assembly string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}

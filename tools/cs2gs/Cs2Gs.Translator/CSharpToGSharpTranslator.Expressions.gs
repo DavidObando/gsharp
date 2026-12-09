@@ -12127,6 +12127,25 @@ partial class CSharpToGSharpTranslator {
             return this.PatternAtTupleSuffixTestsNull(isPattern.Pattern, tuplePath, matchedPrefix)
         }
 
+        private func CollectPatternMemberAccessChain(node Microsoft.CodeAnalysis.SyntaxNode) List[
+            Microsoft.CodeAnalysis.SyntaxNode
+        ] {
+            let reversed = List[Microsoft.CodeAnalysis.SyntaxNode]()
+            var current Microsoft.CodeAnalysis.SyntaxNode? = node
+            while current is MemberAccessExpressionSyntax memberAccess {
+                reversed.Add(memberAccess)
+                current = Unparenthesize(memberAccess.Expression)
+            }
+            if current != nil {
+                reversed.Add(current)
+            }
+            let segments = List[Microsoft.CodeAnalysis.SyntaxNode](reversed.Count)
+            for var i = reversed.Count - 1; i >= 0; i-- {
+                segments.Add(reversed[i])
+            }
+            return segments
+        }
+
         private func PatternAtTupleSuffixTestsNull(
             pattern Microsoft.CodeAnalysis.CSharp.Syntax.PatternSyntax,
             tuplePath IReadOnlyList[int32],
@@ -12166,11 +12185,30 @@ partial class CSharpToGSharpTranslator {
                 for subpattern in propClause.Subpatterns {
                     let memberNode Microsoft.CodeAnalysis.SyntaxNode? = subpattern.ExpressionColon?.Expression ??
                         subpattern.NameColon?.Name
-                    if memberNode != nil &&
-                        this.context.GetSymbolInfo(memberNode).Symbol is IFieldSymbol tupleField &&
-                        tupleField.ContainingType?.IsTupleType == true &&
-                        TupleFieldIndex(tupleField) == targetIndex &&
-                        this.PatternAtTupleSuffixTestsNull(subpattern.Pattern, tuplePath, stepIndex + 1) {
+                    if memberNode == nil {
+                        continue
+                    }
+                    let segments = this.CollectPatternMemberAccessChain(memberNode)
+                    var matchedSteps = 0
+                    var mismatch = false
+                    while matchedSteps < segments.Count && stepIndex + matchedSteps < tuplePath.Count {
+                        if this.context.GetSymbolInfo(segments[matchedSteps]).Symbol is IFieldSymbol tupleField &&
+                            tupleField.ContainingType?.IsTupleType == true &&
+                            TupleFieldIndex(tupleField) == tuplePath[stepIndex + matchedSteps] {
+                            matchedSteps++
+                        } else {
+                            mismatch = true
+                            break
+                        }
+                    }
+                    if mismatch || matchedSteps == 0 {
+                        continue
+                    }
+                    let nextStep = stepIndex + matchedSteps
+                    if nextStep == tuplePath.Count && matchedSteps < segments.Count {
+                        return true
+                    }
+                    if this.PatternAtTupleSuffixTestsNull(subpattern.Pattern, tuplePath, nextStep) {
                         return true
                     }
                 }
@@ -12358,30 +12396,32 @@ partial class CSharpToGSharpTranslator {
                         "LongCount"
                 )
                 if isPredicateOperator || isProjection {
-                    let predicateArg ArgumentSyntax? = if isStaticCall {
-                        filteringInvocation
-                            .ArgumentList
-                            .Arguments
-                            .FirstOrDefault(
-                            (arg ArgumentSyntax) -> this
-                                .context
-                                .SemanticModel
-                                .GetOperation(arg) is IArgumentOperation{Parameter: {Ordinal: 1}}
-                        ) ??
-                            (
-                            if filteringInvocation.ArgumentList.Arguments.Count >= 2 {
-                                filteringInvocation.ArgumentList.Arguments[1]
-                            } else {
-                                default(ArgumentSyntax?)
-                            }
-                        )
-                    } else {
-                        filteringInvocation.ArgumentList.Arguments.FirstOrDefault()
+                    let isSelectMany = method.Name == "SelectMany"
+                    let candidateArgs = List[ArgumentSyntax]()
+                    let args = filteringInvocation.ArgumentList.Arguments
+                    for var argIndex = 0; argIndex < args.Count; argIndex++ {
+                        let arg = args[argIndex]
+                        let unreducedOrdinal = if this
+                            .context
+                            .SemanticModel
+                            .GetOperation(arg) is IArgumentOperation{Parameter: {} argParam} {
+                            argParam.Ordinal
+                        } else if isStaticCall {
+                            argIndex
+                        } else {
+                            argIndex + 1
+                        }
+                        if unreducedOrdinal == 1 || (isSelectMany && unreducedOrdinal == 2) {
+                            candidateArgs.Add(arg)
+                        }
                     }
-                    if Unparenthesize(predicateArg?.Expression) is AnonymousFunctionExpressionSyntax predicate {
-                        let allowsIndexedParam = method.Name is (
-                            "Where" or "Select" or "SelectMany" or "SkipWhile" or "TakeWhile"
-                        )
+                    let allowsTwoParams = method.Name is (
+                        "Where" or "Select" or "SelectMany" or "SkipWhile" or "TakeWhile"
+                    )
+                    for candidateArg in candidateArgs {
+                        if Unparenthesize(candidateArg.Expression) is not AnonymousFunctionExpressionSyntax predicate {
+                            continue
+                        }
                         let parameter Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax? = switch predicate {
                             case simple is SimpleLambdaExpressionSyntax: simple.Parameter
                             case ParenthesizedLambdaExpressionSyntax{
@@ -12391,7 +12431,7 @@ partial class CSharpToGSharpTranslator {
                                 .Parameters[0]
                             case ParenthesizedLambdaExpressionSyntax{
                                 ParameterList: {Parameters: {Count: 2}}
-                            } indexed when allowsIndexedParam: indexed
+                            } twoParam when allowsTwoParams: twoParam
                                 .ParameterList
                                 .Parameters[0]
                             default: default(Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax?)
@@ -12401,148 +12441,137 @@ partial class CSharpToGSharpTranslator {
                         } else {
                             this.context.SemanticModel.GetDeclaredSymbol(parameter)
                         }
-                        if parameterSymbol != nil {
-                            let matched = predicate
-                                .Body
-                                .DescendantNodesAndSelf()
-                                .OfType[ConditionalAccessExpressionSyntax]()
-                                .Any(
-                                (access ConditionalAccessExpressionSyntax) -> this.BindsToParameterOrTupleElement(
-                                    access.Expression,
+                        if parameterSymbol == nil {
+                            continue
+                        }
+                        let matched = predicate
+                            .Body
+                            .DescendantNodesAndSelf()
+                            .OfType[ConditionalAccessExpressionSyntax]()
+                            .Any(
+                            (access ConditionalAccessExpressionSyntax) -> this.BindsToParameterOrTupleElement(
+                                access.Expression,
+                                parameterSymbol,
+                                tuplePath
+                            ) &&
+                                (
+                                hasTuplePath ||
+                                    isProjection ||
+                                    (
+                                    access.Parent is IsPatternExpressionSyntax and {Pattern: RecursivePatternSyntax}
+                                ) ||
+                                    (
+                                    access.Parent is Microsoft
+                                        .CodeAnalysis
+                                        .CSharp
+                                        .Syntax
+                                        .BinaryExpressionSyntax comparison &&
+                                        (
+                                        comparison.IsKind(
+                                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.GreaterThanExpression
+                                        ) ||
+                                            comparison.IsKind(
+                                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.GreaterThanOrEqualExpression
+                                        ) ||
+                                            comparison.IsKind(
+                                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.LessThanExpression
+                                        ) ||
+                                            comparison.IsKind(
+                                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.LessThanOrEqualExpression
+                                        )
+                                    )
+                                )
+                            )
+                        ) ||
+                            predicate
+                            .Body
+                            .DescendantNodesAndSelf()
+                            .OfType[IsPatternExpressionSyntax]()
+                            .Any(
+                            (isPattern IsPatternExpressionSyntax) -> (
+                                this.BindsToParameterOrTupleElement(isPattern.Expression, parameterSymbol, tuplePath) &&
+                                    TryGetPatternNonNullPolarity(isPattern.Pattern, out _)
+                            ) ||
+                                (
+                                hasTuplePath && this.PatternTestsTupleElementForNull(
+                                    isPattern,
                                     parameterSymbol,
-                                    tuplePath
+                                    tuplePath!!
+                                )
+                            )
+                        ) ||
+                            predicate
+                            .Body
+                            .DescendantNodesAndSelf()
+                            .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax]()
+                            .Any(
+                            (binary Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax) -> (
+                                (
+                                    binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression) ||
+                                        binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression)
                                 ) &&
                                     (
-                                    hasTuplePath ||
-                                        isProjection ||
-                                        (
-                                        access.Parent is IsPatternExpressionSyntax and {Pattern: RecursivePatternSyntax}
-                                    ) ||
-                                        (
-                                        access.Parent is Microsoft
-                                            .CodeAnalysis
-                                            .CSharp
-                                            .Syntax
-                                            .BinaryExpressionSyntax comparison &&
-                                            (
-                                            comparison.IsKind(
-                                                Microsoft.CodeAnalysis.CSharp.SyntaxKind.GreaterThanExpression
-                                            ) ||
-                                                comparison.IsKind(
-                                                Microsoft.CodeAnalysis.CSharp.SyntaxKind.GreaterThanOrEqualExpression
-                                            ) ||
-                                                comparison.IsKind(
-                                                Microsoft.CodeAnalysis.CSharp.SyntaxKind.LessThanExpression
-                                            ) ||
-                                                comparison.IsKind(
-                                                Microsoft.CodeAnalysis.CSharp.SyntaxKind.LessThanOrEqualExpression
-                                            )
-                                        )
-                                    )
-                                )
-                            ) ||
-                                predicate
-                                .Body
-                                .DescendantNodesAndSelf()
-                                .OfType[IsPatternExpressionSyntax]()
-                                .Any(
-                                (isPattern IsPatternExpressionSyntax) -> (
-                                    this.BindsToParameterOrTupleElement(
-                                        isPattern.Expression,
-                                        parameterSymbol,
-                                        tuplePath
-                                    ) &&
-                                        TryGetPatternNonNullPolarity(isPattern.Pattern, out _)
-                                ) ||
                                     (
-                                    hasTuplePath && this.PatternTestsTupleElementForNull(
-                                        isPattern,
-                                        parameterSymbol,
-                                        tuplePath!!
-                                    )
-                                )
-                            ) ||
-                                predicate
-                                .Body
-                                .DescendantNodesAndSelf()
-                                .OfType[Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax]()
-                                .Any(
-                                (binary Microsoft.CodeAnalysis.CSharp.Syntax.BinaryExpressionSyntax) -> (
-                                    (
-                                        binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression) ||
-                                            binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression)
-                                    ) &&
-                                        (
-                                        (
-                                            binary.Left.IsKind(
-                                                Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression
-                                            ) &&
-                                                this.BindsToParameterOrTupleElement(
-                                                binary.Right,
-                                                parameterSymbol,
-                                                tuplePath
-                                            )
-                                        ) ||
-                                            (
-                                            binary.Right.IsKind(
-                                                Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression
-                                            ) &&
-                                                this.BindsToParameterOrTupleElement(
-                                                binary.Left,
-                                                parameterSymbol,
-                                                tuplePath
-                                            )
-                                        )
-                                    )
-                                ) ||
-                                    (
-                                    binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) &&
-                                        this.BindsToParameterOrTupleElement(binary.Left, parameterSymbol, tuplePath)
-                                )
-                            ) ||
-                                predicate
-                                .Body
-                                .DescendantNodesAndSelf()
-                                .OfType[InvocationExpressionSyntax]()
-                                .Any(
-                                (call InvocationExpressionSyntax) -> {
-                                    if this.context.GetSymbolInfo(call).Symbol is not IMethodSymbol helper {
-                                        return false
-                                    }
-                                    if (includeNullHelperPredicates || hasTuplePath) &&
-                                        helper.ContainingType?.SpecialType == SpecialType.System_String &&
-                                        (helper.Name == "IsNullOrEmpty" || helper.Name == "IsNullOrWhiteSpace") &&
-                                        call.ArgumentList.Arguments.Count == 1 {
-                                        return this.BindsToParameterOrTupleElement(
-                                            call.ArgumentList.Arguments[0].Expression,
+                                        binary.Left.IsKind(
+                                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression
+                                        ) &&
+                                            this.BindsToParameterOrTupleElement(
+                                            binary.Right,
                                             parameterSymbol,
                                             tuplePath
                                         )
-                                    }
-                                    if helper.ContainingType?.SpecialType == SpecialType.System_Object &&
-                                        helper.Name == "ReferenceEquals" &&
-                                        call.ArgumentList.Arguments.Count == 2 {
-                                        let first = call.ArgumentList.Arguments[0].Expression
-                                        let second = call.ArgumentList.Arguments[1].Expression
-                                        return (
-                                            first.IsKind(
-                                                Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression
-                                            ) &&
-                                                this.BindsToParameterOrTupleElement(second, parameterSymbol, tuplePath)
-                                        ) ||
-                                            (
-                                            second.IsKind(
-                                                Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression
-                                            ) &&
-                                                this.BindsToParameterOrTupleElement(first, parameterSymbol, tuplePath)
-                                        )
-                                    }
+                                    ) ||
+                                        (
+                                        binary.Right.IsKind(
+                                            Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression
+                                        ) &&
+                                            this.BindsToParameterOrTupleElement(binary.Left, parameterSymbol, tuplePath)
+                                    )
+                                )
+                            ) ||
+                                (
+                                binary.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression) &&
+                                    this.BindsToParameterOrTupleElement(binary.Left, parameterSymbol, tuplePath)
+                            )
+                        ) ||
+                            predicate
+                            .Body
+                            .DescendantNodesAndSelf()
+                            .OfType[InvocationExpressionSyntax]()
+                            .Any(
+                            (call InvocationExpressionSyntax) -> {
+                                if this.context.GetSymbolInfo(call).Symbol is not IMethodSymbol helper {
                                     return false
                                 }
-                            )
-                            if matched {
-                                return true
+                                if (includeNullHelperPredicates || hasTuplePath) &&
+                                    helper.ContainingType?.SpecialType == SpecialType.System_String &&
+                                    (helper.Name == "IsNullOrEmpty" || helper.Name == "IsNullOrWhiteSpace") &&
+                                    call.ArgumentList.Arguments.Count == 1 {
+                                    return this.BindsToParameterOrTupleElement(
+                                        call.ArgumentList.Arguments[0].Expression,
+                                        parameterSymbol,
+                                        tuplePath
+                                    )
+                                }
+                                if helper.ContainingType?.SpecialType == SpecialType.System_Object &&
+                                    helper.Name == "ReferenceEquals" &&
+                                    call.ArgumentList.Arguments.Count == 2 {
+                                    let first = call.ArgumentList.Arguments[0].Expression
+                                    let second = call.ArgumentList.Arguments[1].Expression
+                                    return (
+                                        first.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) &&
+                                            this.BindsToParameterOrTupleElement(second, parameterSymbol, tuplePath)
+                                    ) ||
+                                        (
+                                        second.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) &&
+                                            this.BindsToParameterOrTupleElement(first, parameterSymbol, tuplePath)
+                                    )
+                                }
+                                return false
                             }
+                        )
+                        if matched {
+                            return true
                         }
                     }
                 }

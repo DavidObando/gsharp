@@ -1435,13 +1435,119 @@ partial class CSharpToGSharpTranslator {
         /// @param declaredType The link's declared C# type.
         /// @param link The link's syntax.
         /// @returns True when the link needs a nil guard and a single read.
-        private func IsNullablePatternLink(declaredType ITypeSymbol?, link ExpressionSyntax) bool -> (
-            declaredType != nil &&
+        private func IsNullablePatternLink(declaredType ITypeSymbol?, link ExpressionSyntax) bool {
+            if declaredType != nil &&
                 declaredType.IsReferenceType == true &&
-                declaredType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-        ) ||
-            IsNullableValueType(declaredType) ||
-            this.IsGSharpNullableAnalyzerApiMember(this.context.GetSymbolInfo(link).Symbol)
+                declaredType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                return true
+            }
+            if IsNullableValueType(declaredType) {
+                return true
+            }
+            let linkSymbol ISymbol? = this.context.GetSymbolInfo(link).Symbol
+            if this.IsGSharpNullableAnalyzerApiMember(linkSymbol) {
+                return true
+            }
+            if declaredType?.IsReferenceType == true {
+                if linkSymbol != nil && this.ShouldPromoteToNullableReference(linkSymbol) {
+                    return true
+                }
+                if this.ExtendedPatternLinkIsObliviousNullableTupleSlot(link) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func ExtendedPatternLinkIsObliviousNullableTupleSlot(link ExpressionSyntax) bool {
+            let reverseIndices = List[int32]()
+            let linkSegments = this.CollectPatternMemberAccessChain(link)
+            for var i = linkSegments.Count - 1; i >= 0; i-- {
+                if this.context.GetSymbolInfo(linkSegments[i]).Symbol is not IFieldSymbol tupleField ||
+                    tupleField.ContainingType?.IsTupleType != true {
+                    return false
+                }
+                let tupleIndex = TupleFieldIndex(tupleField)
+                if tupleIndex < 0 {
+                    return false
+                }
+                reverseIndices.Add(tupleIndex)
+            }
+            if reverseIndices.Count == 0 {
+                return false
+            }
+            var subject ExpressionSyntax? = nil
+            var current SyntaxNode? = link.FirstAncestorOrSelf[SubpatternSyntax]()?.Parent
+            while current != nil {
+                if current is SubpatternSyntax outerSub {
+                    if outerSub.Parent is PositionalPatternClauseSyntax positionalClause {
+                        let posIndex = positionalClause.Subpatterns.IndexOf(outerSub)
+                        if posIndex < 0 {
+                            return false
+                        }
+                        reverseIndices.Add(posIndex)
+                    } else if outerSub.Parent is PropertyPatternClauseSyntax {
+                        let outerMember SyntaxNode? = outerSub.ExpressionColon?.Expression ?? outerSub.NameColon?.Name
+                        if outerMember == nil {
+                            return false
+                        }
+                        let outerSegments = this.CollectPatternMemberAccessChain(outerMember)
+                        for var i = outerSegments.Count - 1; i >= 0; i-- {
+                            if this
+                                .context
+                                .GetSymbolInfo(outerSegments[i])
+                                .Symbol is not IFieldSymbol outerTupleField ||
+                                outerTupleField.ContainingType?.IsTupleType != true {
+                                return false
+                            }
+                            let outerIndex = TupleFieldIndex(outerTupleField)
+                            if outerIndex < 0 {
+                                return false
+                            }
+                            reverseIndices.Add(outerIndex)
+                        }
+                    }
+                    current = outerSub.Parent
+                    continue
+                }
+                if current is IsPatternExpressionSyntax isPattern {
+                    subject = isPattern.Expression
+                    break
+                }
+                if current is SwitchExpressionArmSyntax arm && arm.Parent is SwitchExpressionSyntax switchExpression {
+                    subject = switchExpression.GoverningExpression
+                    break
+                }
+                if current is CasePatternSwitchLabelSyntax label &&
+                    label.Parent is SwitchSectionSyntax section &&
+                    section.Parent is SwitchStatementSyntax switchStatement {
+                    subject = switchStatement.Expression
+                    break
+                }
+                if current is PatternSyntax ||
+                    current is PropertyPatternClauseSyntax ||
+                    current is PositionalPatternClauseSyntax {
+                    current = current.Parent
+                    continue
+                }
+                break
+            }
+            if subject == nil {
+                return false
+            }
+            var position = ""
+            for var i = reverseIndices.Count - 1; i >= 0; i-- {
+                position = JoinPosition(position, TupleElementPosition(reverseIndices[i]))
+            }
+            if this.ObliviousValuePositions(subject)?.Nullable.Contains(position) == true {
+                return true
+            }
+            if this.context.GetSymbolInfo(Unparenthesize(subject)).Symbol is {} subjectSymbol &&
+                this.ObliviousContainerPositions(subjectSymbol)?.Contains(position) == true {
+                return true
+            }
+            return false
+        }
 
         /// Issue #4356: the declared type of a property/field a pattern slot reads
         /// (a property subpattern's member, or a positional slot's matching
