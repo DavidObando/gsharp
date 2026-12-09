@@ -582,6 +582,22 @@ class InterpolatedStringHandlerInfo {
             return true
         }
 
+        private func IsClrReferenceVarianceConvertible(target Type, source Type) bool {
+            if ClrTypeUtilities.AreSame(target, source) {
+                return true
+            }
+            if ClrTypeUtilities.SafeIsValueType(source) || ClrTypeUtilities.SafeIsValueType(target) {
+                return false
+            }
+            if source.IsSZArray && target.IsSZArray && source.GetElementType() is {} srcElem &&
+                target.GetElementType() is {} dstElem {
+                return IsClrReferenceVarianceConvertible(dstElem, srcElem)
+            }
+            let conv = ClrOverloadResolution.ClassifyImplicit(target, source)
+            return conv is ClrOverloadResolution.ImplicitConversionKind.Identity or
+                ClrOverloadResolution.ImplicitConversionKind.Reference
+        }
+
         private func CanOpenDeferredLambdaParamMatchTarget(openCandidate Type, targetParamType Type) bool {
             let target = if targetParamType.IsByRef {
                 targetParamType.GetElementType() ?? targetParamType
@@ -607,11 +623,14 @@ class InterpolatedStringHandlerInfo {
                 }
                 return false
             }
-            if !openCandidate.IsGenericType || !target.IsGenericType || openCandidate.GetMethodSafe("Invoke") == nil {
+            if !openCandidate.IsGenericType || !target.IsGenericType {
                 return false
             }
             try {
                 let openDef = openCandidate.GetGenericTypeDefinition()
+                if openDef.GetMethodSafe("Invoke") == nil {
+                    return false
+                }
                 let targetDef = target.GetGenericTypeDefinition()
                 if !ClrTypeUtilities.AreSame(openDef, targetDef) {
                     return false
@@ -633,24 +652,16 @@ class InterpolatedStringHandlerInfo {
                     }
                     let slotOk = if ClrTypeUtilities.AreSame(candArgs[k], targetArgs[k]) {
                         true
-                    } else if ClrTypeUtilities.SafeIsValueType(candArgs[k]) || ClrTypeUtilities.SafeIsValueType(
-                        targetArgs[k]
-                    ) {
-                        false
                     } else {
                         switch variance {
-                            case GenericParameterAttributes.Covariant: ClrOverloadResolution.ClassifyImplicit(
+                            case GenericParameterAttributes.Covariant: IsClrReferenceVarianceConvertible(
                                 targetArgs[k],
                                 candArgs[k]
-                            ) != ClrOverloadResolution
-                                .ImplicitConversionKind
-                                .None
-                            case GenericParameterAttributes.Contravariant: ClrOverloadResolution.ClassifyImplicit(
+                            )
+                            case GenericParameterAttributes.Contravariant: IsClrReferenceVarianceConvertible(
                                 candArgs[k],
                                 targetArgs[k]
-                            ) != ClrOverloadResolution
-                                .ImplicitConversionKind
-                                .None
+                            )
                             default: false
                         }
                     }
@@ -753,7 +764,12 @@ class InterpolatedStringHandlerInfo {
                         argType
                     ) == ClrOverloadResolution
                         .ImplicitConversionKind
-                        .None {
+                        .None &&
+                        !(
+                        !argType.ContainsGenericParameters &&
+                            !paramType.ContainsGenericParameters &&
+                            CanOpenDeferredLambdaParamMatchTarget(argType, paramType)
+                    ) {
                         ok = false
                         break
                     }

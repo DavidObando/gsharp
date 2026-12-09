@@ -4452,7 +4452,10 @@ internal shared class ClrOverloadResolution {
         out _
     )
 
-    internal func CanDelegateSatisfyGenericParameterConstraints(tp Type) bool {
+    internal func CanDelegateSatisfyGenericParameterConstraints(
+        tp Type,
+        methodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
+    ) bool {
         if !tp.IsGenericParameter {
             return false
         }
@@ -4468,10 +4471,32 @@ internal shared class ClrOverloadResolution {
             }
             for constraint in tp.GetGenericParameterConstraints() {
                 if constraint.IsGenericParameter {
+                    if constraint.DeclaringMethod != nil && !methodTypeArguments.IsDefault {
+                        let pos = constraint.GenericParameterPosition
+                        if pos >= 0 && pos < methodTypeArguments.Length && methodTypeArguments[pos] is {} boundSym {
+                            let stripped = boundSym.StripToBareShape()
+                            if stripped == TypeSymbol.Object {
+                                continue
+                            }
+                            if TypeSymbol.ContainsSameCompilationUserType(stripped) {
+                                return false
+                            }
+                            if stripped.ClrType is not{} boundClr {
+                                return false
+                            }
+                            let conv = ClassifyImplicit(boundClr, typeof(MulticastDelegate))
+                            if !(conv is ImplicitConversionKind.Identity or ImplicitConversionKind.Reference) {
+                                return false
+                            }
+                        }
+                    }
                     continue
                 }
-                if constraint.ContainsGenericParameters ||
-                    ClassifyImplicit(constraint, typeof(MulticastDelegate)) == ImplicitConversionKind.None {
+                if constraint.ContainsGenericParameters {
+                    return false
+                }
+                let conv = ClassifyImplicit(constraint, typeof(MulticastDelegate))
+                if !(conv is ImplicitConversionKind.Identity or ImplicitConversionKind.Reference) {
                     return false
                 }
             }
@@ -4489,9 +4514,6 @@ internal shared class ClrOverloadResolution {
     ) bool {
         if argClr == nil {
             return true
-        }
-        if !argClr.IsArray || !argClr.IsSZArray {
-            return false
         }
         var effectiveParamsType = paramsParameter.ParameterType
         if explicitMethodTypeArguments is {} explicitArgs &&
@@ -4512,6 +4534,9 @@ internal shared class ClrOverloadResolution {
         }
         if !effectiveParamsType.ContainsGenericParameters {
             return ClassifyImplicit(effectiveParamsType, argClr) != ImplicitConversionKind.None
+        }
+        if !argClr.IsArray || !argClr.IsSZArray {
+            return false
         }
         var p = effectiveParamsType
         var a = argClr

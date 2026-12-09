@@ -2498,6 +2498,155 @@ func Main() {
         Assert.Empty(errors)
     }
 
+    @Fact
+    func StaticExtension_OrdinaryInference_TypeParamConstrainedToKnownOwnerTypePruned() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R26StaticExtKnownTypeConstraint6405 {
+    public sealed class Box<T> { }
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static int Pick<R>(R extra, Func<int, int> f) where R : T => 0;
+            public static int Pick<R>(R extra, Func<T, int> f) => 1;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r26-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R26StaticExtKnownTypeConstraint6405",
+                csSource
+            )
+            const gsSource = `import R26StaticExtKnownTypeConstraint6405
+
+class Item {
+    public prop V int32 -> 42
+}
+
+func Main() {
+    let a = Box[Item].Pick((x int32) -> true, y -> y.V)
+    let b = Box[string].Pick((x int32) -> true, y -> y.Length)
+}
+`
+            let (errors, _, _) = BindWithModel(
+                gsSource,
+                "issue6405_r26_static_ext_known_constraint.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(errors)
+        } finally {
+            try {
+                Directory.Delete(dir, true)
+            } catch (Exception) { }
+        }
+    }
+
+    @Fact
+    func PartialInference_InterpolatedStringHandlerForwardingOpenDelegate_UsesClrReferenceVarianceOnly() {
+        const csSource = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace R26HandlerRefVariance6405 {
+    public sealed class FromItem {
+        public int Tag => 7;
+    }
+
+    public sealed class ToItem {
+        public static implicit operator ToItem(FromItem f) => new ToItem();
+    }
+
+    [InterpolatedStringHandler]
+    public ref struct FuncFromIntHandler {
+        public FuncFromIntHandler(int literalLength, int formattedCount, Func<FromItem, int> f) { }
+        public void AppendLiteral(string s) { }
+        public void AppendFormatted(int value) { }
+    }
+
+    [InterpolatedStringHandler]
+    public ref struct FuncStringArrIntHandler {
+        public FuncStringArrIntHandler(int literalLength, int formattedCount, Func<string[], int> f) { }
+        public void AppendLiteral(string s) { }
+        public void AppendFormatted(int value) { }
+    }
+
+    public static class HandlerRefVarianceHost {
+        public static R MapOp<R>(
+            Func<ToItem, R> f,
+            [InterpolatedStringHandlerArgument("f")] FuncFromIntHandler h,
+            params int[] items
+        ) => f(new ToItem());
+        public static R MapOp<R>(
+            Func<FromItem, R> f,
+            [InterpolatedStringHandlerArgument("f")] FuncFromIntHandler h,
+            params int[] items
+        ) => f(new FromItem());
+
+        public static R MapArr<R>(
+            Func<object[], R> f,
+            [InterpolatedStringHandlerArgument("f")] FuncStringArrIntHandler h,
+            params int[] items
+        ) => f(Array.Empty<object>());
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R26HandlerRefVariance6405")
+        const gsSource = `import R26HandlerRefVariance6405
+
+func Main() {
+    let n = 42
+    let a = HandlerRefVarianceHost.MapOp(x -> x.Tag, "n=${n}", 1)
+    let b = HandlerRefVarianceHost.MapArr(arr -> arr.Length, "n=${n}", 1)
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r26_handler_ref_variance.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(errors)
+    }
+
+    @Fact
+    func PartialInference_ParamsNormalFormWithImplicitArrayConversion_BindsLambdaCleanly() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R26ParamsImplicitArray6405 {
+    public sealed class StringArrayWrapper {
+        public static implicit operator string[](StringArrayWrapper w) => Array.Empty<string>();
+    }
+
+    public static class ParamsImplicitArrayHost {
+        public static R MapWrap<R>(Func<string, R> f, params string[] items) => f("");
+        public static R MapWrap<R>(Func<int, R> f, params int[] items) => f(0);
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R26ParamsImplicitArray6405")
+        const gsSource = `import R26ParamsImplicitArray6405
+
+func Main() {
+    let a = ParamsImplicitArrayHost.MapWrap(s -> s.Length, StringArrayWrapper())
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r26_params_implicit_array.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(errors)
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],

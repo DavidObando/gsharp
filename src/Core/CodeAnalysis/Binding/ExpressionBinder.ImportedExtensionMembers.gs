@@ -2184,9 +2184,29 @@ internal partial class ExpressionBinder {
                             break
                         }
                     }
-                } else if !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(unwrappedSlot) {
+                } else if !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(
+                    unwrappedSlot,
+                    symTypeArgs
+                ) {
                     allDeferredShapesValid = false
                     break
+                }
+            }
+            if allDeferredShapesValid && collectedTargets == nil {
+                for var srcIdx = 0; srcIdx < boundArgs.Length; srcIdx++ {
+                    if deferredSet.Contains(srcIdx) || !(boundArgs[srcIdx].Type is FunctionTypeSymbol) {
+                        continue
+                    }
+                    let paramIndex = MapSourceArgumentToParameter(parameters, ce, srcIdx, offset: 0)
+                    if paramIndex < 0 || paramIndex >= parameters.Length {
+                        continue
+                    }
+                    let slotType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
+                    if slotType.IsGenericParameter &&
+                        !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(slotType, symTypeArgs) {
+                        allDeferredShapesValid = false
+                        break
+                    }
                 }
             }
             if !allDeferredShapesValid {
