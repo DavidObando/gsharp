@@ -91,6 +91,8 @@ open class Compilation : IDisposable {
     private var relocatedBodyDiagnostics ImmutableArray[RelocatedMemberDiagnostics]
     private var boundGlobalScopeOptions BindingOptionsSnapshot?
     private var boundProgramOptions BindingOptionsSnapshot?
+    private var reusedGlobalScopeOptions BindingOptionsSnapshot?
+    private var reusedBaseProgramOptions BindingOptionsSnapshot?
     private var identifierBodyIndex IdentifierBodyIndex?
 
     private sealed class BindingOptionsSnapshot {
@@ -256,6 +258,8 @@ open class Compilation : IDisposable {
             relocatedBodyDiagnostics = default(ImmutableArray[RelocatedMemberDiagnostics])
             Volatile.Write[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions, nil)
             Volatile.Write[BindingOptionsSnapshot?](&this.boundProgramOptions, nil)
+            Volatile.Write[BindingOptionsSnapshot?](&this.reusedGlobalScopeOptions, nil)
+            Volatile.Write[BindingOptionsSnapshot?](&this.reusedBaseProgramOptions, nil)
             Volatile.Write[DiagnosticSuppressionMap?](&this.diagnosticSuppressions, nil)
             Volatile.Write[DiagnosticList?](&this.declarationDiagnostics, nil)
             Volatile.Write[DiagnosticList?](&this.bodyDiagnostics, nil)
@@ -563,6 +567,8 @@ open class Compilation : IDisposable {
         relocatedBodyDiagnostics = default(ImmutableArray[RelocatedMemberDiagnostics])
         Volatile.Write[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions, nil)
         Volatile.Write[BindingOptionsSnapshot?](&this.boundProgramOptions, nil)
+        Volatile.Write[BindingOptionsSnapshot?](&this.reusedGlobalScopeOptions, nil)
+        Volatile.Write[BindingOptionsSnapshot?](&this.reusedBaseProgramOptions, nil)
         Volatile.Write[DiagnosticSuppressionMap?](&this.diagnosticSuppressions, nil)
         declarationDiagnostics = nil
         bodyDiagnostics = nil
@@ -767,8 +773,19 @@ open class Compilation : IDisposable {
             let generation = Volatile.Read(&this.bindingGeneration)
             // The declaration bind takes the gate itself, so it must finish before this thread holds it.
             let declarations = GetGlobalScope(cancellationToken)
-            var baseProgram BoundProgram? = Volatile.Read[BoundProgram?](&this.forkBaseProgram) ??
-                Volatile.Read[BoundProgram?](&this.reusedBaseProgram)
+            let forkBase = Volatile.Read[BoundProgram?](&this.forkBaseProgram)
+            let reusedBase = Volatile.Read[BoundProgram?](&this.reusedBaseProgram)
+            var baseProgram BoundProgram? = forkBase ??
+                (
+                if reusedBase != nil && Volatile.Read[BindingOptionsSnapshot?](
+                    &this.reusedBaseProgramOptions
+                ) is {} reusedProgOpts &&
+                    reusedProgOpts.Matches(this) {
+                    reusedBase
+                } else {
+                    default(BoundProgram?)
+                }
+            )
             if isForkCompilation && Volatile.Read[Compilation?](&this.forkBaseCompilation) is {} baseComp {
                 if baseProgram != nil {
                     if !baseComp.MatchesBoundProgramOptions(this) {
@@ -851,7 +868,9 @@ open class Compilation : IDisposable {
         }
         ThrowIfCannotBuild_Locked()
         let forkBaseForReuse = Volatile.Read[Compilation?](&this.forkBaseCompilation)
-        let forkBaseOptionsValid = forkBaseForReuse == nil || forkBaseForReuse.CanReuseBoundStateFor(this)
+        let pendingScopeOpts = Volatile.Read[BindingOptionsSnapshot?](&this.reusedGlobalScopeOptions)
+        let forkBaseOptionsValid = (forkBaseForReuse == nil || forkBaseForReuse.CanReuseBoundStateFor(this)) &&
+            (pendingScopeOpts == nil || pendingScopeOpts.Matches(this))
         let reused = if forkBaseOptionsValid &&
             ReusedGlobalScope is {} candidate &&
             !candidate.HasNativeProtocols &&
@@ -878,6 +897,8 @@ open class Compilation : IDisposable {
             Volatile.Write[BoundProgram?](&this.forkBaseProgram, nil)
             Volatile.Write[BoundProgram?](&this.reusedBaseProgram, nil)
             Volatile.Write[Compilation?](&this.forkBaseCompilation, nil)
+            Volatile.Write[BindingOptionsSnapshot?](&this.reusedGlobalScopeOptions, nil)
+            Volatile.Write[BindingOptionsSnapshot?](&this.reusedBaseProgramOptions, nil)
             bodyCache = if incrementalBodyReuse {
                 BoundBodyCache()
             } else {
@@ -1283,7 +1304,19 @@ open class Compilation : IDisposable {
                     }
                     successor.DirtyBodyTrees = dirty
                     successor.isBodyOnlyReuse = true
-                    successor.reusedBaseProgram = boundProgram ?? Volatile.Read[BoundProgram?](&this.reusedBaseProgram)
+                    let carriedBaseProgram = boundProgram ?? Volatile.Read[BoundProgram?](&this.reusedBaseProgram)
+                    successor.reusedBaseProgram = carriedBaseProgram
+                    successor.reusedGlobalScopeOptions = Volatile.Read[BindingOptionsSnapshot?](
+                        &this.boundGlobalScopeOptions
+                    ) ??
+                        Volatile.Read[BindingOptionsSnapshot?](&this.reusedGlobalScopeOptions)
+                    successor.reusedBaseProgramOptions = if boundProgram != nil {
+                        Volatile.Read[BindingOptionsSnapshot?](&this.boundProgramOptions)
+                    } else if carriedBaseProgram != nil {
+                        Volatile.Read[BindingOptionsSnapshot?](&this.reusedBaseProgramOptions)
+                    } else {
+                        default(BindingOptionsSnapshot?)
+                    }
                     successor.incrementalReuse = IncrementalReuseReport(
                         IncrementalReuseKind.BodyOnlyReuse,
                         IncrementalReuseMissReason.None,
@@ -2068,13 +2101,19 @@ open class Compilation : IDisposable {
     )
 
     private func CanReuseBoundStateFor(target Compilation) bool {
-        if Volatile.Read[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions) is {} scopeOpts && !scopeOpts.Matches(
-            target
-        ) {
+        let scopeOpts = Volatile.Read[BindingOptionsSnapshot?](&this.boundGlobalScopeOptions) ??
+            Volatile.Read[BindingOptionsSnapshot?](&this.reusedGlobalScopeOptions)
+        if scopeOpts != nil && !scopeOpts.Matches(target) {
             return false
         }
         if PublishedBoundProgram != nil && !MatchesBoundProgramOptions(target) {
             return false
+        }
+        if Volatile.Read[BoundProgram?](&this.reusedBaseProgram) != nil {
+            let reusedProgOpts = Volatile.Read[BindingOptionsSnapshot?](&this.reusedBaseProgramOptions)
+            if reusedProgOpts == nil || !reusedProgOpts.Matches(target) {
+                return false
+            }
         }
         return true
     }

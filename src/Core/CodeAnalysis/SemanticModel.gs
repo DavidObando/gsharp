@@ -1783,6 +1783,12 @@ partial class SemanticModel {
                 for declaredEvent in declaredStruct.Events.Concat(declaredStruct.StaticEvents) {
                     yield declaredEvent
                 }
+                for field in declaredStruct
+                    .Fields
+                    .Concat(declaredStruct.StaticFields)
+                    .Concat(declaredStruct.ConstFields) {
+                    yield field
+                }
             }
             // Signature-only functions (e.g. bodies that failed to bind) still
             // declare symbols; the global scope is the authority for those.

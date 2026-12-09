@@ -1166,4 +1166,141 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         Assert.Equal(itemParamSym.Type, boundItem.Type)
         Assert.Same(itemParamSym, forkModel.GetSymbolInfo(itemRef).Symbol)
     }
+
+    /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87BmIIg):
+    /// An in-place `ReplaceSyntaxTree` successor preserves `ReusedGlobalScope`'s options snapshot;
+    /// mutating `Nullability` from `PlatformTypes` to `Oblivious` before the successor's first bind
+    /// must discard stale `PlatformTypes` signatures (`func Closed() string -> nil`) and match a fresh bind.
+    @Fact
+    func ReplaceSyntaxTreeSuccessorOptionChange_PlatformTypesToOblivious_MatchesFreshBind() {
+        let original = "package ReplaceOpt6442\n\n" +
+            "class Holder {\n" +
+            "    func Closed() string -> nil\n\n" +
+            "    func Other() int32 {\n" +
+            "        return 1\n" +
+            "    }\n" +
+            "}\n"
+        let edited = original.Replace("return 1", "return 2")
+        let oldTree = SyntaxTree.Parse(SourceText.From(original, "replaceopt.gs"))
+        let newTree = SyntaxTree.Parse(SourceText.From(edited, "replaceopt.gs"))
+
+        let baseComp = Compilation(oldTree){IsLibrary = true, Nullability = NullabilityMode.PlatformTypes}
+        Assert.Contains(baseComp.GetDiagnostics(), (d Diagnostic) -> d.Id == "GS0155")
+
+        let successor = baseComp.ReplaceSyntaxTree(oldTree, newTree)
+        successor.Nullability = NullabilityMode.Oblivious
+        let succDiags = successor.GetDiagnostics()
+
+        let fresh = Compilation(newTree){IsLibrary = true, Nullability = NullabilityMode.Oblivious}
+        let freshDiags = fresh.GetDiagnostics()
+
+        Assert.DoesNotContain(succDiags, (d Diagnostic) -> d.Id == "GS0155")
+        Assert.Equal(
+            freshDiags.Select(
+                (d Diagnostic) -> "${d.Id}|${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Message}"
+            )
+                .ToArray(),
+            succDiags.Select(
+                (d Diagnostic) -> "${d.Id}|${d.Location.Span.Start}:${d.Location.Span.Length}|${d.Message}"
+            )
+                .ToArray()
+        )
+    }
+
+    /// Regression guard for PR #6445 review finding (thread PRRT_kwDOCzQNb87BmIJN):
+    /// `SemanticModel.GetBoundNode` on a forked compilation must materialize CLR generic creations
+    /// (`List[Item]()`), unary operator types (`item!!`), field-assignment symbols (`this.Current = ...`),
+    /// and loop declarations (`for elem in list`) so they agree with `GetTypeInfo`, `GetSymbolInfo`,
+    /// and `GetDeclaredSymbol`.
+    @Fact
+    func Fork_GetBoundNode_MaterializesGenericClrCtorUnaryFieldAssignAndLoopDecl() {
+        let original = "package ForkBoundAll6442\n\n" +
+            "import System.Collections.Generic\n\n" +
+            "class Item { }\n" +
+            "class Holder {\n" +
+            "    public var Current Item? = nil\n" +
+            "    public func Edited() int32 {\n" +
+            "        return 1\n" +
+            "    }\n" +
+            "    public func Run(item Item?) int32 {\n" +
+            "        let list = List[Item]()\n" +
+            "        let forced = item!!\n" +
+            "        this.Current = forced\n" +
+            "        list.Add(forced)\n" +
+            "        let items = slice[Item]{forced}\n" +
+            "        for elem in items {\n" +
+            "            let _ = elem\n" +
+            "        }\n" +
+            "        return list.Count\n" +
+            "    }\n" +
+            "}\n"
+        let edited = original.Replace("return 1", "return 2")
+        let oldTree = SyntaxTree.Parse(SourceText.From(original, "boundall.gs"))
+        let newTree = SyntaxTree.Parse(SourceText.From(edited, "boundall.gs"))
+
+        let baseComp = Compilation(oldTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics())
+
+        let fork = baseComp.Fork(oldTree, newTree)
+        Assert.Empty(fork.GetDiagnostics())
+        let model = fork.GetSemanticModel(newTree)
+
+        let holderDecl = newTree
+            .Root
+            .Members
+            .OfType[StructDeclarationSyntax]()
+            .Single((c StructDeclarationSyntax) -> c.Identifier.Text == "Holder")
+        let currentFieldDecl = holderDecl.Fields.Single()
+        let currentFieldSym = Assert.IsAssignableFrom[FieldSymbol](model.GetDeclaredSymbol(currentFieldDecl.Identifier))
+
+        let runDecl = holderDecl.Methods.Single((f FunctionDeclarationSyntax) -> f.Identifier.Text == "Run")
+
+        // 1. Generic CLR constructor creation `List[Item]()`
+        let listInit = runDecl
+            .DescendantNodesAndSelf()
+            .OfType[VariableDeclarationSyntax]()
+            .Single((v VariableDeclarationSyntax) -> v.Identifier.Text == "list")
+            .Initializer!!
+        let boundListCtor = Assert.IsAssignableFrom[BoundExpression](model.GetBoundNode(listInit))
+        Assert.Equal(model.GetTypeInfo(listInit).Type, boundListCtor.Type)
+
+        // 2. Unary operator `item!!`
+        let forcedInit = runDecl
+            .DescendantNodesAndSelf()
+            .OfType[VariableDeclarationSyntax]()
+            .Single((v VariableDeclarationSyntax) -> v.Identifier.Text == "forced")
+            .Initializer!!
+        let boundUnary = Assert.IsAssignableFrom[BoundUnaryExpression](model.GetBoundNode(forcedInit))
+        Assert.Equal(model.GetTypeInfo(forcedInit).Type, boundUnary.Type)
+        Assert.Equal(model.GetTypeInfo(forcedInit).Type, boundUnary.Op.Type)
+
+        // 3. Field assignment `this.Current = forced`
+        let assignSyntax = runDecl.DescendantNodesAndSelf().OfType[FieldAssignmentExpressionSyntax]().Single()
+        let boundFieldAssign = Assert.IsAssignableFrom[BoundFieldAssignmentExpression](model.GetBoundNode(assignSyntax))
+        Assert.Same(currentFieldSym, boundFieldAssign.Field)
+        Assert.Equal(model.GetTypeInfo(assignSyntax).Type, boundFieldAssign.Type)
+
+        // 4. Loop declaration `for elem in items` (both the anchored enumerator declaration and loop variable)
+        let itemDecl = newTree
+            .Root
+            .Members
+            .OfType[StructDeclarationSyntax]()
+            .Single((c StructDeclarationSyntax) -> c.Identifier.Text == "Item")
+        let itemSym = Assert.IsAssignableFrom[StructSymbol](model.GetDeclaredSymbol(itemDecl))
+        let forRangeSyntax = runDecl.DescendantNodesAndSelf().OfType[ForRangeStatementSyntax]().Single()
+        let elemDeclSym = Assert.IsAssignableFrom[VariableSymbol](
+            model.GetDeclaredSymbol(forRangeSyntax.FirstIdentifier)
+        )
+        let boundForRange = Assert.IsAssignableFrom[BoundVariableDeclaration](model.GetBoundNode(forRangeSyntax))
+        let enumType = Assert.IsType[ImportedTypeSymbol](boundForRange.Variable.Type)
+        Assert.Same(itemSym, enumType.TypeArguments[0])
+        let elemUse = forRangeSyntax
+            .DescendantNodesAndSelf()
+            .OfType[NameExpressionSyntax]()
+            .Single((n NameExpressionSyntax) -> n.IdentifierToken.Text == "elem")
+        let boundElemUse = Assert.IsAssignableFrom[BoundVariableExpression](model.GetBoundNode(elemUse))
+        Assert.Same(elemDeclSym, boundElemUse.Variable)
+        Assert.Equal(elemDeclSym.Type, boundElemUse.Type)
+        Assert.Same(itemSym, boundElemUse.Type)
+    }
 }
