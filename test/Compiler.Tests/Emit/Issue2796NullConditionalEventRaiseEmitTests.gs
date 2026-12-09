@@ -148,14 +148,14 @@ class Bus[T EventArgs] {
         let instance = Activator.CreateInstance(closedBus)!!
         let fire = closedBus.GetMethod("Fire")!!
         // No subscriber: raising the generic event must no-op.
-        let ex = Record.Exception(() -> fire.Invoke(instance, []object{EventArgs.Empty}))
+        let ex = Record.Exception(() -> fire.Invoke(instance, []object? {EventArgs.Empty}))
         Assert.Null(ex)
         // With a subscriber the handler is invoked with the raised argument.
         var hits = 0
         let ev = closedBus.GetEvent("Msg")!!
         let handler EventHandler[EventArgs] = (_ object?, _ EventArgs) -> hits++
         ev.AddEventHandler(instance, handler)
-        fire.Invoke(instance, []object{EventArgs.Empty})
+        fire.Invoke(instance, []object? {EventArgs.Empty})
         Assert.Equal(1, hits)
     }
 

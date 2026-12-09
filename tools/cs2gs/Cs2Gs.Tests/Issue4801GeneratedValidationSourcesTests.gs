@@ -145,7 +145,7 @@ namespace Native.Other {
             "--artifacts",
             manifests,
             "--gsc",
-            compiler,
+            compiler!!,
             "--config",
             "Debug",
             "--translate-only",
@@ -382,7 +382,7 @@ namespace Native.Other {
             Console.WriteLine("native Csc/PDB source inventory: " + JsonSerializer.Serialize(inventory))
         }
 
-        private async func Run(cwd string, command string, args ...string?) {
+        private async func Run(cwd string, command string, args ...string) {
             let result = await ProcessRunner.RunAsync(command, args, cwd, TimeSpan.FromMinutes(2))
             Console.WriteLine(command + " " + string.Join(" ", args) + "\n" + result.Output)
             Assert.False(result.TimedOut)

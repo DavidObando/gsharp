@@ -76,7 +76,7 @@ open class Adr0199RecordAbiTests {
     @InlineData("EmptyS", []object{})
     @InlineData("Order", []object{})
     @InlineData("Prices", []object? {1.5, nil, nil})
-    func ToString_MatchesRoslynRecordFormat_UnderTheCurrentCulture(name string, arguments[]object) {
+    func ToString_MatchesRoslynRecordFormat_UnderTheCurrentCulture(name string, arguments[]object?) {
         Roslyn.Value.GetTypes().Single((t Type) -> t.Name == name)
         let Render = func (assembly Assembly) string {
             let type = assembly.GetTypes().Single((t Type) -> t.Name == name)

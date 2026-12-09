@@ -82,12 +82,12 @@ class TupleTypeReference : GTypeReference {
     /// @param elementTypes The ordered element types.
     /// @param elementNames Optional element names parallel to [`elementTypes`](paramref), null where
     /// unnamed; pass null for a fully unnamed tuple.
-    init(elementTypes IReadOnlyList[GTypeReference], elementNames IReadOnlyList[string]? = nil) {
+    init(elementTypes IReadOnlyList[GTypeReference], elementNames IReadOnlyList[string?]? = nil) {
         ElementTypes = elementTypes ?? List[GTypeReference]()
-        ElementNames = if elementNames != nil && elementNames.Any((n string) -> n != nil) {
+        ElementNames = if elementNames != nil && elementNames.Any((n string?) -> n != nil) {
             elementNames
         } else {
-            default(IReadOnlyList[string]?)
+            default(IReadOnlyList[string?]?)
         }
     }
 
@@ -98,7 +98,7 @@ class TupleTypeReference : GTypeReference {
 
     /// Gets the element names parallel to (cref:ElementTypes) (`null` entries for unnamed positions), or
     /// `null` when fully unnamed (ADR-0172).
-    prop ElementNames IReadOnlyList[string]? {
+    prop ElementNames IReadOnlyList[string?]? {
         get;
     }
 }

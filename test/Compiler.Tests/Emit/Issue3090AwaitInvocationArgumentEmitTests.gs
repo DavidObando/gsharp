@@ -64,9 +64,9 @@ run().Wait()`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal("RIPCO:job:0:2:3", cast[string](trace!!.GetValue(nil)!!))
@@ -111,9 +111,9 @@ result = run().Result`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(77, int32(result!!.GetValue(nil)!!))
@@ -179,9 +179,9 @@ run().Wait()`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal("DO1CO2", cast[string](trace!!.GetValue(nil)!!))

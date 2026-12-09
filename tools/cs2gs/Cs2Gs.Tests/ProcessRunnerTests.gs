@@ -248,7 +248,7 @@ open class ProcessRunnerTests {
                 BindingFlags.NonPublic | BindingFlags.Static
             )
             Assert.NotNull(observeWhenDone)
-            observeWhenDone!!.Invoke(nil, []object{pending.Task})
+            observeWhenDone!!.Invoke(nil, []object? {pending.Task})
             // Simulate the drain-window expiring and `using var process`
             // disposing the StreamReader out from under the still-pending read.
             pending.SetException(ObjectDisposedException("StreamReader"))

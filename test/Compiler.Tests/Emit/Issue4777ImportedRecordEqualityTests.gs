@@ -959,7 +959,7 @@ public func Check() bool {
             return (
                 assemblies[2].GetType("Consumer")?.GetMethod("Run") ??
                     throw InvalidOperationException("Missing native consumer.")
-            ).Invoke(nil, []object{difference})
+            ).Invoke(nil, []object? {difference})
         }
 
         private func EqualityRows(path string, expectedCount int32 = 3)[]string {
@@ -1056,7 +1056,7 @@ internal data class AnonymousType6_52711CDFEDA9EBD9(
     compilerSha256 string,
     core string,
     coreSha256 string,
-    argv[]string?
+    argv[]string
 ) { }
 
 internal data class AnonymousType6_72319ECD357A6A9B(

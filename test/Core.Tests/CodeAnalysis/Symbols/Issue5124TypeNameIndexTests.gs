@@ -536,7 +536,7 @@ open class Issue5124TypeNameIndexTests {
             return ForwardingResult5124(names, found.Assembly.GetName().Name!!)
         }
 
-        private func ForwardedTypes(assembly Assembly)[]Type? {
+        private func ForwardedTypes(assembly Assembly) IReadOnlyList[Type?] {
             try {
                 return assembly.GetForwardedTypes()
             } catch (ex ReflectionTypeLoadException) {
@@ -545,7 +545,7 @@ open class Issue5124TypeNameIndexTests {
         }
 
         private func ReflectionNames(assembly Assembly) List[string] {
-            var defined[]Type?
+            var defined IReadOnlyList[Type?]
             try {
                 defined = assembly.GetTypes()
             } catch (ex ReflectionTypeLoadException) {

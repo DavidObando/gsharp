@@ -118,14 +118,14 @@ struct Holder {
         Assert.Equal(stringEnum, GetMethod(program, "BS").Invoke(nil, nil)!!.GetType())
         let captureInt = GetMethod(program, "Capture").MakeGenericMethod(typeof(int32))
         Assert.Equal(intEnum, Assert.Single(captureInt.GetParameters()).ParameterType)
-        let captured = Assert.IsAssignableFrom[Delegate](captureInt.Invoke(nil, []object{intValue}))
+        let captured = Assert.IsAssignableFrom[Delegate](captureInt.Invoke(nil, []object? {intValue}))
         Assert.Equal(intEnum, captured.DynamicInvoke()!!.GetType())
         let remap = GetMethod(program, "Remap").MakeGenericMethod(typeof(int32), typeof(string))
         Assert.Equal(stringEnum, Assert.Single(remap.GetParameters()).ParameterType)
-        Assert.Equal(55, remap.Invoke(nil, []object{stringValue}))
+        Assert.Equal(55, remap.Invoke(nil, []object? {stringValue}))
         let iterate = GetMethod(program, "Iterate").MakeGenericMethod(typeof(int32), typeof(string))
         Assert.Equal(stringEnum, Assert.Single(iterate.GetParameters()).ParameterType)
-        let sequence_ = Assert.IsAssignableFrom[IEnumerable](iterate.Invoke(nil, []object{stringValue}))
+        let sequence_ = Assert.IsAssignableFrom[IEnumerable](iterate.Invoke(nil, []object? {stringValue}))
         Assert.Equal([]int32{33}, sequence_.Cast[object]().Select(Convert.ToInt32))
     }
 
@@ -170,7 +170,7 @@ func MakeMap() Dictionary[Deep[int32].Mid[string].Tone, string] {
         Assert.Equal(deepEnum, Assert.Single(echo.GetParameters()).ParameterType)
         Assert.Equal(deepEnum, echo.ReturnType)
         let blue object? = GetMethod(program, "Blue").Invoke(nil, nil)
-        Assert.Equal(9, Convert.ToInt32(echo.Invoke(nil, []object{blue})))
+        Assert.Equal(9, Convert.ToInt32(echo.Invoke(nil, []object? {blue})))
         Assert.Equal(6, Convert.ToInt32(GetMethod(program, "Source").Invoke(nil, nil)))
         let sourceInterface = allTypes.Single((t Type) -> t.Name == "IToneSource`2").MakeGenericType(
             typeof(int32),
@@ -250,7 +250,7 @@ func ES(value Outer[string].Color) Outer[string].Color { return value }`
                 Assert.Equal(intEnum, GetMethod(program, "EI").ReturnType)
                 Assert.Equal(stringEnum, Assert.Single(GetMethod(program, "ES").GetParameters()).ParameterType)
                 Assert.Equal(stringEnum, GetMethod(program, "ES").ReturnType)
-                GetMethod(program, "<Main>$$").Invoke(nil, []object{Array.Empty[string]()})
+                GetMethod(program, "<Main>$$").Invoke(nil, []object? {Array.Empty[string]()})
                 Assert.Equal(5, GetMethod(program, "I").Invoke(nil, nil))
                 Assert.Equal(6, GetMethod(program, "S").Invoke(nil, nil))
                 Assert.Equal(intEnum, GetMethod(program, "BI").Invoke(nil, nil)!!.GetType())

@@ -1330,7 +1330,7 @@ internal data class AnonymousType11_1C913249891F4635(
     Native AnonymousType2_EF761F1D4BC46F08,
     Consumer AnonymousType2_EF761F1D4BC46F08,
     Emitted AnonymousType3_4DCEF2284799643F?,
-    GscArgv[]string?,
+    GscArgv[]string,
     FrameworkReferences IEnumerable[AnonymousType3_4DCEF2284799643F?],
     ExitCode int32
 ) { }

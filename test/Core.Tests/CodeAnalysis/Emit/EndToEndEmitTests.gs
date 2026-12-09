@@ -70,9 +70,9 @@ open class EndToEndEmitTests {
                 entry!!.Invoke(
                     nil,
                     if entry!!.GetParameters().Length == 0 {
-                        default([]?object)
+                        default([]?object?)
                     } else {
-                        []object{Array.Empty[string]()}
+                        []object? {Array.Empty[string]()}
                     }
                 )
             } finally {
@@ -526,9 +526,9 @@ Console.WriteLine("Hello, world!")
                     entry!!.Invoke(
                         nil,
                         if entry!!.GetParameters().Length == 0 {
-                            default([]?object)
+                            default([]?object?)
                         } else {
-                            []object{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } finally {
@@ -569,9 +569,9 @@ Console.WriteLine("Hello, world!")
                     let invokeResult object? = entry!!.Invoke(
                         nil,
                         if entry!!.GetParameters().Length == 0 {
-                            default([]?object)
+                            default([]?object?)
                         } else {
-                            []object{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                     // Issue #1996: an async entry point is emitted with a

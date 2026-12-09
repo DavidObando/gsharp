@@ -10988,7 +10988,7 @@ partial class CSharpToGSharpTranslator {
                     }
                     if current is ITypeParameterSymbol tp {
                         let suffix = if i + 1 < parts.Length {
-                            string.Join(".", parts, i + 1, parts.Length - i - 1)
+                            string.Join(".", parts.Skip(i + 1))
                         } else {
                             ""
                         }

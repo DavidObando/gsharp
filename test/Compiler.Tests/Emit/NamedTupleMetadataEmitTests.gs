@@ -429,7 +429,7 @@ Console.WriteLine(Consumer[string].ReadDeconstructed(RowData(("d1", 1), 5), Inli
             Assert.NotNull(data)
             let arg = Assert.Single(data!!.ConstructorArguments)
             return (cast[ReadOnlyCollection[CustomAttributeTypedArgument]](arg.Value)).Select(
-                (v CustomAttributeTypedArgument) -> cast[string](v.Value)
+                (v CustomAttributeTypedArgument) -> cast[string?](v.Value)
             )
                 .ToArray()
         }

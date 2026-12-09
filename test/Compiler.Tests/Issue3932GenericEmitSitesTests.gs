@@ -326,12 +326,12 @@ Console.WriteLine("done")
     /// Minimal signature provider used only to count a constructor's
     /// parameters, so the chaining assertion can pick the parameterless
     /// overload without depending on a reflection context.
-    private class SignatureArity : ISignatureTypeProvider[string, object] {
+    private class SignatureArity : ISignatureTypeProvider[string, object?] {
         func GetPrimitiveType(typeCode PrimitiveTypeCode) string -> typeCode.ToString()
 
-        func GetGenericTypeParameter(genericContext object, index int32) string -> "!" + index.ToString()
+        func GetGenericTypeParameter(genericContext object?, index int32) string -> "!" + index.ToString()
 
-        func GetGenericMethodParameter(genericContext object, index int32) string -> "!!" + index.ToString()
+        func GetGenericMethodParameter(genericContext object?, index int32) string -> "!!" + index.ToString()
 
         func GetTypeFromDefinition(
             reader MetadataReader,
@@ -347,7 +347,7 @@ Console.WriteLine("done")
 
         func GetTypeFromSpecification(
             reader MetadataReader,
-            genericContext object,
+            genericContext object?,
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) string -> reader

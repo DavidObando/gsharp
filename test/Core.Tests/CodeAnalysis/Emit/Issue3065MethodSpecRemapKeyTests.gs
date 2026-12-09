@@ -29,7 +29,7 @@ open class Issue3065MethodSpecRemapKeyTests {
             .GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Single((candidate MethodInfo) -> candidate.Name == "Empty")
             .MakeGenericMethod(typeof(object))
-        let typeArguments = ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        let typeArguments = ImmutableArray.Create[TypeSymbol?](TypeSymbol.Int32)
         let classRemap = Dictionary[TypeParameterSymbol, int32]()
         let methodRemap = Dictionary[TypeParameterSymbol, int32]()
         let key = MetadataTokenCache.MethodSpecSymbolKey(method, typeArguments, RemapScope(classRemap, methodRemap))
@@ -65,9 +65,9 @@ open class Issue3065MethodSpecRemapKeyTests {
             entryPoint.Invoke(
                 nil,
                 if entryPoint.GetParameters().Length == 0 {
-                    default([]?object)
+                    default([]?object?)
                 } else {
-                    []object{Array.Empty[string]()}
+                    []object? {Array.Empty[string]()}
                 }
             )
         } finally {

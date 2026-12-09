@@ -96,7 +96,7 @@ func SpanWriteBack() int32 {
                 BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static
             ) ??
                 throw InvalidOperationException("Missing method ${program.FullName}.$name")
-            return method.Invoke(nil, default([]?object))
+            return method.Invoke(nil, default([]?object?))
         }
 
         private func CompileAndLoad(source string) Assembly {

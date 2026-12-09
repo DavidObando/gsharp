@@ -303,7 +303,7 @@ stderr:
                 if nullableAttrType != nil {
                     let ctorByte ConstructorInfo? = nullableAttrType.GetConstructor([]Type{typeof(uint8)})
                     if ctorByte != nil {
-                        property.SetCustomAttribute(CustomAttributeBuilder(ctorByte, []object{uint8(2)}))
+                        property.SetCustomAttribute(CustomAttributeBuilder(ctorByte, []object? {uint8(2)}))
                     }
                 }
             }

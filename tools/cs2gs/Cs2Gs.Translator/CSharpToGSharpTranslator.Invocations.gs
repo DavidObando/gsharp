@@ -1593,7 +1593,7 @@ partial class CSharpToGSharpTranslator {
                     value
                 }
             }
-            return slots.ToList()
+            return slots.Select((slot GExpression?) -> slot!!).ToList()
         }
 
         private func SnapshotPermutedArgument(value GExpression?, argument IArgumentOperation) GExpression? {

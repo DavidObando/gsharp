@@ -177,7 +177,7 @@ func Predicate(asin Asin) Expression[Func[Book, bool]] {
             let run = GetProgramMethod(consumerAsm, "Predicate")
             let asinA object? = Activator.CreateInstance(asinType, "aaa")
             let asinB object? = Activator.CreateInstance(asinType, "bbb")
-            let expr object? = run.Invoke(nil, []object{asinB})
+            let expr object? = run.Invoke(nil, []object? {asinB})
             let lambda = Assert.IsAssignableFrom[ExpressionsLambdaExpression](expr)
             let compiled = lambda.Compile()
             let book object? = Activator.CreateInstance(bookType)

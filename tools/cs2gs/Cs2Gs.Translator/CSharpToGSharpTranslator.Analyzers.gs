@@ -33,7 +33,7 @@ partial class CSharpToGSharpTranslator {
             this.typeMapper.TrackSubstitutedNamespace("GSharp.Core.CodeAnalysis.Syntax")
             return InvocationExpression(
                 MemberAccessExpression(IdentifierExpression("NullConditionalChain"), methodName, isArrow: false),
-                List[GExpression](arguments)
+                arguments.Select((argument GExpression?) -> argument!!).ToList()
             )
         }
 
