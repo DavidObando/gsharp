@@ -914,6 +914,99 @@ func Inspect(n int32?) {
         }
     }
 
+    @Fact
+    func Issue6388_R13_LookupMembers_ClosedInvariantNullableLeaf_RejectsNonNullReceiver() {
+        let dir = CreateWorkDir("r13_closed_leaf")
+        try {
+            let libSrc = `#nullable enable
+namespace ExtClosedLeaf13;
+
+public interface IBox13<A, B> { }
+public class DualBoxNonNull13 : IBox13<string, int>, IBox13<string, long> { }
+public class DualBoxNullable13 : IBox13<string?, int>, IBox13<string?, long> { }
+
+public static class ClosedLeafExt13
+{
+    extension<T, U>(T box) where T : IBox13<string?, U>
+    {
+        public U this[U key] => key;
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtClosedLeaf13", libSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            const source = `package main
+import ExtClosedLeaf13
+
+class SrcBoxNonNull13 : IBox13[string, int32] { }
+class SrcBoxNullable13 : IBox13[string?, int32] { }
+
+func Probe(a DualBoxNonNull13, b DualBoxNullable13, sa SrcBoxNonNull13, sb SrcBoxNullable13) {
+    let _ = a
+    let _ = b
+    let _ = sa
+    let _ = sb
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "ClosedLeaf13.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("let _ = a", StringComparison.Ordinal)
+
+            Assert.True(resolver.TryResolveType("ExtClosedLeaf13.DualBoxNonNull13", out var nonNullClr))
+            Assert.True(resolver.TryResolveType("ExtClosedLeaf13.DualBoxNullable13", out var nullableClr))
+            let nonNullSym = ImportedTypeSymbol.GetWithoutNullability(nonNullClr, NullabilityFreeReason.TypeStructure)
+            let nullableSym = ImportedTypeSymbol.GetWithoutNullability(nullableClr, NullabilityFreeReason.TypeStructure)
+
+            // Invariant IBox13<string, int>/IBox13<string, long> must NOT satisfy IBox13<string?, U> while U is open.
+            let nonNullIndexers = model
+                .LookupMembers(offset, nonNullSym, "Item")
+                .OfType[PropertySymbol]()
+                .Where((p PropertySymbol) -> p.IsIndexer)
+                .ToArray()
+            Assert.Empty(nonNullIndexers)
+
+            // Invariant IBox13<string?, int>/IBox13<string?, long> MUST satisfy IBox13<string?, U> while U is open.
+            let nullableIndexers = model
+                .LookupMembers(offset, nullableSym, "Item")
+                .OfType[PropertySymbol]()
+                .Where((p PropertySymbol) -> p.IsIndexer)
+                .ToArray()
+            Assert.Single(nullableIndexers)
+
+            // Constructed IBox13[string, int32] vs IBox13[string?, int32] directly exercise
+            // MaySatisfyOpenTypeArgument closed-leaf validation while U stays open.
+            Assert.True(resolver.TryResolveType("ExtClosedLeaf13.IBox13`2", out var openBoxClr))
+            let stringClr = resolver.GetCoreType("System.String")
+            let intClr = resolver.GetCoreType("System.Int32")
+            let closedBoxClr = openBoxClr.MakeGenericType([]Type{stringClr, intClr})
+            let boxNonNullSym = ImportedTypeSymbol.GetConstructed(
+                closedBoxClr,
+                openBoxClr,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32)
+            )
+            let boxNullableSym = ImportedTypeSymbol.GetConstructed(
+                closedBoxClr,
+                openBoxClr,
+                ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String), TypeSymbol.Int32)
+            )
+            let boxNonNullIndexers = model
+                .LookupMembers(offset, boxNonNullSym, "Item")
+                .OfType[PropertySymbol]()
+                .Where((p PropertySymbol) -> p.IsIndexer)
+                .ToArray()
+            Assert.Empty(boxNonNullIndexers)
+            let boxNullableIndexers = model
+                .LookupMembers(offset, boxNullableSym, "Item")
+                .OfType[PropertySymbol]()
+                .Where((p PropertySymbol) -> p.IsIndexer)
+                .ToArray()
+            Assert.Single(boxNullableIndexers)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

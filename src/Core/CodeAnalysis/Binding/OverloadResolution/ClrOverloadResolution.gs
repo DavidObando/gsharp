@@ -8800,8 +8800,11 @@ internal shared class ClrOverloadResolution {
                     arg,
                     NullabilityFreeReason.TypeStructure
                 )
+                // Issue #6388: an erased constructed generic CLR `Type` without a symbolic `argSymbol`
+                // (e.g. CLR-only prefilters) cannot distinguish `IBox<string, int>` from `IBox<string?, int>`;
+                // defer annotated nullability checking to the symbolic pass rather than fabricating non-null args.
                 if (
-                    rawConstraint.IsGenericType ||
+                    (rawConstraint.IsGenericType && (argSymbol != nil || !arg.IsGenericType)) ||
                         annotatedCandidate is NullableTypeSymbol ||
                         annotatedCandidate is TypeParameterSymbol
                 ) &&
@@ -10219,6 +10222,13 @@ internal shared class ClrOverloadResolution {
         }
         let bareActualClr = NullableLifting.GetEffectiveClrType(bareActual) ?? bareActual.ClrType
         if !rawExpectedArg.ContainsGenericParameters {
+            if annotatedExpectedArg is {} annotatedClosedExpected {
+                return IsProjectedConstraintArgumentCompatible(
+                    unwrappedActual,
+                    PlatformTypeSymbol.StripTopLevel(annotatedClosedExpected),
+                    variance
+                )
+            }
             if bareActualClr != nil {
                 if ClrTypeUtilities.AreSame(rawExpectedArg, bareActualClr) {
                     return true

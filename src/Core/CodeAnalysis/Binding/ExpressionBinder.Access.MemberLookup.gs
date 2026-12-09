@@ -4985,7 +4985,7 @@ internal partial class ExpressionBinder {
                     continue
                 }
             }
-            if syntax is InterpolatedStringExpressionSyntax interpolatedIndex &&
+            if arguments[i].Syntax is InterpolatedStringExpressionSyntax interpolatedIndex &&
                 IsFormattableStringTargetType(parameterType) {
                 converted.Add(BindInterpolatedStringAsFormattable(interpolatedIndex, parameterType))
                 continue
@@ -5156,11 +5156,18 @@ internal partial class ExpressionBinder {
             }
         )
         if clrType != nil {
-            if TryFindIndexIndexer(clrType, out var indexIndexer) {
+            if TryFindIndexIndexer(clrType, out var indexIndexer, out var indexIndexerAmbiguous) {
                 let resultType = ResolveIndexerElementType(target.Type, indexIndexer)
                 return ConversionClassifier.AutoDereferenceRefReturn(
                     BoundClrIndexExpression(nil, target, indexIndexer, ImmutableArray.Create(indexValue), resultType)
                 )
+            }
+            if indexIndexerAmbiguous {
+                Diagnostics.ReportAmbiguousOverloadResolution(
+                    indexSyntax?.Location ?? indexValue.Syntax?.Location ?? targetLocation,
+                    "this[]"
+                )
+                return BoundErrorExpression.WithFailedOperands(target, indexValue)
             }
             if TryFindCountedIntIndexer(clrType, out var lengthMember, out var intIndexer) {
                 let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -5381,9 +5388,15 @@ internal partial class ExpressionBinder {
             var indexer PropertyInfo? = nil
             var arguments = ImmutableArray[BoundExpression].Empty
             var foundClrIndexer = false
-            if TryFindIndexIndexer(clrType, out indexer) {
+            if TryFindIndexIndexer(clrType, out indexer, out var indexWriteAmbiguous) {
                 arguments = ImmutableArray.Create(indexValue)
                 foundClrIndexer = true
+            } else if indexWriteAmbiguous {
+                Diagnostics.ReportAmbiguousOverloadResolution(indexSyntax.Location, "this[]")
+                if valueSyntax != nil {
+                    let _ = BindExpression(valueSyntax)
+                }
+                return BoundErrorExpression(indexSyntax)
             } else if TryFindCountedIntIndexer(clrType, out var lengthMember, out indexer) {
                 foundClrIndexer = true
                 var offsetExpr BoundExpression
@@ -5560,6 +5573,7 @@ internal partial class ExpressionBinder {
             indexSyntax,
             indexValue,
             bindValue,
+            valueSyntax,
             diagnosticLocation,
             isReadOnlyReceiver,
             precomputedCountedOffset,
@@ -6319,8 +6333,25 @@ internal partial class ExpressionBinder {
         return receiver
     }
 
+    /// Captures a counted-index receiver BEFORE evaluating index expressions or RHS values:
+    /// snapshots reference receivers, uses runtime reference/value capture for unconstrained/interface
+    /// generic lvalues, and spills non-lvalue rvalues once while keeping known value-type lvalues live (#6388).
+    private func CaptureCountedReceiver(
+        receiver BoundExpression,
+        statements ImmutableArray[BoundStatement].Builder,
+        alreadyCaptured bool
+    ) BoundExpression {
+        let captured = CaptureUserIndexerWriteReceiver(receiver, statements, alreadyCaptured)
+        if object.ReferenceEquals(captured, receiver) && !alreadyCaptured && !IsLvalue(receiver) {
+            let srcLocal = DeclareRangeTemp("idxSrc", receiver.Type, receiver, statements)
+            return BoundVariableExpression(nil, srcLocal)
+        }
+        return captured
+    }
+
     /// Re-targets bare `default` and interpolated strings targeting `FormattableString`/`IFormattable`
-    /// on single-candidate user indexer fast paths where multi-overload argument rebinding is bypassed (#6388).
+    /// on single-candidate user indexer fast paths where multi-overload argument rebinding is bypassed.
+    /// Checks `arg.Syntax` (not outer `indexSyntax`) so already-captured compound-assignment temps are reused (#6388).
     private func RebindSingleUserIndexerArgument(
         arg BoundExpression,
         indexSyntax ExpressionSyntax?,
@@ -6331,9 +6362,8 @@ internal partial class ExpressionBinder {
             arg.Syntax is DefaultExpressionSyntax{TypeClause: nil} bareDefaultSyntax {
             return BoundDefaultExpression(bareDefaultSyntax, parameterType)
         }
-        let interpSyntax = (indexSyntax as InterpolatedStringExpressionSyntax) ??
-            (arg.Syntax as InterpolatedStringExpressionSyntax)
-        if interpSyntax != nil && IsFormattableStringTargetType(parameterType) {
+        if arg.Syntax is InterpolatedStringExpressionSyntax interpSyntax &&
+            IsFormattableStringTargetType(parameterType) {
             return BindInterpolatedStringAsFormattable(interpSyntax, parameterType)
         }
         return arg
@@ -6341,8 +6371,8 @@ internal partial class ExpressionBinder {
 
     /// Walks all direct and transitive (`TypeParameterBound`) constraints on a type parameter using a
     /// cycle-safe visited set and collects every reachable user (`StructSymbol`/`InterfaceSymbol`) and
-    /// imported CLR constraint (including CLR base interfaces inherited by source interfaces/classes)
-    /// in deterministic source order (#6388).
+    /// imported CLR constraint (walking base interfaces ONLY for interface constraints, never flattening
+    /// a class constraint's implemented interfaces into visible members) in deterministic order (#6388).
     private func CollectConstrainedIndexerConstraints(
         tp TypeParameterSymbol,
         userConstraints List[TypeSymbol],
@@ -6390,14 +6420,6 @@ internal partial class ExpressionBinder {
                     if GetInheritedClrBaseType(userClass) is {} inheritedClr {
                         AddClrConstraint(userClass, inheritedClr)
                     }
-                    for implIface in userClass.Interfaces {
-                        AddUserInterface(implIface)
-                    }
-                    for implClr in userClass.ImplementedClrInterfaces {
-                        if implClr.ClrType is {} implClrType {
-                            AddClrConstraint(implClr, implClrType)
-                        }
-                    }
                 } else if unwrappedClass.ClrType is {} clrClassType {
                     AddClrConstraint(unwrappedClass, clrClassType)
                 }
@@ -6413,8 +6435,188 @@ internal partial class ExpressionBinder {
         return userConstraints.Count > 0 || clrConstraints.Count > 0
     }
 
-    /// Binds native `System.Index` shapes (exact `this[Index]` or counted `Length`/`Count` + `this[int]`)
-    /// through a constrained type parameter before falling back to `this[object]` or extension indexers (#6388).
+    /// Finds an accessible `int32 Length` or `int32 Count` property on a source class/interface constraint (#6388).
+    private func TryFindConstrainedUserCountProperty(
+        userConstraint TypeSymbol,
+        @NotNullWhen(true) out property PropertySymbol?,
+        @NotNullWhen(true) out owner TypeSymbol?
+    ) bool {
+        property = nil
+        owner = nil
+        if userConstraint is StructSymbol userStruct {
+            for name in[]string{"Length", "Count"} {
+                if TryFindInstanceCountProperty(userStruct, name, out var foundProp, out var propOwner) &&
+                    SubstituteIndexerType(
+                    foundProp.Type,
+                    LevelSubstitution(propOwner, outer: nil)
+                ) == TypeSymbol.Int32 &&
+                    foundProp.HasGetter &&
+                    foundProp.GetterSymbol != nil &&
+                    AccessibilityChecker.IsAccessible(foundProp.GetterAccessibility, propOwner, this.function) {
+                    property = foundProp
+                    owner = userStruct
+                    return true
+                }
+            }
+        } else if userConstraint is InterfaceSymbol userIface {
+            for name in[]string{"Length", "Count"} {
+                for bi in userIface.SelfAndAllBaseInterfaces() {
+                    for p in bi.Properties {
+                        if !p.IsStatic &&
+                            !p.IsIndexer &&
+                            p.Name == name &&
+                            p.HasGetter &&
+                            p.GetterSymbol != nil &&
+                            SubstituteIndexerType(p.Type, LevelSubstitution(bi, outer: nil)) == TypeSymbol.Int32 &&
+                            AccessibilityChecker.IsAccessible(p.GetterAccessibility, bi, this.function) {
+                            property = p
+                            owner = bi
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    /// Resolves exact `this[Index]` or `this[Range]` indexers jointly across all CLR constraints,
+    /// reporting ambiguity when unrelated inherited interface slots collide (#6388).
+    private func TryResolveConstrainedExactClrIndexer(
+        clrConstraints List[(Symbol TypeSymbol, ClrType Type)],
+        target BoundExpression,
+        expectedParamClrType Type,
+        requireGetter bool,
+        out winnerSym TypeSymbol?,
+        out winnerProp PropertyInfo?,
+        out ambiguous bool
+    ) bool {
+        winnerSym = nil
+        winnerProp = nil
+        ambiguous = false
+        let candidates = List[(Symbol TypeSymbol, Property PropertyInfo)]()
+        for clrEntry in clrConstraints {
+            let allowProt = IsFamilyAccessibleClrMember(clrEntry.ClrType, target)
+            for candidateType in EnumerateNativeShapeTypes(clrEntry.ClrType) {
+                for property in candidateType.GetProperties(BindingFlags.Public | BindingFlags.Instance) {
+                    let indexParams = property.GetIndexParameters()
+                    if indexParams.Length == 1 && indexParams[0].ParameterType.IsSameAs(expectedParamClrType) {
+                        if !requireGetter || GetVisibleGetter(property, fromDerivedType: allowProt) != nil {
+                            candidates.Add((clrEntry.Symbol, property))
+                        }
+                    }
+                }
+            }
+        }
+        if TryResolveExactClrIndexerCandidates(candidates, out var winner, out ambiguous) {
+            winnerSym = winner.Symbol
+            winnerProp = winner.Property
+            return true
+        }
+        return false
+    }
+
+    /// Resolves `Length`/`Count` across all CLR constraints (supporting split inherited interfaces) (#6388).
+    private func TryResolveConstrainedClrLength(
+        clrConstraints List[(Symbol TypeSymbol, ClrType Type)],
+        target BoundExpression,
+        @NotNullWhen(true) out ownerSym TypeSymbol?,
+        @NotNullWhen(true) out lengthMember MemberInfo?
+    ) bool {
+        ownerSym = nil
+        lengthMember = nil
+        for name in[]string{"Length", "Count"} {
+            for clrEntry in clrConstraints {
+                let allowProt = IsFamilyAccessibleClrMember(clrEntry.ClrType, target)
+                for candidateType in EnumerateNativeShapeTypes(clrEntry.ClrType) {
+                    let prop = candidateType.GetProperty(name, BindingFlags.Public | BindingFlags.Instance)
+                    if prop != nil && prop.PropertyType.IsSameAs(typeof(int32)) &&
+                        GetVisibleGetter(prop, fromDerivedType: allowProt) != nil {
+                        ownerSym = clrEntry.Symbol
+                        lengthMember = prop
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    /// Resolves `this[int32]` across all CLR constraints (supporting split inherited interfaces and ambiguity) (#6388).
+    private func TryResolveConstrainedClrIntIndexer(
+        clrConstraints List[(Symbol TypeSymbol, ClrType Type)],
+        target BoundExpression,
+        requireWrite bool,
+        @NotNullWhen(true) out ownerSym TypeSymbol?,
+        @NotNullWhen(true) out intIndexer PropertyInfo?,
+        out ambiguous bool
+    ) bool {
+        ownerSym = nil
+        intIndexer = nil
+        ambiguous = false
+        let candidates = List[(Symbol TypeSymbol, Property PropertyInfo)]()
+        for clrEntry in clrConstraints {
+            let allowProt = IsFamilyAccessibleClrMember(clrEntry.ClrType, target)
+            for candidateType in EnumerateNativeShapeTypes(clrEntry.ClrType) {
+                for property in candidateType.GetProperties(BindingFlags.Public | BindingFlags.Instance) {
+                    let indexParams = property.GetIndexParameters()
+                    if indexParams.Length != 1 || !indexParams[0].ParameterType.IsSameAs(typeof(int32)) {
+                        continue
+                    }
+                    if requireWrite {
+                        let setter = GetVisibleSetter(property, fromDerivedType: allowProt)
+                        let refGetter = if setter == nil {
+                            GetVisibleGetter(property, fromDerivedType: allowProt)
+                        } else {
+                            default(MethodInfo?)
+                        }
+                        if setter != nil || (refGetter != nil && refGetter.ReturnType.IsByRef) {
+                            candidates.Add((clrEntry.Symbol, property))
+                        }
+                    } else if GetVisibleGetter(property, fromDerivedType: allowProt) != nil {
+                        candidates.Add((clrEntry.Symbol, property))
+                    }
+                }
+            }
+        }
+        if TryResolveExactClrIndexerCandidates(candidates, out var winner, out ambiguous) {
+            ownerSym = winner.Symbol
+            intIndexer = winner.Property
+            return true
+        }
+        return false
+    }
+
+    /// Resolves `Slice(int32, int32)` across all CLR constraints (supporting split inherited interfaces) (#6388).
+    private func TryResolveConstrainedClrSliceMethod(
+        clrConstraints List[(Symbol TypeSymbol, ClrType Type)],
+        @NotNullWhen(true) out ownerSym TypeSymbol?,
+        @NotNullWhen(true) out sliceMethod MethodInfo?
+    ) bool {
+        ownerSym = nil
+        sliceMethod = nil
+        for clrEntry in clrConstraints {
+            for candidateType in EnumerateNativeShapeTypes(clrEntry.ClrType) {
+                for candidate in candidateType.GetMethods(BindingFlags.Public | BindingFlags.Instance) {
+                    if candidate.Name != "Slice" {
+                        continue
+                    }
+                    let sliceParams = candidate.GetParameters()
+                    if sliceParams.Length == 2 && sliceParams[0].ParameterType.IsSameAs(typeof(int32)) &&
+                        sliceParams[1].ParameterType.IsSameAs(typeof(int32)) {
+                        ownerSym = clrEntry.Symbol
+                        sliceMethod = candidate
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    /// Binds native `System.Index` shapes (exact `this[Index]` on source or CLR constraints first, then
+    /// counted `Length`/`Count` + `this[int]` across CLR/source constraints) before falling back to
+    /// `this[object]` or extension indexers (#6388).
     private func TryBindConstrainedSystemIndexRead(
         tp TypeParameterSymbol,
         target BoundExpression,
@@ -6438,51 +6640,90 @@ internal partial class ExpressionBinder {
             target
         }
         let indexLocation = indexSyntax?.Location ?? indexValue.Syntax?.Location ?? targetLocation
-        // Exact `this[Index]` on CLR constraints first.
-        for clrEntry in clrConstraints {
-            if TryFindIndexIndexer(clrEntry.ClrType, out var exactIndexProp) &&
-                GetVisibleGetter(
-                exactIndexProp,
-                fromDerivedType: IsFamilyAccessibleClrMember(clrEntry.ClrType, target)
-            ) != nil {
-                let elementType = MemberLookup.GetClrPropertyTypeSymbol(clrEntry.Symbol, exactIndexProp)
-                let declaringOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(clrEntry.Symbol, exactIndexProp)
-                let convertedIdx = BindClrIndexerArguments(
-                    clrEntry.Symbol,
-                    exactIndexProp,
-                    ImmutableArray.Create(indexValue),
-                    indexLocation,
-                    singleIndexSyntax: indexSyntax as ExpressionSyntax
-                )
-                result = ConversionClassifier.AutoDereferenceRefReturn(
-                    BoundClrIndexExpression(
-                        nil,
-                        nativeTarget,
-                        exactIndexProp,
-                        convertedIdx,
-                        elementType,
-                        tp,
-                        declaringOwner
-                    )
+        // 1. Exact source `this[Index]` takes precedence over counted `Length` + `this[int32]`.
+        for userConstraint in userConstraints {
+            if TryGetUserIndexerTaking(
+                userConstraint,
+                typeof(Index),
+                out var exactUserIdx,
+                out var exactSub,
+                out var exactView
+            ) {
+                let boundExactIdx = exactUserIdx
+                result = BindUserIndexerRead(
+                    nativeTarget,
+                    boundExactIdx,
+                    exactSub,
+                    (i int32, pType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
+                        indexLocation,
+                        indexValue,
+                        pType,
+                        boundExactIdx.Parameters[i],
+                        i + 1
+                    ),
+                    targetLocation,
+                    writtenArgumentCount: 1,
+                    receiverTypeOverride: userConstraint,
+                    constrainedReceiverTypeParameter: tp,
+                    constrainedInterfaceType: exactView ?? userConstraint
                 )
                 return true
             }
         }
-        // Counted `Length`/`Count` + `this[int]` on CLR constraints.
-        for clrEntry in clrConstraints {
-            if TryFindCountedIntIndexer(clrEntry.ClrType, out var lengthMember, out var intIndexer) &&
-                GetVisibleGetter(
-                intIndexer,
-                fromDerivedType: IsFamilyAccessibleClrMember(clrEntry.ClrType, target)
-            ) != nil {
+        // 2. Exact CLR `this[Index]` across all CLR constraints (with ambiguity detection).
+        if TryResolveConstrainedExactClrIndexer(
+            clrConstraints,
+            target,
+            typeof(Index),
+            requireGetter: true,
+            out var exactClrSym,
+            out var exactClrProp,
+            out var exactClrAmbiguous
+        ) {
+            let elementType = MemberLookup.GetClrPropertyTypeSymbol(exactClrSym!!, exactClrProp!!)
+            let declaringOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(exactClrSym!!, exactClrProp!!)
+            let convertedIdx = BindClrIndexerArguments(
+                exactClrSym!!,
+                exactClrProp!!,
+                ImmutableArray.Create(indexValue),
+                indexLocation,
+                singleIndexSyntax: indexSyntax as ExpressionSyntax
+            )
+            result = ConversionClassifier.AutoDereferenceRefReturn(
+                BoundClrIndexExpression(
+                    nil,
+                    nativeTarget,
+                    exactClrProp!!,
+                    convertedIdx,
+                    elementType,
+                    tp,
+                    declaringOwner
+                )
+            )
+            return true
+        }
+        if exactClrAmbiguous {
+            Diagnostics.ReportAmbiguousOverloadResolution(indexLocation, "this[]")
+            result = BoundErrorExpression.WithFailedOperands(target, indexValue)
+            return true
+        }
+        // 3. Counted `Length`/`Count` + `this[int32]` across CLR constraints (including split inherited interfaces).
+        if TryResolveConstrainedClrLength(clrConstraints, target, out var lenSym, out var lengthMember) {
+            if TryResolveConstrainedClrIntIndexer(
+                clrConstraints,
+                target,
+                requireWrite: false,
+                out var idxSym,
+                out var intIndexer,
+                out var intIdxAmbiguous
+            ) {
                 let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-                let srcRef = if capturedReceiverAddress != nil || nativeTarget is BoundVariableExpression {
-                    nativeTarget
-                } else {
-                    let srcLocal = DeclareRangeTemp("idxSrc", nativeTarget.Type, nativeTarget, statements)
-                    BoundVariableExpression(nil, srcLocal)
-                }
-                let lengthOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(clrEntry.Symbol, lengthMember)
+                let srcRef = CaptureCountedReceiver(
+                    nativeTarget,
+                    statements,
+                    alreadyCaptured: capturedReceiverAddress != nil
+                )
+                let lengthOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(lenSym, lengthMember)
                 let lengthExpr = BoundClrPropertyAccessExpression(
                     nil,
                     srcRef,
@@ -6492,8 +6733,8 @@ internal partial class ExpressionBinder {
                     constrainedInterfaceType: lengthOwner
                 )
                 let offsetExpr = BuildSystemIndexOffset(indexValue, lengthExpr, statements)
-                let elementType = MemberLookup.GetClrPropertyTypeSymbol(clrEntry.Symbol, intIndexer)
-                let idxOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(clrEntry.Symbol, intIndexer)
+                let elementType = MemberLookup.GetClrPropertyTypeSymbol(idxSym, intIndexer)
+                let idxOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(idxSym, intIndexer)
                 let read = ConversionClassifier.AutoDereferenceRefReturn(
                     BoundClrIndexExpression(
                         nil,
@@ -6508,99 +6749,68 @@ internal partial class ExpressionBinder {
                 result = BoundBlockExpression(nil, statements.ToImmutable(), read)
                 return true
             }
-        }
-        // Counted `Length`/`Count` + `this[int]` on source class/interface constraints.
-        for userConstraint in userConstraints {
-            var countProp PropertySymbol? = nil
-            if userConstraint is StructSymbol userStruct {
-                if TryFindInstanceCountProperty(userStruct, "Length", out var lenProp, out _) &&
-                    lenProp.Type == TypeSymbol.Int32 {
-                    countProp = lenProp
-                } else if TryFindInstanceCountProperty(userStruct, "Count", out var cntProp, out _) &&
-                    cntProp.Type == TypeSymbol.Int32 {
-                    countProp = cntProp
-                }
-            } else if userConstraint is InterfaceSymbol userIface {
-                for bi in userIface.SelfAndAllBaseInterfaces() {
-                    for p in bi.Properties {
-                        if !p.IsStatic &&
-                            !p.IsIndexer &&
-                            p.Type == TypeSymbol.Int32 &&
-                            (p.Name == "Length" || p.Name == "Count") {
-                            countProp = p
-                            break
-                        }
-                    }
-                    if countProp != nil {
-                        break
-                    }
-                }
+            if intIdxAmbiguous {
+                Diagnostics.ReportAmbiguousOverloadResolution(indexLocation, "this[]")
+                result = BoundErrorExpression.WithFailedOperands(target, indexValue)
+                return true
             }
-            if countProp == nil || countProp.GetterSymbol == nil {
+        }
+        // 4. Counted `Length`/`Count` + `this[int32]` on source class/interface constraints (with accessibility check).
+        for userConstraint in userConstraints {
+            if !TryFindConstrainedUserCountProperty(userConstraint, out var countProp, out var countOwner) {
                 continue
             }
-            let intDummy = BoundLiteralExpression(nil, 0)
-            if TryResolveUserIndexer(
+            if TryGetUserIndexerTaking(
                 userConstraint,
-                argumentCount: 1,
-                () -> ImmutableArray.Create[BoundExpression](intDummy),
-                indexLocation,
+                typeof(int32),
                 out var intUserIndexer,
                 out var intSub,
-                out var intArgs,
-                out var intReported,
-                out var intView,
-                deferNoApplicableDiagnostic: true,
-                out _
-            ) &&
-                !intReported {
+                out var intView
+            ) {
                 let boundIntIndexer = intUserIndexer
-                let paramType = SubstituteIndexerType(boundIntIndexer.Parameters[0].Type, intSub)
-                if paramType == TypeSymbol.Int32 {
-                    let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-                    let srcRef = if capturedReceiverAddress != nil || nativeTarget is BoundVariableExpression {
-                        nativeTarget
-                    } else {
-                        let srcLocal = DeclareRangeTemp("idxSrc", nativeTarget.Type, nativeTarget, statements)
-                        BoundVariableExpression(nil, srcLocal)
-                    }
-                    let lengthExpr = BoundUserInstanceCallExpression(
-                        nil,
-                        srcRef,
-                        countProp.GetterSymbol!!,
-                        ImmutableArray[BoundExpression].Empty,
-                        TypeSymbol.Int32,
-                        tp,
-                        userConstraint
-                    )
-                    let offsetExpr = BuildSystemIndexOffset(indexValue, lengthExpr, statements)
-                    let read = BindUserIndexerRead(
-                        srcRef,
-                        boundIntIndexer,
-                        intSub,
-                        (i int32, pType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
-                            indexLocation,
-                            offsetExpr,
-                            pType,
-                            boundIntIndexer.Parameters[i],
-                            i + 1
-                        ),
-                        targetLocation,
-                        writtenArgumentCount: 1,
-                        receiverTypeOverride: userConstraint,
-                        constrainedReceiverTypeParameter: tp,
-                        constrainedInterfaceType: intView ?? userConstraint
-                    )
-                    result = BoundBlockExpression(nil, statements.ToImmutable(), read)
-                    return true
-                }
+                let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+                let srcRef = CaptureCountedReceiver(
+                    nativeTarget,
+                    statements,
+                    alreadyCaptured: capturedReceiverAddress != nil
+                )
+                let lengthExpr = BoundUserInstanceCallExpression(
+                    nil,
+                    srcRef,
+                    countProp.GetterSymbol!!,
+                    ImmutableArray[BoundExpression].Empty,
+                    TypeSymbol.Int32,
+                    tp,
+                    countOwner
+                )
+                let offsetExpr = BuildSystemIndexOffset(indexValue, lengthExpr, statements)
+                let read = BindUserIndexerRead(
+                    srcRef,
+                    boundIntIndexer,
+                    intSub,
+                    (i int32, pType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
+                        indexLocation,
+                        offsetExpr,
+                        pType,
+                        boundIntIndexer.Parameters[i],
+                        i + 1
+                    ),
+                    targetLocation,
+                    writtenArgumentCount: 1,
+                    receiverTypeOverride: userConstraint,
+                    constrainedReceiverTypeParameter: tp,
+                    constrainedInterfaceType: intView ?? userConstraint
+                )
+                result = BoundBlockExpression(nil, statements.ToImmutable(), read)
+                return true
             }
         }
         return false
     }
 
-    /// Binds native `System.Index` write shapes (exact `this[Index]` or counted `Length`/`Count` + `this[int]`)
-    /// through a constrained type parameter before falling back to `this[object]` or extension indexers (#6388).
+    /// Binds native `System.Index` write shapes (deferring exact `this[Index]` to direct binding while
+    /// detecting ambiguity, then binding counted `Length`/`Count` + writable `this[int32]` on CLR and
+    /// source constraints) before falling back to `this[object]` or extension indexers (#6388).
     private func TryBindConstrainedSystemIndexWrite(
         tp TypeParameterSymbol,
         variable VariableSymbol,
@@ -6610,6 +6820,7 @@ internal partial class ExpressionBinder {
         indexSyntax ExpressionSyntax,
         indexValue BoundExpression,
         bindValue(TypeSymbol) -> BoundExpression,
+        valueSyntax ExpressionSyntax?,
         diagnosticLocation TextLocation,
         isReadOnlyReceiver bool,
         precomputedCountedOffset BoundExpression?,
@@ -6629,23 +6840,43 @@ internal partial class ExpressionBinder {
         } else {
             target
         }
-        // Counted `Length`/`Count` + `this[int]` on CLR constraints (exact `this[Index]` falls through to
-        // `TryBindConstrainedTypeParameterIndexerWrite` which already resolves it cleanly!).
-        for clrEntry in clrConstraints {
-            if TryFindIndexIndexer(clrEntry.ClrType, out _) {
+        // 1. Exact `this[Index]` on source or CLR constraints takes precedence over counted writes.
+        for userConstraint in userConstraints {
+            if TryGetUserIndexerTaking(userConstraint, typeof(Index), out _, out _, out _) {
                 return false
             }
-            if TryFindCountedIntIndexer(clrEntry.ClrType, out var lengthMember, out var intIndexer) {
-                let allowProt = IsFamilyAccessibleClrMember(clrEntry.ClrType, target)
+        }
+        if TryResolveConstrainedExactClrIndexer(
+            clrConstraints,
+            target,
+            typeof(Index),
+            requireGetter: false,
+            out _,
+            out _,
+            out var exactWriteAmbiguous
+        ) {
+            return false
+        }
+        if exactWriteAmbiguous {
+            Diagnostics.ReportAmbiguousOverloadResolution(indexSyntax.Location, "this[]")
+            if valueSyntax != nil {
+                let _ = BindExpression(valueSyntax)
+            }
+            result = BoundErrorExpression(indexSyntax)
+            return true
+        }
+        // 2. Counted `Length`/`Count` + writable `this[int32]` across CLR constraints (including split interfaces).
+        if TryResolveConstrainedClrLength(clrConstraints, target, out var lenSym, out var lengthMember) {
+            if TryResolveConstrainedClrIntIndexer(
+                clrConstraints,
+                target,
+                requireWrite: true,
+                out var idxSym,
+                out var intIndexer,
+                out var intIdxWriteAmbiguous
+            ) {
+                let allowProt = IsFamilyAccessibleClrMember(intIndexer.DeclaringType, target)
                 let setter = GetVisibleSetter(intIndexer, fromDerivedType: allowProt)
-                let refGetter = if setter == nil {
-                    GetVisibleGetter(intIndexer, fromDerivedType: allowProt)
-                } else {
-                    default(MethodInfo?)
-                }
-                if setter == nil && (refGetter == nil || !refGetter.ReturnType.IsByRef) {
-                    continue
-                }
                 if setter != nil && isReadOnlyReceiver {
                     Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
                     result = BoundErrorExpression(indexSyntax)
@@ -6657,15 +6888,19 @@ internal partial class ExpressionBinder {
                     return true
                 }
                 let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-                let capturedTarget = CaptureUserIndexerWriteReceiver(
+                let capturedTarget = CaptureCountedReceiver(
                     liveWriteTarget,
                     statements,
                     alreadyCaptured: capturedReceiverAddress != nil
                 )
                 let offsetExpr = if precomputedCountedOffset != nil {
-                    precomputedCountedOffset
+                    if precomputedCountedOffset is BoundAddressOfExpression addrOffset {
+                        addrOffset.Operand
+                    } else {
+                        precomputedCountedOffset
+                    }
                 } else {
-                    let lengthOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(clrEntry.Symbol, lengthMember)
+                    let lengthOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(lenSym, lengthMember)
                     let lengthExpr = BoundClrPropertyAccessExpression(
                         nil,
                         capturedTarget,
@@ -6676,9 +6911,9 @@ internal partial class ExpressionBinder {
                     )
                     BuildSystemIndexOffset(indexValue, lengthExpr, statements)
                 }
-                let idxOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(clrEntry.Symbol, intIndexer)
+                let idxOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(idxSym, intIndexer)
                 if setter == nil {
-                    let refElementType = MemberLookup.GetClrPropertyTypeSymbol(clrEntry.Symbol, intIndexer)
+                    let refElementType = MemberLookup.GetClrPropertyTypeSymbol(idxSym, intIndexer)
                     let pointeeType = if refElementType is ByRefTypeSymbol byRefElem {
                         byRefElem.PointeeType
                     } else {
@@ -6701,7 +6936,7 @@ internal partial class ExpressionBinder {
                     )
                     return true
                 }
-                let elementType = MemberLookup.GetClrPropertyTypeSymbol(clrEntry.Symbol, intIndexer)
+                let elementType = MemberLookup.GetClrPropertyTypeSymbol(idxSym, intIndexer)
                 let value = bindValue(elementType)
                 let assign = BoundClrIndexAssignmentExpression.WithExpressionTarget(
                     nil,
@@ -6716,12 +6951,153 @@ internal partial class ExpressionBinder {
                 result = BoundBlockExpression(nil, statements.ToImmutable(), assign)
                 return true
             }
+            if intIdxWriteAmbiguous {
+                Diagnostics.ReportAmbiguousOverloadResolution(indexSyntax.Location, "this[]")
+                if valueSyntax != nil {
+                    let _ = BindExpression(valueSyntax)
+                }
+                result = BoundErrorExpression(indexSyntax)
+                return true
+            }
+        }
+        // 3. Counted `Length`/`Count` + writable `this[int32]` on source class/interface constraints.
+        for userConstraint in userConstraints {
+            if !TryFindConstrainedUserCountProperty(userConstraint, out var countProp, out var countOwner) {
+                continue
+            }
+            if !TryGetUserIndexerTaking(
+                userConstraint,
+                typeof(int32),
+                out var userIntIndexer,
+                out var intSub,
+                out var intView
+            ) {
+                continue
+            }
+            let boundUserIntIndexer = userIntIndexer
+            let constrainedOwner = intView ?? userConstraint
+            if boundUserIntIndexer.SetterSymbol != nil {
+                if isReadOnlyReceiver {
+                    Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
+                    result = BoundErrorExpression(indexSyntax)
+                    return true
+                }
+                if !CheckUserIndexerAccessibility(
+                    boundUserIntIndexer,
+                    requireGetter: false,
+                    requireSetter: true,
+                    diagnosticLocation
+                ) {
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
+                let elementType = SubstituteIndexerType(boundUserIntIndexer.SetterSymbol!!.Parameters[^1].Type, intSub)
+                let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+                let capturedTarget = CaptureCountedReceiver(
+                    liveWriteTarget,
+                    statements,
+                    alreadyCaptured: capturedReceiverAddress != nil
+                )
+                let offsetExpr = if precomputedCountedOffset != nil {
+                    if precomputedCountedOffset is BoundAddressOfExpression addrOffset {
+                        addrOffset.Operand
+                    } else {
+                        precomputedCountedOffset
+                    }
+                } else {
+                    let lengthExpr = BoundUserInstanceCallExpression(
+                        nil,
+                        capturedTarget,
+                        countProp.GetterSymbol!!,
+                        ImmutableArray[BoundExpression].Empty,
+                        TypeSymbol.Int32,
+                        tp,
+                        countOwner
+                    )
+                    BuildSystemIndexOffset(indexValue, lengthExpr, statements)
+                }
+                let indexRead = CaptureUserIndexerArgument(offsetExpr, statements)
+                let value = bindValue(elementType)
+                let resultName = "<idxAsnValue${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
+                let valLocal = LocalVariableSymbol(resultName, isReadOnly: true, elementType)
+                $scope.TryDeclareVariable(valLocal)
+                let valRead = BoundVariableExpression(nil, valLocal)
+                let call = BoundUserInstanceCallExpression(
+                    nil,
+                    capturedTarget,
+                    boundUserIntIndexer.SetterSymbol!!,
+                    TrailingIndexerDefaults(boundUserIntIndexer, 1, intSub).Insert(0, indexRead).Add(valRead),
+                    TypeSymbol.Void,
+                    tp,
+                    constrainedOwner
+                )
+                statements.Add(BoundVariableDeclaration(nil, valLocal, value))
+                statements.Add(BoundExpressionStatement(nil, call))
+                result = BoundBlockExpression(nil, statements.ToImmutable(), valRead)
+                return true
+            }
+            if boundUserIntIndexer.GetterSymbol is {ReturnRefKind: RefKind.Ref} refIndexerGetter {
+                if !CheckUserIndexerAccessibility(
+                    boundUserIntIndexer,
+                    requireGetter: true,
+                    requireSetter: false,
+                    diagnosticLocation
+                ) {
+                    result = BoundErrorExpression(nil)
+                    return true
+                }
+                let refElementType = SubstituteIndexerType(refIndexerGetter.Type, intSub)
+                let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+                let capturedTarget = CaptureCountedReceiver(
+                    liveWriteTarget,
+                    statements,
+                    alreadyCaptured: capturedReceiverAddress != nil
+                )
+                let offsetExpr = if precomputedCountedOffset != nil {
+                    if precomputedCountedOffset is BoundAddressOfExpression addrOffset {
+                        addrOffset.Operand
+                    } else {
+                        precomputedCountedOffset
+                    }
+                } else {
+                    let lengthExpr = BoundUserInstanceCallExpression(
+                        nil,
+                        capturedTarget,
+                        countProp.GetterSymbol!!,
+                        ImmutableArray[BoundExpression].Empty,
+                        TypeSymbol.Int32,
+                        tp,
+                        countOwner
+                    )
+                    BuildSystemIndexOffset(indexValue, lengthExpr, statements)
+                }
+                let refValue = bindValue(refElementType)
+                let refGetCall = BoundUserInstanceCallExpression(
+                    nil,
+                    capturedTarget,
+                    refIndexerGetter,
+                    TrailingIndexerDefaults(boundUserIntIndexer, 1, intSub).Insert(0, offsetExpr),
+                    refElementType,
+                    tp,
+                    constrainedOwner
+                )
+                result = BoundBlockExpression(
+                    nil,
+                    statements.ToImmutable(),
+                    BoundIndirectAssignmentExpression(
+                        nil,
+                        BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
+                        refValue
+                    )
+                )
+                return true
+            }
         }
         return false
     }
 
-    /// Binds native `System.Range` slice shapes (exact `this[Range]` or `Length`/`Count` + `Slice(int, int)`)
-    /// through a constrained type parameter before falling back to `this[object]` or extension indexers (#6388).
+    /// Binds native `System.Range` slice shapes (exact source/CLR `this[Range]` with ambiguity detection,
+    /// then `Length`/`Count` + `Slice(int, int)` across CLR constraints including split interfaces) (#6388).
     private func TryBindConstrainedRangeSlice(
         tp TypeParameterSymbol,
         target BoundExpression,
@@ -6733,59 +7109,100 @@ internal partial class ExpressionBinder {
         let userConstraints = List[TypeSymbol]()
         let clrConstraints = List[(Symbol TypeSymbol, ClrType Type)]()
         CollectConstrainedIndexerConstraints(tp, userConstraints, clrConstraints)
-        for clrEntry in clrConstraints {
-            if TryFindRangeIndexer(clrEntry.ClrType, out var rangeIndexer) &&
-                GetVisibleGetter(
-                rangeIndexer,
-                fromDerivedType: IsFamilyAccessibleClrMember(clrEntry.ClrType, target)
-            ) != nil {
+        // 1. Exact source `this[Range]`.
+        for userConstraint in userConstraints {
+            if TryGetUserIndexerTaking(
+                userConstraint,
+                typeof(Range),
+                out var exactUserRange,
+                out var exactSub,
+                out var exactView
+            ) {
+                let boundExactRange = exactUserRange
                 let rangeExpr = BuildSystemRangeValue($range)
-                let elementType = MemberLookup.GetClrPropertyTypeSymbol(clrEntry.Symbol, rangeIndexer)
-                let declaringOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(clrEntry.Symbol, rangeIndexer)
-                result = ConversionClassifier.AutoDereferenceRefReturn(
-                    BoundClrIndexExpression(
-                        nil,
-                        target,
-                        rangeIndexer,
-                        ImmutableArray.Create(rangeExpr),
-                        elementType,
-                        tp,
-                        declaringOwner
-                    )
-                )
-                return true
-            }
-            if TryFindSliceShape(clrEntry.ClrType, out var lengthMember, out var sliceMethod) {
-                let boundLengthMember = lengthMember
-                let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-                let lengthOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(clrEntry.Symbol, boundLengthMember)
-                let (srcRef, startRef, lenRef) = BuildSliceBounds(
+                result = BindUserIndexerRead(
                     target,
-                    $range,
-                    (src BoundExpression) -> BoundClrPropertyAccessExpression(
-                        nil,
-                        src,
-                        boundLengthMember,
-                        TypeSymbol.Int32,
-                        constrainedReceiverTypeParameter: tp,
-                        constrainedInterfaceType: lengthOwner
+                    boundExactRange,
+                    exactSub,
+                    (i int32, pType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
+                        $range.Location,
+                        rangeExpr,
+                        pType,
+                        boundExactRange.Parameters[i],
+                        i + 1
                     ),
-                    statements
-                )
-                let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(clrEntry.Symbol, sliceMethod)
-                let sliceOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(clrEntry.Symbol, sliceMethod)
-                let call = BoundImportedInstanceCallExpression(
-                    $range,
-                    srcRef,
-                    sliceMethod,
-                    returnType,
-                    ImmutableArray.Create[BoundExpression](startRef, lenRef),
+                    targetLocation,
+                    writtenArgumentCount: 1,
+                    receiverTypeOverride: userConstraint,
                     constrainedReceiverTypeParameter: tp,
-                    constrainedInterfaceType: sliceOwner
+                    constrainedInterfaceType: exactView ?? userConstraint
                 )
-                result = BoundBlockExpression($range, statements.ToImmutable(), call)
                 return true
             }
+        }
+        // 2. Exact CLR `this[Range]` (with ambiguity detection).
+        if TryResolveConstrainedExactClrIndexer(
+            clrConstraints,
+            target,
+            typeof(Range),
+            requireGetter: true,
+            out var rangeSym,
+            out var rangeIndexer,
+            out var rangeAmbiguous
+        ) {
+            let rangeExpr = BuildSystemRangeValue($range)
+            let elementType = MemberLookup.GetClrPropertyTypeSymbol(rangeSym!!, rangeIndexer!!)
+            let declaringOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(rangeSym!!, rangeIndexer!!)
+            result = ConversionClassifier.AutoDereferenceRefReturn(
+                BoundClrIndexExpression(
+                    nil,
+                    target,
+                    rangeIndexer!!,
+                    ImmutableArray.Create(rangeExpr),
+                    elementType,
+                    tp,
+                    declaringOwner
+                )
+            )
+            return true
+        }
+        if rangeAmbiguous {
+            Diagnostics.ReportAmbiguousOverloadResolution($range.Location, "this[]")
+            result = BoundErrorExpression($range)
+            return true
+        }
+        // 3. `Length`/`Count` + `Slice(int32, int32)` across CLR constraints (including split interfaces).
+        if TryResolveConstrainedClrLength(clrConstraints, target, out var lenSym, out var lengthMember) &&
+            TryResolveConstrainedClrSliceMethod(clrConstraints, out var sliceSym, out var sliceMethod) {
+            let boundLengthMember = lengthMember
+            let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+            let lengthOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(lenSym, boundLengthMember)
+            let (srcRef, startRef, lenRef) = BuildSliceBounds(
+                target,
+                $range,
+                (src BoundExpression) -> BoundClrPropertyAccessExpression(
+                    nil,
+                    src,
+                    boundLengthMember,
+                    TypeSymbol.Int32,
+                    constrainedReceiverTypeParameter: tp,
+                    constrainedInterfaceType: lengthOwner
+                ),
+                statements
+            )
+            let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(sliceSym, sliceMethod)
+            let sliceOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(sliceSym, sliceMethod)
+            let call = BoundImportedInstanceCallExpression(
+                $range,
+                srcRef,
+                sliceMethod,
+                returnType,
+                ImmutableArray.Create[BoundExpression](startRef, lenRef),
+                constrainedReceiverTypeParameter: tp,
+                constrainedInterfaceType: sliceOwner
+            )
+            result = BoundBlockExpression($range, statements.ToImmutable(), call)
+            return true
         }
         return false
     }
@@ -6804,57 +7221,97 @@ internal partial class ExpressionBinder {
         let clrConstraints = List[(Symbol TypeSymbol, ClrType Type)]()
         CollectConstrainedIndexerConstraints(tp, userConstraints, clrConstraints)
         let indexLocation = indexSyntax?.Location ?? rangeValue.Syntax?.Location ?? targetLocation
-        for clrEntry in clrConstraints {
-            if TryFindRangeIndexer(clrEntry.ClrType, out var rangeIndexer) &&
-                GetVisibleGetter(
-                rangeIndexer,
-                fromDerivedType: IsFamilyAccessibleClrMember(clrEntry.ClrType, target)
-            ) != nil {
-                let elementType = MemberLookup.GetClrPropertyTypeSymbol(clrEntry.Symbol, rangeIndexer)
-                let declaringOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(clrEntry.Symbol, rangeIndexer)
-                let convertedIdx = BindClrIndexerArguments(
-                    clrEntry.Symbol,
-                    rangeIndexer,
-                    ImmutableArray.Create(rangeValue),
-                    indexLocation,
-                    singleIndexSyntax: indexSyntax as ExpressionSyntax
-                )
-                result = ConversionClassifier.AutoDereferenceRefReturn(
-                    BoundClrIndexExpression(nil, target, rangeIndexer, convertedIdx, elementType, tp, declaringOwner)
-                )
-                return true
-            }
-            if TryFindSliceShape(clrEntry.ClrType, out var lengthMember, out var sliceMethod) {
-                let boundLengthMember = lengthMember
-                let statements = ImmutableArray.CreateBuilder[BoundStatement]()
-                let lengthOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(clrEntry.Symbol, boundLengthMember)
-                let (srcRef, startRef, lenRef) = BuildRangeValueBounds(
+        // 1. Exact source `this[Range]`.
+        for userConstraint in userConstraints {
+            if TryGetUserIndexerTaking(
+                userConstraint,
+                typeof(Range),
+                out var exactUserRange,
+                out var exactSub,
+                out var exactView
+            ) {
+                let boundExactRange = exactUserRange
+                result = BindUserIndexerRead(
                     target,
-                    rangeValue,
-                    (src BoundExpression) -> BoundClrPropertyAccessExpression(
-                        nil,
-                        src,
-                        boundLengthMember,
-                        TypeSymbol.Int32,
-                        constrainedReceiverTypeParameter: tp,
-                        constrainedInterfaceType: lengthOwner
+                    boundExactRange,
+                    exactSub,
+                    (i int32, pType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
+                        indexLocation,
+                        rangeValue,
+                        pType,
+                        boundExactRange.Parameters[i],
+                        i + 1
                     ),
-                    statements
-                )
-                let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(clrEntry.Symbol, sliceMethod)
-                let sliceOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(clrEntry.Symbol, sliceMethod)
-                let call = BoundImportedInstanceCallExpression(
-                    indexSyntax,
-                    srcRef,
-                    sliceMethod,
-                    returnType,
-                    ImmutableArray.Create[BoundExpression](startRef, lenRef),
+                    targetLocation,
+                    writtenArgumentCount: 1,
+                    receiverTypeOverride: userConstraint,
                     constrainedReceiverTypeParameter: tp,
-                    constrainedInterfaceType: sliceOwner
+                    constrainedInterfaceType: exactView ?? userConstraint
                 )
-                result = BoundBlockExpression(indexSyntax, statements.ToImmutable(), call)
                 return true
             }
+        }
+        // 2. Exact CLR `this[Range]` (with ambiguity detection).
+        if TryResolveConstrainedExactClrIndexer(
+            clrConstraints,
+            target,
+            typeof(Range),
+            requireGetter: true,
+            out var rangeSym,
+            out var rangeIndexer,
+            out var rangeAmbiguous
+        ) {
+            let elementType = MemberLookup.GetClrPropertyTypeSymbol(rangeSym!!, rangeIndexer!!)
+            let declaringOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(rangeSym!!, rangeIndexer!!)
+            let convertedIdx = BindClrIndexerArguments(
+                rangeSym!!,
+                rangeIndexer!!,
+                ImmutableArray.Create(rangeValue),
+                indexLocation,
+                singleIndexSyntax: indexSyntax as ExpressionSyntax
+            )
+            result = ConversionClassifier.AutoDereferenceRefReturn(
+                BoundClrIndexExpression(nil, target, rangeIndexer!!, convertedIdx, elementType, tp, declaringOwner)
+            )
+            return true
+        }
+        if rangeAmbiguous {
+            Diagnostics.ReportAmbiguousOverloadResolution(indexLocation, "this[]")
+            result = BoundErrorExpression.WithFailedOperands(target, rangeValue)
+            return true
+        }
+        // 3. `Length`/`Count` + `Slice(int32, int32)` across CLR constraints (including split interfaces).
+        if TryResolveConstrainedClrLength(clrConstraints, target, out var lenSym, out var lengthMember) &&
+            TryResolveConstrainedClrSliceMethod(clrConstraints, out var sliceSym, out var sliceMethod) {
+            let boundLengthMember = lengthMember
+            let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+            let lengthOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(lenSym, boundLengthMember)
+            let (srcRef, startRef, lenRef) = BuildRangeValueBounds(
+                target,
+                rangeValue,
+                (src BoundExpression) -> BoundClrPropertyAccessExpression(
+                    nil,
+                    src,
+                    boundLengthMember,
+                    TypeSymbol.Int32,
+                    constrainedReceiverTypeParameter: tp,
+                    constrainedInterfaceType: lengthOwner
+                ),
+                statements
+            )
+            let returnType = MemberLookup.GetClrMethodReturnTypeSymbol(sliceSym, sliceMethod)
+            let sliceOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(sliceSym, sliceMethod)
+            let call = BoundImportedInstanceCallExpression(
+                indexSyntax,
+                srcRef,
+                sliceMethod,
+                returnType,
+                ImmutableArray.Create[BoundExpression](startRef, lenRef),
+                constrainedReceiverTypeParameter: tp,
+                constrainedInterfaceType: sliceOwner
+            )
+            result = BoundBlockExpression(indexSyntax, statements.ToImmutable(), call)
+            return true
         }
         return false
     }
@@ -7779,8 +8236,12 @@ internal partial class ExpressionBinder {
             }
         )
         if clrType != nil {
-            if TryFindRangeIndexer(clrType, out var rangeIndexer) {
+            if TryFindRangeIndexer(clrType, out var rangeIndexer, out var rangeIndexerAmbiguous) {
                 return BindRangeIndexerSlice(target, $range, rangeIndexer)
+            }
+            if rangeIndexerAmbiguous {
+                Diagnostics.ReportAmbiguousOverloadResolution($range.Location, "this[]")
+                return BoundErrorExpression($range)
             }
             if TryFindSliceShape(clrType, out var lengthMember, out var sliceMethod) {
                 return BindSpanLikeSlice(target, $range, lengthMember, sliceMethod)
@@ -8149,9 +8610,16 @@ internal partial class ExpressionBinder {
             }
         )
         if clrType != nil {
-            if TryFindRangeIndexer(clrType, out var rangeIndexer) {
+            if TryFindRangeIndexer(clrType, out var rangeIndexer, out var rangeValIndexerAmbiguous) {
                 let resultType = MemberLookup.GetClrPropertyTypeSymbol(target.Type, rangeIndexer)
                 return BoundClrIndexExpression(nil, target, rangeIndexer, ImmutableArray.Create(rangeValue), resultType)
+            }
+            if rangeValIndexerAmbiguous {
+                Diagnostics.ReportAmbiguousOverloadResolution(
+                    indexSyntax?.Location ?? rangeValue.Syntax?.Location ?? targetLocation,
+                    "this[]"
+                )
+                return BoundErrorExpression.WithFailedOperands(target, rangeValue)
             }
             if TryFindSliceShape(clrType, out var lengthMember, out var sliceMethod) {
                 let statements = ImmutableArray.CreateBuilder[BoundStatement]()
@@ -10355,35 +10823,104 @@ internal partial class ExpressionBinder {
             return type?.ClrType != nil && type.ClrType.IsSameAs(typeof(Range))
         }
 
-        private func TryFindRangeIndexer(clrType Type, @NotNullWhen(true) out indexer PropertyInfo?) bool {
-            for candidateType in MemberLookup.EnumerateSelfAndInterfaces(clrType) {
-                for property in candidateType.GetProperties(BindingFlags.Public | BindingFlags.Instance) {
-                    let indexParams = property.GetIndexParameters()
-                    if indexParams.Length == 1 && indexParams[0].ParameterType.IsSameAs(typeof(Range)) {
-                        indexer = property
-                        return true
+        private func EnumerateNativeShapeTypes(clrType Type) IEnumerable[Type] {
+            if clrType.IsInterface {
+                return MemberLookup.EnumerateSelfAndInterfaces(clrType)
+            }
+            return List[Type]{clrType}
+        }
+
+        private func TryResolveExactClrIndexerCandidates(
+            candidates List[(Symbol TypeSymbol, Property PropertyInfo)],
+            out winner(Symbol TypeSymbol, Property PropertyInfo),
+            out ambiguous bool
+        ) bool {
+            winner = default((Symbol TypeSymbol, Property PropertyInfo))
+            ambiguous = false
+            if candidates.Count == 0 {
+                return false
+            }
+            let distinct = List[(Symbol TypeSymbol, Property PropertyInfo)]()
+            for candidate in candidates {
+                var seen = false
+                for existing in distinct {
+                    if object.ReferenceEquals(existing.Property.Module, candidate.Property.Module) &&
+                        existing.Property.MetadataToken == candidate.Property.MetadataToken &&
+                        ClrTypeUtilities.AreSame(existing.Property.DeclaringType, candidate.Property.DeclaringType) {
+                        seen = true
+                        break
                     }
                 }
+                if !seen {
+                    distinct.Add(candidate)
+                }
             }
-            indexer = nil
+            let remaining = List[(Symbol TypeSymbol, Property PropertyInfo)]()
+            for candidate in distinct {
+                var hidden = false
+                let candDecl = candidate.Property.DeclaringType
+                if candDecl != nil {
+                    for other in distinct {
+                        let otherDecl = other.Property.DeclaringType
+                        if otherDecl != nil && !ClrTypeUtilities.AreSame(candDecl, otherDecl) &&
+                            ClrTypeUtilities.IsAssignableByName(candDecl, otherDecl) {
+                            hidden = true
+                            break
+                        }
+                    }
+                }
+                if !hidden {
+                    remaining.Add(candidate)
+                }
+            }
+            if remaining.Count == 1 {
+                winner = remaining[0]
+                return true
+            }
+            if remaining.Count > 1 {
+                ambiguous = true
+            }
             return false
         }
 
-        // Issue #1022: a type that exposes a `this[System.Index]` indexer can serve
-        // a from-end index directly (the indexer resolves `^n` at runtime).
-        private func TryFindIndexIndexer(clrType Type, @NotNullWhen(true) out indexer PropertyInfo?) bool {
-            for candidateType in MemberLookup.EnumerateSelfAndInterfaces(clrType) {
+        private func TryFindExactClrIndexer(
+            clrType Type,
+            expectedParamClrType Type,
+            @NotNullWhen(true) out indexer PropertyInfo?,
+            out ambiguous bool
+        ) bool {
+            indexer = nil
+            ambiguous = false
+            let placeholderSym = TypeSymbol.Object
+            let candidates = List[(Symbol TypeSymbol, Property PropertyInfo)]()
+            for candidateType in EnumerateNativeShapeTypes(clrType) {
                 for property in candidateType.GetProperties(BindingFlags.Public | BindingFlags.Instance) {
                     let indexParams = property.GetIndexParameters()
-                    if indexParams.Length == 1 && indexParams[0].ParameterType.IsSameAs(typeof(Index)) {
-                        indexer = property
-                        return true
+                    if indexParams.Length == 1 && indexParams[0].ParameterType.IsSameAs(expectedParamClrType) {
+                        candidates.Add((placeholderSym, property))
                     }
                 }
             }
-            indexer = nil
+            if TryResolveExactClrIndexerCandidates(candidates, out var winner, out ambiguous) {
+                indexer = winner.Property
+                return true
+            }
             return false
         }
+
+        private func TryFindRangeIndexer(
+            clrType Type,
+            @NotNullWhen(true) out indexer PropertyInfo?,
+            out ambiguous bool
+        ) bool -> TryFindExactClrIndexer(clrType, typeof(Range), out indexer, out ambiguous)
+
+        // Issue #1022: a type that exposes a `this[System.Index]` indexer can serve
+        // a from-end index directly (the indexer resolves `^n` at runtime).
+        private func TryFindIndexIndexer(
+            clrType Type,
+            @NotNullWhen(true) out indexer PropertyInfo?,
+            out ambiguous bool
+        ) bool -> TryFindExactClrIndexer(clrType, typeof(Index), out indexer, out ambiguous)
 
         // Issue #1022: a type with an `int Length`/`int Count` property and a
         // `this[int]` indexer (string, List<T>, span-like) can serve a from-end
@@ -10396,7 +10933,7 @@ internal partial class ExpressionBinder {
             lengthMember = nil
             intIndexer = nil
             var lengthProp PropertyInfo? = nil
-            for candidateType in MemberLookup.EnumerateSelfAndInterfaces(clrType) {
+            for candidateType in EnumerateNativeShapeTypes(clrType) {
                 lengthProp = candidateType.GetProperty("Length", BindingFlags.Public | BindingFlags.Instance)
                 if lengthProp != nil && lengthProp.PropertyType.IsSameAs(typeof(int32)) {
                     break
@@ -10410,7 +10947,7 @@ internal partial class ExpressionBinder {
             if lengthProp == nil {
                 return false
             }
-            for candidateType in MemberLookup.EnumerateSelfAndInterfaces(clrType) {
+            for candidateType in EnumerateNativeShapeTypes(clrType) {
                 for property in candidateType.GetProperties(BindingFlags.Public | BindingFlags.Instance) {
                     let indexParams = property.GetIndexParameters()
                     if indexParams.Length == 1 && indexParams[0].ParameterType.IsSameAs(typeof(int32)) {
@@ -10431,7 +10968,7 @@ internal partial class ExpressionBinder {
             lengthMember = nil
             sliceMethod = nil
             var lengthProp PropertyInfo? = nil
-            for candidateType in MemberLookup.EnumerateSelfAndInterfaces(clrType) {
+            for candidateType in EnumerateNativeShapeTypes(clrType) {
                 lengthProp = candidateType.GetProperty("Length", BindingFlags.Public | BindingFlags.Instance)
                 if lengthProp != nil && lengthProp.PropertyType.IsSameAs(typeof(int32)) {
                     break
@@ -10453,7 +10990,7 @@ internal partial class ExpressionBinder {
             // throw "Type must be a type provided by the MetadataLoadContext" and
             // crash the compiler (GS9998). IsSameAs works across both contexts.
             var slice MethodInfo? = nil
-            for candidateType in MemberLookup.EnumerateSelfAndInterfaces(clrType) {
+            for candidateType in EnumerateNativeShapeTypes(clrType) {
                 for candidate in candidateType.GetMethods(BindingFlags.Public | BindingFlags.Instance) {
                     if candidate.Name != "Slice" {
                         continue

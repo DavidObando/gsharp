@@ -4971,6 +4971,390 @@ func Main() {
         }
     }
 
+    @Fact
+    func Issue6388_R13_ExactSourceIndex_CountedCapture_PrivateLen_SourceCountedWrite_AndExplicitIface_ExecuteAndVerify() {
+        let dir = CreateWorkDir("r13_idx_shapes")
+        try {
+            let libSrc = `#nullable enable
+using System;
+
+namespace ExtR13Shapes;
+
+public interface IExplicitIdx13
+{
+    int this[Index i] { get; }
+}
+
+public class ExplicitIdxClass13 : IExplicitIdx13
+{
+    public int this[object key] => 400;
+    int IExplicitIdx13.this[Index i] => 999;
+}
+
+public class ClrCountedSwap13
+{
+    public int Tag;
+    public int Length => 3;
+    public int this[int i] => Tag + i;
+}
+
+public interface IHasLen13
+{
+    int Length { get; }
+}
+
+public interface IHasIntIdx13
+{
+    int this[int i] { get; set; }
+}
+
+public interface IHasSlice13
+{
+    int Slice(int start, int length);
+}
+
+public class SplitImpl13 : IHasLen13, IHasIntIdx13, IHasSlice13
+{
+    private readonly int[] _data = { 10, 20, 30 };
+    public int Length => _data.Length;
+    public int this[int i]
+    {
+        get => _data[i];
+        set => _data[i] = value;
+    }
+    public int Slice(int start, int length) => start * 100 + length;
+}
+
+public class FormattableCompound13
+{
+    public int Stored = 10;
+    public string LastKey = "";
+    public int this[FormattableString fs]
+    {
+        get
+        {
+            LastKey = fs.Format;
+            return Stored;
+        }
+        set
+        {
+            LastKey = fs.Format;
+            Stored = value;
+        }
+    }
+}
+
+public interface IClosedLeafBox13<A, B> { }
+public class ClosedLeafNonNull13 : IClosedLeafBox13<string, int> { }
+public class ClosedLeafNullable13 : IClosedLeafBox13<string?, int> { }
+
+public static class ClosedLeafStaticExt13
+{
+    extension<E>(System.Collections.Generic.List<E>)
+    {
+        public static string PickClosedLeaf<T, U>(T box, Func<int, U> map)
+            where T : IClosedLeafBox13<string?, U>
+            => "nullable:" + map(42);
+
+        public static string PickClosedLeaf<U>(object box, Func<string, U> map)
+            => "fallback:" + map("abcd");
+    }
+}
+
+public static class ObjectIndexRangeExt13
+{
+    public static int ExtHits;
+
+    extension(object o)
+    {
+        public int this[Index idx]
+        {
+            get { ExtHits++; return 700 + idx.Value; }
+            set { ExtHits++; }
+        }
+
+        public int this[Range r]
+        {
+            get { ExtHits++; return 800 + r.Start.Value; }
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR13Shapes", libSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            let okSrc = `package main
+
+import System
+import System.Collections.Generic
+import ExtR13Shapes
+
+class ExactAndCountedSrc13 {
+    public prop Length int32 { get { return 3 } }
+    public prop this[i int32] int32 { get { return 100 + i } }
+    public prop this[idx Index] int32 { get { return 200 + idx.Value } }
+    public prop this[r Range] int32 { get { return 300 + r.Start.Value } }
+}
+
+interface ISrcCountedSwap13 {
+    prop Length int32 { get }
+    prop this[i int32] int32 { get }
+}
+
+class SrcCountedSwap13 : ISrcCountedSwap13 {
+    public var Tag int32
+    public prop Length int32 { get { return 3 } }
+    public prop this[i int32] int32 { get { return this.Tag + i } }
+}
+
+struct MutatingCountedStruct13 : ISrcCountedSwap13 {
+    public var Reads int32
+    public prop Length int32 {
+        get {
+            this.Reads += 1
+            return 3
+        }
+    }
+    public prop this[i int32] int32 {
+        get {
+            this.Reads += 10
+            return this.Reads + i
+        }
+    }
+}
+
+class PrivateLenSrc13 {
+    private prop Length int32 { get { return 3 } }
+    public prop this[i int32] int32 { get { return 500 + i } }
+}
+
+interface ISrcCountedWrite13 {
+    prop Length int32 { get }
+    prop this[i int32] int32 { get set }
+}
+
+class SrcCountedWrite13 : ISrcCountedWrite13 {
+    private let items[]int32 = []int32{1, 2, 30}
+    public prop Length int32 { get { return 3 } }
+    public prop this[i int32] int32 {
+        get { return this.items[i] }
+        set { this.items[i] = value }
+    }
+}
+
+interface ISplitIdx13 : IHasLen13, IHasIntIdx13 { }
+interface ISplitSlice13 : IHasLen13, IHasSlice13 { }
+
+class SourceSplit13 : ISplitIdx13, ISplitSlice13 {
+    private let inner SplitImpl13 = SplitImpl13()
+    public prop Length int32 { get { return this.inner.Length } }
+    public prop this[i int32] int32 {
+        get { return this.inner[i] }
+        set { this.inner[i] = value }
+    }
+    public func Slice(start int32, length int32) int32 -> this.inner.Slice(start, length)
+}
+
+func ReadExactSrcIdx[T ExactAndCountedSrc13](x T) int32 -> x[^1]
+func ReadExactSrcRng[T ExactAndCountedSrc13](x T) int32 -> x[1..2]
+
+func SwapAndReturnIndex[T](ref slot T, repl T) Index {
+    slot = repl
+    return ^1
+}
+
+func ReadClrCountedSwap[T ClrCountedSwap13](ref slot T, repl T) int32 -> slot[SwapAndReturnIndex(ref slot, repl)]
+func ReadSrcCountedSwap[T SrcCountedSwap13](ref slot T, repl T) int32 -> slot[SwapAndReturnIndex(ref slot, repl)]
+func ReadIfaceCountedSwap[T ISrcCountedSwap13](ref slot T, repl T) int32 -> slot[SwapAndReturnIndex(ref slot, repl)]
+func ReadIfaceCountedMut[T ISrcCountedSwap13](ref slot T) int32 -> slot[^1]
+func ReadPrivLen[T PrivateLenSrc13](x T) int32 -> x[^1]
+func WriteSrcCounted[T ISrcCountedWrite13](x T, v int32) {
+    x[^1] = v
+    x[^1] += 5
+}
+func ReadExplicitClass[T ExplicitIdxClass13](x T) int32 -> x[^1]
+func UseSplitIdx[T ISplitIdx13](x T) int32 {
+    let before = x[^1]
+    x[^1] = 77
+    return before * 100 + x[^1]
+}
+func UseSplitSlice[T ISplitSlice13](x T) int32 -> x[1..3]
+
+class KeyCounter13 {
+    public var Calls int32
+    public func Next() int32 {
+        this.Calls += 1
+        return this.Calls
+    }
+}
+
+func Main() {
+    let ec = ExactAndCountedSrc13()
+    Console.WriteLine("exact:" + ReadExactSrcIdx(ec).ToString() + ":" + ReadExactSrcRng(ec).ToString())
+
+    var c1 = ClrCountedSwap13{Tag: 10}
+    let c2 = ClrCountedSwap13{Tag: 90}
+    let rClr = ReadClrCountedSwap(ref c1, c2)
+    var s1 = SrcCountedSwap13{Tag: 20}
+    let s2 = SrcCountedSwap13{Tag: 80}
+    let rSrc = ReadSrcCountedSwap(ref s1, s2)
+    var i1 = SrcCountedSwap13{Tag: 30}
+    let i2 = SrcCountedSwap13{Tag: 70}
+    let rIfaceCls = ReadIfaceCountedSwap(ref i1, i2)
+    var ms = MutatingCountedStruct13{Reads: 0}
+    let rIfaceStr = ReadIfaceCountedMut(ref ms)
+    Console.WriteLine("swap:" + rClr.ToString() + ":" + rSrc.ToString() + ":" + rIfaceCls.ToString() + ":" + rIfaceStr.ToString() + ":" + ms.Reads.ToString())
+
+    let sw = SrcCountedWrite13()
+    WriteSrcCounted(sw, 40)
+    Console.WriteLine("srcw:" + sw[2].ToString())
+
+    let ex = ExplicitIdxClass13()
+    Console.WriteLine("expl:" + ex[^1].ToString() + ":" + ReadExplicitClass(ex).ToString())
+
+    let sp = SourceSplit13()
+    Console.WriteLine("split:" + UseSplitIdx(sp).ToString() + ":" + UseSplitSlice(sp).ToString())
+    Console.WriteLine("hits0:" + ObjectIndexRangeExt13.ExtHits.ToString())
+
+    // Private Length cannot be called from unrelated generic function; falls back to extension.
+    let pl = PrivateLenSrc13()
+    Console.WriteLine("priv:" + ReadPrivLen(pl).ToString() + ":" + ObjectIndexRangeExt13.ExtHits.ToString())
+
+    // Compound assignment on FormattableString indexer must evaluate Next() once.
+    let kc = KeyCounter13()
+    let fc = FormattableCompound13()
+    fc["k=${kc.Next()}"] += 7
+    Console.WriteLine("fmt:" + fc.Stored.ToString() + ":" + kc.Calls.ToString())
+
+    // Closed invariant nullable leaf IClosedLeafBox13<string?, U> must reject ClosedLeafNonNull13 while U is open.
+    Console.WriteLine("leaf:" + List[int32].PickClosedLeaf(ClosedLeafNonNull13(), (s) -> s.Length))
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(
+                File.Exists(appPath),
+                "R13 indexer shapes, receiver capture, private length, and FormattableString compound must compile:\n" +
+                    log
+            )
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{
+                    "exact:201:301",
+                    "swap:12:22:32:13:11",
+                    "srcw:45",
+                    "expl:400:400",
+                    "split:3077:102",
+                    "hits0:0",
+                    "priv:701:1",
+                    "fmt:17:1",
+                    "leaf:fallback:4"
+                },
+                NonEmptyLines(output)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R13_AmbiguousInheritedIndexAndRangeInterfaces_AndPrivateLength_ReportDiagnostics() {
+        let dir = CreateWorkDir("r13_ambig_priv")
+        try {
+            let libSrc = `#nullable enable
+using System;
+
+namespace ExtR13Ambig;
+
+public interface IAmbigA13
+{
+    int this[Index i] { get; }
+    int this[Range r] { get; }
+}
+
+public interface IAmbigB13
+{
+    int this[Index i] { get; }
+    int this[Range r] { get; }
+}
+
+public interface IAmbigAB13 : IAmbigA13, IAmbigB13 { }
+
+public interface IAmbigLen13 { int Length { get; } }
+public interface IAmbigIntA13 { int this[int i] { get; set; } }
+public interface IAmbigIntB13 { int this[int i] { get; set; } }
+public interface IAmbigCountedAB13 : IAmbigLen13, IAmbigIntA13, IAmbigIntB13 { }
+`
+            let libPath = CompileCSharp(dir, "ExtR13Ambig", libSrc, nullable: true)
+
+            let ambigDirectIdxSrc = `package main
+import System
+import ExtR13Ambig
+func Read(x IAmbigAB13) int32 -> x[^1]
+func main() { }
+`
+            let out1 = Path.Combine(dir, "A1.dll")
+            let log1 = Compile(dir, "A1.gs", ambigDirectIdxSrc, out1, "/target:exe", "/reference:" + libPath)
+            Assert.False(File.Exists(out1), "Ambiguous concrete interface this[Index] must fail:\n" + log1)
+            Assert.Contains("GS0266", log1, StringComparison.Ordinal)
+
+            let ambigDirectRngSrc = `package main
+import System
+import ExtR13Ambig
+func Read(x IAmbigAB13) int32 -> x[1..2]
+func main() { }
+`
+            let out2 = Path.Combine(dir, "A2.dll")
+            let log2 = Compile(dir, "A2.gs", ambigDirectRngSrc, out2, "/target:exe", "/reference:" + libPath)
+            Assert.False(File.Exists(out2), "Ambiguous concrete interface this[Range] must fail:\n" + log2)
+            Assert.Contains("GS0266", log2, StringComparison.Ordinal)
+
+            let ambigConstrainedSrc = `package main
+import System
+import ExtR13Ambig
+func ReadIdx[T IAmbigAB13](x T) int32 -> x[^1]
+func ReadRng[T IAmbigAB13](x T) int32 -> x[1..2]
+func main() { }
+`
+            let out3 = Path.Combine(dir, "A3.dll")
+            let log3 = Compile(dir, "A3.gs", ambigConstrainedSrc, out3, "/target:exe", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(out3),
+                "Ambiguous constrained interface this[Index]/this[Range] must fail:\n" + log3
+            )
+            Assert.Contains("GS0266", log3, StringComparison.Ordinal)
+
+            let privLenNoExtSrc = `package main
+import System
+class PrivateLenOnly13 {
+    private prop Length int32 { get { return 3 } }
+    public prop this[i int32] int32 { get { return i } }
+}
+func ReadPriv[T PrivateLenOnly13](x T) int32 -> x[^1]
+func main() { }
+`
+            let out4 = Path.Combine(dir, "A4.dll")
+            let log4 = Compile(dir, "A4.gs", privLenNoExtSrc, out4, "/target:exe")
+            Assert.False(File.Exists(out4), "Inaccessible private Length must not bind counted Index read:\n" + log4)
+            Assert.DoesNotContain("GS9998", log4, StringComparison.Ordinal)
+
+            let ambigCountedSrc = `package main
+import System
+import ExtR13Ambig
+func ReadCounted[T IAmbigCountedAB13](x T) int32 -> x[^1]
+func WriteCounted[T IAmbigCountedAB13](x T, v int32) { x[^1] = v }
+func main() { }
+`
+            let out5 = Path.Combine(dir, "A5.dll")
+            let log5 = Compile(dir, "A5.gs", ambigCountedSrc, out5, "/target:exe", "/reference:" + libPath)
+            Assert.False(File.Exists(out5), "Ambiguous constrained split counted this[int] must fail:\n" + log5)
+            Assert.Contains("GS0266", log5, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()
