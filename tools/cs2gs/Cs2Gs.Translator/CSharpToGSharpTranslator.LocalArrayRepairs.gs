@@ -1478,7 +1478,11 @@ partial class CSharpToGSharpTranslator {
                 .GetNullableContext(argument.SpanStart)
                 .HasFlag(NullableContext.AnnotationsEnabled) ||
                 targetType is not INamedTypeSymbol{IsReferenceType: true, IsGenericType: true} targetNamed ||
-                ContainsTypeParameter(targetNamed) {
+                ContainsTypeParameter(targetNamed) ||
+                CSharpToGSharpTranslator.TypeContainsRecognizedManagedReferenceConsumer(
+                targetNamed,
+                this.context.Compilation
+            ) {
                 return false
             }
             let unwrapped = Unparenthesize(argument.Expression)

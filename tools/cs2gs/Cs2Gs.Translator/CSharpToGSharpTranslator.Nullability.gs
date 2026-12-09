@@ -3522,7 +3522,8 @@ partial class CSharpToGSharpTranslator {
                         ownerCompilation,
                         NormalizePositionalRecordProperty(targetSymbol),
                         this.context.RepositoryCompilations ?? this.context.SiblingCompilations,
-                        includeAllCompilations: IsStoredMemberNullabilitySymbol(targetSymbol),
+                        includeAllCompilations: this.context.RepositoryCompilations != nil &&
+                            IsStoredMemberNullabilitySymbol(targetSymbol),
                         sharedDocumentPaths: this.GetRepositorySharedDocumentPaths()
                     ) {
                         return false
@@ -3539,7 +3540,11 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return directOwner
             }
-            let assembly = symbol as IAssemblySymbol ?? symbol.ContainingAssembly
+            let assembly IAssemblySymbol? = if symbol is IAssemblySymbol asm {
+                asm
+            } else {
+                symbol.ContainingAssembly
+            }
             if assembly == nil || SymbolEqualityComparer.Default.Equals(assembly, this.context.Compilation.Assembly) {
                 return nil
             }

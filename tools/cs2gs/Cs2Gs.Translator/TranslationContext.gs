@@ -339,7 +339,11 @@ class TranslationContext {
     }
 
     internal func SourceCompilation(symbol ISymbol) CSharpCompilation? {
-        let assembly = symbol as IAssemblySymbol ?? symbol.ContainingAssembly
+        let assembly IAssemblySymbol? = if symbol is IAssemblySymbol asm {
+            asm
+        } else {
+            symbol.ContainingAssembly
+        }
         if assembly != nil && SymbolEqualityComparer.Default.Equals(assembly, this.Compilation.Assembly) {
             return this.Compilation
         }

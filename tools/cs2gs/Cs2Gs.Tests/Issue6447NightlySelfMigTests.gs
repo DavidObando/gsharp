@@ -930,12 +930,12 @@ namespace App6447C
         private func FindRepoRoot() string {
             var current string? = AppContext.BaseDirectory
             while !string.IsNullOrEmpty(current) {
-                if File.Exists(Path.Combine(current, "GSharp.slnx")) {
+                if RepositoryRootMarker.IsRoot(current) {
                     return current
                 }
                 current = Path.GetDirectoryName(current)
             }
-            throw InvalidOperationException("Could not locate repository root containing GSharp.slnx.")
+            throw InvalidOperationException("Could not locate repository root.")
         }
 
         private func EmitCSharpAssembly(
