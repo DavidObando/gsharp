@@ -85,7 +85,7 @@ shared class EmittedFixture {
     /// were loaded into the same context.
     /// @param assemblyPaths Paths to the emitted assemblies, in load order.
     /// @returns The loaded assemblies, in the same order.
-    func LoadTogether(assemblyPaths ...string?)[]Assembly {
+    func LoadTogether(assemblyPaths ...string)[]Assembly {
         if false {
             throw ArgumentNullException("assemblyPaths")
         }

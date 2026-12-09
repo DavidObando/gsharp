@@ -70,7 +70,7 @@ public func VectorArrayLengthControl4313(value []int32) int32 {
 public func ValueTypePropertyControl4313(value DateTime) int32 -> value.Day
 public func RectangularIndexControl4313(value [,]int32) int32 -> value[0, 0]`
 
-        private func Invoke(assembly Assembly, methodName string, arguments ...object) object -> GetMethod(
+        private func Invoke(assembly Assembly, methodName string, arguments ...object?) object -> GetMethod(
             assembly,
             methodName
         ).Invoke(nil, arguments)!!

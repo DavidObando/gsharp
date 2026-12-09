@@ -59,13 +59,13 @@ class Issue4731InheritedClrInterfaceConversionTests {
             contextSymbol = NullableTypeSymbol.Get(contextSymbol)
         }
         let arguments = switch symbolicArguments {
-            case "absent": default(ImmutableArray[TypeSymbol])
-            case "present" or "present-nullable": ImmutableArray.Create[TypeSymbol](TypeSymbol.String, contextSymbol)
-            case "null-slot": ImmutableArray.Create[TypeSymbol](TypeSymbol.String, default(TypeSymbol))
-            case "error-slot": ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Error)
-            case "short-vector": ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
-            case "missing-unrelated-slot" or "missing-unrelated-slot-nullable": ImmutableArray.Create[TypeSymbol](
-                default(TypeSymbol),
+            case "absent": default(ImmutableArray[TypeSymbol?])
+            case "present" or "present-nullable": ImmutableArray.Create[TypeSymbol?](TypeSymbol.String, contextSymbol)
+            case "null-slot": ImmutableArray.Create[TypeSymbol?](TypeSymbol.String, default(TypeSymbol?))
+            case "error-slot": ImmutableArray.Create[TypeSymbol?](TypeSymbol.String, TypeSymbol.Error)
+            case "short-vector": ImmutableArray.Create[TypeSymbol?](TypeSymbol.String)
+            case "missing-unrelated-slot" or "missing-unrelated-slot-nullable": ImmutableArray.Create[TypeSymbol?](
+                default(TypeSymbol?),
                 contextSymbol
             )
             default: throw ArgumentOutOfRangeException("symbolicArguments")

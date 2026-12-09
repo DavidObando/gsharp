@@ -36,7 +36,7 @@ class Counter {
         // No handler subscribed: the backing delegate field is null, so raising
         // must be a no-op rather than throwing a NullReferenceException.
         let raise = counterType.GetMethod("Raise")!!
-        let ex = Record.Exception(() -> raise.Invoke(instance, []object{5}))
+        let ex = Record.Exception(() -> raise.Invoke(instance, []object? {5}))
         Assert.Null(ex)
     }
 
@@ -57,7 +57,7 @@ class Counter {
             total += n
         }
         ev.AddEventHandler(instance, handler)
-        counterType.GetMethod("Raise")!!.Invoke(instance, []object{7})
+        counterType.GetMethod("Raise")!!.Invoke(instance, []object? {7})
         Assert.Equal(7, total)
     }
 
@@ -78,7 +78,7 @@ class Counter {
             total += n
         }
         ev.AddEventHandler(instance, handler)
-        counterType.GetMethod("RaiseQualified")!!.Invoke(instance, []object{3})
+        counterType.GetMethod("RaiseQualified")!!.Invoke(instance, []object? {3})
         Assert.Equal(3, total)
     }
 
@@ -120,7 +120,7 @@ class Emitter {
             seenStr = s
         }
         ev.AddEventHandler(instance, handler)
-        emitterType.GetMethod("Fire")!!.Invoke(instance, []object{42, "hi"})
+        emitterType.GetMethod("Fire")!!.Invoke(instance, []object? {42, "hi"})
         Assert.Equal(42, seenInt)
         Assert.Equal("hi", seenStr)
     }

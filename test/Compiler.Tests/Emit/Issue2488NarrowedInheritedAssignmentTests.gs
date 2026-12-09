@@ -375,9 +375,9 @@ stderr:
             entryPoint.Invoke(
                 nil,
                 if entryPoint.GetParameters().Length == 0 {
-                    default([]?object)
+                    default([]?object?)
                 } else {
-                    []object{Array.Empty[string]()}
+                    []object? {Array.Empty[string]()}
                 }
             )
         }

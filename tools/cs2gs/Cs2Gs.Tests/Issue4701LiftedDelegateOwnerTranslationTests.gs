@@ -455,7 +455,7 @@ namespace Issue4759.External
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics))
         let original = EmittedFixture.Load(native.ToArray())
         let originalOwner = original.GetType("Issue4759.Owner")!!
-        Assert.Equal(42, originalOwner.GetMethod("Run")!!.Invoke(nil, []object{7}))
+        Assert.Equal(42, originalOwner.GetMethod("Run")!!.Invoke(nil, []object? {7}))
         let unit = Translate(project)
         AssertCompiled(
             unit,
@@ -521,7 +521,7 @@ namespace Issue4759.External
                 Assert.Equal(protectedOpen, protectedClosed.GetGenericTypeDefinition())
                 Assert.Equal(protectedBox, Assert.Single(protectedClosed.GetGenericArguments()))
                 Assert.Equal(internalProtectedBox, Assert.Single(internalProtectedClosed.GetGenericArguments()))
-                Assert.Equal(42, owner.GetMethod("Run")!!.Invoke(nil, []object{7}))
+                Assert.Equal(42, owner.GetMethod("Run")!!.Invoke(nil, []object? {7}))
                 let namedAssemblyPath = Path.Combine(Path.GetDirectoryName(assemblyPath)!!, "Issue4759.dll")
                 File.Copy(assemblyPath, namedAssemblyPath, overwrite: true)
                 let consumerCompilation = CSharpCompilation.Create(
@@ -541,7 +541,7 @@ namespace Issue4759.External
                     loadedAssemblies[1].GetTypes(),
                     (type Type) -> type.FullName == "Issue4759.External.ExternalDerived"
                 )
-                Assert.Equal(20, externalDerived.GetMethod("ReadFromDerived")!!.Invoke(nil, []object{7}))
+                Assert.Equal(20, externalDerived.GetMethod("ReadFromDerived")!!.Invoke(nil, []object? {7}))
             }
         )
     }
@@ -646,8 +646,8 @@ namespace Issue4701
             typeof(CSharpToGSharpTranslator).GetMethods(BindingFlags.NonPublic | BindingFlags.Static),
             (method MethodInfo) -> method.Name == "NamesPrivateNestedType" && method.GetParameters().Length == 2
         )
-        Assert.Equal(false, exposure.Invoke(nil, []object{sourceDelegate, sourceOwner!!}))
-        Assert.Equal(true, exposure.Invoke(nil, []object{importedDelegate, importedOwner!!}))
+        Assert.Equal(false, exposure.Invoke(nil, []object? {sourceDelegate, sourceOwner!!}))
+        Assert.Equal(true, exposure.Invoke(nil, []object? {importedDelegate, importedOwner!!}))
     }
 
     shared {

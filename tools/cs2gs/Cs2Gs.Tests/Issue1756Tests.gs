@@ -101,7 +101,7 @@ open class Issue1756Tests {
         let nextValue MethodInfo? = typeof(Program).GetMethod("NextValue", BindingFlags.NonPublic | BindingFlags.Static)
         Assert.NotNull(nextValue)
         let args = []string{"--gsc"}
-        let parameters[]object = []object{args, 0, "--gsc"}
+        let parameters[]object? = []object? {args, 0, "--gsc"}
         let wrapper = Assert.Throws[TargetInvocationException](
             func () object? {
                 return nextValue!!.Invoke(nil, parameters)

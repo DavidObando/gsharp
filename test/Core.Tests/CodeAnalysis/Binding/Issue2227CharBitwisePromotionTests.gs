@@ -166,8 +166,8 @@ func constantTimeCompare(a string, b string) int32 {
                 BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
             )
             Assert.NotNull(constantTimeCompare)
-            let equal object? = constantTimeCompare!!.Invoke(nil, []object{"abcd", "abcd"})
-            let differing object? = constantTimeCompare!!.Invoke(nil, []object{"abcd", "abcE"})
+            let equal object? = constantTimeCompare!!.Invoke(nil, []object? {"abcd", "abcd"})
+            let differing object? = constantTimeCompare!!.Invoke(nil, []object? {"abcd", "abcE"})
             Assert.Equal(0, equal)
             Assert.Equal('d' ^ 'E', differing)
         } finally {

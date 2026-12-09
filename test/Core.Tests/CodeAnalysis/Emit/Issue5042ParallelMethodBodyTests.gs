@@ -66,7 +66,7 @@ func LambdaHost() int32 {
             let assembly = EmittedFixture.Load(pe.ToArray())
             let type = assembly.GetType("ParallelEmit.<Program>", throwOnError: true)!!
             const flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
-            Assert.Equal(6055, type.GetMethod("F63", flags)!!.Invoke(nil, []object{7}))
+            Assert.Equal(6055, type.GetMethod("F63", flags)!!.Invoke(nil, []object? {7}))
             Assert.Equal(9, type.GetMethod("LambdaHost", flags)!!.Invoke(nil, nil))
         }
     }

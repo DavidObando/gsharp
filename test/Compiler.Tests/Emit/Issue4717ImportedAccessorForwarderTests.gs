@@ -109,9 +109,9 @@ class Issue4717ImportedAccessorForwarderTests {
         if shape == "computed" {
             Assert.Equal(3, property.GetValue(instance))
         } else if shape == "indexer" {
-            Assert.Equal(44, property.GetValue(instance, []object{3}))
-            property.SetValue(instance, 19, []object{3})
-            Assert.Equal(20, property.GetValue(instance, []object{4}))
+            Assert.Equal(44, property.GetValue(instance, []object? {3}))
+            property.SetValue(instance, 19, []object? {3})
+            Assert.Equal(20, property.GetValue(instance, []object? {4}))
         } else {
             let value = if shape == "generic" ||
                 shape == "generic-init" ||
@@ -132,10 +132,10 @@ class Issue4717ImportedAccessorForwarderTests {
                     }
                 )
             }
-            let indices[]?object = if shape == "generic-indexer" {
-                []object{"key"}
+            let indices[]?object? = if shape == "generic-indexer" {
+                []object? {"key"}
             } else {
-                default([]?object)
+                default([]?object?)
             }
             property.SetValue(instance, value, indices)
             Assert.Equal(value, property.GetValue(instance, indices))
@@ -226,10 +226,10 @@ class Leaf : ` + "$ownerName" + `, IValue { }`), "ExternalDerived", executable: 
         }
         let property = Assert.Single(iface.GetProperties())
         let instance object? = Activator.CreateInstance(leaf)
-        let indices[]?object = if shape == "overloaded-indexer" {
-            []object{3}
+        let indices[]?object? = if shape == "overloaded-indexer" {
+            []object? {3}
         } else {
-            default([]?object)
+            default([]?object?)
         }
         Assert.Equal(expected, property.GetValue(instance, indices))
         if shape == "nullable" {

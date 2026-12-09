@@ -3597,11 +3597,11 @@ partial class CSharpToGSharpTranslator {
                 // `(0, 0)` against a `(int, int)` tuple: positions bind to the
                 // always-present `Item1`/`Item2` fields regardless of any
                 // user-declared tuple element names.
-                let tupleNames = [arity]string
+                let tupleNames = [arity]string?
                 for var i = 0; i < arity; i++ {
                     tupleNames[i] = "Item" + (i + 1).ToString(CultureInfo.InvariantCulture)
                 }
-                return PositionalSlots(true, tupleNames, Array.Empty[ISymbol](), Array.Empty[string]())
+                return PositionalSlots(true, tupleNames, Array.Empty[ISymbol?](), Array.Empty[string?]())
             }
             // Roslyn has already picked the Deconstruct overload whose arity
             // matches the pattern, so only its shape is checked here.
@@ -3966,7 +3966,7 @@ partial class CSharpToGSharpTranslator {
                             .Type
                             .RankSpecifiers[0]
                             .Sizes
-                            .Select(this.TranslateRectangularInitializerDimension)
+                            .Select((size ExpressionSyntax) -> this.TranslateRectangularInitializerDimension(size)!!)
                             .ToList()
                         FlattenRectangularArrayInitializer(creation.Initializer, 0, rank, [rank]int32, leaves)
                     }
@@ -4821,7 +4821,10 @@ partial class CSharpToGSharpTranslator {
                     break
                 }
             }
-            return arguments.Arguments.Select(this.TranslateIndexArgumentWithNullForgiveness).ToList()
+            return arguments
+                .Arguments
+                .Select((a ArgumentSyntax) -> this.TranslateIndexArgumentWithNullForgiveness(a)!!)
+                .ToList()
         }
 
         /// Translates a CLR rectangular-array element access directly to native
@@ -4871,7 +4874,10 @@ partial class CSharpToGSharpTranslator {
             }
             var elements List[GExpression]? = nil
             if node.Initializer != nil {
-                elements = node.Initializer!!.Expressions.Select(this.TranslateExpression).ToList()
+                elements = node.Initializer!!
+                    .Expressions
+                    .Select((e ExpressionSyntax) -> this.TranslateExpression(e)!!)
+                    .ToList()
             }
             // An explicit initializer supplies the length; fall back to the
             // element count when no size is spelled.

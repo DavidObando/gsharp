@@ -208,7 +208,7 @@ class Bus {
         let handler() -> void = () -> {
             invoked = true
         }
-        ev.AddMethod!!.Invoke(nil, []object{handler})
+        ev.AddMethod!!.Invoke(nil, []object? {handler})
         // Read backing field and invoke
         let backingField FieldInfo? = busType.GetField("Ping", BindingFlags.NonPublic | BindingFlags.Static)
         var del Delegate? = backingField!!.GetValue(nil) as Delegate
@@ -217,7 +217,7 @@ class Bus {
         Assert.True(invoked)
         // Remove
         invoked = false
-        ev.RemoveMethod!!.Invoke(nil, []object{handler})
+        ev.RemoveMethod!!.Invoke(nil, []object? {handler})
         del = backingField!!.GetValue(nil) as Delegate
         Assert.Null(del)
     }
@@ -411,7 +411,7 @@ class Probe {
         let src = probeType.GetField("Src")!!.GetValue(probe)!!
         // Mutate the captured instance after subscription — the closure must
         // see the same object (reference semantics).
-        counterType.GetMethod("Bump")!!.Invoke(counter, Array.Empty[object]())
+        counterType.GetMethod("Bump")!!.Invoke(counter, Array.Empty[object?]())
         Assert.Equal(1, int32(counterType.GetField("Value")!!.GetValue(counter)!!))
         let backingField FieldInfo? = sourceType.GetField("Changed", BindingFlags.NonPublic | BindingFlags.Instance)
         let del Delegate? = cast[Delegate](backingField!!.GetValue(src)!!)
@@ -590,7 +590,7 @@ class Probe {
         del!!.DynamicInvoke(inner, EventArgs.Empty)
         Assert.Equal(1, int32(counterType.GetField("Value")!!.GetValue(counter)!!))
         // Detach and verify the backing delegate is now null.
-        probeType.GetMethod("Detach")!!.Invoke(probe, Array.Empty[object]())
+        probeType.GetMethod("Detach")!!.Invoke(probe, Array.Empty[object?]())
         let afterDetach Delegate? = backingField!!.GetValue(inner) as Delegate
         Assert.Null(afterDetach)
     }
@@ -715,7 +715,7 @@ class Probe {
         let del Delegate? = cast[Delegate](backingField!!.GetValue(src)!!)
         del!!.DynamicInvoke(src, EventArgs.Empty)
         Assert.Equal(1, int32(probeType.GetField("Hits")!!.GetValue(probe)!!))
-        probeType.GetMethod("Detach")!!.Invoke(probe, Array.Empty[object]())
+        probeType.GetMethod("Detach")!!.Invoke(probe, Array.Empty[object?]())
         let afterDetach Delegate? = backingField!!.GetValue(src) as Delegate
         Assert.Null(afterDetach)
     }
@@ -747,7 +747,7 @@ class Probe {
         try {
             // Best-effort detach so we don't leave a handler attached to
             // ProcessExit across the test process lifetime.
-            probeType.GetMethod("Detach")!!.Invoke(probe, Array.Empty[object]())
+            probeType.GetMethod("Detach")!!.Invoke(probe, Array.Empty[object?]())
         } catch {
             // ignored — the registration alone exercises the verifier
 

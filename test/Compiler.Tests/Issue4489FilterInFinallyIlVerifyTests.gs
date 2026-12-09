@@ -35,7 +35,7 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                 let a = program.GetMethod("A") ?? throw XunitException("A not emitted")
                 let b = program.GetMethod("B") ?? throw XunitException("B not emitted")
                 Assert.Equal("a", a.Invoke(nil, nil))
-                Assert.Equal("b!", b.Invoke(nil, []object{"b"}))
+                Assert.Equal("b!", b.Invoke(nil, []object? {"b"}))
             } finally {
                 context.Unload()
             }

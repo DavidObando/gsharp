@@ -96,7 +96,7 @@ open class Issue2852GenericUnmanagedStackAllocEmitTests {
                 let enumType = fixture.GetType("ImportedTypes.ImportedEnum") ??
                     throw InvalidOperationException("ImportedEnum type not found.")
                 let value = Enum.ToObject(enumType, 1)
-                Assert.Equal(value, probe.GetMethod("RoundTrip")!!.Invoke(nil, []object{value}))
+                Assert.Equal(value, probe.GetMethod("RoundTrip")!!.Invoke(nil, []object? {value}))
             } finally {
                 loadContext.Unload()
             }

@@ -638,7 +638,7 @@ class LspServer : IDisposable {
 
     @JsonRpcMethod("textDocument/hover", UseSingleObjectParameterDeserialization = true)
     func HoverAsync(request HoverParams, cancellationToken CancellationToken = default(CancellationToken)) Task[
-        Hover
+        Hover?
     ] -> this
         .ReadDocumentAsync(
         request.TextDocument,
@@ -765,7 +765,7 @@ class LspServer : IDisposable {
     func SignatureHelpAsync(
         request SignatureHelpParams,
         cancellationToken CancellationToken = default(CancellationToken)
-    ) Task[SignatureHelp] -> this
+    ) Task[SignatureHelp?] -> this
         .ReadDocumentAsync(
         request.TextDocument,
         (content DocumentContent, ct CancellationToken) -> SignatureHelpComputer.ComputeSignatureHelp(
@@ -780,7 +780,7 @@ class LspServer : IDisposable {
 
     @JsonRpcMethod("textDocument/rename", UseSingleObjectParameterDeserialization = true)
     func RenameAsync(request RenameParams, cancellationToken CancellationToken = default(CancellationToken)) Task[
-        WorkspaceEdit
+        WorkspaceEdit?
     ] -> this
         .ReadDocumentAsync(
         request.TextDocument,
@@ -800,7 +800,7 @@ class LspServer : IDisposable {
     func PrepareRenameAsync(
         request PrepareRenameParams,
         cancellationToken CancellationToken = default(CancellationToken)
-    ) Task[Range] -> this
+    ) Task[Range?] -> this
         .ReadDocumentAsync(
         request.TextDocument,
         func (content DocumentContent, ct CancellationToken) GSharp.LanguageServer.Protocol.Range? {
@@ -1151,7 +1151,7 @@ class LspServer : IDisposable {
     func LinkedEditingRangeAsync(
         request LinkedEditingRangeParams,
         cancellationToken CancellationToken = default(CancellationToken)
-    ) Task[LinkedEditingRanges] -> this
+    ) Task[LinkedEditingRanges?] -> this
         .ReadDocumentAsync(
         request.TextDocument,
         func (content DocumentContent, ct CancellationToken) LinkedEditingRanges? {

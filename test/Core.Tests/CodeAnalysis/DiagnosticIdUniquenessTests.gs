@@ -166,7 +166,7 @@ open class DiagnosticIdUniquenessTests {
 
     @Fact
     func Every_Descriptor_MessageFormat_Is_Valid() {
-        let arguments = Enumerable.Repeat[object]("value", 32).ToArray()
+        let arguments = Enumerable.Repeat[object?]("value", 32).ToArray()
         for field in GetDescriptorFields() {
             let descriptor CoreDiagnosticDescriptor? = cast[CoreDiagnosticDescriptor](field.GetValue(nil))
             let exception Exception? = Record.Exception(

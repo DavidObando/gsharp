@@ -99,7 +99,7 @@ public func Compare(receiver Owner[int32].Root[string],
                 }
             )
                 .Single((method MethodInfo) -> method.Name == "Compare")
-            Assert.Equal(true, compare.Invoke(nil, []object{first, same, different}))
+            Assert.Equal(true, compare.Invoke(nil, []object? {first, same, different}))
         } finally {
             context.Unload()
         }
@@ -184,8 +184,8 @@ public class Outer[T any] {
                 for owner in[]Type{root, leaf} {
                     let method MethodInfo? = owner.GetMethod("Equals", []Type{owner})
                     Assert.NotNull(method)
-                    Assert.Equal(false, method!!.Invoke(first, []object{different}))
-                    Assert.Equal(true, method!!.Invoke(first, []object{same}))
+                    Assert.Equal(false, method!!.Invoke(first, []object? {different}))
+                    Assert.Equal(true, method!!.Invoke(first, []object? {same}))
                     Assert.Equal(false, method!!.Invoke(first, []object? {nil}))
                 }
             } finally {
@@ -296,9 +296,9 @@ public class Plain {
             for owner in[]Type{root!!, middle!!, leaf!!} {
                 let equals MethodInfo? = owner.GetMethod("Equals", []Type{owner})
                 Assert.NotNull(equals)
-                Assert.Equal(false, equals!!.Invoke(first, []object{different}))
-                Assert.Equal(true, equals!!.Invoke(first, []object{same}))
-                Assert.Equal(true, equals!!.Invoke(first, []object{first}))
+                Assert.Equal(false, equals!!.Invoke(first, []object? {different}))
+                Assert.Equal(true, equals!!.Invoke(first, []object? {same}))
+                Assert.Equal(true, equals!!.Invoke(first, []object? {first}))
                 Assert.Equal(false, equals!!.Invoke(first, []object? {nil}))
             }
             let ordinary MethodInfo? = plain!!.GetMethod("Equals", []Type{plain!!})

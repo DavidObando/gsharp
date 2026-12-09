@@ -675,7 +675,7 @@ open class Adr0227BuiltInFixTests {
                 Assert.Equal(d.Id, d.Descriptor!!.Id)
                 Assert.Equal(
                     d.Message,
-                    string.Format(d.Descriptor!!.MessageFormat, d.MessageArguments.Cast[object]().ToArray())
+                    string.Format(d.Descriptor!!.MessageFormat, d.MessageArguments.Cast[object?]().ToArray())
                 )
             }
         )

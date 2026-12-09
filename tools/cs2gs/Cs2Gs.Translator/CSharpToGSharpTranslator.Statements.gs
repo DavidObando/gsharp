@@ -24,7 +24,7 @@ partial class CSharpToGSharpTranslator {
         private let reachingTupleProjections Dictionary[
             string,
             (Source ExpressionSyntax?, Path IReadOnlyList[int32])
-        ] = Dictionary[string, (Source ExpressionSyntax, Path IReadOnlyList[int32])]()
+        ] = Dictionary[string, (Source ExpressionSyntax?, Path IReadOnlyList[int32])]()
         private let predeclaredOutLocalNames Dictionary[ILocalSymbol, string] = Dictionary[ILocalSymbol, string](
             SymbolEqualityComparer.Default
         )
@@ -5416,7 +5416,7 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     continue
                 }
-                let elementWrites = List[(Path IReadOnlyList[int32]?, Value ExpressionSyntax)]()
+                let elementWrites = List[(Path IReadOnlyList[int32]?, Value ExpressionSyntax?)]()
                 if writeNode is ArgumentSyntax argument && this.TryFindTupleElementWritePath(
                     argument.Expression,
                     local,
@@ -5455,7 +5455,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 this.CollectTupleElementWrites(assignment.Left, assignment.Right, local, elementWrites)
                 if !elementWrites.Any(
-                    (write(Path IReadOnlyList[int32], Value ExpressionSyntax)) -> write.Path.Count > 0
+                    (write(Path IReadOnlyList[int32]?, Value ExpressionSyntax?)) -> write.Path!!.Count > 0
                 ) {
                     elementWrites.Clear()
                 }
@@ -5544,7 +5544,7 @@ partial class CSharpToGSharpTranslator {
 
         private func ApplyTupleElementWrites(
             writeNode SyntaxNode,
-            writes IReadOnlyList[(Path IReadOnlyList[int32]?, Value ExpressionSyntax)],
+            writes IReadOnlyList[(Path IReadOnlyList[int32]?, Value ExpressionSyntax?)],
             local ILocalSymbol,
             values HashSet[ExpressionSyntax],
             elementAssignedValues Dictionary[(Write string, Previous string), ExpressionSyntax],

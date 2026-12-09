@@ -474,7 +474,7 @@ open class CSharpProjectLoaderDiagnosticsTests {
             let context = Assert.IsType[TranslationContext](
                 assembly.GetType("Consumer", throwOnError: true)!!.GetMethod("Create")!!.Invoke(
                     nil,
-                    []object{compilation, model}
+                    []object? {compilation, model}
                 )
             )
             Assert.Same(compilation, context.RootCompilation)

@@ -1634,7 +1634,7 @@ open class CompilerWorkerTests : IDisposable {
                 typeof(CompilerWorkerTests).GetMethod("ConsoleAlwaysReusable") ??
                     throw InvalidOperationException("The unconditional reuse probe is required.")
             )
-            run.Invoke(nil, []object{tool, compile, canReuse, pipe})
+            run.Invoke(nil, []object? {tool, compile, canReuse, pipe})
         }
 
         func ConsoleAlwaysReusable() bool -> true

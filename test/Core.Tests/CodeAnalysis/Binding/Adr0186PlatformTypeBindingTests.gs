@@ -1707,9 +1707,9 @@ func G(s string?, tag string = "") string {
                     entry.Invoke(
                         nil,
                         if entry.GetParameters().Length == 0 {
-                            default([]?object)
+                            default([]?object?)
                         } else {
-                            []object{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } catch (invocation TargetInvocationException) when invocation.InnerException != nil {

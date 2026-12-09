@@ -3821,7 +3821,7 @@
       "System.Runtime, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
       "Gsharp.Runtime.Values, 0.6.0.0, , flags=0, culture=, hash=",
       "System.Console, 11.0.0.0, B03F5F7F11D50A3A, flags=0, culture=, hash=",
-      "Gsharp.Extensions, 0.5.803.0, , flags=0, culture=, hash="
+      "Gsharp.Extensions, 0.6.73.0, , flags=0, culture=, hash="
     ],
     "CustomAttribute": [
       "rows=9 sha256=361F12E08BE64AC2"

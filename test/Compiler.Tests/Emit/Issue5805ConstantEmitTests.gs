@@ -245,7 +245,7 @@ Console.WriteLine(P.ClassNil == nil && P.DefaultNil == nil && P.InterfaceNil == 
     }
 
     shared {
-        private func Compile(source string, library bool = false, references[]string? = nil) CompiledProgram {
+        private func Compile(source string, library bool = false, references[]?string = nil) CompiledProgram {
             let assemblyReferences = references ?? []string{}
             let directory = System
                 .IO

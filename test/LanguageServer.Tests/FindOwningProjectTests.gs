@@ -76,7 +76,7 @@ open class FindOwningProjectTests {
                 "FindOwningProject",
                 BindingFlags.NonPublic | BindingFlags.Instance
             )
-            return cast[ProjectState](method!!.Invoke(server, []object{filePath}))
+            return cast[ProjectState](method!!.Invoke(server, []object? {filePath}))
         }
     }
 }

@@ -409,7 +409,7 @@ internal shared class RoslynAnalyzerApiMap {
     /// name. Members not listed for a mapped enum are identity-mapped and
     /// backstopped by the round-trip binder.
     private let EnumMemberMap Dictionary[(Type string?, Member string?), Entry] = Dictionary[
-        (Type string, Member string),
+        (Type string?, Member string?),
         Entry
     ]{
         [("Microsoft.CodeAnalysis.CSharp.SyntaxKind", "ElementAccessExpression")] = Entry(nil, "IndexExpression"),
@@ -485,7 +485,7 @@ internal shared class RoslynAnalyzerApiMap {
     /// counterpart: the access is replaced per the note (comparison sites
     /// lower to `false`) and always surfaces a shape warning.
     private let MemberMap Dictionary[(Type string?, Member string?), Entry] = Dictionary[
-        (Type string, Member string),
+        (Type string?, Member string?),
         Entry
     ]{
         [("Microsoft.CodeAnalysis.CSharp.Syntax.ElementAccessExpressionSyntax", "Expression")] = Entry(nil, "Target"),
@@ -619,7 +619,7 @@ internal shared class RoslynAnalyzerApiMap {
     /// `!!` as a Roslyn-annotated `T?` member would.
     /// (cref:IsNamespaceSymbolType) is the same mismatch for a whole
     /// type rather than one member.
-    private let GSharpNullableMembers HashSet[(Type string?, Member string)] = HashSet[(Type string, Member string)]{
+    private let GSharpNullableMembers HashSet[(Type string?, Member string)] = HashSet[(Type string?, Member string)]{
         ("Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax", "Identifier"),
         ("Microsoft.CodeAnalysis.CSharp.Syntax.SingleVariableDesignationSyntax", "Identifier"),
         ("Microsoft.CodeAnalysis.IOperation", "Syntax"),
