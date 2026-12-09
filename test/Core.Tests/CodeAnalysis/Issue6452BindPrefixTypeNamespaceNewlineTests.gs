@@ -830,6 +830,55 @@ public class C {
     }
 
     @Fact
+    func InvalidEnclosingConstraintOnNestedEnum_StaysFinalAfterNewline() {
+        let cases = [](Name string, Source string){("unqualified-outer-invalid-constraint-nested-enum", `package Repro
+
+public class Outer[T struct] {
+    public enum Color {
+        Green
+    }
+}
+
+public class C {
+    func M() {
+        let c = Outer[string].Color
+/*CUT*/
+    }
+}
+`), ("package-qualified-outer-invalid-constraint-nested-enum", `package Repro
+
+public class Outer[T struct] {
+    public enum Color {
+        Green
+    }
+}
+
+public class C {
+    func M() {
+        let c = Repro.Outer[string].Color
+/*CUT*/
+    }
+}
+`)}
+        for testCase in cases {
+            let keepResult = BindAtCut(testCase.Source, PrefixRemainder.KeepDeclarations)
+            let keepFinal = keepResult
+                .Diagnostics
+                .Where((d ClassifiedDiagnostic) -> d.Finality == DiagnosticFinality.Final)
+                .ToList()
+            Assert.True(
+                keepFinal.Count > 0,
+                "${testCase.Name} (KeepDeclarations): expected Final diagnostic, got ${string.Join("; ", keepResult.Diagnostics)}"
+            )
+            let nothingResult = BindAtCut(testCase.Source, PrefixRemainder.Nothing)
+            Assert.DoesNotContain(
+                nothingResult.Diagnostics,
+                (d ClassifiedDiagnostic) -> d.Reason == "rest-of-statement"
+            )
+        }
+    }
+
+    @Fact
     func NestedTypeArgumentConstraintViolation_UnqualifiedAndQualified_StayFinalAfterNewline() {
         let cases = [](Name string, Source string){("unqualified-comparer-bad-nested-arg", `package Repro
 

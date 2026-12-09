@@ -2407,6 +2407,22 @@ internal partial class ExpressionBinder {
                 location
             )
         }
+        if type is EnumSymbol enumSym {
+            let enumDef = enumSym.Definition ?? enumSym
+            let enumEnclosingParams = StructSymbol.CollectEnclosingTypeParameters(enumDef)
+            if !enumEnclosingParams.IsDefaultOrEmpty &&
+                !enumSym.EnclosingTypeArguments.IsDefaultOrEmpty &&
+                enumEnclosingParams.Length == enumSym.EnclosingTypeArguments.Length {
+                return !Binder.CheckUserGenericTypeClauseConstraints(
+                    $scope,
+                    Diagnostics,
+                    enumEnclosingParams,
+                    enumSym.EnclosingTypeArguments,
+                    location
+                )
+            }
+            return true
+        }
         if type is not StructSymbol s {
             return true
         }
