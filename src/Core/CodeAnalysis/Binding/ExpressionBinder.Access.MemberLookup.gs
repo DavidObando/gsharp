@@ -7001,8 +7001,10 @@ internal partial class ExpressionBinder {
         ambiguous = false
         ambiguousName = nil
         for name in[]string{"Length", "Count"} {
-            let userCandidates = List[(Property PropertySymbol, Owner TypeSymbol, DeclaringOwner TypeSymbol)]()
-            let AddUserCount = func (prop PropertySymbol, owner TypeSymbol, declOwner TypeSymbol) {
+            let userCandidates = List[
+                (Property PropertySymbol, Owner TypeSymbol, DeclaringOwner TypeSymbol, Valid bool)
+            ]()
+            let AddUserCount = func (prop PropertySymbol, owner TypeSymbol, declOwner TypeSymbol, valid bool) {
                 for existing in userCandidates {
                     if object.ReferenceEquals(existing.Property, prop) && object.ReferenceEquals(
                         existing.DeclaringOwner,
@@ -7011,37 +7013,45 @@ internal partial class ExpressionBinder {
                         return
                     }
                 }
-                userCandidates.Add((prop, owner, declOwner))
+                userCandidates.Add((prop, owner, declOwner, valid))
             }
             for userConstraint in userConstraints {
                 if userConstraint is StructSymbol userStruct {
                     if TryFindInstanceCountProperty(userStruct, name, out var foundProp, out var propOwner) &&
-                        SubstituteIndexerType(
-                        foundProp.Type,
-                        LevelSubstitution(propOwner, outer: nil)
-                    ) == TypeSymbol.Int32 &&
-                        foundProp.HasGetter &&
-                        foundProp.GetterSymbol != nil &&
-                        AccessibilityChecker.IsAccessible(foundProp.GetterAccessibility, propOwner, this.function) {
-                        AddUserCount(foundProp, userStruct, userStruct)
+                        AccessibilityChecker.IsAccessible(foundProp.Accessibility, propOwner, this.function) {
+                        let valid = SubstituteIndexerType(
+                            foundProp.Type,
+                            LevelSubstitution(propOwner, outer: nil)
+                        ) == TypeSymbol.Int32 &&
+                            foundProp.HasGetter &&
+                            foundProp.GetterSymbol != nil &&
+                            AccessibilityChecker.IsAccessible(foundProp.GetterAccessibility, propOwner, this.function)
+                        AddUserCount(foundProp, userStruct, userStruct, valid)
                     }
                 } else if userConstraint is InterfaceSymbol userIface {
                     for bi in userIface.SelfAndAllBaseInterfaces() {
                         for p in(bi.Definition ?? bi).Properties {
-                            if !p.IsStatic &&
-                                !p.IsIndexer &&
-                                p.Name == name &&
-                                p.HasGetter &&
-                                p.GetterSymbol != nil &&
-                                SubstituteIndexerType(p.Type, LevelSubstitution(bi, outer: nil)) == TypeSymbol.Int32 &&
-                                AccessibilityChecker.IsAccessible(p.GetterAccessibility, bi, this.function) {
-                                AddUserCount(p, bi, bi)
+                            if !p.IsStatic && !p.IsIndexer && p.Name == name && AccessibilityChecker.IsAccessible(
+                                p.Accessibility,
+                                bi,
+                                this.function
+                            ) {
+                                let valid = p.HasGetter &&
+                                    p.GetterSymbol != nil &&
+                                    SubstituteIndexerType(
+                                    p.Type,
+                                    LevelSubstitution(bi, outer: nil)
+                                ) == TypeSymbol.Int32 &&
+                                    AccessibilityChecker.IsAccessible(p.GetterAccessibility, bi, this.function)
+                                AddUserCount(p, bi, bi, valid)
                             }
                         }
                     }
                 }
             }
-            let remainingUsers = List[(Property PropertySymbol, Owner TypeSymbol, DeclaringOwner TypeSymbol)]()
+            let remainingUsers = List[
+                (Property PropertySymbol, Owner TypeSymbol, DeclaringOwner TypeSymbol, Valid bool)
+            ]()
             let remainingUserOwners = List[TypeSymbol]()
             for cand in userCandidates {
                 var hidden = false
@@ -7057,6 +7067,7 @@ internal partial class ExpressionBinder {
                 }
             }
             let clrCandidates = List[(Symbol TypeSymbol, Member MemberInfo)]()
+            let clrAllowProt = Dictionary[MemberInfo, bool](ReferenceEqualityComparer.Instance)
             for clrEntry in clrConstraints {
                 let allowProt = IsFamilyAccessibleClrMember(clrEntry.ClrType, target)
                 for candidateType in EnumerateNativeShapeTypes(clrEntry.ClrType) {
@@ -7064,7 +7075,8 @@ internal partial class ExpressionBinder {
                         BindingFlags.Public | BindingFlags.Instance,
                         allowProt || CanAccessInternalsOf(candidateType)
                     )
-                    CollectNonIndexedClrIntProperties(
+                    let beforeCount = clrCandidates.Count
+                    CollectNonIndexedClrNamedProperties(
                         candidateType,
                         name,
                         flags,
@@ -7072,6 +7084,12 @@ internal partial class ExpressionBinder {
                         clrEntry.Symbol,
                         clrCandidates
                     )
+                    for var ci = beforeCount; ci < clrCandidates.Count; ci++ {
+                        let m = clrCandidates[ci].Member
+                        if !clrAllowProt.TryGetValue(m, out var prev) || allowProt {
+                            clrAllowProt[m] = prev || allowProt
+                        }
+                    }
                 }
             }
             let remainingClrs = FilterRemainingConstrainedClrMembers(clrCandidates, remainingUserOwners)
@@ -7081,11 +7099,40 @@ internal partial class ExpressionBinder {
             }
             if total == 1 {
                 if remainingUsers.Count == 1 {
+                    if !remainingUsers[0].Valid {
+                        continue
+                    }
                     userCount = (remainingUsers[0].Property, remainingUsers[0].Owner)
-                } else {
-                    clrCount = remainingClrs[0]
+                    return true
                 }
+                let winProp = cast[PropertyInfo](remainingClrs[0].Member)
+                let winAllowProt = clrAllowProt.TryGetValue(winProp, out var ap) && ap
+                if !winProp.PropertyType.IsSameAs(typeof(int32)) ||
+                    GetVisibleGetter(winProp, fromDerivedType: winAllowProt) == nil {
+                    continue
+                }
+                clrCount = remainingClrs[0]
                 return true
+            }
+            var anyValid = false
+            for u in remainingUsers {
+                if u.Valid {
+                    anyValid = true
+                    break
+                }
+            }
+            if !anyValid {
+                for c in remainingClrs {
+                    let cp = cast[PropertyInfo](c.Member)
+                    let cap = clrAllowProt.TryGetValue(cp, out var ap) && ap
+                    if cp.PropertyType.IsSameAs(typeof(int32)) && GetVisibleGetter(cp, fromDerivedType: cap) != nil {
+                        anyValid = true
+                        break
+                    }
+                }
+            }
+            if !anyValid {
+                continue
             }
             ambiguous = true
             ambiguousName = name
@@ -11138,7 +11185,10 @@ internal partial class ExpressionBinder {
         }
     }
 
-    private func CollectNonIndexedClrIntProperties(
+    /// Collects all visible non-indexed CLR properties named `name` WITHOUT pre-filtering by `int32`
+    /// type or getter availability so ancestry hiding runs BEFORE validating the surviving winner
+    /// (e.g. `IDerived.Length : string` hides `IBase.Length : int`) (#6388).
+    private func CollectNonIndexedClrNamedProperties(
         candidateType Type,
         name string,
         flags BindingFlags,
@@ -11148,8 +11198,10 @@ internal partial class ExpressionBinder {
     ) {
         for prop in ClrTypeUtilities.SafeGetProperties(candidateType, flags) {
             if string.Equals(prop.Name, name, StringComparison.Ordinal) && prop.GetIndexParameters().Length == 0 &&
-                prop.PropertyType.IsSameAs(typeof(int32)) &&
-                GetVisibleGetter(prop, fromDerivedType: fromDerivedType) != nil {
+                (
+                GetVisibleGetter(prop, fromDerivedType: fromDerivedType) != nil ||
+                    GetVisibleSetter(prop, fromDerivedType: fromDerivedType) != nil
+            ) {
                 destination.Add((symbol, prop))
             }
         }
@@ -11173,7 +11225,7 @@ internal partial class ExpressionBinder {
                     BindingFlags.Public | BindingFlags.Instance,
                     fromDerivedType || CanAccessInternalsOf(candidateType)
                 )
-                CollectNonIndexedClrIntProperties(
+                CollectNonIndexedClrNamedProperties(
                     candidateType,
                     name,
                     flags,
@@ -11186,10 +11238,27 @@ internal partial class ExpressionBinder {
                 continue
             }
             if TryResolveClrMemberCandidates(candidates, out var winner, out ambiguous) {
-                lengthMember = cast[PropertyInfo](winner.Member)
-                return true
+                let winProp = cast[PropertyInfo](winner.Member)
+                if winProp.PropertyType.IsSameAs(typeof(int32)) &&
+                    GetVisibleGetter(winProp, fromDerivedType: fromDerivedType) != nil {
+                    lengthMember = winProp
+                    return true
+                }
+                continue
             }
             if ambiguous {
+                var anyValid = false
+                for c in candidates {
+                    if c.Member is PropertyInfo cp && cp.PropertyType.IsSameAs(typeof(int32)) &&
+                        GetVisibleGetter(cp, fromDerivedType: fromDerivedType) != nil {
+                        anyValid = true
+                        break
+                    }
+                }
+                if !anyValid {
+                    ambiguous = false
+                    continue
+                }
                 ambiguousName = name
             }
             return false

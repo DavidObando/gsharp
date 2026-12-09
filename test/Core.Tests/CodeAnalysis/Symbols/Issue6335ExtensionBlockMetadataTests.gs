@@ -2572,6 +2572,187 @@ func Probe[T struct, S struct, X Exception, Y class, Z](
         }
     }
 
+    @Fact
+    func Issue6388_R25_LookupMembers_OpenGenericDeclaredUpper_ValueStructAnnotatedUpper_NullableDepBound_SymbolicClassBounds_AndUnmanagedNullable() {
+        let dir = CreateWorkDir("issue6388-r25-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+namespace ExtR25Meta
+{
+    public class Base25 { }
+    public sealed class Derived25 : Base25 { }
+    public interface IBox25<T> { }
+    public interface IProd25<out T> { }
+    public interface ICons25<in T> { }
+    public interface IWrap25<TT, TV> { }
+    public interface IShape25<TA, out TB> { }
+    public interface IBoundPair25<TW, TT> { }
+
+    public struct BadStructBox25 : IBox25<string?> { }
+    public struct GoodStructBox25 : IBox25<string> { }
+
+    public sealed class BadWrapListNull25 : IWrap25<IProd25<List<string?>>, string> { }
+    public sealed class GoodWrapListNonNull25 : IWrap25<IProd25<List<string>>, string> { }
+    public sealed class BadExactPropOpenGen25 : IBox25<IBox25<string?>> { }
+    public sealed class GoodExactPropOpenGen25 : IBox25<IBox25<string>> { }
+    public sealed class BadStructPropUpper25 : IProd25<BadStructBox25>, ICons25<IBox25<string>> { }
+    public sealed class GoodStructPropUpper25 : IProd25<GoodStructBox25>, ICons25<IBox25<string>> { }
+    public sealed class GoodNullableDepDerived25 : IBox25<Derived25> { }
+    public sealed class GoodNullableDepDerivedNull25 : IBox25<Derived25?> { }
+    public sealed class BadNullableDepString25 : IBox25<string> { }
+
+    public static class Ext25
+    {
+        // Item 5: unmanaged static extension on T?
+        extension<T>(T?) where T : unmanaged
+        {
+            public static T? UnmanagedNullableOnly25 => null;
+        }
+        extension<T>(T?) where T : struct
+        {
+            public static T? StructNullableAny25 => null;
+        }
+
+        // 1-arg: Item 2a - bound V in open generic declared upper U : List<V>
+        extension<TT, TV, U>(IWrap25<TT, TV> self) where TT : IProd25<U> where U : List<TV>
+        {
+            public int this[U a] => 1;
+        }
+        // 3-arg: Item 2b - exact U vs propagated open generic declared upper V : IBox<W> (W : class)
+        extension<T, U, V, W>(T self) where T : IBox25<U> where U : V where V : IBox25<W> where W : class
+        {
+            public int this[U a, V b, W c] => 2;
+        }
+        // 4-arg: Item 2c - value struct implementing IBox<string?> vs propagated IBox<string>
+        extension<T, U, V>(T self) where T : IProd25<U>, ICons25<V> where U : V
+        {
+            public int this[U a, V b, int c, int d] => 3;
+        }
+        // 5-arg: Item 3 - nullable dependent bound U : V? with V : Base25 must accept U = Derived25
+        extension<T, U, V>(T self) where T : IBox25<U> where U : V? where V : Base25
+        {
+            public int this[U a, V b, int c, int d, int e] => 4;
+        }
+        // 6-arg: Item 4a - two symbolic type params with incompatible class bounds (X : Exception vs Y : Stream)
+        extension<W, T, U>(IBoundPair25<W, T> self) where T : IShape25<W, U>
+        {
+            public int this[U a, int b, int c, int d, int e, int f] => 5;
+        }
+        // 7-arg: Item 4b - contravariant open class target ICons25<List<U>> must reject X : Exception
+        extension<T, U>(T self) where T : ICons25<List<U>>
+        {
+            public int this[U a, int b, int c, int d, int e, int f, int g] => 6;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR25Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSource = `package main
+import System
+import System.IO
+import ExtR25Meta
+
+struct BadRefStruct25 { public let S string }
+struct GoodUnmanaged25 { public let N int32 }
+class GsCons25[A] : ICons25[A] { }
+
+func Probe[TStruct struct, TUnman unmanaged, X Exception, Y Stream, ZArg ArgumentException, ZUncon](
+    badRefNull BadRefStruct25?,
+    goodUnmanNull GoodUnmanaged25?,
+    structTpNull TStruct?,
+    unmanTpNull TUnman?,
+    incompatClassPair IBoundPair25[Y, IShape25[X, object]],
+    compatClassPair IBoundPair25[X, IShape25[ZArg, object]],
+    excCons GsCons25[X],
+    unconCons GsCons25[ZUncon]
+) {
+    let _ = badRefNull
+    let _ = goodUnmanNull
+    let _ = structTpNull
+    let _ = unmanTpNull
+    let _ = incompatClassPair
+    let _ = compatClassPair
+    let _ = excCons
+    let _ = unconCons
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSource, "Meta25.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSource.IndexOf("let _ = badRefNull", StringComparison.Ordinal)
+            let LookupIdxCount = func (sym TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let LookupPropNames = func (sym TypeSymbol) HashSet[string] {
+                return HashSet[string](
+                    model.LookupMembers(offset, sym).OfType[PropertySymbol]().Select((p PropertySymbol) -> p.Name),
+                    StringComparer.Ordinal
+                )
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+            let ResolveSym = func (name string) TypeSymbol {
+                Assert.True(resolver.TryResolveType(name, out var t))
+                return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
+            }
+
+            // Item 2a: bound V in open generic declared upper `U : List<V>` rejects string? vs string.
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR25Meta.BadWrapListNull25"), 1))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR25Meta.GoodWrapListNonNull25"), 1))
+
+            // Item 2b: exact U vs propagated open generic declared upper `V : IBox<W>` (`W : class`).
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR25Meta.BadExactPropOpenGen25"), 3))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR25Meta.GoodExactPropOpenGen25"), 3))
+
+            // Item 2c: value struct implementing IBox<string?> rejected for propagated IBox<string>.
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR25Meta.BadStructPropUpper25"), 4))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR25Meta.GoodStructPropUpper25"), 4))
+
+            // Item 3: nullable dependent bound `U : V?` with `V : Base25` accepts Derived25 & Derived25?, rejects string.
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR25Meta.GoodNullableDepDerived25"), 5))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR25Meta.GoodNullableDepDerivedNull25"), 5))
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR25Meta.BadNullableDepString25"), 5))
+
+            // Item 4a: two symbolic params with incompatible class bounds (`Exception` vs `Stream`) rejected; compatible accepted.
+            Assert.Equal(0, LookupIdxCount(ParamType("incompatClassPair"), 6))
+            Assert.Equal(1, LookupIdxCount(ParamType("compatClassPair"), 6))
+
+            // Item 4b: contravariant open class target `ICons25<List<U>>` rejects `X : Exception`, accepts unconstrained `ZUncon`.
+            Assert.Equal(0, LookupIdxCount(ParamType("excCons"), 7))
+            Assert.Equal(1, LookupIdxCount(ParamType("unconCons"), 7))
+
+            // Item 5: unmanaged constraint on nullable source structs and type parameters.
+            let badRefProps = LookupPropNames(ParamType("badRefNull"))
+            Assert.Contains("StructNullableAny25", badRefProps)
+            Assert.DoesNotContain("UnmanagedNullableOnly25", badRefProps)
+
+            let goodUnmanProps = LookupPropNames(ParamType("goodUnmanNull"))
+            Assert.Contains("StructNullableAny25", goodUnmanProps)
+            Assert.Contains("UnmanagedNullableOnly25", goodUnmanProps)
+
+            let structTpProps = LookupPropNames(ParamType("structTpNull"))
+            Assert.Contains("StructNullableAny25", structTpProps)
+            Assert.DoesNotContain("UnmanagedNullableOnly25", structTpProps)
+
+            let unmanTpProps = LookupPropNames(ParamType("unmanTpNull"))
+            Assert.Contains("StructNullableAny25", unmanTpProps)
+            Assert.Contains("UnmanagedNullableOnly25", unmanTpProps)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

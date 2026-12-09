@@ -7652,6 +7652,95 @@ func Main() { }
         }
     }
 
+    @Fact
+    func Issue6388_R25_DerivedNonIntLengthHidesBaseIntLength_ExtensionIndexerWins_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r25-hide-length")
+        try {
+            let libSrc = `#nullable enable
+using System;
+namespace ExtR25HideLen
+{
+    public interface IBaseLen25
+    {
+        int Length { get; }
+        int this[int i] { get; }
+    }
+    public interface IDerivedStrLen25 : IBaseLen25
+    {
+        new string Length { get; }
+    }
+    public interface IExtMarker25 { }
+    public sealed class Impl25 : IDerivedStrLen25
+    {
+        int IBaseLen25.Length => 3;
+        public string Length => "three";
+        public int this[int i] => 10 + i;
+    }
+    public static class Ext25Len
+    {
+        extension<T>(T self) where T : IDerivedStrLen25
+        {
+            public int this[Index i] => 900 + i.Value;
+        }
+    }
+    public static class Ext25Marker
+    {
+        extension<T>(T self) where T : IExtMarker25
+        {
+            public int this[Index i] => 700 + i.Value;
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR25HideLen", libSrc, nullable: true)
+            let gsSrc = `package main
+import System
+import ExtR25HideLen
+
+interface IGsBaseLen25 {
+    prop Length int32 { get }
+    prop this[i int32] int32 { get }
+}
+interface IGsDerivedStrLen25 : IGsBaseLen25, IExtMarker25 {
+    prop Length string { get }
+}
+class GsImpl25 : IGsDerivedStrLen25 {
+    prop (IGsBaseLen25) Length int32 { get { return 3 } }
+    public prop Length string { get { return "three" } }
+    public prop this[i int32] int32 { get { return 20 + i } }
+}
+
+func ReadClrBase[T IBaseLen25](x T) int32 -> x[^1]
+func ReadClrDerived[T IDerivedStrLen25](x T) int32 -> x[^1]
+func ReadSrcBase[T IGsBaseLen25](x T) int32 -> x[^1]
+func ReadSrcDerived[T IGsDerivedStrLen25](x T) int32 -> x[^1]
+
+func Main() {
+    let clrImpl = Impl25()
+    let clrIface IDerivedStrLen25 = clrImpl
+    let gsImpl = GsImpl25()
+    Console.WriteLine(
+        clrIface[^1].ToString() + ":" +
+        ReadClrDerived[Impl25](clrImpl).ToString() + ":" +
+        ReadClrBase[Impl25](clrImpl).ToString() + ":" +
+        ReadSrcDerived[GsImpl25](gsImpl).ToString() + ":" +
+        ReadSrcBase[GsImpl25](gsImpl).ToString()
+    )
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", gsSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R25 Length hiding test must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"901:901:12:701:22"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()
