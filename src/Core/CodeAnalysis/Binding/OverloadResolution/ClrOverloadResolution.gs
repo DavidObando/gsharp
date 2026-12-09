@@ -10164,6 +10164,31 @@ internal shared class ClrOverloadResolution {
         return true
     }
 
+    private func IsOpenNodeReferenceNullabilityCompatible(
+        actualSym TypeSymbol,
+        annotatedExpectedArg TypeSymbol?,
+        variance GenericParameterAttributes
+    ) bool {
+        if annotatedExpectedArg == nil {
+            return true
+        }
+        let actualNull = actualSym.ReferenceNullability
+        let expectedNull = annotatedExpectedArg.ReferenceNullability
+        if actualNull == ReferenceNullabilityKind.NotApplicable ||
+            actualNull == ReferenceNullabilityKind.Platform ||
+            expectedNull == ReferenceNullabilityKind.NotApplicable ||
+            expectedNull == ReferenceNullabilityKind.Platform {
+            return true
+        }
+        return switch variance & GenericParameterAttributes.VarianceMask {
+            case GenericParameterAttributes.Covariant: actualNull != ReferenceNullabilityKind.Nullable ||
+                expectedNull == ReferenceNullabilityKind.Nullable
+            case GenericParameterAttributes.Contravariant: expectedNull != ReferenceNullabilityKind.Nullable ||
+                actualNull == ReferenceNullabilityKind.Nullable
+            default: actualNull == expectedNull
+        }
+    }
+
     private func MaySatisfyOpenTypeArgument(
         rawExpectedArg Type,
         actualSym TypeSymbol,
@@ -10291,10 +10316,20 @@ internal shared class ClrOverloadResolution {
             }
             return false
         }
+        // Issue #6388: validate the open generic or array node's own reference-nullability contract
+        // according to variance before recursing into child arguments (whose outer `?` is stripped).
+        if !IsOpenNodeReferenceNullabilityCompatible(actualSym, annotatedExpectedArg, variance) {
+            return false
+        }
         if rawExpectedArg.IsArray {
             let expectedElem = rawExpectedArg.GetElementType()
             if expectedElem == nil {
                 return true
+            }
+            let annotatedElem TypeSymbol? = if annotatedExpectedArg?.GetElementPositions() is {Length: 1} annArrPos {
+                annArrPos[0]
+            } else {
+                default(TypeSymbol?)
             }
             if variance == GenericParameterAttributes.Contravariant {
                 // Issue #6388: in contravariant position (`IConsumer<in A>` with `where U : IConsumer<V[]>` or
@@ -10326,17 +10361,13 @@ internal shared class ClrOverloadResolution {
                             GenericParameterAttributes.Contravariant,
                             typeParams,
                             typeArgs,
-                            typeArgSymbols
+                            typeArgSymbols,
+                            annotatedElem
                         ) {
                             return true
                         }
                     }
                 }
-            }
-            let annotatedElem TypeSymbol? = if annotatedExpectedArg?.GetElementPositions() is {Length: 1} annArrPos {
-                annArrPos[0]
-            } else {
-                default(TypeSymbol?)
             }
             if rawExpectedArg.IsSZArray {
                 let actualIsSz = bareActual is SliceTypeSymbol or ArrayTypeSymbol || bareActualClr is {IsSZArray: true}

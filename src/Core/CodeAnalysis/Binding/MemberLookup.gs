@@ -8362,7 +8362,7 @@ internal class MemberLookup {
             return elementType != nil && elementType != TypeSymbol.Error
         }
 
-        private func IsMoreDerivedClrType(derived Type?, baseType Type?) bool {
+        internal func IsMoreDerivedClrType(derived Type?, baseType Type?) bool {
             if derived == nil || baseType == nil || ClrTypeUtilities.AreSame(derived, baseType) {
                 return false
             }

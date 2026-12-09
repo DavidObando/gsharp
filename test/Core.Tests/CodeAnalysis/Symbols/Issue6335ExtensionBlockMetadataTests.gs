@@ -1007,6 +1007,177 @@ func Probe(a DualBoxNonNull13, b DualBoxNullable13, sa SrcBoxNonNull13, sb SrcBo
         }
     }
 
+    @Fact
+    func Issue6388_R14_LookupMembers_OpenGenericAndArrayNodeNullability_EnforcesVariance() {
+        let dir = CreateWorkDir("r14_open_node_null")
+        try {
+            let libSrc = `#nullable enable
+using System.Collections.Generic;
+
+namespace ExtOpenNode14;
+
+public interface IBox14<A, B> { }
+public interface IProd14<out A> { }
+public interface ICons14<in A> { }
+
+public class NonNullListBox14 : IBox14<List<string>, int>, IBox14<List<long>, int> { }
+public class NullableListBox14 : IBox14<List<string>?, int>, IBox14<List<long>?, int> { }
+
+public class NonNullArrBox14 : IBox14<string[], int>, IBox14<long[], int> { }
+public class NullableArrBox14 : IBox14<string[]?, int>, IBox14<long[]?, int> { }
+
+public class NullableListProd14 : IProd14<List<string>?>, IProd14<List<long>?> { }
+public class NonNullListProd14 : IProd14<List<string>>, IProd14<List<long>> { }
+
+public class NonNullListCons14 : ICons14<List<string>>, ICons14<List<long>> { }
+public class NullableListCons14 : ICons14<List<string>?>, ICons14<List<long>?> { }
+
+public static class OpenNodeExt14
+{
+    extension<T, U>(T box) where T : IBox14<List<U>?, int>
+    {
+        public U this[U key] => key;
+    }
+
+    extension<T, U>(T box) where T : IBox14<U[]?, int>
+    {
+        public U this[U key, int tag] => key;
+    }
+
+    extension<T, U>(T prod) where T : IProd14<List<U>>
+    {
+        public U this[U key, long tag] => key;
+    }
+
+    extension<T, U>(T cons) where T : ICons14<List<U>?>
+    {
+        public U this[U key, bool tag] => key;
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtOpenNode14", libSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            const source = `package main
+import ExtOpenNode14
+
+func Probe(a NonNullListBox14) {
+    let _ = a
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "OpenNode14.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("let _ = a", StringComparison.Ordinal)
+
+            let LookupItemCount = func (fullName string) int32 {
+                Assert.True(resolver.TryResolveType(fullName, out var clr))
+                let sym = ImportedTypeSymbol.GetWithoutNullability(clr, NullabilityFreeReason.TypeStructure)
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer)
+                    .Count()
+            }
+
+            // Invariant open generic node `List<U>?`: rejects `List<string>`, accepts `List<string>?`.
+            Assert.Equal(0, LookupItemCount("ExtOpenNode14.NonNullListBox14"))
+            Assert.Equal(1, LookupItemCount("ExtOpenNode14.NullableListBox14"))
+
+            // Invariant open array node `U[]?`: rejects `string[]`, accepts `string[]?`.
+            Assert.Equal(0, LookupItemCount("ExtOpenNode14.NonNullArrBox14"))
+            Assert.Equal(1, LookupItemCount("ExtOpenNode14.NullableArrBox14"))
+
+            // Covariant open generic node `IProd<List<U>>`: rejects `IProd<List<string>?>`, accepts `IProd<List<string>>`.
+            Assert.Equal(0, LookupItemCount("ExtOpenNode14.NullableListProd14"))
+            Assert.Equal(1, LookupItemCount("ExtOpenNode14.NonNullListProd14"))
+
+            // Contravariant open generic node `ICons<List<U>?>`: rejects `ICons<List<string>>`, accepts `ICons<List<string>?>`.
+            Assert.Equal(0, LookupItemCount("ExtOpenNode14.NonNullListCons14"))
+            Assert.Equal(1, LookupItemCount("ExtOpenNode14.NullableListCons14"))
+
+            // Constructed generic receivers directly exercise `MaySatisfyOpenTypeArgument` open-node
+            // variance-aware nullability while `U` remains open (no CLR-only prefilter shortcut).
+            Assert.True(resolver.TryResolveType("ExtOpenNode14.IBox14`2", out var openBox14))
+            Assert.True(resolver.TryResolveType("ExtOpenNode14.IProd14`1", out var openProd14))
+            Assert.True(resolver.TryResolveType("ExtOpenNode14.ICons14`1", out var openCons14))
+            Assert.True(resolver.TryResolveType("System.Collections.Generic.List`1", out var openList14))
+            let strClr = resolver.GetCoreType("System.String")
+            let intClr = resolver.GetCoreType("System.Int32")
+            let listStrClr = openList14.MakeGenericType([]Type{strClr})
+            let arrStrClr = strClr.MakeArrayType()
+            let listStrSym = ImportedTypeSymbol.GetConstructed(
+                listStrClr,
+                openList14,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+            )
+            let nullableListStrSym = NullableTypeSymbol.Get(listStrSym)
+            let arrStrSym = SliceTypeSymbol.Get(TypeSymbol.String)
+            let nullableArrStrSym = NullableTypeSymbol.Get(arrStrSym)
+
+            let LookupSymCount = func (sym TypeSymbol) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer)
+                    .Count()
+            }
+
+            let boxListNonNull = ImportedTypeSymbol.GetConstructed(
+                openBox14.MakeGenericType([]Type{listStrClr, intClr}),
+                openBox14,
+                ImmutableArray.Create[TypeSymbol](listStrSym, TypeSymbol.Int32)
+            )
+            let boxListNullable = ImportedTypeSymbol.GetConstructed(
+                openBox14.MakeGenericType([]Type{listStrClr, intClr}),
+                openBox14,
+                ImmutableArray.Create[TypeSymbol](nullableListStrSym, TypeSymbol.Int32)
+            )
+            Assert.Equal(0, LookupSymCount(boxListNonNull))
+            Assert.Equal(1, LookupSymCount(boxListNullable))
+
+            let boxArrNonNull = ImportedTypeSymbol.GetConstructed(
+                openBox14.MakeGenericType([]Type{arrStrClr, intClr}),
+                openBox14,
+                ImmutableArray.Create[TypeSymbol](arrStrSym, TypeSymbol.Int32)
+            )
+            let boxArrNullable = ImportedTypeSymbol.GetConstructed(
+                openBox14.MakeGenericType([]Type{arrStrClr, intClr}),
+                openBox14,
+                ImmutableArray.Create[TypeSymbol](nullableArrStrSym, TypeSymbol.Int32)
+            )
+            Assert.Equal(0, LookupSymCount(boxArrNonNull))
+            Assert.Equal(1, LookupSymCount(boxArrNullable))
+
+            let prodNullable = ImportedTypeSymbol.GetConstructed(
+                openProd14.MakeGenericType([]Type{listStrClr}),
+                openProd14,
+                ImmutableArray.Create[TypeSymbol](nullableListStrSym)
+            )
+            let prodNonNull = ImportedTypeSymbol.GetConstructed(
+                openProd14.MakeGenericType([]Type{listStrClr}),
+                openProd14,
+                ImmutableArray.Create[TypeSymbol](listStrSym)
+            )
+            Assert.Equal(0, LookupSymCount(prodNullable))
+            Assert.Equal(1, LookupSymCount(prodNonNull))
+
+            let consNonNull = ImportedTypeSymbol.GetConstructed(
+                openCons14.MakeGenericType([]Type{listStrClr}),
+                openCons14,
+                ImmutableArray.Create[TypeSymbol](listStrSym)
+            )
+            let consNullable = ImportedTypeSymbol.GetConstructed(
+                openCons14.MakeGenericType([]Type{listStrClr}),
+                openCons14,
+                ImmutableArray.Create[TypeSymbol](nullableListStrSym)
+            )
+            Assert.Equal(0, LookupSymCount(consNonNull))
+            Assert.Equal(1, LookupSymCount(consNullable))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

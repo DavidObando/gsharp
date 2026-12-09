@@ -5355,6 +5355,437 @@ func main() { }
         }
     }
 
+    @Fact
+    func Issue6388_R14_Hiding_LiveStructSlice_RangeCompound_SplitSourceClr_InInt_AndSingleEval_ExecuteAndVerify() {
+        let dir = CreateWorkDir("r14_unified_shapes")
+        try {
+            let libSrc = `#nullable enable
+using System;
+
+namespace ExtR14Unified;
+
+public interface IClrSlice14
+{
+    int Length { get; }
+    int Slice(int start, int length);
+}
+
+public interface IClrRangeCompound14
+{
+    int this[Range r] { get; set; }
+}
+
+public interface IClrIntOnly14
+{
+    int this[int i] { get; set; }
+}
+
+public interface IClrSliceOnly14
+{
+    int Slice(int start, int length);
+}
+
+public static class FallbackExt14
+{
+    public static int Hits;
+
+    extension(object o)
+    {
+        public int this[Index idx]
+        {
+            get { Hits++; return -100; }
+            set { Hits++; }
+        }
+
+        public int this[Range r]
+        {
+            get { Hits++; return -200; }
+            set { Hits++; }
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR14Unified", libSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            let okSrc = `package main
+
+import System
+import System.Collections.Generic
+import ExtR14Unified
+
+open class ShortList14 : List[int32] {
+    public prop Length int32 -> 1
+}
+
+open class CustomIntList14 : List[int32] {
+    public var Writes int32 = 0
+    public var Stored int32 = 0
+
+    public prop this[index int32] int32 {
+        get { return this.Stored + index + 100 }
+        set {
+            this.Writes += 1
+            this.Stored = index + value * 10
+        }
+    }
+}
+
+struct MutSliceStruct14 : IClrSlice14 {
+    public var LenCalls int32
+    public var SliceCalls int32
+    public prop Length int32 {
+        get {
+            this.LenCalls += 1
+            return 5
+        }
+    }
+    public func Slice(start int32, length int32) int32 {
+        this.SliceCalls += 1
+        return start * 10 + length
+    }
+}
+
+class RefSliceSwap14 : IClrSlice14 {
+    public var Tag int32
+    public prop Length int32 -> 5
+    public func Slice(start int32, length int32) int32 -> this.Tag + start * 10 + length
+}
+
+struct MutRangeCompound14 : IClrRangeCompound14 {
+    public var GetCalls int32
+    public var Stored int32
+    public prop this[r Range] int32 {
+        get {
+            this.GetCalls += 1
+            return this.Stored + r.Start.Value
+        }
+        set {
+            this.Stored = value
+        }
+    }
+}
+
+interface ISplitSrcLenClrInt14 : IClrIntOnly14 {
+    prop Length int32 { get }
+}
+
+interface ISplitSrcLenClrSlice14 : IClrSliceOnly14 {
+    prop Length int32 { get }
+}
+
+class SplitSrcLenImpl14 : ISplitSrcLenClrInt14, ISplitSrcLenClrSlice14 {
+    private let arr[]int32 = []int32{11, 22, 33}
+    public prop Length int32 -> 3
+    public prop this[i int32] int32 {
+        get { return this.arr[i] }
+        set { this.arr[i] = value }
+    }
+    public func Slice(start int32, length int32) int32 -> start * 100 + length
+}
+
+interface IInIntSetter14 {
+    prop Length int32 { get }
+    prop this[in i int32] int32 { get set }
+}
+
+class InIntSetterImpl14 : IInIntSetter14 {
+    public var LastIdx int32 = -1
+    public var LastVal int32 = -1
+    public prop Length int32 -> 4
+    public prop this[in i int32] int32 {
+        get { return this.LastVal + i }
+        set {
+            this.LastIdx = i
+            this.LastVal = value
+        }
+    }
+}
+
+open class InIntRefImpl14 {
+    private let data[]int32 = []int32{1, 2, 3, 4}
+    public prop Length int32 -> 4
+    public prop this[in i int32] ref int32 {
+        get { return ref this.data[i] }
+    }
+    public func At(i int32) int32 -> this.data[i]
+}
+
+interface IStructCounted14 {
+    prop Length int32 { get }
+    prop this[i int32] int32 { get set }
+}
+
+struct StructCounted14 : IStructCounted14 {
+    public var Val int32
+    public prop Length int32 -> 2
+    public prop this[i int32] int32 {
+        get { return this.Val + i }
+        set { this.Val = value + i * 100 }
+    }
+}
+
+class EvalCounter14 {
+    public var Calls int32
+    public func Next() int32 {
+        this.Calls += 1
+        return 0
+    }
+}
+
+func ReadShort[T ShortList14](x T) int32 -> x[^1]
+func ReadCustom[T CustomIntList14](x T) int32 -> x[^1]
+func WriteCustom[T CustomIntList14](x T, v int32) { x[^1] = v }
+
+func CutLit[T IClrSlice14](ref x T) int32 -> x[1..3]
+func CutVal[T IClrSlice14](ref x T, r Range) int32 -> x[r]
+func SwapAndEnd[T](ref slot T, repl T) int32 {
+    slot = repl
+    return 3
+}
+func CutRefSwap[T IClrSlice14](ref slot T, repl T) int32 -> slot[1..SwapAndEnd(ref slot, repl)]
+
+func CompoundRangeLit[T IClrRangeCompound14](ref x T) { x[1..2] += 5 }
+func CompoundRangeVal[T IClrRangeCompound14](ref x T, r Range) { x[r] += 5 }
+
+func ReadSplit[T ISplitSrcLenClrInt14](x T) int32 -> x[^1]
+func WriteSplit[T ISplitSrcLenClrInt14](x T, v int32) { x[^1] = v }
+func SliceSplit[T ISplitSrcLenClrSlice14](x T) int32 -> x[1..3]
+
+func WriteInSetter[T IInIntSetter14](x T, v int32) { x[^1] = v }
+func WriteInRef[T InIntRefImpl14](x T, v int32) { x[^1] = v }
+
+func ReadStructElem[T IStructCounted14 struct](items[]T, c EvalCounter14) int32 -> items[c.Next()][^1]
+func WriteStructElem[T IStructCounted14 struct](items[]T, c EvalCounter14, v int32) { items[c.Next()][^1] = v }
+
+func Main() {
+    let sl = ShortList14()
+    sl.Add(111)
+    sl.Add(222)
+    sl.Add(333)
+    Console.WriteLine("short:" + ReadShort(sl).ToString())
+
+    let cil = CustomIntList14()
+    cil.Add(10)
+    cil.Add(20)
+    let beforeCustom = ReadCustom(cil)
+    WriteCustom(cil, 7)
+    let baseList List[int32] = cil
+    Console.WriteLine("custom:" + beforeCustom.ToString() + ":" + cil.Writes.ToString() + ":" + cil.Stored.ToString() + ":" + baseList[1].ToString())
+
+    var ms = MutSliceStruct14{LenCalls: 0, SliceCalls: 0}
+    let cLit = CutLit(ref ms)
+    let r = 2..4
+    let cVal = CutVal(ref ms, r)
+    var rs1 = RefSliceSwap14{Tag: 1000}
+    let rs2 = RefSliceSwap14{Tag: 9000}
+    let cSwap = CutRefSwap(ref rs1, rs2)
+    Console.WriteLine("slice:" + cLit.ToString() + ":" + cVal.ToString() + ":" + ms.LenCalls.ToString() + ":" + ms.SliceCalls.ToString() + ":" + cSwap.ToString())
+
+    var rc1 = MutRangeCompound14{GetCalls: 0, Stored: 10}
+    CompoundRangeLit(ref rc1)
+    var rc2 = MutRangeCompound14{GetCalls: 0, Stored: 20}
+    let rv = 2..3
+    CompoundRangeVal(ref rc2, rv)
+    Console.WriteLine("rcmp:" + rc1.GetCalls.ToString() + ":" + rc1.Stored.ToString() + ":" + rc2.GetCalls.ToString() + ":" + rc2.Stored.ToString())
+
+    let sp = SplitSrcLenImpl14()
+    let spBefore = ReadSplit(sp)
+    WriteSplit(sp, 88)
+    Console.WriteLine("split:" + spBefore.ToString() + ":" + ReadSplit(sp).ToString() + ":" + SliceSplit(sp).ToString())
+
+    let inSet = InIntSetterImpl14()
+    WriteInSetter(inSet, 55)
+    let inRef = InIntRefImpl14()
+    WriteInRef(inRef, 66)
+    Console.WriteLine("inint:" + inSet.LastIdx.ToString() + ":" + inSet.LastVal.ToString() + ":" + inRef.At(3).ToString())
+
+    let items = []StructCounted14{StructCounted14{Val: 40}}
+    let c1 = EvalCounter14()
+    let rvStruct = ReadStructElem(items, c1)
+    let c2 = EvalCounter14()
+    WriteStructElem(items, c2, 9)
+    Console.WriteLine("seval:" + rvStruct.ToString() + ":" + c1.Calls.ToString() + ":" + items[0].Val.ToString() + ":" + c2.Calls.ToString())
+
+    Console.WriteLine("ext:" + FallbackExt14.Hits.ToString())
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R14 unified native shapes must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{
+                    "short:111",
+                    "custom:101:1:71:20",
+                    "slice:12:22:2:2:1012",
+                    "rcmp:1:16:1:27",
+                    "split:33:88:102",
+                    "inint:3:55:66",
+                    "seval:41:1:109:1",
+                    "ext:0"
+                },
+                NonEmptyLines(output)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R14_SetterOnlyExact_ReadOnlyCounted_VariantAndMixedAmbiguity_ReportDiagnostics() {
+        let dir = CreateWorkDir("r14_diag_guards")
+        try {
+            let libSrc = `#nullable enable
+using System;
+
+namespace ExtR14Diag;
+
+public interface ISetterOnlyIdx14
+{
+    int Length { get; }
+    int this[int i] { get; }
+    int this[Index i] { set; }
+}
+
+public interface IReadOnlyIntCounted14
+{
+    int Length { get; }
+    int this[int i] { get; }
+}
+
+public interface ICov14<out T>
+{
+    int this[Index i] { get; }
+}
+
+public interface ICovBoth14 : ICov14<string>, ICov14<object> { }
+
+public interface IClrExactIdx14
+{
+    int this[Index i] { get; }
+}
+
+public interface ILenA14 { int Length { get; } }
+public interface ILenB14 { int Length { get; } }
+public interface IIntA14 { int this[int i] { get; set; } }
+public interface IIntB14 { int this[int i] { get; set; } }
+public interface ISliceA14 { int Slice(int start, int length); }
+public interface ISliceB14 { int Slice(int start, int length); }
+
+public interface IAmbigLenCounted14 : ILenA14, ILenB14, IIntA14 { }
+public interface IAmbigIntCounted14 : ILenA14, IIntA14, IIntB14 { }
+public interface IAmbigSlice14 : ILenA14, ISliceA14, ISliceB14 { }
+
+public static class DiagExt14
+{
+    extension(object o)
+    {
+        public int this[Index i]
+        {
+            get => 999;
+            set { }
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR14Diag", libSrc, nullable: true)
+
+            let ExpectFail = func (tag string, src string, expectedDiag string?) {
+                let outDll = Path.Combine(dir, tag + ".dll")
+                let log = Compile(dir, tag + ".gs", src, outDll, "/target:exe", "/reference:" + libPath)
+                Assert.False(File.Exists(outDll), tag + " must fail compilation:\n" + log)
+                Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+                if expectedDiag != nil {
+                    Assert.Contains(expectedDiag, log, StringComparison.Ordinal)
+                }
+            }
+
+            // 1. Setter-only exact `this[Index]` must fail read (never fall back to counted `this[int]` or extension).
+            ExpectFail("setter_only_idx", `package main
+import System
+import ExtR14Diag
+func Read[T ISetterOnlyIdx14](x T) int32 -> x[^1]
+func main() { }
+`, nil)
+
+            // 2. Getter-only native CLR counted `this[int]` must fail write (never fall back to extension Index setter).
+            ExpectFail("readonly_clr_int", `package main
+import System
+import ExtR14Diag
+func Write[T IReadOnlyIntCounted14](x T) { x[^1] = 1 }
+func main() { }
+`, nil)
+
+            // 3. Getter-only native source counted `this[int]` must fail write (never fall back to extension Index setter).
+            ExpectFail("readonly_src_int", `package main
+import System
+import ExtR14Diag
+interface ISrcReadOnlyInt14 {
+    prop Length int32 { get }
+    prop this[i int32] int32 { get }
+}
+func Write[T ISrcReadOnlyInt14](x T) { x[^1] = 1 }
+func main() { }
+`, nil)
+
+            // 4. Variant interface inheritance `ICov<string>` + `ICov<object>` must report GS0266 (concrete & constrained).
+            ExpectFail("cov_concrete", `package main
+import System
+import ExtR14Diag
+func Read(x ICovBoth14) int32 -> x[^1]
+func main() { }
+`, "GS0266")
+            ExpectFail("cov_constrained", `package main
+import System
+import ExtR14Diag
+func Read[T ICovBoth14](x T) int32 -> x[^1]
+func main() { }
+`, "GS0266")
+
+            // 5. Mixed unrelated source + CLR exact `this[Index]` constraints must report GS0266.
+            ExpectFail("mixed_src_clr_idx", `package main
+import System
+import ExtR14Diag
+interface ISrcExactIdx14 {
+    prop this[i Index] int32 { get }
+}
+interface IMixedExactIdx14 : ISrcExactIdx14, IClrExactIdx14 { }
+func Read[T IMixedExactIdx14](x T) int32 -> x[^1]
+func main() { }
+`, "GS0266")
+
+            // 6. Ambiguous Length / Slice / concrete counted this[int] must report GS0266.
+            ExpectFail("ambig_len_constrained", `package main
+import System
+import ExtR14Diag
+func Read[T IAmbigLenCounted14](x T) int32 -> x[^1]
+func main() { }
+`, "GS0266")
+            ExpectFail("ambig_slice_constrained", `package main
+import System
+import ExtR14Diag
+func Cut[T IAmbigSlice14](x T) int32 -> x[1..2]
+func main() { }
+`, "GS0266")
+            ExpectFail("ambig_concrete_counted_int", `package main
+import System
+import ExtR14Diag
+func Read(x IAmbigIntCounted14) int32 -> x[^1]
+func main() { }
+`, "GS0266")
+            ExpectFail("ambig_concrete_slice", `package main
+import System
+import ExtR14Diag
+func Cut(x IAmbigSlice14) int32 -> x[1..2]
+func main() { }
+`, "GS0266")
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()
