@@ -8566,14 +8566,14 @@ internal partial class ExpressionBinder {
             return true
         }
         let synthetic = ImmutableArray.CreateBuilder[FunctionSymbol](total)
-        let origins = Dictionary[FunctionSymbol, (IsUser bool, Index int32)](total)
+        let origins = Dictionary[FunctionSymbol, (IsUser bool, Index int32, Owner TypeSymbol?, ClrDecl Type?)](total)
         for u in remUsers {
             synthetic.Add(u.Synthetic)
-            origins[u.Synthetic] = (true, u.Index)
+            origins[u.Synthetic] = (true, u.Index, u.Owner, default(Type?))
         }
         for c in remClrs {
             synthetic.Add(c.Synthetic)
-            origins[c.Synthetic] = (false, c.Index)
+            origins[c.Synthetic] = (false, c.Index, default(TypeSymbol?), c.Property.DeclaringType)
         }
         let selected = overloads.SelectBestInstanceOverload(
             synthetic.MoveToImmutable(),
@@ -8585,6 +8585,88 @@ internal partial class ExpressionBinder {
         )
         if selected != nil {
             let origin = origins[selected]
+            // Omitted-`in` tie-breaking (`RefKind.None` beating `RefKind.In`) applies only within
+            // same or inheritance-related declaring owners; unrelated interfaces declaring
+            // `this[T]` vs `this[in T]` must remain ambiguous (`GS0266`) while preserving ordinary
+            // conversion ranking (e.g. `this[Index]` still beats `this[in object]`) (#6388).
+            if selected.Parameters.Length > 0 && selected.Parameters[0].RefKind == RefKind.None {
+                let AreJointOwnersRelated = func (
+                    a(IsUser bool, Owner TypeSymbol?, ClrDecl Type?),
+                    b(IsUser bool, Owner TypeSymbol?, ClrDecl Type?)
+                ) bool {
+                    if a.IsUser && b.IsUser {
+                        return a.Owner is {} aOwner &&
+                            b.Owner is {} bOwner &&
+                            (
+                            Binder.SameConstraintType(aOwner, bOwner) ||
+                                UserTypeIsMoreDerived(aOwner, bOwner) ||
+                                UserTypeIsMoreDerived(bOwner, aOwner)
+                        )
+                    }
+                    if !a.IsUser && !b.IsUser {
+                        return a.ClrDecl is {} aDecl &&
+                            b.ClrDecl is {} bDecl &&
+                            (
+                            ClrTypeUtilities.AreSame(aDecl, bDecl) || MemberLookup.IsMoreDerivedClrType(aDecl, bDecl) ||
+                                MemberLookup.IsMoreDerivedClrType(bDecl, aDecl)
+                        )
+                    }
+                    let uOwner = if a.IsUser {
+                        a.Owner
+                    } else {
+                        b.Owner
+                    }
+                    let cDecl = if a.IsUser {
+                        b.ClrDecl
+                    } else {
+                        a.ClrDecl
+                    }
+                    return uOwner is {} userOwner &&
+                        cDecl is {} clrDecl &&
+                        UserConstraintHidesClrMember(userOwner, clrDecl)
+                }
+                for entry in origins {
+                    let otherSynth = entry.Key
+                    if object.ReferenceEquals(otherSynth, selected) ||
+                        otherSynth.Parameters.Length == 0 ||
+                        otherSynth.Parameters[0].RefKind != RefKind.In {
+                        continue
+                    }
+                    let otherOrigin = entry.Value
+                    if AreJointOwnersRelated(
+                        (origin.IsUser, origin.Owner, origin.ClrDecl),
+                        (otherOrigin.IsUser, otherOrigin.Owner, otherOrigin.ClrDecl)
+                    ) {
+                        continue
+                    }
+                    let normParams = ImmutableArray.CreateBuilder[ParameterSymbol](otherSynth.Parameters.Length)
+                    for var pi = 0; pi < otherSynth.Parameters.Length; pi++ {
+                        let op = otherSynth.Parameters[pi]
+                        let np = if pi == 0 {
+                            ParameterSymbol(op.Name, op.Type, refKind: RefKind.None)
+                        } else {
+                            op
+                        }
+                        if pi == 0 && op.HasExplicitDefaultValue {
+                            np.SetExplicitDefaultValue(op.ExplicitDefaultValue)
+                        }
+                        normParams.Add(np)
+                    }
+                    let normalizedOther = FunctionSymbol(otherSynth.Name, normParams.MoveToImmutable(), otherSynth.Type)
+                    let pairWinner = overloads.SelectBestInstanceOverload(
+                        ImmutableArray.Create[FunctionSymbol](selected, normalizedOther),
+                        1,
+                        argumentNames: default(ImmutableArray[string]),
+                        idxArgs,
+                        out var pairAmbiguous,
+                        out _
+                    )
+                    if pairAmbiguous || !object.ReferenceEquals(pairWinner, selected) {
+                        ambiguous = true
+                        return false
+                    }
+                }
+            }
             winnerIsUser = origin.IsUser
             winnerIndex = origin.Index
             return true

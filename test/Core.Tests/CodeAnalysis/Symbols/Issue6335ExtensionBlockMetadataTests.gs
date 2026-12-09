@@ -2375,6 +2375,203 @@ func Probe[B struct, X B, S struct, Y class](
         }
     }
 
+    @Fact
+    func Issue6388_R24_LookupMembers_NullableSourceValueTypes_PropagatedBounds_GenericUpper_SymbolicInvariant_AndPlatformInvariant() {
+        let dir = CreateWorkDir("issue6388-r24-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+namespace ExtR24Meta
+{
+    public interface IBox24<T> { }
+    public interface IProd24<out T> { }
+    public interface ICons24<in T> { }
+    public interface IShape24<TA, out TB> { }
+    public interface IBoundPair24<TW, T> { }
+
+    public sealed class BadExactToPropUpper24 : IBox24<IBox24<string?>>, ICons24<IBox24<string>> { }
+    public sealed class GoodExactToPropUpper24 : IBox24<IBox24<string>>, ICons24<IBox24<string>> { }
+    public sealed class BadPropLowerToExact24 : IProd24<IBox24<string?>>, IBox24<IBox24<string>> { }
+    public sealed class GoodPropLowerToExact24 : IProd24<IBox24<string>>, IBox24<IBox24<string>> { }
+    public sealed class BadSelfListStr24 : IProd24<string> { }
+    public sealed class BadSelfListListStr24 : IProd24<List<string>> { }
+    public sealed class GoodSelfCompStr24 : IProd24<string> { }
+
+    public static class Ext24
+    {
+        // Static extension on generic T? where T : struct (Item 2)
+        extension<T>(T?) where T : struct
+        {
+            public static T? GenericNullableEmpty24 => null;
+        }
+        extension(int?)
+        {
+            public static int? ConcreteIntNullableOnly24 => null;
+        }
+        extension<T>(T?) where T : struct, IDisposable
+        {
+            public static T? DispNullableOnly24 => null;
+        }
+
+        // 2-arg: exact U vs propagated upper from V (U : V, ICons<V>)
+        extension<T, U, V>(T self) where T : IBox24<U>, ICons24<V> where U : V
+        {
+            public int this[U a, V b] => 1;
+        }
+        // 3-arg: propagated lower from U -> V -> exact W (U : V, V : W)
+        extension<T, U, V, W>(T self) where T : IProd24<U>, IBox24<W> where U : V where V : W
+        {
+            public int this[U a, V b, W c] => 2;
+        }
+        // 4-arg: generic declared upper bound U : List<U> on covariant IProd<U>
+        extension<T, U>(T self) where T : IProd24<U> where U : List<U>
+        {
+            public int this[U a, int b, int c, int d] => 3;
+        }
+        // 5-arg: generic declared upper bound U : IComparable<U> (positive control for string)
+        extension<T, U>(T self) where T : IProd24<U> where U : IComparable<U>
+        {
+            public int this[U a, int b, int c, int d, int e] => 4;
+        }
+        // 6-arg: invariant closed object slot with open U (must reject X : Exception)
+        extension<T, U>(T self) where T : IShape24<object, U>
+        {
+            public int this[U a, int b, int c, int d, int e, int f] => 5;
+        }
+        // 7-arg: invariant bound W slot with open U (must reject Y : class vs W = int)
+        extension<W, T, U>(IBoundPair24<W, T> self) where T : IShape24<W, U>
+        {
+            public int this[U a, int b, int c, int d, int e, int f, int g] => 6;
+        }
+        // 8-arg: invariant U? with open covariant V (must reject platform string! as well as non-null string)
+        extension<T, U, V>(T self) where T : IShape24<U?, V>
+        {
+            public int this[U a, V b, int c, int d, int e, int f, int g, int h] => 7;
+        }
+    }
+}
+#nullable disable
+namespace ExtR24Meta
+{
+    public sealed class PlatformShape24 : IShape24<string, object> { }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR24Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSource = `package main
+import System
+import ExtR24Meta
+
+struct MyVal24 { public let X int32 }
+struct MyDispVal24 : IDisposable {
+    public func Dispose() { }
+}
+enum MyEnum24 { A, B }
+class GsShape24[A] : IShape24[A, object] { }
+class GsBoundPair24[W, T] : IBoundPair24[W, T] { }
+
+func Probe[T struct, S struct, X Exception, Y class, Z](
+    valNull MyVal24?,
+    dispNull MyDispVal24?,
+    enumNull MyEnum24?,
+    tpNull T?,
+    excShape GsShape24[X],
+    unconstrainedShape GsShape24[Z],
+    classVsStructValPair IBoundPair24[MyVal24, IShape24[Y, object]],
+    structVsStructValPair IBoundPair24[MyVal24, IShape24[T, object]],
+    classVsStructTpPair IBoundPair24[S, IShape24[Y, object]],
+    structVsStructTpPair IBoundPair24[S, IShape24[T, object]]
+) {
+    let _ = valNull
+    let _ = dispNull
+    let _ = enumNull
+    let _ = tpNull
+    let _ = excShape
+    let _ = unconstrainedShape
+    let _ = classVsStructValPair
+    let _ = structVsStructValPair
+    let _ = classVsStructTpPair
+    let _ = structVsStructTpPair
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSource, "Meta24.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSource.IndexOf("let _ = valNull", StringComparison.Ordinal)
+            let LookupIdxCount = func (sym TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let LookupPropNames = func (sym TypeSymbol) HashSet[string] {
+                return HashSet[string](
+                    model.LookupMembers(offset, sym).OfType[PropertySymbol]().Select((p PropertySymbol) -> p.Name),
+                    StringComparer.Ordinal
+                )
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+            let ResolveSym = func (name string) TypeSymbol {
+                Assert.True(resolver.TryResolveType(name, out var t))
+                return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
+            }
+
+            // 2. LookupMembers on nullable source struct, source enum, and T? (T : struct)
+            let valNullProps = LookupPropNames(ParamType("valNull"))
+            Assert.Contains("GenericNullableEmpty24", valNullProps)
+            Assert.DoesNotContain("ConcreteIntNullableOnly24", valNullProps)
+            Assert.DoesNotContain("DispNullableOnly24", valNullProps)
+
+            let dispNullProps = LookupPropNames(ParamType("dispNull"))
+            Assert.Contains("GenericNullableEmpty24", dispNullProps)
+            Assert.Contains("DispNullableOnly24", dispNullProps)
+            Assert.DoesNotContain("ConcreteIntNullableOnly24", dispNullProps)
+
+            let enumNullProps = LookupPropNames(ParamType("enumNull"))
+            Assert.Contains("GenericNullableEmpty24", enumNullProps)
+            Assert.DoesNotContain("ConcreteIntNullableOnly24", enumNullProps)
+
+            let tpNullProps = LookupPropNames(ParamType("tpNull"))
+            Assert.Contains("GenericNullableEmpty24", tpNullProps)
+            Assert.DoesNotContain("ConcreteIntNullableOnly24", tpNullProps)
+
+            // 3a. Exact U vs propagated upper from V (U : V, ICons<V>)
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR24Meta.BadExactToPropUpper24"), 2))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR24Meta.GoodExactToPropUpper24"), 2))
+
+            // 3b. Propagated lower from U -> V -> exact W (U : V, V : W)
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR24Meta.BadPropLowerToExact24"), 3))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR24Meta.GoodPropLowerToExact24"), 3))
+
+            // 3c. Generic declared upper bound U : List<U> rejected for IProd<string> and IProd<List<string>>,
+            // while U : IComparable<U> still accepted for IProd<string>.
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR24Meta.BadSelfListStr24"), 4))
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR24Meta.BadSelfListListStr24"), 4))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR24Meta.GoodSelfCompStr24"), 5))
+
+            // 4. Symbolic X invariant conflicts:
+            // - X : Exception cannot equal invariant object (0), while unconstrained Z can (1).
+            Assert.Equal(0, LookupIdxCount(ParamType("excShape"), 6))
+            Assert.Equal(1, LookupIdxCount(ParamType("unconstrainedShape"), 6))
+            // - Y : class cannot equal bound value struct W = MyVal24 or W = S : struct (0), while T : struct can (1).
+            Assert.Equal(0, LookupIdxCount(ParamType("classVsStructValPair"), 7))
+            Assert.Equal(1, LookupIdxCount(ParamType("structVsStructValPair"), 7))
+            Assert.Equal(0, LookupIdxCount(ParamType("classVsStructTpPair"), 7))
+            Assert.Equal(1, LookupIdxCount(ParamType("structVsStructTpPair"), 7))
+
+            // 5. Platform string! rejected against invariant U? (IShape24<U?, V>).
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR24Meta.PlatformShape24"), 8))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

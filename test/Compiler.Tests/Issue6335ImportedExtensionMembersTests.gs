@@ -7484,9 +7484,11 @@ func Main() {
                 let failLog = Compile(dir, tag + ".gs", gsCode, outDll, "/target:exe", "/reference:" + libPath)
                 Assert.False(File.Exists(outDll), "Expected compile error for " + tag + ":\n" + failLog)
                 Assert.DoesNotContain("GS9998", failLog, StringComparison.Ordinal)
+                Assert.DoesNotContain("GS0005", failLog, StringComparison.Ordinal)
+                Assert.Contains("GS0267", failLog, StringComparison.Ordinal)
             }
             // Source interface inheriting both CLR IBaseOpt23 (optional 2nd param) and IDerivedReq23 (required 2nd param):
-            // 1-arg read and write MUST NOT select the hidden base optional indexer.
+            // 1-arg read and write MUST NOT select the hidden base optional indexer (in either interface listing order).
             ExpectHiddenError("clr_sub_read_hidden", `package main
 import ExtR23HideOpt
 interface ISub23 : IBaseOpt23, IDerivedReq23 { }
@@ -7503,10 +7505,10 @@ func Write[T ISub23](x T) {
 }
 func Main() { }
 `)
-            // Direct multi-constraint type parameter `T IBaseOpt23 IDerivedReq23`
-            ExpectHiddenError("clr_direct_read_hidden", `package main
+            ExpectHiddenError("clr_sub_rev_read_hidden", `package main
 import ExtR23HideOpt
-func Read[T IBaseOpt23 IDerivedReq23](x T) int32 {
+interface ISubRev23 : IDerivedReq23, IBaseOpt23 { }
+func Read[T ISubRev23](x T) int32 {
     return x[0]
 }
 func Main() { }
@@ -7522,6 +7524,126 @@ interface IGsDerivedReq23 : IGsBaseOpt23 {
 interface IGsSub23 : IGsBaseOpt23, IGsDerivedReq23 { }
 func Read[T IGsSub23](x T) int32 {
     return x[0]
+}
+func Main() { }
+`)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R24_UnrelatedInterfacesByValueVsInIndexer_ReportsAmbiguousReadAndWrite() {
+        let dir = CreateWorkDir("issue6388-r24-unrelated-in-ambig")
+        try {
+            let libSrc = `#nullable enable
+using System;
+namespace ExtR24InAmbig
+{
+    public interface IByValObj24
+    {
+        int this[object key] { get; set; }
+    }
+    public interface IByInObj24
+    {
+        int this[in object key] { get; set; }
+    }
+    public interface IByValIndex24
+    {
+        int this[Index key] { get; set; }
+    }
+    public interface IRelatedBaseIn24
+    {
+        int this[in object key] { get; set; }
+    }
+    public interface IRelatedDerivedVal24 : IRelatedBaseIn24
+    {
+        int this[object key] { get; set; }
+    }
+    public interface IBetterConv24 : IByValIndex24, IByInObj24 { }
+    public interface IRelatedSub24 : IRelatedBaseIn24, IRelatedDerivedVal24 { }
+    public sealed class Impl24 : IBetterConv24, IRelatedSub24
+    {
+        private int _v = 10;
+        public int this[Index key]
+        {
+            get => _v + key.Value + 100;
+            set => _v = value + key.Value;
+        }
+        int IByInObj24.this[in object key]
+        {
+            get => -1;
+            set => _v = -1;
+        }
+        int IRelatedBaseIn24.this[in object key]
+        {
+            get => -2;
+            set => _v = -2;
+        }
+        public int this[object key]
+        {
+            get => _v + 200;
+            set => _v = value + 1;
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR24InAmbig", libSrc, nullable: true)
+            // Positive controls:
+            // 1. Better conversion (`Index` vs `in object`) still wins across unrelated interfaces.
+            // 2. Related interfaces (`IDerived.this[object]` vs `IBase.this[in object]`) still prefer by-value.
+            let okSrc = `package main
+import System
+import ExtR24InAmbig
+
+func ReadBetter[T IBetterConv24](x T) int32 {
+    x[^1] = 20
+    return x[^1]
+}
+
+func ReadRelated[T IRelatedSub24](x T) int32 {
+    x[^1] = 30
+    return x[^1]
+}
+
+func Main() {
+    let a = Impl24()
+    let b = Impl24()
+    Console.WriteLine(ReadBetter[Impl24](a).ToString() + ":" + ReadRelated[Impl24](b).ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", okSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "Positive control failed:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"122:231"}, NonEmptyLines(output))
+
+            // Negative controls: unrelated `IByValObj24` (`this[object]`) + `IByInObj24` (`this[in object]`)
+            // MUST report GS0266 on BOTH read and write for `x[^1]`.
+            let ExpectAmbiguous = func (tag string, gsCode string) {
+                let outDll = Path.Combine(dir, tag + ".dll")
+                let failLog = Compile(dir, tag + ".gs", gsCode, outDll, "/target:exe", "/reference:" + libPath)
+                Assert.False(File.Exists(outDll), "Expected GS0266 for " + tag + ":\n" + failLog)
+                Assert.DoesNotContain("GS9998", failLog, StringComparison.Ordinal)
+                Assert.DoesNotContain("GS0005", failLog, StringComparison.Ordinal)
+                Assert.Contains("GS0266", failLog, StringComparison.Ordinal)
+            }
+            ExpectAmbiguous("unrelated_byval_vs_in_read", `package main
+import System
+import ExtR24InAmbig
+interface IBoth24 : IByValObj24, IByInObj24 { }
+func Read[T IBoth24](x T) int32 -> x[^1]
+func Main() { }
+`)
+            ExpectAmbiguous("unrelated_byval_vs_in_write", `package main
+import System
+import ExtR24InAmbig
+interface IBoth24 : IByValObj24, IByInObj24 { }
+func Write[T IBoth24](x T) {
+    x[^1] = 42
 }
 func Main() { }
 `)

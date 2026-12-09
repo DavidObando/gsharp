@@ -4293,6 +4293,20 @@ internal partial class ExpressionBinder {
             } else {
                 targetClrType = NullableLifting.GetEffectiveClrType(valueNullable)
             }
+            // Source-defined structs, source-defined enums, and `T : struct` type parameters have no
+            // CLR `Type` yet; use a structural `Nullable<int32>` carrier for pattern unification while
+            // `UnifyStaticExtensionSymbolicPattern` binds the real symbolic underlying type (#6388).
+            if targetClrType == nil && valueNullable.UnderlyingType != nil {
+                if $scope.References != nil && NullableLifting.TryConstructNullable(
+                    $scope.References!!,
+                    typeof(int32),
+                    out var placeholderNullable
+                ) {
+                    targetClrType = placeholderNullable
+                } else {
+                    targetClrType = typeof(Nullable[int32])
+                }
+            }
             if targetClrType == nil {
                 return false
             }
@@ -4322,12 +4336,20 @@ internal partial class ExpressionBinder {
             return true
         }
         if implArity == groupingArity {
-            if !TryCloseGenericMethodChecked(implementation, blockClrArgs, blockSymbolicArgs, out var closedImpl) {
-                return false
+            if TryCloseGenericMethodChecked(implementation, blockClrArgs, blockSymbolicArgs, out var closedImpl) {
+                closedOrOpenMethod = closedImpl
+                symbolicTypeArgs = blockSymbolicArgs
+                return true
             }
-            closedOrOpenMethod = closedImpl
-            symbolicTypeArgs = blockSymbolicArgs
-            return true
+            // If symbolic constraints pass (e.g. source struct implementing `IDisposable` with a
+            // placeholder CLR `int32` arg) and only CLR `MakeGenericMethod` rejected the placeholder,
+            // surface the open method with exact symbolic type arguments (#6388).
+            if ClrOverloadResolution.SatisfiesGenericConstraints(implementation, blockClrArgs, blockSymbolicArgs) {
+                closedOrOpenMethod = implementation
+                symbolicTypeArgs = blockSymbolicArgs
+                return true
+            }
+            return false
         }
         if implArity > groupingArity {
             if !ClrOverloadResolution.SatisfiesGenericTypeConstraints(groupingType, blockClrArgs, blockSymbolicArgs) {
@@ -4373,6 +4395,13 @@ internal partial class ExpressionBinder {
             0
         }
         if arity == 0 {
+            // Erased nullable value types (source struct/enum/`T : struct`) use a placeholder
+            // `Nullable<int32>` carrier and must never match concrete `Nullable<ConcreteClr>` blocks (#6388).
+            if targetType is NullableTypeSymbol targetNull && NullableLifting.IsAnyValueTypeNullable(targetNull) &&
+                targetNull.UnderlyingType?.ClrType == nil &&
+                NullableLifting.IsValueTypeNullableClr(pattern) {
+                return false
+            }
             // Static extension blocks match via identity or implicit reference/interface/boxing inheritance,
             // validated symbolically so object-erased source type arguments cannot match concrete `object` slots (#6335).
             // Never allow `T` to match `Nullable<T>` via `Type.IsAssignableFrom` (#6388).
