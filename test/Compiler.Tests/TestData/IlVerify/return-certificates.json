@@ -45,6 +45,18 @@
           "scope": "Retain existing 0.5.0.0 proofs. Add only this exact proof for the same complete two AsSpan diagnostics at 0x10/0x17. Raw ILVerify exits 2 with the known errors, not strict-clean success."
         },
         "closure_comparison": "Unpinning Gsharp.Runtime.Values changes only AssemblyDef.Version from 0.5.0.0 to 0.6.0.0. All resolved by-value signatures, IL instructions, locals, exception regions, and both AsSpan return offsets (0x10/0x17) remain unchanged; no method or diagnostic is added."
+      },
+      {
+        "certificate_sha256": "32B70666480751B90358D44197E7F9280B0BBE8566893534EE71263784CF2489",
+        "owner": "Gsharp.Runtime.Values, Version=0.6.0.0, Culture=neutral, PublicKeyToken=null",
+        "compiler": "published Gsharp.NET.Sdk 0.6.73",
+        "independently_built_image_sha256": "15caab180fdfb566bbabb1bd6b26f00321c968cd053aa4ceff1e70898fca5c2c",
+        "approval": {
+          "date": "2026-12-08",
+          "response": "Maintainer requested updating PR #6363 to adopt published Gsharp.NET.Sdk 0.6.73.",
+          "scope": "Retain existing 0.5.0.0 and 0.6.0.0 proofs. Add only this exact proof for the same complete two AsSpan diagnostics at 0x10/0x17. Raw ILVerify exits 2 with the known errors, not strict-clean success."
+        },
+        "closure_comparison": "Building Gsharp.Runtime.Values with published Gsharp.NET.Sdk 0.6.73 removes two redundant MemberRef rows (278 to 276), shifting MemberRef tokens in the closure IL by -2 while keeping AssemblyRef (5), TypeRef (85), TypeDef (32), FieldDef (65), MethodDef (263), TypeSpec (73), MethodSpec (21), resolved by-value signatures, maxStack (8), initLocals (false), exception regions (0), empty locals, IL opcodes, and both AsSpan return offsets (0x10/0x17) identical; no method or diagnostic is added."
       }
     ],
     "renewal": "#5244, after the #5327 renewal (556C811C... to A5AB56A0...): the bootstrap pin moves from 0.5.212 to 0.5.460-g21e3f30fa3 (#5625). The new compiler drops an unused trailing Slice<T> local from ReadOnlySlice`1::AsSpan, so its tiny header changes max stack, init-locals and the local signature. Its token-resolved IL instructions, signature, offsets and targets are unchanged. Slice`1::AsSpan and Slice`1::get_Owner are unchanged. Duplicate MemberRef, TypeSpec and MethodSpec rows are removed; the distinct resolved rows are identical. ILVerify reports the same two ReturnPtrToStack errors at the same offsets. No new method or diagnostic is admitted.",

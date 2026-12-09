@@ -796,6 +796,9 @@ jobs:
         if: github.event_name == 'pull_request'
         run: dotnet restore tools/cs2gs/Cs2Gs.Cli/Cs2Gs.Cli.gsproj --locked-mode
 
+      - name: Restore cs2gs corpus projects
+        run: dotnet restore tools/cs2gs/corpus/CompileGap-Library/CompileGap-Library.csproj
+
       - name: Restore .NET local tools
         # dotnet-ilverify for the pipeline's stage 3.
         run: dotnet tool restore
