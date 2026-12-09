@@ -6519,6 +6519,20 @@ internal shared class PrefixBindingContext {
         return true
     }
 
+    /// Returns a value that tells whether [`node`](paramref) ends at the last source token before the
+    /// cut, with no later non-trivia token before the cut (#6452).
+    /// @param node A syntax node, or `null`.
+    /// @returns `true` when a continuation token such as `.` can follow [`node`](paramref) at the cut.
+    internal func IsLastTokenBeforeCut(node SyntaxNode?) bool {
+        if node == nil || node.SyntaxTree.Prefix is not{} cut {
+            return false
+        }
+        return cut.LastToken.Length > 0 &&
+            node.Span.Length > 0 &&
+            node.Span.End == cut.LastToken.End &&
+            IsLastBeforeCut(node)
+    }
+
     /// Returns a value that tells whether [`node`](paramref) ends immediately before the last source
     /// token before the cut, that token ends directly at the cut (no trailing whitespace), and its text
     /// is a non-empty proper prefix of [`keyword`](paramref) (#6424).

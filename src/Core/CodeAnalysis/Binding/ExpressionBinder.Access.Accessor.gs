@@ -35,6 +35,20 @@ internal partial class ExpressionBinder {
         if syntax.IsNullConditional {
             return BindNullConditionalAccessExpression(syntax)
         }
+        // ADR-0225 D3 (#6452): a leading-dot member access can follow a qualified type or namespace
+        // receiver that ends at the last source token before the cut.
+        let pushed = Diagnostics.PushPremiseIf(
+            CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax),
+            PrefixPremise.RestOfStatement
+        )
+        try {
+            return BindAccessorExpressionCore(syntax)
+        } finally {
+            Diagnostics.PopPremiseIf(pushed)
+        }
+    }
+
+    private func BindAccessorExpressionCore(syntax AccessorExpressionSyntax) BoundExpression {
         var missingQualifiedType SyntaxToken? = nil
         var invalidQualifiedGenericType SyntaxToken? = nil
         var invalidQualifiedGenericExpectedArity = 0
@@ -2044,12 +2058,269 @@ internal partial class ExpressionBinder {
             isPackage = exactPackage
             return true
         }
-        if $scope.References!!.ContainsNamespace(prefix) {
+        if $scope.References?.ContainsNamespace(prefix) == true {
             isPackage = false
             return true
         }
         isPackage = false
         return false
+    }
+
+    /// ADR-0225 D3 (#6452): tells whether [`syntax`](paramref) ends at the last source token before the
+    /// cut and resolves to a type, namespace, package, or alias that a leading-dot member access can
+    /// continue on the next line.
+    private func CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax ExpressionSyntax) bool {
+        if !PrefixBindingContext.IsLastTokenBeforeCut(syntax) {
+            return false
+        }
+        switch syntax {
+            case nameSyntax is NameExpressionSyntax {
+                return IsMemberAccessTypeOrNamespaceReceiverName(nameSyntax)
+            }
+            case accessor is AccessorExpressionSyntax when !accessor.IsNullConditional {
+                return IsQualifiedMemberAccessTypeOrNamespaceReceiver(accessor)
+            }
+            case index is IndexExpressionSyntax when !index.IsNullConditional {
+                let mark = Diagnostics.Count
+                try {
+                    return TryResolveConstructedGenericTypeReceiver(index, out _, out _, out _)
+                } finally {
+                    Diagnostics.TruncateTo(mark)
+                }
+            }
+            case generic is GenericNameExpressionSyntax {
+                let mark = Diagnostics.Count
+                try {
+                    return TryResolveConstructedGenericTypeReceiver(generic, out _, out _, out _)
+                } finally {
+                    Diagnostics.TruncateTo(mark)
+                }
+            }
+            default {
+                return false
+            }
+        }
+    }
+
+    private func IsMemberAccessTypeOrNamespaceReceiverName(syntax NameExpressionSyntax) bool {
+        let name = syntax.IdentifierToken.ValueText
+        if string.IsNullOrEmpty(name) {
+            return false
+        }
+        if binderCtx.TryLookupSourceType($scope, name, preferredArity: -1, getCurrentFunction(), out _, out _) {
+            return true
+        }
+        if $scope.TryLookupImport(name, out _) {
+            return true
+        }
+        if $scope.TryLookupImportedClass(name, declaration: nil, out _) ||
+            ($scope.References != nil && $scope.HasImportedTypeName(name)) {
+            return true
+        }
+        if binderCtx.CurrentTypeParameters != nil && binderCtx.CurrentTypeParameters!!.ContainsKey(name) {
+            return true
+        }
+        if syntax.IdentifierToken.Text == "bytestring" && binderCtx.CanUseIntrinsicAlias(
+            $scope,
+            syntax.IdentifierToken,
+            getCurrentFunction(),
+            expression: true
+        ) {
+            return true
+        }
+        if TryResolvePredefinedTypeReceiver(name, syntax, out _) {
+            return true
+        }
+        if TryClassifyQualifiedNamespaceOrPackage(name, out _) {
+            return true
+        }
+        return IsContextualBaseKeyword(syntax) && GetEffectiveThisParameter() != nil
+    }
+
+    private func IsQualifiedMemberAccessTypeOrNamespaceReceiver(accessor AccessorExpressionSyntax) bool {
+        if QualifiedAccessStartsWithValue(accessor) {
+            return false
+        }
+        let segments = List[string]()
+        if TryFlattenQualifiedReceiverSegments(
+            accessor,
+            segments,
+            out var trailingGenericSegment,
+            out var trailingArity
+        ) &&
+            segments.Count >= 2 {
+            var validTrailingArgs = true
+            if trailingGenericSegment != nil {
+                let argMark = Diagnostics.Count
+                try {
+                    validTrailingArgs = TryBindGenericImportSegmentTypeArguments(
+                        trailingGenericSegment,
+                        trailingArity,
+                        out _
+                    )
+                } finally {
+                    Diagnostics.TruncateTo(argMark)
+                }
+            }
+            if validTrailingArgs {
+                let head = segments[0]
+                if $scope.TryLookupImport(head, out var matchedImport) &&
+                    ResolvesToQualifiedTypeOrNamespace(matchedImport.Target, segments, 1, trailingArity) {
+                    return true
+                }
+                if ResolvesToQualifiedTypeOrNamespace(head, segments, 1, trailingArity) {
+                    return true
+                }
+                if $scope.TryLookupImportedClass(head, declaration: nil, out var importedHead) &&
+                    ResolvesToNestedClrTypeChain(importedHead.ClassType, segments, 1, trailingArity) {
+                    return true
+                }
+            }
+        }
+        let mark = Diagnostics.Count
+        try {
+            return TryResolveQualifiedUserNestedType(accessor, out _, out _)
+        } finally {
+            Diagnostics.TruncateTo(mark)
+        }
+    }
+
+    private func TryFlattenQualifiedReceiverSegments(
+        accessor AccessorExpressionSyntax,
+        segments List[string],
+        out trailingGenericSegment ExpressionSyntax?,
+        out trailingArity int32
+    ) bool {
+        trailingGenericSegment = nil
+        trailingArity = -1
+        var current ExpressionSyntax = accessor
+        while current is AccessorExpressionSyntax step {
+            if step.IsNullConditional || step.LeftPart is not NameExpressionSyntax leftName {
+                return false
+            }
+            segments.Add(leftName.IdentifierToken.ValueText)
+            current = step.RightPart
+        }
+        if current is NameExpressionSyntax tailName {
+            segments.Add(tailName.IdentifierToken.ValueText)
+            return true
+        }
+        if (current is IndexExpressionSyntax or GenericNameExpressionSyntax) &&
+            TryGetGenericSegmentNameAndArity(current, out var genericIdent, out var arity) {
+            segments.Add(genericIdent.ValueText)
+            trailingGenericSegment = current
+            trailingArity = arity
+            return true
+        }
+        return false
+    }
+
+    private func ResolvesToQualifiedTypeOrNamespace(
+        rootPrefix string,
+        segments List[string],
+        startIndex int32,
+        trailingArity int32
+    ) bool {
+        var fullPath = rootPrefix
+        for var i = startIndex; i < segments.Count; i++ {
+            fullPath = fullPath + "." + segments[i]
+        }
+        if trailingArity < 0 && TryClassifyQualifiedNamespaceOrPackage(fullPath, out _) {
+            return true
+        }
+        if trailingArity > 0 {
+            if $scope.TryResolveType(fullPath + "`" + trailingArity.ToString(), out _) ||
+                $scope.TryLookupQualifiedSourceType(fullPath, trailingArity, out _) {
+                return true
+            }
+        } else {
+            if $scope.TryResolveType(fullPath, out _) ||
+                (
+                $scope.References?.HasTypeNameAtAnyArity(
+                    fullPath,
+                    $scope.ConsumerAssemblyName,
+                    $scope.HasExplicitConsumerAssemblyName
+                ) == true
+            ) ||
+                $scope.TryLookupQualifiedSourceType(fullPath, preferredArity: -1, out _) {
+                return true
+            }
+        }
+        var prefix = rootPrefix
+        for var i = startIndex; i < segments.Count; i++ {
+            if $scope.TryResolveType(prefix, out var clrContainer) &&
+                ResolvesToNestedClrTypeChain(clrContainer, segments, i, trailingArity) {
+                return true
+            }
+            if $scope.TryLookupQualifiedSourceType(prefix, preferredArity: -1, out var sourceContainer) &&
+                ResolvesToNestedSourceTypeChain(sourceContainer, segments, i, trailingArity) {
+                return true
+            }
+            if i == startIndex && binderCtx.TryLookupSourceType(
+                $scope,
+                prefix,
+                preferredArity: -1,
+                getCurrentFunction(),
+                out var aliasSource,
+                out _
+            ) &&
+                ResolvesToNestedSourceTypeChain(aliasSource, segments, i, trailingArity) {
+                return true
+            }
+            prefix = prefix + "." + segments[i]
+        }
+        return false
+    }
+
+    private func ResolvesToNestedClrTypeChain(
+        container Type,
+        segments List[string],
+        startIndex int32,
+        trailingArity int32
+    ) bool {
+        var current = container
+        for var i = startIndex; i < segments.Count; i++ {
+            let isLast = i == segments.Count - 1
+            let name = segments[i]
+            let lookupName = if isLast && trailingArity > 0 {
+                name + "`" + trailingArity.ToString()
+            } else {
+                name
+            }
+            if TryResolveNestedClrTypeForUseSite(current, lookupName, out var next, out _) {
+                current = next
+                continue
+            }
+            if isLast && trailingArity < 0 {
+                for _ in $scope.GetNestedClrGenericArities(current, name) {
+                    return true
+                }
+            }
+            return false
+        }
+        return true
+    }
+
+    private func ResolvesToNestedSourceTypeChain(
+        container TypeSymbol,
+        segments List[string],
+        startIndex int32,
+        trailingArity int32
+    ) bool {
+        var current = container
+        for var i = startIndex; i < segments.Count; i++ {
+            let isLast = i == segments.Count - 1
+            let arity = if isLast && trailingArity > 0 {
+                trailingArity
+            } else {
+                -1
+            }
+            if !$scope.TryLookupNestedTypeAliasInHierarchy(current, segments[i], arity, out var next, out _) {
+                return false
+            }
+            current = next
+        }
+        return true
     }
 
     /// Issue #2209: binds the type-argument(s) of a generic-instantiation
