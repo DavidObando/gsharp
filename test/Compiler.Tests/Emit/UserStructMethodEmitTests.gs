@@ -99,9 +99,9 @@ public var result = p.Distance()`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(25, int32(resultField!!.GetValue(nil)!!))
@@ -140,9 +140,9 @@ run()`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(42, int32(resultField!!.GetValue(nil)!!))
@@ -176,9 +176,9 @@ public var result = make().Show()`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(99, int32(resultField!!.GetValue(nil)!!))
@@ -207,9 +207,9 @@ run()`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(3, int32(resultField!!.GetValue(nil)!!))
@@ -247,9 +247,9 @@ public var result = makePoint(5, 6).Sum()`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(11, int32(resultField!!.GetValue(nil)!!))
@@ -287,9 +287,9 @@ public var result = o.I.Triple()`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(21, int32(resultField!!.GetValue(nil)!!))
@@ -331,9 +331,9 @@ public var result = makeOuter().I.Triple()`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(15, int32(resultField!!.GetValue(nil)!!))
@@ -373,9 +373,9 @@ public var result = p.Twice()`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(14, int32(resultField!!.GetValue(nil)!!))
@@ -412,9 +412,9 @@ public var result = arr[1].Sum()`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(7, int32(resultField!!.GetValue(nil)!!))

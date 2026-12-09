@@ -180,7 +180,7 @@ import System.Threading.Tasks
                 kickoff = kickoff!!.MakeGenericMethod(typeof(int32))
             }
             let values = List[int32]()
-            let result object? = kickoff!!.Invoke(nil, []object{7})
+            let result object? = kickoff!!.Invoke(nil, []object? {7})
             if isAsync {
                 await for value in Assert.IsAssignableFrom[IAsyncEnumerable[int32]](result) {
                     values.Add(value)

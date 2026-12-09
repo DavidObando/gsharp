@@ -569,8 +569,8 @@ class ShadowingDerived : ExternalBase[int32] {
             Assert.False(shadow.IsVirtual)
             Assert.False(shadow.IsFinal)
             Assert.False((shadow.Attributes & MethodAttributes.NewSlot) != 0)
-            Assert.Equal("shadow", shadow.Invoke(instance, []object{1}))
-            Assert.Equal("base", closedBase.GetMethod("Echo")!!.Invoke(instance, []object{1}))
+            Assert.Equal("shadow", shadow.Invoke(instance, []object? {1}))
+            Assert.Equal("base", closedBase.GetMethod("Echo")!!.Invoke(instance, []object? {1}))
         } finally {
             result.Dispose()
         }

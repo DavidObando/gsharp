@@ -173,7 +173,7 @@ partial class CSharpToGSharpTranslator {
         // A class rather than a nullable tuple so the self-migrated G# needs
         // no tuple conversion and no nil array.
         private class PositionalSlots {
-            init(isTuple bool, names[]string, members[]ISymbol, failures[]string) {
+            init(isTuple bool, names[]string?, members[]ISymbol?, failures[]string?) {
                 this.IsTuple = isTuple
                 this.Names = names
                 this.Members = members
@@ -184,15 +184,15 @@ partial class CSharpToGSharpTranslator {
                 get;
             }
 
-            prop Names[]string {
+            prop Names[]string? {
                 get;
             }
 
-            prop Members[]ISymbol {
+            prop Members[]ISymbol? {
                 get;
             }
 
-            prop Failures[]string {
+            prop Failures[]string? {
                 get;
             }
         }

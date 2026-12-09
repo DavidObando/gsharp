@@ -263,9 +263,9 @@ Console.WriteLine(f())
                     entry.Invoke(
                         nil,
                         if entry.GetParameters().Length == 0 {
-                            default([]?object)
+                            default([]?object?)
                         } else {
-                            []object{Array.Empty[string]()}
+                            []object? {Array.Empty[string]()}
                         }
                     )
                 } finally {

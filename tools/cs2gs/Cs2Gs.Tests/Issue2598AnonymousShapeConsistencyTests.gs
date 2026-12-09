@@ -192,8 +192,8 @@ public static class Consumer {
     @Fact
     func Translator_UsesStableOrderedShapeNamesAcrossDocumentsAndProjects() {
         let translated = Translate(("A.Tools.cs", ToolsSource), ("B.Hosting.cs", HostingSource))
-        let toolsType = AnonymousTypeName(translated[0]!!)
-        let hostingType = AnonymousTypeName(translated[1]!!)
+        let toolsType = AnonymousTypeName(translated[0])
+        let hostingType = AnonymousTypeName(translated[1])
         Assert.NotEqual(toolsType, hostingType)
         Assert.Contains("$toolsType(\"yes\", 2)", translated[0], StringComparison.Ordinal)
         Assert.Contains(
@@ -212,8 +212,8 @@ public static class B
     public static object Make() => new { JobId = "2", Phase = "done" };
 }`
         Assert.Equal(
-            AnonymousTypeName(Translate(("A.cs", SameShapeA)).Single()!!),
-            AnonymousTypeName(Translate(("B.cs", SameShapeB)).Single()!!)
+            AnonymousTypeName(Translate(("A.cs", SameShapeA)).Single()),
+            AnonymousTypeName(Translate(("B.cs", SameShapeB)).Single())
         )
     }
 
@@ -308,7 +308,7 @@ using Demo.Hosting;
 
 Console.WriteLine(Endpoint.Run());`
 
-        private func Translate(sources ...(FileName string, Source string))[]string? {
+        private func Translate(sources ...(FileName string, Source string))[]string {
             let project = CSharpProjectLoader.LoadInMemory(sources)
             Assert.True(
                 project.BoundWithoutErrors,

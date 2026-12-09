@@ -174,7 +174,7 @@ public data class Names(prefix string, items ...string)`)
             )
             Assert.Equal("System.String[]", namesParams[1].ParameterType.FullName)
             // Sanity: invoke the synthesised ctor with the C#-style expanded array.
-            let instance = tagsCtor.Invoke([]object{"p", []string{"a", "b", "c"}})
+            let instance = tagsCtor.Invoke([]object? {"p", []string{"a", "b", "c"}})
             let observed[]?string = cast[[]string](tagsField!!.GetValue(instance)!!)
             Assert.Equal([]string{"a", "b", "c"}, observed)
         } finally {

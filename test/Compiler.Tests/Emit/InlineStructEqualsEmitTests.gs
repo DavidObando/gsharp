@@ -36,10 +36,10 @@ inline struct UserId(value int32)`
         let c = MakeUserId(userId, 7)
         let equalsObject MethodInfo? = userId.GetMethod("Equals", []Type{typeof(object)})
         Assert.NotNull(equalsObject)
-        Assert.True(bool(equalsObject!!.Invoke(a, []object{b})!!))
-        Assert.False(bool(equalsObject!!.Invoke(a, []object{c})!!))
+        Assert.True(bool(equalsObject!!.Invoke(a, []object? {b})!!))
+        Assert.False(bool(equalsObject!!.Invoke(a, []object? {c})!!))
         Assert.False(bool(equalsObject!!.Invoke(a, []object? {nil})!!))
-        Assert.False(bool(equalsObject!!.Invoke(a, []object{"not a UserId"})!!))
+        Assert.False(bool(equalsObject!!.Invoke(a, []object? {"not a UserId"})!!))
     }
 
     @Fact

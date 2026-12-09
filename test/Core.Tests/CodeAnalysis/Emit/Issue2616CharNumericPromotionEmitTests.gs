@@ -42,7 +42,7 @@ func tabIndex(key ConsoleKeyInfo) int32 {
                 }
             )
                 .Single((m MethodInfo) -> m.Name == "tabIndex")
-            Assert.Equal(4, method.Invoke(nil, []object{ConsoleKeyInfo('5', ConsoleKey.D5, false, false, false)}))
+            Assert.Equal(4, method.Invoke(nil, []object? {ConsoleKeyInfo('5', ConsoleKey.D5, false, false, false)}))
         } finally {
             context.Unload()
         }
@@ -50,7 +50,7 @@ func tabIndex(key ConsoleKeyInfo) int32 {
 
     @Fact
     func CheckedLiftedCharCompound_EmitsOverflowCheck() {
-        let AssertOverflow = func (method MethodInfo, arguments ...object) {
+        let AssertOverflow = func (method MethodInfo, arguments ...object?) {
             let exception = Assert.Throws[TargetInvocationException](
                 func () object? {
                     return method.Invoke(nil, arguments)

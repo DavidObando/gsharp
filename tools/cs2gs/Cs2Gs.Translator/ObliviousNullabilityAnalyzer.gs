@@ -2335,7 +2335,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if assignment != nil && assignment.IsKind(SyntaxKind.SimpleAssignmentExpression) &&
                     assignment.Left is TupleExpressionSyntax or
                     DeclarationExpressionSyntax {
-                    let tupleReads = List[(Target ISymbol?, Source TupleElementKey)]()
+                    let tupleReads = List[(Target ISymbol, Source TupleElementKey)]()
                     CollectDeconstructionFlow(
                         assignment.Left,
                         assignment.Right,
@@ -5618,12 +5618,15 @@ internal shared class ObliviousNullabilityAnalyzer {
         target ISymbol?,
         conversion IMethodSymbol,
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)]
+        edges List[(Target ISymbol, Source ISymbol)]
     ) {
-        if IsDeclaredNullablePosition(conversion.ReturnType) {
-            tainted.Add(target!!)
+        if target == nil {
+            return
         }
-        edges.Add((target, Canonical(conversion)))
+        if IsDeclaredNullablePosition(conversion.ReturnType) {
+            tainted.Add(target)
+        }
+        edges.Add((target, CanonicalNonNull(conversion)))
     }
 
     // Issue #5574: the source record whose synthesized `Deconstruct` `method`
@@ -8462,9 +8465,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         call SyntaxNode,
         model SemanticModel,
         paramsElementTainted HashSet[string],
-        paramsElementEdges List[(Target string?, Source ISymbol)]
+        paramsElementEdges List[(Target string, Source ISymbol)]
     ) {
-        let RecordParamsElement = func (target string?, elementExpression ExpressionSyntax) {
+        let RecordParamsElement = func (target string, elementExpression ExpressionSyntax) {
             if IsDirectlyNullable(elementExpression, model) {
                 paramsElementTainted.Add(target)
                 return
@@ -8601,7 +8604,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         call SyntaxNode,
         model SemanticModel,
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)],
+        edges List[(Target ISymbol, Source ISymbol)],
         scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)]
     ) {
         for (parameter, value) in EnumerateArgumentValueFlows(call, model) {
@@ -8612,14 +8615,14 @@ internal shared class ObliviousNullabilityAnalyzer {
             return
         }
         for (receiver, parameter) in EnumerateRefOutputFlows(call, model) {
-            edges.Add((Canonical(receiver), Canonical(parameter)))
+            edges.Add((CanonicalNonNull(receiver), CanonicalNonNull(parameter)))
         }
         for argument in arguments {
             if argument.Parameter is not IParameterSymbol parameter ||
                 argument.Value?.Syntax is not ExpressionSyntax value {
                 continue
             }
-            let parameterSymbol ISymbol? = Canonical(parameter)
+            let parameterSymbol = CanonicalNonNull(parameter)
             // A parameter forwarded unchanged into another parameter inherits
             // that downstream nullable contract. This lets a null-check at the
             // end of a pass-through chain widen every upstream declaration even
@@ -8628,7 +8631,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if source is IParameterSymbol sourceParameter &&
                     sourceParameter.Type.TypeKind == TypeKind.Delegate &&
                     parameter.Type.TypeKind == TypeKind.Delegate {
-                    edges.Add((Canonical(source), parameterSymbol))
+                    edges.Add((CanonicalNonNull(source), parameterSymbol))
                 }
             }
         }
@@ -10173,7 +10176,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         prefix string,
         tupleTainted HashSet[TupleElementKey],
         tupleEdges List[(Target TupleElementKey, Source TupleElementKey)],
-        tupleScalarEdges List[(Target TupleElementKey, Source ISymbol?)],
+        tupleScalarEdges List[(Target TupleElementKey, Source ISymbol)],
         respectNullGuards bool = false,
         isCallBoundary bool = false,
         tupleContractEdges List[(Target TupleElementKey, Source TupleElementKey)]? = nil,
@@ -10558,7 +10561,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         model SemanticModel,
         tainted HashSet[ISymbol],
         edges List[(Target ISymbol, Source ISymbol)],
-        scalarTupleEdges List[(Target ISymbol?, Source TupleElementKey)],
+        scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)],
         valueFlow Action[ISymbol?, ExpressionSyntax?]? = nil
     ) {
         if TryResolveDeconstructionTarget(targetPattern, model, out var scalarTarget) {
@@ -10671,7 +10674,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         model SemanticModel,
         tainted HashSet[ISymbol],
         edges List[(Target ISymbol, Source ISymbol)],
-        scalarTupleEdges List[(Target ISymbol?, Source TupleElementKey)],
+        scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)],
         valueFlow Action[ISymbol?, ExpressionSyntax?]? = nil
     ) {
         if target is ParenthesizedVariableDesignationSyntax parenthesized &&
@@ -10710,7 +10713,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         sourceTuple INamedTypeSymbol?,
         prefix string,
         model SemanticModel,
-        scalarTupleEdges List[(Target ISymbol?, Source TupleElementKey)]
+        scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)]
     ) {
         if !TryGetDeconstructionElements(pattern, out var targets) {
             return
@@ -10721,7 +10724,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             let path = AppendTuplePath(prefix, i)
             if sourceType is INamedTypeSymbol nested && nested.IsTupleType {
                 CollectPatternFromTupleSource(targets!![i], source, nested, path, model, scalarTupleEdges)
-            } else if TryResolveDeconstructionTarget(targets!![i], model, out var scalarTarget) {
+            } else if TryResolveDeconstructionTarget(targets!![i], model, out var scalarTarget) && scalarTarget != nil {
                 scalarTupleEdges.Add((scalarTarget, TupleElementKey(source, path)))
             }
         }
@@ -10733,7 +10736,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         sourceTuple INamedTypeSymbol?,
         prefix string,
         model SemanticModel,
-        scalarTupleEdges List[(Target ISymbol?, Source TupleElementKey)]
+        scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)]
     ) {
         let count = Math.Min(pattern.Variables.Count, sourceTuple!!.TupleElements.Length)
         for var i = 0; i < count; i++ {
@@ -10755,7 +10758,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 single
             ) is ISymbol declared &&
                 IsValueDeclarationSymbol(declared) {
-                scalarTupleEdges.Add((Canonical(declared), TupleElementKey(source, path)))
+                scalarTupleEdges.Add((CanonicalNonNull(declared), TupleElementKey(source, path)))
             }
         }
     }
@@ -12394,20 +12397,20 @@ internal shared class ObliviousNullabilityAnalyzer {
         compilation Compilation,
         type INamedTypeSymbol,
         interfaceProperty IPropertySymbol,
-        edges List[(Target ISymbol?, Source ISymbol?)],
+        edges List[(Target ISymbol, Source ISymbol)],
         position ScalarFlowPosition = ScalarFlowPosition.AwaitedResult
     ) {
         if type.FindImplementationForInterfaceMember(interfaceProperty) is not IPropertySymbol implementingProperty {
             return
         }
         if IsEligibleScalarTarget(interfaceProperty) {
-            let interfaceCanonical ISymbol? = Canonical(interfaceProperty)
-            let implCanonical ISymbol? = Canonical(implementingProperty)
+            let interfaceCanonical = CanonicalNonNull(interfaceProperty)
+            let implCanonical = CanonicalNonNull(implementingProperty)
             edges.Add((interfaceCanonical, implCanonical))
             edges.Add((implCanonical, interfaceCanonical))
             let positionalParameter IParameterSymbol? = FindPositionalRecordParameter(compilation, implementingProperty)
             if positionalParameter != nil {
-                let paramCanonical ISymbol? = Canonical(positionalParameter)
+                let paramCanonical = CanonicalNonNull(positionalParameter)
                 edges.Add((interfaceCanonical, paramCanonical))
                 edges.Add((paramCanonical, interfaceCanonical))
             }
@@ -12494,8 +12497,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                 }
                 if property.PartialImplementationPart is IPropertySymbol implementation {
                     if IsEligibleScalarTarget(property) && IsEligibleScalarTarget(implementation) {
-                        let firstCanonical ISymbol? = Canonical(property)
-                        let secondCanonical ISymbol? = Canonical(implementation)
+                        let firstCanonical = CanonicalNonNull(property)
+                        let secondCanonical = CanonicalNonNull(implementation)
                         edges.Add((firstCanonical, secondCanonical))
                         edges.Add((secondCanonical, firstCanonical))
                     }
@@ -12513,7 +12516,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func AddReturnContractEdges(
         first IMethodSymbol,
         second IMethodSymbol,
-        edges List[(Target ISymbol?, Source ISymbol?)],
+        edges List[(Target ISymbol, Source ISymbol)],
         position ScalarFlowPosition
     ) {
         let effectiveReturnType = if position == ScalarFlowPosition.Value {
@@ -12527,8 +12530,8 @@ internal shared class ObliviousNullabilityAnalyzer {
             effectiveReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
             return
         }
-        let firstCanonical ISymbol? = Canonical(first)
-        let secondCanonical ISymbol? = Canonical(second)
+        let firstCanonical = CanonicalNonNull(first)
+        let secondCanonical = CanonicalNonNull(second)
         edges.Add((firstCanonical, secondCanonical))
         edges.Add((secondCanonical, firstCanonical))
     }
@@ -12536,7 +12539,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func AddParameterContractEdges(
         first ImmutableArray[IParameterSymbol],
         second ImmutableArray[IParameterSymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)],
+        edges List[(Target ISymbol, Source ISymbol)],
         includeNullableStorage bool = false
     ) {
         let count = Math.Min(first.Length, second.Length)
@@ -12551,8 +12554,8 @@ internal shared class ObliviousNullabilityAnalyzer {
             ) {
                 continue
             }
-            let firstCanonical ISymbol? = Canonical(first[i])
-            let secondCanonical ISymbol? = Canonical(second[i])
+            let firstCanonical = CanonicalNonNull(first[i])
+            let secondCanonical = CanonicalNonNull(second[i])
             edges.Add((firstCanonical, secondCanonical))
             edges.Add((secondCanonical, firstCanonical))
         }
@@ -13304,8 +13307,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         root SyntaxNode,
         model SemanticModel,
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)],
-        delegateReturnEdges List[(Target ISymbol?, Source ISymbol?)],
+        edges List[(Target ISymbol, Source ISymbol)],
+        delegateReturnEdges List[(Target ISymbol, Source ISymbol)],
         tupleTainted HashSet[TupleElementKey],
         tupleEdges List[(Target TupleElementKey, Source TupleElementKey)]
     ) {
@@ -13325,8 +13328,8 @@ internal shared class ObliviousNullabilityAnalyzer {
             if !IsSourceDelegateType(compilation, delegateType) || !IsEligibleScalarTarget(invoke) {
                 continue
             }
-            let invokeCanonical ISymbol? = Canonical(invoke)
-            let sourceCanonical ISymbol? = Canonical(source)
+            let invokeCanonical = CanonicalNonNull(invoke)
+            let sourceCanonical = CanonicalNonNull(source)
             edges.Add((invokeCanonical, sourceCanonical))
             edges.Add((sourceCanonical, invokeCanonical))
             delegateReturnEdges.Add((invokeCanonical, sourceCanonical))
@@ -13335,7 +13338,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 .CodeAnalysis
                 .NullableAnnotation
                 .Annotated {
-                tainted.Add(invokeCanonical!!)
+                tainted.Add(invokeCanonical)
             }
         }
     }
@@ -13597,7 +13600,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         value ExpressionSyntax?,
         model SemanticModel,
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)],
+        edges List[(Target ISymbol, Source ISymbol)],
         $scope SourceScope = SourceScope.AllSources,
         position ScalarFlowPosition = ScalarFlowPosition.Value
     ) {
@@ -13650,7 +13653,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         target ISymbol?,
         pending Queue[(Owner Compilation, Symbol ISymbol, AwaitDepth int32)],
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)]
+        edges List[(Target ISymbol, Source ISymbol)]
     ) {
         let visited = Dictionary[ISymbol, HashSet[int32]](SymbolEqualityComparer.Default)
         while pending.Count != 0 {
@@ -13673,7 +13676,9 @@ internal shared class ObliviousNullabilityAnalyzer {
                         continue
                     }
                 }
-                edges.Add((target, Canonical(source)))
+                if target != nil {
+                    edges.Add((target, CanonicalNonNull(source)))
+                }
                 continue
             }
             if ProjectedSourceType(source, depth) == nil {
@@ -13703,8 +13708,8 @@ internal shared class ObliviousNullabilityAnalyzer {
                 } else {
                     returning
                 }
-                if IsEligibleTupleLeaf(SymbolValueType(emitted)) {
-                    edges.Add((target, Canonical(returning)!!))
+                if target != nil && IsEligibleTupleLeaf(SymbolValueType(emitted)) {
+                    edges.Add((target, CanonicalNonNull(returning)))
                 }
                 continue
             }
@@ -13732,8 +13737,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         value ExpressionSyntax?,
         model SemanticModel,
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)],
-        scalarTupleEdges List[(Target ISymbol?, Source TupleElementKey)],
+        edges List[(Target ISymbol, Source ISymbol)],
+        scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)],
         $scope SourceScope = SourceScope.AllSources,
         readConversion bool = true,
         visitedArrayWrites HashSet[List[ExpressionSyntax]]? = nil
@@ -13933,7 +13938,9 @@ internal shared class ObliviousNullabilityAnalyzer {
             }
         }
         if $scope != SourceScope.CallsOnly && TryResolveTupleElementSource(value, model, out var tupleSource) {
-            scalarTupleEdges.Add((target, tupleSource))
+            if target != nil {
+                scalarTupleEdges.Add((target, tupleSource))
+            }
             return
         }
         AddEdges(target, value, model, tainted, edges, $scope)
@@ -13944,8 +13951,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         value IOperation?,
         model SemanticModel,
         tainted HashSet[ISymbol],
-        edges List[(Target ISymbol?, Source ISymbol?)],
-        scalarTupleEdges List[(Target ISymbol?, Source TupleElementKey)],
+        edges List[(Target ISymbol, Source ISymbol)],
+        scalarTupleEdges List[(Target ISymbol, Source TupleElementKey)],
         $scope SourceScope,
         visitedArrayWrites HashSet[List[ExpressionSyntax]]? = nil
     ) {
@@ -14969,7 +14976,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         symbol is IParameterSymbol ||
         symbol is ILocalSymbol
 
-    private func Canonical(symbol ISymbol?) ISymbol? {
+    private func CanonicalNonNull(symbol ISymbol) ISymbol {
         // Constructed type-argument sinks must not merge unrelated instantiations.
         if symbol is INamedTypeSymbol {
             return symbol
@@ -14983,7 +14990,14 @@ internal shared class ObliviousNullabilityAnalyzer {
         if symbol is IMethodSymbol method {
             return (method.ReducedFrom ?? method).OriginalDefinition
         }
-        return symbol?.OriginalDefinition ?? symbol
+        return symbol.OriginalDefinition ?? symbol
+    }
+
+    private func Canonical(symbol ISymbol?) ISymbol? {
+        if symbol == nil {
+            return nil
+        }
+        return CanonicalNonNull(symbol)
     }
 
     // `x is null` / `x is not null` constant pattern.

@@ -124,7 +124,7 @@ open class Issue4489FilterInFinallyIlVerifyTests {
                     "Demo.Outer+Inner",
                     throwOnError: true
                 )
-                Assert.Equal("x", inner!!.GetMethod("Run")!!.Invoke(nil, []object{"x", 1}))
+                Assert.Equal("x", inner!!.GetMethod("Run")!!.Invoke(nil, []object? {"x", 1}))
             } finally {
                 context.Unload()
             }

@@ -354,7 +354,7 @@ using System.Reflection;
             let foreignList = Activator.CreateInstance(typeof(List[_]).MakeGenericType(foreign))!!
             Assert.Throws[ArgumentException](
                 () ->
-                loaded[2].GetType("FixedConsumer.Consumer")!!.GetMethod("Take1")!!.Invoke(nil, []object{foreignList})
+                loaded[2].GetType("FixedConsumer.Consumer")!!.GetMethod("Take1")!!.Invoke(nil, []object? {foreignList})
             )
         } finally {
             other.Unload()
@@ -3276,7 +3276,7 @@ public static class ValidDecimalOptionalApi {
             System
                 .Reflection
                 .Emit
-                .CustomAttributeBuilder(metaCtor, []object{FixedArrayAbi.CapabilityKey, FixedArrayAbi.Revision})
+                .CustomAttributeBuilder(metaCtor, []object? {FixedArrayAbi.CapabilityKey, FixedArrayAbi.Revision})
         )
         let snapshot = ReferenceResolver.CaptureHostAssemblies().Append(asmBuilder).ToImmutableArray()
         using let resolver = ReferenceResolver.WithRuntimeReferences(nil, snapshot)
@@ -6385,7 +6385,7 @@ using System.Runtime.CompilerServices;
             var rejected = false
             start.SignalAndWait()
             try {
-                capturedAsm = cast[Assembly](loadCaptured.Invoke(alc, []object{probeTargetPath, v1Bytes})!!)
+                capturedAsm = cast[Assembly](loadCaptured.Invoke(alc, []object? {probeTargetPath, v1Bytes})!!)
             } catch (ex TargetInvocationException) when ex.InnerException is InvalidDataException {
                 rejected = true
             }
@@ -6854,7 +6854,7 @@ using System.Runtime.CompilerServices;
         // DriverReferenceLoadContext after preflight captured v1Bytes.
         let alc = AssemblyLoadContext.GetLoadContext(facade)!!
         let loadReference = alc.GetType().GetMethod("LoadReference", BindingFlags.Instance | BindingFlags.Public)!!
-        let otherLoaded = cast[Assembly](loadReference.Invoke(alc, []object{otherTargetPath})!!)
+        let otherLoaded = cast[Assembly](loadReference.Invoke(alc, []object? {otherTargetPath})!!)
         Assert.Equal(ReadPeModuleVersionId(v1Bytes), otherLoaded.ManifestModule.ModuleVersionId)
         let ex = Assert.Throws[InvalidDataException](() -> resolved.ResolveType("SameMvidApi"))
         Assert.Contains("changed after preflight", ex.Message, StringComparison.Ordinal)
@@ -7002,7 +7002,7 @@ using System.Runtime.CompilerServices;
             alc.LoadFromStream(MemoryStream(v2Bytes, writable: false))
         } else {
             let loadReference = alc.GetType().GetMethod("LoadReference", BindingFlags.Instance | BindingFlags.Public)!!
-            cast[Assembly](loadReference.Invoke(alc, []object{otherTargetPath})!!)
+            cast[Assembly](loadReference.Invoke(alc, []object? {otherTargetPath})!!)
         }
         Assert.Equal(0x55667788, cast[int32](otherLoaded.GetType("IlMutApi")!!.GetMethod("Tag")!!.Invoke(nil, nil)!!))
         let ex = Assert.Throws[InvalidDataException](() -> resolved.ResolveType("IlMutApi"))

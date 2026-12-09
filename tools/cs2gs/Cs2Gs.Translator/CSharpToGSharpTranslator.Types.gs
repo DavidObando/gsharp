@@ -3753,7 +3753,7 @@ partial class CSharpToGSharpTranslator {
             // value (ADR-0185, Alternative 3). See <see cref="BuildScopeParameter"/>,
             // which (as of ADR-0185) emits that tuple as a DESTRUCTURING
             // parameter under the real range-variable names directly.
-            let scope_ = List[(Name string, Type GTypeReference, Symbol ISymbol)]{
+            let scope_ = List[(Name string, Type GTypeReference?, Symbol ISymbol?)]{
                 (from.Identifier.ValueText, rangeType, rangeSymbol)
             }
             // Issue #1998: track the enclosing query node so a scope that grows
@@ -4085,7 +4085,7 @@ partial class CSharpToGSharpTranslator {
 
         private func LowerQueryBody(
             body QueryBodySyntax,
-            $scope List[(Name string, Type GTypeReference, Symbol ISymbol)],
+            $scope List[(Name string, Type GTypeReference?, Symbol ISymbol?)],
             current GExpression?
         ) GExpression? {
             var current = current
@@ -4145,7 +4145,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 cast[GTypeReference](
                     TupleTypeReference(
-                        $scope.Select((v(Name string, Type GTypeReference, Symbol ISymbol)) -> v.Type).ToList()
+                        $scope.Select((v(Name string, Type GTypeReference?, Symbol ISymbol?)) -> v.Type!!).ToList()
                     )
                 )
             }
@@ -4199,7 +4199,7 @@ partial class CSharpToGSharpTranslator {
             if body.Continuation != nil {
                 let continuationSymbol ISymbol? = this.context.GetDeclaredSymbol(body.Continuation)
                 this.RecordProjectedQueryBinding(continuationSymbol, resultTypeSymbol)
-                let continuationScope = List[(Name string, Type GTypeReference, Symbol ISymbol)]{
+                let continuationScope = List[(Name string, Type GTypeReference?, Symbol ISymbol?)]{
                     (body.Continuation!!.Identifier.ValueText, resultType, continuationSymbol)
                 }
                 current = this.LowerQueryBody(body.Continuation!!.Body, continuationScope, current)
@@ -4237,7 +4237,7 @@ partial class CSharpToGSharpTranslator {
                 cast[GTypeReference](NamedTypeReference(CSharpTypeMapper.UnsupportedPlaceholderType))
             }
             let elements = $scope.Select(
-                (v(Name string, Type GTypeReference, Symbol ISymbol)) -> cast[GExpression](
+                (v(Name string, Type GTypeReference?, Symbol ISymbol?)) -> cast[GExpression](
                     IdentifierExpression(this.EmittedName(v.Symbol, v.Name))
                 )
             )
@@ -4359,7 +4359,7 @@ partial class CSharpToGSharpTranslator {
         // element type becomes `IGrouping<TKey, TElement>`.
         private func LowerGroupClause(
             group GroupClauseSyntax,
-            $scope List[(Name string, Type GTypeReference, Symbol ISymbol)],
+            $scope List[(Name string, Type GTypeReference?, Symbol ISymbol?)],
             current GExpression?,
             out resultType GTypeReference?,
             out resultTypeSymbol ITypeSymbol?
@@ -4410,14 +4410,14 @@ partial class CSharpToGSharpTranslator {
         private func QueryCall(
             receiver GExpression?,
             method string,
-            $scope List[(Name string, Type GTypeReference, Symbol ISymbol)],
+            $scope List[(Name string, Type GTypeReference?, Symbol ISymbol?)],
             lambdaBody Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax
         ) GExpression -> this.QueryCall(receiver, method, $scope, lambdaBody, out _)
 
         private func QueryCall(
             receiver GExpression?,
             method string,
-            $scope List[(Name string, Type GTypeReference, Symbol ISymbol)],
+            $scope List[(Name string, Type GTypeReference?, Symbol ISymbol?)],
             lambdaBody Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
             out effectiveType ITypeSymbol?
         ) GExpression {
@@ -4451,7 +4451,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 cast[GTypeReference](
                     TupleTypeReference(
-                        $scope.Select((v(Name string, Type GTypeReference, Symbol ISymbol)) -> v.Type).ToList()
+                        $scope.Select((v(Name string, Type GTypeReference?, Symbol ISymbol?)) -> v.Type!!).ToList()
                     )
                 )
             }
@@ -4557,7 +4557,7 @@ partial class CSharpToGSharpTranslator {
             let leftParam = this.BuildScopeParameter(leftScope)
             let rightParam = Parameter(this.EmittedName(rightVar.Symbol, rightVar.Name), rightVar.Type)
             let elements = leftScope.Select(
-                (v(Name string, Type GTypeReference, Symbol ISymbol)) -> cast[GExpression](
+                (v(Name string, Type GTypeReference?, Symbol ISymbol?)) -> cast[GExpression](
                     IdentifierExpression(this.EmittedName(v.Symbol, v.Name))
                 )
             )
@@ -4594,7 +4594,7 @@ partial class CSharpToGSharpTranslator {
             // tuple parameter is SPELLED, not how wide a scope G# tuples can
             // represent.
             if $scope.Count > 7 && this.state.CurrentQueryNode != nil {
-                let scopeMessage = "Query scope has grown to ${$scope.Count} range variables (${string.Join(", ", $scope.Select((v (Name string, Type GTypeReference, Symbol ISymbol)) -> v.Name))}); " +
+                let scopeMessage = "Query scope has grown to ${$scope.Count} range variables (${string.Join(", ", $scope.Select((v (Name string, Type GTypeReference?, Symbol ISymbol?)) -> v.Name))}); " +
                     "G# tuples support at most 7 elements (ADR-0115 §B), so this scope has no canonical G# lowering. " +
                     "Split the query (e.g. an intermediate `select new { ... }`-style projection via a `let`, or a nested query) " +
                     "to keep each transparent-identifier scope at 7 or fewer range variables."
@@ -4609,9 +4609,9 @@ partial class CSharpToGSharpTranslator {
             }
             return Parameter(
                 $scope.Select(
-                    (v(Name string, Type GTypeReference, Symbol ISymbol)) -> (
-                        this.EmittedName(v.Symbol, v.Name),
-                        v.Type
+                    (v(Name string, Type GTypeReference?, Symbol ISymbol?)) -> (
+                        this.EmittedName(v.Symbol, v.Name) ?? v.Name,
+                        v.Type!!
                     )
                 )
                     .ToList()

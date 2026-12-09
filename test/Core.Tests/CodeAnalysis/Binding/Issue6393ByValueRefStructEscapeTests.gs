@@ -2372,7 +2372,7 @@ func Good(view SafeIndexableView) readonly span[byte] {
             )
             let moduleBuilder = asmBuilder.DefineDynamicModule("Issue6393EventContracts")
             let refSafetyCtor = typeof(RefSafetyRulesAttribute).GetConstructor([]Type{typeof(int32)})!!
-            moduleBuilder.SetCustomAttribute(CustomAttributeBuilder(refSafetyCtor, []object{11}))
+            moduleBuilder.SetCustomAttribute(CustomAttributeBuilder(refSafetyCtor, []object? {11}))
             let byRefLikeCtor = typeof(IsByRefLikeAttribute).GetConstructor(Type.EmptyTypes)!!
             let unscopedCtor = typeof(UnscopedRefAttribute).GetConstructor(Type.EmptyTypes)!!
             let defineEventStruct = func (typeName string, markUnscoped bool) {
@@ -2381,7 +2381,7 @@ func Good(view SafeIndexableView) readonly span[byte] {
                     TypeAttributes.Public | TypeAttributes.SequentialLayout | TypeAttributes.Sealed,
                     typeof(ValueType)
                 )
-                tb.SetCustomAttribute(CustomAttributeBuilder(byRefLikeCtor, []object{}))
+                tb.SetCustomAttribute(CustomAttributeBuilder(byRefLikeCtor, []object? {}))
                 let _ = tb.DefineField("Data", typeof(ReadOnlySpan[byte]), FieldAttributes.Public)
                 let addMethod = tb.DefineMethod(
                     "add_Changed",
@@ -2398,8 +2398,8 @@ func Good(view SafeIndexableView) readonly span[byte] {
                 )
                 removeMethod.GetILGenerator().Emit(OpCodes.Ret)
                 if markUnscoped {
-                    addMethod.SetCustomAttribute(CustomAttributeBuilder(unscopedCtor, []object{}))
-                    removeMethod.SetCustomAttribute(CustomAttributeBuilder(unscopedCtor, []object{}))
+                    addMethod.SetCustomAttribute(CustomAttributeBuilder(unscopedCtor, []object? {}))
+                    removeMethod.SetCustomAttribute(CustomAttributeBuilder(unscopedCtor, []object? {}))
                 }
                 let ev = tb.DefineEvent("Changed", EventAttributes.None, typeof(Action))
                 ev.SetAddOnMethod(addMethod)

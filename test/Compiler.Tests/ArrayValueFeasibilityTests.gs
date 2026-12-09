@@ -54,14 +54,14 @@ open class ArrayValueFeasibilityTests {
         }
         let producerReference = Path.Combine(fixture.Directory, "Producer.ref.dll")
         let producer = fixture.CompileCSharpWithReference(
-            cast[string](Invoke(generator, "Scenarios", "Library", []object{"Producer"})),
+            cast[string](Invoke(generator, "Scenarios", "Library", []object? {"Producer"})),
             "Producer",
             producerReference,
             contract
         )
         let consumerReference = Path.Combine(fixture.Directory, "Consumer.ref.dll")
         let consumer = fixture.CompileCSharpWithReference(
-            cast[string](Invoke(generator, "Scenarios", "Library", []object{"Consumer"})),
+            cast[string](Invoke(generator, "Scenarios", "Library", []object? {"Consumer"})),
             "Consumer",
             consumerReference,
             contract

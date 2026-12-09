@@ -816,7 +816,7 @@ open class PortablePdbLocalConstantTests {
         // A sibling non-null string still produces its own distinct blob —
         // confirms the null path didn't accidentally collapse onto the
         // empty-string encoding.
-        let emptyHandle = BlobHandle(method!!.Invoke(emitter, []object{string.Empty}))
+        let emptyHandle = BlobHandle(method!!.Invoke(emitter, []object? {string.Empty}))
         Assert.False(emptyHandle.IsNil)
         Assert.NotEqual(nullHandle, emptyHandle)
         // Equal blobs deduplicate through GetOrAddBlob, so two null encodings

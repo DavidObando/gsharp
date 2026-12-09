@@ -23,7 +23,7 @@ class Issue3095SpillSequenceSpillerTests {
             .Single((candidate MethodInfo) -> candidate.Name == "ToList" && candidate.GetParameters().Length == 1)
             .MakeGenericMethod(typeof(object))
         let function = ImportedFunctionSymbol(method.Name, ImportedClassSymbol(typeof(Enumerable), nil), method, nil)
-        let typeArguments = ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+        let typeArguments = ImmutableArray.Create[TypeSymbol?](TypeSymbol.String)
         let staticContainerType = TypeSymbol.Object
         let call = BoundImportedCallExpression(
             nil,
@@ -47,7 +47,7 @@ class Issue3095SpillSequenceSpillerTests {
     @Fact
     func ImportedInstanceCall_PreservesGenericAndDispatchMetadata() {
         let method = typeof(List[object]).GetMethod("ConvertAll")!!.MakeGenericMethod(typeof(object))
-        let typeArguments = ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+        let typeArguments = ImmutableArray.Create[TypeSymbol?](TypeSymbol.String)
         let constrainedReceiver = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
         let constrainedInterface = ImportedTypeSymbol.Get(typeof(IComparable[object]))
         let receiver = BoundVariableExpression(

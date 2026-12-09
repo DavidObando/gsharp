@@ -188,7 +188,7 @@ public struct Outer<T> {
         }
     }
 
-    private func VerifyPrimaryShapeIl(assemblyPath string, additionalReferences[]string? = nil) {
+    private func VerifyPrimaryShapeIl(assemblyPath string, additionalReferences[]?string = nil) {
         Assert.NotEqual("1", Environment.GetEnvironmentVariable("GSHARP_SKIP_ILVERIFY"))
         IlVerifier.Verify(
             assemblyPath,

@@ -658,8 +658,8 @@ public abstract class Base {
             if kind == "set" || kind == "init" {
                 let item object? = Activator.CreateInstance(RequiredType(actual[1], contractName + ".Item"))
                 let property = RequiredProperty(RequiredType(actual[0], contractName + ".Base"), "Item")
-                property.SetMethod!!.Invoke(item, []object{4, Type.Missing, 60})
-                Assert.Equal(65, property.GetMethod!!.Invoke(item, []object{4, Type.Missing}))
+                property.SetMethod!!.Invoke(item, []object? {4, Type.Missing, 60})
+                Assert.Equal(65, property.GetMethod!!.Invoke(item, []object? {4, Type.Missing}))
             }
         }
     }

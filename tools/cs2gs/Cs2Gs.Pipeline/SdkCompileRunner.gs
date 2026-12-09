@@ -297,9 +297,9 @@ class SdkCompileRunner {
         // has no room for.
         let declaredOnlyPackages = List[DeclaredPackageReference]()
         let declaredPackageIds = HashSet[string](
-            (packageReferences ?? Array.Empty[DeclaredProjectItem]()).Select(
-                (item DeclaredProjectItem) -> item.Element.Attribute(XName?("Include")!!)?.Value
-            )
+            (packageReferences ?? Array.Empty[DeclaredProjectItem]())
+                .Select((item DeclaredProjectItem) -> item.Element.Attribute(XName?("Include")!!)?.Value)
+                .OfType[string]()
                 .Where((id string) -> !string.IsNullOrEmpty(id)),
             StringComparer.OrdinalIgnoreCase
         )

@@ -242,10 +242,10 @@ shared class EmittedOracle {
             var returnValue object? = nil
             var unhandledException Exception? = nil
             if entryPoint != nil {
-                let arguments[]?object = if entryPoint.GetParameters().Length == 0 {
-                    default([]?object)
+                let arguments[]?object? = if entryPoint.GetParameters().Length == 0 {
+                    default([]?object?)
                 } else {
-                    []object{Array.Empty[string]()}
+                    []object? {Array.Empty[string]()}
                 }
                 // Serialize the redirected-console window across concurrent
                 // oracle calls; compilation and emit stay parallel.
@@ -325,7 +325,7 @@ shared class EmittedOracle {
         try {
             types = assembly.GetTypes()
         } catch (ex ReflectionTypeLoadException) {
-            types = ex.Types.Where((t Type) -> t != nil).ToArray()
+            types = ex.Types.OfType[Type]().ToArray()
         }
         for type in types {
             if !string.Equals(type.Name, SubmissionImports.ProgramTypeName, StringComparison.Ordinal) {

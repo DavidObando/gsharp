@@ -39,7 +39,7 @@ func Roundtrip(value int32) int32 {
             BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic
         )
         Assert.NotNull(roundtrip)
-        let result object? = roundtrip!!.Invoke(nil, []object{42})
+        let result object? = roundtrip!!.Invoke(nil, []object? {42})
         Assert.Equal(42, result)
     }
 
@@ -68,9 +68,9 @@ func ToInt(c Color) int32 {
         let red = Enum.ToObject(color, 0)
         let green = Enum.ToObject(color, 1)
         let blue = Enum.ToObject(color, 2)
-        Assert.Equal(0, toInt!!.Invoke(nil, []object{red}))
-        Assert.Equal(1, toInt!!.Invoke(nil, []object{green}))
-        Assert.Equal(2, toInt!!.Invoke(nil, []object{blue}))
+        Assert.Equal(0, toInt!!.Invoke(nil, []object? {red}))
+        Assert.Equal(1, toInt!!.Invoke(nil, []object? {green}))
+        Assert.Equal(2, toInt!!.Invoke(nil, []object? {blue}))
     }
 
     @Fact
@@ -93,9 +93,9 @@ func FromInt(i int32) Color {
             BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic
         )
         Assert.NotNull(fromInt)
-        let result0 object? = fromInt!!.Invoke(nil, []object{0})
-        let result1 object? = fromInt!!.Invoke(nil, []object{1})
-        let result2 object? = fromInt!!.Invoke(nil, []object{2})
+        let result0 object? = fromInt!!.Invoke(nil, []object? {0})
+        let result1 object? = fromInt!!.Invoke(nil, []object? {1})
+        let result2 object? = fromInt!!.Invoke(nil, []object? {2})
         Assert.Equal(color, result0!!.GetType())
         Assert.Equal(0, Convert.ToInt32(result0))
         Assert.Equal(1, Convert.ToInt32(result1))
@@ -122,7 +122,7 @@ func ToInt64(value uint32) int64 {
             BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic
         )
         Assert.NotNull(toInt64)
-        let result object? = toInt64!!.Invoke(nil, []object{0xFFFFFFFFu})
+        let result object? = toInt64!!.Invoke(nil, []object? {0xFFFFFFFFu})
         Assert.Equal(4294967295L, result)
     }
 
@@ -143,7 +143,7 @@ func ToUInt64(value int32) uint64 {
             BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic
         )
         Assert.NotNull(toUInt64)
-        let result object? = toUInt64!!.Invoke(nil, []object{-1})
+        let result object? = toUInt64!!.Invoke(nil, []object? {-1})
         Assert.Equal(0xFFFFFFFFFFFFFFFFUL, result)
     }
 
@@ -163,7 +163,7 @@ func ToNInt(value uint32) nint {
             BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic
         )
         Assert.NotNull(toNInt)
-        let result object? = toNInt!!.Invoke(nil, []object{0xFFFFFFFFu})
+        let result object? = toNInt!!.Invoke(nil, []object? {0xFFFFFFFFu})
         Assert.Equal(unchecked(nint(4294967295L)), result)
     }
 
@@ -183,7 +183,7 @@ func ToNUInt(value int32) nuint {
             BindingFlags.Public | BindingFlags.Static | BindingFlags.NonPublic
         )
         Assert.NotNull(toNUInt)
-        let result object? = toNUInt!!.Invoke(nil, []object{-1})
+        let result object? = toNUInt!!.Invoke(nil, []object? {-1})
         Assert.Equal(unchecked(nuint(0xFFFFFFFFFFFFFFFFUL)), result)
     }
 

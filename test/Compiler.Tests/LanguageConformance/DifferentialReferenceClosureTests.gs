@@ -191,7 +191,7 @@ open class DifferentialReferenceClosureTests {
             StringComparer.Ordinal
         ){}
 
-        func DifferentialSamples() sequence[[]object] {
+        func DifferentialSamples() sequence[[]object?] {
             let samplesDirectory string? = LocateSamplesDirectory()
             if samplesDirectory == nil {
                 yield break
@@ -215,7 +215,7 @@ open class DifferentialReferenceClosureTests {
                 if OperatingSystem.IsWindows() && sample.StartsWith("PInvoke", StringComparison.Ordinal) {
                     continue
                 }
-                yield []object{sample}
+                yield []object? {sample}
             }
         }
 

@@ -248,7 +248,7 @@ Console.WriteLine(result.ToString())`
         }
     }
 
-    private class VoidMarkerProvider : ISignatureTypeProvider[int32, object] {
+    private class VoidMarkerProvider : ISignatureTypeProvider[int32, object?] {
         func GetPrimitiveType(typeCode PrimitiveTypeCode) int32 -> if typeCode == PrimitiveTypeCode.Void {
             0
         } else {
@@ -261,7 +261,7 @@ Console.WriteLine(result.ToString())`
 
         func GetTypeFromSpecification(
             reader MetadataReader,
-            genericContext object,
+            genericContext object?,
             handle TypeSpecificationHandle,
             rawTypeKind uint8
         ) int32 -> 1
@@ -276,9 +276,9 @@ Console.WriteLine(result.ToString())`
 
         func GetGenericInstantiation(genericType int32, typeArguments ImmutableArray[int32]) int32 -> 1
 
-        func GetGenericMethodParameter(genericContext object, index int32) int32 -> 1
+        func GetGenericMethodParameter(genericContext object?, index int32) int32 -> 1
 
-        func GetGenericTypeParameter(genericContext object, index int32) int32 -> 1
+        func GetGenericTypeParameter(genericContext object?, index int32) int32 -> 1
 
         func GetFunctionPointerType(signature MethodSignature[int32]) int32 -> 1
 

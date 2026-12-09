@@ -255,7 +255,7 @@ Consumer.Run()`
                 if entry.GetParameters().Length == 0 {
                     nil
                 } else {
-                    []object{Array.Empty[string]()}
+                    []object? {Array.Empty[string]()}
                 }
             )
             Assert.Equal(

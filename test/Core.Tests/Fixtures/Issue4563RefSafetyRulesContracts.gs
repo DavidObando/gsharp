@@ -134,7 +134,7 @@ internal class Issue4563RefSafetyRulesContracts : IDisposable {
                 modifiers: nil
             ) ??
                 throw InvalidOperationException("Runtime RefSafetyRulesAttribute constructor was not found.")
-            module.SetCustomAttribute(CustomAttributeBuilder(markerConstructor, []object{11}))
+            module.SetCustomAttribute(CustomAttributeBuilder(markerConstructor, []object? {11}))
             DefineOutContract(module, "Issue4563.Equivalent.IPlainContract", isInterface: true, $scoped: false)
             DefineOutContract(module, "Issue4563.Equivalent.IScopedContract", isInterface: true, $scoped: true)
             DefineOutContract(module, "Issue4563.Equivalent.PlainSource", isInterface: false, $scoped: false)
@@ -163,7 +163,7 @@ internal class Issue4563RefSafetyRulesContracts : IDisposable {
             if $scoped {
                 let constructor = typeof(ScopedRefAttribute).GetConstructor(Type.EmptyTypes) ??
                     throw InvalidOperationException("Runtime ScopedRefAttribute constructor was not found.")
-                parameter.SetCustomAttribute(CustomAttributeBuilder(constructor, Array.Empty[object]()))
+                parameter.SetCustomAttribute(CustomAttributeBuilder(constructor, Array.Empty[object?]()))
             }
             type.CreateType()
         }

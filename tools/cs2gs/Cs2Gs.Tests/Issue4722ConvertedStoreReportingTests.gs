@@ -64,8 +64,8 @@ public sealed class ReportBox
                 NullabilityState.NotNull,
                 nullability.Create(Assert.Single(conversion!!.GetParameters())).ReadState
             )
-            Assert.Null(conversion!!.Invoke(nil, []object{"nil"}))
-            Assert.NotNull(conversion!!.Invoke(nil, []object{"present"}))
+            Assert.Null(conversion!!.Invoke(nil, []object? {"nil"}))
+            Assert.NotNull(conversion!!.Invoke(nil, []object? {"present"}))
             let project = CSharpProjectLoader.LoadInMemory(
                 [](string, source string){("Probe.cs", source)},
                 CSharpProjectLoader.RuntimeReferences().Append(MetadataReference.CreateFromFile(fixture)).ToArray()

@@ -739,7 +739,11 @@ partial class CSharpToGSharpTranslator {
                             "a primary-constructor base initializer with a coordinated interpolated-string-handler argument has no enclosing statement seam in G# (issue #5965)."
                         )
                     }
-                    return primaryBase.ArgumentList.Arguments.Select(this.TranslateArgument).ToList()
+                    return primaryBase
+                        .ArgumentList
+                        .Arguments
+                        .Select((a ArgumentSyntax) -> this.TranslateArgument(a)!!)
+                        .ToList()
                 }
             }
             return nil
@@ -2950,6 +2954,7 @@ partial class CSharpToGSharpTranslator {
                         .DescendantNodes()
                         .Where(IsLiftedHelperOccupiedNameDeclaration)
                         .Select(this.context.GetDeclaredSymbol)
+                        .OfType[ISymbol]()
                         .Where(
                         (symbol ISymbol) -> symbol is ILocalSymbol ||
                             symbol is IParameterSymbol ||
@@ -5288,7 +5293,10 @@ partial class CSharpToGSharpTranslator {
                     .Compilation
                     .CreateTupleTypeSymbol(
                     arguments.ToImmutable(),
-                    destinationTuple.TupleElements.Select((element IFieldSymbol) -> element.Name).ToImmutableArray(),
+                    destinationTuple
+                        .TupleElements
+                        .Select[IFieldSymbol, string?]((element IFieldSymbol) -> element.Name)
+                        .ToImmutableArray(),
                     default(ImmutableArray[Location?]),
                     annotations.ToImmutable()
                 )

@@ -167,9 +167,9 @@ bump()`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal("x,x,", cast[string](traceField!!.GetValue(nil)!!))
@@ -198,9 +198,9 @@ Interlocked.CompareExchange(&counter, 7, 0)`
         entry!!.Invoke(
             nil,
             if entry!!.GetParameters().Length == 0 {
-                default([]?object)
+                default([]?object?)
             } else {
-                []object{Array.Empty[string]()}
+                []object? {Array.Empty[string]()}
             }
         )
         Assert.Equal(7, int32(counterField!!.GetValue(nil)!!))
