@@ -1303,4 +1303,133 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         Assert.Equal(elemDeclSym.Type, boundElemUse.Type)
         Assert.Same(itemSym, boundElemUse.Type)
     }
+
+    /// Regression guards for PR #6445 review findings (threads PRRT_kwDOCzQNb87BoGih,
+    /// PRRT_kwDOCzQNb87BoGjN, and PRRT_kwDOCzQNb87BoGjw):
+    /// 1. Forked `Enumerable.Empty[Item]()` must not mutate the base compilation's shared
+    ///    `ImportedFunctionSymbol` and must expose the materialized return type matching `GetTypeInfo`.
+    /// 2. Forked generic CLR constructor with `ref` argument (`Span[Item](ref item)`) must preserve
+    ///    `ArgumentRefKinds` and `ConstructorGroup` on the materialized `BoundClrConstructorCallExpression`.
+    /// 3. Forked function literal `(x Item) -> x` must materialize `literal.Body` through the same cache
+    ///    so `literal.Function.Parameters[0]` is `ReferenceEquals` to the variable read inside `literal.Body`.
+    @Fact
+    func Fork_GetBoundNode_ImportedGenericCallClrRefCtorAndLambdaBody_StayIsolatedAndConsistent() {
+        let original = "package ForkBoundIso6442\n\n" +
+            "import System\n" +
+            "import System.Linq\n\n" +
+            "class Item { }\n" +
+            "class Holder {\n" +
+            "    public func Edited() int32 {\n" +
+            "        return 1\n" +
+            "    }\n" +
+            "    public func Run(item Item) int32 {\n" +
+            "        var local = item\n" +
+            "        let empty = Enumerable.Empty[Item]()\n" +
+            "        let sp = Span[Item](ref local)\n" +
+            "        let fn = (x Item) -> x\n" +
+            "        let _ = fn(item)\n" +
+            "        return sp.Length + empty.Count()\n" +
+            "    }\n" +
+            "}\n"
+        let edited = original.Replace("return 1", "return 2")
+        let oldTree = SyntaxTree.Parse(SourceText.From(original, "boundiso.gs"))
+        let newTree = SyntaxTree.Parse(SourceText.From(edited, "boundiso.gs"))
+
+        let baseComp = Compilation(oldTree){IsLibrary = true, RecordMemberGroups = true}
+        Assert.Empty(baseComp.GetDiagnostics())
+        let baseModel = baseComp.GetSemanticModel(oldTree)
+        let baseItemDecl = oldTree
+            .Root
+            .Members
+            .OfType[StructDeclarationSyntax]()
+            .Single((c StructDeclarationSyntax) -> c.Identifier.Text == "Item")
+        let baseItemSym = Assert.IsAssignableFrom[StructSymbol](baseModel.GetDeclaredSymbol(baseItemDecl))
+        let baseRunDecl = oldTree
+            .Root
+            .Members
+            .OfType[StructDeclarationSyntax]()
+            .Single((c StructDeclarationSyntax) -> c.Identifier.Text == "Holder")
+            .Methods
+            .Single((f FunctionDeclarationSyntax) -> f.Identifier.Text == "Run")
+        let baseEmptyInit = baseRunDecl
+            .DescendantNodesAndSelf()
+            .OfType[VariableDeclarationSyntax]()
+            .Single((v VariableDeclarationSyntax) -> v.Identifier.Text == "empty")
+            .Initializer!!
+        let baseEmptyBound = Assert.IsAssignableFrom[BoundImportedCallExpression](baseModel.GetBoundNode(baseEmptyInit))
+        let baseSpanInit = baseRunDecl
+            .DescendantNodesAndSelf()
+            .OfType[VariableDeclarationSyntax]()
+            .Single((v VariableDeclarationSyntax) -> v.Identifier.Text == "sp")
+            .Initializer!!
+        let baseSpanBound = Assert.IsAssignableFrom[BoundClrConstructorCallExpression](
+            baseModel.GetBoundNode(baseSpanInit)
+        )
+
+        let fork = baseComp.Fork(oldTree, newTree)
+        Assert.Empty(fork.GetDiagnostics())
+        let forkModel = fork.GetSemanticModel(newTree)
+        let forkItemDecl = newTree
+            .Root
+            .Members
+            .OfType[StructDeclarationSyntax]()
+            .Single((c StructDeclarationSyntax) -> c.Identifier.Text == "Item")
+        let forkItemSym = Assert.IsAssignableFrom[StructSymbol](forkModel.GetDeclaredSymbol(forkItemDecl))
+        Assert.NotSame(baseItemSym, forkItemSym)
+
+        let forkRunDecl = newTree
+            .Root
+            .Members
+            .OfType[StructDeclarationSyntax]()
+            .Single((c StructDeclarationSyntax) -> c.Identifier.Text == "Holder")
+            .Methods
+            .Single((f FunctionDeclarationSyntax) -> f.Identifier.Text == "Run")
+
+        // 1. Imported generic call `Enumerable.Empty[Item]()`: materialized return type + base unmutated
+        let forkEmptyInit = forkRunDecl
+            .DescendantNodesAndSelf()
+            .OfType[VariableDeclarationSyntax]()
+            .Single((v VariableDeclarationSyntax) -> v.Identifier.Text == "empty")
+            .Initializer!!
+        let forkEmptyBound = Assert.IsAssignableFrom[BoundImportedCallExpression](forkModel.GetBoundNode(forkEmptyInit))
+        Assert.Equal(forkModel.GetTypeInfo(forkEmptyInit).Type, forkEmptyBound.Type)
+        Assert.NotSame(baseEmptyBound.Function, forkEmptyBound.Function)
+        Assert.Same(baseItemSym, baseEmptyBound.Function.SignatureMethodTypeArguments[0])
+        Assert.Same(forkItemSym, forkEmptyBound.Function.SignatureMethodTypeArguments[0])
+        Assert.Same(forkEmptyBound.Function, forkModel.GetSymbolInfo(forkEmptyInit).Symbol)
+
+        // 2. CLR ref constructor `Span[Item](ref local)`: ArgumentRefKinds + ConstructorGroup preserved
+        let forkSpanInit = forkRunDecl
+            .DescendantNodesAndSelf()
+            .OfType[VariableDeclarationSyntax]()
+            .Single((v VariableDeclarationSyntax) -> v.Identifier.Text == "sp")
+            .Initializer!!
+        let forkSpanBound = Assert.IsAssignableFrom[BoundClrConstructorCallExpression](
+            forkModel.GetBoundNode(forkSpanInit)
+        )
+        Assert.Equal(forkModel.GetTypeInfo(forkSpanInit).Type, forkSpanBound.Type)
+        Assert.Equal(baseSpanBound.ArgumentRefKinds.ToArray(), forkSpanBound.ArgumentRefKinds.ToArray())
+        Assert.Contains(RefKind.Ref, forkSpanBound.ArgumentRefKinds)
+        Assert.Equal(baseSpanBound.ConstructorGroup.Length, forkSpanBound.ConstructorGroup.Length)
+
+        // 3. Function literal `(x Item) -> x`: materialized body references the materialized parameter
+        let forkFnInit = forkRunDecl
+            .DescendantNodesAndSelf()
+            .OfType[VariableDeclarationSyntax]()
+            .Single((v VariableDeclarationSyntax) -> v.Identifier.Text == "fn")
+            .Initializer!!
+        let forkLambdaBound = Assert.IsAssignableFrom[BoundFunctionLiteralExpression](
+            forkModel.GetBoundNode(forkFnInit)
+        )
+        let lambdaParam = forkLambdaBound.Function.Parameters[0]
+        Assert.Same(forkItemSym, lambdaParam.Type)
+        let returnStmt = Assert.IsType[BoundReturnStatement](forkLambdaBound.Body.Statements.Single())
+        let bodyVarRead = Assert.IsType[BoundVariableExpression](returnStmt.Expression)
+        Assert.Same(lambdaParam, bodyVarRead.Variable)
+        let bodyXSyntax = forkFnInit
+            .DescendantNodesAndSelf()
+            .OfType[NameExpressionSyntax]()
+            .Single((n NameExpressionSyntax) -> n.IdentifierToken.Text == "x")
+        Assert.Same(bodyVarRead, forkModel.GetBoundNode(bodyXSyntax))
+    }
 }

@@ -632,6 +632,29 @@ internal class SymbolMemberOverlay {
         }
     }
 
+    internal func MaterializeNullableTypeArray_Locked(types ImmutableArray[TypeSymbol?]) ImmutableArray[TypeSymbol?] {
+        if types.IsDefaultOrEmpty {
+            return types
+        }
+        var builder ImmutableArray[TypeSymbol?].Builder? = nil
+        for var i = 0; i < types.Length; i++ {
+            let item = types[i]
+            let materialized = MaterializeType_Locked(item)
+            if !object.ReferenceEquals(materialized, item) && builder == nil {
+                builder = ImmutableArray.CreateBuilder[TypeSymbol?](types.Length)
+                for var j = 0; j < i; j++ {
+                    builder.Add(types[j])
+                }
+            }
+            builder?.Add(materialized)
+        }
+        return if builder != nil {
+            builder.MoveToImmutable()
+        } else {
+            types
+        }
+    }
+
     internal func MaterializeInterfaceArray_Locked(interfaces ImmutableArray[InterfaceSymbol]) ImmutableArray[
         InterfaceSymbol
     ] {
@@ -950,6 +973,8 @@ internal class SymbolMemberOverlay {
             case del is DelegateTypeSymbol: del.CloneForForkView(this)
             case alias is TypeAliasSymbol: alias.CloneForForkView(this)
             case imp is ImportSymbol: imp.CloneForForkView(this)
+            case impCls is ImportedClassSymbol: impCls.CloneForForkView(this)
+            case impFn is ImportedFunctionSymbol: impFn.CloneForForkView(this)
             case v is VariableSymbol: v.CloneForForkView(this)
             case composite is TypeSymbol: MaterializeCompositeType_Locked(composite)
             default: symbol
@@ -1602,6 +1627,28 @@ internal class SymbolMemberOverlay {
             case imp is ImportSymbol {
                 return HasMappedSyntax(imp.RawDeclaration)
             }
+            case impCls is ImportedClassSymbol {
+                return HasMappedSyntax(impCls.Declaration) ||
+                    NeedsTypeMaterialization(impCls.SymbolicReceiver) ||
+                    NeedsTypeMaterialization(impCls.ConstructedReceiver)
+            }
+            case impFn is ImportedFunctionSymbol {
+                if HasMappedSyntax(impFn.Declaration) ||
+                    NeedsTypeMaterialization(impFn.Type) ||
+                    NeedsTypeMaterialization(impFn.SignatureReceiverType) ||
+                    NeedsTypeMaterialization(impFn.AssociatedExtensionReceiverType) ||
+                    NeedsMaterialization(impFn.ImportedClass) {
+                    return true
+                }
+                if !impFn.SignatureMethodTypeArguments.IsDefaultOrEmpty {
+                    for arg in impFn.SignatureMethodTypeArguments {
+                        if NeedsTypeMaterialization(arg) {
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
             case v is VariableSymbol {
                 return HasMappedSyntax(v.RawDeclaringSyntax) || NeedsTypeMaterialization(v.Type)
             }
@@ -1684,28 +1731,8 @@ internal class SymbolMemberOverlay {
             return rewritten
         }
 
-        private func MatNullableTypeArray(types ImmutableArray[TypeSymbol?]) ImmutableArray[TypeSymbol?] {
-            if types.IsDefaultOrEmpty {
-                return types
-            }
-            var builder ImmutableArray[TypeSymbol?].Builder? = nil
-            for var i = 0; i < types.Length; i++ {
-                let item = types[i]
-                let materialized = MatTypeOpt(item)
-                if !object.ReferenceEquals(materialized, item) && builder == nil {
-                    builder = ImmutableArray.CreateBuilder[TypeSymbol?](types.Length)
-                    for var j = 0; j < i; j++ {
-                        builder.Add(types[j])
-                    }
-                }
-                builder?.Add(materialized)
-            }
-            return if builder != nil {
-                builder.MoveToImmutable()
-            } else {
-                types
-            }
-        }
+        private func MatNullableTypeArray(types ImmutableArray[TypeSymbol?]) ImmutableArray[TypeSymbol?] ->
+        overlay.MaterializeNullableTypeArray_Locked(types)
 
         private func MatSymArray[T Symbol](symbols ImmutableArray[T]) ImmutableArray[T] {
             if symbols.IsDefaultOrEmpty {
@@ -2263,7 +2290,14 @@ internal class SymbolMemberOverlay {
             if args.Equals(node.Arguments) && object.ReferenceEquals(type, node.Type) {
                 return node
             }
-            return BoundClrConstructorCallExpression(node.Syntax, node.ClrType, node.Constructor, args, type)
+            return BoundClrConstructorCallExpression(
+                node.Syntax,
+                node.ClrType,
+                node.Constructor,
+                args,
+                type,
+                node.ArgumentRefKinds
+            ){ConstructorGroup = node.ConstructorGroup}
         }
 
         protected override func RewriteClrStaticCallExpression(node BoundClrStaticCallExpression) BoundExpression {
@@ -2285,25 +2319,23 @@ internal class SymbolMemberOverlay {
         }
 
         protected override func RewriteImportedCallExpression(node BoundImportedCallExpression) BoundExpression {
+            let fn = MatSym(node.Function)
             let args = MatExprArray(node.Arguments)
             let typeArgs = MatNullableTypeArray(node.TypeArgumentSymbols)
             let staticContainer = MatTypeOpt(node.StaticContainerType)
+            let rawType = MatType(node.RawType)
             let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
-            if args.Equals(node.Arguments) && typeArgs.Equals(node.TypeArgumentSymbols) && object.ReferenceEquals(
-                staticContainer,
-                node.StaticContainerType
+            if object.ReferenceEquals(fn, node.Function) && args.Equals(node.Arguments) && typeArgs.Equals(
+                node.TypeArgumentSymbols
+            ) &&
+                object.ReferenceEquals(staticContainer, node.StaticContainerType) && object.ReferenceEquals(
+                rawType,
+                node.RawType
             ) &&
                 elidedStmts.Equals(node.ElidedSourceStatements) {
                 return node
             }
-            let copy = BoundImportedCallExpression(
-                node.Syntax,
-                node.Function,
-                args,
-                node.ArgumentRefKinds,
-                typeArgs,
-                staticContainer
-            )
+            let copy = node.WithMaterialized(fn, args, typeArgs, staticContainer, rawType)
             CopyCallMeta(node, copy, elidedStmts)
             return copy
         }
@@ -3010,30 +3042,29 @@ internal class SymbolMemberOverlay {
         protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
             let fn = MatSym(node.Function)
             let fnType = MatType(node.FunctionType) as FunctionTypeSymbol ?? node.FunctionType
+            let body = cast[BoundBlockStatement](RewriteStatement(node.Body))
             let captured = MatSymArray(node.CapturedVariables)
             let closedArg = if node.ClosedFirstArgument != nil {
                 RewriteExpression(node.ClosedFirstArgument)
             } else {
                 default(BoundExpression?)
             }
+            let runtimeStaticOwner = MatTypeOpt(node.RuntimeInternStaticOwner)
+            let runtimeTypeArgs = MatNullableTypeArray(node.RuntimeInternStaticMethodTypeArguments)
             if object.ReferenceEquals(fn, node.Function) && object.ReferenceEquals(fnType, node.FunctionType) &&
-                captured.Equals(node.CapturedVariables) && object.ReferenceEquals(closedArg, node.ClosedFirstArgument) {
+                object.ReferenceEquals(body, node.Body) && captured.Equals(node.CapturedVariables) &&
+                object.ReferenceEquals(closedArg, node.ClosedFirstArgument) && object.ReferenceEquals(
+                runtimeStaticOwner,
+                node.RuntimeInternStaticOwner
+            ) &&
+                runtimeTypeArgs.Equals(node.RuntimeInternStaticMethodTypeArguments) {
                 return node
             }
-            return BoundFunctionLiteralExpression(node.Syntax, fn, fnType, node.Body, captured){
-                ClosedFirstArgument = closedArg,
-                InternClosedFirstArgument = node.InternClosedFirstArgument,
-                CanonicalAdapterKey = node.CanonicalAdapterKey,
-                DeferredExpressionTreeReturnValidation = node.DeferredExpressionTreeReturnValidation,
-                EnclosingTypeParameterOffender = node.EnclosingTypeParameterOffender,
-                EnclosingTypeParameterOffenderLocation = node.EnclosingTypeParameterOffenderLocation,
-                RequiresLexicalOwner = node.RequiresLexicalOwner,
-                EnclosingTypeParameterDiagnosticReported = node.EnclosingTypeParameterDiagnosticReported
-            }
+            return node.WithMaterialized(fn, fnType, body, captured, closedArg, runtimeStaticOwner, runtimeTypeArgs)
         }
 
         protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {
-            let literal = cast[BoundFunctionLiteralExpression](RewriteFunctionLiteralExpression(node.Literal))
+            let literal = cast[BoundFunctionLiteralExpression](RewriteExpression(node.Literal))
             if object.ReferenceEquals(literal, node.Literal) {
                 return node
             }

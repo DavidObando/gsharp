@@ -94,6 +94,18 @@ class ImportedClassSymbol : Symbol {
         ConsumerAssemblyName ?? References?.CurrentAssemblyName
     }
 
+    internal func CloneForForkView(overlay SymbolMemberOverlay) ImportedClassSymbol {
+        let decl = overlay.ResolveSyntax(Declaration) as ExpressionSyntax?
+        let symRecv = overlay.MaterializeType_Locked(SymbolicReceiver) as ImportedTypeSymbol?
+        let ctorRecv = overlay.MaterializeType_Locked(ConstructedReceiver) as ImportedTypeSymbol?
+        let clone = ImportedClassSymbol(ClassType, decl, symRecv, References, ctorRecv){
+            ConsumerAssemblyName = ConsumerAssemblyName,
+            HasExplicitConsumerAssemblyName = HasExplicitConsumerAssemblyName
+        }
+        overlay.RegisterMaterialized_Locked(this, clone)
+        return clone
+    }
+
     /// Gets the imported class declaration.
     prop Declaration ExpressionSyntax? {
         get;
