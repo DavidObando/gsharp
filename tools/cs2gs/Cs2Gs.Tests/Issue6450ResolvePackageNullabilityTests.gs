@@ -546,6 +546,58 @@ public static class P
             }, librarySource: consumerLibrary, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
     }
 
+    @Fact
+    func ExtendedPropertyPatternSharedPrefixes_OneAndTwoLevelNestedTuples_PreserveNullAndStrictIL() {
+        LiteralConstructionRuntimeParity.AssertMatches(`
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+public static class P
+{
+    static string MaybeText(string raw) => raw == null ? null : raw.Trim();
+
+    static List<string> OneLevelSharedPrefixLength(string[] inputs) =>
+        inputs
+            .Select(s => (Tag: 1, Inner: (Name: MaybeText(s), Code: 2)))
+            .Where(x => x is { Inner.Name.Length: > 0, Inner.Code: 2 })
+            .Select(x => x.Inner.Name + ":" + x.Inner.Code)
+            .ToList();
+
+    static List<string> OneLevelSharedPrefixNotNull(string[] inputs) =>
+        inputs
+            .Select(s => (Tag: 1, Inner: (Name: MaybeText(s), Code: 2)))
+            .Where(x => x is { Inner.Name: not null, Inner.Code: 2 })
+            .Select(x => x.Inner.Name.ToUpperInvariant() + "#" + x.Tag)
+            .ToList();
+
+    static List<string> TwoLevelNestedSharedPrefix(string[] inputs) =>
+        inputs
+            .Select(s => (Tag: 1, A: (B: (Name: MaybeText(s), Code: 2), Z: 9)))
+            .Where(x => x is { A.B.Name.Length: > 0, A.B.Code: 2, A.Z: 9 })
+            .Select(x => x.A.B.Name + "/" + x.A.B.Code + "/" + x.A.Z)
+            .ToList();
+
+    public static void Main()
+    {
+        var xs = new[] { null, "", "hi", null, "ok" };
+        Console.Write(
+            string.Join(",", OneLevelSharedPrefixLength(xs)) + "|" +
+            string.Join(",", OneLevelSharedPrefixNotNull(xs)) + "|" +
+            string.Join(",", TwoLevelNestedSharedPrefix(xs)));
+    }
+}
+`, verifyTranslation: (
+                printed string
+            ) -> {
+                Assert.DoesNotContain(
+                    "MaybeText(s)!!",
+                    printed,
+                    StringComparison.Ordinal
+                )
+            }, verifyAssembly: VerifyStrictIL, nullableContextOptions: NullableContextOptions.Disable)
+    }
+
     shared {
         private func VerifyStrictIL(assembly string) {
             let arguments = List[string]{"tool", "run", "ilverify", assembly, "-s", "System.Private.CoreLib"}
