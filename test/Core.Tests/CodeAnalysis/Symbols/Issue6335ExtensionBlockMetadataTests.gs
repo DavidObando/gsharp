@@ -1200,6 +1200,124 @@ func Probe(a NonNullListBox14) {
         }
     }
 
+    @Fact
+    func Issue6388_R16_LookupMembers_PlatformLeafAndBoundParamAndInvariantOpenNode_StrictlyRejected() {
+        let dir = CreateWorkDir("r16_platform_strict")
+        try {
+            let libSrc = `#nullable enable
+using System.Collections.Generic;
+
+namespace ExtPlatform16;
+
+public interface IBox16<A, B> { }
+public interface IWrap16<T, W> { }
+
+public static class PlatformLeafExt16
+{
+    extension<T, U>(T box) where T : IBox16<string, U>
+    {
+        public U this[U key] => key;
+    }
+
+    extension<T, W, U>(IWrap16<T, W> wrap) where T : IBox16<W, U>
+    {
+        public U this[U key, int tag] => key;
+    }
+}
+
+#nullable disable
+public static class ObliviousOpenNodeExt16
+{
+    extension<T, U>(T box) where T : IBox16<List<U>, int>
+    {
+        public U this[U key, long tag] => key;
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtPlatform16", libSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            const source = `package main
+import ExtPlatform16
+
+func Probe() {
+    let _ = 1
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "Platform16.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("let _ = 1", StringComparison.Ordinal)
+
+            let LookupCount = func (sym TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+
+            Assert.True(resolver.TryResolveType("ExtPlatform16.IBox16`2", out var openBox16))
+            Assert.True(resolver.TryResolveType("ExtPlatform16.IWrap16`2", out var openWrap16))
+            Assert.True(resolver.TryResolveType("System.Collections.Generic.List`1", out var openList16))
+            let strClr = resolver.GetCoreType("System.String")
+            let intClr = resolver.GetCoreType("System.Int32")
+            let listStrClr = openList16.MakeGenericType([]Type{strClr})
+            let platStr = PlatformTypeSymbol.Get(TypeSymbol.String)
+
+            // 1. Closed invariant leaf `IBox16<string, U>`: must reject `IBox16[string!, int32]`, accept `IBox16[string, int32]`.
+            let boxStrIntClr = openBox16.MakeGenericType([]Type{strClr, intClr})
+            let boxPlatStr = ImportedTypeSymbol.GetConstructed(
+                boxStrIntClr,
+                openBox16,
+                ImmutableArray.Create[TypeSymbol](platStr, TypeSymbol.Int32)
+            )
+            let boxExactStr = ImportedTypeSymbol.GetConstructed(
+                boxStrIntClr,
+                openBox16,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32)
+            )
+            Assert.Equal(0, LookupCount(boxPlatStr, 1))
+            Assert.Equal(1, LookupCount(boxExactStr, 1))
+
+            // 2. Bound generic parameter `IBox16<W, U>` with `W = string`: must reject `IWrap16[IBox16[string!, int32], string]`, accept `IWrap16[IBox16[string, int32], string]`.
+            let wrapClr = openWrap16.MakeGenericType([]Type{boxStrIntClr, strClr})
+            let wrapPlatStr = ImportedTypeSymbol.GetConstructed(
+                wrapClr,
+                openWrap16,
+                ImmutableArray.Create[TypeSymbol](boxPlatStr, TypeSymbol.String)
+            )
+            let wrapExactStr = ImportedTypeSymbol.GetConstructed(
+                wrapClr,
+                openWrap16,
+                ImmutableArray.Create[TypeSymbol](boxExactStr, TypeSymbol.String)
+            )
+            Assert.Equal(0, LookupCount(wrapPlatStr, 2))
+            Assert.Equal(1, LookupCount(wrapExactStr, 2))
+
+            // 3. Invariant open node `IBox16<List<U>!, int>` (#nullable disable): strictly rejects non-platform `List[string]`, accepts `List[string]!`.
+            let listStrSym = ImportedTypeSymbol.GetConstructed(
+                listStrClr,
+                openList16,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+            )
+            let platListStrSym = PlatformTypeSymbol.Get(listStrSym)
+            let boxNonPlatList = ImportedTypeSymbol.GetConstructed(
+                openBox16.MakeGenericType([]Type{listStrClr, intClr}),
+                openBox16,
+                ImmutableArray.Create[TypeSymbol](listStrSym, TypeSymbol.Int32)
+            )
+            let boxPlatList = ImportedTypeSymbol.GetConstructed(
+                openBox16.MakeGenericType([]Type{listStrClr, intClr}),
+                openBox16,
+                ImmutableArray.Create[TypeSymbol](platListStrSym, TypeSymbol.Int32)
+            )
+            Assert.Equal(0, LookupCount(boxNonPlatList, 2))
+            Assert.Equal(1, LookupCount(boxPlatList, 2))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

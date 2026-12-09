@@ -5578,18 +5578,30 @@ internal partial class ExpressionBinder {
             }
             if foundClrIndexer && indexer != nil {
                 // Either indexer lookup succeeded, so the property is present here.
-                let getter MethodInfo? = ClrMemberVisibility.GetVisibleGetter(
-                    indexer,
-                    CanAccessInternalsOf(indexer.DeclaringType)
-                )
+                let allowProt = IsFamilyAccessibleClrMember(indexer.DeclaringType, target)
+                let visibleSetter = GetVisibleSetter(indexer, fromDerivedType: allowProt)
+                let getter MethodInfo? = GetVisibleGetter(indexer, fromDerivedType: allowProt)
                 var valueType = ResolveIndexerElementType(targetType, indexer)
-                if indexer.SetMethod != nil && isReadOnlyReceiver {
+                if visibleSetter != nil && isReadOnlyReceiver {
                     Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
                     return BoundErrorExpression(indexValue.Syntax)
                 }
-                if !indexer.CanWrite {
+                if visibleSetter == nil {
                     if getter == nil || !getter.ReturnType.IsByRef {
-                        Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
+                        if GetVisibleSetter(indexer, fromDerivedType: true) != nil &&
+                            CanReportProtectedClrInstanceAccess(indexer.DeclaringType, target) &&
+                            !allowProt {
+                            Diagnostics.ReportProtectedMemberInaccessible(
+                                diagnosticLocation,
+                                indexer.Name,
+                                ClrTypeDisplayName(indexer.DeclaringType ?? clrType)
+                            )
+                        } else {
+                            Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
+                        }
+                        if valueSyntax != nil {
+                            let _ = BindExpression(valueSyntax)
+                        }
                         return BoundErrorExpression(nil)
                     }
                     if IsReadOnlyRefReturn(indexer) {
@@ -6378,10 +6390,11 @@ internal partial class ExpressionBinder {
             let recvLocal = DeclareRangeTemp("idxRecv", receiver.Type, receiver, statements)
             return BoundVariableExpression(nil, recvLocal)
         }
-        // Readonly storage (`in T`, `let`, readonly fields): make a defensive copy so constrained
-        // reads/slices on mutable structs cannot mutate caller storage while ref-type instantiations
-        // snapshot the reference (#6388).
-        if RefCapabilities.IsReadOnlyStorage(receiver) {
+        // Readonly references (`in T`, `ref readonly` locals, readonly fields/ref-returns): make a
+        // defensive copy so constrained reads/slices on mutable structs cannot mutate caller storage,
+        // while ordinary `let`/`var` struct locals keep live storage matching G# receiver semantics (#6388).
+        if RefCapabilities.IsReadOnlyReference(receiver) ||
+            receiver is BoundVariableExpression{Variable: ParameterSymbol{RefKind: RefKind.In or RefKind.RefReadOnly}} {
             let copyLocal = DeclareRangeTemp("idxRoCopy", receiver.Type, receiver, statements)
             return BoundVariableExpression(nil, copyLocal)
         }
@@ -6827,7 +6840,9 @@ internal partial class ExpressionBinder {
                 }
             }
         }
-        let remainingClrs = FilterRemainingConstrainedClrMembers(clrCandidates, remainingUserOwners)
+        let remainingClrs = CollapseSameTypeByValueOverIn(
+            FilterRemainingConstrainedClrMembers(clrCandidates, remainingUserOwners)
+        )
         let total = remainingUsers.Count + remainingClrs.Count
         if total == 1 {
             if remainingUsers.Count == 1 {
@@ -8168,13 +8183,130 @@ internal partial class ExpressionBinder {
         return false
     }
 
-    /// Jointly selects a single winner across applicable source and CLR single-argument constrained indexers:
-    /// hides along true ancestry (`UserTypeIsMoreDerived`, `MemberLookup.IsMoreDerivedClrType`,
-    /// `UserConstraintHidesClrMember`), then prefers strictly more specific parameter types (e.g. `this[Index]`
-    /// over `this[object]`), reporting ambiguity when unrelated same-specificity slots collide (#6388).
+    /// Collects all applicable single-argument source indexers across every source constraint without
+    /// diagnosing source-only ambiguity prematurely, so source and CLR candidates rank jointly (#6388).
+    private func CollectApplicableConstrainedUserIndexers(
+        userConstraints List[TypeSymbol],
+        idxArgs ImmutableArray[BoundExpression],
+        out anyVisible bool,
+        out fallbackInapplicable(
+            Constraint TypeSymbol,
+            Indexer PropertySymbol,
+            Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
+            View TypeSymbol?
+        )?
+    ) List[
+        (
+            Constraint TypeSymbol,
+            Owner TypeSymbol,
+            Indexer PropertySymbol,
+            Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
+            View TypeSymbol?,
+            ParamType TypeSymbol,
+            RefKind RefKind,
+            Synthetic FunctionSymbol
+        )
+    ] {
+        anyVisible = false
+        fallbackInapplicable = nil
+        let applicable = List[
+            (
+                Constraint TypeSymbol,
+                Owner TypeSymbol,
+                Indexer PropertySymbol,
+                Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
+                View TypeSymbol?,
+                ParamType TypeSymbol,
+                RefKind RefKind,
+                Synthetic FunctionSymbol
+            )
+        ]()
+        for userConstraint in userConstraints {
+            let visible = GetVisibleUserIndexers(userConstraint)
+            if visible.IsEmpty {
+                continue
+            }
+            anyVisible = true
+            var arityCount = 0
+            var soleArityCandidate VisibleUserIndexer? = nil
+            for visibleCandidate in visible {
+                let candidate = visibleCandidate.Indexer
+                if !AcceptsIndexArgumentCount(candidate, 1) {
+                    continue
+                }
+                arityCount += 1
+                soleArityCandidate = visibleCandidate
+                let candidateSub = visibleCandidate.Substitution
+                let parameters = ImmutableArray.CreateBuilder[ParameterSymbol](candidate.Parameters.Length)
+                for parameter in candidate.Parameters {
+                    let syntheticParameter = ParameterSymbol(
+                        parameter,
+                        SubstituteIndexerType(parameter.Type, candidateSub)
+                    )
+                    if parameter.HasExplicitDefaultValue {
+                        syntheticParameter.SetExplicitDefaultValue(parameter.ExplicitDefaultValue)
+                    }
+                    parameters.Add(syntheticParameter)
+                }
+                let syntheticFunc = FunctionSymbol(
+                    "this[]",
+                    parameters.MoveToImmutable(),
+                    SubstituteIndexerType(candidate.Type, candidateSub)
+                )
+                let param0Type = syntheticFunc.Parameters[0].Type
+                let param0RefKind = candidate.Parameters[0].RefKind
+                let isApplicable = overloads.IsUserCallableApplicable(syntheticFunc, 1, idxArgs) ||
+                    IsSingleUserIndexerArgumentApplicable(idxArgs[0], candidate.Parameters[0], param0Type)
+                if !isApplicable {
+                    continue
+                }
+                let owner = visibleCandidate.View ??
+                    candidate.GetterSymbol?.ReceiverType ??
+                    candidate.SetterSymbol?.ReceiverType ??
+                    userConstraint
+                var seen = false
+                for existing in applicable {
+                    if object.ReferenceEquals(existing.Indexer, candidate) && Binder.SameConstraintType(
+                        existing.Owner,
+                        owner
+                    ) {
+                        seen = true
+                        break
+                    }
+                }
+                if !seen {
+                    applicable.Add(
+                        (
+                            userConstraint,
+                            owner,
+                            candidate,
+                            candidateSub,
+                            visibleCandidate.View,
+                            param0Type,
+                            param0RefKind,
+                            syntheticFunc
+                        )
+                    )
+                }
+            }
+            if arityCount == 1 && applicable.Count == 0 && soleArityCandidate is {} sole {
+                fallbackInapplicable ??= (userConstraint, sole.Indexer, sole.Substitution, sole.View)
+            }
+        }
+        return applicable
+    }
+
+    /// Jointly selects a single winner across ALL applicable source and CLR single-argument constrained
+    /// indexers: hides ONLY matching parameter signatures along true ancestry (`UserTypeIsMoreDerived`,
+    /// `UserConstraintHidesClrMember`, `MemberLookup.IsMoreDerivedClrType`), then ranks the combined set
+    /// using argument-aware conversion betterness (`overloads.SelectBestInstanceOverload`), reporting
+    /// ambiguity only when the combined ranking ties (#6388).
     private func TrySelectJointConstrainedIndexerWinner(
-        userMatches List[(Owner TypeSymbol, ParamType TypeSymbol, Index int32)],
-        clrMatches List[(Symbol TypeSymbol, Property PropertyInfo, ParamType TypeSymbol, Index int32)],
+        userMatches List[
+            (Owner TypeSymbol, ParamType TypeSymbol, RefKind RefKind, Synthetic FunctionSymbol, Index int32)
+        ],
+        clrMatches List[(Symbol TypeSymbol, Property PropertyInfo, ParamType TypeSymbol, RefKind RefKind, Index int32)],
+        idxArgs ImmutableArray[BoundExpression],
         out winnerIsUser bool,
         out winnerIndex int32,
         out ambiguous bool
@@ -8182,22 +8314,28 @@ internal partial class ExpressionBinder {
         winnerIsUser = false
         winnerIndex = -1
         ambiguous = false
-        let remUsers = List[(Owner TypeSymbol, ParamType TypeSymbol, Index int32)]()
-        let remUserOwners = List[TypeSymbol]()
+        let remUsers = List[
+            (Owner TypeSymbol, ParamType TypeSymbol, RefKind RefKind, Synthetic FunctionSymbol, Index int32)
+        ]()
         for cand in userMatches {
             var hidden = false
             for other in userMatches {
-                if UserTypeIsMoreDerived(other.Owner, cand.Owner) {
+                if UserTypeIsMoreDerived(other.Owner, cand.Owner) && Binder.SameConstraintType(
+                    other.ParamType,
+                    cand.ParamType
+                ) &&
+                    other.RefKind == cand.RefKind {
                     hidden = true
                     break
                 }
             }
             if !hidden {
                 remUsers.Add(cand)
-                remUserOwners.Add(cand.Owner)
             }
         }
-        let remClrs = List[(Symbol TypeSymbol, Property PropertyInfo, ParamType TypeSymbol, Index int32)]()
+        let remClrs = List[
+            (Symbol TypeSymbol, Property PropertyInfo, ParamType TypeSymbol, RefKind RefKind, Index int32)
+        ]()
         for cand in clrMatches {
             var seen = false
             for existing in remClrs {
@@ -8214,8 +8352,12 @@ internal partial class ExpressionBinder {
             var hidden = false
             let candDecl = cand.Property.DeclaringType
             if candDecl != nil {
-                for uOwner in remUserOwners {
-                    if UserConstraintHidesClrMember(uOwner, candDecl) {
+                for u in remUsers {
+                    if UserConstraintHidesClrMember(u.Owner, candDecl) && Binder.SameConstraintType(
+                        u.ParamType,
+                        cand.ParamType
+                    ) &&
+                        u.RefKind == cand.RefKind {
                         hidden = true
                         break
                     }
@@ -8223,7 +8365,9 @@ internal partial class ExpressionBinder {
                 if !hidden {
                     for other in clrMatches {
                         let otherDecl = other.Property.DeclaringType
-                        if otherDecl != nil && MemberLookup.IsMoreDerivedClrType(otherDecl, candDecl) {
+                        if otherDecl != nil && MemberLookup.IsMoreDerivedClrType(otherDecl, candDecl) &&
+                            Binder.SameConstraintType(other.ParamType, cand.ParamType) &&
+                            other.RefKind == cand.RefKind {
                             hidden = true
                             break
                         }
@@ -8234,45 +8378,49 @@ internal partial class ExpressionBinder {
                 remClrs.Add(cand)
             }
         }
-        let combined = List[(IsUser bool, Index int32, ParamType TypeSymbol)]()
-        for u in remUsers {
-            combined.Add((true, u.Index, u.ParamType))
-        }
-        for c in remClrs {
-            combined.Add((false, c.Index, c.ParamType))
-        }
-        if combined.Count == 0 {
+        let total = remUsers.Count + remClrs.Count
+        if total == 0 {
             return false
         }
-        if combined.Count == 1 {
-            winnerIsUser = combined[0].IsUser
-            winnerIndex = combined[0].Index
+        if total == 1 {
+            if remUsers.Count == 1 {
+                winnerIsUser = true
+                winnerIndex = remUsers[0].Index
+            } else {
+                winnerIsUser = false
+                winnerIndex = remClrs[0].Index
+            }
             return true
         }
-        let best = List[(IsUser bool, Index int32, ParamType TypeSymbol)]()
-        for cand in combined {
-            var beaten = false
-            for other in combined {
-                if cand.IsUser == other.IsUser && cand.Index == other.Index {
-                    continue
-                }
-                let otherToCand = Conversion.Classify(other.ParamType, cand.ParamType).IsImplicit
-                let candToOther = Conversion.Classify(cand.ParamType, other.ParamType).IsImplicit
-                if otherToCand && !candToOther {
-                    beaten = true
-                    break
-                }
-            }
-            if !beaten {
-                best.Add(cand)
-            }
+        let synthetic = ImmutableArray.CreateBuilder[FunctionSymbol](total)
+        let origins = Dictionary[FunctionSymbol, (IsUser bool, Index int32)](total)
+        for u in remUsers {
+            synthetic.Add(u.Synthetic)
+            origins[u.Synthetic] = (true, u.Index)
         }
-        if best.Count == 1 {
-            winnerIsUser = best[0].IsUser
-            winnerIndex = best[0].Index
+        for c in remClrs {
+            let p0 = ParameterSymbol("index", c.ParamType, refKind: c.RefKind)
+            let clrFunc = FunctionSymbol("this[]", ImmutableArray.Create(p0), TypeSymbol.Object)
+            synthetic.Add(clrFunc)
+            origins[clrFunc] = (false, c.Index)
+        }
+        let selected = overloads.SelectBestInstanceOverload(
+            synthetic.MoveToImmutable(),
+            1,
+            argumentNames: default(ImmutableArray[string]),
+            idxArgs,
+            out ambiguous,
+            out _
+        )
+        if selected != nil {
+            let origin = origins[selected]
+            winnerIsUser = origin.IsUser
+            winnerIndex = origin.Index
             return true
         }
-        ambiguous = true
+        if !ambiguous {
+            ambiguous = true
+        }
         return false
     }
 
@@ -8304,128 +8452,78 @@ internal partial class ExpressionBinder {
         let indexLocation = indexSyntax?.Location ?? indexValue.Syntax?.Location ?? targetLocation
         let singleIndexSyntax = indexSyntax as ExpressionSyntax
         let idxArgs = ImmutableArray.Create(indexValue)
-        var fallbackInapplicableUser(
-            Constraint TypeSymbol,
-            Indexer PropertySymbol,
-            Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
-            Args ImmutableArray[BoundExpression],
-            View TypeSymbol?
-        )? = nil
-        let applicableUsers = List[
-            (
-                Constraint TypeSymbol,
-                Indexer PropertySymbol,
-                Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
-                Args ImmutableArray[BoundExpression],
-                View TypeSymbol?,
-                WasSingle bool
-            )
-        ]()
-        let userJointMeta = List[(Owner TypeSymbol, ParamType TypeSymbol, Index int32)]()
-        for userConstraint in userConstraints {
-            if TryResolveUserIndexer(
-                userConstraint,
-                argumentCount: 1,
-                () -> idxArgs,
-                indexLocation,
-                out var readIndexer,
-                out var readSubstitution,
-                out var readArguments,
-                out var readReported,
-                out var readView,
-                deferNoApplicableDiagnostic: true,
-                out var readNoApplicable
-            ) {
-                let boundReadIndexer = readIndexer
-                let resolvedReadArguments = if readArguments.IsDefault {
-                    idxArgs
-                } else {
-                    readArguments
-                }
-                let paramType = SubstituteIndexerType(boundReadIndexer.Parameters[0].Type, readSubstitution)
-                let soleApplicable = !readArguments.IsDefault ||
-                    boundReadIndexer.Parameters.Length < 1 ||
-                    IsSingleUserIndexerArgumentApplicable(
-                    resolvedReadArguments[0],
-                    boundReadIndexer.Parameters[0],
-                    paramType
-                )
-                if soleApplicable {
-                    let uIdx = applicableUsers.Count
-                    applicableUsers.Add(
-                        (
-                            userConstraint,
-                            boundReadIndexer,
-                            readSubstitution,
-                            resolvedReadArguments,
-                            readView,
-                            readArguments.IsDefault
-                        )
-                    )
-                    let declaringOwner = readView ??
-                        boundReadIndexer.GetterSymbol?.ReceiverType ??
-                        boundReadIndexer.SetterSymbol?.ReceiverType ??
-                        userConstraint
-                    userJointMeta.Add((declaringOwner, paramType, uIdx))
-                } else {
-                    fallbackInapplicableUser ??= (
-                        userConstraint,
-                        boundReadIndexer,
-                        readSubstitution,
-                        resolvedReadArguments,
-                        readView
-                    )
-                }
-            } else if readReported {
-                result = BoundErrorExpression.WithFailedOperands(target, indexValue)
-                return true
-            } else if readNoApplicable {
-                deferredUserNoApplicable = true
-            }
+        let applicableUsers = CollectApplicableConstrainedUserIndexers(
+            userConstraints,
+            idxArgs,
+            out var anyVisibleUser,
+            out var fallbackInapplicableUser
+        )
+        if anyVisibleUser && applicableUsers.Count == 0 && fallbackInapplicableUser == nil {
+            deferredUserNoApplicable = true
+        }
+        let userJointMeta = List[
+            (Owner TypeSymbol, ParamType TypeSymbol, RefKind RefKind, Synthetic FunctionSymbol, Index int32)
+        ](applicableUsers.Count)
+        for var i = 0; i < applicableUsers.Count; i++ {
+            let u = applicableUsers[i]
+            userJointMeta.Add((u.Owner, u.ParamType, u.RefKind, u.Synthetic, i))
         }
         let resolvedClrs = List[
             (
                 Symbol TypeSymbol,
                 ClrType Type,
                 Property PropertyInfo,
-                Args ImmutableArray[BoundExpression],
+                ParamType TypeSymbol,
+                RefKind RefKind,
                 AllowProt bool
             )
         ]()
-        let clrJointMeta = List[(Symbol TypeSymbol, Property PropertyInfo, ParamType TypeSymbol, Index int32)]()
+        let clrJointMeta = List[
+            (Symbol TypeSymbol, Property PropertyInfo, ParamType TypeSymbol, RefKind RefKind, Index int32)
+        ]()
+        var anyVisibleClr = false
         for clrEntry in clrConstraints {
             let clrConstraint = clrEntry.Symbol
             let clrConstraintType = clrEntry.ClrType
             let allowProtectedIndexer = IsFamilyAccessibleClrMember(clrConstraintType, target)
-            let outcome = this.memberLookup.TryResolveClrIndexer(
+            let clrMatches = this.memberLookup.CollectApplicableSingleArgClrIndexers(
                 clrConstraint,
                 clrConstraintType,
-                idxArgs,
-                out var idxProp,
-                out var resolvedIdxArgs,
-                fromDerivedType: allowProtectedIndexer
+                indexValue,
+                fromDerivedType: allowProtectedIndexer,
+                out var constraintHasVisible,
+                out var missingRef
             )
-            if outcome == ClrIndexerResolutionOutcome.Resolved {
-                let cIdx = resolvedClrs.Count
-                let rawParam = MemberLookup.GetIndexerParameterTypeSymbol(clrConstraint, idxProp!!, 0)
-                let plainParam = if rawParam is ByRefTypeSymbol byRefParam {
-                    byRefParam.PointeeType
-                } else {
-                    rawParam
-                }
-                resolvedClrs.Add((clrConstraint, clrConstraintType, idxProp!!, resolvedIdxArgs, allowProtectedIndexer))
-                clrJointMeta.Add((clrConstraint, idxProp!!, plainParam, cIdx))
-            } else if outcome == ClrIndexerResolutionOutcome.Ambiguous ||
-                outcome == ClrIndexerResolutionOutcome.MissingAssemblyReference {
-                clrIndexerOutcome = outcome
+            if missingRef != nil {
+                this.memberLookup.LastMissingIndexerReference = missingRef
+                clrIndexerOutcome = ClrIndexerResolutionOutcome.MissingAssemblyReference
                 return false
-            } else if clrIndexerOutcome == ClrIndexerResolutionOutcome.NoneFound {
-                clrIndexerOutcome = outcome
             }
+            if constraintHasVisible {
+                anyVisibleClr = true
+            }
+            for m in clrMatches {
+                let cIdx = resolvedClrs.Count
+                resolvedClrs.Add(
+                    (
+                        clrConstraint,
+                        clrConstraintType,
+                        m.Property,
+                        m.ParameterType,
+                        m.ParameterRefKind,
+                        allowProtectedIndexer
+                    )
+                )
+                clrJointMeta.Add((clrConstraint, m.Property, m.ParameterType, m.ParameterRefKind, cIdx))
+            }
+        }
+        if anyVisibleClr && resolvedClrs.Count == 0 {
+            clrIndexerOutcome = ClrIndexerResolutionOutcome.NoneApplicable
         }
         if TrySelectJointConstrainedIndexerWinner(
             userJointMeta,
             clrJointMeta,
+            idxArgs,
             out var readWinnerIsUser,
             out var readWinnerIndex,
             out var jointReadAmbiguous
@@ -8437,11 +8535,7 @@ internal partial class ExpressionBinder {
                     u.Indexer,
                     u.Sub,
                     (i int32, parameterType TypeSymbol) -> {
-                        let argExpr = if u.WasSingle {
-                            RebindSingleUserIndexerArgument(u.Args[i], singleIndexSyntax, parameterType)
-                        } else {
-                            u.Args[i]
-                        }
+                        let argExpr = RebindSingleUserIndexerArgument(idxArgs[i], singleIndexSyntax, parameterType)
                         return conversions.BindCallArgumentWithRefKind(
                             indexLocation,
                             argExpr,
@@ -8486,10 +8580,17 @@ internal partial class ExpressionBinder {
             }
             let elementType = MemberLookup.GetClrPropertyTypeSymbol(c.Symbol, c.Property)
             let declaringOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(c.Symbol, c.Property)
+            let orderedArgs = OverloadResolver.BuildOrderedCallArguments(
+                idxArgs,
+                default(ImmutableArray[int32]),
+                c.Property.GetIndexParameters(),
+                method: c.Property.GetMethod ?? c.Property.SetMethod,
+                receiverType: c.Symbol
+            )
             let convertedIdxArgs = BindClrIndexerArguments(
                 c.Symbol,
                 c.Property,
-                c.Args,
+                orderedArgs,
                 indexLocation,
                 singleIndexSyntax: singleIndexSyntax
             )
@@ -8531,7 +8632,7 @@ internal partial class ExpressionBinder {
                     fallbackUser.Sub,
                     (i int32, parameterType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
                         indexLocation,
-                        fallbackUser.Args[i],
+                        idxArgs[i],
                         parameterType,
                         fallbackUser.Indexer.Parameters[i],
                         i + 1
@@ -8600,14 +8701,6 @@ internal partial class ExpressionBinder {
             return false
         }
         let idxArgs = ImmutableArray.Create(indexValue)
-        var fallbackInapplicableUser(
-            Constraint TypeSymbol,
-            Indexer PropertySymbol,
-            Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
-            Args ImmutableArray[BoundExpression],
-            View TypeSymbol?,
-            WasSingle bool
-        )? = nil
         let BindConstrainedUserWrite = func (
             userConstraint TypeSymbol,
             userIndexer PropertySymbol,
@@ -8725,134 +8818,95 @@ internal partial class ExpressionBinder {
             Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
             return BoundErrorExpression(nil)
         }
-        let applicableWriteUsers = List[
-            (
-                Constraint TypeSymbol,
-                Indexer PropertySymbol,
-                Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
-                Args ImmutableArray[BoundExpression],
-                View TypeSymbol?,
-                WasSingle bool
-            )
-        ]()
-        let writeUserJointMeta = List[(Owner TypeSymbol, ParamType TypeSymbol, Index int32)]()
-        for userConstraint in userConstraints {
-            if TryResolveUserIndexer(
-                userConstraint,
-                argumentCount: 1,
-                () -> idxArgs,
-                indexSyntax.Location,
-                out var selectedIndexer,
-                out var writeSubstitution,
-                out var writeArguments,
-                out var writeReported,
-                out var writeView,
-                deferNoApplicableDiagnostic: true,
-                out var writeNoApplicable
-            ) {
-                let userIndexer = selectedIndexer
-                let resolvedWriteArguments = if writeArguments.IsDefault {
-                    idxArgs
-                } else {
-                    writeArguments
-                }
-                let paramType = SubstituteIndexerType(userIndexer.Parameters[0].Type, writeSubstitution)
-                let soleWriteApplicable = !writeArguments.IsDefault ||
-                    userIndexer.Parameters.Length < 1 ||
-                    IsSingleUserIndexerArgumentApplicable(
-                    resolvedWriteArguments[0],
-                    userIndexer.Parameters[0],
-                    paramType
-                )
-                if soleWriteApplicable {
-                    let uIdx = applicableWriteUsers.Count
-                    applicableWriteUsers.Add(
-                        (
-                            userConstraint,
-                            userIndexer,
-                            writeSubstitution,
-                            resolvedWriteArguments,
-                            writeView,
-                            writeArguments.IsDefault
-                        )
-                    )
-                    let declaringOwner = writeView ??
-                        userIndexer.GetterSymbol?.ReceiverType ??
-                        userIndexer.SetterSymbol?.ReceiverType ??
-                        userConstraint
-                    writeUserJointMeta.Add((declaringOwner, paramType, uIdx))
-                } else {
-                    fallbackInapplicableUser ??= (
-                        userConstraint,
-                        userIndexer,
-                        writeSubstitution,
-                        resolvedWriteArguments,
-                        writeView,
-                        writeArguments.IsDefault
-                    )
-                }
-            } else if writeReported {
-                result = BoundErrorExpression(nil)
-                return true
-            } else if writeNoApplicable {
-                deferredUserNoApplicable = true
-            }
+        let applicableWriteUsers = CollectApplicableConstrainedUserIndexers(
+            userConstraints,
+            idxArgs,
+            out var anyVisibleWriteUser,
+            out var fallbackInapplicableUser
+        )
+        if anyVisibleWriteUser && applicableWriteUsers.Count == 0 && fallbackInapplicableUser == nil {
+            deferredUserNoApplicable = true
+        }
+        let writeUserJointMeta = List[
+            (Owner TypeSymbol, ParamType TypeSymbol, RefKind RefKind, Synthetic FunctionSymbol, Index int32)
+        ](applicableWriteUsers.Count)
+        for var i = 0; i < applicableWriteUsers.Count; i++ {
+            let u = applicableWriteUsers[i]
+            writeUserJointMeta.Add((u.Owner, u.ParamType, u.RefKind, u.Synthetic, i))
         }
         let resolvedWriteClrs = List[
             (
                 Symbol TypeSymbol,
                 ClrType Type,
                 Property PropertyInfo,
-                Args ImmutableArray[BoundExpression],
+                ParamType TypeSymbol,
+                RefKind RefKind,
                 AllowProt bool
             )
         ]()
-        let writeClrJointMeta = List[(Symbol TypeSymbol, Property PropertyInfo, ParamType TypeSymbol, Index int32)]()
+        let writeClrJointMeta = List[
+            (Symbol TypeSymbol, Property PropertyInfo, ParamType TypeSymbol, RefKind RefKind, Index int32)
+        ]()
+        var anyVisibleWriteClr = false
         for clrEntry in clrConstraints {
             let clrConstraint = clrEntry.Symbol
             let clrConstraintType = clrEntry.ClrType
             let allowProtectedIndexer = IsFamilyAccessibleClrMember(clrConstraintType, target)
-            let outcome = this.memberLookup.TryResolveClrIndexer(
+            let clrMatches = this.memberLookup.CollectApplicableSingleArgClrIndexers(
                 clrConstraint,
                 clrConstraintType,
-                idxArgs,
-                out var idxProp,
-                out var resolvedIdxArgs,
-                fromDerivedType: allowProtectedIndexer
+                indexValue,
+                fromDerivedType: allowProtectedIndexer,
+                out var constraintHasVisible,
+                out var missingRef
             )
-            if outcome == ClrIndexerResolutionOutcome.Resolved {
-                let cIdx = resolvedWriteClrs.Count
-                let rawParam = MemberLookup.GetIndexerParameterTypeSymbol(clrConstraint, idxProp!!, 0)
-                let plainParam = if rawParam is ByRefTypeSymbol byRefParam {
-                    byRefParam.PointeeType
-                } else {
-                    rawParam
-                }
-                resolvedWriteClrs.Add(
-                    (clrConstraint, clrConstraintType, idxProp!!, resolvedIdxArgs, allowProtectedIndexer)
-                )
-                writeClrJointMeta.Add((clrConstraint, idxProp!!, plainParam, cIdx))
-            } else if outcome == ClrIndexerResolutionOutcome.Ambiguous ||
-                outcome == ClrIndexerResolutionOutcome.MissingAssemblyReference {
-                clrIndexerOutcome = outcome
+            if missingRef != nil {
+                this.memberLookup.LastMissingIndexerReference = missingRef
+                clrIndexerOutcome = ClrIndexerResolutionOutcome.MissingAssemblyReference
                 return false
-            } else if clrIndexerOutcome == ClrIndexerResolutionOutcome.NoneFound {
-                clrIndexerOutcome = outcome
             }
+            if constraintHasVisible {
+                anyVisibleWriteClr = true
+            }
+            for m in clrMatches {
+                let cIdx = resolvedWriteClrs.Count
+                resolvedWriteClrs.Add(
+                    (
+                        clrConstraint,
+                        clrConstraintType,
+                        m.Property,
+                        m.ParameterType,
+                        m.ParameterRefKind,
+                        allowProtectedIndexer
+                    )
+                )
+                writeClrJointMeta.Add((clrConstraint, m.Property, m.ParameterType, m.ParameterRefKind, cIdx))
+            }
+        }
+        if anyVisibleWriteClr && resolvedWriteClrs.Count == 0 {
+            clrIndexerOutcome = ClrIndexerResolutionOutcome.NoneApplicable
         }
         if TrySelectJointConstrainedIndexerWinner(
             writeUserJointMeta,
             writeClrJointMeta,
+            idxArgs,
             out var writeWinnerIsUser,
             out var writeWinnerIndex,
             out var jointWriteAmbiguous
         ) {
             if writeWinnerIsUser {
                 let u = applicableWriteUsers[writeWinnerIndex]
-                result = BindConstrainedUserWrite(u.Constraint, u.Indexer, u.Sub, u.Args, u.View, u.WasSingle)
+                result = BindConstrainedUserWrite(u.Constraint, u.Indexer, u.Sub, idxArgs, u.View, wasSingle: true)
                 return true
             }
             let c = resolvedWriteClrs[writeWinnerIndex]
+            let orderedWriteArgs = OverloadResolver.BuildOrderedCallArguments(
+                idxArgs,
+                default(ImmutableArray[int32]),
+                c.Property.GetIndexParameters(),
+                method: c.Property.GetMethod ?? c.Property.SetMethod,
+                receiverType: c.Symbol
+            )
             if TryReportMissingApplicableInstanceIndexer(
                 indexSyntax.Location,
                 target,
@@ -8898,7 +8952,7 @@ internal partial class ExpressionBinder {
                 let convertedArgs = BindClrIndexerArguments(
                     c.Symbol,
                     c.Property,
-                    c.Args,
+                    orderedWriteArgs,
                     indexSyntax.Location,
                     singleIndexSyntax: indexSyntax
                 )
@@ -8941,7 +8995,7 @@ internal partial class ExpressionBinder {
             let convertedArgs = BindClrIndexerArguments(
                 c.Symbol,
                 c.Property,
-                c.Args,
+                orderedWriteArgs,
                 indexSyntax.Location,
                 singleIndexSyntax: indexSyntax
             )
@@ -8996,7 +9050,7 @@ internal partial class ExpressionBinder {
             return true
         }
         if fallbackInapplicableUser is {} fallbackUser {
-            let isIndexOrRangeWrite = fallbackUser.Args[0].Type?.ClrType is {} idxClr &&
+            let isIndexOrRangeWrite = idxArgs[0].Type?.ClrType is {} idxClr &&
                 (ClrTypeUtilities.AreSame(idxClr, typeof(Index)) || ClrTypeUtilities.AreSame(idxClr, typeof(Range)))
             if isIndexOrRangeWrite &&
                 TryBindImportedExtensionIndexerWrite(
@@ -9019,9 +9073,9 @@ internal partial class ExpressionBinder {
                     fallbackUser.Constraint,
                     fallbackUser.Indexer,
                     fallbackUser.Sub,
-                    fallbackUser.Args,
+                    idxArgs,
                     fallbackUser.View,
-                    fallbackUser.WasSingle
+                    wasSingle: true
                 )
                 return true
             }
@@ -9601,7 +9655,9 @@ internal partial class ExpressionBinder {
             ImmutableArray.Create(rangeValue),
             $range.Location
         )
-        return BoundClrIndexExpression($range, target, indexer, convertedRange, resultType)
+        return ConversionClassifier.AutoDereferenceRefReturn(
+            BoundClrIndexExpression($range, target, indexer, convertedRange, resultType)
+        )
     }
 
     // Issue #1016/#1022/#1038: construct a `System.Range` value from a range
@@ -12198,6 +12254,38 @@ internal partial class ExpressionBinder {
             return List[Type]{clrType}
         }
 
+        /// When a single declaring CLR type overloads both `this[T]` and `this[in T]`, prefer the
+        /// by-value overload for omitted-`in` indexing while preserving ambiguity across unrelated interfaces (#6388).
+        private func CollapseSameTypeByValueOverIn(remaining List[(Symbol TypeSymbol, Member MemberInfo)]) List[
+            (Symbol TypeSymbol, Member MemberInfo)
+        ] {
+            if remaining.Count <= 1 {
+                return remaining
+            }
+            let filtered = List[(Symbol TypeSymbol, Member MemberInfo)]()
+            for cand in remaining {
+                var beatenBySameDeclByValue = false
+                if cand.Member is PropertyInfo candProp && candProp.GetIndexParameters() is {Length: 1} candParams &&
+                    ConversionClassifier.IsImplicitInClrParameter(candParams[0]) {
+                    for other in remaining {
+                        if other.Member is PropertyInfo otherProp && ClrTypeUtilities.AreSame(
+                            candProp.DeclaringType,
+                            otherProp.DeclaringType
+                        ) &&
+                            otherProp.GetIndexParameters() is {Length: 1} otherParams &&
+                            !ConversionClassifier.IsImplicitInClrParameter(otherParams[0]) {
+                            beatenBySameDeclByValue = true
+                            break
+                        }
+                    }
+                }
+                if !beatenBySameDeclByValue {
+                    filtered.Add(cand)
+                }
+            }
+            return filtered
+        }
+
         /// Deduplicates reflected CLR members by metadata slot and hides only along actual
         /// declaration/interface ancestry (`MemberLookup.IsMoreDerivedClrType`), never variance-aware
         /// assignability (so `ICov<string>` and `ICov<object>` remain ambiguous) (#6388).
@@ -12243,11 +12331,12 @@ internal partial class ExpressionBinder {
                     remaining.Add(candidate)
                 }
             }
-            if remaining.Count == 1 {
-                winner = remaining[0]
+            let resolved = CollapseSameTypeByValueOverIn(remaining)
+            if resolved.Count == 1 {
+                winner = resolved[0]
                 return true
             }
-            if remaining.Count > 1 {
+            if resolved.Count > 1 {
                 ambiguous = true
             }
             return false

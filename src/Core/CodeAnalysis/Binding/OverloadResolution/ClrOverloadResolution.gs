@@ -10189,7 +10189,7 @@ internal shared class ClrOverloadResolution {
             case GenericParameterAttributes.Contravariant: expectedNull == ReferenceNullabilityKind.NotNull ||
                 actualNull == ReferenceNullabilityKind.Nullable ||
                 actualNull == ReferenceNullabilityKind.Platform
-            default: actualNull == expectedNull || expectedNull == ReferenceNullabilityKind.Platform
+            default: actualNull == expectedNull
         }
     }
 
@@ -10215,48 +10215,29 @@ internal shared class ClrOverloadResolution {
         } else {
             unwrappedActual
         }
-        let actualClr = NullableLifting.GetEffectiveClrType(unwrappedActual) ?? unwrappedActual.ClrType
         if rawExpectedArg.IsGenericParameter {
             let boundIndex = IndexOfGenericParameter(typeParams, rawExpectedArg)
             if boundIndex < 0 || boundIndex >= typeArgs.Length || typeArgs[boundIndex].IsGenericParameter {
                 return true
             }
-            // Bound generic parameter in an open constraint (e.g. `IBox<W?, V>` with `W = string` and open `V`):
-            // prefer the annotated projected constraint symbol (which preserves `?` on `W?`) before falling back
-            // to the bare symbolic type argument (#6388).
+            // Bound generic parameter in an open constraint (e.g. `IBox<W?, V>` or `IBox<W, V>` with
+            // `W = string` and open `V`): preserve platform and nullable annotations on both `actualSym`
+            // and `boundSym` so invariant `string!` vs `string` is rejected per `SameConstraintType` (#6388).
             let boundSym TypeSymbol = if annotatedExpectedArg is {} projectedLeaf {
-                PlatformTypeSymbol.StripTopLevel(projectedLeaf)
+                projectedLeaf
             } else if !typeArgSymbols.IsDefaultOrEmpty &&
                 boundIndex < typeArgSymbols.Length &&
                 typeArgSymbols[boundIndex] is {} s {
-                PlatformTypeSymbol.StripTopLevel(s)
+                s
             } else {
                 TypeSymbol.FromClrTypeWithoutNullability(typeArgs[boundIndex], NullabilityFreeReason.TypeStructure)
             }
-            if GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(unwrappedActual, boundSym) {
-                return true
-            }
-            let boundClr = NullableLifting.GetEffectiveClrType(boundSym) ?? boundSym.ClrType
-            if !IsReferenceTypeSymbolForVariance(boundSym, boundClr) ||
-                !IsReferenceTypeSymbolForVariance(unwrappedActual, actualClr) {
-                return false
-            }
-            if variance == GenericParameterAttributes.Covariant {
-                return Conversion.IsVarianceArgumentCompatible(unwrappedActual, boundSym, allowPlatformNilCheck: false)
-            }
-            if variance == GenericParameterAttributes.Contravariant {
-                return Conversion.IsVarianceArgumentCompatible(boundSym, unwrappedActual, allowPlatformNilCheck: false)
-            }
-            return false
+            return IsProjectedConstraintArgumentCompatible(actualSym, boundSym, variance)
         }
         let bareActualClr = NullableLifting.GetEffectiveClrType(bareActual) ?? bareActual.ClrType
         if !rawExpectedArg.ContainsGenericParameters {
             if annotatedExpectedArg is {} annotatedClosedExpected {
-                return IsProjectedConstraintArgumentCompatible(
-                    unwrappedActual,
-                    PlatformTypeSymbol.StripTopLevel(annotatedClosedExpected),
-                    variance
-                )
+                return IsProjectedConstraintArgumentCompatible(actualSym, annotatedClosedExpected, variance)
             }
             if bareActualClr != nil {
                 if ClrTypeUtilities.AreSame(rawExpectedArg, bareActualClr) {

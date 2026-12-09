@@ -6066,6 +6066,264 @@ func main() { }
         }
     }
 
+    @Fact
+    func Issue6388_R16_JointRanking_ByValueOverIn_ProtectedLength_LetVsInStruct_SigHiding_LiteralRank_AndRefRange_ExecuteAndVerify() {
+        let dir = CreateWorkDir("r16_final_exec")
+        try {
+            let libSrc = `#nullable enable
+using System;
+
+namespace ExtR16Final;
+
+public interface IClrExactInt16
+{
+    int this[int x] { get; set; }
+}
+
+public interface IClrAmbigBoxing16
+{
+    int this[IComparable x] { get; set; }
+    int this[IFormattable x] { get; set; }
+}
+
+public class DualByValueAndIn16
+{
+    public int Length => 4;
+    public int this[Index i] => 100 + i.Value;
+    public int this[in Index i] => 200 + i.Value;
+    public int this[Range r] => 300 + r.Start.Value;
+    public int this[in Range r] => 400 + r.Start.Value;
+    public int this[int i] => 500 + i;
+    public int this[in int i] => 600 + i;
+}
+
+public class ProtectedLengthBase16
+{
+    protected int Length => 3;
+    public int this[int i] => 700 + i;
+}
+
+public class ClrStringBase16
+{
+    public int this[string s] => 800 + s.Length;
+}
+
+public interface IClrIntLiteral16
+{
+    int this[int x] { get; }
+}
+
+public class RefInRangeHolder16
+{
+    private int _v = 42;
+    public ref int this[in Range r] => ref _v;
+}
+
+public interface ICountedStruct16
+{
+    int Calls { get; }
+    int Length { get; }
+    int this[int i] { get; }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR16Final", libSrc, nullable: true)
+            let appPath = Path.Combine(dir, "App.dll")
+            let okSrc = `package main
+
+import System
+import ExtR16Final
+
+interface ISrcAmbigBoxing16 {
+    prop this[x IComparable] int32 { get set }
+    prop this[x IFormattable] int32 { get set }
+}
+
+interface ISrcExactInt16 {
+    prop this[x int32] int32 { get set }
+}
+
+interface IJointA16 : ISrcAmbigBoxing16, IClrExactInt16 { }
+interface IJointB16 : ISrcExactInt16, IClrAmbigBoxing16 { }
+
+class JointImpl16 : IJointA16, IJointB16 {
+    public var Last int32 = 0
+    public prop this[x int32] int32 {
+        get { return 10 + x }
+        set { this.Last = 100 + x + value }
+    }
+    public prop this[x IComparable] int32 {
+        get { return -1 }
+        set { this.Last = -1 }
+    }
+    public prop this[x IFormattable] int32 {
+        get { return -2 }
+        set { this.Last = -2 }
+    }
+}
+
+open class DerivedProtLen16 : ProtectedLengthBase16 {
+    public func ReadConstrained[T DerivedProtLen16](x T) int32 -> x[^1]
+}
+
+open class DerivedObjOverStr16 : ClrStringBase16 {
+    public prop this[k object] int32 -> 999
+}
+
+interface ISrcUInt16 {
+    prop this[x uint32] int32 { get }
+}
+
+interface ILitRank16 : ISrcUInt16, IClrIntLiteral16 { }
+
+class LitRankImpl16 : ILitRank16 {
+    public prop this[x int32] int32 -> 50 + x
+    public prop this[x uint32] int32 -> 90 + int32(x)
+}
+
+struct MutLetCounted16 : ICountedStruct16 {
+    public var _calls int32
+    public prop Calls int32 -> this._calls
+    public prop Length int32 {
+        get {
+            this._calls += 1
+            return 3
+        }
+    }
+    public prop this[i int32] int32 -> 10 + i
+}
+
+func UseJointA[T IJointA16](x T) int32 {
+    x[5] = 7
+    return x[5]
+}
+
+func UseJointB[T IJointB16](x T) int32 {
+    x[6] = 8
+    return x[6]
+}
+
+func ReadDual[T DualByValueAndIn16](x T) int32 -> x[^1] + x[2..3]
+func ReadStrOnDerived[T DerivedObjOverStr16](x T) int32 -> x["abcd"]
+func ReadLitRank[T ILitRank16](x T) int32 -> x[1]
+
+func ReadLetStruct[T ICountedStruct16 struct](x T) (int32, int32) {
+    let localCopy = x
+    let v = localCopy[^1]
+    return (v, localCopy.Calls)
+}
+
+func ReadInStruct[T ICountedStruct16 struct](in x T) int32 -> x[^1]
+
+func Main() {
+    let j = JointImpl16()
+    let ra = UseJointA(j)
+    let la = j.Last
+    let rb = UseJointB(j)
+    let lb = j.Last
+    Console.WriteLine("joint:" + ra.ToString() + ":" + la.ToString() + ":" + rb.ToString() + ":" + lb.ToString())
+
+    let d = DualByValueAndIn16()
+    let dDirect = d[^1] + d[2..3]
+    let dConstr = ReadDual(d)
+    Console.WriteLine("dual:" + dDirect.ToString() + ":" + dConstr.ToString())
+
+    let pl = DerivedProtLen16()
+    Console.WriteLine("protlen:" + pl.ReadConstrained(pl).ToString())
+
+    let dos = DerivedObjOverStr16()
+    Console.WriteLine("sighide:" + ReadStrOnDerived(dos).ToString())
+
+    let lr = LitRankImpl16()
+    Console.WriteLine("lit:" + ReadLitRank(lr).ToString())
+
+    let rr = RefInRangeHolder16()
+    let rv = rr[1..2]
+    Console.WriteLine("refrng:" + rv.ToString())
+
+    var ms = MutLetCounted16{_calls: 0}
+    let inVal = ReadInStruct(in ms)
+    let afterIn = ms.Calls
+    let (letVal, letCalls) = ReadLetStruct(ms)
+    Console.WriteLine("letin:" + inVal.ToString() + ":" + afterIn.ToString() + ":" + letVal.ToString() + ":" + letCalls.ToString())
+}
+`
+            let log = Compile(dir, "App.gs", okSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            Assert.True(File.Exists(appPath), "R16 final execution test must compile:\n" + log)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{
+                    "joint:15:112:16:114",
+                    "dual:403:403",
+                    "protlen:702",
+                    "sighide:804",
+                    "lit:51",
+                    "refrng:42",
+                    "letin:12:0:12:1"
+                },
+                NonEmptyLines(output)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R16_PrivateSetterInIndex_AndUnrelatedInterfaceByValueVsIn_ReportDiagnostics() {
+        let dir = CreateWorkDir("r16_diag_guards")
+        try {
+            let libSrc = `#nullable enable
+using System;
+
+namespace ExtR16Diag;
+
+public class PrivateSetterInIdx16
+{
+    public int this[in Index i] { get => i.Value; private set { } }
+}
+
+public interface IByValIdx16 { int this[Index i] { get; } }
+public interface IByInIdx16 { int this[in Index i] { get; } }
+public interface IAmbigValIn16 : IByValIdx16, IByInIdx16 { }
+`
+            let libPath = CompileCSharp(dir, "ExtR16Diag", libSrc, nullable: true)
+
+            let ExpectFail = func (tag string, src string, expectedDiag string) {
+                let outDll = Path.Combine(dir, tag + ".dll")
+                let log = Compile(dir, tag + ".gs", src, outDll, "/target:exe", "/reference:" + libPath)
+                Assert.False(File.Exists(outDll), tag + " must fail compilation:\n" + log)
+                Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+                Assert.Contains(expectedDiag, log, StringComparison.Ordinal)
+            }
+
+            // 1. Concrete `this[in Index] { get; private set; }` must reject external write with GS0116.
+            ExpectFail("priv_setter_in_idx", `package main
+import System
+import ExtR16Diag
+func Write(x PrivateSetterInIdx16) { x[^1] = 1 }
+func main() { }
+`, "GS0116")
+
+            // 2. Unrelated interfaces `IByValIdx16` + `IByInIdx16` must still report GS0266 (concrete & constrained).
+            ExpectFail("ambig_val_in_concrete", `package main
+import System
+import ExtR16Diag
+func Read(x IAmbigValIn16) int32 -> x[^1]
+func main() { }
+`, "GS0266")
+            ExpectFail("ambig_val_in_constrained", `package main
+import System
+import ExtR16Diag
+func Read[T IAmbigValIn16](x T) int32 -> x[^1]
+func main() { }
+`, "GS0266")
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

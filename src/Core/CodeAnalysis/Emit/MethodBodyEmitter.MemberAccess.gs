@@ -982,6 +982,11 @@ internal partial class MethodBodyEmitter {
                 constrainedProperty,
                 wantSetter: false
             ) ??
+                ImportedMemberRefFactory.GetTypeBuilderSafePropertyAccessor(
+                constrainedProperty,
+                wantSetter: false,
+                nonPublic: true
+            ) ??
                 throw InvalidOperationException(
                 "Property '${constrainedProperty.DeclaringType?.FullName}.${constrainedProperty.Name}' has no public getter."
             )
