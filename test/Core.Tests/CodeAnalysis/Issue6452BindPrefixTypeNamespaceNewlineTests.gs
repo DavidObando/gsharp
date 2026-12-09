@@ -6,9 +6,11 @@ package GSharp.Core.Tests.CodeAnalysis
 
 import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Compilation
+import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System
+import System.IO
 import System.Linq
 import Xunit
 
@@ -676,7 +678,181 @@ public class C {
         }
     }
 
+    @Fact
+    func InaccessibleIntermediateNestedType_StaysFinalAfterNewline() {
+        const source = `package Repro
+
+public class Outer {
+    private interface Hidden {
+        public shared class Child {
+            public func IsOk() bool {
+                return true
+            }
+        }
+    }
+}
+
+public class C {
+    func M() bool {
+        let x = Outer.Hidden.Child
+/*CUT*/            .IsOk()
+        return x
+    }
+}
+`
+        let keepResult = BindAtCut(source, PrefixRemainder.KeepDeclarations)
+        let keepDiag = AssertSingleDiagnostic(keepResult, "GS0472")
+        Assert.Equal(DiagnosticFinality.Final, keepDiag.Finality)
+        Assert.Equal(string.Empty, keepDiag.Reason)
+        let nothingResult = BindAtCut(source, PrefixRemainder.Nothing)
+        let nothingDiag = AssertSingleDiagnostic(nothingResult, "GS0472")
+        Assert.NotEqual("rest-of-statement", nothingDiag.Reason)
+    }
+
+    @Fact
+    func ConstructedGenericNestedSourceType_AfterNewline_IsFutureDependentRestOfStatement() {
+        const source = `package Repro
+
+public class Outer[T] {
+    public class Inner[U] {
+        shared {
+            public func Read() int32 {
+                return 1
+            }
+        }
+    }
+}
+
+public class C {
+    func M() int32 {
+        let a = Outer[int32].Inner[string]
+            .Read()
+        return a
+    }
+}
+`
+        AssertCompleteHasNoDiagnostics(source)
+        for marker in[]string{"let a = Outer[int32].Inner[string]", "let a = Outer[int32].Inner[string]\n"} {
+            for remainder in[]PrefixRemainder{PrefixRemainder.KeepDeclarations, PrefixRemainder.Nothing} {
+                let result = BindAfterMarker(source, marker, remainder)
+                let receiverErrors = result
+                    .Diagnostics
+                    .Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id != "GS0100")
+                    .ToList()
+                Assert.NotEmpty(receiverErrors)
+                Assert.All(
+                    receiverErrors,
+                    (d ClassifiedDiagnostic) -> {
+                        Assert.Equal(DiagnosticFinality.FutureDependent, d.Finality)
+                        Assert.Equal("rest-of-statement", d.Reason)
+                    }
+                )
+                Assert.DoesNotContain(
+                    result.Diagnostics,
+                    (d ClassifiedDiagnostic) -> d.Finality == DiagnosticFinality.Final
+                )
+            }
+        }
+    }
+
+    @Fact
+    func ImportedNestedTypeOnConstructedGenericReceiver_AfterNewline_IsFutureDependentRestOfStatement() {
+        let directory = CreateEmptyTestDirectory()
+        try {
+            let libraryPath = Path.Combine(directory, "glib.dll")
+            EmitImportedGenericNestedLibrary(libraryPath)
+            using let resolver = ReferenceResolver.WithReferences([]string{libraryPath})
+            const source = `package consumer
+
+public class C {
+    func M() glib.Outer[int32].Color {
+        let c = glib.Outer[int32].Color
+            .Green
+        return c
+    }
+}
+`
+            let completeTree = SyntaxTree.Parse(SourceText.From(source, "repro.gs"))
+            let completeCompilation = Compilation(resolver, completeTree){IsLibrary = true}
+            Assert.Empty(completeCompilation.GetDiagnostics())
+            for marker in[]string{"let c = glib.Outer[int32].Color", "let c = glib.Outer[int32].Color\n"} {
+                let index = source.IndexOf(marker, StringComparison.Ordinal)
+                Assert.True(index >= 0)
+                let cut = index + marker.Length
+                for remainder in[]PrefixRemainder{PrefixRemainder.KeepDeclarations, PrefixRemainder.Nothing} {
+                    let tree = SyntaxTree.Parse(SourceText.From(source, "repro.gs"))
+                    let compilation = Compilation(resolver, tree){IsLibrary = true}
+                    let result = compilation.BindPrefix(tree, cut, PrefixBindOptions(remainder, includeScope: false))
+                    let receiverErrors = result
+                        .Diagnostics
+                        .Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id != "GS0100")
+                        .ToList()
+                    Assert.NotEmpty(receiverErrors)
+                    Assert.All(
+                        receiverErrors,
+                        (d ClassifiedDiagnostic) -> {
+                            Assert.Equal(DiagnosticFinality.FutureDependent, d.Finality)
+                            Assert.Equal("rest-of-statement", d.Reason)
+                        }
+                    )
+                    Assert.DoesNotContain(
+                        result.Diagnostics,
+                        (d ClassifiedDiagnostic) -> d.Finality == DiagnosticFinality.Final
+                    )
+                }
+            }
+        } finally {
+            if Directory.Exists(directory) {
+                Directory.Delete(directory, recursive: true)
+            }
+        }
+    }
+
+    @Fact
+    func InvalidQualifiedGenericConstraint_StaysFinalAfterNewline() {
+        const source = `package Repro
+
+public class C {
+    func M() {
+        let a = System.Nullable[string]
+/*CUT*/
+    }
+}
+`
+        let keepResult = BindAtCut(source, PrefixRemainder.KeepDeclarations)
+        let keepFinal = keepResult
+            .Diagnostics
+            .Where((d ClassifiedDiagnostic) -> d.Finality == DiagnosticFinality.Final)
+            .ToList()
+        Assert.NotEmpty(keepFinal)
+        let nothingResult = BindAtCut(source, PrefixRemainder.Nothing)
+        Assert.DoesNotContain(nothingResult.Diagnostics, (d ClassifiedDiagnostic) -> d.Reason == "rest-of-statement")
+    }
+
     shared {
+        private func EmitImportedGenericNestedLibrary(outputPath string) {
+            let compilation = Compilation(SyntaxTree.Parse(SourceText.From(`package glib
+
+public struct Outer[T] {
+    public enum Color { Red = 4, Green = 5, Blue = 6 }
+
+    public struct Mid {
+        public enum Tone { Red = 7, Green = 8, Blue = 9 }
+    }
+}`))){IsLibrary = true}
+            using let output = File.Create(outputPath)
+            let result = compilation.Emit(output, pdbStream: nil, refStream: nil, assemblyName: "glib")
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
+        }
+
+        private func CreateEmptyTestDirectory() string {
+            let root = Path.Combine(Environment.CurrentDirectory, "TestArtifacts")
+            Directory.CreateDirectory(root)
+            let path = Path.Combine(root, "Issue6452-${Guid.NewGuid():N}")
+            Directory.CreateDirectory(path)
+            return path
+        }
+
         private func AssertCompleteHasNoDiagnostics(source string) {
             let tree = SyntaxTree.Parse(SourceText.From(source, "repro.gs"))
             let compilation = Compilation(tree)

@@ -2067,8 +2067,8 @@ internal partial class ExpressionBinder {
     }
 
     /// ADR-0225 D3 (#6452): tells whether [`syntax`](paramref) ends at the last source token before the
-    /// cut and resolves to a type, namespace, package, or alias that a leading-dot member access can
-    /// continue on the next line.
+    /// cut and resolves to an accessible, constraint-valid type, namespace, package, or alias that a
+    /// leading-dot member access can continue on the next line.
     private func CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax ExpressionSyntax) bool {
         if !PrefixBindingContext.IsLastTokenBeforeCut(syntax) {
             return false
@@ -2078,12 +2078,21 @@ internal partial class ExpressionBinder {
                 return IsMemberAccessTypeOrNamespaceReceiverName(nameSyntax)
             }
             case accessor is AccessorExpressionSyntax when !accessor.IsNullConditional {
-                return IsQualifiedMemberAccessTypeOrNamespaceReceiver(accessor)
+                let mark = Diagnostics.Count
+                try {
+                    return IsQualifiedMemberAccessTypeOrNamespaceReceiver(accessor)
+                } finally {
+                    Diagnostics.TruncateTo(mark)
+                }
             }
             case index is IndexExpressionSyntax when !index.IsNullConditional {
                 let mark = Diagnostics.Count
                 try {
-                    return TryResolveConstructedGenericTypeReceiver(index, out _, out _, out _)
+                    return TryResolveConstructedGenericTypeReceiver(index, out _, out _, out _) ||
+                        (
+                        TryResolveUserNestedTypeExpression(index, out var nestedIndexType, out _) &&
+                            IsSourceTypeChainAccessibleForContinuation(nestedIndexType)
+                    )
                 } finally {
                     Diagnostics.TruncateTo(mark)
                 }
@@ -2107,7 +2116,15 @@ internal partial class ExpressionBinder {
         if string.IsNullOrEmpty(name) {
             return false
         }
-        if binderCtx.TryLookupSourceType($scope, name, preferredArity: -1, getCurrentFunction(), out _, out _) {
+        if binderCtx.TryLookupSourceType(
+            $scope,
+            name,
+            preferredArity: -1,
+            getCurrentFunction(),
+            out var sourceType,
+            out _
+        ) &&
+            IsSourceTypeChainAccessibleForContinuation(sourceType) {
             return true
         }
         if $scope.TryLookupImport(name, out _) {
@@ -2141,59 +2158,135 @@ internal partial class ExpressionBinder {
         if QualifiedAccessStartsWithValue(accessor) {
             return false
         }
+        if accessor.LeftPart is NameExpressionSyntax headName {
+            let head = headName.IdentifierToken.ValueText
+            if $scope.TryLookupImport(head, out var matchedImport) {
+                if $scope.TryResolveType(matchedImport.Target, out var aliasClrType) &&
+                    TryResolveNestedTypeFromAccessorLeft(
+                    $scope.CreateImportedClassSymbol(aliasClrType, headName),
+                    accessor.RightPart,
+                    out _,
+                    out _
+                ) {
+                    return true
+                }
+                if CanContinueQualifiedClrOrPackagePath(matchedImport.Target, accessor.RightPart) {
+                    return true
+                }
+            }
+            if CanContinueQualifiedClrOrPackagePath(head, accessor.RightPart) {
+                return true
+            }
+            if $scope.TryLookupImportedClass(head, declaration: nil, out var importedHead) &&
+                TryResolveNestedTypeFromAccessorLeft(importedHead, accessor.RightPart, out _, out _) {
+                return true
+            }
+        } else if accessor.LeftPart is (IndexExpressionSyntax or GenericNameExpressionSyntax) &&
+            TryResolveConstructedGenericTypeReceiver(accessor.LeftPart, out _, out _, out var headImported) &&
+            headImported != nil &&
+            TryResolveNestedTypeFromAccessorLeft(headImported, accessor.RightPart, out _, out _) {
+            return true
+        }
+        if TryResolveQualifiedUserNestedType(accessor, out var nestedSourceType, out _) &&
+            IsSourceTypeChainAccessibleForContinuation(nestedSourceType) {
+            return true
+        }
+        return TryResolveInheritedImportedNestedType(accessor, out _, out _)
+    }
+
+    private func CanContinueQualifiedClrOrPackagePath(startPath string, rightPart ExpressionSyntax) bool {
+        // Reuse the CLR type-path walker and nested-CLR resolver so constructed generic segments
+        // (`glib.Outer[int32].Color`, `System.Environment.SpecialFolder`) enforce constraints and
+        // visibility through the same code paths as ordinary member access (#6452).
+        var remaining = rightPart
+        if TryWalkQualifiedClrTypePath(startPath, &remaining, out var resolvedClr) {
+            if object.ReferenceEquals(resolvedClr.Declaration, remaining) {
+                return true
+            }
+            return TryResolveNestedTypeFromAccessorLeft(resolvedClr, remaining, out _, out _)
+        }
         let segments = List[string]()
-        if TryFlattenQualifiedReceiverSegments(
-            accessor,
+        if !TryFlattenQualifiedTailSegments(
+            rightPart,
             segments,
             out var trailingGenericSegment,
             out var trailingArity
-        ) &&
-            segments.Count >= 2 {
-            var validTrailingArgs = true
-            if trailingGenericSegment != nil {
-                let argMark = Diagnostics.Count
-                try {
-                    validTrailingArgs = TryBindGenericImportSegmentTypeArguments(
-                        trailingGenericSegment,
-                        trailingArity,
-                        out _
-                    )
-                } finally {
-                    Diagnostics.TruncateTo(argMark)
-                }
-            }
-            if validTrailingArgs {
-                let head = segments[0]
-                if $scope.TryLookupImport(head, out var matchedImport) &&
-                    ResolvesToQualifiedTypeOrNamespace(matchedImport.Target, segments, 1, trailingArity) {
-                    return true
-                }
-                if ResolvesToQualifiedTypeOrNamespace(head, segments, 1, trailingArity) {
-                    return true
-                }
-                if $scope.TryLookupImportedClass(head, declaration: nil, out var importedHead) &&
-                    ResolvesToNestedClrTypeChain(importedHead.ClassType, segments, 1, trailingArity) {
-                    return true
-                }
-            }
+        ) ||
+            segments.Count == 0 {
+            return false
         }
-        let mark = Diagnostics.Count
-        try {
-            return TryResolveQualifiedUserNestedType(accessor, out _, out _)
-        } finally {
-            Diagnostics.TruncateTo(mark)
+        var fullPath = startPath
+        for segment in segments {
+            fullPath = fullPath + "." + segment
         }
+        if trailingArity < 0 && TryClassifyQualifiedNamespaceOrPackage(fullPath, out _) {
+            return true
+        }
+        if trailingGenericSegment != nil && trailingArity > 0 {
+            if $scope.TryResolveType(fullPath + "`" + trailingArity.ToString(), out var openClrType) {
+                if !TryBindGenericImportSegmentTypeArguments(
+                    trailingGenericSegment,
+                    trailingArity,
+                    out var clrTypeArgs
+                ) {
+                    return false
+                }
+                return TryCloseImportedGenericTypeReceiver(
+                    openClrType,
+                    clrTypeArgs,
+                    trailingGenericSegment,
+                    out _,
+                    out _
+                )
+            }
+            if $scope.TryLookupQualifiedSourceType(fullPath, trailingArity, out var qualifiedGenericSource) &&
+                IsSourceTypeChainAccessibleForContinuation(qualifiedGenericSource) {
+                return TryResolveConstructedGenericTypeReceiver(
+                    trailingGenericSegment,
+                    out _,
+                    out _,
+                    out _,
+                    out _,
+                    resolvedType: qualifiedGenericSource
+                )
+            }
+            return false
+        }
+        if $scope.TryResolveType(fullPath, out _) ||
+            (
+            $scope.References?.HasTypeNameAtAnyArity(
+                fullPath,
+                $scope.ConsumerAssemblyName,
+                $scope.HasExplicitConsumerAssemblyName
+            ) == true
+        ) {
+            return true
+        }
+        if $scope.TryLookupQualifiedSourceType(fullPath, preferredArity: -1, out var qualifiedSource) &&
+            IsSourceTypeChainAccessibleForContinuation(qualifiedSource) {
+            return true
+        }
+        var prefix = startPath
+        for var i = 0; i < segments.Count; i++ {
+            if $scope.TryLookupQualifiedSourceType(prefix, preferredArity: -1, out var sourceContainer) &&
+                IsSourceTypeChainAccessibleForContinuation(sourceContainer) &&
+                ResolvesToAccessibleNestedSourceTypeChain(sourceContainer, segments, i) {
+                return true
+            }
+            prefix = prefix + "." + segments[i]
+        }
+        return false
     }
 
-    private func TryFlattenQualifiedReceiverSegments(
-        accessor AccessorExpressionSyntax,
+    private func TryFlattenQualifiedTailSegments(
+        tail ExpressionSyntax,
         segments List[string],
         out trailingGenericSegment ExpressionSyntax?,
         out trailingArity int32
     ) bool {
         trailingGenericSegment = nil
         trailingArity = -1
-        var current ExpressionSyntax = accessor
+        var current ExpressionSyntax = tail
         while current is AccessorExpressionSyntax step {
             if step.IsNullConditional || step.LeftPart is not NameExpressionSyntax leftName {
                 return false
@@ -2215,110 +2308,59 @@ internal partial class ExpressionBinder {
         return false
     }
 
-    private func ResolvesToQualifiedTypeOrNamespace(
-        rootPrefix string,
+    private func ResolvesToAccessibleNestedSourceTypeChain(
+        container TypeSymbol,
         segments List[string],
-        startIndex int32,
-        trailingArity int32
-    ) bool {
-        var fullPath = rootPrefix
-        for var i = startIndex; i < segments.Count; i++ {
-            fullPath = fullPath + "." + segments[i]
-        }
-        if trailingArity < 0 && TryClassifyQualifiedNamespaceOrPackage(fullPath, out _) {
-            return true
-        }
-        if trailingArity > 0 {
-            if $scope.TryResolveType(fullPath + "`" + trailingArity.ToString(), out _) ||
-                $scope.TryLookupQualifiedSourceType(fullPath, trailingArity, out _) {
-                return true
-            }
-        } else {
-            if $scope.TryResolveType(fullPath, out _) ||
-                (
-                $scope.References?.HasTypeNameAtAnyArity(
-                    fullPath,
-                    $scope.ConsumerAssemblyName,
-                    $scope.HasExplicitConsumerAssemblyName
-                ) == true
-            ) ||
-                $scope.TryLookupQualifiedSourceType(fullPath, preferredArity: -1, out _) {
-                return true
-            }
-        }
-        var prefix = rootPrefix
-        for var i = startIndex; i < segments.Count; i++ {
-            if $scope.TryResolveType(prefix, out var clrContainer) &&
-                ResolvesToNestedClrTypeChain(clrContainer, segments, i, trailingArity) {
-                return true
-            }
-            if $scope.TryLookupQualifiedSourceType(prefix, preferredArity: -1, out var sourceContainer) &&
-                ResolvesToNestedSourceTypeChain(sourceContainer, segments, i, trailingArity) {
-                return true
-            }
-            if i == startIndex && binderCtx.TryLookupSourceType(
-                $scope,
-                prefix,
-                preferredArity: -1,
-                getCurrentFunction(),
-                out var aliasSource,
-                out _
-            ) &&
-                ResolvesToNestedSourceTypeChain(aliasSource, segments, i, trailingArity) {
-                return true
-            }
-            prefix = prefix + "." + segments[i]
-        }
-        return false
-    }
-
-    private func ResolvesToNestedClrTypeChain(
-        container Type,
-        segments List[string],
-        startIndex int32,
-        trailingArity int32
+        startIndex int32
     ) bool {
         var current = container
         for var i = startIndex; i < segments.Count; i++ {
-            let isLast = i == segments.Count - 1
-            let name = segments[i]
-            let lookupName = if isLast && trailingArity > 0 {
-                name + "`" + trailingArity.ToString()
-            } else {
-                name
+            if !$scope.TryLookupNestedTypeAliasInHierarchy(current, segments[i], -1, out var next, out _) ||
+                !IsSourceTypeChainAccessibleForContinuation(next) {
+                return false
             }
-            if TryResolveNestedClrTypeForUseSite(current, lookupName, out var next, out _) {
-                current = next
-                continue
-            }
-            if isLast && trailingArity < 0 {
-                for _ in $scope.GetNestedClrGenericArities(current, name) {
-                    return true
-                }
-            }
-            return false
+            current = next
         }
         return true
     }
 
-    private func ResolvesToNestedSourceTypeChain(
-        container TypeSymbol,
-        segments List[string],
-        startIndex int32,
-        trailingArity int32
-    ) bool {
-        var current = container
-        for var i = startIndex; i < segments.Count; i++ {
-            let isLast = i == segments.Count - 1
-            let arity = if isLast && trailingArity > 0 {
-                trailingArity
-            } else {
-                -1
+    private func IsSourceTypeChainAccessibleForContinuation(type TypeSymbol?) bool {
+        var current = type
+        while current != nil {
+            switch current {
+                case iface is InterfaceSymbol {
+                    let ifaceDef = iface.Definition ?? iface
+                    if !IsNestedInterfaceAccessible(ifaceDef) {
+                        return false
+                    }
+                    current = ifaceDef.ContainingType
+                }
+                case structure is StructSymbol {
+                    let structDef = structure.Definition ?? structure
+                    if structDef.ContainingType != nil && !AccessibilityChecker.IsAccessible(
+                        structDef.Accessibility,
+                        structDef.ContainingType,
+                        getCurrentFunction()
+                    ) {
+                        return false
+                    }
+                    current = structDef.ContainingType
+                }
+                case enumSym is EnumSymbol {
+                    let enumDef = enumSym.Definition ?? enumSym
+                    if enumDef.ContainingType != nil && !AccessibilityChecker.IsAccessible(
+                        enumDef.Accessibility,
+                        enumDef.ContainingType,
+                        getCurrentFunction()
+                    ) {
+                        return false
+                    }
+                    current = enumDef.ContainingType
+                }
+                default {
+                    return true
+                }
             }
-            if !$scope.TryLookupNestedTypeAliasInHierarchy(current, segments[i], arity, out var next, out _) {
-                return false
-            }
-            current = next
         }
         return true
     }
