@@ -175,7 +175,8 @@ class InterpolatedStringHandlerInfo {
             receiver BoundExpression?,
             parameterMapping ImmutableArray[int32],
             handlerSourceIndex int32,
-            argument BoundExpression
+            argument BoundExpression,
+            resolveParameterClrType((int32) -> Type?)? = nil
         ) bool {
             let peeled = if handlerClrType is {IsByRef: true} byRef {
                 byRef.GetElementType()
@@ -212,7 +213,8 @@ class InterpolatedStringHandlerInfo {
                     effectiveSourceIndex,
                     parts,
                     out _,
-                    allowDeferredLambdaPlaceholder: true
+                    allowDeferredLambdaPlaceholder: true,
+                    resolveParameterClrType: resolveParameterClrType
                 ) != nil
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
                 return false
@@ -291,7 +293,8 @@ class InterpolatedStringHandlerInfo {
             handlerSourceIndex int32,
             parts ImmutableArray[BoundInterpolatedStringPart],
             out failure string?,
-            allowDeferredLambdaPlaceholder bool = false
+            allowDeferredLambdaPlaceholder bool = false,
+            resolveParameterClrType((int32) -> Type?)? = nil
         ) InterpolatedStringHandlerInfo? {
             failure = nil
             // Issue #377 sub-item 1: a `[InterpolatedStringHandler]` parameter
@@ -354,7 +357,7 @@ class InterpolatedStringHandlerInfo {
                 forwarded.Add(arguments[sourceIndex])
                 // Preserve the source parameter's ref kind before capture changes the argument representation.
                 forwardedRefKinds.Add(RefCapabilities.GetParameterRefKind(parameters[index]))
-                forwardedParamTypes.Add(parameters[index].ParameterType)
+                forwardedParamTypes.Add(resolveParameterClrType?(index) ?? parameters[index].ParameterType)
                 sources.Add(sourceIndex)
             }
             let forwardedArgs = forwarded.ToImmutable()

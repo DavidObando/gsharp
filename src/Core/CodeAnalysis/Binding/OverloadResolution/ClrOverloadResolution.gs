@@ -4452,6 +4452,69 @@ internal shared class ClrOverloadResolution {
         out _
     )
 
+    internal func CanBindSingleParamsNormalForm(
+        openMethod MethodInfo,
+        paramsParameter ParameterInfo,
+        argClr Type?,
+        explicitMethodTypeArguments[]?Type = nil
+    ) bool {
+        if argClr == nil {
+            return true
+        }
+        if !argClr.IsArray || !argClr.IsSZArray {
+            return false
+        }
+        var effectiveParamsType = paramsParameter.ParameterType
+        if explicitMethodTypeArguments is {} explicitArgs &&
+            explicitArgs.Length > 0 &&
+            openMethod.IsGenericMethodDefinition {
+            try {
+                let genericParams = openMethod.GetGenericArguments()
+                if genericParams.Length == explicitArgs.Length {
+                    let bounds = Dictionary[string, Type](StringComparer.Ordinal)
+                    for var g = 0; g < genericParams.Length; g++ {
+                        bounds[genericParams[g].Name] = explicitArgs[g]
+                    }
+                    if TryCloseInferredType(effectiveParamsType, bounds, out var closedParams) && closedParams != nil {
+                        effectiveParamsType = closedParams
+                    }
+                }
+            } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
+        }
+        if !effectiveParamsType.ContainsGenericParameters {
+            return ClassifyImplicit(effectiveParamsType, argClr) != ImplicitConversionKind.None
+        }
+        var p = effectiveParamsType
+        var a = argClr
+        while p.IsArray {
+            if !a.IsArray || p.GetArrayRank() != a.GetArrayRank() || p.IsSZArray != a.IsSZArray {
+                return false
+            }
+            p = p.GetElementType()!!
+            a = a.GetElementType()!!
+        }
+        if p.IsGenericParameter {
+            return true
+        }
+        if ClrTypeUtilities.SafeIsValueType(a) && p.IsInterface {
+            return false
+        }
+        if p.IsGenericType {
+            try {
+                let openDef = p.GetGenericTypeDefinition()
+                return MatchesPartialOpenClrConstraint(
+                    a,
+                    openDef,
+                    openDef.GetGenericArguments(),
+                    p.GetGenericArguments()
+                )
+            } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                return false
+            }
+        }
+        return ClassifyImplicit(p, a) != ImplicitConversionKind.None
+    }
+
     func TryInferDeferredLambdaParameterTypes(
         method MethodInfo?,
         argTypes IReadOnlyList[Type?]?,
@@ -4533,7 +4596,7 @@ internal shared class ClrOverloadResolution {
                     let targetParamType = if i == paramsIndex &&
                         IsParamsArrayParameter(parameters[i]) &&
                         parameters[i].ParameterType.IsArray &&
-                        !arg.IsArray &&
+                        !CanBindSingleParamsNormalForm(openMethod, parameters[i], arg) &&
                         parameters[i].ParameterType.GetElementType() is {} singleParamsElem {
                         singleParamsElem
                     } else {

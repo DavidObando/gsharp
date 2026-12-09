@@ -2071,6 +2071,136 @@ func Main() {
         Assert.Empty(errors)
     }
 
+    @Fact
+    func PartialInference_ExpandedParams_SymbolicInferenceUsesAllElementsAndSourceTypes() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R23ExpandedSymbolic6405 {
+    public static class ExpandedSymbolicHost {
+        public static R MapAll<T, R>(Func<T, R> f, params T[] items) => f(items[0]);
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R23ExpandedSymbolic6405")
+        const gsSource = `import R23ExpandedSymbolic6405
+
+class Item {
+    public prop V int32 -> 42
+}
+
+func Main() {
+    let a = ExpandedSymbolicHost.MapAll(x -> x.ToString(), []string{"a"}, cast[object]("b"))
+    let b = ExpandedSymbolicHost.MapAll(x -> x.V, Item(), Item())
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r23_expanded_symbolic.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(errors)
+    }
+
+    @Fact
+    func PartialInference_InterpolatedStringHandlerForwardingClosedGenericDelegate_BindsCleanly() {
+        const csSource = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace R23ClosedForwardedDelegate6405 {
+    [InterpolatedStringHandler]
+    public ref struct FuncStringIntHandler {
+        public FuncStringIntHandler(int literalLength, int formattedCount, Func<string, int> f) { }
+        public void AppendLiteral(string s) { }
+        public void AppendFormatted(int value) { }
+    }
+
+    public static class ClosedForwardHost {
+        public static T MapOut<T>(
+            Func<string, T> f,
+            [InterpolatedStringHandlerArgument("f")] FuncStringIntHandler h
+        ) => f("");
+        public static bool MapOut<T>(
+            Func<int, bool> f,
+            [InterpolatedStringHandlerArgument("f")] FuncStringIntHandler h
+        ) => false;
+
+        public static int MapIn<T>(
+            Func<T, int> f,
+            [InterpolatedStringHandlerArgument("f")] FuncStringIntHandler h
+        ) => 0;
+        public static bool MapIn<T>(
+            Func<T, bool> f,
+            [InterpolatedStringHandlerArgument("f")] FuncStringIntHandler h
+        ) => false;
+
+        public static T MapOnlyInt<T>(
+            Func<string, T> f,
+            [InterpolatedStringHandlerArgument("f")] FuncStringIntHandler h
+        ) => f("");
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R23ClosedForwardedDelegate6405")
+        const gsGood = `import R23ClosedForwardedDelegate6405
+
+func Main() {
+    let n = 42
+    let a = ClosedForwardHost.MapOut[int32](s -> s.Length, "n=${n}")
+    let b = ClosedForwardHost.MapIn[string](s -> s.Length, "n=${n}")
+}
+`
+        let (goodErrors, _, _) = BindWithModel(
+            gsGood,
+            "issue6405_r23_closed_forward_good.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(goodErrors)
+
+        const gsBad = `import R23ClosedForwardedDelegate6405
+
+func Main() {
+    let n = 42
+    let _ = ClosedForwardHost.MapOnlyInt[bool]((x int32) -> true, "n=${n}")
+}
+`
+        let (badErrors, _, _) = BindWithModel(
+            gsBad,
+            "issue6405_r23_closed_forward_bad.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Contains(badErrors, (d Diagnostic) -> d.Id == "GS0159")
+        Assert.DoesNotContain(badErrors, (d Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0156")
+    }
+
+    @Fact
+    func PartialInference_ExpandedParamsJaggedArray_SingleArrayArgUsesExpandedForm() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R23JaggedParams6405 {
+    public static class JaggedParamsHost {
+        public static R MapJagged<T, R>(Func<T, R> f, params T[][] items) => f(items[0][0]);
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R23JaggedParams6405")
+        const gsSource = `import R23JaggedParams6405
+
+class Item {
+    public prop V int32 -> 42
+}
+
+func Main() {
+    let a = JaggedParamsHost.MapJagged(x -> x.Length, []string{"a"})
+    let b = JaggedParamsHost.MapJagged(x -> x.V, []Item{Item()})
+}
+`
+        let (errors, _, _) = BindWithModel(gsSource, "issue6405_r23_jagged_params.gs", []string{fixture.AssemblyPath})
+        Assert.Empty(errors)
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],

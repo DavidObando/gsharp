@@ -2388,6 +2388,7 @@ internal partial class ExpressionBinder {
             !AreBoundClrMethodConstraintsSatisfied(nil, impl, symTypeArgsArray, resolvedSymTypeArgs) {
             return false
         }
+        let capturedResolvedSymTypeArgs = resolvedSymTypeArgs
         for var p = 0; p < parameters.Length; p++ {
             let sourceIndex = sourceByParam[p]
             if sourceIndex < 0 || deferredSet.Contains(sourceIndex) {
@@ -2396,7 +2397,12 @@ internal partial class ExpressionBinder {
             if !AllMethodTypeParametersResolved(parameters[p].ParameterType, impl, symTypeArgsArray) {
                 continue
             }
-            let expectedParam = MemberLookup.GetClrMethodParameterTypeSymbol(targetType, impl, p, resolvedSymTypeArgs)
+            let expectedParam = MemberLookup.GetClrMethodParameterTypeSymbol(
+                targetType,
+                impl,
+                p,
+                capturedResolvedSymTypeArgs
+            )
             if !IsNonDeferredClrArgumentApplicable(
                 boundArgs[sourceIndex],
                 parameters[p],
@@ -2405,7 +2411,24 @@ internal partial class ExpressionBinder {
                 call: ce,
                 allArguments: boundArgs,
                 argumentOffset: 0,
-                sourceIndex: sourceIndex
+                sourceIndex: sourceIndex,
+                resolveParameterClrType: (paramIdx int32) -> {
+                    if !AllMethodTypeParametersResolved(parameters[paramIdx].ParameterType, impl, symTypeArgsArray) {
+                        return default(Type?)
+                    }
+                    let sym = MemberLookup.GetClrMethodParameterTypeSymbol(
+                        targetType,
+                        impl,
+                        paramIdx,
+                        capturedResolvedSymTypeArgs
+                    )
+                    let pointee = if sym is ByRefTypeSymbol byRef {
+                        byRef.PointeeType
+                    } else {
+                        sym
+                    }
+                    return pointee.StripToBareShape().ClrType
+                }
             ) {
                 return false
             }

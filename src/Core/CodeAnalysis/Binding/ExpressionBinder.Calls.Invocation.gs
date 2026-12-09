@@ -1413,6 +1413,24 @@ internal partial class ExpressionBinder {
                         continue
                     }
                 }
+                let resolveForwardedParamClrType((int32) -> Type?)? = if useMethodTypeAwareReader {
+                    (paramIdx int32) -> {
+                        let sym = MemberLookup.GetClrMethodParameterTypeSymbol(
+                            receiverType ?? TypeSymbol.Error,
+                            probeMethod,
+                            paramIdx,
+                            methodTypeArgs
+                        )
+                        let pointee = if sym is ByRefTypeSymbol byRef {
+                            byRef.PointeeType
+                        } else {
+                            sym
+                        }
+                        return pointee.StripToBareShape().ClrType
+                    }
+                } else {
+                    nil
+                }
                 var nonDeferredOk = true
                 for var srcIdx = 0; srcIdx < boundArgs.Length; srcIdx++ {
                     if deferred.Contains(srcIdx) {
@@ -1452,7 +1470,8 @@ internal partial class ExpressionBinder {
                             allArguments: boundArgs,
                             argumentOffset: offset,
                             sourceIndex: srcIdx,
-                            receiver: receiver
+                            receiver: receiver,
+                            resolveParameterClrType: resolveForwardedParamClrType
                         ) {
                             nonDeferredOk = false
                             break
@@ -1478,7 +1497,8 @@ internal partial class ExpressionBinder {
                         allArguments: boundArgs,
                         argumentOffset: offset,
                         sourceIndex: srcIdx,
-                        receiver: receiver
+                        receiver: receiver,
+                        resolveParameterClrType: resolveForwardedParamClrType
                     ) {
                         if ClrOverloadResolution.IsParamsArrayParameter(parameters[paramIndex]) &&
                             VariadicCarriers.GetElementType(expectedParam) is {} paramsElem &&
@@ -1492,7 +1512,8 @@ internal partial class ExpressionBinder {
                             allArguments: boundArgs,
                             argumentOffset: offset,
                             sourceIndex: srcIdx,
-                            receiver: receiver
+                            receiver: receiver,
+                            resolveParameterClrType: resolveForwardedParamClrType
                         ) {
                             continue
                         }
@@ -1741,7 +1762,17 @@ internal partial class ExpressionBinder {
                 if !deferred.Contains(sourceIndex) {
                     candidateArgTypes[paramIndex] = sourceArgClrTypes[sourceIndex]
                     mappedSymbolicArgs[paramIndex] = boundArgs[sourceIndex]?.Type
-                    if hasParams && paramIndex == paramsIndex && sourceArgClrTypes[sourceIndex]?.IsArray != true {
+                    if hasParams &&
+                        paramIndex == paramsIndex &&
+                        !(boundArgs[sourceIndex] is BoundLiteralExpression{Value: nil}) &&
+                        (
+                        sourceArgClrTypes[sourceIndex] == nil || !ClrOverloadResolution.CanBindSingleParamsNormalForm(
+                            openMethod,
+                            parameters[paramsIndex],
+                            sourceArgClrTypes[sourceIndex],
+                            explicitTypeArgs
+                        )
+                    ) {
                         isExpandedParams = true
                     }
                 } else if hasParams && paramIndex == paramsIndex {
@@ -1782,26 +1813,52 @@ internal partial class ExpressionBinder {
                 continue
             }
             var expandedParamsArgTypes List[Type]? = nil
+            var symbolicArgsForInference ImmutableArray[TypeSymbol?]
             if isExpandedParams && hasParams {
                 expandedParamsArgTypes = List[Type]()
                 let firstParamsSrc = sourceIndexByParam[paramsIndex]
-                if firstParamsSrc >= 0 && !deferred.Contains(firstParamsSrc) &&
-                    sourceArgClrTypes[firstParamsSrc] is {} firstClr {
-                    expandedParamsArgTypes.Add(firstClr)
+                let hasFirstNonDeferred = firstParamsSrc >= 0 && !deferred.Contains(firstParamsSrc)
+                let symBuilder = ImmutableArray.CreateBuilder[TypeSymbol?](
+                    paramsIndex +
+                        (
+                        if hasFirstNonDeferred {
+                            1
+                        } else {
+                            0
+                        }
+                    ) +
+                        (expandedParamsSourceIndices?.Count ?? 0)
+                )
+                for var i = 0; i < paramsIndex; i++ {
+                    symBuilder.Add(mappedSymbolicArgs[i])
+                }
+                if hasFirstNonDeferred {
+                    if sourceArgClrTypes[firstParamsSrc] is {} firstClr {
+                        expandedParamsArgTypes.Add(firstClr)
+                    }
+                    symBuilder.Add(boundArgs[firstParamsSrc]?.Type)
                 }
                 if expandedParamsSourceIndices != nil {
                     for extraSrcIdx in expandedParamsSourceIndices {
                         if sourceArgClrTypes[extraSrcIdx] is {} extraClr {
                             expandedParamsArgTypes.Add(extraClr)
                         }
+                        symBuilder.Add(boundArgs[extraSrcIdx]?.Type)
                     }
                 }
+                symbolicArgsForInference = symBuilder.MoveToImmutable()
+            } else {
+                symbolicArgsForInference = ImmutableArray.Create(mappedSymbolicArgs)
             }
             let preSymbolicInferred = if !explicitTypeArgSymbols.IsDefaultOrEmpty {
                 ImmutableArray[TypeSymbol?].CastUp[TypeSymbol](explicitTypeArgSymbols)
             } else {
                 ImmutableArray.Create(
-                    MemberLookup.InferSymbolicMethodTypeArguments(openMethod, ImmutableArray.Create(mappedSymbolicArgs))
+                    MemberLookup.InferSymbolicMethodTypeArguments(
+                        openMethod,
+                        symbolicArgsForInference,
+                        isExpanded: isExpandedParams
+                    )
                 )
             }
             if !ClrOverloadResolution.TryInferDeferredLambdaParameterTypes(
@@ -1859,7 +1916,8 @@ internal partial class ExpressionBinder {
                     ImmutableArray.Create(
                         MemberLookup.InferSymbolicMethodTypeArguments(
                             openMethodForNullability,
-                            ImmutableArray.Create(mappedSymbolicArgs)
+                            symbolicArgsForInference,
+                            isExpanded: isExpandedParams
                         )
                     )
                 }
@@ -1900,13 +1958,32 @@ internal partial class ExpressionBinder {
                 }
             }
             if requireNonDeferredApplicability || hasExplicitTypeArgs || isExpandedParams {
+                let resolveForwardedParamClrType = (paramIdx int32) -> {
+                    if !AllMethodTypeParametersResolved(
+                        openParamsForNullability[paramIdx].ParameterType,
+                        openMethodForNullability,
+                        combinedSymbolic
+                    ) {
+                        return default(Type?)
+                    }
+                    return MemberLookup
+                        .GetClrOpenParameterPointeeTypeSymbol(
+                        openParamsForNullability[paramIdx],
+                        ownerOpenDefForNullability,
+                        ownerTypeArgsForNullability,
+                        openMethodForNullability,
+                        symbolicMethodTypeArgs
+                    )
+                        .StripToBareShape()
+                        .ClrType
+                }
                 var nonDeferredOk = true
                 for var p = 0; p < openParamsForNullability.Length; p++ {
                     if !supplied[p] {
                         continue
                     }
                     let srcIdx = sourceIndexByParam[p]
-                    let isExpandedParamsSlot = hasParams && p == paramsIndex && expandedParamsSourceIndices != nil
+                    let isExpandedParamsSlot = hasParams && p == paramsIndex && isExpandedParams
                     if srcIdx >= 0 && deferred.Contains(srcIdx) && !isExpandedParamsSlot {
                         continue
                     }
@@ -1951,26 +2028,30 @@ internal partial class ExpressionBinder {
                             allArguments: boundArgs,
                             argumentOffset: offset,
                             sourceIndex: srcIdx,
-                            receiver: receiver
+                            receiver: receiver,
+                            resolveParameterClrType: resolveForwardedParamClrType
                         ) {
                             nonDeferredOk = false
                             break
                         }
-                        for extraSrcIdx in expandedParamsSourceIndices!! {
-                            if !IsNonDeferredClrArgumentApplicable(
-                                boundArgs[extraSrcIdx],
-                                openParamsForNullability[p],
-                                paramsElem,
-                                applyAllowNull: false,
-                                allParameters: openParamsForNullability,
-                                call: ce,
-                                allArguments: boundArgs,
-                                argumentOffset: offset,
-                                sourceIndex: extraSrcIdx,
-                                receiver: receiver
-                            ) {
-                                nonDeferredOk = false
-                                break
+                        if expandedParamsSourceIndices != nil {
+                            for extraSrcIdx in expandedParamsSourceIndices {
+                                if !IsNonDeferredClrArgumentApplicable(
+                                    boundArgs[extraSrcIdx],
+                                    openParamsForNullability[p],
+                                    paramsElem,
+                                    applyAllowNull: false,
+                                    allParameters: openParamsForNullability,
+                                    call: ce,
+                                    allArguments: boundArgs,
+                                    argumentOffset: offset,
+                                    sourceIndex: extraSrcIdx,
+                                    receiver: receiver,
+                                    resolveParameterClrType: resolveForwardedParamClrType
+                                ) {
+                                    nonDeferredOk = false
+                                    break
+                                }
                             }
                         }
                         if !nonDeferredOk {
@@ -1985,7 +2066,8 @@ internal partial class ExpressionBinder {
                         allArguments: boundArgs,
                         argumentOffset: offset,
                         sourceIndex: srcIdx,
-                        receiver: receiver
+                        receiver: receiver,
+                        resolveParameterClrType: resolveForwardedParamClrType
                     ) {
                         if ClrOverloadResolution.IsParamsArrayParameter(openParamsForNullability[p]) &&
                             VariadicCarriers.GetElementType(expectedParam) is {} paramsElem &&
@@ -1999,7 +2081,8 @@ internal partial class ExpressionBinder {
                             allArguments: boundArgs,
                             argumentOffset: offset,
                             sourceIndex: srcIdx,
-                            receiver: receiver
+                            receiver: receiver,
+                            resolveParameterClrType: resolveForwardedParamClrType
                         ) {
                             continue
                         }
@@ -2358,7 +2441,26 @@ internal partial class ExpressionBinder {
                         allArguments: boundArgs,
                         argumentOffset: offset,
                         sourceIndex: srcIdx,
-                        receiver: receiver
+                        receiver: receiver,
+                        resolveParameterClrType: (paramIdx int32) -> {
+                            if !AllMethodTypeParametersResolved(
+                                openParameters[paramIdx].ParameterType,
+                                openMethod,
+                                inferred
+                            ) {
+                                return default(Type?)
+                            }
+                            return MemberLookup
+                                .GetClrOpenParameterPointeeTypeSymbol(
+                                openParameters[paramIdx],
+                                receiverOpenDefinition,
+                                receiverTypeArguments,
+                                openMethod,
+                                methodTypeArgs
+                            )
+                                .StripToBareShape()
+                                .ClrType
+                        }
                     ) {
                         nonDeferredOk = false
                         break
@@ -3661,7 +3763,8 @@ internal partial class ExpressionBinder {
         allArguments[]?BoundExpression = nil,
         argumentOffset int32 = 0,
         sourceIndex int32 = -1,
-        receiver BoundExpression? = nil
+        receiver BoundExpression? = nil,
+        resolveParameterClrType((int32) -> Type?)? = nil
     ) bool {
         if expectedParam == TypeSymbol.Error || argument.Type == TypeSymbol.Error {
             return false
@@ -3718,7 +3821,8 @@ internal partial class ExpressionBinder {
                     },
                     handlerParamMapping,
                     handlerSourceIndex,
-                    argument
+                    argument,
+                    resolveParameterClrType: resolveParameterClrType
                 ) {
                     return true
                 }
