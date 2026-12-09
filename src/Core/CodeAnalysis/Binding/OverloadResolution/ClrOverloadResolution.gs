@@ -4542,7 +4542,8 @@ internal shared class ClrOverloadResolution {
         knownDelegateType TypeSymbol?,
         deferredLambdaParameterCount int32,
         deferredLambdaExplicitParameterTypes ImmutableArray[TypeSymbol?],
-        resolveDeferredNaturalDelegateType(() -> TypeSymbol?)?
+        resolveDeferredNaturalDelegateType(() -> TypeSymbol?)?,
+        hasNonNoneLambdaParameterRefKinds bool = false
     ) bool {
         if boundSym.ClrType is {} boundClr &&
             (
@@ -4557,6 +4558,9 @@ internal shared class ClrOverloadResolution {
             let strippedKnown = knownDelegateType.StripToBareShape()
             if strippedKnown is not FunctionTypeSymbol knownFn {
                 return AreSameOpenDelegateVarianceCompatible(strippedKnown, boundSym)
+            }
+            if hasNonNoneLambdaParameterRefKinds {
+                return false
             }
             if !IsFuncOrActionDelegateSymbol(boundSym) || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
                 boundSym,
@@ -4581,6 +4585,9 @@ internal shared class ClrOverloadResolution {
             return IsRuntimeReferenceVarianceCompatible(knownFn.ReturnType, boundFn.ReturnType)
         }
         if deferredLambdaParameterCount >= 0 {
+            if hasNonNoneLambdaParameterRefKinds {
+                return false
+            }
             if !IsFuncOrActionDelegateSymbol(boundSym) || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
                 boundSym,
                 out var boundFn
@@ -4632,7 +4639,8 @@ internal shared class ClrOverloadResolution {
         knownDelegateType TypeSymbol? = nil,
         deferredLambdaParameterCount int32 = -1,
         deferredLambdaExplicitParameterTypes ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
-        resolveDeferredNaturalDelegateType(() -> TypeSymbol?)? = nil
+        resolveDeferredNaturalDelegateType(() -> TypeSymbol?)? = nil,
+        hasNonNoneLambdaParameterRefKinds bool = false
     ) bool {
         if !tp.IsGenericParameter {
             return false
@@ -4664,7 +4672,8 @@ internal shared class ClrOverloadResolution {
                                     knownDelegateType,
                                     deferredLambdaParameterCount,
                                     deferredLambdaExplicitParameterTypes,
-                                    resolveDeferredNaturalDelegateType
+                                    resolveDeferredNaturalDelegateType,
+                                    hasNonNoneLambdaParameterRefKinds
                                 ) {
                                     return false
                                 }

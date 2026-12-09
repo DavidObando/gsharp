@@ -2256,13 +2256,18 @@ internal partial class ExpressionBinder {
                     } else {
                         nil
                     }
+                    let hasNonNoneLambdaRefKinds = lambdaSyntax.Parameters.Any(
+                        (p ParameterSyntax) -> p.RefKindModifier != nil
+                    ) ||
+                        DelegateRefKindUtilities.HasNonNoneSourceParameterRefKinds(boundArgs[idx])
                     if !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(
                         unwrappedSlot,
                         symTypeArgs,
                         knownDelegateType: knownSiblingDelegate,
                         deferredLambdaParameterCount: lambdaSyntax.Parameters.Count,
                         deferredLambdaExplicitParameterTypes: explicitParamTypes,
-                        resolveDeferredNaturalDelegateType: resolveNatural
+                        resolveDeferredNaturalDelegateType: resolveNatural,
+                        hasNonNoneLambdaParameterRefKinds: hasNonNoneLambdaRefKinds
                     ) {
                         allDeferredShapesValid = false
                         break
@@ -2287,7 +2292,10 @@ internal partial class ExpressionBinder {
                         !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(
                         slotType,
                         symTypeArgs,
-                        knownDelegateType: siblingType
+                        knownDelegateType: siblingType,
+                        hasNonNoneLambdaParameterRefKinds: DelegateRefKindUtilities.HasNonNoneSourceParameterRefKinds(
+                            boundArgs[srcIdx]
+                        )
                     ) {
                         allDeferredShapesValid = false
                         break

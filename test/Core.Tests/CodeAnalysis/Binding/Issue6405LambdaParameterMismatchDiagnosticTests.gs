@@ -3138,6 +3138,57 @@ func Main() {
         }
     }
 
+    @Fact
+    func StaticExtension_OrdinaryInference_RefParameterLambdaPrunedForFuncConstraint() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R31StaticExtRefParam6405 {
+    public sealed class Box<T> { }
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static int Pick<R>(R extra, Func<string, int> f) where R : T => 0;
+            public static int Pick(object extra, Func<int, int> f) => 1;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r31-ref-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R31StaticExtRefParam6405",
+                csSource
+            )
+            const gsSource = `import System
+import R31StaticExtRefParam6405
+
+class Item { }
+
+func Main() {
+    let a = Box[Func[string, bool]].Pick((ref x string) -> true, y -> y + 1)
+    let b = Box[Func[Item, bool]].Pick((ref x Item) -> true, y -> y + 1)
+}
+`
+            let (errors, _, _) = BindWithModel(
+                gsSource,
+                "issue6405_r31_static_ext_ref_param.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(errors)
+        } finally {
+            try {
+                Directory.Delete(dir, true)
+            } catch (Exception) { }
+        }
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],
