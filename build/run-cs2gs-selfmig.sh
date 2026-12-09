@@ -91,6 +91,8 @@ dotnet "$repo_root/out/bin/Release/Cs2Gs.Cli/cs2gs.dll" migrate \
   --artifacts "$runs_dir" \
   --config Release \
   --csharp-test-oracle "$work_root/csharp-tests" \
+  --test-allowlist "$repo_root/tools/cs2gs/selfmig-test-allowlist.json" \
+  --test-name-baseline "$repo_root/tools/cs2gs/selfmig-test-name-baseline.json" \
   "${selfmig_project_filters[@]}" \
   | tee "$work_root/migrate.log"
 migrate_exit=${PIPESTATUS[0]}

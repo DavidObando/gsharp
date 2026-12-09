@@ -2303,15 +2303,7 @@ partial class CSharpToGSharpTranslator {
                 !ContainsTypeParameter(targetParameter.OriginalDefinition.Type) {
                 return false
             }
-            let targetIsPromotedMigratedSibling = !SymbolEqualityComparer.Default.Equals(
-                targetParameter.ContainingAssembly,
-                this.context.Compilation.Assembly
-            ) &&
-                targetParameter.ContainingAssembly?.Name is {} targetAssemblyName &&
-                targetAssemblyName != this.context.Compilation.AssemblyName &&
-                (this.context.RepositoryCompilations ?? this.context.SiblingCompilations)?.Any(
-                (compilation CSharpCompilation) -> compilation.AssemblyName == targetAssemblyName
-            ) == true &&
+            let targetIsPromotedMigratedSibling = this.FindMigratedSiblingOwnerCompilation(targetParameter) != nil &&
                 this.ShouldPromoteToNullableReference(targetParameter)
             return !targetIsPromotedMigratedSibling && !this.IsObliviousImportedInferredTypeParameterTarget(
                 targetParameter,
@@ -3310,6 +3302,14 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
+        private func GetRepositorySharedDocumentPaths() IReadOnlySet[string]? {
+            if this.context.RepositoryCompilations is not{Count: > 1} {
+                return nil
+            }
+            this.EnsureRepositorySharedDocumentPaths()
+            return this.repositorySharedDocumentPaths
+        }
+
         private func EnsureRepositorySharedDocumentPaths() {
             if this.repositorySharedDocumentPaths != nil {
                 return
@@ -3497,7 +3497,71 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return false
             }
+            // Issue #6447: a member another project of THIS run emits also carries
+            // any widening that its own declaring compilation decided (for example,
+            // an oblivious optional `= null` parameter in a sibling library). Query
+            // only the owner compilation (never consumer-side taint, #2521) and
+            // require the original declaration itself to be nullable-eligible
+            // (#5601: an unconstrained `Box<T>(T value = default)` stays `T`).
+            if !targetDeclaredInThisCompilation && targetSymbol != nil && this.FindMigratedSiblingOwnerCompilation(
+                targetSymbol
+            ) is {} ownerCompilation {
+                let originalDeclared ITypeSymbol? = PromotableDeclaredType(targetSymbol.OriginalDefinition)
+                if originalDeclared != nil && CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(originalDeclared) &&
+                    originalDeclared.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    if targetSymbol is IParameterSymbol defaultedParam &&
+                        EffectiveDefaultParameter(defaultedParam) is {HasExplicitDefaultValue: true} defaulted &&
+                        defaulted.ExplicitDefaultValue == nil &&
+                        defaulted.OriginalDefinition.Type.TypeKind == TypeKind.Delegate {
+                        return false
+                    }
+                    if originalDeclared.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
+                        targetType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
+                        PartialPartnerAllowsObliviousPromotion(targetSymbol) &&
+                        ObliviousNullabilityAnalyzer.IsTaintedInOwnerCompilation(
+                        ownerCompilation,
+                        NormalizePositionalRecordProperty(targetSymbol),
+                        this.context.RepositoryCompilations ?? this.context.SiblingCompilations,
+                        includeAllCompilations: this.context.RepositoryCompilations != nil &&
+                            IsStoredMemberNullabilitySymbol(targetSymbol),
+                        sharedDocumentPaths: this.GetRepositorySharedDocumentPaths()
+                    ) {
+                        return false
+                    }
+                }
+            }
             return !(targetDeclaredInThisCompilation && this.IsTranslatorWidenedDeclaration(targetSymbol))
+        }
+
+        private func FindMigratedSiblingOwnerCompilation(symbol ISymbol) CSharpCompilation? {
+            if this.context.SourceCompilation(symbol) is {} directOwner && !object.ReferenceEquals(
+                directOwner,
+                this.context.Compilation
+            ) {
+                return directOwner
+            }
+            let assembly IAssemblySymbol? = if symbol is IAssemblySymbol asm {
+                asm
+            } else {
+                symbol.ContainingAssembly
+            }
+            if assembly == nil || SymbolEqualityComparer.Default.Equals(assembly, this.context.Compilation.Assembly) {
+                return nil
+            }
+            let candidates = this.context.RepositoryCompilations ?? this.context.SiblingCompilations
+            if candidates == nil {
+                return nil
+            }
+            // Match full assembly identity (like TargetContractIsFrozenInMetadata) so
+            // a frozen v1.0.0.0 reference is never misclassified as a migrated v2.0.0.0 sibling.
+            let identity = assembly.Identity
+            for candidate in candidates {
+                if candidate != nil && !object.ReferenceEquals(candidate, this.context.Compilation) &&
+                    candidate.Assembly.Identity.Equals(identity) {
+                    return candidate
+                }
+            }
+            return nil
         }
 
         // The callee must own the slot, with no dependencies elsewhere in its signature contract.

@@ -7138,6 +7138,69 @@ partial class CSharpToGSharpTranslator {
             // result is handled by C#'s own lifting / numeric paths above).
             whenTrue = this.SharedNullArm(conditional.WhenTrue, whenTrue, typing, resultType) ?? whenTrue
             whenFalse = this.SharedNullArm(conditional.WhenFalse, whenFalse, typing, resultType) ?? whenFalse
+            // Issue #6447: align a null arm (`default([]?T)`) with a sibling 1D
+            // reference-array arm whose emitted element type is nullable (`[]T?`),
+            // so G# unifies both conditional arms to `[]?T?` instead of failing
+            // overload resolution (GS0159) inside an enclosing `Unsafe.As` bridge.
+            let unwrappedTrueNull = UnwrapTranslatedValue(whenTrue)
+            let unwrappedFalseNull = UnwrapTranslatedValue(whenFalse)
+            if unwrappedTrueNull is DefaultValueExpression{
+                Type: ArrayTypeReference{Rank: 1, ElementType: {IsNullable: false}} trueDefaultArr
+            } {
+                if unwrappedFalseNull is ArrayLiteralExpression{ElementType: {IsNullable: true} falseNullElem} {
+                    whenTrue = DefaultValueExpression(
+                        ArrayTypeReference(falseNullElem, 1){IsNullable = trueDefaultArr.IsNullable}
+                    )
+                } else if falseType is IArrayTypeSymbol{Rank: 1} falseArr &&
+                    falseArr.ElementType.IsReferenceType &&
+                    (
+                    this.ArrayExpressionHasNullableElement(
+                        Unparenthesize(conditional.WhenFalse) ?? conditional.WhenFalse
+                    ) ||
+                        this
+                        .ObliviousPositionsOf(
+                        conditional.WhenFalse,
+                        this.context.SemanticModel,
+                        this.ObliviousContainerFlowState()
+                    )
+                        ?.Nullable
+                        .Contains("0") == true
+                ) {
+                    whenTrue = DefaultValueExpression(
+                        ArrayTypeReference(MakeNullable(trueDefaultArr.ElementType)!!, 1){
+                            IsNullable = trueDefaultArr.IsNullable
+                        }
+                    )
+                }
+            } else if unwrappedFalseNull is DefaultValueExpression{
+                Type: ArrayTypeReference{Rank: 1, ElementType: {IsNullable: false}} falseDefaultArr
+            } {
+                if unwrappedTrueNull is ArrayLiteralExpression{ElementType: {IsNullable: true} trueNullElem} {
+                    whenFalse = DefaultValueExpression(
+                        ArrayTypeReference(trueNullElem, 1){IsNullable = falseDefaultArr.IsNullable}
+                    )
+                } else if trueType is IArrayTypeSymbol{Rank: 1} trueArr &&
+                    trueArr.ElementType.IsReferenceType &&
+                    (
+                    this.ArrayExpressionHasNullableElement(
+                        Unparenthesize(conditional.WhenTrue) ?? conditional.WhenTrue
+                    ) ||
+                        this
+                        .ObliviousPositionsOf(
+                        conditional.WhenTrue,
+                        this.context.SemanticModel,
+                        this.ObliviousContainerFlowState()
+                    )
+                        ?.Nullable
+                        .Contains("0") == true
+                ) {
+                    whenFalse = DefaultValueExpression(
+                        ArrayTypeReference(MakeNullable(falseDefaultArr.ElementType)!!, 1){
+                            IsNullable = falseDefaultArr.IsNullable
+                        }
+                    )
+                }
+            }
             if this.IsObliviousCompilation() &&
                 !this
                 .context
