@@ -81,6 +81,18 @@ partial class SemanticModel {
         }
         cancellationToken.ThrowIfCancellationRequested()
         using let overlayScope = compilation.EnterSymbolOverlay()
+        return compilation.MaterializeBoundNodeForCaller(GetBoundNodeCore(node, cancellationToken))
+    }
+
+    internal func GetBoundNodeCore(
+        node SyntaxNode,
+        cancellationToken CancellationToken = default(CancellationToken)
+    ) BoundNode? {
+        if !compilation.IsActive(node) {
+            return nil
+        }
+        cancellationToken.ThrowIfCancellationRequested()
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         if GetDirectBoundNode(node) is {} direct {
             return direct
@@ -479,7 +491,7 @@ partial class SemanticModel {
         while target is ParenthesizedExpressionSyntax parenthesized {
             target = parenthesized.Expression
         }
-        var bound BoundNode? = GetBoundNode(target, cancellationToken)
+        var bound BoundNode? = GetBoundNodeCore(target, cancellationToken)
         if bound is BoundExpression candidate &&
             CapturedIndexArgument(candidate, expectedBlockSyntax: target) is {} capturedArgument {
             if !MatchesCapturedIndexAnchor(capturedArgument, target) {
@@ -689,7 +701,7 @@ partial class SemanticModel {
     }
 
     private func GetTypeInfoCore(node SyntaxNode, cancellationToken CancellationToken) TypeInfo {
-        if GetBoundNode(node, cancellationToken) is BoundExpression expression {
+        if GetBoundNodeCore(node, cancellationToken) is BoundExpression expression {
             return TypeInfo((CapturedIndexArgument(expression, expectedBlockSyntax: node) ?? expression).Type)
         }
         if node is DefinedExpressionSyntax {
@@ -1269,6 +1281,8 @@ partial class SemanticModel {
                 )
             )
             let partialStructs = List[StructSymbol]()
+            var reusedStaticInitsByTree Dictionary[SyntaxTree, ImmutableDictionary[SyntaxNode, StructSymbol].Builder]? =
+            nil
             for declaredStruct in program.Structs {
                 if declaredStruct.Declaration is {} structDeclaration {
                     GetBucket(structDeclaration.Identifier.SyntaxTree).StructsByIdentifier.Add(
@@ -1279,6 +1293,34 @@ partial class SemanticModel {
                     }
                     if !declaredStruct.StaticInitializerStatements.IsDefaultOrEmpty {
                         GetBucket(structDeclaration.Identifier.SyntaxTree).StaticInitializerStructs.Add(declaredStruct)
+                        if structDeclaration.SharedBlock?.InitBlocks is {} initBlocks && !initBlocks.IsDefaultOrEmpty {
+                            for initBlock in initBlocks {
+                                let initTree = initBlock.SyntaxTree
+                                var hasCurrentTreeStmt = false
+                                for stmt in declaredStruct.StaticInitializerStatements {
+                                    if stmt.Syntax is {} stmtSyntax && object.ReferenceEquals(
+                                        stmtSyntax.SyntaxTree,
+                                        initTree
+                                    ) {
+                                        hasCurrentTreeStmt = true
+                                        break
+                                    }
+                                }
+                                if !hasCurrentTreeStmt {
+                                    reusedStaticInitsByTree ??= Dictionary[
+                                        SyntaxTree,
+                                        ImmutableDictionary[SyntaxNode, StructSymbol].Builder
+                                    ](ReferenceEqualityComparer.Instance)
+                                    if !reusedStaticInitsByTree.TryGetValue(initTree, out var staticInitBuilder) {
+                                        staticInitBuilder = ImmutableDictionary.CreateBuilder[SyntaxNode, StructSymbol](
+                                            ReferenceEqualityComparer.Instance
+                                        )
+                                        reusedStaticInitsByTree.Add(initTree, staticInitBuilder)
+                                    }
+                                    staticInitBuilder[initBlock] = declaredStruct
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1294,11 +1336,46 @@ partial class SemanticModel {
                 }
             }
             let unanchoredFunctions = List[(Function FunctionSymbol, Body BoundBlockStatement)]()
+            let delta = program.DeltaSnapshot
+            var reusedBodiesByTree Dictionary[SyntaxTree, ImmutableDictionary[SyntaxNode, FunctionSymbol].Builder]? =
+            nil
             for (function, body) in program.Functions {
+                if delta != nil && body.Syntax is {} bodySyntax && delta.Descriptors.TryGetValue(
+                    function,
+                    out var descriptor
+                ) &&
+                    descriptor.GetCurrentBodySyntax() is {} currentBody && !object.ReferenceEquals(
+                    bodySyntax.SyntaxTree,
+                    currentBody.SyntaxTree
+                ) {
+                    let currentTree = currentBody.SyntaxTree
+                    reusedBodiesByTree ??= Dictionary[
+                        SyntaxTree,
+                        ImmutableDictionary[SyntaxNode, FunctionSymbol].Builder
+                    ](ReferenceEqualityComparer.Instance)
+                    if !reusedBodiesByTree.TryGetValue(currentTree, out var bodyBuilder) {
+                        bodyBuilder = ImmutableDictionary.CreateBuilder[SyntaxNode, FunctionSymbol](
+                            ReferenceEqualityComparer.Instance
+                        )
+                        reusedBodiesByTree.Add(currentTree, bodyBuilder)
+                    }
+                    bodyBuilder[currentBody] = function
+                    continue
+                }
                 if function.Declaration is {} declaration {
                     GetBucket(declaration.SyntaxTree).Functions.Add((function, body))
                 } else {
                     unanchoredFunctions.Add((function, body))
+                }
+            }
+            if reusedBodiesByTree != nil {
+                for pair in reusedBodiesByTree {
+                    GetBucket(pair.Key).ReusedBodies = pair.Value.ToImmutable()
+                }
+            }
+            if reusedStaticInitsByTree != nil {
+                for pair in reusedStaticInitsByTree {
+                    GetBucket(pair.Key).ReusedStaticInits = pair.Value.ToImmutable()
                 }
             }
             let built = CompilationTreePartition(
@@ -1604,10 +1681,7 @@ partial class SemanticModel {
             if hasBucket {
                 for declaredStruct in bucket.StaticInitializerStructs {
                     for statement in declaredStruct.StaticInitializerStatements {
-                        if tree.Prefix != nil && statement.Syntax is {} stmtSyntax && !object.ReferenceEquals(
-                            stmtSyntax.SyntaxTree,
-                            tree
-                        ) {
+                        if statement.Syntax is {} stmtSyntax && !object.ReferenceEquals(stmtSyntax.SyntaxTree, tree) {
                             continue
                         }
                         walker.Visit(statement)
@@ -1708,6 +1782,12 @@ partial class SemanticModel {
                 }
                 for declaredEvent in declaredStruct.Events.Concat(declaredStruct.StaticEvents) {
                     yield declaredEvent
+                }
+                for field in declaredStruct
+                    .Fields
+                    .Concat(declaredStruct.StaticFields)
+                    .Concat(declaredStruct.ConstFields) {
+                    yield field
                 }
             }
             // Signature-only functions (e.g. bodies that failed to bind) still

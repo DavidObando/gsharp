@@ -77,6 +77,22 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
         get;
     }
 
+    internal func WithTypes(leftType TypeSymbol, rightType TypeSymbol, resultType TypeSymbol) BoundBinaryOperator ->
+    if object.ReferenceEquals(leftType, LeftType) && object.ReferenceEquals(rightType, RightType) &&
+        object.ReferenceEquals(resultType, Type) {
+        this
+    } else {
+        BoundBinaryOperator(
+            SyntaxKind,
+            Kind,
+            leftType,
+            rightType,
+            resultType,
+            IsReferenceEquality,
+            IsDelegateCombination
+        )
+    }
+
     shared {
         private let SignedIntegralTypes[]TypeSymbol = []TypeSymbol{
             TypeSymbol.Int8,

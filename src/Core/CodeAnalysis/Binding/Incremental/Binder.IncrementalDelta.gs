@@ -16,6 +16,73 @@ import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
 
+/// Relocated cached diagnostics for an unchanged member body whose SourceText or span shifted (#6442).
+internal sealed class RelocatedMemberDiagnostics {
+    internal init(
+        member FunctionSymbol,
+        orderIndex int32,
+        bodyDiagnostics ImmutableArray[Diagnostic],
+        hasBodyDiagnostics bool,
+        rendezvousDiagnostics ImmutableArray[Diagnostic],
+        hasRendezvousDiagnostics bool,
+        managedRefDiagnostics ImmutableArray[Diagnostic],
+        hasManagedRefDiagnostics bool,
+        refStructDiagnostics ImmutableArray[Diagnostic],
+        hasRefStructDiagnostics bool
+    ) {
+        Member = member
+        OrderIndex = orderIndex
+        BodyDiagnostics = bodyDiagnostics
+        HasBodyDiagnostics = hasBodyDiagnostics
+        RendezvousDiagnostics = rendezvousDiagnostics
+        HasRendezvousDiagnostics = hasRendezvousDiagnostics
+        ManagedRefDiagnostics = managedRefDiagnostics
+        HasManagedRefDiagnostics = hasManagedRefDiagnostics
+        RefStructDiagnostics = refStructDiagnostics
+        HasRefStructDiagnostics = hasRefStructDiagnostics
+    }
+
+    internal prop Member FunctionSymbol {
+        get;
+    }
+
+    internal prop OrderIndex int32 {
+        get;
+    }
+
+    internal prop BodyDiagnostics ImmutableArray[Diagnostic] {
+        get;
+    }
+
+    internal prop HasBodyDiagnostics bool {
+        get;
+    }
+
+    internal prop RendezvousDiagnostics ImmutableArray[Diagnostic] {
+        get;
+    }
+
+    internal prop HasRendezvousDiagnostics bool {
+        get;
+    }
+
+    internal prop ManagedRefDiagnostics ImmutableArray[Diagnostic] {
+        get;
+    }
+
+    internal prop HasManagedRefDiagnostics bool {
+        get;
+    }
+
+    internal prop RefStructDiagnostics ImmutableArray[Diagnostic] {
+        get;
+    }
+
+    internal prop HasRefStructDiagnostics bool {
+        get;
+    }
+}
+
 partial class Binder {
     /// Captures member bind order and per-analyzer diagnostics during a full (cref:BindProgram) (#6426).
     internal sealed class DeltaSnapshotRecorder {
@@ -195,7 +262,7 @@ partial class Binder {
             return spans
         }
 
-        /// Computes the minimal set of dirty body functions inside an edited prefix tree (#6426).
+        /// Computes the minimal set of dirty body functions inside an edited prefix tree (#6426, #6442).
         /// Returns `null` if exact per-member filtering cannot be applied safely.
         internal func ComputeDirtyPrefixMembers(
             globalScope BoundGlobalScope,
@@ -204,8 +271,10 @@ partial class Binder {
             previousBodySpans Dictionary[FunctionSymbol, TextSpan]?,
             newOverlay SymbolMemberOverlay?,
             previousProgram BoundProgram?,
-            recordMemberGroups bool
+            recordMemberGroups bool,
+            out relocatedDiagnostics ImmutableArray[RelocatedMemberDiagnostics]
         ) ImmutableHashSet[FunctionSymbol]? {
+            relocatedDiagnostics = ImmutableArray[RelocatedMemberDiagnostics].Empty
             if previousProgram == nil || previousBodySpans == nil {
                 return nil
             }
@@ -225,7 +294,14 @@ partial class Binder {
                     return nil
                 }
             }
+            let canRelocateUnchangedDiagnostics = newCut == nil ||
+                (
+                newCut.Remainder == PrefixRemainder.KeepDeclarations &&
+                    !newCut.LaterDeclarationsPossible &&
+                    !newCut.LaterOverloadsPossible
+            )
             let dirty = ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
+            var relocatedBuilder ImmutableArray[RelocatedMemberDiagnostics].Builder? = nil
 
             using let overlayScope = SymbolMemberOverlayContext.Enter(newOverlay)
             for member in treeMembers.BodyFunctions {
@@ -251,21 +327,231 @@ partial class Binder {
                     continue
                 }
                 // If this unchanged member produced any diagnostic in the previous program, reuse is only
-                // sound when the SourceText reference and exact span are identical (Classifier checks
-                // ReferenceEquals(location.Text, prefixCut.Text)).
+                // sound when the SourceText reference and exact span are identical, or when every cached
+                // diagnostic relocates cleanly to the shifted span in newTree.Text (#6442).
                 let sameTextAndSpan = sameSourceText &&
                     prevSpan.Start == newBody.Span.Start &&
                     prevSpan.Length == newBody.Span.Length
                 if !sameTextAndSpan && prevDelta.MemberHasAnyDiagnostic(member) {
-                    dirty.Add(member)
-                    continue
+                    if canRelocateUnchangedDiagnostics &&
+                        TryBuildRelocatedMemberDiagnostics(
+                        member,
+                        descriptor,
+                        prevDelta,
+                        previousTree.Text,
+                        newTree.Text,
+                        prevSpan,
+                        newBody.Span,
+                        out var relocated
+                    ) &&
+                        relocated != nil {
+                        relocatedBuilder ??= ImmutableArray.CreateBuilder[RelocatedMemberDiagnostics]()
+                        relocatedBuilder.Add(relocated)
+                    } else {
+                        dirty.Add(member)
+                        continue
+                    }
                 }
                 if recordMemberGroups && !sameTextAndSpan && prevDelta.NonEmptyFailedCalls.ContainsKey(member) {
                     dirty.Add(member)
                     continue
                 }
             }
+            if relocatedBuilder != nil {
+                relocatedDiagnostics = relocatedBuilder.ToImmutable()
+            }
             return dirty.ToImmutable()
+        }
+
+        /// Computes the minimal set of dirty body functions across body-only fork tree pairs (#6442).
+        /// Returns `null` if exact per-member filtering cannot be applied safely.
+        internal func ComputeDirtyBodyOnlyMembers(
+            forkScope BoundGlobalScope,
+            oldTrees ImmutableArray[SyntaxTree],
+            newTrees ImmutableArray[SyntaxTree],
+            baseOverlay SymbolMemberOverlay?,
+            newOverlay SymbolMemberOverlay?,
+            baseProgram BoundProgram?,
+            recordMemberGroups bool,
+            out relocatedDiagnostics ImmutableArray[RelocatedMemberDiagnostics]
+        ) ImmutableHashSet[FunctionSymbol]? {
+            relocatedDiagnostics = ImmutableArray[RelocatedMemberDiagnostics].Empty
+            if baseProgram == nil {
+                return nil
+            }
+            let baseDelta = baseProgram.DeltaSnapshot
+            if baseDelta == nil {
+                return nil
+            }
+            let dirty = ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
+            var relocatedBuilder ImmutableArray[RelocatedMemberDiagnostics].Builder? = nil
+
+            for var i = 0; i < oldTrees.Length; i++ {
+                let oldTree = oldTrees[i]
+                let newTree = newTrees[i]
+                if oldTree.Text == nil || newTree.Text == nil {
+                    return nil
+                }
+                let treeMembers = forkScope.GetTreeMembers(newTree)
+                let sameSourceText = object.ReferenceEquals(oldTree.Text, newTree.Text)
+                if !treeMembers.StaticInitializerStructs.IsDefaultOrEmpty {
+                    if !StaticInitializersUnchanged(oldTree, newTree, nil, nil, sameSourceText, baseDelta) {
+                        return nil
+                    }
+                }
+                let prevSpans = Dictionary[FunctionSymbol, TextSpan](
+                    treeMembers.BodyFunctions.Length,
+                    ReferenceEqualityComparer.Instance
+                )
+                using let baseOverlayScope = SymbolMemberOverlayContext.Enter(baseOverlay)
+                for member in treeMembers.BodyFunctions {
+                    if !baseDelta.Descriptors.TryGetValue(member, out var descriptor) {
+                        return nil
+                    }
+                    if descriptor.GetCurrentBodySyntax() is {} oldBody {
+                        prevSpans[member] = oldBody.Span
+                    }
+                }
+                baseOverlayScope.Dispose()
+
+                using let newOverlayScope = SymbolMemberOverlayContext.Enter(newOverlay)
+                for member in treeMembers.BodyFunctions {
+                    let descriptor = baseDelta.Descriptors[member]
+                    let newBody = descriptor.GetCurrentBodySyntax()
+                    if !prevSpans.TryGetValue(member, out var prevSpan) ||
+                        newBody == nil ||
+                        !baseProgram.Functions.ContainsKey(member) {
+                        dirty.Add(member)
+                        continue
+                    }
+                    if !HaveSameBodyText(oldTree.Text, prevSpan, newTree.Text, newBody.Span, sameSourceText) {
+                        dirty.Add(member)
+                        continue
+                    }
+                    let sameTextAndSpan = sameSourceText &&
+                        prevSpan.Start == newBody.Span.Start &&
+                        prevSpan.Length == newBody.Span.Length
+                    if !sameTextAndSpan && baseDelta.MemberHasAnyDiagnostic(member) {
+                        if TryBuildRelocatedMemberDiagnostics(
+                            member,
+                            descriptor,
+                            baseDelta,
+                            oldTree.Text,
+                            newTree.Text,
+                            prevSpan,
+                            newBody.Span,
+                            out var relocated
+                        ) &&
+                            relocated != nil {
+                            relocatedBuilder ??= ImmutableArray.CreateBuilder[RelocatedMemberDiagnostics]()
+                            relocatedBuilder.Add(relocated)
+                        } else {
+                            dirty.Add(member)
+                            continue
+                        }
+                    }
+                    if recordMemberGroups && !sameTextAndSpan && baseDelta.NonEmptyFailedCalls.ContainsKey(member) {
+                        dirty.Add(member)
+                        continue
+                    }
+                }
+            }
+            if relocatedBuilder != nil {
+                relocatedDiagnostics = relocatedBuilder.ToImmutable()
+            }
+            return dirty.ToImmutable()
+        }
+
+        private func TryBuildRelocatedMemberDiagnostics(
+            member FunctionSymbol,
+            descriptor MemberBindDescriptor,
+            prevDelta IncrementalDeltaSnapshot,
+            oldText SourceText,
+            newText SourceText,
+            oldSpan TextSpan,
+            newSpan TextSpan,
+            out relocated RelocatedMemberDiagnostics?
+        ) bool {
+            relocated = nil
+            let delta = newSpan.Start - oldSpan.Start
+            let mapSpan = (span TextSpan) -> {
+                if span.Start >= oldSpan.Start && span.End <= oldSpan.End {
+                    return cast[TextSpan?](TextSpan(span.Start + delta, span.Length))
+                }
+                return default(TextSpan?)
+            }
+            var bodyDiags = ImmutableArray[Diagnostic].Empty
+            var hasBody = false
+            if prevDelta.BodyDiagnosticsByOrder.TryGetValue(descriptor.OrderIndex, out var prevBodyDiags) {
+                if !TryRelocateMemberDiagnosticArray(prevBodyDiags, oldText, newText, mapSpan, out bodyDiags) {
+                    return false
+                }
+                hasBody = true
+            }
+            var rvDiags = ImmutableArray[Diagnostic].Empty
+            var hasRv = false
+            if prevDelta.RendezvousDiagnostics.TryGetValue(member, out var prevRvDiags) {
+                if !TryRelocateMemberDiagnosticArray(prevRvDiags, oldText, newText, mapSpan, out rvDiags) {
+                    return false
+                }
+                hasRv = true
+            }
+            var mrDiags = ImmutableArray[Diagnostic].Empty
+            var hasMr = false
+            if prevDelta.ManagedRefBodyDiagnostics.TryGetValue(member, out var prevMrDiags) {
+                if !TryRelocateMemberDiagnosticArray(prevMrDiags, oldText, newText, mapSpan, out mrDiags) {
+                    return false
+                }
+                hasMr = true
+            }
+            var rsDiags = ImmutableArray[Diagnostic].Empty
+            var hasRs = false
+            if prevDelta.RefStructBodyDiagnostics.TryGetValue(member, out var prevRsDiags) {
+                if !TryRelocateMemberDiagnosticArray(prevRsDiags, oldText, newText, mapSpan, out rsDiags) {
+                    return false
+                }
+                hasRs = true
+            }
+            if !hasBody && !hasRv && !hasMr && !hasRs {
+                return false
+            }
+            relocated = RelocatedMemberDiagnostics(
+                member,
+                descriptor.OrderIndex,
+                bodyDiags,
+                hasBody,
+                rvDiags,
+                hasRv,
+                mrDiags,
+                hasMr,
+                rsDiags,
+                hasRs
+            )
+            return true
+        }
+
+        private func TryRelocateMemberDiagnosticArray(
+            diagnostics ImmutableArray[Diagnostic],
+            oldText SourceText,
+            newText SourceText,
+            mapSpan(TextSpan) -> TextSpan?,
+            out relocated ImmutableArray[Diagnostic]
+        ) bool {
+            let builder = ImmutableArray.CreateBuilder[Diagnostic](diagnostics.Length)
+            for d in diagnostics {
+                if d.PrefixFinality != DiagnosticFinality.Final {
+                    relocated = ImmutableArray[Diagnostic].Empty
+                    return false
+                }
+                if !IncrementalForkPlanner.TryRelocateDiagnostic(d, oldText, newText, mapSpan, out var moved) ||
+                    moved == nil {
+                    relocated = ImmutableArray[Diagnostic].Empty
+                    return false
+                }
+                builder.Add(moved)
+            }
+            relocated = builder.MoveToImmutable()
+            return true
         }
 
         private func StaticInitializersUnchanged(
@@ -369,10 +655,18 @@ partial class Binder {
             let baseDelta = baseProgram?.DeltaSnapshot
             // Before dependency expansion completes, any early bailout on a body-only delta whose
             // prior program has unknown or non-empty cross-body dependencies must disable body reuse
-            // in the fallback pass so callers cannot retain obsolete narrowing (#6426).
+            // in the fallback pass so callers cannot retain obsolete narrowing (#6426). Otherwise,
+            // seed fallback invalidation with relocated-diagnostic members so an early return before
+            // dependency expansion still rebinds them onto the new SourceText and shifted spans (#6442).
             let needsConservativeFallback = baseDelta == nil || !baseDelta.CallEffects.IsEmpty
             if needsConservativeFallback {
                 expandedFallbackDirty = conservativeDisableReuse
+            } else if !bodyOptions.RelocatedBodyDiagnostics.IsDefaultOrEmpty {
+                let relocatedDirty = ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
+                for rel in bodyOptions.RelocatedBodyDiagnostics {
+                    relocatedDirty.Add(rel.Member)
+                }
+                expandedFallbackDirty = relocatedDirty.ToImmutable()
             }
             if globalScope.HasNativeProtocols || baseProgram == nil || baseDelta == nil {
                 return nil
@@ -474,10 +768,15 @@ partial class Binder {
                 expandedFallbackDirty = conservativeDisableReuse
                 return nil
             }
-            if dirtyList.Count > initialDirtyCount {
+            if dirtyList.Count > initialDirtyCount || !bodyOptions.RelocatedBodyDiagnostics.IsDefaultOrEmpty {
                 let addedBuilder = ImmutableHashSet.CreateBuilder[FunctionSymbol](ReferenceEqualityComparer.Instance)
                 for var i = initialDirtyCount; i < dirtyList.Count; i++ {
                     addedBuilder.Add(dirtyList[i].Function)
+                }
+                if !bodyOptions.RelocatedBodyDiagnostics.IsDefaultOrEmpty {
+                    for rel in bodyOptions.RelocatedBodyDiagnostics {
+                        addedBuilder.Add(rel.Member)
+                    }
                 }
                 expandedFallbackDirty = addedBuilder.ToImmutable()
             } else {
@@ -704,6 +1003,30 @@ partial class Binder {
                 for pair in baseDelta.NonEmptyFailedCalls {
                     if !dirtySet.Contains(pair.Key) {
                         CallCandidateRecorder.ReplayFailedCalls(pair.Value)
+                    }
+                }
+            }
+
+            // Apply relocated cached diagnostics for unchanged members whose spans shifted cleanly (#6442).
+            if !bodyOptions.RelocatedBodyDiagnostics.IsDefaultOrEmpty {
+                for rel in bodyOptions.RelocatedBodyDiagnostics {
+                    if dirtySet.Contains(rel.Member) {
+                        continue
+                    }
+                    if rel.HasBodyDiagnostics {
+                        bodyDiagsByOrderBuilder[rel.OrderIndex] = rel.BodyDiagnostics
+                        updatedBodyDiags.Add(
+                            KeyValuePair[FunctionSymbol, ImmutableArray[Diagnostic]](rel.Member, rel.BodyDiagnostics)
+                        )
+                    }
+                    if rel.HasRendezvousDiagnostics {
+                        rendezvousBuilder[rel.Member] = rel.RendezvousDiagnostics
+                    }
+                    if rel.HasManagedRefDiagnostics {
+                        managedRefBuilder[rel.Member] = rel.ManagedRefDiagnostics
+                    }
+                    if rel.HasRefStructDiagnostics {
+                        refStructBuilder[rel.Member] = rel.RefStructDiagnostics
                     }
                 }
             }
@@ -1002,6 +1325,48 @@ partial class Binder {
                 parentScope.SetCurrentDeclaringPackage(previousPackage)
                 parentScope.SetCurrentReferencingSyntaxTree(previousTree)
             }
+        }
+
+        /// Returns true when [`program`](paramref) retains any member body or `shared { init { ... } }`
+        /// statement anchored to an older syntax tree than its current overlay declaration (#6442).
+        internal func HasStaleTreeBodiesForEmit(program BoundProgram) bool {
+            if program.DeltaSnapshot is not{} delta {
+                return false
+            }
+            for (function, body) in program.Functions {
+                if body.Syntax is {} bodySyntax && delta.Descriptors.TryGetValue(function, out var descriptor) &&
+                    descriptor.GetCurrentBodySyntax() is {} currentBody && !object.ReferenceEquals(
+                    bodySyntax.SyntaxTree,
+                    currentBody.SyntaxTree
+                ) {
+                    return true
+                }
+            }
+            for structSym in program.Structs {
+                if structSym.StaticInitializerStatements.IsDefaultOrEmpty {
+                    continue
+                }
+                let initBlocks = structSym.Declaration?.SharedBlock?.InitBlocks ??
+                    ImmutableArray[StaticInitializerBlockSyntax].Empty
+                if initBlocks.IsDefaultOrEmpty {
+                    continue
+                }
+                for stmt in structSym.StaticInitializerStatements {
+                    if stmt.Syntax is {} stmtSyntax {
+                        var matchesAnyCurrent = false
+                        for initBlock in initBlocks {
+                            if object.ReferenceEquals(stmtSyntax.SyntaxTree, initBlock.SyntaxTree) {
+                                matchesAnyCurrent = true
+                                break
+                            }
+                        }
+                        if !matchesAnyCurrent {
+                            return true
+                        }
+                    }
+                }
+            }
+            return false
         }
 
         /// Checks whether any dirty member's call-effect summary or struct member-ref status changed

@@ -34,6 +34,17 @@ internal enum ClrIndexerResolutionOutcome {
     MissingAssemblyReference
 }
 
+/// Caches the transitive set of generic open-definition full names reachable from one CLR type definition (#6442).
+internal sealed class OpenHierarchyReachability {
+    internal let ReachableFullNames HashSet[string]
+    internal let Complete bool
+
+    internal init(reachableFullNames HashSet[string], complete bool) {
+        ReachableFullNames = reachableFullNames
+        Complete = complete
+    }
+}
+
 /// Holds the resolved CLR protocol members for a synchronous `for` range collection (#6331).
 internal data struct ClrSyncEnumerableProtocol(
     GetEnumerator MethodInfo,
@@ -6537,6 +6548,118 @@ internal class MemberLookup {
             }
         }
 
+        private var ClrRelationshipTypeSymbolCache ConditionalWeakTable[
+            ImportedTypeSymbol,
+            StrongBox[ImmutableArray[TypeSymbol]]
+        ] = ConditionalWeakTable[ImportedTypeSymbol, StrongBox[ImmutableArray[TypeSymbol]]]()
+
+        private var OpenHierarchyReachabilityCache ConditionalWeakTable[
+            Type,
+            OpenHierarchyReachability
+        ] = ConditionalWeakTable[Type, OpenHierarchyReachability]()
+
+        /// Releases relationship and hierarchy reachability caches keyed on CLR/imported types (#6442).
+        internal func ClearRelationshipCaches() {
+            Volatile.Write(
+                &ClrRelationshipTypeSymbolCache,
+                ConditionalWeakTable[ImportedTypeSymbol, StrongBox[ImmutableArray[TypeSymbol]]]()
+            )
+            Volatile.Write(&OpenHierarchyReachabilityCache, ConditionalWeakTable[Type, OpenHierarchyReachability]())
+        }
+
+        private func GetOpenHierarchyReachability(openDef Type) OpenHierarchyReachability {
+            let cache = Volatile.Read(&OpenHierarchyReachabilityCache)
+            if cache.TryGetValue(openDef, out var cached) {
+                return cached
+            }
+            let reachable = HashSet[string](StringComparer.Ordinal)
+            var complete = true
+            let pending = Queue[(Def Type, Ancestors ImmutableHashSet[Type])]()
+            let visited = HashSet[Type](TypeIdentityComparer.Instance)
+            let noAncestors = ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)
+            pending.Enqueue((openDef, noAncestors))
+            while pending.Count > 0 {
+                let (cur, ancestors) = pending.Dequeue()
+                if ancestors.Contains(cur) {
+                    complete = false
+                    continue
+                }
+                if !visited.Add(cur) {
+                    continue
+                }
+                if cur.IsGenericType {
+                    if cur.FullName is {} fullName {
+                        reachable.Add(fullName)
+                    } else {
+                        complete = false
+                    }
+                }
+                if cur.FullName == "System.Object" {
+                    continue
+                }
+                let nextAncestors = ancestors.Add(cur)
+                try {
+                    if ClrTypeUtilities.SafeGetBaseType(cur) is {} baseType {
+                        let baseOpen = if baseType.IsGenericType && !baseType.IsGenericTypeDefinition {
+                            baseType.GetGenericTypeDefinition()
+                        } else {
+                            baseType
+                        }
+                        if nextAncestors.Contains(baseOpen) {
+                            complete = false
+                        } else {
+                            pending.Enqueue((baseOpen, nextAncestors))
+                        }
+                    }
+                    let interfaces = cur.GetInterfaces()
+                    for var i = 0; i < interfaces.Length; i++ {
+                        let iface = interfaces[i]
+                        let ifaceOpen = if iface.IsGenericType && !iface.IsGenericTypeDefinition {
+                            iface.GetGenericTypeDefinition()
+                        } else {
+                            iface
+                        }
+                        if nextAncestors.Contains(ifaceOpen) {
+                            complete = false
+                        } else {
+                            pending.Enqueue((ifaceOpen, nextAncestors))
+                        }
+                    }
+                } catch (Exception) {
+                    complete = false
+                }
+            }
+            let result = OpenHierarchyReachability(reachable, complete)
+            cache.AddOrUpdate(openDef, result)
+            return result
+        }
+
+        private func CanImportedReachOpenDefinition(imported ImportedTypeSymbol, targetOpenDefinition Type) bool {
+            var openDef Type? = imported.OpenDefinition
+            if openDef == nil {
+                if imported.ClrType is {IsGenericType: true} genericClr {
+                    try {
+                        openDef = genericClr.GetGenericTypeDefinition()
+                    } catch (Exception) {
+                        return true
+                    }
+                } else {
+                    openDef = imported.ClrType
+                }
+            }
+            if openDef == nil {
+                return false
+            }
+            if openDef.IsGenericType && ClrTypeUtilities.AreSame(openDef, targetOpenDefinition) {
+                return true
+            }
+            if targetOpenDefinition.FullName is not{} targetName {
+                return true
+            }
+            let reach = GetOpenHierarchyReachability(openDef)
+            return !reach.Complete || reach.ReachableFullNames.Contains(targetName)
+        }
+
         /// Reads base and interface signatures through their declaring receiver.
         /// @param targetType The symbolic imported receiver.
         /// @returns Annotated direct relationships in metadata order.
@@ -6547,13 +6670,23 @@ internal class MemberLookup {
                 definition == nil {
                 return ImmutableArray[TypeSymbol].Empty
             }
-            let project = (layout Type) -> MapOpenClrTypeToSymbolic(layout, definition, arguments)
+            let nonNullDef Type = definition
+            let cache = Volatile.Read(&ClrRelationshipTypeSymbolCache)
+            if cache.TryGetValue(imported, out var cached) {
+                return cached.Value
+            }
+            let mark = ClrNullability.MarkMetadataReadFailures()
+            let project = (layout Type) -> MapOpenClrTypeToSymbolic(layout, nonNullDef, arguments)
             let result = ImmutableArray.CreateBuilder[TypeSymbol]()
-            if ClrNullability.GetBaseTypeSymbol(definition, project) is {} baseType {
+            if ClrNullability.GetBaseTypeSymbol(nonNullDef, project) is {} baseType {
                 result.Add(baseType)
             }
-            result.AddRange(ClrNullability.GetInterfaceTypeSymbols(definition, project))
-            return result.ToImmutable()
+            result.AddRange(ClrNullability.GetInterfaceTypeSymbols(nonNullDef, project))
+            let relationships = result.ToImmutable()
+            if !ClrNullability.MetadataReadFailedSince(mark) {
+                cache.AddOrUpdate(imported, StrongBox[ImmutableArray[TypeSymbol]](relationships))
+            }
+            return relationships
         }
 
         /// Reads generic bounds through their declaring receiver.
@@ -7882,6 +8015,16 @@ internal class MemberLookup {
                 seeds.Add(rootImported)
             }
             if seeds.Count > 0 {
+                var anySeedCanReach = false
+                for var i = 0; i < seeds.Count; i++ {
+                    if CanImportedReachOpenDefinition(seeds[i], targetOpenDefinition) {
+                        anySeedCanReach = true
+                        break
+                    }
+                }
+                if !anySeedCanReach {
+                    yield break
+                }
                 // Each path carries the definitions above it. Valid CLR metadata has an
                 // acyclic declaration graph, so a path holds each definition at most once
                 // and every finite hierarchy is walked completely. A definition that repeats
@@ -7892,7 +8035,9 @@ internal class MemberLookup {
                 var yieldedDeclared = false
                 var metadataFailed = false
                 for seed in seeds {
-                    pending.Enqueue((seed, noAncestors))
+                    if CanImportedReachOpenDefinition(seed, targetOpenDefinition) {
+                        pending.Enqueue((seed, noAncestors))
+                    }
                 }
                 while pending.Count > 0 {
                     let (current, ancestors) = pending.Dequeue()
@@ -7940,7 +8085,8 @@ internal class MemberLookup {
                     }
                     let childAncestors = ancestors.Add(currentOpen)
                     for relationship in relationships {
-                        if GetProjectionReceiverImportedType(relationship) is {} nextImported {
+                        if GetProjectionReceiverImportedType(relationship) is {} nextImported &&
+                            CanImportedReachOpenDefinition(nextImported, targetOpenDefinition) {
                             pending.Enqueue((nextImported, childAncestors))
                         }
                     }

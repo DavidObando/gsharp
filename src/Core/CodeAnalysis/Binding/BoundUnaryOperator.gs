@@ -42,6 +42,13 @@ data class BoundUnaryOperator : IEquatable[BoundUnaryOperator] {
         get;
     }
 
+    internal func WithTypes(operandType TypeSymbol, resultType TypeSymbol) BoundUnaryOperator ->
+    if object.ReferenceEquals(operandType, OperandType) && object.ReferenceEquals(resultType, Type) {
+        this
+    } else {
+        BoundUnaryOperator(SyntaxKind, Kind, operandType, resultType)
+    }
+
     shared {
         private var supportedOperators[]BoundUnaryOperator = BuildSupportedOperators()
 

@@ -1038,6 +1038,7 @@ internal class ForkBodyReuseCounter {
 /// @param ReuseCounter Optional counter tracking reused and rebound member bodies.
 /// @param IsBodyOnlyDelta True when declarations are unchanged and delta body binding may run (#6426).
 /// @param DirtyMembersOnly True when only [`DirtyMembers`](paramref) need rebinding, ignoring [`DirtyTrees`](paramref) (#6426).
+/// @param RelocatedBodyDiagnostics Cached diagnostics of unchanged members whose spans shifted cleanly (#6442).
 internal data struct BodyBindingOptions(
     Cache BoundBodyCache?,
     DirtyTrees ImmutableHashSet[SyntaxTree]?,
@@ -1046,7 +1047,10 @@ internal data struct BodyBindingOptions(
     IsFork bool = false,
     ReuseCounter ForkBodyReuseCounter? = nil,
     IsBodyOnlyDelta bool = false,
-    DirtyMembersOnly bool = false
+    DirtyMembersOnly bool = false,
+    RelocatedBodyDiagnostics ImmutableArray[RelocatedMemberDiagnostics] = default(
+        ImmutableArray[RelocatedMemberDiagnostics]
+    )
 ) {
     func IsDirty(tree SyntaxTree?) bool -> !DirtyMembersOnly && DirtyTrees != nil && tree != nil && DirtyTrees.Contains(
         tree

@@ -91,6 +91,21 @@ class ImportedFunctionSymbol : Symbol {
         set;
     }
 
+    internal func CloneForForkView(overlay SymbolMemberOverlay) ImportedFunctionSymbol {
+        let matClass = overlay.MaterializeSymbol_Locked(ImportedClass) as ImportedClassSymbol ?? ImportedClass
+        let matDecl = overlay.ResolveSyntax(Declaration) as ExpressionSyntax?
+        let matType = overlay.MaterializeType_Locked(Type) ?? Type
+        let clone = ImportedFunctionSymbol(Name, matClass, Method, matDecl, matType)
+        overlay.RegisterMaterialized_Locked(this, clone)
+        clone.SignatureReceiverType = overlay.MaterializeType_Locked(SignatureReceiverType)
+        clone.SignatureMethodTypeArguments = overlay.MaterializeNullableTypeArray_Locked(SignatureMethodTypeArguments)
+        clone.AssociatedExtensionProperty = AssociatedExtensionProperty
+        clone.AssociatedExtensionIndexer = AssociatedExtensionIndexer
+        clone.AssociatedExtensionReceiverType = overlay.MaterializeType_Locked(AssociatedExtensionReceiverType)
+        clone.IsStaticExtensionMethodCall = IsStaticExtensionMethodCall
+        return clone
+    }
+
     internal prop SignatureReceiver TypeSymbol? -> SignatureReceiverType ?? ImportedClass.ConstructedReceiver
 
     /// Gets a parameter's declared type at this symbol's constructed receiver.
