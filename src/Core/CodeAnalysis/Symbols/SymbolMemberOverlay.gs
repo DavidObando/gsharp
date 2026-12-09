@@ -115,6 +115,7 @@ internal class SymbolMemberOverlay {
     private let originalByMaterialized ConcurrentDictionary[Symbol, Symbol] = ConcurrentDictionary[Symbol, Symbol](
         ReferenceEqualityComparer.Instance
     )
+    private var materializedBoundNodes Dictionary[BoundNode, BoundNode]?
     private let needsTypeMemo Dictionary[TypeSymbol, bool] = Dictionary[TypeSymbol, bool](
         ReferenceEqualityComparer.Instance
     )
@@ -688,6 +689,27 @@ internal class SymbolMemberOverlay {
         // concurrent caller never observes a member whose owning type clone is still initializing (#6269).
         lock materializeGate {
             return MaterializeSymbol_Locked(symbol)
+        }
+    }
+
+    /// Materializes user symbols and types referenced by a bound node returned from
+    /// (cref:SemanticModel.GetBoundNode) so it agrees with (cref:SemanticModel.GetDeclaredSymbol),
+    /// (cref:SemanticModel.GetSymbolInfo), and (cref:SemanticModel.GetTypeInfo) on a forked compilation (#6442).
+    internal func MaterializeBoundNode(node BoundNode?) BoundNode? {
+        if node == nil {
+            return nil
+        }
+        lock materializeGate {
+            var cache = materializedBoundNodes
+            if cache == nil {
+                cache = Dictionary[BoundNode, BoundNode](ReferenceEqualityComparer.Instance)
+                materializedBoundNodes = cache
+            }
+            if cache.TryGetValue(node, out var cached) {
+                return cached
+            }
+            let rewriter = BoundNodeMaterializer(this, cache)
+            return rewriter.Materialize(node)
         }
     }
 
@@ -1586,6 +1608,549 @@ internal class SymbolMemberOverlay {
             default {
                 return false
             }
+        }
+    }
+
+    private sealed class BoundNodeMaterializer : BoundTreeRewriter {
+        private let overlay SymbolMemberOverlay
+        private let cache Dictionary[BoundNode, BoundNode]
+
+        internal init(overlay SymbolMemberOverlay, cache Dictionary[BoundNode, BoundNode]) {
+            this.overlay = overlay
+            this.cache = cache
+        }
+
+        internal func Materialize(node BoundNode) BoundNode -> switch node {
+            case expr is BoundExpression: RewriteExpression(expr)
+            case stmt is BoundStatement: RewriteStatement(stmt)
+            case pattern is BoundPattern: RewritePattern(pattern)
+            default: node
+        }
+
+        override func RewriteExpression(node BoundExpression) BoundExpression {
+            if cache.TryGetValue(node, out var cached) && cached is BoundExpression cachedExpr {
+                return cachedExpr
+            }
+            let rewritten = base.RewriteExpression(node)
+            cache[node] = rewritten
+            if !object.ReferenceEquals(rewritten, node) {
+                cache[rewritten] = rewritten
+            }
+            return rewritten
+        }
+
+        override func RewriteStatement(node BoundStatement) BoundStatement {
+            if cache.TryGetValue(node, out var cached) && cached is BoundStatement cachedStmt {
+                return cachedStmt
+            }
+            let rewritten = base.RewriteStatement(node)
+            cache[node] = rewritten
+            if !object.ReferenceEquals(rewritten, node) {
+                cache[rewritten] = rewritten
+            }
+            return rewritten
+        }
+
+        private func MatSym[T Symbol](symbol T) T -> overlay.MaterializeSymbol_Locked(symbol) as T ?? symbol
+
+        private func MatSymOpt[T Symbol](symbol T?) T? -> if symbol != nil {
+            overlay.MaterializeSymbol_Locked(symbol) as T? ?? symbol
+        } else {
+            default(T?)
+        }
+
+        private func MatType(type TypeSymbol) TypeSymbol -> overlay.MaterializeType_Locked(type) ?? type
+
+        private func MatTypeOpt(type TypeSymbol?) TypeSymbol? -> overlay.MaterializeType_Locked(type)
+
+        private func MatTypeArray(types ImmutableArray[TypeSymbol]) ImmutableArray[TypeSymbol] ->
+        overlay.MaterializeTypeArray_Locked(types)
+
+        private func MatExprArray(expressions ImmutableArray[BoundExpression]) ImmutableArray[BoundExpression] {
+            var builder ImmutableArray[BoundExpression].Builder? = nil
+            for var i = 0; i < expressions.Length; i++ {
+                let oldExpr = expressions[i]
+                let newExpr = RewriteExpression(oldExpr)
+                if !object.ReferenceEquals(newExpr, oldExpr) && builder == nil {
+                    builder = ImmutableArray.CreateBuilder[BoundExpression](expressions.Length)
+                    for var j = 0; j < i; j++ {
+                        builder.Add(expressions[j])
+                    }
+                }
+                builder?.Add(newExpr)
+            }
+            return if builder != nil {
+                builder.MoveToImmutable()
+            } else {
+                expressions
+            }
+        }
+
+        private func MatStmtArray(statements ImmutableArray[BoundStatement]) ImmutableArray[BoundStatement] {
+            if statements.IsDefaultOrEmpty {
+                return statements
+            }
+            var builder ImmutableArray[BoundStatement].Builder? = nil
+            for var i = 0; i < statements.Length; i++ {
+                let oldStmt = statements[i]
+                let newStmt = RewriteStatement(oldStmt)
+                if !object.ReferenceEquals(newStmt, oldStmt) && builder == nil {
+                    builder = ImmutableArray.CreateBuilder[BoundStatement](statements.Length)
+                    for var j = 0; j < i; j++ {
+                        builder.Add(statements[j])
+                    }
+                }
+                builder?.Add(newStmt)
+            }
+            return if builder != nil {
+                builder.MoveToImmutable()
+            } else {
+                statements
+            }
+        }
+
+        private func CopyCallMeta(
+            source BoundCallOperationExpression,
+            target BoundCallOperationExpression,
+            elidedStmts ImmutableArray[BoundStatement]
+        ) {
+            target.IsElidedConditionalCall = source.IsElidedConditionalCall
+            target.ConditionalElisionChecked = source.ConditionalElisionChecked
+            if !elidedStmts.IsDefaultOrEmpty {
+                target.ElidedSourceStatements = elidedStmts
+            }
+            source.CopyMemberGroupTo(target)
+            source.CopyStaticQualifierTo(target)
+            source.CopyLogicalCompletionTo(target)
+        }
+
+        protected override func RewriteVariableDeclaration(node BoundVariableDeclaration) BoundStatement {
+            let variable = MatSym(node.Variable)
+            let initExpr = if node.Initializer != nil {
+                RewriteExpression(node.Initializer)
+            } else {
+                default(BoundExpression?)
+            }
+            if object.ReferenceEquals(variable, node.Variable) && object.ReferenceEquals(initExpr, node.Initializer) {
+                return node
+            }
+            return BoundVariableDeclaration(node.Syntax, variable, initExpr, node.ConstantValue)
+        }
+
+        protected override func RewriteVariableExpression(node BoundVariableExpression) BoundExpression {
+            let variable = MatSym(node.Variable)
+            let narrowed = MatTypeOpt(node.NarrowedType)
+            if object.ReferenceEquals(variable, node.Variable) && object.ReferenceEquals(narrowed, node.NarrowedType) {
+                return node
+            }
+            return BoundVariableExpression(node.Syntax, variable, narrowed)
+        }
+
+        protected override func RewriteAssignmentExpression(node BoundAssignmentExpression) BoundExpression {
+            let variable = MatSym(node.Variable)
+            let expr = RewriteExpression(node.Expression)
+            if object.ReferenceEquals(variable, node.Variable) && object.ReferenceEquals(expr, node.Expression) {
+                return node
+            }
+            return BoundAssignmentExpression(node.Syntax, variable, expr)
+        }
+
+        protected override func RewriteLiteralExpression(node BoundLiteralExpression) BoundExpression {
+            let type = MatType(node.Type)
+            if object.ReferenceEquals(type, node.Type) {
+                return node
+            }
+            return BoundLiteralExpression(node.Syntax, node.Value, type, node.ImportedConstantField)
+        }
+
+        protected override func RewriteDefaultExpression(node BoundDefaultExpression) BoundExpression {
+            let type = MatType(node.Type)
+            if object.ReferenceEquals(type, node.Type) {
+                return node
+            }
+            return BoundDefaultExpression(node.Syntax, type)
+        }
+
+        protected override func RewriteConversionExpression(node BoundConversionExpression) BoundExpression {
+            let expr = RewriteExpression(node.Expression)
+            let type = MatType(node.Type)
+            if object.ReferenceEquals(expr, node.Expression) && object.ReferenceEquals(type, node.Type) {
+                return node
+            }
+            let copy = BoundConversionExpression(node.Syntax, type, expr, node.IsChecked){
+                IsPatternInputConversion = node.IsPatternInputConversion
+            }
+            if node.ImplicitConversionOperand != nil && object.ReferenceEquals(
+                node.ImplicitConversionOperand,
+                node.Expression
+            ) {
+                copy.ImplicitConversionOperand = expr
+            }
+            return copy
+        }
+
+        protected override func RewriteCallExpression(node BoundCallExpression) BoundExpression {
+            let fn = MatSym(node.Function)
+            let args = MatExprArray(node.Arguments)
+            let retType = MatTypeOpt(node.ReturnType)
+            let ownerStruct = MatSymOpt(node.StaticGenericOwnerType)
+            let ownerIface = MatSymOpt(node.StaticGenericInterfaceOwnerType)
+            let typeArgs = MatTypeArray(node.MethodTypeArguments)
+            let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
+            if object.ReferenceEquals(fn, node.Function) && args.Equals(node.Arguments) && object.ReferenceEquals(
+                retType,
+                node.ReturnType
+            ) &&
+                object.ReferenceEquals(ownerStruct, node.StaticGenericOwnerType) && object.ReferenceEquals(
+                ownerIface,
+                node.StaticGenericInterfaceOwnerType
+            ) &&
+                typeArgs.Equals(node.MethodTypeArguments) && elidedStmts.Equals(node.ElidedSourceStatements) {
+                return node
+            }
+            let copy = BoundCallExpression(node.Syntax, fn, args, retType, node.IsConditionalElided){
+                StaticGenericOwnerType = ownerStruct,
+                StaticGenericInterfaceOwnerType = ownerIface,
+                MethodTypeArguments = typeArgs
+            }
+            CopyCallMeta(node, copy, elidedStmts)
+            return copy
+        }
+
+        protected override func RewriteUserInstanceCallExpression(
+            node BoundUserInstanceCallExpression
+        ) BoundExpression {
+            let receiver = RewriteExpression(node.Receiver)
+            let method = MatSym(node.Method)
+            let args = MatExprArray(node.Arguments)
+            let typeArgs = MatTypeArray(node.MethodTypeArguments)
+            let constrainedIface = MatTypeOpt(node.ConstrainedInterfaceType)
+            let matReturn = if node.IsElidedConditionalCall {
+                default(TypeSymbol?)
+            } else {
+                MatType(node.Type)
+            }
+            let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
+            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(method, node.Method) &&
+                args.Equals(node.Arguments) && typeArgs.Equals(node.MethodTypeArguments) && object.ReferenceEquals(
+                constrainedIface,
+                node.ConstrainedInterfaceType
+            ) &&
+                (node.IsElidedConditionalCall || object.ReferenceEquals(matReturn, node.Type)) &&
+                elidedStmts.Equals(node.ElidedSourceStatements) {
+                return node
+            }
+            let copy = BoundUserInstanceCallExpression(
+                node.Syntax,
+                receiver,
+                method,
+                args,
+                matReturn,
+                node.ConstrainedReceiverTypeParameter,
+                constrainedIface
+            ){MethodTypeArguments = typeArgs}
+            CopyCallMeta(node, copy, elidedStmts)
+            return copy
+        }
+
+        protected override func RewriteBaseInterfaceCallExpression(
+            node BoundBaseInterfaceCallExpression
+        ) BoundExpression {
+            let receiver = RewriteExpression(node.Receiver)
+            let iface = MatSym(node.Interface)
+            let method = MatSym(node.Method)
+            let propSym = MatSymOpt(node.Property)
+            let args = MatExprArray(node.Arguments)
+            let typeArgs = MatTypeArray(node.MethodTypeArguments)
+            let matReturn = if node.IsElidedConditionalCall {
+                default(TypeSymbol?)
+            } else {
+                MatType(node.Type)
+            }
+            let elidedStmts = MatStmtArray(node.ElidedSourceStatements)
+            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(iface, node.Interface) &&
+                object.ReferenceEquals(method, node.Method) && object.ReferenceEquals(propSym, node.Property) &&
+                args.Equals(node.Arguments) && typeArgs.Equals(node.MethodTypeArguments) &&
+                (node.IsElidedConditionalCall || object.ReferenceEquals(matReturn, node.Type)) &&
+                elidedStmts.Equals(node.ElidedSourceStatements) {
+                return node
+            }
+            let copy = BoundBaseInterfaceCallExpression(
+                node.Syntax,
+                receiver,
+                iface,
+                method,
+                args,
+                matReturn,
+                propSym,
+                node.IsSetterAccessor
+            ){MethodTypeArguments = typeArgs}
+            CopyCallMeta(node, copy, elidedStmts)
+            return copy
+        }
+
+        protected override func RewriteBaseClassCallExpression(node BoundBaseClassCallExpression) BoundExpression {
+            let receiver = RewriteExpression(node.Receiver)
+            let baseClass = MatSym(node.BaseClass)
+            let method = MatSymOpt(node.Method)
+            let propSym = MatSymOpt(node.Property)
+            let args = MatExprArray(node.Arguments)
+            let typeArgs = MatTypeArray(node.MethodTypeArguments)
+            let matReturn = MatType(node.Type)
+            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(baseClass, node.BaseClass) &&
+                object.ReferenceEquals(method, node.Method) && object.ReferenceEquals(propSym, node.Property) &&
+                args.Equals(node.Arguments) && typeArgs.Equals(node.MethodTypeArguments) && object.ReferenceEquals(
+                matReturn,
+                node.Type
+            ) {
+                return node
+            }
+            let copy = BoundBaseClassCallExpression(
+                node.Syntax,
+                receiver,
+                baseClass,
+                method,
+                args,
+                matReturn,
+                propSym,
+                node.IsSetterAccessor
+            ){MethodTypeArguments = typeArgs}
+            node.CopyMemberGroupTo(copy)
+            return copy
+        }
+
+        protected override func RewriteFieldAccessExpression(node BoundFieldAccessExpression) BoundExpression {
+            let receiver = if node.Receiver != nil {
+                RewriteExpression(node.Receiver)
+            } else {
+                default(BoundExpression?)
+            }
+            let structType = MatSymOpt(node.StructType)
+            let ifaceType = MatSymOpt(node.InterfaceType)
+            let field = MatSym(node.Field)
+            let substType = MatTypeOpt(node.SubstitutedType)
+            let narrowed = MatTypeOpt(node.NarrowedType)
+            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(structType, node.StructType) &&
+                object.ReferenceEquals(ifaceType, node.InterfaceType) && object.ReferenceEquals(field, node.Field) &&
+                object.ReferenceEquals(substType, node.SubstitutedType) && object.ReferenceEquals(
+                narrowed,
+                node.NarrowedType
+            ) {
+                return node
+            }
+            return if ifaceType != nil {
+                BoundFieldAccessExpression(node.Syntax, field, ifaceType, substType, narrowed)
+            } else {
+                BoundFieldAccessExpression(node.Syntax, receiver, structType, field, substType, narrowed)
+            }
+        }
+
+        protected override func RewritePropertyAccessExpression(node BoundPropertyAccessExpression) BoundExpression {
+            let receiver = if node.Receiver != nil {
+                RewriteExpression(node.Receiver)
+            } else {
+                default(BoundExpression?)
+            }
+            let structType = MatSymOpt(node.StructType)
+            let ifaceType = MatSymOpt(node.InterfaceType)
+            let propSym = MatSym(node.Property)
+            let substType = MatTypeOpt(node.SubstitutedType)
+            let narrowed = MatTypeOpt(node.NarrowedType)
+            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(structType, node.StructType) &&
+                object.ReferenceEquals(ifaceType, node.InterfaceType) && object.ReferenceEquals(
+                propSym,
+                node.Property
+            ) &&
+                object.ReferenceEquals(substType, node.SubstitutedType) && object.ReferenceEquals(
+                narrowed,
+                node.NarrowedType
+            ) {
+                return node
+            }
+            return BoundPropertyAccessExpression(
+                node.Syntax,
+                receiver,
+                structType,
+                propSym,
+                substType,
+                narrowed,
+                ifaceType
+            )
+        }
+
+        protected override func RewriteNullConditionalAccessExpression(
+            node BoundNullConditionalAccessExpression
+        ) BoundExpression {
+            let receiver = RewriteExpression(node.Receiver)
+            let capture = MatSym(node.Capture)
+            let whenNotNull = RewriteExpression(node.WhenNotNull)
+            let type = MatType(node.Type)
+            let resultSlot = MatSymOpt(node.ResultSlot)
+            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(capture, node.Capture) &&
+                object.ReferenceEquals(whenNotNull, node.WhenNotNull) && object.ReferenceEquals(type, node.Type) &&
+                object.ReferenceEquals(resultSlot, node.ResultSlot) {
+                return node
+            }
+            return BoundNullConditionalAccessExpression(node.Syntax, receiver, capture, whenNotNull, type, resultSlot)
+        }
+
+        protected override func RewriteBlockExpression(node BoundBlockExpression) BoundExpression {
+            let stmts = MatStmtArray(node.Statements)
+            let expr = RewriteExpression(node.Expression)
+            let captured = if node.CapturedIndexExpression is {} capturedExpr {
+                RewriteExpression(capturedExpr)
+            } else {
+                default(BoundExpression?)
+            }
+            if stmts.Equals(node.Statements) && object.ReferenceEquals(expr, node.Expression) && object.ReferenceEquals(
+                captured,
+                node.CapturedIndexExpression
+            ) {
+                return node
+            }
+            return BoundBlockExpression(node.Syntax, stmts, expr){CapturedIndexExpression = captured}
+        }
+
+        protected override func RewriteConstructorCallExpression(node BoundConstructorCallExpression) BoundExpression {
+            let structType = MatSym(node.StructType)
+            let args = MatExprArray(node.Arguments)
+            let ctor = if node.SelectedConstructor is {} selectedCtor {
+                overlay.MaterializeConstructor_Locked(selectedCtor)
+            } else {
+                default(ConstructorSymbol?)
+            }
+            if object.ReferenceEquals(structType, node.StructType) && args.Equals(node.Arguments) &&
+                object.ReferenceEquals(ctor, node.SelectedConstructor) {
+                return node
+            }
+            return BoundConstructorCallExpression(node.Syntax, structType, args, ctor){
+                ConstructorGroup = node.ConstructorGroup
+            }
+        }
+
+        protected override func RewriteArrayCreationExpression(node BoundArrayCreationExpression) BoundExpression {
+            let container = MatType(node.ContainerType)
+            if container is RectangularArrayTypeSymbol rectangular {
+                let dims = MatExprArray(node.DimensionExpressions)
+                let elems = MatExprArray(node.Elements)
+                if object.ReferenceEquals(container, node.ContainerType) && dims.Equals(node.DimensionExpressions) &&
+                    elems.Equals(node.Elements) {
+                    return node
+                }
+                return BoundArrayCreationExpression.CreateRectangular(
+                    node.Syntax,
+                    rectangular,
+                    dims,
+                    elems,
+                    node.RectangularLengths
+                )
+            }
+            if node.LengthExpression != nil {
+                let len = RewriteExpression(node.LengthExpression)
+                if object.ReferenceEquals(container, node.ContainerType) && object.ReferenceEquals(
+                    len,
+                    node.LengthExpression
+                ) {
+                    return node
+                }
+                return BoundArrayCreationExpression(node.Syntax, container, len)
+            }
+            let elems = MatExprArray(node.Elements)
+            if object.ReferenceEquals(container, node.ContainerType) && elems.Equals(node.Elements) {
+                return node
+            }
+            return BoundArrayCreationExpression(node.Syntax, container, elems)
+        }
+
+        protected override func RewriteTupleLiteralExpression(node BoundTupleLiteralExpression) BoundExpression {
+            let tupleType = MatType(node.TupleType) as TupleTypeSymbol ?? node.TupleType
+            let elems = MatExprArray(node.Elements)
+            if object.ReferenceEquals(tupleType, node.TupleType) && elems.Equals(node.Elements) {
+                return node
+            }
+            return BoundTupleLiteralExpression(node.Syntax, tupleType, elems, node.NarrowedElementReads)
+        }
+
+        protected override func RewriteTupleElementAccessExpression(
+            node BoundTupleElementAccessExpression
+        ) BoundExpression {
+            let receiver = RewriteExpression(node.Receiver)
+            let tupleType = MatType(node.TupleType) as TupleTypeSymbol ?? node.TupleType
+            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(tupleType, node.TupleType) {
+                return node
+            }
+            return BoundTupleElementAccessExpression(node.Syntax, receiver, tupleType, node.Index)
+        }
+
+        protected override func RewriteIndexExpression(node BoundIndexExpression) BoundExpression {
+            let target = RewriteExpression(node.Target)
+            let indices = MatExprArray(node.Indices)
+            let resultType = MatType(node.Type)
+            if object.ReferenceEquals(target, node.Target) && indices.Equals(node.Indices) && object.ReferenceEquals(
+                resultType,
+                node.Type
+            ) {
+                return node
+            }
+            return BoundIndexExpression(node.Syntax, target, indices, resultType)
+        }
+
+        protected override func RewriteConditionalExpression(node BoundConditionalExpression) BoundExpression {
+            let cond = RewriteExpression(node.Condition)
+            let whenTrue = RewriteExpression(node.WhenTrue)
+            let whenFalse = RewriteExpression(node.WhenFalse)
+            let type = MatType(node.Type)
+            if object.ReferenceEquals(cond, node.Condition) && object.ReferenceEquals(whenTrue, node.WhenTrue) &&
+                object.ReferenceEquals(whenFalse, node.WhenFalse) && object.ReferenceEquals(type, node.Type) {
+                return node
+            }
+            return BoundConditionalExpression(node.Syntax, cond, whenTrue, whenFalse, type)
+        }
+
+        protected override func RewriteMethodGroupExpression(node BoundMethodGroupExpression) BoundExpression {
+            let receiver = if node.Receiver != nil {
+                RewriteExpression(node.Receiver)
+            } else {
+                default(BoundExpression?)
+            }
+            let owner = MatSymOpt(node.StaticOwnerType)
+            let fn = MatSymOpt(node.Function)
+            let fnType = MatTypeOpt(node.FunctionType) as FunctionTypeSymbol?
+            let typeArgs = MatTypeArray(node.MethodTypeArguments)
+            if fnType != nil && fn != nil {
+                if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(
+                    owner,
+                    node.StaticOwnerType
+                ) &&
+                    object.ReferenceEquals(fn, node.Function) && object.ReferenceEquals(fnType, node.FunctionType) &&
+                    typeArgs.Equals(node.MethodTypeArguments) {
+                    return node
+                }
+                return BoundMethodGroupExpression(node.Syntax, receiver, fn, fnType, owner, typeArgs){
+                    ForceNonVirtualDispatch = node.ForceNonVirtualDispatch,
+                    HasTargetDelegateType = node.HasTargetDelegateType
+                }
+            }
+            let candidates = overlay.MaterializeFunctionArray(node.Candidates)
+            if object.ReferenceEquals(receiver, node.Receiver) && object.ReferenceEquals(owner, node.StaticOwnerType) &&
+                candidates.Equals(node.Candidates) {
+                return node
+            }
+            return BoundMethodGroupExpression(node.Syntax, receiver, candidates, owner){
+                ForceNonVirtualDispatch = node.ForceNonVirtualDispatch,
+                HasTargetDelegateType = node.HasTargetDelegateType
+            }
+        }
+
+        protected override func RewriteIndirectCallExpression(node BoundIndirectCallExpression) BoundExpression {
+            let target = RewriteExpression(node.Target)
+            let fnType = MatType(node.FunctionType) as FunctionTypeSymbol ?? node.FunctionType
+            let args = MatExprArray(node.Arguments)
+            if object.ReferenceEquals(target, node.Target) && object.ReferenceEquals(fnType, node.FunctionType) &&
+                args.Equals(node.Arguments) {
+                return node
+            }
+            return BoundIndirectCallExpression(node.Syntax, target, fnType, args, node.ArgumentRefKinds)
         }
     }
 }

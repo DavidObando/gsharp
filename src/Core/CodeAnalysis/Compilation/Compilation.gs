@@ -696,6 +696,18 @@ open class Compilation : IDisposable {
         }
     }
 
+    internal func MaterializeBoundNodeForCaller(node BoundNode?) BoundNode? {
+        if node == nil {
+            return nil
+        }
+        let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
+        return if overlay != nil {
+            overlay.MaterializeBoundNode(node)
+        } else {
+            node
+        }
+    }
+
     internal func MaterializeSymbolsForCaller(symbols ImmutableArray[Symbol]) ImmutableArray[Symbol] {
         let overlay = Volatile.Read[SymbolMemberOverlay?](&this.symbolOverlay)
         return if overlay != nil {

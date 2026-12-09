@@ -1115,4 +1115,55 @@ open class Issue6442BindPrefixLargeMemberPerfTests {
         Assert.True(pe.Length > 0)
         return pe.ToArray()
     }
+
+    /// Regression guard for fork/BindPrefix `SemanticModel.GetBoundNode` symbol/type materialization
+    /// (caught by `Issue6231ConditionalCompilationTests`): `GetBoundNode` must return materialized
+    /// fork-view symbols and types matching `GetDeclaredSymbol`, `GetSymbolInfo`, and `GetTypeInfo`,
+    /// with stable reference identity across repeated queries.
+    @Fact
+    func ForkAndPrefix_GetBoundNode_MaterializesSymbolsMatchingSemanticModel() {
+        let original = "package ForkBoundNode6442\n\n" +
+            "class Item { }\n" +
+            "func Make() Item? -> Item()\n" +
+            "func Use(item Item?) int32 {\n" +
+            "    let a = Make()\n" +
+            "    let b = item\n" +
+            "    return 1\n" +
+            "}\n"
+        let edited = original.Replace("return 1", "return 2")
+        let oldTree = SyntaxTree.Parse(SourceText.From(original, "boundnode.gs"))
+        let newTree = SyntaxTree.Parse(SourceText.From(edited, "boundnode.gs"))
+
+        let baseComp = Compilation(oldTree){IsLibrary = true}
+        Assert.Empty(baseComp.GetDiagnostics())
+
+        let fork = baseComp.Fork(oldTree, newTree)
+        Assert.Empty(fork.GetDiagnostics())
+        let forkModel = fork.GetSemanticModel(newTree)
+        let makeDecl = newTree
+            .Root
+            .Members
+            .OfType[FunctionDeclarationSyntax]()
+            .Single((f FunctionDeclarationSyntax) -> f.Identifier.Text == "Make")
+        let useDecl = newTree
+            .Root
+            .Members
+            .OfType[FunctionDeclarationSyntax]()
+            .Single((f FunctionDeclarationSyntax) -> f.Identifier.Text == "Use")
+        let makeSym = Assert.IsAssignableFrom[FunctionSymbol](forkModel.GetDeclaredSymbol(makeDecl))
+        let makeCall = useDecl.DescendantNodesAndSelf().OfType[CallExpressionSyntax]().Single()
+        let boundCall = Assert.IsAssignableFrom[BoundCallOperationExpression](forkModel.GetBoundNode(makeCall))
+        Assert.Same(makeSym, boundCall.CalledFunction)
+        Assert.Same(boundCall, forkModel.GetBoundNode(makeCall))
+
+        let itemParam = useDecl.Parameters.Single()
+        let itemParamSym = Assert.IsAssignableFrom[VariableSymbol](forkModel.GetDeclaredSymbol(itemParam))
+        let itemRef = useDecl
+            .DescendantNodesAndSelf()
+            .OfType[NameExpressionSyntax]()
+            .Single((n NameExpressionSyntax) -> n.IdentifierToken.Text == "item")
+        let boundItem = Assert.IsAssignableFrom[BoundExpression](forkModel.GetBoundNode(itemRef))
+        Assert.Equal(itemParamSym.Type, boundItem.Type)
+        Assert.Same(itemParamSym, forkModel.GetSymbolInfo(itemRef).Symbol)
+    }
 }

@@ -1388,7 +1388,7 @@ partial class SemanticModel {
             case field is FieldAssignmentExpressionSyntax when object.ReferenceEquals(
                 field.Receiver,
                 token
-            ): AssignmentReceiverSymbol(GetBoundNode(field))
+            ): AssignmentReceiverSymbol(GetBoundNodeCore(field))
             case member is MemberFieldAssignmentExpressionSyntax when object.ReferenceEquals(
                 member.FieldIdentifier,
                 token

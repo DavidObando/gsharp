@@ -81,6 +81,18 @@ partial class SemanticModel {
         }
         cancellationToken.ThrowIfCancellationRequested()
         using let overlayScope = compilation.EnterSymbolOverlay()
+        return compilation.MaterializeBoundNodeForCaller(GetBoundNodeCore(node, cancellationToken))
+    }
+
+    internal func GetBoundNodeCore(
+        node SyntaxNode,
+        cancellationToken CancellationToken = default(CancellationToken)
+    ) BoundNode? {
+        if !compilation.IsActive(node) {
+            return nil
+        }
+        cancellationToken.ThrowIfCancellationRequested()
+        using let overlayScope = compilation.EnterSymbolOverlay()
         index.Get(cancellationToken)
         if GetDirectBoundNode(node) is {} direct {
             return direct
@@ -479,7 +491,7 @@ partial class SemanticModel {
         while target is ParenthesizedExpressionSyntax parenthesized {
             target = parenthesized.Expression
         }
-        var bound BoundNode? = GetBoundNode(target, cancellationToken)
+        var bound BoundNode? = GetBoundNodeCore(target, cancellationToken)
         if bound is BoundExpression candidate &&
             CapturedIndexArgument(candidate, expectedBlockSyntax: target) is {} capturedArgument {
             if !MatchesCapturedIndexAnchor(capturedArgument, target) {
@@ -689,7 +701,7 @@ partial class SemanticModel {
     }
 
     private func GetTypeInfoCore(node SyntaxNode, cancellationToken CancellationToken) TypeInfo {
-        if GetBoundNode(node, cancellationToken) is BoundExpression expression {
+        if GetBoundNodeCore(node, cancellationToken) is BoundExpression expression {
             return TypeInfo((CapturedIndexArgument(expression, expectedBlockSyntax: node) ?? expression).Type)
         }
         if node is DefinedExpressionSyntax {
