@@ -1197,6 +1197,126 @@ internal class LambdaBinder {
         return nil
     }
 
+    /// Issue #2810 / #6396 / #6405: checks whether [`targetParameterType`](paramref)
+    /// converts implicitly to an explicitly typed lambda parameter
+    /// [`parameterType`](paramref) (preserving #2810 runtime equivalence and
+    /// optional structural delegate compatibility). Reports GS0155 or GS0156 at
+    /// [`location`](paramref) and marks it for #6396 GS0159 suppression when
+    /// incompatible.
+    private func CheckExplicitParameterAgainstTarget(
+        location TextLocation,
+        targetParameterType TypeSymbol,
+        parameterType TypeSymbol,
+        refKind RefKind,
+        allowStructurallyCompatibleDelegate bool,
+        owningCall TextLocation?,
+        out requiresAdapter bool
+    ) bool {
+        let runtimeEquivalent = TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+            targetParameterType,
+            parameterType
+        )
+        let conversion = Conversion.ClassifyNonStructural(targetParameterType, parameterType)
+        let structurallyCompatibleDelegate = allowStructurallyCompatibleDelegate &&
+            parameterType is FunctionTypeSymbol writtenFunctionType &&
+            !(targetParameterType is FunctionTypeSymbol) &&
+            MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
+            targetParameterType,
+            out var targetDelegateFunctionType
+        ) &&
+            Conversion.ClassifyNonStructural(targetDelegateFunctionType, writtenFunctionType).IsImplicit
+        let compatible = runtimeEquivalent ||
+            structurallyCompatibleDelegate ||
+            (
+            refKind == RefKind.None &&
+                (
+                conversion.IsImplicit || conversions.HasUserDefinedImplicitConversion(
+                    targetParameterType,
+                    parameterType
+                )
+            )
+        )
+        if !compatible {
+            requiresAdapter = false
+            let parameterMark = Diagnostics.Count
+            if conversion.Exists {
+                Diagnostics.ReportCannotConvertImplicitly(location, targetParameterType, parameterType)
+            } else {
+                Diagnostics.ReportCannotConvert(location, targetParameterType, parameterType)
+            }
+            // Issue #6396: a GS0159 for this call repeats this error.
+            Diagnostics.MarkLambdaParameterMismatchSince(parameterMark, owningCall)
+            return false
+        }
+        requiresAdapter = !runtimeEquivalent && !structurallyCompatibleDelegate
+        return true
+    }
+
+    /// Issue #6405: reports any explicitly typed (or destructured) parameter
+    /// mismatches of an already-bound function literal against an inferred
+    /// candidate delegate target, without re-binding the literal body.
+    internal func TryReportExplicitParameterMismatchesAgainstTarget(
+        syntax LambdaExpressionSyntax,
+        boundLiteral BoundFunctionLiteralExpression,
+        targetFunctionType FunctionTypeSymbol,
+        targetParameterRefKinds ImmutableArray[RefKind] = default(ImmutableArray[RefKind])
+    ) bool {
+        if syntax.Parameters.Count != targetFunctionType.ParameterTypes.Length ||
+            boundLiteral.Function.Parameters.Length != syntax.Parameters.Count {
+            return false
+        }
+        let owningCall = GetOwningCallLocation(syntax)
+        var reported = false
+        for var i = 0; i < syntax.Parameters.Count; i++ {
+            let p = syntax.Parameters[i]
+            let boundParam = boundLiteral.Function.Parameters[i]
+            let parameterType = boundParam.Type
+            if parameterType == TypeSymbol.Error {
+                continue
+            }
+            let targetRefKind = if !targetParameterRefKinds.IsDefault && i < targetParameterRefKinds.Length {
+                targetParameterRefKinds[i]
+            } else {
+                RefKind.None
+            }
+            // Ref-kind disagreement (e.g. `ref` against a by-value delegate slot) is not
+            // a type conversion error; skip so we never report a misleading GS0155/GS0156.
+            if boundParam.RefKind != targetRefKind {
+                continue
+            }
+            if targetFunctionType.ParameterTypes[i] is not TypeSymbol targetParameterType ||
+                targetParameterType == TypeSymbol.Error {
+                continue
+            }
+            if p.DeconstructionPattern is {} pattern {
+                if !CheckExplicitParameterAgainstTarget(
+                    pattern.Location,
+                    targetParameterType,
+                    parameterType,
+                    RefKind.None,
+                    allowStructurallyCompatibleDelegate: false,
+                    owningCall,
+                    out _
+                ) {
+                    reported = true
+                }
+            } else if p.Type is {} typeSyntax {
+                if !CheckExplicitParameterAgainstTarget(
+                    typeSyntax.Location,
+                    targetParameterType,
+                    parameterType,
+                    boundParam.RefKind,
+                    allowStructurallyCompatibleDelegate: true,
+                    owningCall,
+                    out _
+                ) {
+                    reported = true
+                }
+            }
+        }
+        return reported
+    }
+
     private func BindLambdaExpressionCore(
         syntax LambdaExpressionSyntax,
         targetFunctionType FunctionTypeSymbol?,
@@ -1320,38 +1440,23 @@ internal class LambdaBinder {
                 )
                     .ParameterTypes[i] is TypeSymbol targetParameterTypeForPattern &&
                     targetParameterTypeForPattern != TypeSymbol.Error {
-                    let runtimeEquivalent = TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    let parameterMark = Diagnostics.Count
+                    if !CheckExplicitParameterAgainstTarget(
+                        pattern.Location,
                         targetParameterTypeForPattern,
-                        tupleParameterType
-                    )
-                    let conversion = Conversion.ClassifyNonStructural(targetParameterTypeForPattern, tupleParameterType)
-                    let compatible = runtimeEquivalent ||
-                        conversion.IsImplicit ||
-                        conversions.HasUserDefinedImplicitConversion(targetParameterTypeForPattern, tupleParameterType)
-                    if !compatible {
-                        let parameterMark = Diagnostics.Count
-                        if conversion.Exists {
-                            Diagnostics.ReportCannotConvertImplicitly(
-                                pattern.Location,
-                                targetParameterTypeForPattern,
-                                tupleParameterType
-                            )
-                        } else {
-                            Diagnostics.ReportCannotConvert(
-                                pattern.Location,
-                                targetParameterTypeForPattern,
-                                tupleParameterType
-                            )
-                        }
-                        // Issue #6396: a GS0159 for this call repeats this error.
-                        Diagnostics.MarkLambdaParameterMismatchSince(parameterMark, GetOwningCallLocation(syntax))
+                        tupleParameterType,
+                        RefKind.None,
+                        allowStructurallyCompatibleDelegate: false,
+                        GetOwningCallLocation(syntax),
+                        out var patternNeedsAdapter
+                    ) {
                         // Issue #5569: held as for an ordinary written parameter type.
                         if naturalTypeAvailable {
                             parameterTargetDiagnostics.AddRange(Diagnostics.VisibleSince(parameterMark))
                             Diagnostics.TruncateTo(parameterMark)
                         }
                         hasIncompatibleExplicitParameter = true
-                    } else if !runtimeEquivalent {
+                    } else if patternNeedsAdapter {
                         needsExplicitParameterAdapter = true
                         exactTargetParameterSlots[i] = true
                     }
@@ -1480,44 +1585,22 @@ internal class LambdaBinder {
             )
                 .ParameterTypes[i] is TypeSymbol targetParameterType &&
                 targetParameterType != TypeSymbol.Error {
-                let runtimeEquivalent = TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                let parameterMark = Diagnostics.Count
+                if !CheckExplicitParameterAgainstTarget(
+                    p.Type!!.Location,
                     targetParameterType,
-                    parameterType
-                )
-                let conversion = Conversion.ClassifyNonStructural(targetParameterType, parameterType)
-                let structurallyCompatibleDelegate = parameterType is FunctionTypeSymbol writtenFunctionType &&
-                    !(targetParameterType is FunctionTypeSymbol) &&
-                    MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
-                    targetParameterType,
-                    out var targetDelegateFunctionType
-                ) &&
-                    Conversion.ClassifyNonStructural(targetDelegateFunctionType, writtenFunctionType).IsImplicit
-                let compatible = runtimeEquivalent ||
-                    structurallyCompatibleDelegate ||
-                    (
-                    refKind == RefKind.None &&
-                        (
-                        conversion.IsImplicit || conversions.HasUserDefinedImplicitConversion(
-                            targetParameterType,
-                            parameterType
-                        )
-                    )
-                )
-                if !compatible {
-                    let parameterMark = Diagnostics.Count
-                    if conversion.Exists {
-                        Diagnostics.ReportCannotConvertImplicitly(p.Type!!.Location, targetParameterType, parameterType)
-                    } else {
-                        Diagnostics.ReportCannotConvert(p.Type!!.Location, targetParameterType, parameterType)
-                    }
-                    // Issue #6396: a GS0159 for this call repeats this error.
-                    Diagnostics.MarkLambdaParameterMismatchSince(parameterMark, GetOwningCallLocation(syntax))
+                    parameterType,
+                    refKind,
+                    allowStructurallyCompatibleDelegate: true,
+                    GetOwningCallLocation(syntax),
+                    out var parameterNeedsAdapter
+                ) {
                     if naturalTypeAvailable {
                         parameterTargetDiagnostics.AddRange(Diagnostics.VisibleSince(parameterMark))
                         Diagnostics.TruncateTo(parameterMark)
                     }
                     hasIncompatibleExplicitParameter = true
-                } else if !runtimeEquivalent && !structurallyCompatibleDelegate {
+                } else if parameterNeedsAdapter {
                     needsExplicitParameterAdapter = true
                     exactTargetParameterSlots[i] = true
                 }

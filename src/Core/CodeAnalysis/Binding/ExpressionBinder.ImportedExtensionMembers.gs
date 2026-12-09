@@ -2052,7 +2052,8 @@ internal partial class ExpressionBinder {
         explicitTypeArgs[]?Type,
         explicitTypeArgSymbols ImmutableArray[TypeSymbol],
         deferredIndices List[int32],
-        boundArgs[]BoundExpression
+        boundArgs[]BoundExpression,
+        collectedTargets Dictionary[int32, (FunctionType FunctionTypeSymbol, RefKinds ImmutableArray[RefKind])]? = nil
     ) {
         let rawCandidates = this.memberLookup.CollectImportedStaticExtensionMethods(methodName)
         if rawCandidates.Count == 0 {
@@ -2060,7 +2061,11 @@ internal partial class ExpressionBinder {
         }
         let targetType = GetStaticExtensionTargetType(classSymbol)
         let hasExplicitTypeArgs = explicitTypeArgs != nil && explicitTypeArgs.Length > 0
-        let agreedTargets = Dictionary[int32, (FnType FunctionTypeSymbol, InferReturn bool)]()
+        let deferredSet = HashSet[int32](deferredIndices)
+        let agreedTargets = Dictionary[
+            int32,
+            (FnType FunctionTypeSymbol, RefKinds ImmutableArray[RefKind], InferReturn bool)
+        ]()
         let conflicted = HashSet[int32]()
         var matchedAny = false
         for candidate in rawCandidates {
@@ -2106,7 +2111,47 @@ internal partial class ExpressionBinder {
                     symTypeArgsArray[groupingArity + i] = explicitTypeArgSymbols[i]
                 }
             }
-            let symTypeArgs = ImmutableArray.CreateRange(symTypeArgsArray)
+            var symTypeArgs = ImmutableArray.CreateRange(symTypeArgsArray)
+            if collectedTargets != nil {
+                if !AreStaticExtensionNonDeferredArgumentsApplicable(
+                    targetType,
+                    impl,
+                    parameters,
+                    ce,
+                    boundArgs,
+                    deferredIndices,
+                    deferredSet,
+                    groupingArity,
+                    symTypeArgsArray,
+                    out symTypeArgs
+                ) {
+                    continue
+                }
+            }
+            var allDeferredShapesValid = true
+            for idx in deferredIndices {
+                let inner = OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[idx])
+                if OverloadResolver.GetLambdaArgumentSyntax(inner) is not{} lambdaSyntax {
+                    allDeferredShapesValid = false
+                    break
+                }
+                let paramIndex = MapSourceArgumentToParameter(parameters, ce, idx, offset: 0)
+                if paramIndex < 0 || paramIndex >= parameters.Length {
+                    allDeferredShapesValid = false
+                    break
+                }
+                let paramType = parameters[paramIndex].ParameterType
+                if paramType.IsByRef || paramType.GetMethod("Invoke") is not{} invoke || invoke.GetParameters()
+                    .Length != lambdaSyntax
+                    .Parameters
+                    .Count {
+                    allDeferredShapesValid = false
+                    break
+                }
+            }
+            if !allDeferredShapesValid {
+                continue
+            }
             for idx in deferredIndices {
                 if !(boundArgs[idx] is BoundErrorExpression) || conflicted.Contains(idx) {
                     continue
@@ -2164,12 +2209,17 @@ internal partial class ExpressionBinder {
                 } else {
                     fnType
                 }
+                let candRefKinds = GetDelegateTargetRefKinds(substitutedParamType, fnType.Arity)
                 matchedAny = true
                 if agreedTargets.TryGetValue(idx, out var existing) {
-                    var same = existing.FnType.ParameterTypes.Length == effectiveFnType.ParameterTypes.Length
+                    var same = existing.FnType.ParameterTypes.Length == effectiveFnType.ParameterTypes.Length &&
+                        (collectedTargets == nil || existing.RefKinds.SequenceEqual(candRefKinds))
                     if same {
                         for var pi = 0; pi < existing.FnType.ParameterTypes.Length; pi++ {
-                            if !existing.FnType.ParameterTypes[pi].Equals(effectiveFnType.ParameterTypes[pi]) {
+                            if !DeclarationBinder.TypeSignaturesEquivalent(
+                                existing.FnType.ParameterTypes[pi],
+                                effectiveFnType.ParameterTypes[pi]
+                            ) {
                                 same = false
                                 break
                             }
@@ -2180,11 +2230,19 @@ internal partial class ExpressionBinder {
                         agreedTargets.Remove(idx)
                     }
                 } else {
-                    agreedTargets[idx] = (effectiveFnType, inferReturn)
+                    agreedTargets[idx] = (effectiveFnType, candRefKinds, inferReturn)
                 }
             }
         }
         if !matchedAny || agreedTargets.Count == 0 {
+            return
+        }
+        if collectedTargets != nil {
+            for idx in deferredIndices {
+                if !collectedTargets.ContainsKey(idx) && agreedTargets.TryGetValue(idx, out var target) {
+                    collectedTargets[idx] = (target.FnType, target.RefKinds)
+                }
+            }
             return
         }
         for idx in deferredIndices {
@@ -2200,6 +2258,94 @@ internal partial class ExpressionBinder {
                 )
             }
         }
+    }
+
+    private func AreStaticExtensionNonDeferredArgumentsApplicable(
+        targetType TypeSymbol,
+        impl MethodInfo,
+        parameters[]ParameterInfo,
+        ce CallExpressionSyntax,
+        boundArgs[]BoundExpression,
+        deferredIndices List[int32],
+        deferredSet HashSet[int32],
+        groupingArity int32,
+        symTypeArgsArray[]TypeSymbol?,
+        out resolvedSymTypeArgs ImmutableArray[TypeSymbol?]
+    ) bool {
+        resolvedSymTypeArgs = ImmutableArray.CreateRange(symTypeArgsArray)
+        let supplied = [parameters.Length]bool
+        let sourceByParam = [parameters.Length]int32
+        let mappedSymbolicArgs = [parameters.Length]TypeSymbol?
+        for var p = 0; p < sourceByParam.Length; p++ {
+            sourceByParam[p] = -1
+        }
+        for var sourceIndex = 0; sourceIndex < boundArgs.Length; sourceIndex++ {
+            let paramIndex = MapSourceArgumentToParameter(parameters, ce, sourceIndex, offset: 0)
+            if paramIndex < 0 || paramIndex >= parameters.Length || supplied[paramIndex] {
+                return false
+            }
+            supplied[paramIndex] = true
+            sourceByParam[paramIndex] = sourceIndex
+            if !deferredSet.Contains(sourceIndex) {
+                mappedSymbolicArgs[paramIndex] = boundArgs[sourceIndex]?.Type
+            }
+        }
+        for var p = 0; p < parameters.Length; p++ {
+            if !supplied[p] && !parameters[p].IsOptional && !ClrOverloadResolution.IsParamsArrayParameter(
+                parameters[p]
+            ) {
+                return false
+            }
+        }
+        // Infer unresolved own method type parameters from non-lambda arguments so
+        // their constraints and non-lambda parameter types are validated.
+        if impl.IsGenericMethodDefinition && groupingArity < symTypeArgsArray.Length {
+            var anyOwnMissing = false
+            for var i = groupingArity; i < symTypeArgsArray.Length; i++ {
+                if symTypeArgsArray[i] == nil {
+                    anyOwnMissing = true
+                    break
+                }
+            }
+            if anyOwnMissing {
+                let inferredOwn = MemberLookup.InferSymbolicMethodTypeArguments(
+                    impl,
+                    ImmutableArray.Create(mappedSymbolicArgs)
+                )
+                for var i = groupingArity; i < symTypeArgsArray.Length && i < inferredOwn.Length; i++ {
+                    if symTypeArgsArray[i] == nil && inferredOwn[i] != nil {
+                        symTypeArgsArray[i] = inferredOwn[i]
+                    }
+                }
+                resolvedSymTypeArgs = ImmutableArray.CreateRange(symTypeArgsArray)
+            }
+        }
+        if !AreUnresolvedMethodTypeParametersInferableFromDeferredLambdas(
+            impl,
+            symTypeArgsArray,
+            parameters,
+            ce,
+            offset: 0,
+            deferredIndices,
+            startGenericIndex: groupingArity
+        ) ||
+            !AreBoundClrMethodConstraintsSatisfied(nil, impl, symTypeArgsArray, resolvedSymTypeArgs) {
+            return false
+        }
+        for var p = 0; p < parameters.Length; p++ {
+            let sourceIndex = sourceByParam[p]
+            if sourceIndex < 0 || deferredSet.Contains(sourceIndex) {
+                continue
+            }
+            if !AllMethodTypeParametersResolved(parameters[p].ParameterType, impl, symTypeArgsArray) {
+                continue
+            }
+            let expectedParam = MemberLookup.GetClrMethodParameterTypeSymbol(targetType, impl, p, resolvedSymTypeArgs)
+            if !IsNonDeferredClrArgumentApplicable(boundArgs[sourceIndex], parameters[p], expectedParam) {
+                return false
+            }
+        }
+        return true
     }
 
     // Core resolution and lowering helpers.

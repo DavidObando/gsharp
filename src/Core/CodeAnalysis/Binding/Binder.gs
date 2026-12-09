@@ -315,6 +315,17 @@ partial class Binder {
                     () -> Lambdas.BindLambdaExpression(syntax, targetType)
                 )
             },
+            reportExplicitLambdaParameterMismatches: (
+                syntax LambdaExpressionSyntax,
+                boundLiteral BoundFunctionLiteralExpression,
+                targetType FunctionTypeSymbol,
+                targetRefKinds ImmutableArray[RefKind]
+            ) -> Lambdas.TryReportExplicitParameterMismatchesAgainstTarget(
+                syntax,
+                boundLiteral,
+                targetType,
+                targetRefKinds
+            ),
             bindUserTypeStaticCall: (
                 structSym StructSymbol,
                 ce CallExpressionSyntax,

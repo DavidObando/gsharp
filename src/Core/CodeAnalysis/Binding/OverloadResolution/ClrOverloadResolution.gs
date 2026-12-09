@@ -4443,8 +4443,27 @@ internal shared class ClrOverloadResolution {
         lambdaParameterIndices IReadOnlyList[int32]?,
         expectedArities IReadOnlyList[int32]?,
         @NotNullWhen(true) out closedLambdaParameterTypes Dictionary[int32, []Type]?
+    ) bool -> TryInferDeferredLambdaParameterTypes(
+        method,
+        argTypes,
+        lambdaParameterIndices,
+        expectedArities,
+        out closedLambdaParameterTypes,
+        out _
+    )
+
+    func TryInferDeferredLambdaParameterTypes(
+        method MethodInfo?,
+        argTypes IReadOnlyList[Type?]?,
+        lambdaParameterIndices IReadOnlyList[int32]?,
+        expectedArities IReadOnlyList[int32]?,
+        @NotNullWhen(true) out closedLambdaParameterTypes Dictionary[int32, []Type]?,
+        out inferredBounds Dictionary[string, Type]?,
+        symbolicMethodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
+        explicitMethodTypeArguments[]?Type = nil
     ) bool {
         closedLambdaParameterTypes = nil
+        inferredBounds = nil
         if method == nil || argTypes == nil || lambdaParameterIndices == nil || expectedArities == nil {
             return false
         }
@@ -4473,25 +4492,62 @@ internal shared class ClrOverloadResolution {
             return false
         }
         let bounds = Dictionary[string, Type](StringComparer.Ordinal)
-        let collectedBounds = ClrInferenceBounds()
-        for var i = 0; i < argTypes.Count; i++ {
-            let arg Type? = argTypes[i]
-            if arg == nil {
-                continue
-            }
+        var hasExplicitTypeArgs = false
+        if explicitMethodTypeArguments is {} explicitArgs && explicitArgs.Length > 0 {
+            hasExplicitTypeArgs = true
             try {
-                if !UnifyForInference(
-                    parameters[i].ParameterType,
-                    arg,
-                    bounds,
-                    ClrInferenceBoundKind.Lower,
-                    collectedBounds
-                ) {
+                let genericParams = openMethod.GetGenericArguments()
+                if genericParams.Length != explicitArgs.Length {
                     return false
+                }
+                for var g = 0; g < genericParams.Length; g++ {
+                    bounds[genericParams[g].Name] = explicitArgs[g]
                 }
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                 return false
             }
+        } else {
+            let collectedBounds = ClrInferenceBounds()
+            for var i = 0; i < argTypes.Count; i++ {
+                let arg Type? = argTypes[i]
+                if arg == nil {
+                    continue
+                }
+                try {
+                    if !UnifyForInference(
+                        parameters[i].ParameterType,
+                        arg,
+                        bounds,
+                        ClrInferenceBoundKind.Lower,
+                        collectedBounds
+                    ) {
+                        return false
+                    }
+                } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                    return false
+                }
+            }
+        }
+        try {
+            let genericParams = openMethod.GetGenericArguments()
+            let clrTypeArgs = [genericParams.Length]Type
+            for var g = 0; g < genericParams.Length; g++ {
+                clrTypeArgs[g] = if bounds.TryGetValue(genericParams[g].Name, out var boundType) {
+                    boundType
+                } else {
+                    genericParams[g]
+                }
+            }
+            if !SatisfiesGenericConstraints(
+                openMethod,
+                clrTypeArgs,
+                symbolicMethodTypeArguments,
+                allowPartialUnresolvedTypeArgs: !hasExplicitTypeArgs
+            ) {
+                return false
+            }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return false
         }
         let result = Dictionary[int32, []Type]()
         for var k = 0; k < lambdaParameterIndices.Count; k++ {
@@ -4543,6 +4599,7 @@ internal shared class ClrOverloadResolution {
             result[paramIndex] = closedParams
         }
         closedLambdaParameterTypes = result
+        inferredBounds = bounds
         return true
     }
 
@@ -8351,7 +8408,8 @@ internal shared class ClrOverloadResolution {
         openMethod MethodInfo?,
         typeArgs[]?Type,
         typeArgSymbols ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
-        missingArgHierarchy MissingArgHierarchyBox? = nil
+        missingArgHierarchy MissingArgHierarchyBox? = nil,
+        allowPartialUnresolvedTypeArgs bool = false
     ) bool {
         if openMethod == nil || typeArgs == nil {
             return true
@@ -8369,7 +8427,8 @@ internal shared class ClrOverloadResolution {
             out _,
             out _,
             missingArgHierarchy: missingArgHierarchy,
-            constraintOwnerMethod: openMethod
+            constraintOwnerMethod: openMethod,
+            allowPartialUnresolvedTypeArgs: allowPartialUnresolvedTypeArgs
         )
     }
 
@@ -8530,7 +8589,8 @@ internal shared class ClrOverloadResolution {
         out failedConstraint Type?,
         startIndex int32 = 0,
         missingArgHierarchy MissingArgHierarchyBox? = nil,
-        constraintOwnerMethod MethodInfo? = nil
+        constraintOwnerMethod MethodInfo? = nil,
+        allowPartialUnresolvedTypeArgs bool = false
     ) bool {
         failedIndex = -1
         failedConstraint = nil
@@ -8755,6 +8815,25 @@ internal shared class ClrOverloadResolution {
                     // the MakeGenericMethod failure is classified below.
 
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                    continue
+                }
+                if allowPartialUnresolvedTypeArgs &&
+                    constraint is {} openConstraint &&
+                    (openConstraint.IsGenericParameter || openConstraint.ContainsGenericParameters) {
+                    if !SatisfiesPartialOpenGenericConstraint(
+                        param,
+                        c,
+                        rawConstraint,
+                        openConstraint,
+                        typeParams,
+                        typeArgs,
+                        typeArgSymbols,
+                        arg,
+                        argSymbol
+                    ) {
+                        failedConstraint = openConstraint
+                        return false
+                    }
                     continue
                 }
                 let annotatedCandidate = argSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
@@ -10130,6 +10209,302 @@ internal shared class ClrOverloadResolution {
         }
         if sawAny && !hasIncomplete {
             satisfied = false
+            return true
+        }
+        return false
+    }
+
+    private func SatisfiesPartialOpenGenericConstraint(
+        param Type,
+        constraintIndex int32,
+        rawConstraint Type,
+        constraint Type,
+        typeParams[]Type,
+        typeArgs[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?],
+        arg Type,
+        argSymbol TypeSymbol?
+    ) bool {
+        if constraint.IsGenericParameter || !constraint.IsGenericType {
+            return true
+        }
+        if argSymbol != nil {
+            let stripped = PlatformTypeSymbol.StripTopLevel(argSymbol)
+            if stripped is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
+                let metadataRows = ClrSignatureMetadata.Constraints(param)
+                if uint32(constraintIndex) < uint32(metadataRows.Length) &&
+                    !metadataRows[constraintIndex].Flags.IsDefaultOrEmpty &&
+                    metadataRows[constraintIndex].Flags[0] == NullableFlagsBuilder.NotAnnotated {
+                    return false
+                }
+            }
+        }
+        var openTargetDef Type
+        var openTargetParams[]Type
+        var substitutedArgs[]Type
+        try {
+            openTargetDef = constraint.GetGenericTypeDefinition()
+            openTargetParams = openTargetDef.GetGenericArguments()
+            substitutedArgs = constraint.GetGenericArguments()
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
+        if argSymbol == nil ||
+            (
+            !IsErasedForDependentCheck(argSymbol) &&
+                !AnyDependentPositionIsErased(rawConstraint, typeParams, typeArgSymbols)
+        ) {
+            return MatchesPartialOpenClrConstraint(arg, openTargetDef, openTargetParams, substitutedArgs)
+        }
+        let targetConstraintSymbol = TryGetSubstitutedConstraintSymbol(
+            param,
+            constraintIndex,
+            rawConstraint,
+            typeParams,
+            typeArgs,
+            typeArgSymbols
+        )
+        let expectedArgs = if targetConstraintSymbol != nil {
+            GSharp
+                .Core
+                .CodeAnalysis
+                .Binding
+                .Binder
+                .GetClrSlotAlignedArguments(PlatformTypeSymbol.StripTopLevel(targetConstraintSymbol))
+        } else {
+            default(ImmutableArray[TypeSymbol])
+        }
+        return MatchesPartialOpenSymbolicConstraint(
+            argSymbol,
+            openTargetDef,
+            openTargetParams,
+            substitutedArgs,
+            expectedArgs
+        )
+    }
+
+    private func MatchesPartialOpenSymbolicConstraint(
+        candidateSymbol TypeSymbol,
+        openTargetDef Type,
+        openTargetParams[]Type,
+        substitutedArgs[]Type,
+        expectedArgs ImmutableArray[TypeSymbol]
+    ) bool {
+        let unwrapped = UnwrapNullableAndPlatformForProjection(candidateSymbol)
+        let openFullName = openTargetDef.FullName
+        let singleElement TypeSymbol? = switch unwrapped {
+            case slice is SliceTypeSymbol: slice.ElementType
+            case arr is ArrayTypeSymbol: arr.ElementType
+            case seq is SequenceTypeSymbol: seq.ElementType
+            case asyncSeq is AsyncSequenceTypeSymbol: asyncSeq.ElementType
+            default: default(TypeSymbol?)
+        }
+        if singleElement != nil {
+            let matchesInterface = switch unwrapped {
+                case _ is SliceTypeSymbol, _ is ArrayTypeSymbol: IsSzArrayGenericInterfaceName(openFullName)
+                case _ is SequenceTypeSymbol: openFullName == "System.Collections.Generic.IEnumerable`1"
+                case _ is AsyncSequenceTypeSymbol: openFullName == "System.Collections.Generic.IAsyncEnumerable`1"
+                default: false
+            }
+            if substitutedArgs.Length == 1 && matchesInterface {
+                // Defer open element slots to exact final constraint validation.
+                if substitutedArgs[0].IsGenericParameter || substitutedArgs[0].ContainsGenericParameters {
+                    return true
+                }
+                if !expectedArgs.IsDefaultOrEmpty && expectedArgs.Length == 1 {
+                    let variance = if openTargetParams.Length > 0 {
+                        openTargetParams[0].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                    } else {
+                        GenericParameterAttributes.None
+                    }
+                    return IsProjectedConstraintArgumentCompatible(singleElement, expectedArgs[0], variance)
+                }
+                return true
+            }
+            return false
+        }
+        let noAncestors = ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)
+        let completed = List[TypeSymbol]()
+        let stack = Stack[
+            (Current TypeSymbol, Ancestors ImmutableHashSet[Type], Children[]TypeSymbol, NextIndex int32)
+        ]()
+        var hasIncomplete = false
+        let PushIfNeeded = func (candidate TypeSymbol?, ancestors ImmutableHashSet[Type]) {
+            if candidate == nil {
+                return
+            }
+            let candidateDef = TryGetGenericOpenDefinition(candidate) ?? UnwrapNullableAndPlatformForProjection(
+                candidate
+            )?.ClrType
+            if candidateDef != nil && ancestors.Contains(candidateDef) {
+                hasIncomplete = true
+                return
+            }
+            for done in completed {
+                if GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(done, candidate) {
+                    return
+                }
+            }
+            stack.Push((candidate, ancestors, Array.Empty[TypeSymbol](), -1))
+        }
+        let rootSource = if unwrapped is {} nonNullUnwrapped &&
+            (nonNullUnwrapped is MapTypeSymbol or ChannelTypeSymbol) {
+            MemberLookup.GetProjectionReceiverImportedType(nonNullUnwrapped) ?? candidateSymbol
+        } else {
+            candidateSymbol
+        }
+        let roots = EnumerateProjectedRoots(rootSource).ToArray()
+        for var r = roots.Length - 1; r >= 0; r-- {
+            PushIfNeeded(roots[r], noAncestors)
+        }
+        while stack.Count > 0 {
+            let frame = stack.Pop()
+            let current = frame.Current
+            let ancestors = frame.Ancestors
+            let currentOpen = TryGetGenericOpenDefinition(current)
+            let currentDef = currentOpen ?? UnwrapNullableAndPlatformForProjection(current)?.ClrType
+            if frame.NextIndex < 0 {
+                if currentOpen != nil && SameOpenDefinitionName(currentOpen, openTargetDef) {
+                    let actualArgs = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(current)
+                    if actualArgs.IsDefaultOrEmpty || actualArgs.Length != substitutedArgs.Length {
+                        hasIncomplete = true
+                    } else {
+                        var allMatch = true
+                        for var k = 0; k < substitutedArgs.Length; k++ {
+                            // Defer open argument slots to exact final constraint validation.
+                            if substitutedArgs[k].IsGenericParameter || substitutedArgs[k].ContainsGenericParameters {
+                                continue
+                            }
+                            if !expectedArgs.IsDefaultOrEmpty && k < expectedArgs.Length {
+                                let variance = if k < openTargetParams.Length {
+                                    openTargetParams[k].GenericParameterAttributes &
+                                    GenericParameterAttributes.VarianceMask
+                                } else {
+                                    GenericParameterAttributes.None
+                                }
+                                if !IsProjectedConstraintArgumentCompatible(actualArgs[k], expectedArgs[k], variance) {
+                                    allMatch = false
+                                    break
+                                }
+                            }
+                        }
+                        if allMatch {
+                            return true
+                        }
+                    }
+                }
+                var children = Array.Empty[TypeSymbol]()
+                try {
+                    children = MemberLookup.GetClrRelationshipTypeSymbols(current).ToArray()
+                } catch (ex Exception) when IsMetadataLoadFailure(ex) ||
+                    ex is System.IO.InvalidDataException ||
+                    ex is System.IO.IOException ||
+                    ex is BadImageFormatException ||
+                    ex is NotSupportedException {
+                    hasIncomplete = true
+                }
+                if children.Length == 0 &&
+                    !IsErasedForDependentCheck(current) &&
+                    current.ClrType is {} concreteClr &&
+                    !ClrTypeUtilities.AreSame(concreteClr, typeof(object)) &&
+                    MatchesPartialOpenClrConstraint(concreteClr, openTargetDef, openTargetParams, substitutedArgs) {
+                    return true
+                }
+                stack.Push((current, ancestors, children, 0))
+            } else if frame.NextIndex < frame.Children.Length {
+                let child = frame.Children[frame.NextIndex]
+                stack.Push((current, ancestors, frame.Children, frame.NextIndex + 1))
+                let childAncestors = if currentDef != nil {
+                    ancestors.Add(currentDef)
+                } else {
+                    ancestors
+                }
+                PushIfNeeded(child, childAncestors)
+            } else if !hasIncomplete {
+                completed.Add(current)
+            }
+        }
+        return hasIncomplete
+    }
+
+    private func IsSzArrayGenericInterfaceName(openFullName string?) bool -> openFullName ==
+    "System.Collections.Generic.IEnumerable`1" ||
+        openFullName == "System.Collections.Generic.ICollection`1" ||
+        openFullName == "System.Collections.Generic.IList`1" ||
+        openFullName == "System.Collections.Generic.IReadOnlyCollection`1" ||
+        openFullName == "System.Collections.Generic.IReadOnlyList`1"
+
+    private func MatchesPartialOpenClrConstraint(
+        candidate Type,
+        openTargetDef Type,
+        openTargetParams[]Type,
+        substitutedArgs[]Type
+    ) bool {
+        let openDefName = openTargetDef.FullName
+        let MatchesClosedArg = func (actual Type, expected Type, variance GenericParameterAttributes) bool {
+            if variance == GenericParameterAttributes.Covariant && !actual.IsValueType && !expected.IsValueType {
+                return ClrTypeUtilities.IsAssignableByName(expected, actual)
+            }
+            if variance == GenericParameterAttributes.Contravariant && !actual.IsValueType && !expected.IsValueType {
+                return ClrTypeUtilities.IsAssignableByName(actual, expected)
+            }
+            return ClrTypeUtilities.AreSame(expected, actual)
+        }
+        let MatchesCandidate = func (cand Type) bool {
+            if !cand.IsGenericType ||
+                !MatchesOpenDefinition(cand.GetGenericTypeDefinition(), openTargetDef, openDefName) {
+                return false
+            }
+            let candArgs = cand.GetGenericArguments()
+            if candArgs.Length != substitutedArgs.Length {
+                return false
+            }
+            for var k = 0; k < substitutedArgs.Length; k++ {
+                // Defer open argument slots to exact final constraint validation.
+                if substitutedArgs[k].IsGenericParameter || substitutedArgs[k].ContainsGenericParameters {
+                    continue
+                }
+                let variance = if k < openTargetParams.Length {
+                    openTargetParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                } else {
+                    GenericParameterAttributes.None
+                }
+                if !MatchesClosedArg(candArgs[k], substitutedArgs[k], variance) {
+                    return false
+                }
+            }
+            return true
+        }
+        try {
+            if candidate.IsSZArray &&
+                substitutedArgs.Length == 1 &&
+                IsSzArrayGenericInterfaceName(openDefName) &&
+                candidate.GetElementType() is {} elemType {
+                if substitutedArgs[0].IsGenericParameter || substitutedArgs[0].ContainsGenericParameters {
+                    return true
+                }
+                let elemVariance = if elemType.IsValueType {
+                    GenericParameterAttributes.None
+                } else {
+                    GenericParameterAttributes.Covariant
+                }
+                if MatchesClosedArg(elemType, substitutedArgs[0], elemVariance) {
+                    return true
+                }
+            }
+            var current Type? = candidate
+            while current != nil {
+                if MatchesCandidate(current) {
+                    return true
+                }
+                current = ClrTypeUtilities.SafeGetBaseType(current)
+            }
+            for iface in ClrTypeUtilities.SafeGetInterfaces(candidate) {
+                if MatchesCandidate(iface) {
+                    return true
+                }
+            }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return true
         }
         return false

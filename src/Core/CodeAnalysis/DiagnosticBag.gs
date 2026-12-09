@@ -437,6 +437,49 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         }
     }
 
+    /// Issue #6405: whether an unsuppressed GS0159 at [`callLocation`](paramref)
+    /// was added since [`startCount`](paramref) and is not already hidden by a
+    /// marked lambda parameter mismatch in the bag.
+    internal func HasUnexplainedUnableToFindFunctionSince(startCount int32, callLocation TextLocation) bool {
+        let start = Math.Clamp(startCount, 0, diagnostics.Count)
+        var found Diagnostic? = nil
+        for var i = start; i < diagnostics.Count; i++ {
+            let diagnostic = diagnostics[i]
+            if !cascadeSuppressed.Contains(diagnostic) && !reboundSuppressed.Contains(diagnostic) &&
+                diagnostic.Id == DiagnosticDescriptors.UnableToFindFunction.Id &&
+                object.ReferenceEquals(diagnostic.Location.Text, callLocation.Text) &&
+                diagnostic.Location.Span.Start == callLocation.Span.Start &&
+                diagnostic.Location.Span.Length == callLocation.Span.Length {
+                found = diagnostic
+                break
+            }
+        }
+        if found == nil {
+            return false
+        }
+        var mismatches List[Diagnostic]? = nil
+        for diagnostic in diagnostics {
+            if !cascadeSuppressed.Contains(diagnostic) && !reboundSuppressed.Contains(diagnostic) &&
+                diagnostic.Severity == DiagnosticSeverity.Error &&
+                LambdaParameterMismatches.TryGetValue(diagnostic, out _) {
+                mismatches ??= List[Diagnostic]()
+                mismatches.Add(diagnostic)
+            }
+        }
+        return mismatches == nil || !IsArgumentCascade(found, mismatches)
+    }
+
+    /// Issue #6405: whether [`diagnostic`](paramref) was marked as a lambda
+    /// parameter mismatch owned by [`callLocation`](paramref).
+    internal func IsLambdaParameterMismatchForCall(diagnostic Diagnostic, callLocation TextLocation) bool {
+        if !LambdaParameterMismatches.TryGetValue(diagnostic, out var marked) {
+            return false
+        }
+        return marked is TextLocation call && object.ReferenceEquals(call.Text, callLocation.Text) &&
+            call.Span.Start == callLocation.Span.Start &&
+            call.Span.Length == callLocation.Span.Length
+    }
+
     /// Issue #6396: whether [`candidate`](paramref) is a GS0159 that only
     /// repeats an explicitly typed lambda parameter mismatch in the same call.
     /// A call reports GS0159 at the call syntax when no candidate takes its
