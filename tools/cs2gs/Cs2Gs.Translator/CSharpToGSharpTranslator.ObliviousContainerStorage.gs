@@ -4589,7 +4589,9 @@ partial class CSharpToGSharpTranslator {
             result ExpressionSyntax,
             model SemanticModel
         ) ObliviousPositionSet? {
-            if model.Compilation is not CSharpCompilation csharp {
+            if model.Compilation is not CSharpCompilation csharp || model.GetNullableContext(result.SpanStart).HasFlag(
+                NullableContext.AnnotationsEnabled
+            ) {
                 return nil
             }
             let seeded = ObliviousPositionSet()
@@ -4663,6 +4665,16 @@ partial class CSharpToGSharpTranslator {
                     }
                     return
                 }
+            }
+            if unwrapped is CastExpressionSyntax castExpr &&
+                model
+                .GetTypeInfo(castExpr)
+                .Type
+                ?.NullableAnnotation != Microsoft
+                .CodeAnalysis
+                .NullableAnnotation
+                .Annotated {
+                return
             }
             if this.ExpressionMayBeNullAtTopLevel(unwrapped, model, allowAmbientNullability: true) &&
                 this.LambdaResultFeedsNullFilteringInvocation(
