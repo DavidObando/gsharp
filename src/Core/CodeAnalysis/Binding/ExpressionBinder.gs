@@ -2085,20 +2085,18 @@ internal partial class ExpressionBinder {
                 } else {
                     // ADR-0225 D3 (#6452): a leading-dot member access can follow a type, namespace, or
                     // alias receiver that ends at the last source token before the cut.
-                    let pushed = Diagnostics.PushPremiseIf(
-                        CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax),
-                        PrefixPremise.RestOfStatement
+                    let pushed = Diagnostics.PushStandaloneTypeReceiverContinuationIf(
+                        CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax)
                     )
                     Diagnostics.ReportUndefinedVariable(syntax.IdentifierToken.Location, name, $scope, this.function)
-                    Diagnostics.PopPremiseIf(pushed)
+                    Diagnostics.PopStandaloneTypeReceiverContinuationIf(pushed)
                 }
             } else if !($scope.TryLookupSymbol(name) is VariableSymbol) {
-                let pushed = Diagnostics.PushPremiseIf(
-                    CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax),
-                    PrefixPremise.RestOfStatement
+                let pushed = Diagnostics.PushStandaloneTypeReceiverContinuationIf(
+                    CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax)
                 )
                 Diagnostics.ReportNotAVariable(syntax.IdentifierToken.Location, name)
-                Diagnostics.PopPremiseIf(pushed)
+                Diagnostics.PopStandaloneTypeReceiverContinuationIf(pushed)
             }
             // Issue #721 / ADR-0081: when the unresolved identifier is the
             // literal text `null` and no symbol named `null` exists in scope,

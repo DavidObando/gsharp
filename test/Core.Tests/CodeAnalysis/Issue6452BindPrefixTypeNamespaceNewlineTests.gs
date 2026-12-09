@@ -1005,7 +1005,206 @@ public class C {
         Assert.NotEqual("rest-of-statement", nothingDiag.Reason)
     }
 
+    @Fact
+    func AmbiguousImportedTypeReceiver_StaysFinalAfterNewline() {
+        let directory = CreateEmptyTestDirectory()
+        try {
+            let libAPath = Path.Combine(directory, "alib.dll")
+            let libBPath = Path.Combine(directory, "blib.dll")
+            EmitSimpleLibrary(libAPath, "alib", `package A
+
+public class Outer {
+    public shared class Inner {
+        public func Read() int32 {
+            return 1
+        }
+    }
+}
+`)
+            EmitSimpleLibrary(libBPath, "blib", `package B
+
+public class Outer {
+}
+`)
+            using let resolver = ReferenceResolver.WithReferences([]string{libAPath, libBPath})
+            const source = `package consumer
+
+import A
+import B
+
+public class C {
+    func M() int32 {
+        let x = Outer.Inner
+/*CUT*/            .Read()
+        return x
+    }
+}
+`
+            let cut = source.IndexOf("/*CUT*/", StringComparison.Ordinal)
+            Assert.True(cut >= 0)
+            let cleanSource = source.Replace("/*CUT*/", string.Empty)
+            for remainder in[]PrefixRemainder{PrefixRemainder.KeepDeclarations, PrefixRemainder.Nothing} {
+                let tree = SyntaxTree.Parse(SourceText.From(cleanSource, "repro.gs"))
+                let compilation = Compilation(resolver, tree){IsLibrary = true}
+                let result = compilation.BindPrefix(tree, cut, PrefixBindOptions(remainder, includeScope: false))
+                let gs0547 = AssertSingleDiagnostic(result, "GS0547")
+                if remainder == PrefixRemainder.KeepDeclarations {
+                    Assert.Equal(DiagnosticFinality.Final, gs0547.Finality)
+                    Assert.Equal(string.Empty, gs0547.Reason)
+                } else {
+                    Assert.NotEqual("rest-of-statement", gs0547.Reason)
+                }
+            }
+        } finally {
+            if Directory.Exists(directory) {
+                Directory.Delete(directory, recursive: true)
+            }
+        }
+    }
+
+    @Fact
+    func SourceGenericOuterWithNestedEnum_AfterNewline_IsFutureDependentRestOfStatement() {
+        const source = `package Repro
+
+public class Outer[T] {
+    public enum Color {
+        Green
+    }
+}
+
+public class C {
+    func M() Outer[int32].Color {
+        let c = Outer[int32].Color
+            .Green
+        return c
+    }
+}
+`
+        AssertCompleteHasNoDiagnostics(source)
+        for marker in[]string{"let c = Outer[int32].Color", "let c = Outer[int32].Color\n"} {
+            for remainder in[]PrefixRemainder{PrefixRemainder.KeepDeclarations, PrefixRemainder.Nothing} {
+                let result = BindAfterMarker(source, marker, remainder)
+                let receiverErrors = result
+                    .Diagnostics
+                    .Where((d ClassifiedDiagnostic) -> d.Diagnostic.Id != "GS0100")
+                    .ToList()
+                Assert.NotEmpty(receiverErrors)
+                Assert.All(
+                    receiverErrors,
+                    (d ClassifiedDiagnostic) -> {
+                        Assert.Equal(DiagnosticFinality.FutureDependent, d.Finality)
+                        Assert.Equal("rest-of-statement", d.Reason)
+                    }
+                )
+                Assert.DoesNotContain(
+                    result.Diagnostics,
+                    (d ClassifiedDiagnostic) -> d.Finality == DiagnosticFinality.Final
+                )
+            }
+        }
+    }
+
+    @Fact
+    func InvalidInterfaceGenericConstraint_StaysFinalAfterNewline() {
+        let cases = [](Name string, Source string){("unqualified-interface-invalid-constraint", `package Repro
+
+public interface Bad[T struct] {
+}
+
+public class C {
+    func M() {
+        let a = Bad[string]
+/*CUT*/
+    }
+}
+`), ("package-qualified-interface-invalid-constraint", `package Repro
+
+public interface Bad[T struct] {
+}
+
+public class C {
+    func M() {
+        let a = Repro.Bad[string]
+/*CUT*/
+    }
+}
+`)}
+        for testCase in cases {
+            let keepResult = BindAtCut(testCase.Source, PrefixRemainder.KeepDeclarations)
+            let keepFinal = keepResult
+                .Diagnostics
+                .Where((d ClassifiedDiagnostic) -> d.Finality == DiagnosticFinality.Final)
+                .ToList()
+            Assert.True(
+                keepFinal.Count > 0,
+                "${testCase.Name} (KeepDeclarations): expected Final diagnostic, got ${string.Join("; ", keepResult.Diagnostics)}"
+            )
+            let nothingResult = BindAtCut(testCase.Source, PrefixRemainder.Nothing)
+            Assert.DoesNotContain(
+                nothingResult.Diagnostics,
+                (d ClassifiedDiagnostic) -> d.Reason == "rest-of-statement"
+            )
+        }
+    }
+
+    @Fact
+    func ObsoleteTypeArgumentWarning_StaysFinalWhileStandaloneReceiverErrorIsRestOfStatement() {
+        const source = `package Repro
+
+import System
+
+@Obsolete("old")
+public class OldArg {
+}
+
+public class Outer[T] {
+    public shared class Inner {
+        public func Read() int32 {
+            return 1
+        }
+    }
+}
+
+public class C {
+    func M() int32 {
+        let a = Outer[OldArg].Inner
+/*CUT*/            .Read()
+        return a
+    }
+}
+`
+        for remainder in[]PrefixRemainder{PrefixRemainder.KeepDeclarations, PrefixRemainder.Nothing} {
+            let result = BindAtCut(source, remainder)
+            let obsolete = AssertSingleDiagnostic(result, "GS0204")
+            if remainder == PrefixRemainder.KeepDeclarations {
+                Assert.Equal(DiagnosticFinality.Final, obsolete.Finality)
+                Assert.Equal(string.Empty, obsolete.Reason)
+            } else {
+                Assert.NotEqual("rest-of-statement", obsolete.Reason)
+            }
+            let receiverErrors = result
+                .Diagnostics
+                .Where((d ClassifiedDiagnostic) -> d.Diagnostic.IsError && d.Diagnostic.Id != "GS0100")
+                .ToList()
+            Assert.NotEmpty(receiverErrors)
+            Assert.All(
+                receiverErrors,
+                (d ClassifiedDiagnostic) -> {
+                    Assert.Equal(DiagnosticFinality.FutureDependent, d.Finality)
+                    Assert.Equal("rest-of-statement", d.Reason)
+                }
+            )
+        }
+    }
+
     shared {
+        private func EmitSimpleLibrary(outputPath string, assemblyName string, source string) {
+            let compilation = Compilation(SyntaxTree.Parse(SourceText.From(source))){IsLibrary = true}
+            using let output = File.Create(outputPath)
+            let result = compilation.Emit(output, pdbStream: nil, refStream: nil, assemblyName: assemblyName)
+            Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics))
+        }
+
         private func EmitImportedGenericNestedLibrary(outputPath string) {
             let compilation = Compilation(SyntaxTree.Parse(SourceText.From(`package glib
 

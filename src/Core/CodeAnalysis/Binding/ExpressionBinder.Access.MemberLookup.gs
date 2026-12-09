@@ -2430,9 +2430,8 @@ internal partial class ExpressionBinder {
         }
         // ADR-0225 D3 (#6452): a leading-dot member access can follow a constructed generic type
         // receiver (`Box[int32]\n.Default`) that ends at the last source token before the cut.
-        let pushed = Diagnostics.PushPremiseIf(
-            CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax),
-            PrefixPremise.RestOfStatement
+        let pushed = Diagnostics.PushStandaloneTypeReceiverContinuationIf(
+            CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax)
         )
         try {
             let previousAllowedFixedBuffer = binderCtx.AllowedMovableFixedBufferSyntax
@@ -2455,7 +2454,7 @@ internal partial class ExpressionBinder {
             }
             return BindIndexAgainstTarget(target, syntax.Index, syntax.Target.Location)
         } finally {
-            Diagnostics.PopPremiseIf(pushed)
+            Diagnostics.PopStandaloneTypeReceiverContinuationIf(pushed)
         }
     }
 

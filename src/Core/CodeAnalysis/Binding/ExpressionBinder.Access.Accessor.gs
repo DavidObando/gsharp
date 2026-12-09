@@ -37,14 +37,13 @@ internal partial class ExpressionBinder {
         }
         // ADR-0225 D3 (#6452): a leading-dot member access can follow a qualified type or namespace
         // receiver that ends at the last source token before the cut.
-        let pushed = Diagnostics.PushPremiseIf(
-            CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax),
-            PrefixPremise.RestOfStatement
+        let pushed = Diagnostics.PushStandaloneTypeReceiverContinuationIf(
+            CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax)
         )
         try {
             return BindAccessorExpressionCore(syntax)
         } finally {
-            Diagnostics.PopPremiseIf(pushed)
+            Diagnostics.PopStandaloneTypeReceiverContinuationIf(pushed)
         }
     }
 
@@ -1301,6 +1300,19 @@ internal partial class ExpressionBinder {
                 }
                 return true
             }
+            case nestedEnum is EnumSymbol {
+                let enumDef = nestedEnum.Definition ?? nestedEnum
+                nestedType = if !enclosingArgs.IsDefaultOrEmpty {
+                    EnumSymbol.ConstructNested(enumDef, enclosingArgs)
+                } else {
+                    enumDef
+                }
+                if binderCtx.HasUnclosedEnclosingTypeParameters(nestedType, getCurrentFunction()) {
+                    nestedType = nil
+                    return false
+                }
+                return true
+            }
             default {
                 nestedType = definitions[segments.Count - 1]
                 if binderCtx.HasUnclosedEnclosingTypeParameters(nestedType, getCurrentFunction()) {
@@ -2097,7 +2109,10 @@ internal partial class ExpressionBinder {
                         IsSourceTypeChainAccessibleForContinuation(
                         cast[TypeSymbol?](constructedStruct) ?? constructedInterface
                     ) &&
-                        AreSourceTypeConstraintsSatisfied(constructedStruct, index.Location)
+                        AreSourceTypeConstraintsSatisfied(
+                        cast[TypeSymbol?](constructedStruct) ?? constructedInterface,
+                        index.Location
+                    )
                 ) ||
                     ProbeReceiverWithoutErrors(
                     () -> TryResolveUserNestedTypeExpression(index, out var nestedIndexType, out _) &&
@@ -2116,7 +2131,10 @@ internal partial class ExpressionBinder {
                         IsSourceTypeChainAccessibleForContinuation(
                         cast[TypeSymbol?](constructedStruct) ?? constructedInterface
                     ) &&
-                        AreSourceTypeConstraintsSatisfied(constructedStruct, generic.Location)
+                        AreSourceTypeConstraintsSatisfied(
+                        cast[TypeSymbol?](constructedStruct) ?? constructedInterface,
+                        generic.Location
+                    )
                 )
             }
             default {
@@ -2145,16 +2163,20 @@ internal partial class ExpressionBinder {
             preferredArity: -1,
             getCurrentFunction(),
             out var sourceType,
-            out _
+            out var sourceAmbiguous
         ) &&
+            !sourceAmbiguous &&
             IsSourceTypeChainAccessibleForContinuation(sourceType) {
             return true
         }
         if $scope.TryLookupImport(name, out _) {
             return true
         }
-        if $scope.TryLookupImportedClass(name, declaration: nil, out _) ||
-            ($scope.References != nil && $scope.HasImportedTypeName(name)) {
+        let foundImported = $scope.TryLookupImportedClass(name, declaration: nil, out _, out var importedAmbiguity)
+        if importedAmbiguity != nil {
+            return false
+        }
+        if foundImported || ($scope.References != nil && $scope.HasImportedTypeName(name)) {
             return true
         }
         if binderCtx.CurrentTypeParameters != nil && binderCtx.CurrentTypeParameters!!.ContainsKey(name) {
@@ -2207,7 +2229,8 @@ internal partial class ExpressionBinder {
             if CanContinueQualifiedClrOrPackagePath(head, accessor.RightPart) {
                 return true
             }
-            if $scope.TryLookupImportedClass(head, declaration: nil, out var importedHead) &&
+            if $scope.TryLookupImportedClass(head, declaration: nil, out var importedHead, out var headAmbiguity) &&
+                headAmbiguity == nil &&
                 importedHead is {} resolvedImportedHead &&
                 ProbeReceiverWithoutErrors(
                 () -> TryResolveNestedTypeFromAccessorLeft(resolvedImportedHead, accessor.RightPart, out _, out _)
@@ -2252,7 +2275,10 @@ internal partial class ExpressionBinder {
                     IsSourceTypeChainAccessibleForContinuation(
                     cast[TypeSymbol?](constructedStruct) ?? constructedInterface
                 ) &&
-                    AreSourceTypeConstraintsSatisfied(constructedStruct, remainder.Location)
+                    AreSourceTypeConstraintsSatisfied(
+                    cast[TypeSymbol?](constructedStruct) ?? constructedInterface,
+                    remainder.Location
+                )
             ) {
                 return true
             }
@@ -2372,6 +2398,15 @@ internal partial class ExpressionBinder {
     }
 
     private func AreSourceTypeConstraintsSatisfied(type TypeSymbol?, location TextLocation) bool {
+        if type is InterfaceSymbol iface {
+            let ifaceDef = iface.Definition ?? iface
+            return !CheckNestedInterfaceConstraints(
+                ifaceDef,
+                iface.EnclosingTypeArguments,
+                iface.TypeArguments,
+                location
+            )
+        }
         if type is not StructSymbol s {
             return true
         }

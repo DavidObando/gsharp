@@ -1269,12 +1269,11 @@ internal partial class ExpressionBinder {
     private func BindGenericNameExpression(syntax GenericNameExpressionSyntax) BoundExpression {
         // ADR-0225 D3 (#6452): a leading-dot member access can follow a constructed generic type
         // receiver that ends at the last source token before the cut.
-        let pushed = Diagnostics.PushPremiseIf(
-            CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax),
-            PrefixPremise.RestOfStatement
+        let pushed = Diagnostics.PushStandaloneTypeReceiverContinuationIf(
+            CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax)
         )
         Diagnostics.ReportExpressionMustHaveValue(syntax.Location)
-        Diagnostics.PopPremiseIf(pushed)
+        Diagnostics.PopStandaloneTypeReceiverContinuationIf(pushed)
         return BoundErrorExpression(nil)
     }
 }
