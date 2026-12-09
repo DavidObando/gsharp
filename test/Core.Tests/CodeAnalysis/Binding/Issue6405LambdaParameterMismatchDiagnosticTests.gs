@@ -2910,6 +2910,67 @@ func Main() {
         }
     }
 
+    @Fact
+    func StaticExtension_OrdinaryInference_ConcreteDelegateConstraintUsesRuntimeEquivalentIdentity() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R29StaticExtDelegateIdentity6405 {
+    public sealed class Box<T> { }
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static int Pick<R>(R extra, Func<string, int> f) where R : T => 0;
+            public static int Pick<R>(R extra, Func<int, int> f) => 1;
+
+            public static int PickOnlyConstrained<R>(R extra, Func<T, bool> f) where R : T => 2;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r29-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R29StaticExtDelegateIdentity6405",
+                csSource
+            )
+            const gsSource = `import System
+import R29StaticExtDelegateIdentity6405
+
+class Item { }
+
+func Main() {
+    let f Func[int32, int32] = (x int32) -> 1
+    let p Predicate[int32] = (x int32) -> true
+    let a = Box[Func[int32, int64]].Pick(f, y -> y + 1)
+    let b = Box[Func[int32, int64]].Pick((x int32) -> 1, y -> y + 1)
+    let c = Box[Func[string?, int64]].Pick((x string?) -> 1, y -> y + 1)
+    let d = Box[Func[Item?, int64]].Pick((x Item) -> 1, y -> y + 1)
+    let e = Box[Func[string?, bool]].PickOnlyConstrained((x string) -> true, y -> y(nil))
+    let g = Box[Func[Item?, bool]].PickOnlyConstrained((x Item) -> true, y -> y(nil))
+    let h = Box[Func[int64, bool]].Pick((x int32) -> true, y -> y + 1)
+    let k = Box[Func[int32, bool]].Pick(p, y -> y + 1)
+}
+`
+            let (errors, _, _) = BindWithModel(
+                gsSource,
+                "issue6405_r29_static_ext_delegate_identity.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(errors)
+        } finally {
+            try {
+                Directory.Delete(dir, true)
+            } catch (Exception) { }
+        }
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],

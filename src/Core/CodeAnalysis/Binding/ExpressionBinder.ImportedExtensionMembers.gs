@@ -2066,6 +2066,7 @@ internal partial class ExpressionBinder {
             int32,
             (FnType FunctionTypeSymbol, RefKinds ImmutableArray[RefKind], InferReturn bool)
         ]()
+        var speculativeNaturalTypes Dictionary[int32, TypeSymbol?]? = nil
         let conflicted = HashSet[int32]()
         var matchedAny = false
         for candidate in rawCandidates {
@@ -2185,31 +2186,64 @@ internal partial class ExpressionBinder {
                         }
                     }
                 } else {
-                    let knownSiblingDelegate TypeSymbol? = if boundArgs[idx].Type is FunctionTypeSymbol {
-                        boundArgs[idx].Type
+                    let argType = boundArgs[idx].Type
+                    let knownSiblingDelegate TypeSymbol? = if argType is FunctionTypeSymbol ||
+                        argType is DelegateTypeSymbol ||
+                        ClrTypeUtilities.IsDelegateType(argType.StripToBareShape().ClrType) {
+                        argType
                     } else {
                         nil
                     }
                     var explicitParamTypes = default(ImmutableArray[TypeSymbol?])
+                    var allParamsExplicit = true
                     if knownSiblingDelegate == nil && lambdaSyntax.Parameters.Count > 0 {
                         let diagMark = Diagnostics.Count
                         let builder = ImmutableArray.CreateBuilder[TypeSymbol?](lambdaSyntax.Parameters.Count)
                         for var k = 0; k < lambdaSyntax.Parameters.Count; k++ {
                             if lambdaSyntax.Parameters[k].Type is {} paramTypeClause {
-                                builder.Add(bindTypeClause(paramTypeClause))
+                                let paramType = bindTypeClause(paramTypeClause)
+                                builder.Add(paramType)
+                                if paramType == TypeSymbol.Error {
+                                    allParamsExplicit = false
+                                }
                             } else {
                                 builder.Add(nil)
+                                allParamsExplicit = false
                             }
                         }
                         Diagnostics.TruncateTo(diagMark)
                         explicitParamTypes = builder.MoveToImmutable()
+                    }
+                    let resolveNatural(() -> TypeSymbol?)? = if knownSiblingDelegate == nil && allParamsExplicit {
+                        () -> {
+                            let cache = speculativeNaturalTypes ?? Dictionary[int32, TypeSymbol?]()
+                            speculativeNaturalTypes = cache
+                            if cache.TryGetValue(idx, out var cachedNatural) {
+                                return cachedNatural
+                            }
+                            let diagMark = Diagnostics.Count
+                            let specBound = lambdas.BindLambdaExpression(lambdaSyntax)
+                            let natural TypeSymbol? = if !Diagnostics.HasErrorSince(diagMark) &&
+                                specBound is not BoundErrorExpression &&
+                                specBound.Type != TypeSymbol.Error {
+                                specBound.Type
+                            } else {
+                                nil
+                            }
+                            Diagnostics.TruncateTo(diagMark)
+                            cache[idx] = natural
+                            return natural
+                        }
+                    } else {
+                        nil
                     }
                     if !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(
                         unwrappedSlot,
                         symTypeArgs,
                         knownDelegateType: knownSiblingDelegate,
                         deferredLambdaParameterCount: lambdaSyntax.Parameters.Count,
-                        deferredLambdaExplicitParameterTypes: explicitParamTypes
+                        deferredLambdaExplicitParameterTypes: explicitParamTypes,
+                        resolveDeferredNaturalDelegateType: resolveNatural
                     ) {
                         allDeferredShapesValid = false
                         break
@@ -2218,7 +2252,11 @@ internal partial class ExpressionBinder {
             }
             if allDeferredShapesValid && collectedTargets == nil {
                 for var srcIdx = 0; srcIdx < boundArgs.Length; srcIdx++ {
-                    if deferredSet.Contains(srcIdx) || !(boundArgs[srcIdx].Type is FunctionTypeSymbol) {
+                    let siblingType = boundArgs[srcIdx].Type
+                    let isDelegateSibling = siblingType is FunctionTypeSymbol ||
+                        siblingType is DelegateTypeSymbol ||
+                        ClrTypeUtilities.IsDelegateType(siblingType.StripToBareShape().ClrType)
+                    if deferredSet.Contains(srcIdx) || !isDelegateSibling {
                         continue
                     }
                     let paramIndex = MapSourceArgumentToParameter(parameters, ce, srcIdx, offset: 0)
@@ -2230,7 +2268,7 @@ internal partial class ExpressionBinder {
                         !ClrOverloadResolution.CanDelegateSatisfyGenericParameterConstraints(
                         slotType,
                         symTypeArgs,
-                        knownDelegateType: boundArgs[srcIdx].Type
+                        knownDelegateType: siblingType
                     ) {
                         allDeferredShapesValid = false
                         break

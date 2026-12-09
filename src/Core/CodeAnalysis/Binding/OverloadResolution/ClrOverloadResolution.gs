@@ -4452,12 +4452,122 @@ internal shared class ClrOverloadResolution {
         out _
     )
 
+    private func IsFuncOrActionDelegateSymbol(type TypeSymbol) bool {
+        if type is FunctionTypeSymbol {
+            return true
+        }
+        if type.ClrType is not{} clr {
+            return false
+        }
+        let def = if clr.IsGenericType && !clr.IsGenericTypeDefinition {
+            clr.GetGenericTypeDefinition()
+        } else {
+            clr
+        }
+        return def.Namespace == "System" &&
+            (
+            def.Name == "Action" || def.Name.StartsWith("Action`", StringComparison.Ordinal) || def.Name.StartsWith(
+                "Func`",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
+    private func DoesDelegateSatisfyConcreteDelegateConstraint(
+        boundSym TypeSymbol,
+        knownDelegateType TypeSymbol?,
+        deferredLambdaParameterCount int32,
+        deferredLambdaExplicitParameterTypes ImmutableArray[TypeSymbol?],
+        resolveDeferredNaturalDelegateType(() -> TypeSymbol?)?
+    ) bool {
+        if boundSym.ClrType is {} boundClr &&
+            (
+            ClrTypeUtilities.AreSame(boundClr, typeof(Delegate)) || ClrTypeUtilities.AreSame(
+                boundClr,
+                typeof(MulticastDelegate)
+            )
+        ) {
+            return true
+        }
+        if knownDelegateType != nil {
+            let strippedKnown = knownDelegateType.StripToBareShape()
+            if strippedKnown is not FunctionTypeSymbol knownFn {
+                return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(strippedKnown, boundSym)
+            }
+            if !IsFuncOrActionDelegateSymbol(boundSym) || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
+                boundSym,
+                out var boundFn
+            ) ||
+                boundFn == nil {
+                return false
+            }
+            if knownFn.ParameterTypes.Length != boundFn.ParameterTypes.Length {
+                return false
+            }
+            for var k = 0; k < boundFn.ParameterTypes.Length; k++ {
+                if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                    boundFn.ParameterTypes[k],
+                    knownFn.ParameterTypes[k]
+                ) {
+                    return false
+                }
+            }
+            return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(boundFn.ReturnType, knownFn.ReturnType)
+        }
+        if deferredLambdaParameterCount >= 0 {
+            if !IsFuncOrActionDelegateSymbol(boundSym) || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
+                boundSym,
+                out var boundFn
+            ) ||
+                boundFn == nil {
+                return false
+            }
+            if boundFn.ParameterTypes.Length != deferredLambdaParameterCount {
+                return false
+            }
+            var allExplicit = deferredLambdaParameterCount == 0 ||
+                (
+                !deferredLambdaExplicitParameterTypes.IsDefault &&
+                    deferredLambdaExplicitParameterTypes.Length == deferredLambdaParameterCount
+            )
+            if !deferredLambdaExplicitParameterTypes.IsDefault {
+                for var k = 0; k < deferredLambdaExplicitParameterTypes.Length &&
+                    k < boundFn.ParameterTypes.Length; k++ {
+                    if deferredLambdaExplicitParameterTypes[k] is {} explicitParam {
+                        if explicitParam == TypeSymbol.Error {
+                            allExplicit = false
+                            continue
+                        }
+                        if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                            boundFn.ParameterTypes[k],
+                            explicitParam
+                        ) {
+                            return false
+                        }
+                    } else {
+                        allExplicit = false
+                    }
+                }
+            }
+            if allExplicit && resolveDeferredNaturalDelegateType != nil {
+                if resolveDeferredNaturalDelegateType()?.StripToBareShape() is FunctionTypeSymbol naturalFn {
+                    return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                        boundFn.ReturnType,
+                        naturalFn.ReturnType
+                    )
+                }
+            }
+        }
+        return true
+    }
+
     internal func CanDelegateSatisfyGenericParameterConstraints(
         tp Type,
         methodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
         knownDelegateType TypeSymbol? = nil,
         deferredLambdaParameterCount int32 = -1,
-        deferredLambdaExplicitParameterTypes ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
+        deferredLambdaExplicitParameterTypes ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
+        resolveDeferredNaturalDelegateType(() -> TypeSymbol?)? = nil
     ) bool {
         if !tp.IsGenericParameter {
             return false
@@ -4484,27 +4594,14 @@ internal shared class ClrOverloadResolution {
                             if stripped is FunctionTypeSymbol ||
                                 stripped is DelegateTypeSymbol ||
                                 ClrTypeUtilities.IsDelegateType(stripped.ClrType) {
-                                if knownDelegateType != nil {
-                                    if !Conversion.Classify(knownDelegateType, stripped).IsImplicit {
-                                        return false
-                                    }
-                                } else if deferredLambdaParameterCount >= 0 &&
-                                    MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(stripped, out var boundFn) &&
-                                    boundFn != nil {
-                                    if boundFn.ParameterTypes.Length != deferredLambdaParameterCount {
-                                        return false
-                                    }
-                                    if !deferredLambdaExplicitParameterTypes.IsDefault {
-                                        for var k = 0; k < deferredLambdaExplicitParameterTypes.Length &&
-                                            k < boundFn.ParameterTypes.Length; k++ {
-                                            if deferredLambdaExplicitParameterTypes[k] is {} explicitParam &&
-                                                explicitParam != TypeSymbol.Error &&
-                                                !Conversion.Classify(boundFn.ParameterTypes[k], explicitParam)
-                                                .IsImplicit {
-                                                return false
-                                            }
-                                        }
-                                    }
+                                if !DoesDelegateSatisfyConcreteDelegateConstraint(
+                                    stripped,
+                                    knownDelegateType,
+                                    deferredLambdaParameterCount,
+                                    deferredLambdaExplicitParameterTypes,
+                                    resolveDeferredNaturalDelegateType
+                                ) {
+                                    return false
                                 }
                                 continue
                             }
