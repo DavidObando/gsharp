@@ -6467,6 +6467,257 @@ func Main() { }
         }
     }
 
+    @Fact
+    func Issue6388_R18_CompoundOptionalClr_InFormattable_DerivedInVsBaseByVal_InterpLambda_NullHide_AndCompoundInSource_ExecuteAndVerify() {
+        let dir = CreateWorkDir("r18_polish_exec")
+        try {
+            let libSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR18Exec;
+
+public sealed class IdKey18
+{
+    public readonly int Id;
+    public IdKey18(int id) { Id = id; }
+    public static int Conversions;
+    public static implicit operator IdKey18(int raw)
+    {
+        Conversions++;
+        return new IdKey18(raw);
+    }
+}
+
+public sealed class OptKeyBox18
+{
+    private readonly Dictionary<IdKey18, int> _map = new(ReferenceEqualityComparer.Instance);
+    public int this[IdKey18 key, int tag = 7]
+    {
+        get => _map.TryGetValue(key, out var v) ? v + tag : tag;
+        set => _map[key] = value - tag;
+    }
+}
+
+public sealed class InFmtBox18
+{
+    private readonly Dictionary<string, int> _map = new();
+    public int this[in FormattableString key]
+    {
+        get => _map.TryGetValue(key.Format + ":" + key.ArgumentCount, out var v) ? v : 10;
+        set => _map[key.Format + ":" + key.ArgumentCount] = value;
+    }
+}
+
+public class BaseValIdx18
+{
+    public int this[Index i] => 100 + i.Value;
+    public int this[Range r] => 200 + r.Start.Value;
+}
+
+public class DerivedInIdx18 : BaseValIdx18
+{
+    public int this[in Index i] => 9100 + i.Value;
+    public int this[in Range r] => 9200 + r.Start.Value;
+}
+
+public class BaseCountedVal18
+{
+    public int Length => 5;
+    public int this[int i] => 300 + i;
+}
+
+public class DerivedCountedIn18 : BaseCountedVal18
+{
+    public int this[in int i] => 9300 + i;
+}
+
+public class ClrObjBase18
+{
+    public int this[object k] => 500;
+}
+
+public static class R18StaticExt
+{
+    extension(List<int>)
+    {
+        public static TResult FmtMap<TResult>(FormattableString fmt, Func<int, TResult> fn)
+            => fn(fmt.ArgumentCount + 4);
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR18Exec", libSrc, nullable: true)
+
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR18Exec
+
+class FmtCounter18 {
+    shared {
+        var Calls int32 = 0
+        func Next() int32 {
+            Calls = Calls + 1
+            return Calls
+        }
+    }
+}
+
+interface IBaseValSrc18 {
+    prop this[i Index] int32 { get }
+}
+interface IDerivedInSrc18 : IBaseValSrc18 {
+    prop this[in i Index] int32 { get }
+}
+class ImplSrcValIn18 : IDerivedInSrc18 {
+    prop this[i Index] int32 { get -> 400 + i.Value }
+    prop this[in i Index] int32 { get -> 9400 + i.Value }
+}
+
+class SrcObjDerived18 : ClrObjBase18 {
+    prop this[k object?] int32 { get -> 600 }
+}
+
+interface ISrcInComp18 {
+    prop this[in i int32] int32 { get; set }
+}
+class ImplSrcInComp18 : ISrcInComp18 {
+    private let arr []int32 = []int32{1, 2, 30}
+    prop this[in i int32] int32 {
+        get -> this.arr[i]
+        set -> this.arr[i] = value
+    }
+}
+
+func ReadClrIdx[T DerivedInIdx18](x T) int32 -> x[^2]
+func ReadClrRng[T DerivedInIdx18](x T) int32 -> x[1..3]
+func ReadClrCounted[T DerivedCountedIn18](x T) int32 -> x[^1]
+func ReadSrcIdx[T IDerivedInSrc18](x T) int32 -> x[^3]
+func ReadNullHide[T SrcObjDerived18](x T) int32 -> x[Object()]
+func BumpSrcIn[T ISrcInComp18](x T) int32 {
+    var slot int32 = 2
+    x[in slot] += 7
+    return x[in slot]
+}
+
+func Main() {
+    // 1. Compound assignment on CLR indexer with trailing optional parameter captures converted first arg once.
+    let kb = OptKeyBox18()
+    let updated = kb[5] += 10
+    Console.WriteLine("optcmp:" + updated.ToString() + ":" + IdKey18.Conversions.ToString())
+
+    // 2. Imported this[in FormattableString] binds interpolated string on read, write, and single-eval compound.
+    let fb = InFmtBox18()
+    let r0 = fb["a=${1}"]
+    fb["a=${2}"] = 25
+    let r1 = fb["a=${FmtCounter18.Next()}"] += 5
+    Console.WriteLine("infmt:" + r0.ToString() + ":" + r1.ToString() + ":" + FmtCounter18.Calls.ToString())
+
+    // 3. Derived this[in Index/Range/int] does not displace base by-value this[Index/Range/int].
+    let d = DerivedInIdx18()
+    let c = DerivedCountedIn18()
+    Console.WriteLine(
+        "byval:" + d[^2].ToString() + ":" + ReadClrIdx(d).ToString() + ":" +
+            d[1..3].ToString() + ":" + ReadClrRng(d).ToString() + ":" +
+            c[^1].ToString() + ":" + ReadClrCounted(c).ToString() + ":" +
+            ReadSrcIdx(ImplSrcValIn18()).ToString()
+    )
+
+    // 5. Generic static extension with FormattableString + untyped lambda infers lambda input.
+    let mapped = List[int32].FmtMap("n=${1}:${2}", (x) -> x * 10)
+    Console.WriteLine("fmtlam:" + mapped.ToString())
+
+    // 7. Source this[object?] hides inherited CLR this[object] by runtime signature.
+    Console.WriteLine("nullhide:" + ReadNullHide(SrcObjDerived18()).ToString())
+
+    // 8. Compound x[in slot] += 7 on constrained source this[in int32] reuses captured managed-ref local.
+    Console.WriteLine("srcincmp:" + BumpSrcIn(ImplSrcInComp18()).ToString())
+}
+`
+            let appPath = Path.Combine(dir, "App.dll")
+            let log = Compile(dir, "App.gs", gsSrc, appPath, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(appPath), "R18 polish execution test must compile:\n" + log)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            IlVerifier.Verify(appPath, []string{libPath})
+            let (exit, output) = RunDotnet(appPath)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{
+                    "optcmp:17:1",
+                    "infmt:10:30:1",
+                    "byval:102:102:201:201:304:304:403",
+                    "fmtlam:60",
+                    "nullhide:600",
+                    "srcincmp:37"
+                },
+                NonEmptyLines(output)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R18_CountedLengthNarrowingInvalidation_ReportsDiagnostic() {
+        let dir = CreateWorkDir("r18_narrow_inv")
+        try {
+            let libSrc = `#nullable enable
+namespace ExtR18Narrow;
+
+public interface IClrCountedMut18
+{
+    int Length { get; }
+    int this[int i] { get; set; }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR18Narrow", libSrc, nullable: true)
+
+            let ExpectFail = func (tag string, src string, extraRef string?) {
+                let outDll = Path.Combine(dir, tag + ".dll")
+                let log = if extraRef != nil {
+                    Compile(dir, tag + ".gs", src, outDll, "/target:exe", "/reference:" + extraRef)
+                } else {
+                    Compile(dir, tag + ".gs", src, outDll, "/target:exe")
+                }
+                Assert.False(File.Exists(outDll), tag + " must reject stale non-null proof:\n" + log)
+                Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+                Assert.Contains("GS0158", log, StringComparison.Ordinal)
+                Assert.Contains("may be nil", log, StringComparison.Ordinal)
+            }
+
+            // 1. Source constrained counted write: synthesized `Length` getter invalidates `state.Text != nil`.
+            ExpectFail("src_counted_narrow", `package main
+import System
+class State18 { let Text string? = "hi" }
+interface ISrcCountedMut18 {
+    prop Length int32 { get }
+    prop this[i int32] int32 { get; set }
+}
+func Write[T ISrcCountedMut18](receiver T, state State18) {
+    if state.Text != nil {
+        receiver[^1] = state.Text.Length
+    }
+}
+func Main() { }
+`, nil)
+
+            // 2. CLR constrained counted write: synthesized `Length` getter invalidates `state.Text != nil`.
+            ExpectFail("clr_counted_narrow", `package main
+import System
+import ExtR18Narrow
+class State18 { let Text string? = "hi" }
+func Write[T IClrCountedMut18](receiver T, state State18) {
+    if state.Text != nil {
+        receiver[^1] = state.Text.Length
+    }
+}
+func Main() { }
+`, libPath)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

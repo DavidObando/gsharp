@@ -1823,7 +1823,8 @@ internal partial class ExpressionBinder {
             argumentNames,
             out var resolution,
             out var savedBlockArgs,
-            out var ambiguousStaticMethods
+            out var ambiguousStaticMethods,
+            interpolatedStringArgs: ComputeInterpolatedStringArgFlags(ce.Arguments, arguments.Length)
         )
         if staticOutcome == ExtensionMemberResolutionKind.Ambiguous {
             Diagnostics.ReportAmbiguousOverload(
@@ -2454,6 +2455,14 @@ internal partial class ExpressionBinder {
                             !(
                             expectedParamType.ClrType is {} expectedClr &&
                                 constNarrowCheck?(sourceIndex, expectedClr) == true
+                        ) &&
+                            !(
+                            (
+                                arg.Syntax is InterpolatedStringExpressionSyntax ||
+                                    OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[sourceIndex]) is
+                                InterpolatedStringExpressionSyntax
+                            ) &&
+                                IsFormattableStringTargetType(expectedParamType)
                         ) {
                             nonLambdaArgsCompatible = false
                             break
@@ -2912,6 +2921,14 @@ internal partial class ExpressionBinder {
                                         !(
                                         expectedPType.ClrType is {} expectedClr &&
                                             constNarrowCheck?(si, expectedClr) == true
+                                    ) &&
+                                        !(
+                                        (
+                                            a.Syntax is InterpolatedStringExpressionSyntax ||
+                                                OverloadResolver.UnwrapNamedArgumentValue(ce.Arguments[si]) is
+                                            InterpolatedStringExpressionSyntax
+                                        ) &&
+                                            IsFormattableStringTargetType(expectedPType)
                                     ) {
                                         formFailed = true
                                         break
@@ -6121,7 +6138,8 @@ internal partial class ExpressionBinder {
         argumentNames ImmutableArray[string],
         out winningResolution ClrOverloadResolution.Result[MethodInfo],
         out winningSymbolicArgs ImmutableArray[TypeSymbol?],
-        out ambiguousMethods ImmutableArray[MethodInfo]
+        out ambiguousMethods ImmutableArray[MethodInfo],
+        interpolatedStringArgs IReadOnlyList[bool]? = nil
     ) ExtensionMemberResolutionKind {
         winningResolution = ClrOverloadResolution.Result[MethodInfo].NoneApplicable()
         winningSymbolicArgs = default(ImmutableArray[TypeSymbol?])
@@ -6209,6 +6227,12 @@ internal partial class ExpressionBinder {
                     if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(sourceArgType, projectedTarget) {
                         return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
                     }
+                    if interpolatedStringArgs != nil &&
+                        index < interpolatedStringArgs.Count &&
+                        interpolatedStringArgs[index] &&
+                        IsFormattableStringTargetType(projectedTarget) {
+                        return default(ClrOverloadResolution.ImplicitConversionKind?)
+                    }
                     return ClrOverloadResolution.ImplicitConversionKind.None
                 }
             }
@@ -6268,6 +6292,7 @@ internal partial class ExpressionBinder {
                 ),
                 methodGroupArgumentCheck: MakeMethodGroupArgumentCheck(arguments),
                 openLiteralArgumentCheck: MakeOpenLiteralArgumentCheck(arguments),
+                interpolatedStringArgs: interpolatedStringArgs,
                 symbolicArgTypes: argSymbols,
                 symbolicArgumentConversionClassifier: effectiveClassifier
             )

@@ -4336,6 +4336,20 @@ internal class ConversionClassifier {
                 }
                 ReportByRefStorageMismatch(location, parameter.Name, expectedType, pointeeType)
                 return BoundErrorExpression.WithFailedOperands(argument)
+            } else if argument is BoundVariableExpression{
+                Variable: LocalVariableSymbol{ManagedReferenceOrigin: != nil}
+            } &&
+                argument.Type is ByRefTypeSymbol capturedByRef {
+                // Issue #6388: reuse a captured managed-reference local (e.g. compound `x[in i] += 1`
+                // or `x[ref i] += 1` after `CaptureUserIndexerArgument`) instead of re-converting as a value.
+                let pointeeType = capturedByRef.PointeeType
+                if pointeeType == TypeSymbol.Error ||
+                    expectedType == TypeSymbol.Error ||
+                    CheckByRefArgumentStorage(location, parameter, pointeeType, expectedType, argument) {
+                    return argument
+                }
+                ReportByRefStorageMismatch(location, parameter.Name, expectedType, pointeeType)
+                return BoundErrorExpression.WithFailedOperands(argument)
             } else if argument is BoundInterpolatedStringExpression && argument.Handler != nil {
                 // Issue #377: a by-ref interpolated-string handler argument is
                 // lowered to the handler local's address later.

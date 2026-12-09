@@ -1472,6 +1472,127 @@ func Probe() {
         }
     }
 
+    @Fact
+    func Issue6388_R18_LookupMembers_OpenArrayRankAndBoundElem_InheritedNullability_AndStructConstraint() {
+        let dir = CreateWorkDir("r18_open_contra")
+        try {
+            let libSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR18Meta;
+
+public interface ICons18<in A> { }
+public interface IConsPair18<in A, out B> { }
+public interface IWrap18<T, W> { }
+
+public sealed class ClrArr2DCons18 : ICons18<object[,]> { }
+public sealed class ClrArr3DCons18 : ICons18<object[,,]> { }
+public sealed class ClrArraySuperCons18 : ICons18<Array> { }
+public sealed class ClrObjArrPairCons18 : IConsPair18<object[], int> { }
+
+public class DerivedNullList18<U> : List<string?> { }
+public sealed class ClrNonNullEnumCons18 : ICons18<IEnumerable<string>> { }
+public sealed class ClrNullableEnumCons18 : ICons18<IEnumerable<string?>> { }
+
+public sealed class ClrObjEnumCons18 : ICons18<IEnumerable<object>> { }
+public sealed class ClrIntEnumCons18 : ICons18<IEnumerable<int>> { }
+public sealed class ClrObjSuperCons18 : ICons18<object> { }
+
+public static class R18MetaExt
+{
+    // 1. Open rank-3 array: rejects rank-2 object[,], accepts rank-3 object[,,] and System.Array.
+    extension<T, U>(T c) where T : ICons18<U[,,]>
+    {
+        public U this[U key] => key;
+    }
+
+    // 2. Contravariant bound-element array W[] with open U: rejects W = int against object[], accepts W = string.
+    extension<T, W, U>(IWrap18<T, W> w) where T : IConsPair18<W[], U>
+    {
+        public U this[U key, int tag] => key;
+    }
+
+    // 3. Inherited nullability on DerivedNullList18<U> : List<string?> -> IEnumerable<string?>:
+    // rejects IEnumerable<string>, accepts IEnumerable<string?>.
+    extension<T, U>(T c) where T : ICons18<DerivedNullList18<U>>
+    {
+        public U this[U key, int a, int b] => key;
+    }
+
+    // 4. Open U : struct cannot satisfy IEnumerable<object> via covariance; accepts IEnumerable<int> and object.
+    extension<T, U>(T c) where T : ICons18<List<U>> where U : struct
+    {
+        public U this[U key, int a, int b, int d] => key;
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR18Meta", libSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            const source = `package main
+import ExtR18Meta
+
+func Probe() {
+    let _ = 1
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(source, "Meta18.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+            let offset = source.IndexOf("let _ = 1", StringComparison.Ordinal)
+
+            let LookupCount = func (sym TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ResolveSym = func (name string) TypeSymbol {
+                Assert.True(resolver.TryResolveType(name, out var t))
+                return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
+            }
+
+            // 1. Open array rank mismatch: rank-2 object[,] rejected, rank-3 object[,,] and Array accepted.
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR18Meta.ClrArr2DCons18"), 1))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR18Meta.ClrArr3DCons18"), 1))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR18Meta.ClrArraySuperCons18"), 1))
+
+            // 2. Contravariant bound-element array W[] vs object[]: W = int rejected, W = object accepted.
+            Assert.True(resolver.TryResolveType("ExtR18Meta.IWrap18`2", out var openWrap18))
+            Assert.True(resolver.TryResolveType("ExtR18Meta.ClrObjArrPairCons18", out var objArrPairClr))
+            let objArrPairSym = ImportedTypeSymbol.GetWithoutNullability(
+                objArrPairClr,
+                NullabilityFreeReason.TypeStructure
+            )
+            let intClr = resolver.GetCoreType("System.Int32")
+            let objClr = resolver.GetCoreType("System.Object")
+            let wrapBadIntArr = ImportedTypeSymbol.GetConstructed(
+                openWrap18.MakeGenericType([]Type{objArrPairClr, intClr}),
+                openWrap18,
+                ImmutableArray.Create[TypeSymbol](objArrPairSym, TypeSymbol.Int32)
+            )
+            let wrapOkObjArr = ImportedTypeSymbol.GetConstructed(
+                openWrap18.MakeGenericType([]Type{objArrPairClr, objClr}),
+                openWrap18,
+                ImmutableArray.Create[TypeSymbol](objArrPairSym, TypeSymbol.Object)
+            )
+            Assert.Equal(0, LookupCount(wrapBadIntArr, 2))
+            Assert.Equal(1, LookupCount(wrapOkObjArr, 2))
+
+            // 3. Inherited nullability preserved: DerivedNullList18<U> : List<string?> rejects IEnumerable<string>.
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR18Meta.ClrNonNullEnumCons18"), 3))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR18Meta.ClrNullableEnumCons18"), 3))
+
+            // 4. U : struct rejects covariant IEnumerable<object>, accepts IEnumerable<int> and object.
+            Assert.Equal(0, LookupCount(ResolveSym("ExtR18Meta.ClrObjEnumCons18"), 4))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR18Meta.ClrIntEnumCons18"), 4))
+            Assert.Equal(1, LookupCount(ResolveSym("ExtR18Meta.ClrObjSuperCons18"), 4))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

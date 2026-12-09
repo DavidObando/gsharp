@@ -3931,14 +3931,14 @@ internal partial class ExpressionBinder {
                 indexRead = unwrappedInner
                 return true
             }
-            case clrIndex is BoundClrIndexExpression when clrIndex.Arguments.Length == 1 {
+            case clrIndex is BoundClrIndexExpression when clrIndex.Arguments.Length >= 1 {
                 requiresSuspensionFreeCapture = RequiresSuspensionFreeAddressCapture(clrIndex.Arguments[0])
                 capturedIndex = CaptureUserIndexerArgument(clrIndex.Arguments[0], statements)
                 indexRead = BoundClrIndexExpression(
                     nil,
                     clrIndex.Target,
                     clrIndex.Indexer,
-                    ImmutableArray.Create(capturedIndex!!),
+                    clrIndex.Arguments.SetItem(0, capturedIndex!!),
                     clrIndex.Type,
                     clrIndex.ConstrainedReceiverTypeParameter,
                     clrIndex.ConstrainedInterfaceType
@@ -3947,7 +3947,7 @@ internal partial class ExpressionBinder {
             }
             case BoundDereferenceExpression{Operand: BoundClrIndexExpression clrRefIndex} when clrRefIndex
                 .Arguments
-                .Length == 1 {
+                .Length >= 1 {
                 requiresSuspensionFreeCapture = RequiresSuspensionFreeAddressCapture(clrRefIndex.Arguments[0])
                 capturedIndex = CaptureUserIndexerArgument(clrRefIndex.Arguments[0], statements)
                 indexRead = BoundDereferenceExpression(
@@ -3956,7 +3956,7 @@ internal partial class ExpressionBinder {
                         nil,
                         clrRefIndex.Target,
                         clrRefIndex.Indexer,
-                        ImmutableArray.Create(capturedIndex!!),
+                        clrRefIndex.Arguments.SetItem(0, capturedIndex!!),
                         clrRefIndex.Type,
                         clrRefIndex.ConstrainedReceiverTypeParameter,
                         clrRefIndex.ConstrainedInterfaceType
@@ -4953,7 +4953,13 @@ internal partial class ExpressionBinder {
                     parameterType
                 }
                 if ConversionClassifier.IsImplicitInClrArgument(arguments[i], indexParameters[i]) {
-                    converted.Add(conversions.BindImplicitInArgument(location, arguments[i], inPointee, parameter: nil))
+                    let implicitArg = if arguments[i].Syntax is InterpolatedStringExpressionSyntax interpolatedIn &&
+                        IsFormattableStringTargetType(inPointee) {
+                        BindInterpolatedStringAsFormattable(interpolatedIn, inPointee)
+                    } else {
+                        arguments[i]
+                    }
+                    converted.Add(conversions.BindImplicitInArgument(location, implicitArg, inPointee, parameter: nil))
                     continue
                 }
                 if arguments[i].Type is ByRefTypeSymbol && ByRefStorageMatching.TryGetStorageType(
@@ -6665,7 +6671,8 @@ internal partial class ExpressionBinder {
     /// declaration ancestry (`MemberLookup.IsMoreDerivedClrType`) or a hiding source owner (#6388).
     private func FilterRemainingConstrainedClrMembers(
         clrCandidates List[(Symbol TypeSymbol, Member MemberInfo)],
-        remainingUserOwners List[TypeSymbol]
+        remainingUserOwners List[TypeSymbol],
+        remainingUserRefKinds List[RefKind]? = nil
     ) List[(Symbol TypeSymbol, Member MemberInfo)] {
         let distinct = List[(Symbol TypeSymbol, Member MemberInfo)]()
         for candidate in clrCandidates {
@@ -6687,8 +6694,16 @@ internal partial class ExpressionBinder {
             var hidden = false
             let candDecl = candidate.Member.DeclaringType
             if candDecl != nil {
-                for userOwner in remainingUserOwners {
-                    if UserConstraintHidesClrMember(userOwner, candDecl) {
+                let candRefKind = if remainingUserRefKinds != nil &&
+                    candidate.Member is PropertyInfo candProp &&
+                    candProp.GetIndexParameters() is {Length: 1} candParams {
+                    RefCapabilities.GetParameterRefKind(candParams[0])
+                } else {
+                    RefKind.None
+                }
+                for var u = 0; u < remainingUserOwners.Count; u++ {
+                    if UserConstraintHidesClrMember(remainingUserOwners[u], candDecl) &&
+                        (remainingUserRefKinds == nil || remainingUserRefKinds[u] == candRefKind) {
                         hidden = true
                         break
                     }
@@ -6696,7 +6711,8 @@ internal partial class ExpressionBinder {
                 if !hidden {
                     for other in distinct {
                         let otherDecl = other.Member.DeclaringType
-                        if otherDecl != nil && MemberLookup.IsMoreDerivedClrType(otherDecl, candDecl) {
+                        if otherDecl != nil && MemberLookup.IsMoreDerivedClrType(otherDecl, candDecl) &&
+                            SameClrIndexerRefKind(other.Member, candidate.Member) {
                             hidden = true
                             break
                         }
@@ -6712,7 +6728,7 @@ internal partial class ExpressionBinder {
 
     /// Jointly resolves a single-parameter indexer taking `expectedParamClrType` (`Index`, `Range`, or `int32`)
     /// across ALL source and CLR constraints WITHOUT filtering by getter/setter availability, hiding only along
-    /// true declaration ancestry and reporting ambiguity when unrelated slots collide (#6388).
+    /// true declaration ancestry with matching ref-kind and preferring by-value over `in` on related owners (#6388).
     private func TryResolveConstrainedIndexerByParamType(
         userConstraints List[TypeSymbol],
         clrConstraints List[(Symbol TypeSymbol, ClrType Type)],
@@ -6748,7 +6764,7 @@ internal partial class ExpressionBinder {
             view TypeSymbol?
         ) {
             for existing in userCandidates {
-                if object.ReferenceEquals(existing.Indexer, prop) && object.ReferenceEquals(existing.Owner, owner) {
+                if object.ReferenceEquals(existing.Indexer, prop) && Binder.SameConstraintType(existing.Owner, owner) {
                     return
                 }
             }
@@ -6756,8 +6772,22 @@ internal partial class ExpressionBinder {
         }
         for userConstraint in userConstraints {
             if userConstraint is StructSymbol userStruct {
-                if TryGetUserIndexerTaking(userStruct, expectedParamClrType, out var prop, out var sub, out var view) {
-                    AddUserCandidate(userStruct, userStruct, prop, sub, view)
+                for cand in GetVisibleUserIndexers(userStruct) {
+                    if cand.Indexer.Parameters.Length != 1 {
+                        continue
+                    }
+                    let rk = cand.Indexer.Parameters[0].RefKind
+                    if rk != RefKind.None && rk != RefKind.In {
+                        continue
+                    }
+                    if !ClrTypeUtilities.AreSame(
+                        SubstituteIndexerType(cand.Indexer.Parameters[0].Type, cand.Substitution).ClrType,
+                        expectedParamClrType
+                    ) {
+                        continue
+                    }
+                    let owner TypeSymbol = cand.View ?? cand.Indexer.ContainingType ?? userStruct
+                    AddUserCandidate(userStruct, owner, cand.Indexer, cand.Substitution, cand.View)
                 }
             } else if userConstraint is InterfaceSymbol userIface {
                 let receiverSub = LevelSubstitution(userIface, outer: nil)
@@ -6778,9 +6808,12 @@ internal partial class ExpressionBinder {
                         bi
                     }
                     let props = (bi.Definition ?? bi).Properties
-                    var matched PropertySymbol? = nil
                     for p in props {
                         if !p.IsIndexer || p.IsStatic || p.HasExplicitInterfaceClause || p.Parameters.Length != 1 {
+                            continue
+                        }
+                        let rk = p.Parameters[0].RefKind
+                        if rk != RefKind.None && rk != RefKind.In {
                             continue
                         }
                         if !ClrTypeUtilities.AreSame(
@@ -6789,16 +6822,7 @@ internal partial class ExpressionBinder {
                         ) {
                             continue
                         }
-                        if p.Parameters[0].RefKind == RefKind.None {
-                            matched = p
-                            break
-                        }
-                        if matched == nil && p.Parameters[0].RefKind == RefKind.In {
-                            matched = p
-                        }
-                    }
-                    if matched != nil {
-                        AddUserCandidate(userIface, bi, matched, sub, view)
+                        AddUserCandidate(userIface, bi, p, sub, view)
                     }
                 }
             }
@@ -6813,10 +6837,13 @@ internal partial class ExpressionBinder {
             )
         ]()
         let remainingUserOwners = List[TypeSymbol]()
+        let remainingUserRefKinds = List[RefKind]()
         for cand in userCandidates {
             var hidden = false
+            let candRefKind = cand.Indexer.Parameters[0].RefKind
             for other in userCandidates {
-                if UserTypeIsMoreDerived(other.Owner, cand.Owner) {
+                if UserTypeIsMoreDerived(other.Owner, cand.Owner) &&
+                    other.Indexer.Parameters[0].RefKind == candRefKind {
                     hidden = true
                     break
                 }
@@ -6824,6 +6851,7 @@ internal partial class ExpressionBinder {
             if !hidden {
                 remainingUsers.Add(cand)
                 remainingUserOwners.Add(cand.Owner)
+                remainingUserRefKinds.Add(candRefKind)
             }
         }
         let clrCandidates = List[(Symbol TypeSymbol, Member MemberInfo)]()
@@ -6847,15 +6875,78 @@ internal partial class ExpressionBinder {
                 }
             }
         }
-        let remainingClrs = CollapseSameTypeByValueOverIn(
-            FilterRemainingConstrainedClrMembers(clrCandidates, remainingUserOwners)
+        let survivingClrs = FilterRemainingConstrainedClrMembers(
+            clrCandidates,
+            remainingUserOwners,
+            remainingUserRefKinds
         )
-        let total = remainingUsers.Count + remainingClrs.Count
+        // Prefer by-value over `in` when two surviving candidates come from the same or
+        // inheritance-related declaring owners, while keeping unrelated interfaces ambiguous (#6388).
+        let finalUsers = List[
+            (
+                Constraint TypeSymbol,
+                Owner TypeSymbol,
+                Indexer PropertySymbol,
+                Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
+                View TypeSymbol?
+            )
+        ]()
+        for cand in remainingUsers {
+            var beatenByRelatedByValue = false
+            if cand.Indexer.Parameters[0].RefKind == RefKind.In {
+                for other in remainingUsers {
+                    if other.Indexer.Parameters[0].RefKind == RefKind.None &&
+                        (
+                        Binder.SameConstraintType(other.Owner, cand.Owner) ||
+                            UserTypeIsMoreDerived(other.Owner, cand.Owner) ||
+                            UserTypeIsMoreDerived(cand.Owner, other.Owner)
+                    ) {
+                        beatenByRelatedByValue = true
+                        break
+                    }
+                }
+                if !beatenByRelatedByValue {
+                    for clrOther in survivingClrs {
+                        if clrOther.Member is PropertyInfo otherProp &&
+                            otherProp.DeclaringType is {} otherDecl &&
+                            otherProp.GetIndexParameters() is {Length: 1} otherParams &&
+                            !ConversionClassifier.IsImplicitInClrParameter(otherParams[0]) &&
+                            UserConstraintHidesClrMember(cand.Owner, otherDecl) {
+                            beatenByRelatedByValue = true
+                            break
+                        }
+                    }
+                }
+            }
+            if !beatenByRelatedByValue {
+                finalUsers.Add(cand)
+            }
+        }
+        let finalClrs = List[(Symbol TypeSymbol, Member MemberInfo)]()
+        for cand in CollapseSameTypeByValueOverIn(survivingClrs) {
+            var beatenByRelatedUserByValue = false
+            if cand.Member is PropertyInfo candProp &&
+                candProp.DeclaringType is {} candDecl &&
+                candProp.GetIndexParameters() is {Length: 1} candParams &&
+                ConversionClassifier.IsImplicitInClrParameter(candParams[0]) {
+                for u in remainingUsers {
+                    if u.Indexer.Parameters[0].RefKind == RefKind.None &&
+                        UserConstraintHidesClrMember(u.Owner, candDecl) {
+                        beatenByRelatedUserByValue = true
+                        break
+                    }
+                }
+            }
+            if !beatenByRelatedUserByValue {
+                finalClrs.Add(cand)
+            }
+        }
+        let total = finalUsers.Count + finalClrs.Count
         if total == 1 {
-            if remainingUsers.Count == 1 {
-                userWinner = remainingUsers[0]
+            if finalUsers.Count == 1 {
+                userWinner = finalUsers[0]
             } else {
-                clrWinner = (remainingClrs[0].Symbol, cast[PropertyInfo](remainingClrs[0].Member))
+                clrWinner = (finalClrs[0].Symbol, cast[PropertyInfo](finalClrs[0].Member))
             }
             return true
         }
@@ -7644,6 +7735,7 @@ internal partial class ExpressionBinder {
                             }
                         } else {
                             let lengthExpr = BuildConstrainedCountExpression(tp, capturedTarget, userCount, clrCount)
+                            ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, lengthExpr)
                             BuildSystemIndexOffset(indexValue, lengthExpr, statements)
                         }
                         let offsetLocal = DeclareRangeTemp("offset", TypeSymbol.Int32, rawOffset, statements)
@@ -7802,6 +7894,7 @@ internal partial class ExpressionBinder {
                     }
                 } else {
                     let lengthExpr = BuildConstrainedCountExpression(tp, capturedTarget, userCount, clrCount)
+                    ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, lengthExpr)
                     BuildSystemIndexOffset(indexValue, lengthExpr, statements)
                 }
                 let idxOwner = MemberLookup.GetClrMemberDeclaringTypeSymbol(ic.Symbol, intIndexer)
@@ -8190,14 +8283,18 @@ internal partial class ExpressionBinder {
         return false
     }
 
-    /// Checks whether two indexer parameter lists have the exact same full signature (arity,
-    /// substituted parameter types, and ref kinds) for constrained ancestry hiding (#6388).
+    /// Checks whether two indexer parameter lists have the exact same runtime signature (arity,
+    /// substituted runtime parameter types ignoring reference nullability, and ref kinds) for
+    /// constrained ancestry hiding (#6388).
     private func SameFullIndexerSignature(a ImmutableArray[ParameterSymbol], b ImmutableArray[ParameterSymbol]) bool {
         if a.Length != b.Length {
             return false
         }
         for var i = 0; i < a.Length; i++ {
-            if a[i].RefKind != b[i].RefKind || !Binder.SameConstraintType(a[i].Type, b[i].Type) {
+            if a[i].RefKind != b[i].RefKind || !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
+                a[i].Type,
+                b[i].Type
+            ) {
                 return false
             }
         }
@@ -12291,8 +12388,26 @@ internal partial class ExpressionBinder {
             return List[Type]{clrType}
         }
 
-        /// When a single declaring CLR type overloads both `this[T]` and `this[in T]`, prefer the
-        /// by-value overload for omitted-`in` indexing while preserving ambiguity across unrelated interfaces (#6388).
+        private func SameClrIndexerRefKind(a MemberInfo, b MemberInfo) bool {
+            if a is PropertyInfo pa && b is PropertyInfo pb {
+                let aParams = pa.GetIndexParameters()
+                let bParams = pb.GetIndexParameters()
+                if aParams.Length != bParams.Length {
+                    return false
+                }
+                for var i = 0; i < aParams.Length; i++ {
+                    if RefCapabilities.GetParameterRefKind(aParams[i]) !=
+                    RefCapabilities.GetParameterRefKind(bParams[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
+            return true
+        }
+
+        /// When same or inheritance-related declaring CLR types overload both `this[T]` and `this[in T]`,
+        /// prefer the by-value overload for omitted-`in` indexing while preserving ambiguity across unrelated interfaces (#6388).
         private func CollapseSameTypeByValueOverIn(remaining List[(Symbol TypeSymbol, Member MemberInfo)]) List[
             (Symbol TypeSymbol, Member MemberInfo)
         ] {
@@ -12301,22 +12416,29 @@ internal partial class ExpressionBinder {
             }
             let filtered = List[(Symbol TypeSymbol, Member MemberInfo)]()
             for cand in remaining {
-                var beatenBySameDeclByValue = false
-                if cand.Member is PropertyInfo candProp && candProp.GetIndexParameters() is {Length: 1} candParams &&
+                var beatenByRelatedByValue = false
+                if cand.Member is PropertyInfo candProp &&
+                    candProp.DeclaringType is {} candDecl &&
+                    candProp.GetIndexParameters() is {Length: 1} candParams &&
                     ConversionClassifier.IsImplicitInClrParameter(candParams[0]) {
                     for other in remaining {
-                        if other.Member is PropertyInfo otherProp && ClrTypeUtilities.AreSame(
-                            candProp.DeclaringType,
-                            otherProp.DeclaringType
+                        if other.Member is PropertyInfo otherProp &&
+                            otherProp.DeclaringType is {} otherDecl &&
+                            (
+                            ClrTypeUtilities.AreSame(candDecl, otherDecl) || MemberLookup.IsMoreDerivedClrType(
+                                candDecl,
+                                otherDecl
+                            ) ||
+                                MemberLookup.IsMoreDerivedClrType(otherDecl, candDecl)
                         ) &&
                             otherProp.GetIndexParameters() is {Length: 1} otherParams &&
                             !ConversionClassifier.IsImplicitInClrParameter(otherParams[0]) {
-                            beatenBySameDeclByValue = true
+                            beatenByRelatedByValue = true
                             break
                         }
                     }
                 }
-                if !beatenBySameDeclByValue {
+                if !beatenByRelatedByValue {
                     filtered.Add(cand)
                 }
             }
@@ -12324,8 +12446,9 @@ internal partial class ExpressionBinder {
         }
 
         /// Deduplicates reflected CLR members by metadata slot and hides only along actual
-        /// declaration/interface ancestry (`MemberLookup.IsMoreDerivedClrType`), never variance-aware
-        /// assignability (so `ICov<string>` and `ICov<object>` remain ambiguous) (#6388).
+        /// declaration/interface ancestry (`MemberLookup.IsMoreDerivedClrType`) with matching
+        /// parameter passing modes, never variance-aware assignability (so `ICov<string>` and
+        /// `ICov<object>` remain ambiguous) (#6388).
         private func TryResolveClrMemberCandidates(
             candidates List[(Symbol TypeSymbol, Member MemberInfo)],
             out winner(Symbol TypeSymbol, Member MemberInfo),
@@ -12358,7 +12481,8 @@ internal partial class ExpressionBinder {
                 if candDecl != nil {
                     for other in distinct {
                         let otherDecl = other.Member.DeclaringType
-                        if otherDecl != nil && MemberLookup.IsMoreDerivedClrType(otherDecl, candDecl) {
+                        if otherDecl != nil && MemberLookup.IsMoreDerivedClrType(otherDecl, candDecl) &&
+                            SameClrIndexerRefKind(other.Member, candidate.Member) {
                             hidden = true
                             break
                         }
