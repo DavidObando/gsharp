@@ -2155,18 +2155,41 @@ internal partial class ExpressionBinder {
                         allDeferredShapesValid = false
                         break
                     }
-                } else if collectedTargets == nil ||
-                    !(
-                    unwrappedSlot.IsSameAs(typeof(object)) || unwrappedSlot.IsSameAs(typeof(Delegate)) ||
-                        unwrappedSlot.IsSameAs(typeof(MulticastDelegate)) ||
-                        (
-                        unwrappedSlot.IsGenericParameter &&
-                            (
-                            unwrappedSlot.GenericParameterAttributes &
-                            GenericParameterAttributes.NotNullableValueTypeConstraint
-                        ) == 0
+                } else if AllMethodTypeParametersResolved(unwrappedSlot, impl, symTypeArgsArray) {
+                    let substitutedSlot = MemberLookup.GetClrMethodParameterTypeSymbol(
+                        targetType,
+                        impl,
+                        paramIndex,
+                        symTypeArgs
                     )
-                ) {
+                    if MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(substitutedSlot, out var subFn) &&
+                        subFn != nil {
+                        if subFn.ParameterTypes.Length != lambdaSyntax.Parameters.Count {
+                            allDeferredShapesValid = false
+                            break
+                        }
+                    } else {
+                        let strippedSub = StripTopLevelNullability(substitutedSlot)
+                        let acceptsDelegateValue = strippedSub == TypeSymbol.Object ||
+                            (
+                            strippedSub.ClrType is {} subClr &&
+                                (
+                                subClr.IsSameAs(typeof(object)) || subClr.IsSameAs(typeof(Delegate)) || subClr.IsSameAs(
+                                    typeof(MulticastDelegate)
+                                )
+                            )
+                        )
+                        if collectedTargets == nil || !acceptsDelegateValue {
+                            allDeferredShapesValid = false
+                            break
+                        }
+                    }
+                } else if collectedTargets == nil ||
+                    !unwrappedSlot.IsGenericParameter ||
+                    (
+                    unwrappedSlot.GenericParameterAttributes &
+                    GenericParameterAttributes.NotNullableValueTypeConstraint
+                ) != 0 {
                     allDeferredShapesValid = false
                     break
                 }

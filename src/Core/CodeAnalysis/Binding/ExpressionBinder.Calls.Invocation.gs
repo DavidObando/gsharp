@@ -3522,9 +3522,20 @@ internal partial class ExpressionBinder {
         if expectedParam == TypeSymbol.Error || argument.Type == TypeSymbol.Error {
             return false
         }
-        if (argument is BoundInterpolatedStringExpression || argument.Syntax is InterpolatedStringExpressionSyntax) &&
-            InterpolatedStringHandlerInfo.IsHandlerType(parameter.ParameterType) {
-            return true
+        if argument is BoundInterpolatedStringExpression || argument.Syntax is InterpolatedStringExpressionSyntax {
+            let expectedTarget = if expectedParam is ByRefTypeSymbol byRefExpected {
+                byRefExpected.PointeeType
+            } else {
+                expectedParam
+            }
+            let handlerClrType = expectedTarget.StripToBareShape().ClrType
+            if handlerClrType != nil && InterpolatedStringHandlerInfo.CanBindHandler(
+                handlerClrType,
+                parameter,
+                argument
+            ) {
+                return true
+            }
         }
         if parameter.ParameterType.IsByRef {
             let expectedPointee = if expectedParam is ByRefTypeSymbol byRefParam {

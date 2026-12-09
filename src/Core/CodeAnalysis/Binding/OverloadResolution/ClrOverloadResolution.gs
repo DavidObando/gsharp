@@ -4530,18 +4530,59 @@ internal shared class ClrOverloadResolution {
         }
         try {
             let genericParams = openMethod.GetGenericArguments()
-            let clrTypeArgs = [genericParams.Length]Type
-            for var g = 0; g < genericParams.Length; g++ {
-                clrTypeArgs[g] = if bounds.TryGetValue(genericParams[g].Name, out var boundType) {
-                    boundType
-                } else {
-                    genericParams[g]
+            var refinableReturnParams HashSet[int32]? = nil
+            if !hasExplicitTypeArgs {
+                for var k = 0; k < lambdaParameterIndices.Count; k++ {
+                    let paramIndex = lambdaParameterIndices[k]
+                    if paramIndex < 0 || paramIndex >= parameters.Length {
+                        continue
+                    }
+                    var delegateType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
+                    if delegateType.IsGenericType && !delegateType.IsGenericTypeDefinition && string.Equals(
+                        delegateType.GetGenericTypeDefinition().FullName,
+                        "System.Linq.Expressions.Expression`1",
+                        StringComparison.Ordinal
+                    ) {
+                        let expressionArgs = delegateType.GetGenericArguments()
+                        if expressionArgs.Length == 1 {
+                            delegateType = expressionArgs[0]
+                        }
+                    }
+                    if delegateType.GetMethodSafe("Invoke") is {} invoke &&
+                        invoke.ReturnType is {} returnType &&
+                        !returnType.IsSameAs(typeof(Void)) {
+                        refinableReturnParams ??= HashSet[int32]()
+                        CollectMethodGenericParameterPositions(returnType, refinableReturnParams)
+                    }
                 }
+            }
+            let clrTypeArgs = [genericParams.Length]Type
+            var constraintSymbolicArgs = symbolicMethodTypeArguments
+            var symbolicBuilder[]?TypeSymbol? = nil
+            for var g = 0; g < genericParams.Length; g++ {
+                if refinableReturnParams != nil && refinableReturnParams.Contains(
+                    genericParams[g].GenericParameterPosition
+                ) {
+                    clrTypeArgs[g] = genericParams[g]
+                    if !symbolicMethodTypeArguments.IsDefaultOrEmpty && g < symbolicMethodTypeArguments.Length {
+                        symbolicBuilder ??= symbolicMethodTypeArguments.ToArray()
+                        symbolicBuilder[g] = nil
+                    }
+                } else {
+                    clrTypeArgs[g] = if bounds.TryGetValue(genericParams[g].Name, out var boundType) {
+                        boundType
+                    } else {
+                        genericParams[g]
+                    }
+                }
+            }
+            if symbolicBuilder != nil {
+                constraintSymbolicArgs = ImmutableArray.Create(symbolicBuilder)
             }
             if !SatisfiesGenericConstraints(
                 openMethod,
                 clrTypeArgs,
-                symbolicMethodTypeArguments,
+                constraintSymbolicArgs,
                 allowPartialUnresolvedTypeArgs: !hasExplicitTypeArgs
             ) {
                 return false
@@ -4601,6 +4642,29 @@ internal shared class ClrOverloadResolution {
         closedLambdaParameterTypes = result
         inferredBounds = bounds
         return true
+    }
+
+    private func CollectMethodGenericParameterPositions(type Type?, positions HashSet[int32]) {
+        if type == nil {
+            return
+        }
+        try {
+            if type.IsGenericParameter {
+                if type.DeclaringMethod != nil {
+                    positions.Add(type.GenericParameterPosition)
+                }
+                return
+            }
+            if type.HasElementType {
+                CollectMethodGenericParameterPositions(type.GetElementType(), positions)
+                return
+            }
+            if type.IsGenericType {
+                for arg in type.GetGenericArguments() {
+                    CollectMethodGenericParameterPositions(arg, positions)
+                }
+            }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
     }
 
     /// Issue #4026: the per-position genuineness flags for a call site's
@@ -10288,19 +10352,41 @@ internal shared class ClrOverloadResolution {
     ) bool {
         let unwrapped = UnwrapNullableAndPlatformForProjection(candidateSymbol)
         let openFullName = openTargetDef.FullName
+        var isSzArray = false
         let singleElement TypeSymbol? = switch unwrapped {
-            case slice is SliceTypeSymbol: slice.ElementType
-            case arr is ArrayTypeSymbol: arr.ElementType
+            case slice is SliceTypeSymbol: {
+                isSzArray = true
+                slice.ElementType
+            }
+            case arr is ArrayTypeSymbol: {
+                isSzArray = true
+                arr.ElementType
+            }
+            case metaArr is MetadataArrayTypeSymbol{IsVector: true}: {
+                isSzArray = true
+                metaArr.ElementType
+            }
+            case annotatedArr is NullabilityAnnotatedTypeSymbol{ClrType: {IsSZArray: true} annotatedSz}: {
+                isSzArray = true
+                annotatedArr.GetTypeArgumentSymbolForClrType(annotatedSz.GetElementType())
+            }
             case seq is SequenceTypeSymbol: seq.ElementType
             case asyncSeq is AsyncSequenceTypeSymbol: asyncSeq.ElementType
+            case _ when unwrapped?.ClrType is {IsSZArray: true} clrSz && clrSz.GetElementType() is {} elemClr: {
+                isSzArray = true
+                TypeSymbol.FromClrTypeWithoutNullability(elemClr, NullabilityFreeReason.TypeStructure)
+            }
             default: default(TypeSymbol?)
         }
         if singleElement != nil {
-            let matchesInterface = switch unwrapped {
-                case _ is SliceTypeSymbol, _ is ArrayTypeSymbol: IsSzArrayGenericInterfaceName(openFullName)
-                case _ is SequenceTypeSymbol: openFullName == "System.Collections.Generic.IEnumerable`1"
-                case _ is AsyncSequenceTypeSymbol: openFullName == "System.Collections.Generic.IAsyncEnumerable`1"
-                default: false
+            let matchesInterface = if isSzArray {
+                IsSzArrayGenericInterfaceName(openFullName)
+            } else if unwrapped is SequenceTypeSymbol {
+                openFullName == "System.Collections.Generic.IEnumerable`1"
+            } else if unwrapped is AsyncSequenceTypeSymbol {
+                openFullName == "System.Collections.Generic.IAsyncEnumerable`1"
+            } else {
+                false
             }
             if substitutedArgs.Length == 1 && matchesInterface {
                 // Defer open element slots to exact final constraint validation.

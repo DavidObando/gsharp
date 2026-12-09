@@ -1453,6 +1453,218 @@ func Check(ifacePair IPair[string?, int32]) {
         Assert.Empty(errors)
     }
 
+    @Fact
+    func PartialInference_RefinableLambdaReturnBoundInConstraint_AllowsWidening() {
+        const csSource = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace R20RefinableReturn6405 {
+    public class BaseItem {}
+    public sealed class DerivedItem : BaseItem {}
+
+    public static class WidenHost {
+        public static R Map<T, R>(T items, R seed, Func<string, R> f) where T : IEnumerable<R> => f("");
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R20RefinableReturn6405")
+        const gsSource = `import System.Collections.Generic
+import R20RefinableReturn6405
+
+func Main() {
+    let x = WidenHost.Map(List[object](), "seed", s -> cast[object](s))
+    let y = WidenHost.Map(List[BaseItem](), DerivedItem(), s -> BaseItem())
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r20_refinable_return_widen.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(errors)
+    }
+
+    @Fact
+    func PartialInference_ImportedSzArrayCharArray_MatchesEnumerableConstraint() {
+        const csSource = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace R20ImportedSzArray6405 {
+    public static class SeqHost {
+        public static U MapSeq<T, U>(T items, Func<string, U> f) where T : IEnumerable<U> => f("x");
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R20ImportedSzArray6405")
+        const gsSource = `import System.Collections.Generic
+import R20ImportedSzArray6405
+
+func Main() {
+    let a = SeqHost.MapSeq("abc".ToCharArray(), s -> s.ToCharArray()[0])
+    let b = SeqHost.MapSeq(List[string]().ToArray(), s -> s)
+}
+`
+        let (errors, _, _) = BindWithModel(
+            gsSource,
+            "issue6405_r20_imported_sz_array.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(errors)
+    }
+
+    @Fact
+    func StaticExtension_SubstitutedGenericSiblingSlot_PreservesGS0159WithoutGS0155() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R20StaticExtSubstitutedSibling6405 {
+    public sealed class Box<T> {}
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static R Pick<R>(T extra, Func<string, R> f) => default!;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r20-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R20StaticExtSubstitutedSibling6405",
+                csSource
+            )
+            const gsString = `import R20StaticExtSubstitutedSibling6405
+
+func Main() {
+    let _ = Box[string].Pick((x int32) -> true, (y int32) -> true)
+}
+`
+            let (stringErrors, _, _) = BindWithModel(
+                gsString,
+                "issue6405_r20_static_ext_substituted_string.gs",
+                []string{assemblyPath}
+            )
+            Assert.Contains(stringErrors, (d Diagnostic) -> d.Id == "GS0159")
+            Assert.DoesNotContain(stringErrors, (d Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0156")
+
+            const gsObject = `import R20StaticExtSubstitutedSibling6405
+
+func Main() {
+    let _ = Box[object].Pick((x int32) -> true, (y int32) -> true)
+}
+`
+            let (objectErrors, _, _) = BindWithModel(
+                gsObject,
+                "issue6405_r20_static_ext_substituted_object.gs",
+                []string{assemblyPath}
+            )
+            Assert.Contains(objectErrors, (d Diagnostic) -> d.Id == "GS0155")
+            Assert.DoesNotContain(objectErrors, (d Diagnostic) -> d.Id == "GS0159")
+        } finally {
+            try {
+                if Directory.Exists(dir) {
+                    Directory.Delete(dir, recursive: true)
+                }
+            } catch (Exception) { }
+        }
+    }
+
+    @Fact
+    func PartialInference_InterpolatedStringHandlerValidationAndExpandedParams() {
+        const csSource = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace R20HandlerValidation6405 {
+    [InterpolatedStringHandler]
+    public struct MissingCtorHandler {
+        public void AppendLiteral(string s) {}
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    [InterpolatedStringHandler]
+    public struct MissingAppendHandler {
+        public MissingAppendHandler(int literalLength, int formattedCount) {}
+        public void AppendLiteral(string s) {}
+    }
+
+    [InterpolatedStringHandler]
+    public struct ValidCustomHandler {
+        public ValidCustomHandler(int literalLength, int formattedCount) {}
+        public void AppendLiteral(string s) {}
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    public static class HandlerValidationHost {
+        public static int MapMissingCtor<T>(MissingCtorHandler h, Func<string, int> f) => f("");
+        public static bool MapMissingCtor<T>(MissingCtorHandler h, Func<string, bool> f) => f("");
+        public static int MapMissingAppend<T>(MissingAppendHandler h, Func<string, int> f) => f("");
+        public static bool MapMissingAppend<T>(MissingAppendHandler h, Func<string, bool> f) => f("");
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R20HandlerValidation6405")
+        const gsInvalid = `import R20HandlerValidation6405
+
+func Main() {
+    let n = 42
+    let _ = HandlerValidationHost.MapMissingCtor[int32]("n=${n}", (x int32) -> x)
+    let _ = HandlerValidationHost.MapMissingAppend[int32]("n=${n}", (x int32) -> x)
+}
+`
+        let (invalidErrors, _, _) = BindWithModel(
+            gsInvalid,
+            "issue6405_r20_invalid_handler.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.NotEmpty(invalidErrors)
+        Assert.DoesNotContain(invalidErrors, (d Diagnostic) -> d.Id == "GS0155" || d.Id == "GS0156")
+    }
+
+    @Fact
+    func PartialInference_ExpandedParamsInterpolatedStringHandler_BindsLambdaCleanly() {
+        const csSource = `#nullable enable
+using System;
+using System.Runtime.CompilerServices;
+
+namespace R20ParamsHandler6405 {
+    [InterpolatedStringHandler]
+    public struct ValidCustomHandler {
+        public ValidCustomHandler(int literalLength, int formattedCount) {}
+        public void AppendLiteral(string s) {}
+        public void AppendFormatted<T>(T value) {}
+    }
+
+    public static class ParamsHandlerHost {
+        public static int MapParams<T>(Func<string, int> f, params ValidCustomHandler[] texts) => f("");
+        public static bool MapParams<T>(Func<string, bool> f, params ValidCustomHandler[] texts) => f("");
+    }
+}
+`
+        using let fixture = CSharpFixture(csSource, assemblyName: "R20ParamsHandler6405")
+        const gsValidParams = `import R20ParamsHandler6405
+
+func Main() {
+    let n = 42
+    let a = ParamsHandlerHost.MapParams[int32](s -> s.Length, "n=${n}")
+}
+`
+        let (validParamsErrors, _, _) = BindWithModel(
+            gsValidParams,
+            "issue6405_r20_params_handler.gs",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Empty(validParamsErrors)
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],

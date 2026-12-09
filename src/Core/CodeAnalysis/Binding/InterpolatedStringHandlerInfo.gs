@@ -167,6 +167,61 @@ class InterpolatedStringHandlerInfo {
             return false
         }
 
+        internal func CanBindHandler(handlerClrType Type?, parameter ParameterInfo, argument BoundExpression) bool {
+            let peeled = if handlerClrType is {IsByRef: true} byRef {
+                byRef.GetElementType()
+            } else {
+                handlerClrType
+            }
+            if peeled == nil || !IsHandlerType(peeled) {
+                return false
+            }
+            let parts = if argument is BoundInterpolatedStringExpression interp {
+                interp.Parts
+            } else {
+                ImmutableArray[BoundInterpolatedStringPart].Empty
+            }
+            try {
+                let names = ReadForwardedNames(parameter)
+                if names.IsEmpty {
+                    if SelectConstructor(
+                        peeled,
+                        ImmutableArray[BoundExpression].Empty,
+                        ImmutableArray[RefKind].Empty,
+                        out _
+                    ) == nil {
+                        return false
+                    }
+                } else {
+                    var hasMatchingCtor = false
+                    for ctor in peeled.GetConstructors(BindingFlags.Public | BindingFlags.Instance) {
+                        let ps = ctor.GetParameters()
+                        if (
+                            ps.Length == 2 +
+                                names.Length ||
+                                (
+                                ps.Length == 3 + names.Length && RefCapabilities.GetParameterRefKind(
+                                    ps[ps.Length - 1]
+                                ) == RefKind.Out &&
+                                    IsBoolean(ps[ps.Length - 1].ParameterType)
+                            )
+                        ) &&
+                            IsInt32(ps[0].ParameterType) &&
+                            IsInt32(ps[1].ParameterType) {
+                            hasMatchingCtor = true
+                            break
+                        }
+                    }
+                    if !hasMatchingCtor {
+                        return false
+                    }
+                }
+                return ValidateAppendMethods(peeled, parts, out _)
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                return false
+            }
+        }
+
         /// Reads the forwarded-argument names declared by an
         /// `[InterpolatedStringHandlerArgument]` attribute on
         /// [`parameter`](paramref). Returns an empty array when none is present
