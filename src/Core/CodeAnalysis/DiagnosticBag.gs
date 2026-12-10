@@ -463,19 +463,10 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         if !hasMarkedLambdaMismatch {
             return true
         }
-        let call = found.Location
         for diagnostic in diagnostics {
             if !cascadeSuppressed.Contains(diagnostic) && !reboundSuppressed.Contains(diagnostic) &&
                 diagnostic.Severity == DiagnosticSeverity.Error &&
-                LambdaParameterMismatches.TryGetValue(diagnostic, out var marked) &&
-                marked is TextLocation owner &&
-                object.ReferenceEquals(owner.Text, call.Text) &&
-                owner.Span.Start >= call.Span.Start &&
-                owner.Span.End <= call.Span.End &&
-                object.ReferenceEquals(diagnostic.Location.Text, call.Text) &&
-                diagnostic.Location.Span.Start >= call.Span.Start &&
-                diagnostic.Location.Span.End <= call.Span.End &&
-                !(diagnostic.Location.Span.Start == call.Span.Start && diagnostic.Location.Span.End == call.Span.End) {
+                IsArgumentCascadeOf(found, diagnostic) {
                 return false
             }
         }
@@ -514,22 +505,26 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         if candidate.Id != DiagnosticDescriptors.UnableToFindFunction.Id {
             return false
         }
-        let owner = candidate.Location
         for other in mismatches {
-            if !LambdaParameterMismatches.TryGetValue(other, out var marked) {
-                continue
-            }
-            if marked is TextLocation call && object.ReferenceEquals(other.Location.Text, owner.Text) &&
-                object.ReferenceEquals(call.Text, owner.Text) &&
-                other.Location.Span.Start >= owner.Span.Start &&
-                other.Location.Span.End <= owner.Span.End &&
-                other.Location.Span.Length < owner.Span.Length &&
-                owner.Span.Start >= call.Span.Start &&
-                owner.Span.End <= call.Span.End {
+            if IsArgumentCascadeOf(candidate, other) {
                 return true
             }
         }
         return false
+    }
+
+    private func IsArgumentCascadeOf(candidate Diagnostic, other Diagnostic) bool {
+        if !LambdaParameterMismatches.TryGetValue(other, out var marked) {
+            return false
+        }
+        let owner = candidate.Location
+        return marked is TextLocation call && object.ReferenceEquals(other.Location.Text, owner.Text) &&
+            object.ReferenceEquals(call.Text, owner.Text) &&
+            other.Location.Span.Start >= owner.Span.Start &&
+            other.Location.Span.End <= owner.Span.End &&
+            other.Location.Span.Length < owner.Span.Length &&
+            owner.Span.Start >= call.Span.Start &&
+            owner.Span.End <= call.Span.End
     }
 
     private func Add(diagnostic Diagnostic) {

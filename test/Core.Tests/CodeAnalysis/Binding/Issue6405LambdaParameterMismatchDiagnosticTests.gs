@@ -3296,6 +3296,87 @@ func Main() {
         Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0155")
     }
 
+    @Fact
+    func NestedLambdaMismatches_ReportBothInnerAndOuterGS0155WithoutGS0159() {
+        const gsSource = `import System.Collections.Generic
+import System.Linq
+
+func Main() {
+    let a = List[string]().Single((s int32) -> List[string]().Single((n int32) -> true) == "")
+    let b = List[string]().Single((s int32) -> List[string]().Any((x int64) -> true))
+}
+`
+        let (errors, _, _) = BindWithModel(gsSource, "issue6405_r33_nested_lambda_mismatches.gs")
+        Assert.Equal(4, errors.Count((d Diagnostic) -> d.Id == "GS0155"))
+        Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0159")
+    }
+
+    @Fact
+    func StaticExtension_ParamsNormalFormImplicitConversionWrapper_InfersLambdaTarget() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R33StaticExtParamsWrapper6405 {
+    public sealed class Box<T> { }
+    public sealed class StringArrayWrapper {
+        public static implicit operator string[](StringArrayWrapper w) => Array.Empty<string>();
+    }
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static int Map<R>(Func<T, R> f, params T[] items) => items.Length;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r33-wrap-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R33StaticExtParamsWrapper6405",
+                csSource
+            )
+            const validGs = `import System
+import R33StaticExtParamsWrapper6405
+
+func Main() {
+    let a = Box[string].Map(s -> s.Length, StringArrayWrapper())
+    let b = Box[string].Map(s -> s.Length, "x", "y")
+}
+`
+            let (validErrors, _, _) = BindWithModel(
+                validGs,
+                "issue6405_r33_static_ext_params_wrapper_valid.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(validErrors)
+
+            const recoveryGs = `import System
+import R33StaticExtParamsWrapper6405
+
+func Main() {
+    let a = Box[string].Map((n int32) -> n, StringArrayWrapper())
+}
+`
+            let (recoveryErrors, _, _) = BindWithModel(
+                recoveryGs,
+                "issue6405_r33_static_ext_params_wrapper_recovery.gs",
+                []string{assemblyPath}
+            )
+            Assert.Contains(recoveryErrors, (d Diagnostic) -> d.Id == "GS0155")
+            Assert.DoesNotContain(recoveryErrors, (d Diagnostic) -> d.Id == "GS0159")
+        } finally {
+            try {
+                Directory.Delete(dir, true)
+            } catch (Exception) { }
+        }
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],

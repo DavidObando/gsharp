@@ -2133,20 +2133,17 @@ internal partial class ExpressionBinder {
                             isExpandedParams = true
                             break
                         }
-                        if !(boundArgs[srcIdx] is BoundLiteralExpression{Value: nil}) {
-                            var argClr Type? = GetEffectiveArgumentClrTypeForOverloadResolution(boundArgs[srcIdx].Type)
-                            if argClr == nil && boundArgs[srcIdx].Type != TypeSymbol.Null {
-                                MemberLookup.TryProjectErasedClrType(boundArgs[srcIdx].Type, out argClr)
-                            }
-                            if argClr == nil || !ClrOverloadResolution.CanBindSingleParamsNormalForm(
-                                impl,
-                                parameters[paramsIndex],
-                                argClr,
-                                explicitMethodTypeArguments: nil
-                            ) {
-                                isExpandedParams = true
-                                break
-                            }
+                        if !(boundArgs[srcIdx] is BoundLiteralExpression{Value: nil}) &&
+                            !CanBindStaticExtSingleParamsNormalForm(
+                            targetType,
+                            impl,
+                            parameters[paramsIndex],
+                            boundArgs[srcIdx],
+                            symTypeArgsArray,
+                            symTypeArgs
+                        ) {
+                            isExpandedParams = true
+                            break
                         }
                     }
                 }
@@ -2483,6 +2480,50 @@ internal partial class ExpressionBinder {
         }
     }
 
+    private func CanBindStaticExtSingleParamsNormalForm(
+        targetType TypeSymbol,
+        impl MethodInfo,
+        paramsParameter ParameterInfo,
+        argExpr BoundExpression,
+        symTypeArgsArray[]TypeSymbol?,
+        symTypeArgs ImmutableArray[TypeSymbol?]
+    ) bool {
+        if AllMethodTypeParametersResolved(paramsParameter.ParameterType, impl, symTypeArgsArray) {
+            let expectedCarrier = MemberLookup.GetClrMethodParameterTypeSymbol(
+                targetType,
+                impl,
+                paramsParameter.Position,
+                symTypeArgs
+            )
+            if Conversion.Classify(argExpr.Type, expectedCarrier).IsImplicit ||
+                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argExpr.Type, expectedCarrier) {
+                return true
+            }
+            if expectedCarrier.StripToBareShape().ClrType is {} closedCarrierClr {
+                var resolvedArgClr Type? = GetEffectiveArgumentClrTypeForOverloadResolution(argExpr.Type)
+                if resolvedArgClr == nil && argExpr.Type != TypeSymbol.Null {
+                    MemberLookup.TryProjectErasedClrType(argExpr.Type, out resolvedArgClr)
+                }
+                return resolvedArgClr != nil && ClrOverloadResolution.ClassifyImplicit(
+                    closedCarrierClr,
+                    resolvedArgClr
+                ) !=
+                ClrOverloadResolution.ImplicitConversionKind.None
+            }
+            return false
+        }
+        var argClr Type? = GetEffectiveArgumentClrTypeForOverloadResolution(argExpr.Type)
+        if argClr == nil && argExpr.Type != TypeSymbol.Null {
+            MemberLookup.TryProjectErasedClrType(argExpr.Type, out argClr)
+        }
+        return argClr != nil && ClrOverloadResolution.CanBindSingleParamsNormalForm(
+            impl,
+            paramsParameter,
+            argClr,
+            explicitMethodTypeArguments: nil
+        )
+    }
+
     private func AreStaticExtensionNonDeferredArgumentsApplicable(
         targetType TypeSymbol,
         impl MethodInfo,
@@ -2530,19 +2571,16 @@ internal partial class ExpressionBinder {
                 mappedSymbolicArgs[paramIndex] = boundArgs[sourceIndex]?.Type
                 if hasParams &&
                     paramIndex == paramsIndex &&
-                    !(boundArgs[sourceIndex] is BoundLiteralExpression{Value: nil}) {
-                    var argClr Type? = GetEffectiveArgumentClrTypeForOverloadResolution(boundArgs[sourceIndex].Type)
-                    if argClr == nil && boundArgs[sourceIndex].Type != TypeSymbol.Null {
-                        MemberLookup.TryProjectErasedClrType(boundArgs[sourceIndex].Type, out argClr)
-                    }
-                    if argClr == nil || !ClrOverloadResolution.CanBindSingleParamsNormalForm(
-                        impl,
-                        parameters[paramsIndex],
-                        argClr,
-                        explicitMethodTypeArguments: nil
-                    ) {
-                        isExpandedParams = true
-                    }
+                    !(boundArgs[sourceIndex] is BoundLiteralExpression{Value: nil}) &&
+                    !CanBindStaticExtSingleParamsNormalForm(
+                    targetType,
+                    impl,
+                    parameters[paramsIndex],
+                    boundArgs[sourceIndex],
+                    symTypeArgsArray,
+                    resolvedSymTypeArgs
+                ) {
+                    isExpandedParams = true
                 }
             } else if hasParams && paramIndex == paramsIndex {
                 isExpandedParams = true
