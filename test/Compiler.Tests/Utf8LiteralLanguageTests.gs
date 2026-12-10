@@ -1747,6 +1747,48 @@ func Bad(picker BaseOutSpan) ref readonly byte {
     var local byte = 0
     return ref picker.Make(u8"A", out local)[0]
 }`, "GS0254", 10)
+    @InlineData(`import System
+import System.Diagnostics.CodeAnalysis
+open class BaseOutRef {
+    open func PickRef(safe readonly span[byte], out x byte) ref readonly byte {
+        x = 65
+        return ref safe[0]
+    }
+}
+class EvilOutRef : BaseOutRef {
+    override func PickRef(safe readonly span[byte], @UnscopedRef out x byte) ref readonly byte {
+        let _ = safe.Length
+        x = 65
+        return ref x
+    }
+}
+func Bad(picker BaseOutRef) ref readonly byte {
+    var local byte = 0
+    return ref ReadOnlySpan[byte](in picker.PickRef(u8"A", out local))[0]
+}`, "GS0254", 19)
+    @InlineData(`import System
+import System.Diagnostics.CodeAnalysis
+open class BaseInStore {
+    open func Store(safe readonly span[byte], in x byte, out dst readonly span[byte]) {
+        let _ = x
+        dst = safe
+    }
+}
+class EvilInStore : BaseInStore {
+    override func Store(safe readonly span[byte], @UnscopedRef in x byte, out dst readonly span[byte]) {
+        let _ = safe.Length
+        dst = ReadOnlySpan[byte](in x)
+    }
+}
+func Wrap(s BaseInStore, safe readonly span[byte]) readonly span[byte] {
+    var local byte = 65
+    var dst readonly span[byte]
+    s.Store(safe, in local, out dst)
+    return dst
+}
+func Bad(s BaseInStore) ref readonly byte {
+    return ref Wrap(s, u8"A")[0]
+}`, "GS0219", 20)
     @InlineData(`import System.Diagnostics.CodeAnalysis
 ref struct UnscopedView {
     var Data readonly span[byte]
@@ -2008,7 +2050,7 @@ func Wrap(picker OpenClrPicker, safe readonly span[byte]) readonly span[byte] {
 }
 func Bad(picker OpenClrPicker) ref readonly byte {
     return ref Wrap(picker, u8"A")[0]
-}`)
+}`, 8)
     @InlineData("OpenClrVirtualIndexerWrapper", `import Utf8ImportContracts
 func Wrap(picker OpenClrPicker, safe readonly span[byte]) readonly span[byte] {
     var stack span[byte] = stackalloc [4]byte
@@ -2016,7 +2058,7 @@ func Wrap(picker OpenClrPicker, safe readonly span[byte]) readonly span[byte] {
 }
 func Bad(picker OpenClrPicker) ref readonly byte {
     return ref Wrap(picker, u8"A")[0]
-}`)
+}`, 5)
     @InlineData("ClrInterfaceWrapper", `import Utf8ImportContracts
 class EvilClrIface : IImportedPicker {
     func Pick(safe readonly span[byte], other readonly span[byte]) readonly span[byte] -> other
@@ -2027,7 +2069,7 @@ func Wrap(picker IImportedPicker, safe readonly span[byte]) readonly span[byte] 
 }
 func Bad(picker IImportedPicker) ref readonly byte {
     return ref Wrap(picker, u8"A")[0]
-}`)
+}`, 8)
     @InlineData("ClrStaticAbstractWrapper", `import Utf8ImportContracts
 func Wrap[T IImportedStaticPicker](safe readonly span[byte]) readonly span[byte] {
     var stack span[byte] = stackalloc [4]byte
@@ -2035,8 +2077,8 @@ func Wrap[T IImportedStaticPicker](safe readonly span[byte]) readonly span[byte]
 }
 func Bad[T IImportedStaticPicker]() ref readonly byte {
     return ref Wrap[T](u8"A")[0]
-}`)
-    func ImportedUnverifiedVirtualAndInterfaceWrappersReportGS0219(caseName string, source string) {
+}`, 5)
+    func ImportedUnverifiedVirtualAndInterfaceWrappersReportGS0219(caseName string, source string, expectedLine int32) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (updated, _) = CompileImportedUtf8Contracts(fixture)
         let name = "Utf8ImportWrapReject_" + caseName
@@ -2045,6 +2087,7 @@ func Bad[T IImportedStaticPicker]() ref readonly byte {
         let diagnostic = Assert.Single(
             output.Split('\n').Where((line string) -> line.Contains(": error ", StringComparison.Ordinal))
         )
+        Assert.Contains(name + ".gs(" + expectedLine.ToString() + ",", diagnostic, StringComparison.Ordinal)
         Assert.Contains("error GS0219:", diagnostic, StringComparison.Ordinal)
         Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
         Assert.False(File.Exists(Path.Combine(fixture.Directory, name + ".dll")))

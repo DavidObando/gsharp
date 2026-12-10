@@ -8209,7 +8209,8 @@ internal partial class StatementBinder {
                             callerSafeLocals,
                             poisonedLocals,
                             definiteReads,
-                            visited
+                            visited,
+                            widenUnverifiedOut: true
                         )
                     }
                 }
@@ -8248,7 +8249,8 @@ internal partial class StatementBinder {
                             callerSafeLocals,
                             poisonedLocals,
                             definiteReads,
-                            visited
+                            visited,
+                            widenUnverifiedOut: true
                         )
                     }
                 }
@@ -8305,7 +8307,8 @@ internal partial class StatementBinder {
                                     callerSafeLocals,
                                     poisonedLocals,
                                     definiteReads,
-                                    visited
+                                    visited,
+                                    widenUnverifiedOut: true
                                 ) {
                                     return true
                                 }
@@ -8332,7 +8335,8 @@ internal partial class StatementBinder {
                                 callerSafeLocals,
                                 poisonedLocals,
                                 definiteReads,
-                                visited
+                                visited,
+                                widenUnverifiedOut: true
                             ) {
                                 return true
                             }

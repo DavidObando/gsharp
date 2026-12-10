@@ -694,19 +694,28 @@ internal shared class RefCapabilities {
     }
 
     /// Returns the effective ref-safe-context of [`parameter`](paramref) at a call site.
-    /// When [`trustParameterScopedContract`](paramref) is `false`, function-local ref
-    /// contracts (`scoped` or ordinary `out`, which an unverified override could widen
-    /// with `@UnscopedRef`) widen conservatively to `ReturnOnly`.
+    /// When [`trustParameterScopedContract`](paramref) is `false`, unverified `ref`/`in`
+    /// parameters widen to `Caller` (an override could add `@UnscopedRef`), while
+    /// function-local `out` parameters widen to `ReturnOnly` when [`widenUnverifiedOut`](paramref)
+    /// or explicit `scoped` applies.
     internal func GetEffectiveParameterRefScope(
         parameter ParameterSymbol,
         trustParameterScopedContract bool,
         widenUnverifiedOut bool = true
     ) ParameterRefScope {
         let effective = parameter.GetEffectiveRefScope()
-        if !trustParameterScopedContract &&
-            effective == ParameterRefScope.FunctionLocal &&
-            (widenUnverifiedOut || parameter.IsScoped) {
-            return ParameterRefScope.ReturnOnly
+        if trustParameterScopedContract {
+            return effective
+        }
+        if parameter.RefKind == RefKind.Out {
+            return if effective == ParameterRefScope.FunctionLocal && (widenUnverifiedOut || parameter.IsScoped) {
+                ParameterRefScope.ReturnOnly
+            } else {
+                effective
+            }
+        }
+        if parameter.RefKind is RefKind.Ref or RefKind.In or RefKind.RefReadOnly {
+            return ParameterRefScope.Caller
         }
         return effective
     }

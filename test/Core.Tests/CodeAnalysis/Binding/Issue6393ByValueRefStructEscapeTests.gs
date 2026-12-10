@@ -2509,7 +2509,7 @@ func Good(safe readonly span[byte]) readonly span[byte] {
 
     @Fact
     func UnverifiedVirtualInterfaceAndDelegateScopedParams_DoNotSuppressGS0219() {
-        let cases = []string{`package P
+        let cases = [](Source string, Anchor string){(`package P
 open class BasePicker {
     open func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] -> safe
 }
@@ -2519,14 +2519,14 @@ class EvilPicker : BasePicker {
 func Wrap(picker BasePicker, safe readonly span[byte]) readonly span[byte] {
     var buf span[byte] = stackalloc [4]byte
     return picker.Pick(safe, buf)
-}`, `package P
+}`, "picker.Pick(safe, buf)"), (`package P
 interface IPicker {
     func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte];
 }
 func Wrap(picker IPicker, safe readonly span[byte]) readonly span[byte] {
     var buf span[byte] = stackalloc [4]byte
     return picker.Pick(safe, buf)
-}`, `package P
+}`, "picker.Pick(safe, buf)"), (`package P
 interface IStaticPicker {
     shared {
         func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte];
@@ -2535,14 +2535,14 @@ interface IStaticPicker {
 func Wrap[T IStaticPicker](safe readonly span[byte]) readonly span[byte] {
     var buf span[byte] = stackalloc [4]byte
     return T.Pick(safe, buf)
-}`, `package P
+}`, "T.Pick(safe, buf)"), (`package P
 open class BaseInPicker {
     open func Pick(safe readonly span[byte], scoped in x byte) readonly span[byte] -> safe
 }
 func Wrap(picker BaseInPicker, safe readonly span[byte]) readonly span[byte] {
     var local byte = 65
     return picker.Pick(safe, in local)
-}`, `package P
+}`, "picker.Pick(safe, in local)"), (`package P
 import System
 open class BaseRefIn {
     open func PickRef(safe readonly span[byte], scoped in x byte) ref readonly byte {
@@ -2553,7 +2553,7 @@ open class BaseRefIn {
 func Wrap(picker BaseRefIn, safe readonly span[byte]) readonly span[byte] {
     var local byte = 65
     return ReadOnlySpan[byte](in picker.PickRef(safe, in local))
-}`, `package P
+}`, "ReadOnlySpan[byte](in picker.PickRef(safe, in local))"), (`package P
 import System
 open class BaseOutSpan {
     open func Make(safe readonly span[byte], out x byte) readonly span[byte] {
@@ -2564,7 +2564,7 @@ open class BaseOutSpan {
 func Wrap(picker BaseOutSpan, safe readonly span[byte]) readonly span[byte] {
     var local byte = 0
     return picker.Make(safe, out local)
-}`, `package P
+}`, "picker.Make(safe, out local)"), (`package P
 import System
 open class BaseOutRef {
     open func PickRef(safe readonly span[byte], out x byte) ref readonly byte {
@@ -2575,12 +2575,40 @@ open class BaseOutRef {
 func Wrap(picker BaseOutRef, safe readonly span[byte]) readonly span[byte] {
     var local byte = 0
     return ReadOnlySpan[byte](in picker.PickRef(safe, out local))
-}`}
+}`, "ReadOnlySpan[byte](in picker.PickRef(safe, out local))"), (`package P
+open class BaseInStore {
+    open func Store(in x byte, out dst readonly span[byte]) {
+        let _ = x
+        dst = u8"A"
+    }
+}
+func Wrap(s BaseInStore) readonly span[byte] {
+    var local byte = 65
+    var dst readonly span[byte]
+    s.Store(in local, out dst)
+    return dst
+}`, "return dst"), (`package P
+open class BaseRefStore {
+    open func Store(ref x byte, ref dst readonly span[byte]) {
+        let _ = x
+        dst = u8"A"
+    }
+}
+func Wrap(s BaseRefStore, ref dst readonly span[byte]) {
+    var local byte = 65
+    s.Store(ref local, ref dst)
+}`, "ref local")}
         Assert.NotEmpty(cases)
-        for source in cases {
-            let diagnostics = Bind(source)
+        for entry in cases {
+            let diagnostics = Bind(entry.Source)
             let diagnostic = Assert.Single(diagnostics)
             Assert.Equal("GS0219", diagnostic.Id)
+            let expectedStart = if entry.Anchor == "return dst" {
+                entry.Source.LastIndexOf("dst", StringComparison.Ordinal)
+            } else {
+                entry.Source.LastIndexOf(entry.Anchor, StringComparison.Ordinal)
+            }
+            Assert.Equal(expectedStart, diagnostic.Location.Span.Start)
         }
 
         const safeBaseInterfaceSource = `package P
