@@ -320,7 +320,7 @@ internal partial class ExpressionBinder {
             return ClrOverloadResolution.AllExtensionTypeParametersMayBeInferred(
                 candidate,
                 parameterType,
-                []string{parameterType.Name},
+                []Type{parameterType},
                 argumentCount,
                 argumentNames,
                 out _
@@ -7329,25 +7329,20 @@ internal partial class ExpressionBinder {
         }
 
         internal func SameClrMethodSlot(left MethodInfo, right MethodInfo) bool {
-            var left = left
-            var right = right
-            try {
-                // A `MetadataLoadContext` method answers `GetBaseDefinition` by throwing
-                // (cref:NotSupportedException). Skip the call for it; the sequence keeps the
-                // outcome of the throwing form, where the left side is already replaced when
-                // only the right side throws.
-                if !ClrTypeUtilities.IsMetadataLoadContextMember(left) {
-                    left = left.GetBaseDefinition()
-                    if !ClrTypeUtilities.IsMetadataLoadContextMember(right) {
-                        right = right.GetBaseDefinition()
-                    }
-                }
-            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
-                // MetadataLoadContext cannot expose override chains, so only exact
-                // member identity is safe.
-
+            let leftBase = ClrSignatureMetadata.GetBaseSlotDefinition(left)
+            let rightBase = ClrSignatureMetadata.GetBaseSlotDefinition(right)
+            if object.ReferenceEquals(leftBase, rightBase) {
+                return true
             }
-            return left.MetadataToken == right.MetadataToken && object.ReferenceEquals(left.Module, right.Module)
+            if ClrTypeUtilities.IsUnfinishedEmitType(leftBase.DeclaringType) || ClrTypeUtilities.IsUnfinishedEmitType(
+                rightBase.DeclaringType
+            ) {
+                return false
+            }
+            return leftBase.MetadataToken == rightBase.MetadataToken && object.ReferenceEquals(
+                leftBase.Module,
+                rightBase.Module
+            )
         }
 
         private func SameClrPropertySlot(left PropertyInfo, right PropertyInfo, operation MemberOperation) bool {
@@ -7537,15 +7532,31 @@ internal partial class ExpressionBinder {
             if !declaredClrType.IsInterface || selected.DeclaringType == nil || receiverClrType == nil {
                 return nil
             }
-            try {
-                let map_ = receiverClrType.GetInterfaceMap(declaredClrType)
-                for var i = 0; i < map_.TargetMethods.Length; i++ {
-                    if SameClrMethodSlot(selectedDefinition, map_.TargetMethods[i]) {
-                        return WithCompatibleReturn(map_.InterfaceMethods[i])
+            if !ClrTypeUtilities.IsMetadataLoadContextMember(receiverClrType) {
+                try {
+                    let map_ = receiverClrType.GetInterfaceMap(declaredClrType)
+                    for var i = 0; i < map_.TargetMethods.Length; i++ {
+                        if SameClrMethodSlot(selectedDefinition, map_.TargetMethods[i]) {
+                            return WithCompatibleReturn(map_.InterfaceMethods[i])
+                        }
+                    }
+                    return nil
+                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) || ex is ArgumentException { }
+            }
+            if TryFindExplicitMethodImplInterfaceTarget(
+                receiverClrType,
+                declaredClrType,
+                selectedDefinition
+            ) is {} explicitTarget {
+                if explicitTarget.IsGenericMethodDefinition && selected.IsGenericMethod {
+                    try {
+                        return WithCompatibleReturn(explicitTarget.MakeGenericMethod(selected.GetGenericArguments()))
+                    } catch (ArgumentException) {
+                        return nil
                     }
                 }
-                return nil
-            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) || ex is ArgumentException { }
+                return WithCompatibleReturn(explicitTarget)
+            }
             let implicitMatches = candidates
                 .Where(
                 (candidate MethodInfo) -> IsImplicitClrInterfaceImplementation(
@@ -7569,6 +7580,32 @@ internal partial class ExpressionBinder {
                 }
             }
             return WithCompatibleReturn(implicitMatch)
+        }
+
+        private func TryFindExplicitMethodImplInterfaceTarget(
+            receiverClrType Type,
+            declaredInterfaceType Type,
+            selected MethodInfo
+        ) MethodInfo? {
+            if ClrTypeUtilities.IsUnfinishedEmitType(selected.DeclaringType) {
+                return nil
+            }
+            let selectedToken = selected.MetadataToken
+            let selectedModule = selected.Module
+            try {
+                for var current Type? = receiverClrType; current != nil; current = current!!.BaseType {
+                    if !ClrSignatureMetadata.TryGetMethodImplRows(current, out var rows) {
+                        continue
+                    }
+                    for row in rows {
+                        if row.BodyToken == selectedToken && object.ReferenceEquals(row.BodyModule, selectedModule) &&
+                            ClrTypeUtilities.AreSame(row.Target.DeclaringType, declaredInterfaceType) {
+                            return row.Target
+                        }
+                    }
+                }
+            } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) { }
+            return nil
         }
 
         private func IsImplicitClrInterfaceImplementation(
@@ -7600,16 +7637,37 @@ internal partial class ExpressionBinder {
             )
         }
 
-        private func HasExplicitClrInterfaceImplementation(
+        internal func HasExplicitClrInterfaceImplementation(
             receiverClrType Type,
             selected MethodInfo,
             interfaceMethod MethodInfo
         ) bool {
             let suffix = "." + interfaceMethod.Name
             let interfaceParameters = interfaceMethod.GetParameters()
+            let selectedHasToken = !ClrTypeUtilities.IsUnfinishedEmitType(selected.DeclaringType)
+            let interfaceHasToken = !ClrTypeUtilities.IsUnfinishedEmitType(interfaceMethod.DeclaringType)
             const flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
             let HasExplicitImplementationInHierarchy = func () bool {
                 for var current Type? = receiverClrType; current != nil; current = current!!.BaseType {
+                    if interfaceHasToken && ClrSignatureMetadata.TryGetMethodImplRows(current, out var rows) {
+                        let ifaceToken = interfaceMethod.MetadataToken
+                        let ifaceModule = interfaceMethod.Module
+                        for row in rows {
+                            if row.Target.MetadataToken == ifaceToken && object.ReferenceEquals(
+                                row.Target.Module,
+                                ifaceModule
+                            ) &&
+                                ClrTypeUtilities.AreSame(row.Target.DeclaringType, interfaceMethod.DeclaringType) {
+                                if selectedHasToken &&
+                                    row.BodyToken == selected.MetadataToken &&
+                                    object.ReferenceEquals(row.BodyModule, selected.Module) {
+                                    return false
+                                }
+                                return true
+                            }
+                        }
+                        continue
+                    }
                     if ClrTypeUtilities.SafeGetMethods(current, flags).Any(
                         (candidate MethodInfo) -> !object.ReferenceEquals(candidate, selected) &&
                             candidate.IsPrivate &&

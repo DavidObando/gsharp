@@ -3495,36 +3495,17 @@ internal partial class DeclarationBinder {
             if declaringType == nil || originType == nil || ClrTypeUtilities.AreSame(declaringType, originType) {
                 return false
             }
-            if !ClrTypeUtilities.SafeIsOverride(candidate) {
-                // Verify declaringType sits strictly below originType.
-                var walk = declaringType.BaseType
-                while walk != nil {
-                    if ClrTypeUtilities.AreSame(walk, originType) {
-                        return true
-                    }
-                    walk = walk.BaseType
-                }
+            let baseSlot = ClrSignatureMetadata.GetBaseSlotDefinition(candidate)
+            let introducedType = baseSlot.DeclaringType ?? declaringType
+            if ClrTypeUtilities.AreSame(introducedType, originType) {
                 return false
             }
-            // Walk up overridden virtual slots; the slot belongs below originType
-            // only if a NewSlot declaration appears before reaching originType.
-            let signature = []MethodInfo{candidate}
-            var walk = declaringType.BaseType
-            while walk != nil && !ClrTypeUtilities.AreSame(walk, originType) {
-                for ancestorMethod in ClrTypeUtilities.SafeGetMethods(
-                    walk,
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
-                ) {
-                    if ancestorMethod.IsVirtual &&
-                        ancestorMethod.Name == candidate.Name &&
-                        MemberLookup.HasSameSignature(signature, ancestorMethod) {
-                        if !ClrTypeUtilities.SafeIsOverride(ancestorMethod) {
-                            return true
-                        }
-                        break
-                    }
+            var walk = ClrTypeUtilities.SafeGetBaseType(introducedType)
+            while walk != nil {
+                if ClrTypeUtilities.AreSame(walk, originType) {
+                    return true
                 }
-                walk = walk.BaseType
+                walk = ClrTypeUtilities.SafeGetBaseType(walk)
             }
             return false
         }

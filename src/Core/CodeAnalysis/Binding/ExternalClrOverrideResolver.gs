@@ -301,9 +301,12 @@ internal shared class ExternalClrOverrideResolver {
         let hierarchy = GetTypeHierarchy(reflectionBaseType)
         hierarchy.Reverse()
         // Reconstruct effective CLR virtual slots base-first. A newslot method
-        // must not satisfy a same-signature abstract slot hidden beneath it.
-        let slots = List[MethodInfo]()
+        // without a MethodImpl override must not satisfy a hidden abstract slot;
+        // explicit PE MethodImpl rows (covariant-return and renamed base overrides)
+        // replace every base slot they target (#5174).
+        let slots = List[(Current MethodInfo, Covered List[MethodInfo])]()
         for current in hierarchy {
+            let hasMethodImpls = ClrSignatureMetadata.TryGetMethodImplRows(current, out var methodImplRows)
             let declaredMethods = ClrTypeUtilities.SafeGetMethods(
                 current,
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
@@ -312,29 +315,77 @@ internal shared class ExternalClrOverrideResolver {
                 if method.IsStatic || !method.IsVirtual {
                     continue
                 }
+                var replacedViaMethodImpl = false
+                if hasMethodImpls && !methodImplRows.IsDefaultOrEmpty {
+                    let methodToken = method.MetadataToken
+                    let methodModule = method.Module
+                    for row in methodImplRows {
+                        if row.BodyToken != methodToken || !object.ReferenceEquals(row.BodyModule, methodModule) ||
+                            row.Target.DeclaringType is not{IsInterface: false} {
+                            continue
+                        }
+                        for var i = slots.Count - 1; i >= 0; i-- {
+                            if SlotCoversTarget(slots[i].Covered, row.Target) {
+                                slots[i].Covered.Add(method)
+                                slots[i] = (method, slots[i].Covered)
+                                replacedViaMethodImpl = true
+                                break
+                            }
+                        }
+                    }
+                }
+                if replacedViaMethodImpl {
+                    continue
+                }
                 if ClrTypeUtilities.SafeIsOverride(method) {
+                    let baseSlot = ClrSignatureMetadata.GetBaseSlotDefinition(method)
+                    let canCompareTokens = !ClrTypeUtilities.IsUnfinishedEmitType(current) &&
+                        !ClrTypeUtilities.IsTypeBuilderInstantiation(current) && !ClrTypeUtilities.IsUnfinishedEmitType(
+                        baseSlot.DeclaringType
+                    ) &&
+                        !ClrTypeUtilities.IsTypeBuilderInstantiation(baseSlot.DeclaringType)
+                    let resolvedBaseSlot = canCompareTokens &&
+                        !(
+                        baseSlot.MetadataToken == method.MetadataToken && object.ReferenceEquals(
+                            baseSlot.Module,
+                            method.Module
+                        )
+                    )
                     var overriddenSlot = -1
                     for var i = slots.Count - 1; i >= 0; i-- {
-                        if SlotSignaturesMatch(method, slots[i], typeSubstitutions) {
+                        if (resolvedBaseSlot && SlotCoversTarget(slots[i].Covered, baseSlot)) ||
+                            SlotSignaturesMatch(method, slots[i].Current, typeSubstitutions) {
                             overriddenSlot = i
                             break
                         }
                     }
                     if overriddenSlot >= 0 {
-                        slots[overriddenSlot] = method
+                        slots[overriddenSlot].Covered.Add(method)
+                        slots[overriddenSlot] = (method, slots[overriddenSlot].Covered)
                         continue
                     }
                 }
-                slots.Add(method)
+                slots.Add((method, List[MethodInfo]{method}))
             }
         }
         let abstractSlots = ImmutableArray.CreateBuilder[MethodInfo]()
-        for method in slots {
-            if method.IsAbstract {
-                abstractSlots.Add(method)
+        for slot in slots {
+            if slot.Current.IsAbstract {
+                abstractSlots.Add(slot.Current)
             }
         }
         return abstractSlots.ToImmutable()
+    }
+
+    private func SlotCoversTarget(covered List[MethodInfo], target MethodInfo) bool {
+        let targetToken = target.MetadataToken
+        let targetModule = target.Module
+        for existing in covered {
+            if existing.MetadataToken == targetToken && object.ReferenceEquals(existing.Module, targetModule) {
+                return true
+            }
+        }
+        return false
     }
 
     @NullabilityFunnel
@@ -658,7 +709,9 @@ internal shared class ExternalClrOverrideResolver {
             return ImmutableArray.Create(root)
         }
         let substitutions = ImmutableArray.CreateBuilder[TypeArgumentSubstitution]()
-        substitutions.Add(root)
+        // Keep the open definition's full symbolic arguments so open-method slot comparisons
+        // (such as GenericMid<U> : GenericRoot<List<U>> instantiated at int32) match (#5174).
+        substitutions.Add(TypeArgumentSubstitution(imported.OpenDefinition, imported.TypeArguments))
         for current in GetTypeHierarchy(imported.OpenDefinition!!.BaseType) {
             if !current.IsGenericType {
                 continue
