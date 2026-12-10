@@ -637,6 +637,10 @@ internal shared class ClrSignatureMetadata {
                 !visitedBases.Add((baseType.Module, baseType.MetadataToken)) {
                 break
             }
+            let canCompareTokens = !ClrTypeUtilities.IsUnfinishedEmitType(baseType) &&
+                !ClrTypeUtilities.IsTypeBuilderInstantiation(baseType)
+            var matchedCandidate MethodInfo? = nil
+            var matchedToken int32 = -1
             for candidate in ClrTypeUtilities.SafeGetMethods(baseType, flags) {
                 if candidate.IsStatic ||
                     !candidate.IsVirtual ||
@@ -675,8 +679,22 @@ internal shared class ClrSignatureMetadata {
                     }
                 }
                 if allMatch {
-                    return candidate
+                    // Match CoreCLR's last-match virtual-slot lookup in metadata-token order
+                    // when a nongeneric subclass overrides a closed generic base with colliding
+                    // substituted signatures (for example Base<T>.M(T) before Base<T>.M(int)).
+                    if canCompareTokens {
+                        let candidateToken = candidate.MetadataToken
+                        if matchedCandidate == nil || candidateToken > matchedToken {
+                            matchedCandidate = candidate
+                            matchedToken = candidateToken
+                        }
+                    } else {
+                        matchedCandidate = candidate
+                    }
                 }
+            }
+            if matchedCandidate != nil {
+                return matchedCandidate
             }
             baseType = SafeBaseType(baseType)
         }

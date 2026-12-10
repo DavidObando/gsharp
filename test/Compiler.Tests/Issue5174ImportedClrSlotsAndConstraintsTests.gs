@@ -1161,6 +1161,73 @@ public class NoAttrRunner {
     }
 
     @Fact
+    func Issue5174_Driver_NonGenericDerivedOverridingClosedGenericBase_UsesLastMatchMetadataOrder() {
+        let fixturePath = BuildLastMatchNonGenericDerivedFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        using let mlc = MetadataLoadContext(
+            PathAssemblyResolver(references),
+            coreAssemblyName: "System.Private.CoreLib"
+        )
+        let asm = mlc.LoadFromAssemblyPath(fixturePath)
+        let openBase = asm.GetType("LastMatch5174.LastMatchBase`1", true)!!
+        let baseMethods = openBase.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+        let baseMOfT = baseMethods.Single(
+            (m MethodInfo) -> m.Name == "M" && m.GetParameters()[0].ParameterType.IsGenericParameter
+        )
+        let baseMOfInt = baseMethods.Single(
+            (m MethodInfo) -> m.Name == "M" && !m.GetParameters()[0].ParameterType.IsGenericParameter
+        )
+        let mid = asm.GetType("LastMatch5174.LastMatchMid", true)!!
+        let midM = mid.GetMethod("M", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)!!
+
+        // CoreCLR maps nongeneric Mid : Base<int> reuse-slot M(int) to the LAST matching
+        // metadata slot on Base<T> (M(int)), leaving the earlier M(T) slot untouched.
+        Assert.False(ExpressionBinder.SameClrMethodSlot(midM, baseMOfT))
+        Assert.True(ExpressionBinder.SameClrMethodSlot(midM, baseMOfInt))
+
+        // Because abstract Base<T>.M(T) remains unimplemented, a concrete subclass must get GS0387.
+        let incompleteSource = `import LastMatch5174
+
+public class IncompleteLastMatch : LastMatchMid { }
+`
+        let incompleteResult = CompileSource(scratchDir, "IncompleteLastMatch.gs", incompleteSource, references)
+        Assert.NotEqual(0, incompleteResult.ExitCode)
+        Assert.Contains("GS0387", incompleteResult.Output)
+
+        // Verify runtime behavior on the concrete counterpart: CallT keeps base-T while CallInt
+        // and narrowed Mid.M(1) dispatch to mid-override.
+        let dispatchSource = `import LastMatch5174
+
+public class LastMatchRunner {
+    shared {
+        private func DispatchNarrowed(b LastMatchConcBase[int32]) string {
+            if b is LastMatchConcMid {
+                return b.M(1)
+            }
+            return "none"
+        }
+
+        public func Run() string {
+            let m = LastMatchConcMid()
+            return "${LastMatchCaller.CallT(m)}|${LastMatchCaller.CallInt(m)}|${DispatchNarrowed(m)}"
+        }
+    }
+}
+`
+        let dispatchResult = CompileSource(scratchDir, "LastMatchRunner.gs", dispatchSource, references)
+        Assert.True(dispatchResult.ExitCode == 0, dispatchResult.Output)
+        Assert.True(File.Exists(dispatchResult.AssemblyPath), dispatchResult.Output)
+        IlVerifier.Verify(dispatchResult.AssemblyPath, references)
+        let output = InvokeStaticString(
+            dispatchResult.AssemblyPath,
+            "Default.LastMatchRunner",
+            "Run",
+            []string{fixturePath}
+        )
+        Assert.Equal("base-T|mid-override|mid-override", output)
+    }
+
+    @Fact
     func Issue5174_Driver_ClosedGenericOverloadCollision_PreservesVirtualSlotIdentity() {
         using let fixture = CSharpFixture(CollisionFixtureSource, assemblyName: "Collision5174")
         let paths = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
@@ -3429,6 +3496,166 @@ namespace CovariantGenRet5174
             caller.CreateType()
 
             let path = Path.Combine(directory, "NoAttrProp5174.dll")
+            ab.Save(path)
+            return path
+        }
+
+        private func BuildLastMatchNonGenericDerivedFixture(directory string) string {
+            let coreAssembly = typeof(object).Assembly
+            let asmName = AssemblyName("LastMatch5174"){Version = Version(1, 0, 0, 0)}
+            let ab = PersistedAssemblyBuilder(asmName, coreAssembly)
+            let mb = ab.DefineDynamicModule("LastMatch5174")
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+
+            // Abstract base declaring abstract M(T) BEFORE concrete M(int32).
+            let absBase = mb.DefineType(
+                "LastMatch5174.LastMatchBase`1",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class
+            )
+            let absTp = absBase.DefineGenericParameters("T")[0]
+            let absBaseCtor = absBase.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let absBaseCtorIl = absBaseCtor.GetILGenerator()
+            absBaseCtorIl.Emit(OpCodes.Ldarg_0)
+            absBaseCtorIl.Emit(OpCodes.Call, objectCtor)
+            absBaseCtorIl.Emit(OpCodes.Ret)
+            absBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                []Type{absTp}
+            )
+            let absBaseInt = absBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let absBaseIntIl = absBaseInt.GetILGenerator()
+            absBaseIntIl.Emit(OpCodes.Ldstr, "base-int")
+            absBaseIntIl.Emit(OpCodes.Ret)
+            let createdAbsBase = absBase.CreateType()
+            let closedAbsBase = createdAbsBase.MakeGenericType(typeof(int32))
+            let closedAbsCtor = TypeBuilder.GetConstructor(closedAbsBase, absBaseCtor)
+
+            // Nongeneric Mid : LastMatchBase<int32> declaring reuse-slot M(int32).
+            let mid = mb.DefineType(
+                "LastMatch5174.LastMatchMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                closedAbsBase
+            )
+            let midCtor = mid.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let midCtorIl = midCtor.GetILGenerator()
+            midCtorIl.Emit(OpCodes.Ldarg_0)
+            midCtorIl.Emit(OpCodes.Call, closedAbsCtor)
+            midCtorIl.Emit(OpCodes.Ret)
+            let midM = mid.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let midMIl = midM.GetILGenerator()
+            midMIl.Emit(OpCodes.Ldstr, "mid-override")
+            midMIl.Emit(OpCodes.Ret)
+            mid.CreateType()
+
+            // Concrete counterpart for runtime dispatch proof.
+            let concBase = mb.DefineType(
+                "LastMatch5174.LastMatchConcBase`1",
+                TypeAttributes.Public | TypeAttributes.Class
+            )
+            let concTp = concBase.DefineGenericParameters("T")[0]
+            let concBaseCtor = concBase.DefineConstructor(
+                MethodAttributes.Public,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let concBaseCtorIl = concBaseCtor.GetILGenerator()
+            concBaseCtorIl.Emit(OpCodes.Ldarg_0)
+            concBaseCtorIl.Emit(OpCodes.Call, objectCtor)
+            concBaseCtorIl.Emit(OpCodes.Ret)
+            let concBaseT = concBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                []Type{concTp}
+            )
+            let concBaseTIl = concBaseT.GetILGenerator()
+            concBaseTIl.Emit(OpCodes.Ldstr, "base-T")
+            concBaseTIl.Emit(OpCodes.Ret)
+            let concBaseInt = concBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let concBaseIntIl = concBaseInt.GetILGenerator()
+            concBaseIntIl.Emit(OpCodes.Ldstr, "base-int")
+            concBaseIntIl.Emit(OpCodes.Ret)
+            let createdConcBase = concBase.CreateType()
+            let closedConcBase = createdConcBase.MakeGenericType(typeof(int32))
+            let closedConcCtor = TypeBuilder.GetConstructor(closedConcBase, concBaseCtor)
+            let closedConcT = TypeBuilder.GetMethod(closedConcBase, concBaseT)
+            let closedConcInt = TypeBuilder.GetMethod(closedConcBase, concBaseInt)
+
+            let concMid = mb.DefineType(
+                "LastMatch5174.LastMatchConcMid",
+                TypeAttributes.Public | TypeAttributes.Class,
+                closedConcBase
+            )
+            let concMidCtor = concMid.DefineConstructor(
+                MethodAttributes.Public,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let concMidCtorIl = concMidCtor.GetILGenerator()
+            concMidCtorIl.Emit(OpCodes.Ldarg_0)
+            concMidCtorIl.Emit(OpCodes.Call, closedConcCtor)
+            concMidCtorIl.Emit(OpCodes.Ret)
+            let concMidM = concMid.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let concMidMIl = concMidM.GetILGenerator()
+            concMidMIl.Emit(OpCodes.Ldstr, "mid-override")
+            concMidMIl.Emit(OpCodes.Ret)
+            concMid.CreateType()
+
+            let caller = mb.DefineType(
+                "LastMatch5174.LastMatchCaller",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.Class
+            )
+            let callT = caller.DefineMethod(
+                "CallT",
+                MethodAttributes.Public | MethodAttributes.Static,
+                typeof(string),
+                []Type{closedConcBase}
+            )
+            let callTIl = callT.GetILGenerator()
+            callTIl.Emit(OpCodes.Ldarg_0)
+            callTIl.Emit(OpCodes.Ldc_I4_1)
+            callTIl.Emit(OpCodes.Callvirt, closedConcT)
+            callTIl.Emit(OpCodes.Ret)
+            let callInt = caller.DefineMethod(
+                "CallInt",
+                MethodAttributes.Public | MethodAttributes.Static,
+                typeof(string),
+                []Type{closedConcBase}
+            )
+            let callIntIl = callInt.GetILGenerator()
+            callIntIl.Emit(OpCodes.Ldarg_0)
+            callIntIl.Emit(OpCodes.Ldc_I4_1)
+            callIntIl.Emit(OpCodes.Callvirt, closedConcInt)
+            callIntIl.Emit(OpCodes.Ret)
+            caller.CreateType()
+
+            let path = Path.Combine(directory, "LastMatch5174.dll")
             ab.Save(path)
             return path
         }
