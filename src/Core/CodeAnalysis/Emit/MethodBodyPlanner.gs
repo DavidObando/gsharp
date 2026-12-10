@@ -634,10 +634,10 @@ internal class MethodBodyPlanner {
         let collector = ClosureEmitter.ConstructedTypeCollector()
         // Issue #4663: deterministic order, never identity-hash order.
         for kvp in BoundProgramOrder.Functions(this.emitCtx.Program) {
-            collector.RewriteStatement(kvp.Value)
+            collector.VisitStatement(kvp.Value)
         }
         for body in this.lambdaBodies.Values {
-            collector.RewriteStatement(body)
+            collector.VisitStatement(body)
         }
         for constructed in collector.Constructed {
             let def StructSymbol? = constructed.Definition

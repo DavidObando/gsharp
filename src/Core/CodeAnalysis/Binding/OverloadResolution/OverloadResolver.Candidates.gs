@@ -3774,7 +3774,7 @@ internal partial class OverloadResolver {
 
         private func TryBoundLambdaBodyNeverCompletes(argument BoundExpression?) bool -> argument != nil &&
             LambdaBinder.TryGetFunctionLiteral(argument, out var literal) && ControlFlowGraph.AllPathsReturn(
-            Lowerer.Lower(literal.Body)
+            BodyFacts.LowerLambdaBody(literal.Body)
         )
 
         private func IsObviouslyNonCompleting(block BlockExpressionSyntax) bool -> IsObviouslyNonCompleting(

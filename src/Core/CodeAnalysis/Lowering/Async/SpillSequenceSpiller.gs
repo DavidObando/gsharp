@@ -4595,6 +4595,9 @@ shared class SpillSequenceSpiller {
     }
 
     private func HasYieldInBlockExpression(node BoundNode, memo Dictionary[BoundNode, bool]? = nil) bool {
+        if memo == nil && node is BoundStatement stmt {
+            return BodyFacts.ContainsYieldInBlockExpression(stmt)
+        }
         if memo != nil && memo.TryGetValue(node, out var cached) {
             return cached
         }
@@ -4605,6 +4608,9 @@ shared class SpillSequenceSpiller {
     }
 
     private func HasControlFlowInBlockExpression(node BoundNode, memo Dictionary[BoundNode, bool]? = nil) bool {
+        if memo == nil && node is BoundStatement stmt {
+            return BodyFacts.ContainsControlFlowInBlockExpression(stmt)
+        }
         if memo != nil && memo.TryGetValue(node, out var cached) {
             return cached
         }

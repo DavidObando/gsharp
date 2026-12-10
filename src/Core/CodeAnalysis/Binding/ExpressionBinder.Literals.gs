@@ -4899,7 +4899,7 @@ internal partial class ExpressionBinder {
                 if srcIndex >= 0 || receiverCaptured {
                     continue
                 }
-                if receiver == nil || IsSideEffectFreeForHandlerCapture(receiver) {
+                if receiver == nil || SideEffectAnalyzer.IsPure(receiver, ExpressionPurityMode.HandlerCaptureLeaf) {
                     receiverCaptured = true
                     continue
                 }
@@ -5625,17 +5625,6 @@ internal partial class ExpressionBinder {
                 }
             }
             return nil
-        }
-
-        /// Issue #377 sub-item 2: returns true for argument expressions that are
-        /// safe to evaluate more than once (no observable side effect, no temp
-        /// needed).
-        private func IsSideEffectFreeForHandlerCapture(expression BoundExpression) bool {
-            return switch expression {
-                case _ is BoundLiteralExpression: true
-                case _ is BoundVariableExpression: true
-                default: false
-            }
         }
 
         /// Issue #377 sub-item 2: wraps a call expression with a

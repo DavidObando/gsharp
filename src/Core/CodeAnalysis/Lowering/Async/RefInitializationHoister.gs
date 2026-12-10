@@ -773,7 +773,7 @@ shared class RefInitializationHoister {
                 let trueIsSelf = IsSelfVariable(condExpr.WhenTrue, local)
                 let falseIsSelf = IsSelfVariable(condExpr.WhenFalse, local)
                 if trueIsSelf && falseIsSelf {
-                    if !RefInitializationHoister.IsTriviallyRepeatable(cond) {
+                    if !SideEffectAnalyzer.IsPure(cond, ExpressionPurityMode.TriviallyRepeatable) {
                         statements.Add(BoundExpressionStatement(syntax, cond))
                     }
                     rebuiltTemplate = nil
@@ -1454,7 +1454,7 @@ shared class RefInitializationHoister {
             prelude ImmutableArray[BoundStatement].Builder,
             forceCapture bool = false
         ) BoundExpression {
-            if !forceCapture && RefInitializationHoister.IsTriviallyRepeatable(expression) {
+            if !forceCapture && SideEffectAnalyzer.IsPure(expression, ExpressionPurityMode.TriviallyRepeatable) {
                 return expression
             }
             let rewritten = RewriteExpression(expression)
@@ -2138,15 +2138,5 @@ shared class RefInitializationHoister {
                 ContainsOpaqueStorage(deref.Operand)
             default: !DefinitionRewriter.IsReconstructableStorage(expression)
         }
-    }
-
-    private func IsTriviallyRepeatable(expression BoundExpression) bool {
-        return expression is BoundLiteralExpression ||
-            expression is BoundDefaultExpression ||
-            (
-            expression is BoundVariableExpression varExpr &&
-                !(varExpr.Variable is LocalVariableSymbol l && l.RefKind != RefKind.None) &&
-                !(varExpr.Variable is ParameterSymbol p && p.RefKind != RefKind.None)
-        )
     }
 }

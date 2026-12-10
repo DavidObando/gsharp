@@ -1329,7 +1329,7 @@ internal class ReflectionMetadataEmitter {
                     )
                 }
             } else {
-                bodies[index] = Lowerer.Lower(literal.Body)
+                bodies[index] = BodyFacts.LowerLambdaBody(literal.Body)
             }
         }
         let activeOverlay = SymbolMemberOverlayContext.Active
@@ -1340,7 +1340,7 @@ internal class ReflectionMetadataEmitter {
                 using let overlayScope = SymbolMemberOverlayContext.Enter(activeOverlay)
                 using let emitTypeParamsScope = EmitTypeParameterContext.Enter(activeEmitTypeParams)
                 let slot = localJobs[index]
-                bodies[slot] = Lowerer.Lower(zeroCaptureLiterals[slot].Body)
+                bodies[slot] = BodyFacts.LowerLambdaBody(zeroCaptureLiterals[slot].Body)
             },
             workspaceBytes: Math.Max(100663296, largestBody * 128),
             allowParallel: localJobs.Count >= 8 || largestBody >= 8192

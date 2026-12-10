@@ -1606,6 +1606,9 @@ internal class SlotPlanner {
             if node == nil {
                 return false
             }
+            if node is BoundStatement statement {
+                return BodyFacts.ContainsLabel(statement)
+            }
             let labels = HashSet[BoundLabel]()
             ExpressionBlockLabelCollector(labels).Visit(node)
             return labels.Count > 0
