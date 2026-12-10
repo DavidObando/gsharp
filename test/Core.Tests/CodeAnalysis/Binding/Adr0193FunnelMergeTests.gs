@@ -614,6 +614,25 @@ func Main() {
     }
 
     @Fact
+    func SymbolicCtorDelegateTarget_IgnoresRefOverloads_AndPreservesInParameters() {
+        using let fixture = CSharpFixture(Contract)
+        let result = EmittedOracle.Evaluate([]string{`import System
+import Adr0193Contracts
+
+class Src {
+    var Score int32
+}
+
+func Main() {
+    let byVal = CtorRefOverloadBox[Src](x -> x.Score)
+    let byIn = CtorInDelegateBox[Src](x -> x.Score + 1)
+    Console.WriteLine("${byVal.Run(Src{Score: 7})}:${byIn.Run(Src{Score: 7})}")
+}`}, EmittedOracleOptions{References: []string{fixture.AssemblyPath}})
+        Assert.Empty(result.Diagnostics)
+        Assert.Equal("7:8", result.Output.Trim())
+    }
+
+    @Fact
     func SymbolicParamsElement_MergesDeclarationNullability() {
         using let fixture = CSharpFixture(Contract)
         let rejected = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
@@ -697,6 +716,36 @@ namespace Adr0193Contracts
         {
             Value = factory(null);
         }
+    }
+
+    public sealed class CtorRefOverloadBox<T>
+    {
+        private readonly System.Func<T, int> selector;
+
+        public CtorRefOverloadBox(System.Func<T, int> selector)
+        {
+            this.selector = selector;
+        }
+
+        public CtorRefOverloadBox(ref System.Func<string, int> selector)
+        {
+            var fn = selector;
+            this.selector = _ => fn("unused");
+        }
+
+        public int Run(T value) => selector(value);
+    }
+
+    public sealed class CtorInDelegateBox<T>
+    {
+        private readonly System.Func<T, int> selector;
+
+        public CtorInDelegateBox(in System.Func<T, int> selector)
+        {
+            this.selector = selector;
+        }
+
+        public int Run(T value) => selector(value);
     }
 
     public static class SymbolicContracts

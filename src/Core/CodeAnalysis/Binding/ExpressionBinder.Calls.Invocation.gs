@@ -7874,6 +7874,12 @@ internal partial class ExpressionBinder {
         ) bool {
             mapped = nil
             target = nil
+            // Issue #5543: a lambda is a plain value, so reject `ref`/`out`
+            // slots while preserving `in` parameters (whose plain-value type is
+            // unwrapped by GetPlainValueClrParameterType).
+            if ConversionClassifier.GetPlainValueClrParameterType(openParameter).IsByRef {
+                return false
+            }
             // Issue #2918: substitute the complete parameter before asking whether
             // it is a lambda target. The open parameter may itself be `T`, while
             // the receiver or method closes `T` to `Action[Src]`.
@@ -8070,6 +8076,11 @@ internal partial class ExpressionBinder {
                 return false
             }
             if paramIndex < 0 || paramIndex >= openParams.Length {
+                return false
+            }
+            // Issue #5543: a lambda is a plain value, so reject `ref`/`out`
+            // slots while preserving `in` parameters.
+            if ConversionClassifier.GetPlainValueClrParameterType(openParams[paramIndex]).IsByRef {
                 return false
             }
             // ADR-0193 Phase 4: project the open delegate (or `Expression<TDelegate>`)
