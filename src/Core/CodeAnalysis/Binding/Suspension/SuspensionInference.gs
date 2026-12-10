@@ -41,18 +41,6 @@ import System.Linq
 /// that skips the lambda-body rewrite breaks
 /// `Adr0174InferredSuspensionEmitTests.Lambda_CallingAnInferredFunction_Runs`.
 internal shared class SuspensionInference {
-    private class FixedFinder : BoundTreeWalker {
-        prop Found bool {
-            get;
-            private set;
-        }
-
-        protected override func VisitFixedStatement(node BoundFixedStatement) {
-            Found = true
-            base.VisitFixedStatement(node)
-        }
-    }
-
     /// Runs inference and the call rewrite over a bound program's bodies.
     /// @param bodies Every function body, keyed by symbol; rewritten in place.
     /// @param entryPoint The program's entry point — synthesized or a user `Main` — which is the root that
@@ -406,7 +394,7 @@ internal shared class SuspensionInference {
         if function.ReceiverType is StructSymbol owner && ImplementsInterfaceMember(owner, function) {
             return true
         }
-        return IteratorDetection.ContainsYield(body) || ContainsFixed(body)
+        return IteratorDetection.ContainsYield(body) || BodyFacts.ContainsFixed(body)
     }
 
     private func RewriteStaticInitializerStatements(
@@ -462,12 +450,6 @@ internal shared class SuspensionInference {
             )
         }
         return initializer.WithArguments(arguments.MoveToImmutable())
-    }
-
-    private func ContainsFixed(body BoundStatement) bool {
-        let finder = FixedFinder()
-        finder.Visit(body)
-        return finder.Found
     }
 
     private func ImplementsInterfaceMember(owner StructSymbol, function FunctionSymbol) bool {

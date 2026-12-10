@@ -963,6 +963,7 @@ internal class LambdaBinder {
             CollectNestedFunctionLiterals(member.Body, literals)
         }
         if literals.Count >= 2 {
+            var anyChanged = false
             let maxPasses = Math.Max(8, literals.Count * literals.Count)
             for var pass = 0; pass < maxPasses; pass++ {
                 var changed = false
@@ -971,10 +972,17 @@ internal class LambdaBinder {
                     if !HashSet[VariableSymbol](literal.CapturedVariables).SetEquals(recomputed) {
                         literal.CapturedVariables = recomputed
                         changed = true
+                        anyChanged = true
                     }
                 }
                 if !changed {
                     break
+                }
+            }
+            if anyChanged {
+                for literal in literals {
+                    literal.LoweredBody = nil
+                    BodyFacts.InvalidateLoweredLambdaBody(literal.Body)
                 }
             }
         }
@@ -3432,7 +3440,7 @@ internal class LambdaBinder {
         if returnType != TypeSymbol.Void &&
             returnType != TypeSymbol.Error &&
             !isIteratorReturnType(returnType) &&
-            !ControlFlowGraph.AllPathsReturn(Lowerer.Lower(body)) {
+            !ControlFlowGraph.AllPathsReturn(BodyFacts.LowerLambdaBody(body)) {
             // ADR-0225: a body that is open at the cut can still end in a return.
             let pushed = Diagnostics.PushPremiseIf(PrefixBindingContext.IsOpen(body.Syntax), PrefixPremise.RestOfBody)
             Diagnostics.ReportAllPathsMustReturn(location)
@@ -4299,7 +4307,7 @@ internal class LambdaBinder {
         // BoundTreeWalker, so it is opaque at nested function literals — out-vars
         // declared by a nested lambda stay in that lambda's scope.
         let outVarCollector = InlineOutVarDeclarationCollector()
-        outVarCollector.RewriteStatement(body)
+        outVarCollector.VisitStatement(body)
         let declaredFunctions = HashSet[FunctionSymbol](outVarCollector.DeclaredFunctions)
         declaredFunctions.Add(function)
         let referencedFunctions = ImmutableArray.CreateBuilder[FunctionSymbol]()
@@ -4318,7 +4326,7 @@ internal class LambdaBinder {
             referencedFunctions,
             localFunctionReferencedFunctions
         )
-        collector.RewriteStatement(body)
+        collector.VisitStatement(body)
         let result = captured.ToImmutable()
         localFunctionCapturedVariables[function] = result
         localFunctionDirectCapturedVariables[function] = directCaptured.ToImmutable()
@@ -4407,9 +4415,8 @@ internal class LambdaBinder {
     // Issue #1451: collects the locals declared by inline `out var`/`out let`
     // arguments (`BoundAddressOfExpression(BoundVariableExpression(local))` where
     // the local's declaring syntax is an inline RefArgumentExpressionSyntax) within
-    // a single body. Implemented as a BoundTreeRewriter (not a walker) only so it
-    // shares the FunctionLiteral-opaque traversal; it never mutates the tree.
-    private class InlineOutVarDeclarationCollector : BoundTreeRewriter {
+    // a single body.
+    private class InlineOutVarDeclarationCollector : BoundRewriterParityWalker {
         init() {
             Declared = HashSet[VariableSymbol]()
             DeclaredFunctions = HashSet[FunctionSymbol]()
@@ -4423,20 +4430,19 @@ internal class LambdaBinder {
             get;
         }
 
-        protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) {
             this.DeclaredFunctions.Add(node.Literal.Function)
             if node.Literal.Function.LocalFunctionValue is {} value {
                 this.Declared.Add(value)
             }
-            return node
         }
 
-        protected override func RewriteAddressOfExpression(node BoundAddressOfExpression) BoundExpression {
+        protected override func VisitAddressOfExpression(node BoundAddressOfExpression) {
             if node.Operand is BoundVariableExpression outVarExpr &&
                 (outVarExpr.Variable.DeclaringSyntax is RefArgumentExpressionSyntax and {IsInlineDeclaration: true}) {
                 this.Declared.Add(outVarExpr.Variable)
             }
-            return base.RewriteAddressOfExpression(node)
+            base.VisitAddressOfExpression(node)
         }
 
         // Issue #3501: a `while value is T binding { … }` condition declares
@@ -4446,7 +4452,10 @@ internal class LambdaBinder {
         // A single in-order pass walks the binding's reads first and
         // misclassifies them as enclosing-scope captures (GS9998 "no local
         // slot" at emit), so pattern bindings are pre-seeded here too.
-        protected override func RewritePattern(node BoundPattern) BoundPattern {
+        public override func VisitPattern(node BoundPattern?) {
+            if node == nil {
+                return
+            }
             switch node {
                 case BoundDiscardPattern{Variable: not nil} varPattern {
                     this.Declared.Add(varPattern.Variable!!)
@@ -4458,7 +4467,7 @@ internal class LambdaBinder {
                     this.Declared.Add(slicePattern.Variable!!)
                 }
             }
-            return base.RewritePattern(node)
+            base.VisitPattern(node)
         }
     }
 
@@ -4614,35 +4623,27 @@ internal class LambdaBinder {
     }
 
     /// Issue #2861: collects the variables captured by function literals nested
-    /// inside a body. (cref:BoundTreeRewriter) treats a literal as a leaf,
+    /// inside a body. (cref:BoundTreeWalker) treats a literal as a leaf,
     /// so this walker descends explicitly to reach literals-in-literals.
-    private class NestedCaptureCollector : BoundTreeRewriter {
+    private class NestedCaptureCollector : BoundRewriterParityWalker {
         private let sink HashSet[VariableSymbol]
 
         init(sink HashSet[VariableSymbol]) {
             this.sink = sink
         }
 
-        /// ```xmldoc
-        /// <inheritdoc />
-        /// ```
-        protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
-            if node.ClosedFirstArgument != nil {
-                this.RewriteExpression(node.ClosedFirstArgument)
+        public override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument is {} closedArg {
+                    this.VisitExpression(closedArg)
+                }
+                for captured in literal.CapturedVariables {
+                    this.sink.Add(captured)
+                }
+                this.VisitStatement(literal.Body)
+                return
             }
-            for captured in node.CapturedVariables {
-                this.sink.Add(captured)
-            }
-            this.RewriteStatement(node.Body)
-            return node
-        }
-
-        /// ```xmldoc
-        /// <inheritdoc />
-        /// ```
-        protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {
-            this.RewriteFunctionLiteralExpression(node.Literal)
-            return node
+            base.VisitExpression(node)
         }
     }
 
@@ -4656,25 +4657,23 @@ internal class LambdaBinder {
     /// refreshing — not just a generic local-function group's own top-level
     /// members, but a plain or generic local function declared inside one of
     /// their bodies that itself calls a sibling.
-    private class NestedFunctionLiteralCollector : BoundTreeRewriter {
+    private class NestedFunctionLiteralCollector : BoundRewriterParityWalker {
         private let sink List[BoundFunctionLiteralExpression]
 
         init(sink List[BoundFunctionLiteralExpression]) {
             this.sink = sink
         }
 
-        protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
-            this.sink.Add(node)
-            if node.ClosedFirstArgument != nil {
-                this.RewriteExpression(node.ClosedFirstArgument)
+        public override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                this.sink.Add(literal)
+                if literal.ClosedFirstArgument is {} closedArg {
+                    this.VisitExpression(closedArg)
+                }
+                this.VisitStatement(literal.Body)
+                return
             }
-            this.RewriteStatement(node.Body)
-            return node
-        }
-
-        protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {
-            this.RewriteFunctionLiteralExpression(node.Literal)
-            return node
+            base.VisitExpression(node)
         }
     }
 
@@ -5085,7 +5084,7 @@ internal class LambdaBinder {
         }
     }
 
-    private class CapturedVariableCollector : BoundTreeRewriter {
+    private class CapturedVariableCollector : BoundRewriterParityWalker {
         private let parameters HashSet[VariableSymbol]
         private let seen HashSet[VariableSymbol]
         private let declared HashSet[VariableSymbol]
@@ -5183,18 +5182,34 @@ internal class LambdaBinder {
             }
         }
 
-        /// Issue #4221: a call to a local function is a
-        /// (cref:BoundCallExpression) against its
-        /// (cref:FunctionSymbol) directly — not a reference to its
-        /// (cref:BoundFunctionLiteralExpression), which is what
-        /// (cref:RewriteFunctionLiteralExpression) relies on for a
-        /// physically nested literal. Fold in whatever the callee is already
-        /// known to capture (see (cref:localFunctionCapturedVariables))
-        /// exactly as that method does for a nested literal, so the caller's
-        /// own environment carries every variable a direct call inside its
-        /// body will need to rebuild the callee's closure instance at the
-        /// call site (`MethodBodyEmitter.EmitGenericLocalClosureInstance`).
-        protected override func RewriteCallExpression(node BoundCallExpression) BoundExpression {
+        public override func VisitExpression(node BoundExpression?) {
+            if node is BoundVariableExpression varExpr {
+                this.RecordReference(varExpr.Variable)
+                return
+            }
+            if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument is {} closedArg {
+                    this.VisitExpression(closedArg)
+                }
+                this.RecordNestedBodyFunctionReferences(literal.Function)
+                this.RecordDirectReferencesFrom(literal.Function, literal.CapturedVariables)
+                // Issue #503 follow-up: propagate a nested literal's captures transitively.
+                for nestedCapture in literal.CapturedVariables {
+                    if nestedCapture is GlobalVariableSymbol {
+                        continue
+                    }
+                    if !this.parameters.Contains(nestedCapture) && !this.declared.Contains(nestedCapture) &&
+                        this.seen.Add(nestedCapture) {
+                        this.captured.Add(nestedCapture)
+                    }
+                }
+                return
+            }
+            base.VisitExpression(node)
+        }
+
+        /// Issue #4221: fold in captures of any directly-called local function.
+        protected override func VisitCallExpression(node BoundCallExpression) {
             this.RecordDirectFunctionReference(node.Function)
             if this.calleeCapturedVariables != nil && this.calleeCapturedVariables.TryGetValue(
                 node.Function,
@@ -5213,10 +5228,10 @@ internal class LambdaBinder {
                     this.RecordDirectReferencesFrom(node.Function, calleeCaptured)
                 }
             }
-            return base.RewriteCallExpression(node)
+            base.VisitCallExpression(node)
         }
 
-        protected override func RewriteMethodGroupExpression(node BoundMethodGroupExpression) BoundExpression {
+        protected override func VisitMethodGroupExpression(node BoundMethodGroupExpression) {
             for candidate in node.Candidates {
                 this.RecordDirectFunctionReference(candidate)
                 if candidate.LocalFunctionValue is {} value &&
@@ -5225,77 +5240,58 @@ internal class LambdaBinder {
                     this.RecordReference(value)
                 }
             }
-            return base.RewriteMethodGroupExpression(node)
+            base.VisitMethodGroupExpression(node)
         }
 
-        protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) {
             this.declaredFunctions?.Add(node.Literal.Function)
             this.RecordNestedBodyFunctionReferences(node.Literal.Function)
             this.RecordDirectReferencesFrom(node.Literal.Function, node.Literal.CapturedVariables)
-            return node
         }
 
-        protected override func RewriteVariableDeclaration(node BoundVariableDeclaration) BoundStatement {
+        protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
             this.declared.Add(node.Variable)
             if node.Variable is LocalVariableSymbol{ManagedReferenceStorage: {} storage} {
                 this.declared.Add(storage)
             }
-            return base.RewriteVariableDeclaration(node)
+            base.VisitVariableDeclaration(node)
         }
 
-        // Issue #1437: a `let`/`var` is not the only construct that introduces a
-        // local inside a lambda body. Catch clauses, `select` arms, range/ellipsis
-        // loop variables, `fixed` pin/pointer locals and type-pattern bindings all
-        // declare variables that are *local* to the body being walked. They must be
-        // recorded in `declared` exactly like a BoundVariableDeclaration; otherwise
-        // RecordReference misclassifies a later read of one of them as a capture of
-        // an enclosing-scope variable. That false capture then flows into
-        // BoundFunctionLiteralExpression.CapturedVariables and the CaptureBoxingRewriter
-        // hoists the *catch/arm/loop* variable into a heap box — desynchronizing the
-        // variable's declaration site (still the original symbol, which the emit
-        // local-slot planner allocates a slot for) from its in-body reads (rewritten
-        // to `box.Value` against a fresh, slot-less box local), crashing emit with
-        // GS9998 "has no local slot or parameter index in the current method."
-        // Recording these declarations keeps any genuine capture by a *nested* lambda
-        // correct: there the variable is declared in this body's scope, so the nested
-        // literal's capture is satisfied here and is not propagated outward.
-        protected override func RewriteTryStatement(node BoundTryStatement) BoundStatement {
+        // Issue #1437: record catch, loop, fixed, and pattern declarations as local to this body.
+        protected override func VisitTryStatement(node BoundTryStatement) {
             for clause in node.CatchClauses {
                 if clause.Variable != nil {
                     this.declared.Add(clause.Variable)
                 }
             }
-            return base.RewriteTryStatement(node)
+            base.VisitTryStatement(node)
         }
 
-        protected override func RewriteForRangeStatement(node BoundForRangeStatement) BoundStatement {
+        protected override func VisitForRangeStatement(node BoundForRangeStatement) {
             if node.KeyVariable != nil {
                 this.declared.Add(node.KeyVariable)
             }
             if node.ValueVariable != nil {
                 this.declared.Add(node.ValueVariable)
             }
-            return base.RewriteForRangeStatement(node)
+            base.VisitForRangeStatement(node)
         }
 
-        /// ```xmldoc
-        /// <inheritdoc />
-        /// ```
-        protected override func RewriteAwaitForRangeStatement(node BoundAwaitForRangeStatement) BoundStatement {
+        protected override func VisitAwaitForRangeStatement(node BoundAwaitForRangeStatement) {
             if node.ValueVariable != nil {
                 this.declared.Add(node.ValueVariable)
             }
-            return base.RewriteAwaitForRangeStatement(node)
+            base.VisitAwaitForRangeStatement(node)
         }
 
-        protected override func RewriteForEllipsisStatement(node BoundForEllipsisStatement) BoundStatement {
+        protected override func VisitForEllipsisStatement(node BoundForEllipsisStatement) {
             if node.Variable != nil {
                 this.declared.Add(node.Variable)
             }
-            return base.RewriteForEllipsisStatement(node)
+            base.VisitForEllipsisStatement(node)
         }
 
-        protected override func RewriteFixedStatement(node BoundFixedStatement) BoundStatement {
+        protected override func VisitFixedStatement(node BoundFixedStatement) {
             if node.PinnedVariable != nil {
                 this.declared.Add(node.PinnedVariable)
             }
@@ -5305,154 +5301,71 @@ internal class LambdaBinder {
             if node.SourceVariable != nil {
                 this.declared.Add(node.SourceVariable)
             }
-            return base.RewriteFixedStatement(node)
+            base.VisitFixedStatement(node)
         }
 
-        protected override func RewritePattern(node BoundPattern) BoundPattern {
+        public override func VisitPattern(node BoundPattern?) {
+            if node == nil {
+                return
+            }
             if node is BoundDiscardPattern{Variable: not nil} varPattern {
                 this.declared.Add(varPattern.Variable!!)
             }
             if node is BoundTypePattern typePattern && typePattern.Variable != nil {
                 this.declared.Add(typePattern.Variable)
             }
-            // ADR-0166: a slice capture (`[..rest]`) declares its variable in
-            // the same way, whether the pattern sits in a switch arm or in a
-            // boolean `is` inside the lambda body.
             if node is BoundSlicePattern slicePattern && slicePattern.Variable != nil {
                 this.declared.Add(slicePattern.Variable)
             }
-            return base.RewritePattern(node)
+            base.VisitPattern(node)
         }
 
-        protected override func RewriteAddressOfExpression(node BoundAddressOfExpression) BoundExpression {
-            // Issue #1451 (generalization of #1437): an inline `out var x` argument
-            // declares a body-local via BoundAddressOfExpression(BoundVariableExpression(local))
-            // — NOT a BoundVariableDeclaration. Recording it here keeps the in-order
-            // case correct, but loop lowering (while/for/do) emits the body *before*
-            // the condition that declares the out-var, so the uses are walked first;
-            // a same-pass record is too late (RecordReference already classified the
-            // use as a capture). The authoritative seeding therefore happens up front
-            // via InlineOutVarDeclarationCollector (see CollectCapturedVariables) — this
-            // override is kept for the in-order path and as defense in depth. Without
-            // the declared-record, CaptureBoxingRewriter hoists `x` into a heap box,
-            // desynchronizing its declaration site (the original local, for which the
-            // emit local-slot planner allocates a slot) from its boxed reads, crashing
-            // emit with GS9998 "Variable 'x' has no local slot".
+        protected override func VisitAddressOfExpression(node BoundAddressOfExpression) {
             if node.Operand is BoundVariableExpression outVarExpr &&
                 (outVarExpr.Variable.DeclaringSyntax is RefArgumentExpressionSyntax and {IsInlineDeclaration: true}) {
                 this.declared.Add(outVarExpr.Variable)
             }
-            return base.RewriteAddressOfExpression(node)
+            base.VisitAddressOfExpression(node)
         }
 
-        protected override func RewriteNullConditionalAccessExpression(
-            node BoundNullConditionalAccessExpression
-        ) BoundExpression {
-            // Issue #1437 (generalization): the `?.` / `?(…)` operators introduce a
-            // synthetic `Capture` local (`$ncap_N`) that the receiver value is
-            // spilled into, and `WhenNotNull` references that `Capture` as its
-            // receiver. Value-typed results also introduce a `$nres_N` ResultSlot.
-            // Both are body-local declarations — not BoundVariableDeclarations — so,
-            // exactly like a catch/arm/loop variable, without recording them here
-            // RecordReference would see the `Capture` read inside `WhenNotNull` as a
-            // capture of an enclosing-scope variable, box it, and desynchronize it
-            // from the slot the emit planner allocates (crashing with GS9998
-            // "Variable '$ncap_N' has no local slot").
+        protected override func VisitNullConditionalAccessExpression(node BoundNullConditionalAccessExpression) {
             if node.Capture != nil {
                 this.declared.Add(node.Capture)
             }
             if node.ResultSlot != nil {
                 this.declared.Add(node.ResultSlot)
             }
-            return base.RewriteNullConditionalAccessExpression(node)
+            base.VisitNullConditionalAccessExpression(node)
         }
 
-        protected override func RewriteAssignmentExpression(node BoundAssignmentExpression) BoundExpression {
-            // Issue #523: an assignment LHS is a USE of the variable that
-            // must contribute to the capture set, exactly like a
-            // BoundVariableExpression. The base rewriter intentionally
-            // doesn't visit `node.Variable`, so the binder otherwise
-            // silently treats write-only captures (e.g. `func(x) { n = x }`)
-            // as having no captures — which crashes the emitter when the
-            // body still references the (boxed) target.
+        protected override func VisitAssignmentExpression(node BoundAssignmentExpression) {
             this.RecordReference(node.Variable)
-            return base.RewriteAssignmentExpression(node)
+            base.VisitAssignmentExpression(node)
         }
 
-        protected override func RewriteVariableExpression(node BoundVariableExpression) BoundExpression {
-            // Issue #523 (side fix): globals already live in a static field and
-            // are addressable from any lambda body via ldsfld/stsfld — capturing
-            // them into a closure-class field would re-introduce the snapshot
-            // bug. Skip globals so the lambda reads them directly at every use.
-            this.RecordReference(node.Variable)
-            return node
-        }
-
-        protected override func RewriteFieldAssignmentExpression(node BoundFieldAssignmentExpression) BoundExpression {
-            // Issue #567: BoundFieldAssignmentExpression carries its receiver
-            // as a raw VariableSymbol, not as a BoundVariableExpression. Without
-            // this override the receiver variable is invisible to capture
-            // analysis when the lambda body only does field writes (not reads)
-            // on the variable.
+        protected override func VisitFieldAssignmentExpression(node BoundFieldAssignmentExpression) {
             if node.Receiver != nil {
                 this.RecordReference(node.Receiver)
             }
-            return base.RewriteFieldAssignmentExpression(node)
+            base.VisitFieldAssignmentExpression(node)
         }
 
-        protected override func RewriteIndexAssignmentExpression(node BoundIndexAssignmentExpression) BoundExpression {
-            // Issue #618: BoundIndexAssignmentExpression carries its target
-            // as a raw VariableSymbol. Without this override the target
-            // variable is invisible to capture analysis when the lambda body
-            // only does index writes (e.g. `arr[i] = v`) on the variable.
+        protected override func VisitIndexAssignmentExpression(node BoundIndexAssignmentExpression) {
             if node.Target != nil {
                 this.RecordReference(node.Target)
             }
-            return base.RewriteIndexAssignmentExpression(node)
+            base.VisitIndexAssignmentExpression(node)
         }
 
-        protected override func RewriteClrIndexAssignmentExpression(
-            node BoundClrIndexAssignmentExpression
-        ) BoundExpression {
-            // Issue #618: same as above for CLR indexer writes (e.g.
-            // `dict["key"] = v` on a Dictionary).
+        protected override func VisitClrIndexAssignmentExpression(node BoundClrIndexAssignmentExpression) {
             if node.Target != nil {
                 this.RecordReference(node.Target)
             }
-            return base.RewriteClrIndexAssignmentExpression(node)
-        }
-
-        protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
-            if node.ClosedFirstArgument != nil {
-                this.RewriteExpression(node.ClosedFirstArgument)
-            }
-            this.RecordNestedBodyFunctionReferences(node.Function)
-            this.RecordDirectReferencesFrom(node.Function, node.CapturedVariables)
-            // Issue #503 follow-up: a nested function literal's captures
-            // must transitively contribute to the *outer* literal's capture
-            // set whenever they're satisfied by neither outer parameters
-            // nor outer-body local declarations. Without this, the outer
-            // closure's display class has no field for the inner's free
-            // variable, so the inner-literal construction inside the outer
-            // Invoke body cannot locate the variable to pass to the inner
-            // closure's ctor (the silent-GS9998 failure surfaced by issue
-            // #503 closures inside nested lambdas).
-            for nestedCapture in node.CapturedVariables {
-                // Issue #523 (side fix): see RewriteVariableExpression above.
-                if nestedCapture is GlobalVariableSymbol {
-                    continue
-                }
-                if !this.parameters.Contains(nestedCapture) && !this.declared.Contains(nestedCapture) && this.seen.Add(
-                    nestedCapture
-                ) {
-                    this.captured.Add(nestedCapture)
-                }
-            }
-            return node
+            base.VisitClrIndexAssignmentExpression(node)
         }
 
         private func RecordReference(variable VariableSymbol) {
-            // Globals are read live (see RewriteVariableExpression).
+            // Globals are read live via ldsfld/stsfld.
             if variable is GlobalVariableSymbol {
                 return
             }
@@ -5697,7 +5610,7 @@ internal class LambdaBinder {
         /// (cref:NestedCaptureCollector)'s traversal, but collects the
         /// literal nodes themselves rather than their already-cached captures.
         private func CollectNestedFunctionLiterals(body BoundStatement, sink List[BoundFunctionLiteralExpression]) {
-            NestedFunctionLiteralCollector(sink).RewriteStatement(body)
+            NestedFunctionLiteralCollector(sink).VisitStatement(body)
         }
 
         /// ADR-0069 amendment / issue #2442: computes the subset of the enclosing
@@ -6689,7 +6602,7 @@ internal class LambdaBinder {
         private func CollectNestedCapturedVariables(body BoundStatement?) HashSet[VariableSymbol] {
             let sink = HashSet[VariableSymbol]()
             if body != nil {
-                NestedCaptureCollector(sink).RewriteStatement(body)
+                NestedCaptureCollector(sink).VisitStatement(body)
             }
             return sink
         }

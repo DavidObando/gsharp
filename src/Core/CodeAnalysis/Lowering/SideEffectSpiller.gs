@@ -1094,10 +1094,10 @@ internal class SideEffectSpiller : NestedFunctionBodyRewriter {
             }
         }
 
-        // A readonly ref alias can still observe writes through another alias.
-        private func IsStableLocalRead(expression BoundExpression) bool -> expression is BoundVariableExpression{
-            Variable: LocalVariableSymbol{IsReadOnly: true, RefKind: RefKind.None}
-        }
+        private func IsStableLocalRead(expression BoundExpression) bool -> SideEffectAnalyzer.IsPure(
+            expression,
+            ExpressionPurityMode.StableLocalRead
+        )
 
         internal func IsNativeSliceElementOperand(expression BoundExpression?) bool -> switch expression {
             case block is BoundBlockExpression: IsNativeSliceElementOperand(block.Expression)
