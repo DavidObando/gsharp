@@ -1081,6 +1081,9 @@ func Main() {
                         Thread.Yield()
                     }
                 }
+                if Volatile.Read(in shared.ReaderDone) == 0 || i < 1500 {
+                    throw TimeoutException("writer timed out before reader finished and minimum publication quota was met")
+                }
             } finally {
                 Volatile.Write(ref shared.WriterActive, 0)
             }
@@ -1170,9 +1173,11 @@ func Main() {
                         Thread.Yield()
                     }
                 }
-                if Volatile.Read(in shared.WriterIterations) > startWriterIter {
-                    Volatile.Write(ref shared.ReaderSawPublicationProgress, 1)
+                let endWriterIter = Volatile.Read(in shared.WriterIterations)
+                if i < 1500 || endWriterIter <= startWriterIter {
+                    throw TimeoutException("reader timed out before meeting minimum read quota and observing publication progress")
                 }
+                Volatile.Write(ref shared.ReaderSawPublicationProgress, 1)
                 Volatile.Write(ref shared.ReadsDuringPublish, readsDuringPublish)
                 Volatile.Write(ref shared.ReadOnlyReads, readOnlyReads)
             } finally {
@@ -1723,6 +1728,11 @@ func Main() {
                                     Thread.Yield()
                                 }
                             }
+                            if Volatile.Read(in state.RemainingReaders) > 0 || iter < minWriterIterations {
+                                throw TimeoutException(
+                                    "Stress writer timed out before readers finished and minimum publication quota was met."
+                                )
+                            }
                         } finally {
                             Interlocked.Decrement(ref state.ActiveWriters)
                         }
@@ -1750,10 +1760,13 @@ func Main() {
                                 }
                             }
                             let endPublishes = state.ReadTotalPublishes()
-                            Interlocked.Add(ref state.ReadsDuringPublish, localOverlapReads)
-                            if endPublishes > startPublishes {
-                                Interlocked.Increment(ref state.ReadersSeeingProgress)
+                            if iter < readerIterations || endPublishes <= startPublishes {
+                                throw TimeoutException(
+                                    "Stress reader timed out before meeting minimum read quota and observing publication progress."
+                                )
                             }
+                            Interlocked.Add(ref state.ReadsDuringPublish, localOverlapReads)
+                            Interlocked.Increment(ref state.ReadersSeeingProgress)
                         } finally {
                             Interlocked.Decrement(ref state.RemainingReaders)
                         }
