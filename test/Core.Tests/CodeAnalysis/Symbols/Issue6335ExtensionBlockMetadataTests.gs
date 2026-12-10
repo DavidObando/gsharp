@@ -669,7 +669,7 @@ public static class FnPtrExtensions
             return dir
         }
 
-        private func CompileCSharp15(dir string, assemblyName string, source string, allowUnsafe bool = false) string {
+        internal func CompileCSharp15(dir string, assemblyName string, source string, allowUnsafe bool = false) string {
             let srcPath = Path.Combine(dir, assemblyName + ".cs")
             let outPath = Path.Combine(dir, assemblyName + ".dll")
             let rspPath = Path.Combine(dir, assemblyName + ".rsp")

@@ -2524,13 +2524,29 @@ internal partial class OverloadResolver {
                             )
                                 .Name
                         )
-                    } else {
+                    } else if !TryReportExplicitLambdaParameterMismatchFromUserCandidates(
+                        overloadSet,
+                        boundArguments.ToImmutable(),
+                        syntax,
+                        argumentNames,
+                        receiverType: nil,
+                        explicitOverloadTypeArguments,
+                        receiverPrepended: false
+                    ) {
                         Diagnostics.ReportAmbiguousOverloadResolution(
                             syntax.Identifier.Location,
                             syntax.Identifier.ValueText
                         )
                     }
-                } else {
+                } else if !TryReportExplicitLambdaParameterMismatchFromUserCandidates(
+                    overloadSet,
+                    boundArguments.ToImmutable(),
+                    syntax,
+                    argumentNames,
+                    receiverType: nil,
+                    explicitOverloadTypeArguments,
+                    receiverPrepended: false
+                ) {
                     Diagnostics.ReportNoApplicableOverload(syntax.Identifier.Location, syntax.Identifier.ValueText)
                 }
                 return BoundErrorExpression(nil)
