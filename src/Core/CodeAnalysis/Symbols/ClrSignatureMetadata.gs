@@ -1291,6 +1291,7 @@ internal shared class ClrSignatureMetadata {
 
     private class SignatureMatcher : ISignatureTypeProvider[Func[Type, bool], object] {
         private let origin Assembly
+        private let coreAssembly Assembly?
         private let typeArguments[]Type
         private let methodArguments[]Type
         private let requireExactModifiers bool
@@ -1309,6 +1310,7 @@ internal shared class ClrSignatureMetadata {
 
         internal init(declaration Type, method MethodBase?, requireExactModifiers bool = false) {
             origin = declaration.Assembly
+            coreAssembly = ResolveCoreAssembly(declaration)
             typeArguments = declaration.GetGenericArguments()
             methodArguments = method?.GetGenericArguments() ?? []Type{}
             this.requireExactModifiers = requireExactModifiers
@@ -1414,7 +1416,55 @@ internal shared class ClrSignatureMetadata {
         }
 
         func GetPrimitiveType(code PrimitiveTypeCode) Func[Type, bool] ->
-        Plain((actual Type) -> actual.UnderlyingSystemType.FullName == "System." + code.ToString())
+        Plain(
+            (actual Type) -> actual.UnderlyingSystemType.FullName == "System." + code.ToString() &&
+                IsCoreLibraryType(actual.UnderlyingSystemType)
+        )
+
+        private func IsCoreLibraryType(actualType Type) bool {
+            if coreAssembly != nil {
+                return object.ReferenceEquals(actualType.Assembly, coreAssembly)
+            }
+            return IsCoreLibraryAssembly(actualType.Assembly)
+        }
+
+        private func ResolveCoreAssembly(declaration Type) Assembly? {
+            let visited = HashSet[(Module, int32)]()
+            var walk Type? = declaration
+            while walk != nil {
+                if !ClrTypeUtilities.IsUnfinishedEmitType(walk) && !ClrTypeUtilities.IsTypeBuilderInstantiation(walk) &&
+                    !visited.Add((walk.Module, walk.MetadataToken)) {
+                    return nil
+                }
+                let baseType = SafeBaseType(walk)
+                if baseType == nil {
+                    return if !walk.IsInterface && string.Equals(
+                        walk.FullName,
+                        "System.Object",
+                        StringComparison.Ordinal
+                    ) &&
+                        IsCoreLibraryAssembly(walk.Assembly) {
+                        walk.Assembly
+                    } else {
+                        nil
+                    }
+                }
+                walk = baseType
+            }
+            return nil
+        }
+
+        private func IsCoreLibraryAssembly(assembly Assembly) bool {
+            let objectType = assembly.GetType("System.Object", false)
+            if objectType == nil || !object.ReferenceEquals(objectType.Assembly, assembly) {
+                return false
+            }
+            try {
+                return objectType.BaseType == nil
+            } catch (Exception) {
+                return false
+            }
+        }
 
         func GetSZArrayType(element Func[Type, bool]) Func[Type, bool] ->
         Plain((actual Type) -> actual.IsSZArray && element(actual.GetElementType()!!))

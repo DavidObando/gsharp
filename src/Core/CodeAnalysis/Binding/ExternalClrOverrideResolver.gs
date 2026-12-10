@@ -305,7 +305,11 @@ internal shared class ExternalClrOverrideResolver {
         // tokens. Every `newslot` method introduces its own independent primary slot.
         // For each type, apply ordinary slot updates first and explicit `MethodImpl`
         // rows second so explicit mappings take precedence regardless of declaration
-        // order, propagating through `[PreserveBaseOverrides]` links (#5174).
+        // order, propagating upward through `[PreserveBaseOverrides]` links (#5174).
+        // Propagation is strictly upward (derived slot -> overridden ancestor slot):
+        // CoreCLR throws TypeLoadException if a descendant targets an ancestor directly
+        // and leaves an abstract intermediate covariant `[PreserveBaseOverrides]` slot
+        // unimplemented.
         let slots = List[(PrimarySlot MethodInfo, Current MethodInfo, PreservedFromSlot MethodInfo?)]()
         for current in hierarchy {
             let hasMethodImpls = ClrSignatureMetadata.TryGetMethodImplRows(current, out var methodImplRows)

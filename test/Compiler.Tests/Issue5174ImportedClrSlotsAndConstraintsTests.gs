@@ -904,6 +904,80 @@ public class Complete : TwoModMid { }
     }
 
     @Fact
+    func Issue5174_Driver_PreserveBaseOverrides_GrandBaseTargetStillRequiresAbstractIntermediateSlot() {
+        let fixturePath = BuildPreserveGrandBaseTargetFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        // CoreCLR throws TypeLoadException if GrandLater.Build targets GrandRoot.Build directly and
+        // bypasses abstract GrandMid.Build; G# must reject IncompleteGrand with GS0387 rather than
+        // emitting an unloadable subclass.
+        let bypassSource = `import PreserveGrandBase5174
+
+public class IncompleteGrand : GrandLater {
+    public override func Pending() int32 -> 42
+}
+`
+        let bypassResult = CompileSource(scratchDir, "PreserveGrandBypass.gs", bypassSource, references)
+        Assert.NotEqual(0, bypassResult.ExitCode)
+        Assert.Contains("GS0387", bypassResult.Output)
+
+        // When GrandLaterTargetsMid.Build targets GrandMid.Build (with [PreserveBaseOverrides]),
+        // CoreCLR propagates the implementation upward to GrandRoot.Build and loads/runs cleanly.
+        let validSource = `import PreserveGrandBase5174
+
+public class CompleteGrand : GrandLaterTargetsMid {
+    public override func Pending() int32 -> 42
+}
+
+public class GrandRunner {
+    shared {
+        public func Run() string {
+            let c = CompleteGrand()
+            return "${GrandCaller.CallRoot(c)}|${GrandCaller.CallMid(c)}|${c.Pending()}"
+        }
+    }
+}
+`
+        let validResult = CompileSource(scratchDir, "PreserveGrandValid.gs", validSource, references)
+        Assert.True(validResult.ExitCode == 0, validResult.Output)
+        Assert.True(File.Exists(validResult.AssemblyPath), validResult.Output)
+        IlVerifier.Verify(validResult.AssemblyPath, references)
+        let output = InvokeStaticString(validResult.AssemblyPath, "Default.GrandRunner", "Run", []string{fixturePath})
+        Assert.Equal("later-mid|later-mid|42", output)
+    }
+
+    @Fact
+    func Issue5174_Driver_PrimitiveNameCollisionInMethodImplMemberRef_RejectsFakeCoreType() {
+        let (fakePath, libPath) = BuildPrimitiveNameCollisionFixtures(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fakePath, libPath}).ToArray()
+        using let mlc = MetadataLoadContext(
+            PathAssemblyResolver(references),
+            coreAssemblyName: "System.Private.CoreLib"
+        )
+        let asm = mlc.LoadFromAssemblyPath(libPath)
+        let openBase = asm.GetType("PrimCollide5174.PrimBase`1", true)!!
+        let baseMethods = openBase.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+        let realIntMethod = baseMethods.Single(
+            (m MethodInfo) -> m.Name == "M" &&
+                m.GetParameters()[0].ParameterType.Assembly.GetName().Name != "FakeInt5174"
+        )
+        let mid = asm.GetType("PrimCollide5174.PrimMid", true)!!
+
+        // A primitive-int MemberRef must resolve to M(corelib::System.Int32), never to M(FakeInt5174::System.Int32).
+        Assert.True(ClrSignatureMetadata.TryGetMethodImplRows(mid, out var rows, out var hasUnresolved))
+        Assert.False(hasUnresolved)
+        let row = Assert.Single(rows)
+        Assert.Equal(realIntMethod.MetadataToken, row.Target.MetadataToken)
+
+        let incompleteSource = `import PrimCollide5174
+
+public class IncompletePrim : PrimMid { }
+`
+        let incompleteResult = CompileSource(scratchDir, "IncompletePrim.gs", incompleteSource, references)
+        Assert.NotEqual(0, incompleteResult.ExitCode)
+        Assert.Contains("GS0387", incompleteResult.Output)
+    }
+
+    @Fact
     func Issue5174_Driver_ClosedGenericOverloadCollision_PreservesVirtualSlotIdentity() {
         using let fixture = CSharpFixture(CollisionFixtureSource, assemblyName: "Collision5174")
         let paths = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
@@ -2675,6 +2749,250 @@ namespace HomonymIfaceImpl5174
             let path = Path.Combine(directory, "TwoModOpt5174.dll")
             File.WriteAllBytes(path, peBlob.ToArray())
             return path
+        }
+
+        private func BuildPreserveGrandBaseTargetFixture(directory string) string {
+            let coreAssembly = typeof(object).Assembly
+            let asmName = AssemblyName("PreserveGrandBase5174"){Version = Version(1, 0, 0, 0)}
+            let ab = PersistedAssemblyBuilder(asmName, coreAssembly)
+            let mb = ab.DefineDynamicModule("PreserveGrandBase5174")
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+            let preserveAttrCtor = typeof(
+                System.Runtime.CompilerServices.PreserveBaseOverridesAttribute
+            ).GetConstructor(Type.EmptyTypes)!!
+
+            // GrandRoot: concrete virtual object Build()
+            let root = mb.DefineType("PreserveGrandBase5174.GrandRoot", TypeAttributes.Public | TypeAttributes.Class)
+            let rootCtor = root.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, Type.EmptyTypes)
+            let rootCtorIl = rootCtor.GetILGenerator()
+            rootCtorIl.Emit(OpCodes.Ldarg_0)
+            rootCtorIl.Emit(OpCodes.Call, objectCtor)
+            rootCtorIl.Emit(OpCodes.Ret)
+            let rootBuild = root.DefineMethod(
+                "Build",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(object),
+                Type.EmptyTypes
+            )
+            let rootBuildIl = rootBuild.GetILGenerator()
+            rootBuildIl.Emit(OpCodes.Ldstr, "root")
+            rootBuildIl.Emit(OpCodes.Ret)
+            let createdRoot = root.CreateType()
+
+            // GrandMid : GrandRoot — abstract covariant newslot Build() : string
+            // marked [PreserveBaseOverrides] with MethodImpl targeting GrandRoot.Build.
+            let mid = mb.DefineType(
+                "PreserveGrandBase5174.GrandMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdRoot
+            )
+            let midCtor = mid.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let midCtorIl = midCtor.GetILGenerator()
+            midCtorIl.Emit(OpCodes.Ldarg_0)
+            midCtorIl.Emit(OpCodes.Call, rootCtor)
+            midCtorIl.Emit(OpCodes.Ret)
+            let midBuild = mid.DefineMethod(
+                "Build",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            midBuild.SetCustomAttribute(CustomAttributeBuilder(preserveAttrCtor, Array.Empty[object?]()))
+            mid.DefineMethodOverride(midBuild, rootBuild)
+            let createdMid = mid.CreateType()
+
+            // GrandLater : GrandMid — concrete covariant newslot Build() : string
+            // marked [PreserveBaseOverrides] with MethodImpl targeting GrandRoot.Build directly (not GrandMid.Build!),
+            // plus abstract Pending().
+            let later = mb.DefineType(
+                "PreserveGrandBase5174.GrandLater",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdMid
+            )
+            let laterCtor = later.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let laterCtorIl = laterCtor.GetILGenerator()
+            laterCtorIl.Emit(OpCodes.Ldarg_0)
+            laterCtorIl.Emit(OpCodes.Call, midCtor)
+            laterCtorIl.Emit(OpCodes.Ret)
+            let laterBuild = later.DefineMethod(
+                "Build",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            laterBuild.SetCustomAttribute(CustomAttributeBuilder(preserveAttrCtor, Array.Empty[object?]()))
+            let laterBuildIl = laterBuild.GetILGenerator()
+            laterBuildIl.Emit(OpCodes.Ldstr, "later")
+            laterBuildIl.Emit(OpCodes.Ret)
+            later.DefineMethodOverride(laterBuild, rootBuild)
+            later.DefineMethod(
+                "Pending",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(int32),
+                Type.EmptyTypes
+            )
+            later.CreateType()
+
+            // GrandLaterTargetsMid : GrandMid — concrete covariant newslot Build() : string
+            // marked [PreserveBaseOverrides] targeting GrandMid.Build (valid upward unification).
+            let laterMid = mb.DefineType(
+                "PreserveGrandBase5174.GrandLaterTargetsMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdMid
+            )
+            let laterMidCtor = laterMid.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let laterMidCtorIl = laterMidCtor.GetILGenerator()
+            laterMidCtorIl.Emit(OpCodes.Ldarg_0)
+            laterMidCtorIl.Emit(OpCodes.Call, midCtor)
+            laterMidCtorIl.Emit(OpCodes.Ret)
+            let laterMidBuild = laterMid.DefineMethod(
+                "Build",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            laterMidBuild.SetCustomAttribute(CustomAttributeBuilder(preserveAttrCtor, Array.Empty[object?]()))
+            let laterMidBuildIl = laterMidBuild.GetILGenerator()
+            laterMidBuildIl.Emit(OpCodes.Ldstr, "later-mid")
+            laterMidBuildIl.Emit(OpCodes.Ret)
+            laterMid.DefineMethodOverride(laterMidBuild, midBuild)
+            laterMid.DefineMethod(
+                "Pending",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(int32),
+                Type.EmptyTypes
+            )
+            laterMid.CreateType()
+
+            let caller = mb.DefineType(
+                "PreserveGrandBase5174.GrandCaller",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.Class
+            )
+            let callRoot = caller.DefineMethod(
+                "CallRoot",
+                MethodAttributes.Public | MethodAttributes.Static,
+                typeof(object),
+                []Type{createdRoot}
+            )
+            let callRootIl = callRoot.GetILGenerator()
+            callRootIl.Emit(OpCodes.Ldarg_0)
+            callRootIl.Emit(OpCodes.Callvirt, rootBuild)
+            callRootIl.Emit(OpCodes.Ret)
+            let callMid = caller.DefineMethod(
+                "CallMid",
+                MethodAttributes.Public | MethodAttributes.Static,
+                typeof(string),
+                []Type{createdMid}
+            )
+            let callMidIl = callMid.GetILGenerator()
+            callMidIl.Emit(OpCodes.Ldarg_0)
+            callMidIl.Emit(OpCodes.Callvirt, midBuild)
+            callMidIl.Emit(OpCodes.Ret)
+            caller.CreateType()
+
+            let path = Path.Combine(directory, "PreserveGrandBase5174.dll")
+            ab.Save(path)
+            return path
+        }
+
+        private func BuildPrimitiveNameCollisionFixtures(directory string)(FakePath string, LibPath string) {
+            let coreAssembly = typeof(object).Assembly
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+
+            // Unrelated assembly defining System.Int32.
+            let fakeAsm = PersistedAssemblyBuilder(
+                AssemblyName("FakeInt5174"){Version = Version(1, 0, 0, 0)},
+                coreAssembly
+            )
+            let fakeMod = fakeAsm.DefineDynamicModule("FakeInt5174")
+            let fakeInt = fakeMod.DefineType("System.Int32", TypeAttributes.Public | TypeAttributes.Class)
+            let fakeCtor = fakeInt.DefineConstructor(
+                MethodAttributes.Public,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let fakeCtorIl = fakeCtor.GetILGenerator()
+            fakeCtorIl.Emit(OpCodes.Ldarg_0)
+            fakeCtorIl.Emit(OpCodes.Call, objectCtor)
+            fakeCtorIl.Emit(OpCodes.Ret)
+            let createdFakeInt = fakeInt.CreateType()
+            let fakePath = Path.Combine(directory, "FakeInt5174.dll")
+            fakeAsm.Save(fakePath)
+
+            // Generic base declaring abstract M(FakeInt5174::System.Int32) BEFORE concrete M(int32),
+            // and derived PrimMid : PrimBase<int32> explicitly implementing concrete M(int32) via MemberRef.
+            let libAsm = PersistedAssemblyBuilder(
+                AssemblyName("PrimCollide5174"){Version = Version(1, 0, 0, 0)},
+                coreAssembly
+            )
+            let libMod = libAsm.DefineDynamicModule("PrimCollide5174")
+            let genBase = libMod.DefineType(
+                "PrimCollide5174.PrimBase`1",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class
+            )
+            genBase.DefineGenericParameters("T")
+            let gbCtor = genBase.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let gbCtorIl = gbCtor.GetILGenerator()
+            gbCtorIl.Emit(OpCodes.Ldarg_0)
+            gbCtorIl.Emit(OpCodes.Call, objectCtor)
+            gbCtorIl.Emit(OpCodes.Ret)
+            genBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                []Type{createdFakeInt}
+            )
+            let gbRealInt = genBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let gbRealIntIl = gbRealInt.GetILGenerator()
+            gbRealIntIl.Emit(OpCodes.Ldstr, "base-real-int")
+            gbRealIntIl.Emit(OpCodes.Ret)
+            let createdBase = genBase.CreateType()
+            let closedBase = createdBase.MakeGenericType(typeof(int32))
+            let closedCtor = TypeBuilder.GetConstructor(closedBase, gbCtor)
+            let closedRealInt = TypeBuilder.GetMethod(closedBase, gbRealInt)
+
+            let mid = libMod.DefineType(
+                "PrimCollide5174.PrimMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                closedBase
+            )
+            let midCtor = mid.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let midCtorIl = midCtor.GetILGenerator()
+            midCtorIl.Emit(OpCodes.Ldarg_0)
+            midCtorIl.Emit(OpCodes.Call, closedCtor)
+            midCtorIl.Emit(OpCodes.Ret)
+            let midImpl = mid.DefineMethod(
+                "ImplRealInt",
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let midImplIl = midImpl.GetILGenerator()
+            midImplIl.Emit(OpCodes.Ldstr, "mid-real-int")
+            midImplIl.Emit(OpCodes.Ret)
+            mid.DefineMethodOverride(midImpl, closedRealInt)
+            mid.CreateType()
+
+            let libPath = Path.Combine(directory, "PrimCollide5174.dll")
+            libAsm.Save(libPath)
+            return (fakePath, libPath)
         }
 
         private func BuildDeepOverrideChainFixture(directory string, overrideCount int32) string {
