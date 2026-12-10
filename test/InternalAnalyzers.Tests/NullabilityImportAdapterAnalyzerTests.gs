@@ -359,6 +359,53 @@ internal class NestedConsumers {
     }
 
     @Fact
+    func ReportsConstructedStaticQualifierCallsFieldsAndProperties() Task {
+        let source = Preamble + `package Cs2Gs.Translator
+
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+internal class Box[T] {
+    shared {
+        internal var Flag bool = false
+        internal prop IsReady bool { get; set; }
+        internal func Check() bool -> true
+    }
+}
+
+internal interface IStaticBox[T] {
+    shared {
+        func CheckInterface() bool {
+            return true
+        }
+    }
+}
+
+internal class StaticQualifierConsumers {
+    internal func Run() bool {
+        let a = [|Box[NullableAnnotation].Check()|]
+        let b = [|Box[NullableAnnotation].Flag|]
+        [|Box[ClrNullabilityState].Flag = true|]
+        let c = [|Box[NullableAnnotation].IsReady|]
+        [|Box[ClrNullabilityState].IsReady = true|]
+        let d = [|IStaticBox[NullableAnnotation].CheckInterface()|]
+        return a && b && c && d
+    }
+}
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(
+            NullabilityImportAdapterAnalyzer(),
+            source,
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009"
+        )
+    }
+
+    @Fact
     func ExemptsMarkedAdapterMembersAndIgnoresOtherNamespaces() Task {
         let source = Preamble + `package Cs2Gs.Translator
 

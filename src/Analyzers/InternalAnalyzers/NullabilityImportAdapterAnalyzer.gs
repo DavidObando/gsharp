@@ -75,8 +75,99 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 for node in block.DescendantsAndSelf() {
                     if node is BoundPropertyReferenceOperationExpression propRef {
                         CheckExpressionType(context, propRef, propRef.Type, "property read", reportedNodes)
+                        if !reportedNodes.Contains(propRef) {
+                            if propRef is BoundPropertyAccessExpression propAccess && propAccess.Receiver == nil {
+                                CheckStaticQualifierTypes(
+                                    context,
+                                    propRef,
+                                    propAccess.StructType,
+                                    propAccess.InterfaceType,
+                                    reportedNodes
+                                )
+                            } else if propRef is BoundClrPropertyAccessExpression clrPropAccess &&
+                                clrPropAccess.Receiver == nil {
+                                CheckClrStaticQualifier(
+                                    context,
+                                    propRef,
+                                    clrPropAccess.StaticContainerType,
+                                    clrPropAccess.Member.DeclaringType,
+                                    reportedNodes
+                                )
+                            }
+                        }
+                    } else if node is BoundPropertyAssignmentExpression propAssign {
+                        CheckExpressionType(context, propAssign, propAssign.Type, "property assignment", reportedNodes)
+                        if !reportedNodes.Contains(propAssign) && propAssign.Receiver == nil {
+                            CheckStaticQualifierTypes(
+                                context,
+                                propAssign,
+                                propAssign.StructType,
+                                propAssign.InterfaceType,
+                                reportedNodes
+                            )
+                        }
+                    } else if node is BoundClrPropertyAssignmentExpression clrPropAssign {
+                        CheckExpressionType(
+                            context,
+                            clrPropAssign,
+                            clrPropAssign.Type,
+                            "property assignment",
+                            reportedNodes
+                        )
+                        if !reportedNodes.Contains(clrPropAssign) && clrPropAssign.Receiver == nil {
+                            CheckClrStaticQualifier(
+                                context,
+                                clrPropAssign,
+                                clrPropAssign.StaticContainerType,
+                                clrPropAssign.Member.DeclaringType,
+                                reportedNodes
+                            )
+                        }
                     } else if node is BoundFieldAccessExpression fieldRef {
                         CheckExpressionType(context, fieldRef, fieldRef.Type, "field read", reportedNodes)
+                        if !reportedNodes.Contains(fieldRef) && fieldRef.Receiver == nil {
+                            CheckStaticQualifierTypes(
+                                context,
+                                fieldRef,
+                                fieldRef.StructType,
+                                fieldRef.InterfaceType,
+                                reportedNodes
+                            )
+                        }
+                    } else if node is BoundFieldAssignmentExpression fieldAssign {
+                        CheckExpressionType(context, fieldAssign, fieldAssign.Type, "field assignment", reportedNodes)
+                        if !reportedNodes.Contains(fieldAssign) &&
+                            fieldAssign.Receiver == nil &&
+                            fieldAssign.ReceiverExpression == nil {
+                            CheckStaticQualifierTypes(
+                                context,
+                                fieldAssign,
+                                fieldAssign.StructType,
+                                fieldAssign.InterfaceType,
+                                reportedNodes
+                            )
+                        }
+                    } else if node is BoundEventSubscriptionExpression eventSub {
+                        CheckExpressionType(context, eventSub, eventSub.EventType, "event subscription", reportedNodes)
+                        if !reportedNodes.Contains(eventSub) && eventSub.Receiver == nil {
+                            CheckExpressionType(
+                                context,
+                                eventSub,
+                                eventSub.StructType,
+                                "static qualifier",
+                                reportedNodes
+                            )
+                        }
+                    } else if node is BoundClrEventSubscriptionExpression clrEventSub {
+                        if clrEventSub.Receiver == nil {
+                            CheckClrStaticQualifier(
+                                context,
+                                clrEventSub,
+                                clrEventSub.EventContainingType,
+                                clrEventSub.Event.DeclaringType,
+                                reportedNodes
+                            )
+                        }
                     } else if node is BoundPropertyPatternField patternField {
                         CheckExpressionType(context, patternField, patternField.Type, "property pattern", reportedNodes)
                     } else if node is BoundLiteralExpression literal {
@@ -133,6 +224,16 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                             for arg in methodGroup.MethodTypeArguments {
                                 CheckExpressionType(context, methodGroup, arg, "type argument", reportedNodes)
                             }
+                        }
+                    } else if node is BoundClrMethodGroupExpression clrMethodGroup {
+                        if clrMethodGroup.Receiver == nil {
+                            CheckClrStaticQualifier(
+                                context,
+                                clrMethodGroup,
+                                nil,
+                                clrMethodGroup.DeclaringType ?? clrMethodGroup.ResolvedMethod?.DeclaringType,
+                                reportedNodes
+                            )
                         }
                     } else if node is BoundCallOperationExpression call {
                         if IsWithNullableAnnotationCall(call) {
@@ -312,7 +413,14 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
             reportedNodes HashSet[BoundNode]
         ) {
             if call is BoundCallExpression userCall {
-                if !userCall.MethodTypeArguments.IsDefaultOrEmpty {
+                CheckStaticQualifierTypes(
+                    context,
+                    call,
+                    userCall.StaticGenericOwnerType,
+                    userCall.StaticGenericInterfaceOwnerType,
+                    reportedNodes
+                )
+                if !reportedNodes.Contains(call) && !userCall.MethodTypeArguments.IsDefaultOrEmpty {
                     for arg in userCall.MethodTypeArguments {
                         CheckExpressionType(context, call, arg, "type argument", reportedNodes)
                     }
@@ -326,19 +434,28 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
             } else if call is BoundBaseInterfaceCallExpression baseIfaceCall {
                 CheckExpressionType(context, call, baseIfaceCall.Interface, "base interface call", reportedNodes)
                 let baseIfaceArgs = GetBaseInterfaceCallMethodTypeArguments(baseIfaceCall)
-                if !baseIfaceArgs.IsDefaultOrEmpty {
+                if !reportedNodes.Contains(call) && !baseIfaceArgs.IsDefaultOrEmpty {
                     for arg in baseIfaceArgs {
                         CheckExpressionType(context, call, arg, "type argument", reportedNodes)
                     }
                 }
             } else if call is BoundImportedCallExpression importedCall {
-                if !importedCall.TypeArgumentSymbols.IsDefaultOrEmpty {
+                CheckClrStaticQualifier(
+                    context,
+                    call,
+                    importedCall.StaticContainerType,
+                    importedCall.Function.Method.DeclaringType,
+                    reportedNodes
+                )
+                if !reportedNodes.Contains(call) && !importedCall.TypeArgumentSymbols.IsDefaultOrEmpty {
                     for arg in importedCall.TypeArgumentSymbols {
                         if arg != nil {
                             CheckExpressionType(context, call, arg, "type argument", reportedNodes)
                         }
                     }
                 }
+            } else if call is BoundClrStaticCallExpression clrStaticCall {
+                CheckClrStaticQualifier(context, call, nil, clrStaticCall.Method.DeclaringType, reportedNodes)
             } else if call is BoundImportedInstanceCallExpression importedInstCall {
                 if !importedInstCall.TypeArgumentSymbols.IsDefaultOrEmpty {
                     for arg in importedInstCall.TypeArgumentSymbols {
@@ -355,6 +472,38 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                         }
                     }
                 }
+            }
+        }
+
+        private func CheckStaticQualifierTypes(
+            context BoundBodyAnalysisContext,
+            node BoundNode,
+            structType TypeSymbol?,
+            interfaceType TypeSymbol?,
+            reportedNodes HashSet[BoundNode]
+        ) {
+            if structType != nil {
+                CheckExpressionType(context, node, structType, "static qualifier", reportedNodes)
+            }
+            if !reportedNodes.Contains(node) && interfaceType != nil {
+                CheckExpressionType(context, node, interfaceType, "static qualifier", reportedNodes)
+            }
+        }
+
+        private func CheckClrStaticQualifier(
+            context BoundBodyAnalysisContext,
+            node BoundNode,
+            containerType TypeSymbol?,
+            declaringClrType Type?,
+            reportedNodes HashSet[BoundNode]
+        ) {
+            if containerType != nil {
+                CheckExpressionType(context, node, containerType, "static qualifier", reportedNodes)
+            }
+            if !reportedNodes.Contains(node) &&
+                declaringClrType is {} clr &&
+                TryGetForbiddenClrTypeName(clr) is {} forbiddenName {
+                ReportBody(context, node, forbiddenName, "static qualifier", reportedNodes)
             }
         }
 
