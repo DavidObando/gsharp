@@ -675,6 +675,334 @@ func Work(x int32) int32 {
         )
     }
 
+    /// Review guard (PR #6456 thread PRRT_kwDOCzQNb87CFr8-): on-demand SemanticModel replay of reused
+    /// top-level statements must never mutate shared base GlobalVariableSymbol attributes or metadata.
+    @Fact
+    func SemanticReplay_AttributedGlobal_DoesNotMutateBaseGlobalSymbolAttributes() {
+        const baseSource = `package AttrIsolation6178
+
+import System
+
+@Obsolete("v1")
+let tagged = 1
+let used = tagged + 2
+
+func Work(x int32) int32 {
+    return x + 1
+}
+`
+        let editedSource = baseSource.Replace("return x + 1", "let y = x + 1\n    return y * 2")
+        let baseTree = SyntaxTree.Parse(SourceText.From(baseSource, "attr.gs"))
+        let editedTree = SyntaxTree.Parse(SourceText.From(editedSource, "attr.gs"))
+
+        let baseComp = Compilation(baseTree){IncrementalBodyReuse = true}
+        let _ = baseComp.GetDiagnostics()
+        let baseDecl = baseTree
+            .Root
+            .DescendantNodes()
+            .OfType[VariableDeclarationSyntax]()
+            .Single((v VariableDeclarationSyntax) -> v.Identifier.ValueText == "tagged")
+        let baseGlobalBefore = Assert.IsAssignableFrom[GlobalVariableSymbol](
+            baseComp.GetSemanticModel(baseTree).GetDeclaredSymbol(baseDecl)
+        )
+        Assert.NotEmpty(baseGlobalBefore.Attributes)
+        Assert.All(baseGlobalBefore.Attributes, (a BoundAttribute) -> Assert.Same(baseTree, a.Syntax.SyntaxTree))
+
+        let fork = baseComp.Fork(baseTree, editedTree)
+        let _ = fork.GetDiagnostics()
+        Assert.Equal(
+            IncrementalReuseKind.BodyOnlyReuse,
+            Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse).Kind
+        )
+
+        // Trigger on-demand SemanticModel replay of top-level statements on the fork.
+        let editedRef = editedTree
+            .Root
+            .DescendantNodes()
+            .OfType[NameExpressionSyntax]()
+            .Single((n NameExpressionSyntax) -> n.IdentifierToken.ValueText == "tagged")
+        let forkModel = fork.GetSemanticModel(editedTree)
+        let forkSym = Assert.IsAssignableFrom[GlobalVariableSymbol](forkModel.GetSymbolInfo(editedRef).Symbol)
+        Assert.Equal("tagged", forkSym.Name)
+        Assert.All(forkSym.DeclaringSyntaxNodes, (n SyntaxNode) -> Assert.Same(editedTree, n.SyntaxTree))
+
+        // Base symbol's attributes must remain anchored to baseTree (never overwritten with editedTree).
+        let baseGlobalAfter = Assert.IsAssignableFrom[GlobalVariableSymbol](
+            baseComp.GetSemanticModel(baseTree).GetDeclaredSymbol(baseDecl)
+        )
+        Assert.NotEmpty(baseGlobalAfter.Attributes)
+        Assert.All(baseGlobalAfter.Attributes, (a BoundAttribute) -> Assert.Same(baseTree, a.Syntax.SyntaxTree))
+    }
+
+    /// Review guard (PR #6456 thread PRRT_kwDOCzQNb87CFr92): on-demand SemanticModel replay in a multi-file
+    /// script replays the complete path-ordered top-level statement list so flow narrowing established in an
+    /// earlier file (a.gs) is preserved when querying a later file (b.gs).
+    @Fact
+    func SemanticReplay_MultiFileScript_PreservesCrossFileFlowNarrowingFromEarlierTree() {
+        const srcA = `package MultiFlow6178
+
+func MaybeText() string? {
+    return "hello"
+}
+
+let text = MaybeText()
+if text == nil {
+    return
+}
+`
+        const srcB = `package MultiFlow6178
+
+let lengthValue = text.Length
+
+func Helper(x int32) int32 {
+    return x + 1
+}
+`
+        let editedSrcB = srcB.Replace("return x + 1", "let y = x + 2\n    return y")
+        let treeA = SyntaxTree.Parse(SourceText.From(srcA, "a.gs"))
+        let treeB = SyntaxTree.Parse(SourceText.From(srcB, "b.gs"))
+        let editedTreeB = SyntaxTree.Parse(SourceText.From(editedSrcB, "b.gs"))
+
+        let baseComp = Compilation(treeA, treeB){IncrementalBodyReuse = true}
+        Assert.Empty(baseComp.GetDiagnostics())
+
+        let fork = baseComp.Fork(treeB, editedTreeB)
+        Assert.Empty(fork.GetDiagnostics())
+        Assert.Equal(
+            IncrementalReuseKind.BodyOnlyReuse,
+            Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse).Kind
+        )
+
+        let fresh = Compilation(treeA, editedTreeB)
+        Assert.Empty(fresh.GetDiagnostics())
+
+        let textRef = editedTreeB
+            .Root
+            .DescendantNodes()
+            .OfType[NameExpressionSyntax]()
+            .Single((n NameExpressionSyntax) -> n.IdentifierToken.ValueText == "text")
+        let forkModel = fork.GetSemanticModel(editedTreeB)
+        let freshModel = fresh.GetSemanticModel(editedTreeB)
+
+        let freshType = freshModel.GetTypeInfo(textRef).Type
+        let forkType = forkModel.GetTypeInfo(textRef).Type
+        Assert.NotNull(freshType)
+        Assert.Equal(freshType!!.ToString(), forkType?.ToString())
+        let freshBound = Assert.IsType[BoundVariableExpression](freshModel.GetBoundNode(textRef))
+        let forkBound = Assert.IsType[BoundVariableExpression](forkModel.GetBoundNode(textRef))
+        Assert.NotNull(freshBound.NarrowedType)
+        Assert.Equal(freshBound.NarrowedType!!.ToString(), forkBound.NarrowedType?.ToString())
+    }
+
+    /// Review guard (PR #6456 thread PRRT_kwDOCzQNb87CFr-k): SemanticModel replay builds its parent scope
+    /// without current-compilation globals and introduces preserved globals in statement order, so an
+    /// earlier `System.Console.WriteLine(...)` does not resolve to a later `let System = 1`.
+    @Fact
+    func SemanticReplay_EarlierNamespaceAccessBeforeLaterSameNameGlobal_MatchesFreshSemanticModel() {
+        const baseSource = `package ReplayOrder6178
+
+func Helper(x int32) int32 {
+    return x + 1
+}
+
+System.Console.WriteLine("hi")
+let System = 1
+let after = System + 2
+`
+        let editedSource = baseSource.Replace("return x + 1", "let y = x + 1\n    return y * 3")
+        let baseTree = SyntaxTree.Parse(SourceText.From(baseSource, "order.gs"))
+        let editedTree = SyntaxTree.Parse(SourceText.From(editedSource, "order.gs"))
+
+        let baseComp = Compilation(baseTree){IncrementalBodyReuse = true}
+        Assert.Empty(baseComp.GetDiagnostics())
+
+        let fork = baseComp.Fork(baseTree, editedTree)
+        Assert.Empty(fork.GetDiagnostics())
+        Assert.Equal(
+            IncrementalReuseKind.BodyOnlyReuse,
+            Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse).Kind
+        )
+
+        let fresh = Compilation(editedTree)
+        Assert.Empty(fresh.GetDiagnostics())
+
+        let writeLineCall = editedTree
+            .Root
+            .DescendantNodes()
+            .OfType[CallExpressionSyntax]()
+            .Single((c CallExpressionSyntax) -> c.Identifier.ValueText == "WriteLine")
+        let afterSystemRef = editedTree
+            .Root
+            .DescendantNodes()
+            .OfType[NameExpressionSyntax]()
+            .Single(
+            (n NameExpressionSyntax) -> n.IdentifierToken.ValueText == "System" && n.Span.Start > editedSource.IndexOf(
+                "let after =",
+                StringComparison.Ordinal
+            )
+        )
+
+        let forkModel = fork.GetSemanticModel(editedTree)
+        let freshModel = fresh.GetSemanticModel(editedTree)
+
+        let freshCallSym = freshModel.GetSymbolInfo(writeLineCall).Symbol
+        let forkCallSym = forkModel.GetSymbolInfo(writeLineCall).Symbol
+        Assert.NotNull(freshCallSym)
+        Assert.Equal(freshCallSym!!.Name, forkCallSym?.Name)
+        Assert.Equal(freshModel.GetTypeInfo(writeLineCall).Type?.Name, forkModel.GetTypeInfo(writeLineCall).Type?.Name)
+
+        let forkAfterSym = Assert.IsAssignableFrom[GlobalVariableSymbol](forkModel.GetSymbolInfo(afterSystemRef).Symbol)
+        Assert.Equal("System", forkAfterSym.Name)
+        Assert.All(forkAfterSym.DeclaringSyntaxNodes, (n SyntaxNode) -> Assert.Same(editedTree, n.SyntaxTree))
+    }
+
+    /// Review guard (PR #6456 thread PRRT_kwDOCzQNb87CFr_J): in a multi-tree compilation, editing a helper
+    /// body in a declarations-only file must still check `TopLevelCallEffects` on both `TryPlan` (direct
+    /// `Fork`) and `TryPlanBodyOnlyFromOrigin` (chained `ReplaceSyntaxTree` from a fork).
+    @Fact
+    func MultiTreeFork_DeclarationsOnlyHelperEdit_InvalidatesDependentTopLevelCallEffects() {
+        const scriptSource = `package MultiEffect6178
+
+let check = func (ref s string?, b Box) int32 {
+    if s != nil {
+        Touch(b)
+        return s.Length
+    }
+    return 0
+}
+`
+        const helperBaseSource = `package MultiEffect6178
+
+class Box {
+    var Item string? = nil
+}
+
+func Touch(b Box) {
+    let x = 1
+}
+
+func Unrelated(v int32) int32 {
+    return v + 1
+}
+`
+        let helperSafeSource = helperBaseSource.Replace("return v + 1", "return v + 2")
+        let helperBreakingSource = helperBaseSource.Replace("let x = 1", "b.Item = nil")
+
+        let scriptTree = SyntaxTree.Parse(SourceText.From(scriptSource, "script.gs"))
+        let helperBaseTree = SyntaxTree.Parse(SourceText.From(helperBaseSource, "helpers.gs"))
+        let helperSafeTree = SyntaxTree.Parse(SourceText.From(helperSafeSource, "helpers.gs"))
+        let helperBreakingTree = SyntaxTree.Parse(SourceText.From(helperBreakingSource, "helpers.gs"))
+
+        let baseComp = Compilation(scriptTree, helperBaseTree){IncrementalBodyReuse = true}
+        Assert.Empty(baseComp.GetDiagnostics())
+
+        let freshBreaking = Compilation(scriptTree, helperBreakingTree)
+        let freshBreakingDiags = freshBreaking.GetDiagnostics()
+        Assert.Contains(freshBreakingDiags, (d Diagnostic) -> d.Id == "GS0158")
+
+        // (a) Direct Fork editing only declarations-only helpers.gs -> must invalidate via TryPlan.
+        let directFork = baseComp.Fork(helperBaseTree, helperBreakingTree)
+        let directReport = Assert.IsType[IncrementalReuseReport](directFork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.FullRebind, directReport.Kind)
+        Assert.Equal(IncrementalReuseMissReason.SuspensionOrCrossBodyEffectChanged, directReport.MissReason)
+        Assert.Equal(DescribeDiagnostics(freshBreakingDiags), DescribeDiagnostics(directFork.GetDiagnostics()))
+
+        // (b) Safe fork takes BodyOnlyReuse; chained ReplaceSyntaxTree onto breaking edit exercises TryPlanBodyOnlyFromOrigin.
+        let safeFork = baseComp.Fork(helperBaseTree, helperSafeTree)
+        Assert.Empty(safeFork.GetDiagnostics())
+        Assert.Equal(
+            IncrementalReuseKind.BodyOnlyReuse,
+            Assert.IsType[IncrementalReuseReport](safeFork.IncrementalReuse).Kind
+        )
+        let chainedFromFork = safeFork.ReplaceSyntaxTree(helperSafeTree, helperBreakingTree)
+        let chainedReport = Assert.IsType[IncrementalReuseReport](chainedFromFork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.FullRebind, chainedReport.Kind)
+        Assert.Equal(IncrementalReuseMissReason.SuspensionOrCrossBodyEffectChanged, chainedReport.MissReason)
+        Assert.Equal(DescribeDiagnostics(freshBreakingDiags), DescribeDiagnostics(chainedFromFork.GetDiagnostics()))
+    }
+
+    /// Review guard (PR #6456 thread PRRT_kwDOCzQNb87CFr_e): computed property accessors and constructors
+    /// have `Declaration == nil` while contributing `TopLevelCallEffects.Summaries`; editing their bodies
+    /// while leaving their wrapper caller untouched must invalidate reuse so top-level narrowing matches fresh.
+    @Fact
+    func DeclarationLessMembers_AccessorAndConstructorTopLevelCallEffectChange_InvalidatesReuse() {
+        // (1) Computed property getter body edit invalidates top-level narrowing through unchanged Touch(b).
+        const getterOld = `package AccessorEffect6178
+
+class Box {
+    var Item string? = nil
+
+    prop Probe int32 {
+        get {
+            return 1
+        }
+    }
+}
+
+func Touch(b Box) int32 {
+    return b.Probe
+}
+
+let check = func (ref s string?, b Box) int32 {
+    if s != nil {
+        let p = Touch(b)
+        return s.Length + p
+    }
+    return 0
+}
+`
+        let getterNew = getterOld.Replace("            return 1", "            Item = nil\n            return 1")
+        let getterOldTree = SyntaxTree.Parse(SourceText.From(getterOld, "getter.gs"))
+        let getterNewTree = SyntaxTree.Parse(SourceText.From(getterNew, "getter.gs"))
+        let getterBase = Compilation(getterOldTree){IncrementalBodyReuse = true}
+        Assert.Empty(getterBase.GetDiagnostics())
+        let getterFork = getterBase.Fork(getterOldTree, getterNewTree)
+        let getterReport = Assert.IsType[IncrementalReuseReport](getterFork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.FullRebind, getterReport.Kind)
+        Assert.Equal(IncrementalReuseMissReason.SuspensionOrCrossBodyEffectChanged, getterReport.MissReason)
+        let getterFreshDiags = Compilation(getterNewTree).GetDiagnostics()
+        Assert.Contains(getterFreshDiags, (d Diagnostic) -> d.Id == "GS0158")
+        Assert.Equal(DescribeDiagnostics(getterFreshDiags), DescribeDiagnostics(getterFork.GetDiagnostics()))
+
+        // (2) Constructor body edit invalidates top-level narrowing through unchanged Touch(b).
+        const ctorOld = `package CtorEffect6178
+
+class Box {
+    var Item string? = nil
+}
+
+class Mutator {
+    init(b Box) {
+        let x = 1
+    }
+}
+
+func Touch(b Box) {
+    let m = Mutator(b)
+}
+
+let check = func (ref s string?, b Box) int32 {
+    if s != nil {
+        Touch(b)
+        return s.Length
+    }
+    return 0
+}
+`
+        let ctorNew = ctorOld.Replace("        let x = 1", "        b.Item = nil")
+        let ctorOldTree = SyntaxTree.Parse(SourceText.From(ctorOld, "ctor.gs"))
+        let ctorNewTree = SyntaxTree.Parse(SourceText.From(ctorNew, "ctor.gs"))
+        let ctorBase = Compilation(ctorOldTree){IncrementalBodyReuse = true}
+        Assert.Empty(ctorBase.GetDiagnostics())
+        let ctorFork = ctorBase.Fork(ctorOldTree, ctorNewTree)
+        let ctorReport = Assert.IsType[IncrementalReuseReport](ctorFork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.FullRebind, ctorReport.Kind)
+        Assert.Equal(IncrementalReuseMissReason.SuspensionOrCrossBodyEffectChanged, ctorReport.MissReason)
+        let ctorFreshDiags = Compilation(ctorNewTree).GetDiagnostics()
+        Assert.Contains(ctorFreshDiags, (d Diagnostic) -> d.Id == "GS0158")
+        Assert.Equal(DescribeDiagnostics(ctorFreshDiags), DescribeDiagnostics(ctorFork.GetDiagnostics()))
+    }
+
     shared {
         private func DescribePrefix(result PrefixBindResult) string {
             let diagnostics = string.Join(

@@ -217,13 +217,26 @@ internal shared class IncrementalForkPlanner {
             }
             if oldScan.HasTopLevelStatements || newScan.HasTopLevelStatements {
                 anyTopLevelStatements = true
-                if !CanReuseTopLevelStatements(baseScope, treeIndex, oldTree, newTree, oldScan, newScan) {
+                if !CanReuseTopLevelStatements(treeIndex, oldTree, newTree, oldScan, newScan) {
                     return Miss(
                         IncrementalReuseMissReason.UnsupportedConstruct,
                         "An edited syntax tree contains top-level statements that cannot be reused incrementally.",
                         changedTreeCount
                     )
                 }
+            }
+            if IncrementalGlobalScopeReuse.AreTopLevelCallEffectsAffectedByEdit(
+                baseScope.TopLevelCallEffects,
+                oldTree,
+                newTree,
+                oldScan,
+                newScan
+            ) {
+                return Miss(
+                    IncrementalReuseMissReason.SuspensionOrCrossBodyEffectChanged,
+                    "An edited syntax tree affects cross-body dependencies of top-level statements.",
+                    changedTreeCount
+                )
             }
             if checkSuspensionSyntax && (oldScan.HasSuspensionSyntax || newScan.HasSuspensionSyntax) {
                 return Miss(
@@ -356,13 +369,26 @@ internal shared class IncrementalForkPlanner {
                 )
             }
             if oldScan.HasTopLevelStatements || newScan.HasTopLevelStatements {
-                if !CanReuseTopLevelStatements(originScope, treeIndex, oldTree, newTree, oldScan, newScan) {
+                if !CanReuseTopLevelStatements(treeIndex, oldTree, newTree, oldScan, newScan) {
                     return Miss(
                         IncrementalReuseMissReason.UnsupportedConstruct,
                         "An edited syntax tree contains top-level statements that cannot be reused incrementally.",
                         changedTreeCount
                     )
                 }
+            }
+            if IncrementalGlobalScopeReuse.AreTopLevelCallEffectsAffectedByEdit(
+                originScope.TopLevelCallEffects,
+                oldTree,
+                newTree,
+                oldScan,
+                newScan
+            ) {
+                return Miss(
+                    IncrementalReuseMissReason.SuspensionOrCrossBodyEffectChanged,
+                    "An edited syntax tree affects cross-body dependencies of top-level statements.",
+                    changedTreeCount
+                )
             }
             if checkSuspensionSyntax && (oldScan.HasSuspensionSyntax || newScan.HasSuspensionSyntax) {
                 return Miss(
@@ -569,7 +595,6 @@ internal shared class IncrementalForkPlanner {
     }
 
     private func CanReuseTopLevelStatements(
-        baseScope BoundGlobalScope,
         treeIndex GlobalScopeTreeIndex,
         oldTree SyntaxTree,
         newTree SyntaxTree,
@@ -577,15 +602,6 @@ internal shared class IncrementalForkPlanner {
         newScan SyntaxTreeDeclarationScan
     ) bool {
         if !oldScan.HasTopLevelStatements || !newScan.HasTopLevelStatements {
-            return false
-        }
-        if IncrementalGlobalScopeReuse.AreTopLevelCallEffectsAffectedByEdit(
-            baseScope.TopLevelCallEffects,
-            oldTree,
-            newTree,
-            oldScan,
-            newScan
-        ) {
             return false
         }
         if treeIndex.HasAnySuspendingFunction || treeIndex.HasAnyReturnTypeInferred {

@@ -133,6 +133,17 @@ internal shared class IncrementalGlobalScopeReuse {
             (!allowPartialTypes && (previousScan.HasPartialTypes || updatedScan.HasPartialTypes)) {
             return false
         }
+        // Check cross-body top-level dependencies even when the edited tree is declarations-only (#6178).
+        if !hasTopLevel &&
+            AreTopLevelCallEffectsAffectedByEdit(
+            $scope.TopLevelCallEffects,
+            previousTree,
+            updatedTree,
+            previousScan,
+            updatedScan
+        ) {
+            return false
+        }
         // Blank out every body-bearing member body and require everything else —
         // package, imports, type aliases, every declaration signature, fields,
         // enum members, delegate signatures, struct/interface headers — to be
@@ -953,7 +964,12 @@ internal shared class IncrementalGlobalScopeReuse {
         changedOldBodies List[TextSpan]
     ) bool {
         let decl SyntaxNode? = fn.Declaration
-        if decl == nil || !object.ReferenceEquals(decl.SyntaxTree, oldTree) {
+        if decl == nil {
+            // Computed property/event accessors, constructors, and deinitializers have no
+            // FunctionDeclarationSyntax; invalidate conservatively whenever any body changed (#6178).
+            return true
+        }
+        if !object.ReferenceEquals(decl.SyntaxTree, oldTree) {
             return false
         }
         let span = decl.Span

@@ -390,6 +390,7 @@ partial class SemanticModel {
                         globalScope,
                         compilation.References,
                         program,
+                        compilation.SyntaxTrees,
                         syntaxTree,
                         compilation.IsLibrary,
                         compilation.Submission?.DefaultPackageName ?? "Default"
@@ -428,7 +429,9 @@ partial class SemanticModel {
                 if reboundAny {
                     if bodyFailedCalls != nil {
                         for pair in bodyFailedCalls {
-                            nextFailed[pair.Key] = pair.Value
+                            if object.ReferenceEquals(pair.Key.SyntaxTree, syntaxTree) {
+                                nextFailed[pair.Key] = pair.Value
+                            }
                         }
                     }
                     SemanticModel.RecordSymbolTypeClauses(nextDeclared, syntaxTree, nextTypeClauses)

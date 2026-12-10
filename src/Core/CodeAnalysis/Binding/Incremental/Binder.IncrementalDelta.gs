@@ -1327,12 +1327,13 @@ partial class Binder {
             }
         }
 
-        /// Binds a syntax tree's top-level statements on demand for SemanticModel queries (#6178)
-        /// without mutating the compilation, global scope, or symbol overlay.
+        /// Replays the compilation's path-ordered top-level statements on demand for SemanticModel
+        /// queries (#6178) without mutating the compilation, global scope, preserved globals, or overlay.
         internal func BindTopLevelStatementsForSemanticModel(
             globalScope BoundGlobalScope,
             references ReferenceResolver?,
             program BoundProgram,
+            syntaxTrees ImmutableArray[SyntaxTree],
             targetTree SyntaxTree,
             isLibrary bool,
             defaultPackageName string
@@ -1340,30 +1341,52 @@ partial class Binder {
             if globalScope.EntryPoint is not{Declaration: nil} entryPoint {
                 return nil
             }
+            let activeTrees = HashSet[SyntaxTree](ReferenceEqualityComparer.Instance)
+            let packageByTree = Dictionary[SyntaxTree, string](ReferenceEqualityComparer.Instance)
+            for st in syntaxTrees {
+                activeTrees.Add(st)
+                packageByTree[st] = PackageNameOfTree(st, defaultPackageName)
+            }
+            let orderedTrees = syntaxTrees.OrderBy(
+                (st SyntaxTree) -> st.Text?.FileName ?? string.Empty,
+                StringComparer.Ordinal
+            )
+                .ToArray()
             let topLevelStatements = ImmutableArray.CreateBuilder[StatementSyntax]()
-            for member in targetTree.Root.Members {
-                if member is GlobalStatementSyntax global && globalScope.ConditionalCompilation?.IsActive(
-                    member
-                ) != false {
-                    topLevelStatements.Add(global.Statement)
+            var hasTargetGlobal = false
+            for st in orderedTrees {
+                for member in st.Root.Members {
+                    if member is GlobalStatementSyntax global && globalScope.ConditionalCompilation?.IsActive(
+                        member
+                    ) != false {
+                        topLevelStatements.Add(global.Statement)
+                        if object.ReferenceEquals(st, targetTree) {
+                            hasTargetGlobal = true
+                        }
+                    }
                 }
             }
-            if topLevelStatements.Count == 0 {
+            if !hasTargetGlobal || topLevelStatements.Count == 0 {
                 return nil
             }
             let existingGlobals = Dictionary[SyntaxNode, VariableSymbol](ReferenceEqualityComparer.Instance)
+            let preservedGlobals = HashSet[VariableSymbol](ReferenceEqualityComparer.Instance)
             for variable in globalScope.Variables {
-                if variable.DeclaringSyntax is {} decl && object.ReferenceEquals(decl.SyntaxTree, targetTree) {
+                if variable.DeclaringSyntax is {} decl && activeTrees.Contains(decl.SyntaxTree) {
                     existingGlobals[decl] = variable
+                    preservedGlobals.Add(variable)
                 }
             }
+            // Build replay parent without current-compilation globals so earlier statements cannot
+            // resolve to later globals; preserved globals are introduced in source order as statements replay.
             let parentScope = CreateBodyPassScope(
                 globalScope,
                 references,
                 default(BodyBindingOptions),
                 recordedBodyDiagnostics: nil,
                 recordedBodyFailedCalls: nil,
-                speculative: true
+                speculative: true,
+                includeVariables: false
             )
             if program.BodyPassAnonymousTypeCache is {} progAnonCache {
                 parentScope.InstallAnonymousTypeCache(progAnonCache.CreateBodyPassCopy())
@@ -1371,14 +1394,20 @@ partial class Binder {
             if program.BodyPassRefDelegateCache is {} progRefDelCache {
                 parentScope.InstallSynthesizedRefDelegateCache(progRefDelCache.CreateSpeculativeCopy())
             }
-            let packageName = PackageNameOfTree(targetTree, defaultPackageName)
-            let previousPackage = parentScope.SetCurrentDeclaringPackage(packageName)
-            let previousTree = parentScope.SetCurrentReferencingSyntaxTree(targetTree)
+            let builtStatements = topLevelStatements.ToImmutable()
+            let initialTree = builtStatements[0].SyntaxTree
+            let initialPackage = if packageByTree.TryGetValue(initialTree, out var pkg) {
+                pkg
+            } else {
+                defaultPackageName
+            }
+            let previousPackage = parentScope.SetCurrentDeclaringPackage(initialPackage)
+            let previousTree = parentScope.SetCurrentReferencingSyntaxTree(initialTree)
             try {
                 let tlsBinder = Binder(parentScope, entryPoint)
                 tlsBinder.binderCtx.IsLibrary = isLibrary
                 tlsBinder.binderCtx.PreexistingTopLevelGlobals = existingGlobals
-                let builtStatements = topLevelStatements.ToImmutable()
+                tlsBinder.binderCtx.PreservedTopLevelGlobals = preservedGlobals
                 tlsBinder.binderCtx.FunctionContainsUserGotoOrLabel = builtStatements.Any(
                     (statement StatementSyntax) -> StatementBinder.ContainsUserGotoOrLabel(
                         statement,
@@ -1388,7 +1417,14 @@ partial class Binder {
                 let boundStatements = tlsBinder.statements.BindStatementList(
                     builtStatements,
                     (statement StatementSyntax) -> {
-                        parentScope.SetCurrentReferencingSyntaxTree(statement.SyntaxTree)
+                        let st = statement.SyntaxTree
+                        let stmtPackage = if packageByTree.TryGetValue(st, out var resolvedPkg) {
+                            resolvedPkg
+                        } else {
+                            defaultPackageName
+                        }
+                        parentScope.SetCurrentDeclaringPackage(stmtPackage)
+                        parentScope.SetCurrentReferencingSyntaxTree(st)
                         return
                     }
                 )

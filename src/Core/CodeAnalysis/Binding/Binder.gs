@@ -9665,26 +9665,29 @@ partial class Binder {
             bodyOptions BodyBindingOptions,
             recordedBodyDiagnostics ConcurrentDictionary[FunctionSymbol, ImmutableArray[Diagnostic]]?,
             recordedBodyFailedCalls ConcurrentDictionary[FunctionSymbol, ImmutableArray[BoundErrorExpression]]?,
-            speculative bool
+            speculative bool,
+            includeVariables bool = true
         ) BoundScope {
             let effectiveRefs = references ?? globalScope?.References
-            let parentScope = if globalScope != nil {
+            let parentScope = if globalScope != nil && includeVariables {
                 let sharedDeclScope = globalScope.GetOrCreateCachedBodyParentScope(
                     effectiveRefs,
                     () -> CreateParentScope(
                         globalScope,
                         effectiveRefs,
                         preprocessorSymbols: globalScope.PreprocessorSymbols,
-                        preserveLatestImportSyntaxTrees: true
+                        preserveLatestImportSyntaxTrees: true,
+                        includeVariables: true
                     )
                 )
                 sharedDeclScope.CreateBodyPassBoundaryScope()
             } else {
                 CreateParentScope(
                     globalScope,
-                    references,
+                    effectiveRefs,
                     preprocessorSymbols: globalScope?.PreprocessorSymbols,
-                    preserveLatestImportSyntaxTrees: true
+                    preserveLatestImportSyntaxTrees: true,
+                    includeVariables: includeVariables
                 )
             }
             if !globalScope.HasNativeProtocols {
@@ -13716,7 +13719,8 @@ partial class Binder {
             globalScope BoundGlobalScope,
             references ReferenceResolver?,
             preprocessorSymbols ImmutableHashSet[string]?,
-            preserveLatestImportSyntaxTrees bool
+            preserveLatestImportSyntaxTrees bool,
+            includeVariables bool = true
         ) BoundScope {
             let parent = CreateRootScope(references ?? globalScope?.References, preprocessorSymbols)
             if globalScope?.ConditionalCompilation is {} conditionalCompilation {
@@ -13762,8 +13766,10 @@ partial class Binder {
                     scope_.TryDeclareExtensionFunction(f)
                 }
             }
-            for v in globalScope.Variables {
-                scope_.TryDeclareVariable(v)
+            if includeVariables {
+                for v in globalScope.Variables {
+                    scope_.TryDeclareVariable(v)
+                }
             }
             return scope_
         }
