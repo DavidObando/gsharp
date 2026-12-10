@@ -1733,13 +1733,20 @@ func Main() {
                                 throw TimeoutException("Timed out waiting for stress writers to start publishing.")
                             }
                             let startPublishes = state.ReadTotalPublishes()
+                            let readerDeadline = Stopwatch.StartNew()
                             var localOverlapReads = 0
-                            for var iter = 0; iter < readerIterations; iter++ {
+                            var iter = 0
+                            while (iter < readerIterations || state.ReadTotalPublishes() <= startPublishes) &&
+                                readerDeadline.Elapsed < TimeSpan.FromSeconds(15) {
                                 let activeBefore = Volatile.Read(in state.ActiveWriters)
                                 read(readerIndex)
                                 let activeAfter = Volatile.Read(in state.ActiveWriters)
                                 if activeBefore > 0 && activeAfter > 0 {
                                     localOverlapReads++
+                                }
+                                iter++
+                                if iter >= readerIterations && state.ReadTotalPublishes() <= startPublishes {
+                                    Thread.Yield()
                                 }
                             }
                             let endPublishes = state.ReadTotalPublishes()
