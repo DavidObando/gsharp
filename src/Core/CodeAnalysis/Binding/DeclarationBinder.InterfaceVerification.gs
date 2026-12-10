@@ -3492,41 +3492,47 @@ internal partial class DeclarationBinder {
             declaringType Type?,
             originType Type?
         ) bool {
-            if declaringType == nil || originType == nil || ClrTypeUtilities.AreSame(declaringType, originType) {
+            if declaringType == nil || originType == nil {
                 return false
             }
-            if !ClrTypeUtilities.SafeIsOverride(candidate) {
-                // Verify declaringType sits strictly below originType.
-                var walk = declaringType.BaseType
-                while walk != nil {
-                    if ClrTypeUtilities.AreSame(walk, originType) {
-                        return true
-                    }
-                    walk = walk.BaseType
-                }
+            let originDef = NormalizeGenericTypeDefinition(originType)
+            if ClrTypeUtilities.AreSame(NormalizeGenericTypeDefinition(declaringType), originDef) {
                 return false
             }
-            // Walk up overridden virtual slots; the slot belongs below originType
-            // only if a NewSlot declaration appears before reaching originType.
-            let signature = []MethodInfo{candidate}
-            var walk = declaringType.BaseType
-            while walk != nil && !ClrTypeUtilities.AreSame(walk, originType) {
-                for ancestorMethod in ClrTypeUtilities.SafeGetMethods(
-                    walk,
-                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
-                ) {
-                    if ancestorMethod.IsVirtual &&
-                        ancestorMethod.Name == candidate.Name &&
-                        MemberLookup.HasSameSignature(signature, ancestorMethod) {
-                        if !ClrTypeUtilities.SafeIsOverride(ancestorMethod) {
-                            return true
-                        }
-                        break
-                    }
+            let baseSlot = ClrSignatureMetadata.GetBaseSlotDefinition(candidate)
+            let introducedType = baseSlot.DeclaringType ?? declaringType
+            let introducedDef = NormalizeGenericTypeDefinition(introducedType)
+            if ClrTypeUtilities.AreSame(introducedDef, originDef) {
+                return false
+            }
+            let visited = HashSet[(Module, int32)]()
+            if !ClrTypeUtilities.IsUnfinishedEmitType(introducedDef) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
+                introducedDef
+            ) {
+                visited.Add((introducedDef.Module, introducedDef.MetadataToken))
+            }
+            var walk = ClrTypeUtilities.SafeGetBaseType(introducedDef)
+            while walk != nil {
+                let walkDef = NormalizeGenericTypeDefinition(walk)
+                if !ClrTypeUtilities.IsUnfinishedEmitType(walkDef) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
+                    walkDef
+                ) &&
+                    !visited.Add((walkDef.Module, walkDef.MetadataToken)) {
+                    break
                 }
-                walk = walk.BaseType
+                if ClrTypeUtilities.AreSame(walkDef, originDef) {
+                    return true
+                }
+                walk = ClrTypeUtilities.SafeGetBaseType(walkDef)
             }
             return false
+        }
+
+        private func NormalizeGenericTypeDefinition(type Type) Type ->
+        if type.IsGenericType && !type.IsGenericTypeDefinition {
+            type.GetGenericTypeDefinition()
+        } else {
+            type
         }
 
         internal func IsOverrideIntroducedBelowOrigin(

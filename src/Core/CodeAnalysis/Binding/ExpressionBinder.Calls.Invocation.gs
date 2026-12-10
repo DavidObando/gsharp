@@ -1962,7 +1962,7 @@ internal partial class ExpressionBinder {
                         inferredSym.ClrType?.ContainsGenericParameters != true {
                         combinedSymbolic[g] = inferredSym
                     } else if inferredBounds != nil && inferredBounds.TryGetValue(
-                        openGenericArgs[g].Name,
+                        openGenericArgs[g],
                         out var boundClr
                     ) {
                         combinedSymbolic[g] = TypeSymbol.FromClrTypeWithoutNullability(

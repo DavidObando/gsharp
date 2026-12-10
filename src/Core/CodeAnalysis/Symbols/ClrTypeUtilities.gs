@@ -1860,11 +1860,16 @@ shared class ClrTypeUtilities {
     }
 
     private func AreSameGenericParameters(self Type, other Type, selfMethod MethodBase?, otherMethod MethodBase?) bool {
-        if self.GenericParameterPosition != other.GenericParameterPosition {
+        // Modified types (for example function-pointer parameter types returned by
+        // GetModifiedParameterType under MetadataLoadContext) do not implement
+        // DeclaringMethod/DeclaringType; unwrap to UnderlyingSystemType first (#5174).
+        let selfParam = self.UnderlyingSystemType
+        let otherParam = other.UnderlyingSystemType
+        if selfParam.GenericParameterPosition != otherParam.GenericParameterPosition {
             return false
         }
-        let selfDeclaringMethod = SafeGetDeclaringMethod(self)
-        let otherDeclaringMethod = SafeGetDeclaringMethod(other)
+        let selfDeclaringMethod = SafeGetDeclaringMethod(selfParam)
+        let otherDeclaringMethod = SafeGetDeclaringMethod(otherParam)
         if (selfDeclaringMethod != nil) != (otherDeclaringMethod != nil) {
             return false
         }
@@ -1880,8 +1885,8 @@ shared class ClrTypeUtilities {
             }
             return AreSameDeclaringMethod(selfDeclaringMethod, otherDeclaringMethod)
         }
-        let selfDeclaringType = SafeGetGenericParameterDeclaringType(self)
-        let otherDeclaringType = SafeGetGenericParameterDeclaringType(other)
+        let selfDeclaringType = SafeGetGenericParameterDeclaringType(selfParam)
+        let otherDeclaringType = SafeGetGenericParameterDeclaringType(otherParam)
         return selfDeclaringType != nil && otherDeclaringType != nil && selfDeclaringType.IsSameAs(otherDeclaringType)
     }
 
