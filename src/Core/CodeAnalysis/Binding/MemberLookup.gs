@@ -3229,7 +3229,13 @@ internal class MemberLookup {
                     if TypeSymbol.RequiresSymbolicProjection(mapped) || TypeSymbol.ContainsTupleType(mapped) ||
                         (preserveReferenceTupleIdentity && ContainsReferenceTuple(mapped)) ||
                         ContainsRankOneNonSzArray(mapped) ||
-                        (a.ContainsGenericParameters && mapped.ClrType?.ContainsGenericParameters == false) {
+                        (
+                        a.ContainsGenericParameters &&
+                            (
+                            mapped.ClrType?.ContainsGenericParameters == false ||
+                                mapped is ImportedTypeSymbol{TypeArguments: {IsDefaultOrEmpty: false}}
+                        )
+                    ) {
                         anyParam = true
                     }
                 }

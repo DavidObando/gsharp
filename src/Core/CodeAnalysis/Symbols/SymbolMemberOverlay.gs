@@ -120,6 +120,7 @@ internal class SymbolMemberOverlay {
         ReferenceEqualityComparer.Instance
     )
     private let repointedTrees ImmutableArray[(OldTree SyntaxTree, NewTree SyntaxTree)]
+    private let topLevelDiagnosticRelocator((Diagnostic) -> Diagnostic?)?
     private let overlayImportIndices ConcurrentDictionary[BoundScope, VisibleImportIndex] = ConcurrentDictionary[
         BoundScope,
         VisibleImportIndex
@@ -145,7 +146,8 @@ internal class SymbolMemberOverlay {
         structMethods Dictionary[StructSymbol, StructMethodOverlay],
         repointedTrees ImmutableArray[(OldTree SyntaxTree, NewTree SyntaxTree)] = default(
             ImmutableArray[(OldTree SyntaxTree, NewTree SyntaxTree)]
-        )
+        ),
+        topLevelDiagnosticRelocator((Diagnostic) -> Diagnostic?)? = nil
     ) {
         this.syntaxMap = syntaxMap
         this.propertyAccessors = propertyAccessors
@@ -155,7 +157,10 @@ internal class SymbolMemberOverlay {
             ReferenceEqualityComparer.Instance
         )
         this.repointedTrees = repointedTrees
+        this.topLevelDiagnosticRelocator = topLevelDiagnosticRelocator
     }
+
+    internal prop TopLevelDiagnosticRelocator((Diagnostic) -> Diagnostic?)? -> topLevelDiagnosticRelocator
 
     internal func GetOrCreateImportIndex(
         boundScope BoundScope,

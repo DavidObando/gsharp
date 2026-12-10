@@ -433,8 +433,55 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         for var i = start; i < diagnostics.Count; i++ {
             if diagnostics[i].Severity == DiagnosticSeverity.Error {
                 LambdaParameterMismatches.AddOrUpdate(diagnostics[i], call)
+                hasMarkedLambdaMismatch = true
             }
         }
+    }
+
+    private var hasMarkedLambdaMismatch bool = false
+
+    /// Issue #6405: whether an unsuppressed GS0159 at [`callLocation`](paramref)
+    /// was added since [`startCount`](paramref) and is not already hidden by a
+    /// marked lambda parameter mismatch in the bag.
+    internal func HasUnexplainedUnableToFindFunctionSince(startCount int32, callLocation TextLocation) bool {
+        let start = Math.Clamp(startCount, 0, diagnostics.Count)
+        var found Diagnostic? = nil
+        for var i = start; i < diagnostics.Count; i++ {
+            let diagnostic = diagnostics[i]
+            if !cascadeSuppressed.Contains(diagnostic) && !reboundSuppressed.Contains(diagnostic) &&
+                diagnostic.Id == DiagnosticDescriptors.UnableToFindFunction.Id &&
+                object.ReferenceEquals(diagnostic.Location.Text, callLocation.Text) &&
+                diagnostic.Location.Span.Start == callLocation.Span.Start &&
+                diagnostic.Location.Span.Length == callLocation.Span.Length {
+                found = diagnostic
+                break
+            }
+        }
+        if found == nil {
+            return false
+        }
+        if !hasMarkedLambdaMismatch {
+            return true
+        }
+        for diagnostic in diagnostics {
+            if !cascadeSuppressed.Contains(diagnostic) && !reboundSuppressed.Contains(diagnostic) &&
+                diagnostic.Severity == DiagnosticSeverity.Error &&
+                IsArgumentCascadeOf(found, diagnostic) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Issue #6405: whether [`diagnostic`](paramref) was marked as a lambda
+    /// parameter mismatch owned by [`callLocation`](paramref).
+    internal func IsLambdaParameterMismatchForCall(diagnostic Diagnostic, callLocation TextLocation) bool {
+        if !LambdaParameterMismatches.TryGetValue(diagnostic, out var marked) {
+            return false
+        }
+        return marked is TextLocation call && object.ReferenceEquals(call.Text, callLocation.Text) &&
+            call.Span.Start == callLocation.Span.Start &&
+            call.Span.Length == callLocation.Span.Length
     }
 
     /// Issue #6396: whether [`candidate`](paramref) is a GS0159 that only
@@ -458,22 +505,26 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         if candidate.Id != DiagnosticDescriptors.UnableToFindFunction.Id {
             return false
         }
-        let owner = candidate.Location
         for other in mismatches {
-            if !LambdaParameterMismatches.TryGetValue(other, out var marked) {
-                continue
-            }
-            if marked is TextLocation call && object.ReferenceEquals(other.Location.Text, owner.Text) &&
-                object.ReferenceEquals(call.Text, owner.Text) &&
-                other.Location.Span.Start >= owner.Span.Start &&
-                other.Location.Span.End <= owner.Span.End &&
-                other.Location.Span.Length < owner.Span.Length &&
-                owner.Span.Start >= call.Span.Start &&
-                owner.Span.End <= call.Span.End {
+            if IsArgumentCascadeOf(candidate, other) {
                 return true
             }
         }
         return false
+    }
+
+    private func IsArgumentCascadeOf(candidate Diagnostic, other Diagnostic) bool {
+        if !LambdaParameterMismatches.TryGetValue(other, out var marked) {
+            return false
+        }
+        let owner = candidate.Location
+        return marked is TextLocation call && object.ReferenceEquals(other.Location.Text, owner.Text) &&
+            object.ReferenceEquals(call.Text, owner.Text) &&
+            other.Location.Span.Start >= owner.Span.Start &&
+            other.Location.Span.End <= owner.Span.End &&
+            other.Location.Span.Length < owner.Span.Length &&
+            owner.Span.Start >= call.Span.Start &&
+            owner.Span.End <= call.Span.End
     }
 
     private func Add(diagnostic Diagnostic) {
@@ -527,6 +578,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             }
         }
         diagnostics.Add(diagnostic)
+        if diagnostic.Severity == DiagnosticSeverity.Error && LambdaParameterMismatches.TryGetValue(diagnostic, out _) {
+            hasMarkedLambdaMismatch = true
+        }
         nextDiagnosticSerial++
         diagnosticSerials.Add(nextDiagnosticSerial)
         if siblingRebindDepth > 0 {
@@ -633,7 +687,11 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         // ADR-0225: the binder states the premise when it reports, so the finality is fixed at
         // creation. A copy after Add would break the reference identity that the bag tracks.
         let stack List[PrefixPremise]? = premises
-        if stack != nil && stack.Count > 0 {
+        if standaloneTypeReceiverDepth > 0 && IsStandaloneTypeReceiverDiagnostic(descriptor) {
+            Add(
+                created.WithPrefixFinality(PrefixPremise.RestOfStatement.Finality, PrefixPremise.RestOfStatement.Reason)
+            )
+        } else if stack != nil && stack.Count > 0 {
             let premise PrefixPremise = stack[stack.Count - 1]
             Add(created.WithPrefixFinality(premise.Finality, premise.Reason))
         } else if callFrames is {Count: > 0} && ArgumentPremise(location) is {} argumentPremise {
@@ -859,6 +917,36 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         premises!!.RemoveAt(premises!!.Count - 1)
     }
 
+    // ADR-0225 D3 (#6452): nesting depth of a standalone type, namespace, or alias receiver at the
+    // last source token before the cut. Only standalone-value receiver errors receive `RestOfStatement`;
+    // unrelated diagnostics such as `@Obsolete` warnings (GS0204), accessibility errors (GS0472),
+    // ambiguity (GS0547), or constraint violations (GS0152) keep their own finality.
+    private var standaloneTypeReceiverDepth int32
+
+    internal func PushStandaloneTypeReceiverContinuationIf(holds bool) bool {
+        if holds {
+            standaloneTypeReceiverDepth++
+        }
+        return holds
+    }
+
+    internal func PopStandaloneTypeReceiverContinuationIf(pushed bool) {
+        if pushed {
+            standaloneTypeReceiverDepth--
+        }
+    }
+
+    private func IsStandaloneTypeReceiverDiagnostic(descriptor DiagnosticDescriptor) bool ->
+    object.ReferenceEquals(descriptor, DiagnosticDescriptors.UndefinedVariable) || object.ReferenceEquals(
+        descriptor,
+        DiagnosticDescriptors.NotAVariable
+    ) ||
+        object.ReferenceEquals(descriptor, DiagnosticDescriptors.UnableToFindType) || object.ReferenceEquals(
+        descriptor,
+        DiagnosticDescriptors.UnableToFindMember
+    ) ||
+        object.ReferenceEquals(descriptor, DiagnosticDescriptors.ExpressionMustHaveValue)
+
     // ADR-0225: a report for a failed lookup. A premise of the binder wins. Otherwise the open
     // declarations at the cut decide whether a later declaration can declare the name.
     private func ReportFailedLookup(
@@ -876,7 +964,10 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         messageArguments ...object?
     ) {
         let stack List[PrefixPremise]? = premises
-        let premise PrefixPremise? = if stack == nil || stack.Count == 0 {
+        let premise PrefixPremise? = if standaloneTypeReceiverDepth > 0 &&
+            IsStandaloneTypeReceiverDiagnostic(descriptor) {
+            PrefixPremise.RestOfStatement
+        } else if stack == nil || stack.Count == 0 {
             PrefixBindingContext.ClassifyFailedLookup(location, kind)
         } else {
             default(PrefixPremise?)

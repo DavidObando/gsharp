@@ -117,6 +117,9 @@ internal partial class OverloadResolver {
     private let describeConstraint(TypeParameterSymbol) -> string
     private let getCurrentFunction() -> FunctionSymbol?
     private let bindLambdaWithTarget((LambdaExpressionSyntax, FunctionTypeSymbol) -> BoundExpression)?
+    private let reportExplicitLambdaParameterMismatches(
+        (LambdaExpressionSyntax, BoundFunctionLiteralExpression, FunctionTypeSymbol, ImmutableArray[RefKind]) -> bool
+    )?
     private let bindUserTypeStaticCall(
         (
             StructSymbol,
@@ -284,6 +287,14 @@ internal partial class OverloadResolver {
         describeConstraint(TypeParameterSymbol) -> string,
         getCurrentFunction() -> FunctionSymbol?,
         bindLambdaWithTarget((LambdaExpressionSyntax, FunctionTypeSymbol) -> BoundExpression)? = nil,
+        reportExplicitLambdaParameterMismatches(
+            (
+                LambdaExpressionSyntax,
+                BoundFunctionLiteralExpression,
+                FunctionTypeSymbol,
+                ImmutableArray[RefKind]
+            ) -> bool
+        )? = nil,
         bindUserTypeStaticCall(
             (
                 StructSymbol,
@@ -347,6 +358,7 @@ internal partial class OverloadResolver {
         this.describeConstraint = describeConstraint ?? throw ArgumentNullException("describeConstraint")
         this.getCurrentFunction = getCurrentFunction ?? throw ArgumentNullException("getCurrentFunction")
         this.bindLambdaWithTarget = bindLambdaWithTarget
+        this.reportExplicitLambdaParameterMismatches = reportExplicitLambdaParameterMismatches
         this.bindUserTypeStaticCall = bindUserTypeStaticCall
         this.bindImportedClrStaticCall = bindImportedClrStaticCall
         this.applySubExpressionEffects = applySubExpressionEffects

@@ -2428,25 +2428,34 @@ internal partial class ExpressionBinder {
             // index operand). Otherwise it indexes the captured value once.
             return BindNullConditionalIndexExpression(syntax)
         }
-        let previousAllowedFixedBuffer = binderCtx.AllowedMovableFixedBufferSyntax
-        if binderCtx.SuppressedMovableFixedBufferIndexSyntaxes?.Contains(syntax) != true &&
-            syntax.Indices.Count == 1 &&
-            !(syntax.Index is RangeExpressionSyntax) {
-            binderCtx.AllowedMovableFixedBufferSyntax = GetRightmostMemberNameSyntax(syntax.Target)
-        }
-        var target BoundExpression
+        // ADR-0225 D3 (#6452): a leading-dot member access can follow a constructed generic type
+        // receiver (`Box[int32]\n.Default`) that ends at the last source token before the cut.
+        let pushed = Diagnostics.PushStandaloneTypeReceiverContinuationIf(
+            CanContinueAsMemberAccessTypeOrNamespaceReceiver(syntax)
+        )
         try {
-            target = BindExpression(syntax.Target)
+            let previousAllowedFixedBuffer = binderCtx.AllowedMovableFixedBufferSyntax
+            if binderCtx.SuppressedMovableFixedBufferIndexSyntaxes?.Contains(syntax) != true &&
+                syntax.Indices.Count == 1 &&
+                !(syntax.Index is RangeExpressionSyntax) {
+                binderCtx.AllowedMovableFixedBufferSyntax = GetRightmostMemberNameSyntax(syntax.Target)
+            }
+            var target BoundExpression
+            try {
+                target = BindExpression(syntax.Target)
+            } finally {
+                binderCtx.AllowedMovableFixedBufferSyntax = previousAllowedFixedBuffer
+            }
+            // #6179: a later indexer of a type in the target's hierarchy can be better. The target is recorded
+            // before the index arguments convert, so their reports see it.
+            PrefixRetarget.NoteIndexTarget(syntax.Target, target.Type)
+            if syntax.Indices.Count > 1 || IsRectangularArrayType(target.Type) {
+                return BindRectangularIndexAgainstTarget(target, syntax.Indices, syntax.Target.Location)
+            }
+            return BindIndexAgainstTarget(target, syntax.Index, syntax.Target.Location)
         } finally {
-            binderCtx.AllowedMovableFixedBufferSyntax = previousAllowedFixedBuffer
+            Diagnostics.PopStandaloneTypeReceiverContinuationIf(pushed)
         }
-        // #6179: a later indexer of a type in the target's hierarchy can be better. The target is recorded
-        // before the index arguments convert, so their reports see it.
-        PrefixRetarget.NoteIndexTarget(syntax.Target, target.Type)
-        if syntax.Indices.Count > 1 || IsRectangularArrayType(target.Type) {
-            return BindRectangularIndexAgainstTarget(target, syntax.Indices, syntax.Target.Location)
-        }
-        return BindIndexAgainstTarget(target, syntax.Index, syntax.Target.Location)
     }
 
     private func BindRectangularIndexAgainstTarget(
