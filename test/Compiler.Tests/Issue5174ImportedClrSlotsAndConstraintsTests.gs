@@ -5,9 +5,11 @@
 package GSharp.Compiler.Tests
 
 import GSharp.Compiler
+import GSharp.Core.CodeAnalysis
 import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.Binding.OverloadResolution
 import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.Tests
 import Microsoft.CodeAnalysis
 import System
@@ -19,6 +21,9 @@ import System.Reflection.Emit
 import System.Runtime.ExceptionServices
 import System.Runtime.Loader
 import Xunit
+import GSharpCompilation = GSharp.Core.CodeAnalysis.Compilation.Compilation
+import GSharpDiagnostic = GSharp.Core.CodeAnalysis.Diagnostic
+import GSharpSyntaxTree = GSharp.Core.CodeAnalysis.Syntax.SyntaxTree
 
 open class Issue5174ImportedClrSlotsAndConstraintsTests : IDisposable {
     private let scratchDir string
@@ -617,6 +622,179 @@ public class PreserveRunner {
             scratchDir,
             "HomonymIncomplete.gs",
             "import Homonym5174\n\npublic class Incomplete : HomonymMid { }\n",
+            references
+        )
+        Assert.True(incomplete.ExitCode != 0, incomplete.Output)
+        Assert.Contains("GS0387", incomplete.Output, StringComparison.Ordinal)
+        Assert.False(File.Exists(incomplete.AssemblyPath), incomplete.Output)
+    }
+
+    @Fact
+    func Issue5174_Driver_HomonymousInterfacesFromDistinctAssemblies_PreserveInterfaceIdentityAndMethodImpls() {
+        using let ifaceA = CSharpFixture(HomonymIfaceFixtureSource, assemblyName: "HomonymIfaceA5174")
+        using let ifaceB = CSharpFixture(HomonymIfaceFixtureSource, assemblyName: "HomonymIfaceB5174")
+        let refA = MetadataReference.CreateFromFile(
+            ifaceA.AssemblyPath,
+            MetadataReferenceProperties(aliases: System.Collections.Immutable.ImmutableArray.Create("A"))
+        )
+        let refB = MetadataReference.CreateFromFile(
+            ifaceB.AssemblyPath,
+            MetadataReferenceProperties(aliases: System.Collections.Immutable.ImmutableArray.Create("B"))
+        )
+        using let implLib = CSharpFixture(
+            HomonymIfaceImplFixtureSource,
+            []MetadataReference{refA, refB},
+            assemblyName: "HomonymIfaceImpl5174"
+        )
+        let allRefs = RuntimeReferences().Concat(
+            []string{ifaceA.AssemblyPath, ifaceB.AssemblyPath, implLib.AssemblyPath}
+        )
+            .ToArray()
+
+        using let mlc = MetadataLoadContext(PathAssemblyResolver(allRefs), coreAssemblyName: "System.Private.CoreLib")
+        let loadedA = mlc.LoadFromAssemblyPath(ifaceA.AssemblyPath)
+        let loadedB = mlc.LoadFromAssemblyPath(ifaceB.AssemblyPath)
+        let loadedImpl = mlc.LoadFromAssemblyPath(implLib.AssemblyPath)
+        let typeIA = loadedA.GetType("SharedIfaceNs.I", true)!!
+        let typeIB = loadedB.GetType("SharedIfaceNs.I", true)!!
+        let methodIAM = typeIA.GetMethod("M", Type.EmptyTypes)!!
+        let methodIBM = typeIB.GetMethod("M", Type.EmptyTypes)!!
+        let derived = loadedImpl.GetType("HomonymIfaceImpl5174.Derived", true)!!
+        let dualExplicit = loadedImpl.GetType("HomonymIfaceImpl5174.DualExplicit", true)!!
+        let dualPublicM = dualExplicit.GetMethod("M", Type.EmptyTypes)!!
+
+        // Finding 1: Derived re-declares only B::SharedIfaceNs.I, NOT A::SharedIfaceNs.I.
+        Assert.True(ClrSignatureMetadata.TryDeclaresInterfaceOrDerived(derived, typeIA, out var declaresA))
+        Assert.False(declaresA)
+        Assert.True(ClrSignatureMetadata.TryDeclaresInterfaceOrDerived(derived, typeIB, out var declaresB))
+        Assert.True(declaresB)
+
+        // Finding 2: DualExplicit implements BOTH A::I and B::I explicitly; both MethodImpl rows must resolve.
+        Assert.True(ClrSignatureMetadata.TryGetMethodImplRows(dualExplicit, out var dualRows))
+        Assert.Equal(2, dualRows.Length)
+        Assert.True(ExpressionBinder.HasExplicitClrInterfaceImplementation(dualExplicit, dualPublicM, methodIAM))
+        Assert.True(ExpressionBinder.HasExplicitClrInterfaceImplementation(dualExplicit, dualPublicM, methodIBM))
+
+        // End-to-end narrowed dispatch with the complete reference closure:
+        // Bridges.AsA returns A::SharedIfaceNs.I; narrowing to Derived and calling M()
+        // must retain concrete dispatch ("derived-B"), not rewrite to A::I.M ("base-A").
+        let consumerSource = `import HomonymIfaceImpl5174
+
+public class HomonymIfaceRunner {
+    shared {
+        public func Run() string {
+            let d = Derived()
+            let dual = DualExplicit()
+            let dAsA = Bridges.AsA(d)
+            var dCall = dAsA.M()
+            if dAsA is Derived {
+                dCall = dAsA.M()
+            }
+            let dualAsA = Bridges.AsA(dual)
+            var dualCall = dualAsA.M()
+            if dualAsA is DualExplicit {
+                dualCall = dualAsA.M()
+            }
+            return "${dCall}|${Bridges.CallA(d)}|${Bridges.CallB(d)}|${dualCall}|${Bridges.CallA(dual)}|${Bridges.CallB(dual)}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "HomonymIfaceConsumer.gs", consumerSource, allRefs)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, allRefs)
+        let output = InvokeStaticString(
+            result.AssemblyPath,
+            "Default.HomonymIfaceRunner",
+            "Run",
+            []string{ifaceA.AssemblyPath, ifaceB.AssemblyPath, implLib.AssemblyPath}
+        )
+        Assert.Equal("derived-B|base-A|derived-B|public-m|explicit-A|explicit-B", output)
+    }
+
+    @Fact
+    func Issue5174_LibraryHost_UnreadableOverrideSignatureInMissingAssembly_NeverThrows() {
+        let fixturePaths = BuildUnreadableOverrideFixture(scratchDir)
+        let incompleteRefs = RuntimeReferences().Concat([]string{fixturePaths.LibraryPath}).ToArray()
+
+        // Direct MLC slot resolution on methods whose return type or custom modifier lives
+        // in an unreferenced assembly must fail gracefully without throwing.
+        using let mlc = MetadataLoadContext(
+            PathAssemblyResolver(incompleteRefs),
+            coreAssemblyName: "System.Private.CoreLib"
+        )
+        let loaded = mlc.LoadFromAssemblyPath(fixturePaths.LibraryPath)
+        let midType = loaded.GetType("Unreadable5174.MissingOverrideMid", true)!!
+        let unusedMethod = midType.GetMethod(
+            "Unused",
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )!!
+        let modUnusedMethod = midType.GetMethod(
+            "ModUnused",
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )!!
+        let unusedBase = ClrSignatureMetadata.GetBaseSlotDefinition(unusedMethod)
+        let modUnusedBase = ClrSignatureMetadata.GetBaseSlotDefinition(modUnusedMethod)
+        Assert.NotNull(unusedBase)
+        Assert.NotNull(modUnusedBase)
+
+        // Library host binding a source subclass must not crash GetDiagnostics().
+        using let resolver = ReferenceResolver.WithReferences(incompleteRefs)
+        let tree = GSharpSyntaxTree.Parse(
+            SourceText.From(
+                "import Unreadable5174\n\npublic class Complete : MissingOverrideMid {\n    public override func Pending() int32 -> 7\n}\n",
+                "UnreadableConsumer.gs"
+            )
+        )
+        let compilation = GSharpCompilation(resolver, tree){IsLibrary = true}
+        let diagnostics = compilation.GetDiagnostics()
+        Assert.DoesNotContain(diagnostics, (d GSharpDiagnostic) -> d.Id == "GS0387")
+    }
+
+    @Fact
+    func Issue5174_Driver_LegacyFunctionPointerCallingConventionOverloads_PreserveVirtualSlotIdentity() {
+        using let fixture = CSharpFixture(
+            LegacyFnPtrOverloadsFixtureSource,
+            assemblyName: "LegacyFnPtr5174",
+            allowUnsafe: true
+        )
+        let references = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
+        using let mlc = MetadataLoadContext(
+            PathAssemblyResolver(references),
+            coreAssemblyName: "System.Private.CoreLib"
+        )
+        let asm = mlc.LoadFromAssemblyPath(fixture.AssemblyPath)
+        let baseType = asm.GetType("LegacyFnPtr5174.LegacyFnPtrBase", true)!!
+        let baseMethods = baseType
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where((m MethodInfo) -> m.Name == "M")
+            .ToArray()
+        Assert.Equal(2, baseMethods.Length)
+        let baseCdecl = baseMethods.Single((m MethodInfo) -> m.IsAbstract)
+        let baseStdcall = baseMethods.Single((m MethodInfo) -> !m.IsAbstract)
+        let midStdcall = asm.GetType("LegacyFnPtr5174.LegacyFnPtrMid", true)!!.GetMethod(
+            "M",
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )!!
+
+        var matchesCdecl = true
+        var matchesStdcall = false
+        let thrown = CountFirstChanceExceptions(
+            func () {
+                matchesCdecl = ExpressionBinder.SameClrMethodSlot(midStdcall, baseCdecl)
+                matchesStdcall = ExpressionBinder.SameClrMethodSlot(midStdcall, baseStdcall)
+            }
+        )
+        Assert.Empty(thrown)
+        Assert.False(matchesCdecl)
+        Assert.True(matchesStdcall)
+
+        // Abstract Cdecl overload remains unimplemented on LegacyFnPtrMid -> must fail with GS0387.
+        let incomplete = CompileSource(
+            scratchDir,
+            "LegacyFnPtrIncomplete.gs",
+            "import LegacyFnPtr5174\n\npublic class Incomplete : LegacyFnPtrMid { }\n",
             references
         )
         Assert.True(incomplete.ExitCode != 0, incomplete.Output)
@@ -1995,6 +2173,177 @@ namespace Homonym5174
             let path = Path.Combine(directory, "ModOpt5174.dll")
             ab.Save(path)
             return path
+        }
+
+        private const HomonymIfaceFixtureSource string = `namespace SharedIfaceNs
+{
+    public interface I
+    {
+        string M();
+    }
+}`
+
+        private const HomonymIfaceImplFixtureSource string = `extern alias A;
+extern alias B;
+namespace HomonymIfaceImpl5174
+{
+    public class Base : A::SharedIfaceNs.I
+    {
+        public virtual string M() => "base-A";
+    }
+
+    public class Derived : Base, B::SharedIfaceNs.I
+    {
+        public new virtual string M() => "derived-B";
+    }
+
+    public class DualExplicit : A::SharedIfaceNs.I, B::SharedIfaceNs.I
+    {
+        public string M() => "public-m";
+        string A::SharedIfaceNs.I.M() => "explicit-A";
+        string B::SharedIfaceNs.I.M() => "explicit-B";
+    }
+
+    public static class Bridges
+    {
+        public static A::SharedIfaceNs.I AsA(A::SharedIfaceNs.I x) => x;
+        public static string CallA(A::SharedIfaceNs.I x) => x.M();
+        public static string CallB(B::SharedIfaceNs.I x) => x.M();
+    }
+}`
+
+        private const LegacyFnPtrOverloadsFixtureSource string = `namespace LegacyFnPtr5174
+{
+    public unsafe abstract class LegacyFnPtrBase
+    {
+        public abstract string M(delegate* unmanaged[Cdecl]<int, void> f);
+        public virtual string M(delegate* unmanaged[Stdcall]<int, void> f) => "base-stdcall";
+    }
+
+    public unsafe abstract class LegacyFnPtrMid : LegacyFnPtrBase
+    {
+        public override string M(delegate* unmanaged[Stdcall]<int, void> f) => "mid-stdcall";
+    }
+}`
+
+        private func BuildUnreadableOverrideFixture(directory string)(DependencyPath string, LibraryPath string) {
+            let coreAssembly = typeof(object).Assembly
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+
+            let depAsm = PersistedAssemblyBuilder(
+                AssemblyName("MissingModDep5174"){Version = Version(1, 0, 0, 0)},
+                coreAssembly
+            )
+            let depMod = depAsm.DefineDynamicModule("MissingModDep5174")
+            let payload = depMod.DefineType(
+                "MissingModDep5174.MissingPayload",
+                TypeAttributes.Public | TypeAttributes.Class
+            )
+            let createdPayload = payload.CreateType()
+            let missingMod = depMod.DefineType(
+                "MissingModDep5174.MissingMod",
+                TypeAttributes.Public | TypeAttributes.Class
+            )
+            let createdMissingMod = missingMod.CreateType()
+            let depPath = Path.Combine(directory, "MissingModDep5174.dll")
+            depAsm.Save(depPath)
+
+            let libAsm = PersistedAssemblyBuilder(
+                AssemblyName("Unreadable5174"){Version = Version(1, 0, 0, 0)},
+                coreAssembly
+            )
+            let libMod = libAsm.DefineDynamicModule("Unreadable5174")
+            let baseType = libMod.DefineType(
+                "Unreadable5174.MissingOverrideBase",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class
+            )
+            let baseCtor = baseType.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let baseCtorIl = baseCtor.GetILGenerator()
+            baseCtorIl.Emit(OpCodes.Ldarg_0)
+            baseCtorIl.Emit(OpCodes.Call, objectCtor)
+            baseCtorIl.Emit(OpCodes.Ret)
+
+            let baseUnused = baseType.DefineMethod(
+                "Unused",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                createdPayload,
+                Type.EmptyTypes
+            )
+            let baseUnusedIl = baseUnused.GetILGenerator()
+            baseUnusedIl.Emit(OpCodes.Ldnull)
+            baseUnusedIl.Emit(OpCodes.Ret)
+
+            let baseModUnused = baseType.DefineMethod(
+                "ModUnused",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                CallingConventions.Standard | CallingConventions.HasThis,
+                typeof(int32),
+                nil,
+                []Type{createdMissingMod},
+                Type.EmptyTypes,
+                nil,
+                nil
+            )
+            let baseModUnusedIl = baseModUnused.GetILGenerator()
+            baseModUnusedIl.Emit(OpCodes.Ldc_I4_1)
+            baseModUnusedIl.Emit(OpCodes.Ret)
+
+            baseType.DefineMethod(
+                "Pending",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(int32),
+                Type.EmptyTypes
+            )
+            let createdBase = baseType.CreateType()
+
+            let midType = libMod.DefineType(
+                "Unreadable5174.MissingOverrideMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdBase
+            )
+            let midCtor = midType.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let midCtorIl = midCtor.GetILGenerator()
+            midCtorIl.Emit(OpCodes.Ldarg_0)
+            midCtorIl.Emit(OpCodes.Call, baseCtor)
+            midCtorIl.Emit(OpCodes.Ret)
+
+            let midUnused = midType.DefineMethod(
+                "Unused",
+                MethodAttributes.Public | MethodAttributes.Virtual,
+                createdPayload,
+                Type.EmptyTypes
+            )
+            let midUnusedIl = midUnused.GetILGenerator()
+            midUnusedIl.Emit(OpCodes.Ldnull)
+            midUnusedIl.Emit(OpCodes.Ret)
+
+            let midModUnused = midType.DefineMethod(
+                "ModUnused",
+                MethodAttributes.Public | MethodAttributes.Virtual,
+                CallingConventions.Standard | CallingConventions.HasThis,
+                typeof(int32),
+                nil,
+                []Type{createdMissingMod},
+                Type.EmptyTypes,
+                nil,
+                nil
+            )
+            let midModUnusedIl = midModUnused.GetILGenerator()
+            midModUnusedIl.Emit(OpCodes.Ldc_I4_2)
+            midModUnusedIl.Emit(OpCodes.Ret)
+            midType.CreateType()
+
+            let libPath = Path.Combine(directory, "Unreadable5174.dll")
+            libAsm.Save(libPath)
+            return (depPath, libPath)
         }
 
         private func BuildDeepOverrideChainFixture(directory string, overrideCount int32) string {

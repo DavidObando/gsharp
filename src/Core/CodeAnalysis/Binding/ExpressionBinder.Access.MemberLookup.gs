@@ -7595,13 +7595,16 @@ internal partial class ExpressionBinder {
             let supersededTargets = HashSet[(Module, int32)]()
             try {
                 for var current Type? = receiverClrType; current != nil; current = current!!.BaseType {
-                    if !ClrSignatureMetadata.TryGetMethodImplRows(current, out var rows) {
+                    if !ClrSignatureMetadata.TryGetMethodImplRows(current, out var rows, out var hasUnresolved) {
                         // Without PE metadata on a more-derived type we cannot rule out
                         // an intervening interface reimplementation; retain concrete dispatch.
                         return nil
                     }
                     for row in rows {
-                        if !ClrTypeUtilities.AreSame(row.Target.DeclaringType, declaredInterfaceType) {
+                        if !ClrSignatureMetadata.AreSameClrTypeIdentity(
+                            row.Target.DeclaringType,
+                            declaredInterfaceType
+                        ) {
                             continue
                         }
                         let targetKey = (row.Target.Module, row.Target.MetadataToken)
@@ -7612,6 +7615,9 @@ internal partial class ExpressionBinder {
                         } else {
                             supersededTargets.Add(targetKey)
                         }
+                    }
+                    if hasUnresolved {
+                        return nil
                     }
                     // If this type directly declares the interface (or a sub-interface of it),
                     // any ancestor MethodImpl mapping for that interface is superseded by this
@@ -7743,7 +7749,11 @@ internal partial class ExpressionBinder {
             const flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
             let HasExplicitImplementationInHierarchy = func () bool {
                 for var current Type? = receiverClrType; current != nil; current = current!!.BaseType {
-                    if interfaceHasToken && ClrSignatureMetadata.TryGetMethodImplRows(current, out var rows) {
+                    if interfaceHasToken && ClrSignatureMetadata.TryGetMethodImplRows(
+                        current,
+                        out var rows,
+                        out var hasUnresolved
+                    ) {
                         let ifaceToken = interfaceMethod.MetadataToken
                         let ifaceModule = interfaceMethod.Module
                         for row in rows {
@@ -7751,7 +7761,10 @@ internal partial class ExpressionBinder {
                                 row.Target.Module,
                                 ifaceModule
                             ) &&
-                                ClrTypeUtilities.AreSame(row.Target.DeclaringType, interfaceMethod.DeclaringType) {
+                                ClrSignatureMetadata.AreSameClrTypeIdentity(
+                                row.Target.DeclaringType,
+                                interfaceMethod.DeclaringType
+                            ) {
                                 if selectedHasToken &&
                                     row.BodyToken == selected.MetadataToken &&
                                     object.ReferenceEquals(row.BodyModule, selected.Module) {
@@ -7759,6 +7772,9 @@ internal partial class ExpressionBinder {
                                 }
                                 return true
                             }
+                        }
+                        if hasUnresolved {
+                            return true
                         }
                         continue
                     }
