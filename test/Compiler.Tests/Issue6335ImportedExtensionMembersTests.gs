@@ -8964,6 +8964,172 @@ func Probe(d DerivedDistinct34) {
         }
     }
 
+    @Fact
+    func Issue6388_R35_CompoundParamsIdentity_SymbolicConstructedHidingAndDedup_AndClrInterfaceEmit_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r35-symbolic-owners-and-compound-params")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR35Owners;
+
+public class ClrCompoundParams35
+{
+    public int Val = 10;
+    public int[]? LastGetRest;
+    public bool SameRestOnSet;
+    public int this[Index idx, params int[] rest]
+    {
+        get { LastGetRest = rest; return Val; }
+        set { SameRestOnSet = object.ReferenceEquals(LastGetRest, rest); Val = value; }
+    }
+}
+
+public interface IClrIdx35<T>
+{
+    int this[Index idx] { get; set; }
+    int this[object key] { get; set; }
+}
+
+public interface IClrGenericObj35<T>
+{
+    T this[object key] { get; set; }
+}
+
+public static class Ext35
+{
+    public static int ExtGets;
+    extension<T>(T self)
+    {
+        public int this[Index idx]
+        {
+            get { ExtGets++; return 901; }
+            set { }
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR35Owners", fixtureSrc, nullable: true)
+            const okSrc = `package App6388R35Ok
+import System
+import ExtR35Owners
+
+open class GenHideBase35[T] {
+    public prop this[idx Index, tag int32 = 0] int32 {
+        get {
+            return -222
+        }
+        set {
+        }
+    }
+}
+
+class GenHideDerived35[T] : GenHideBase35[T] {
+    public prop this[idx Index, tag int32] int32 {
+        get {
+            return 333
+        }
+        set {
+        }
+    }
+}
+
+class Item35 {
+    public var Code int32
+    public init(code int32) {
+        Code = code
+    }
+}
+
+interface ISubItem35 : IClrGenericObj35[Item35] { }
+
+class SubItemImpl35 : ISubItem35 {
+    public var Cur Item35 = Item35(42)
+    public prop this[key object] Item35 {
+        get {
+            return Cur
+        }
+        set {
+            Cur = value
+        }
+    }
+}
+
+func Main() {
+    // Item 1: compound obj[^1] += 5 reuses the single captured empty params array instance.
+    let cp = ClrCompoundParams35()
+    cp[^1] += 5
+    Console.WriteLine("compound:" + cp.Val.ToString() + ":" + cp.SameRestOnSet.ToString())
+
+    // Item 2b: constructed GenHideDerived35[int32] hides GenHideBase35[int32] optional indexer (falls through to 901).
+    let gd = GenHideDerived35[int32]()
+    let g1 = gd[^1]
+    Console.WriteLine("genhide:" + g1.ToString() + ":" + Ext35.ExtGets.ToString())
+
+    // Item 4: concrete source interface ISubItem35 : IClrGenericObj35[Item35] emits against IClrGenericObj35<Item35>.
+    let impl = SubItemImpl35()
+    let si ISubItem35 = impl
+    let before = si[^1]
+    si[^1] = Item35(99)
+    let after = si[^1]
+    Console.WriteLine("clremit:" + before.Code.ToString() + ":" + after.Code.ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", okSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R35 symbolic owners & compound params test must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"compound:15:True", "genhide:901:1", "clremit:42:99"}, NonEmptyLines(output))
+
+            // Items 2a & 3: distinct constructed CLR instantiations IClrIdx35[A35] vs IClrIdx35[B35] must NOT
+            // falsely hide or collapse by erased metadata (must report GS0266 on Index and ordinary reads/writes).
+            let diagCases = [](Tag string, Body string){
+                ("hide-user-idx-read", "let _ = bothHide[^1]"),
+                ("hide-user-idx-write", "bothHide[^1] = 1"),
+                ("dedup-idx-read", "let _ = bothDedup[^1]"),
+                ("dedup-idx-write", "bothDedup[^1] = 1"),
+                ("dedup-obj-read", "let _ = bothDedup[\"k\"]"),
+                ("dedup-obj-write", "bothDedup[\"k\"] = 1")
+            }
+            for c in diagCases {
+                let diagSrc = `package App6388R35Diag
+import System
+import ExtR35Owners
+
+class A35 { }
+class B35 { }
+
+interface IUserA35 : IClrIdx35[A35] {
+    prop this[idx Index] int32 { get; set; }
+}
+interface IBothHide35 : IUserA35, IClrIdx35[B35] { }
+interface IBothDedup35 : IClrIdx35[A35], IClrIdx35[B35] { }
+
+func Probe(bothHide IBothHide35, bothDedup IBothDedup35) {
+    ` + c.Body + `
+}
+`
+                let diagDll = Path.Combine(dir, "diag_" + c.Tag + ".dll")
+                let diagLog = Compile(
+                    dir,
+                    "diag_" + c.Tag + ".gs",
+                    diagSrc,
+                    diagDll,
+                    "/target:library",
+                    "/reference:" + libPath
+                )
+                Assert.False(File.Exists(diagDll), "Case " + c.Tag + " must fail with GS0266:\n" + diagLog)
+                Assert.Contains("GS0266", diagLog, StringComparison.Ordinal)
+                Assert.DoesNotContain("GS9998", diagLog, StringComparison.Ordinal)
+            }
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

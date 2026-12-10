@@ -3745,6 +3745,12 @@ internal partial class ExpressionBinder {
                 userCompoundTarget = BoundVariableExpression(nil, valueTemp)
             }
             let selectedExtensionIndexerCall = compoundTarget as BoundImportedCallExpression
+            let selectedMultiArgClrIndexRead = if compoundTarget is BoundClrIndexExpression clrCompoundRead &&
+                clrCompoundRead.Arguments.Length > 1 {
+                clrCompoundRead
+            } else {
+                default(BoundClrIndexExpression?)
+            }
             let BindCompoundWriteBack = func (newValue BoundExpression) BoundExpression {
                 if selectedExtensionIndexerCall is {} extCall &&
                     extCall.Function.AssociatedExtensionIndexer != nil &&
@@ -3756,6 +3762,38 @@ internal partial class ExpressionBinder {
                         diagnosticLocation,
                         boundReceiver,
                         capturedRefReceiver
+                    )
+                }
+                if selectedMultiArgClrIndexRead is {} clrRead {
+                    let allowProt = IsFamilyAccessibleClrMember(clrRead.Indexer.DeclaringType, clrRead.Target)
+                    if GetVisibleSetter(clrRead.Indexer, fromDerivedType: allowProt) == nil {
+                        if GetVisibleSetter(clrRead.Indexer, fromDerivedType: true) != nil &&
+                            CanReportProtectedClrInstanceAccess(clrRead.Indexer.DeclaringType, clrRead.Target) &&
+                            !allowProt {
+                            Diagnostics.ReportProtectedMemberInaccessible(
+                                diagnosticLocation,
+                                clrRead.Indexer.Name,
+                                ClrTypeDisplayName(clrRead.Indexer.DeclaringType ?? clrRead.Target.Type.ClrType)
+                            )
+                        } else {
+                            Diagnostics.ReportTypeNotIndexable(diagnosticLocation, boundReceiver.Type)
+                        }
+                        return BoundErrorExpression(nil)
+                    }
+                    if RefCapabilities.IsReadOnlyValueReference(boundReceiver) {
+                        Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
+                        return BoundErrorExpression(nil)
+                    }
+                    let convertedNewValue = conversions.BindConversion(diagnosticLocation, newValue, clrRead.Type)
+                    return BoundClrIndexAssignmentExpression.WithExpressionTarget(
+                        nil,
+                        clrRead.Target,
+                        clrRead.Indexer,
+                        clrRead.Arguments,
+                        convertedNewValue,
+                        clrRead.Type,
+                        clrRead.ConstrainedReceiverTypeParameter,
+                        clrRead.ConstrainedInterfaceType
                     )
                 }
                 return BindIndexedAssignmentToVariableWithBoundValue(
@@ -3957,13 +3995,19 @@ internal partial class ExpressionBinder {
                 return true
             }
             case clrIndex is BoundClrIndexExpression when clrIndex.Arguments.Length >= 1 {
-                requiresSuspensionFreeCapture = RequiresSuspensionFreeAddressCapture(clrIndex.Arguments[0])
-                capturedIndex = CaptureUserIndexerArgument(clrIndex.Arguments[0], statements)
+                let updatedArgs = clrIndex.Arguments.ToBuilder()
+                for var i = 0; i < updatedArgs.Count; i++ {
+                    if RequiresSuspensionFreeAddressCapture(updatedArgs[i]) {
+                        requiresSuspensionFreeCapture = true
+                    }
+                    updatedArgs[i] = CaptureUserIndexerArgument(updatedArgs[i], statements)
+                }
+                capturedIndex = updatedArgs[0]
                 indexRead = BoundClrIndexExpression(
                     nil,
                     clrIndex.Target,
                     clrIndex.Indexer,
-                    clrIndex.Arguments.SetItem(0, capturedIndex!!),
+                    updatedArgs.MoveToImmutable(),
                     clrIndex.Type,
                     clrIndex.ConstrainedReceiverTypeParameter,
                     clrIndex.ConstrainedInterfaceType
@@ -3973,15 +4017,21 @@ internal partial class ExpressionBinder {
             case BoundDereferenceExpression{Operand: BoundClrIndexExpression clrRefIndex} when clrRefIndex
                 .Arguments
                 .Length >= 1 {
-                requiresSuspensionFreeCapture = RequiresSuspensionFreeAddressCapture(clrRefIndex.Arguments[0])
-                capturedIndex = CaptureUserIndexerArgument(clrRefIndex.Arguments[0], statements)
+                let updatedArgs = clrRefIndex.Arguments.ToBuilder()
+                for var i = 0; i < updatedArgs.Count; i++ {
+                    if RequiresSuspensionFreeAddressCapture(updatedArgs[i]) {
+                        requiresSuspensionFreeCapture = true
+                    }
+                    updatedArgs[i] = CaptureUserIndexerArgument(updatedArgs[i], statements)
+                }
+                capturedIndex = updatedArgs[0]
                 indexRead = BoundDereferenceExpression(
                     nil,
                     BoundClrIndexExpression(
                         nil,
                         clrRefIndex.Target,
                         clrRefIndex.Indexer,
-                        clrRefIndex.Arguments.SetItem(0, capturedIndex!!),
+                        updatedArgs.MoveToImmutable(),
                         clrRefIndex.Type,
                         clrRefIndex.ConstrainedReceiverTypeParameter,
                         clrRefIndex.ConstrainedInterfaceType
@@ -5284,8 +5334,9 @@ internal partial class ExpressionBinder {
                     indexLocation,
                     singleIndexSyntax: indexSyntax as ExpressionSyntax
                 )
+                let clrExactReadTarget = ViewConcreteClrInterfaceReceiver(nativeTarget, ec.Symbol, targetLocation)
                 return ConversionClassifier.AutoDereferenceRefReturn(
-                    BoundClrIndexExpression(nil, nativeTarget, ec.Property, convertedIdx, resultType)
+                    BoundClrIndexExpression(nil, clrExactReadTarget, ec.Property, convertedIdx, resultType)
                 )
             }
             if exactIndexAmbiguous {
@@ -5496,8 +5547,9 @@ internal partial class ExpressionBinder {
                         ImmutableArray.Create[BoundExpression](idx),
                         indexLocation
                     )
+                    let clrCountedReadTarget = ViewConcreteClrInterfaceReceiver(srcRef, sic.Symbol, targetLocation)
                     let read = ConversionClassifier.AutoDereferenceRefReturn(
-                        BoundClrIndexExpression(nil, srcRef, sic.Property, convertedIntArgs, resultType)
+                        BoundClrIndexExpression(nil, clrCountedReadTarget, sic.Property, convertedIntArgs, resultType)
                     )
                     if statements.Count == 0 {
                         return read
@@ -5741,9 +5793,14 @@ internal partial class ExpressionBinder {
                         statements,
                         alreadyCaptured: capturedReceiverAddress != nil
                     )
+                    let clrExactRefTarget = ViewConcreteClrInterfaceReceiver(
+                        capturedTarget,
+                        ewc.Symbol,
+                        diagnosticLocation
+                    )
                     let refReadExpr = BoundClrIndexExpression(
                         nil,
-                        capturedTarget,
+                        clrExactRefTarget,
                         clrExactProp,
                         exactClrArgs,
                         refElementType
@@ -5759,10 +5816,15 @@ internal partial class ExpressionBinder {
                     }
                     return BoundErrorExpression(nil)
                 }
-                return if useLiveWriteTarget {
+                let clrExactWriteTarget = ViewConcreteClrInterfaceReceiver(
+                    liveWriteTarget,
+                    ewc.Symbol,
+                    diagnosticLocation
+                )
+                return if useLiveWriteTarget || !object.ReferenceEquals(clrExactWriteTarget, liveWriteTarget) {
                     BoundClrIndexAssignmentExpression.WithExpressionTarget(
                         nil,
-                        liveWriteTarget,
+                        clrExactWriteTarget,
                         clrExactProp,
                         exactClrArgs,
                         bindValue(exactValueType),
@@ -6157,17 +6219,10 @@ internal partial class ExpressionBinder {
                     }
                     let swic = srcWriteIntClr!!
                     let clrIntProp = swic.Property
-                    let orderedClrIntArgs = OverloadResolver.BuildOrderedCallArguments(
-                        ImmutableArray.Create[BoundExpression](offsetExpr),
-                        default(ImmutableArray[int32]),
-                        clrIntProp.GetIndexParameters(),
-                        method: clrIntProp.GetMethod ?? clrIntProp.SetMethod,
-                        receiverType: swic.Symbol
-                    )
                     let clrIntArgs = BindClrIndexerArguments(
                         swic.Symbol,
                         clrIntProp,
-                        orderedClrIntArgs,
+                        ImmutableArray.Create[BoundExpression](offsetExpr),
                         diagnosticLocation
                     )
                     let allowProtWrite = IsFamilyAccessibleClrMember(clrIntProp.DeclaringType, target)
@@ -6209,9 +6264,14 @@ internal partial class ExpressionBinder {
                             alreadyCaptured: capturedReceiverAddress != nil ||
                                 (useLiveWriteTarget && statements.Count > 0)
                         )
+                        let clrCountedRefTarget = ViewConcreteClrInterfaceReceiver(
+                            capturedTarget,
+                            swic.Symbol,
+                            diagnosticLocation
+                        )
                         let refReadExpr = BoundClrIndexExpression(
                             nil,
-                            capturedTarget,
+                            clrCountedRefTarget,
                             clrIntProp,
                             clrIntArgs,
                             refElementType
@@ -6227,10 +6287,18 @@ internal partial class ExpressionBinder {
                         }
                         return BoundErrorExpression(nil)
                     }
-                    let clrAssign = if useLiveWriteTarget {
+                    let clrCountedWriteTarget = ViewConcreteClrInterfaceReceiver(
+                        liveWriteTarget,
+                        swic.Symbol,
+                        diagnosticLocation
+                    )
+                    let clrAssign = if useLiveWriteTarget || !object.ReferenceEquals(
+                        clrCountedWriteTarget,
+                        liveWriteTarget
+                    ) {
                         BoundClrIndexAssignmentExpression.WithExpressionTarget(
                             nil,
-                            liveWriteTarget,
+                            clrCountedWriteTarget,
                             clrIntProp,
                             clrIntArgs,
                             bindValue(clrValueType),
@@ -7210,10 +7278,21 @@ internal partial class ExpressionBinder {
             if seenUser.Add(iface) {
                 userConstraints.Add(iface)
             }
+            let receiverSub = LevelSubstitution(iface, outer: nil)
             for baseIface in iface.SelfAndAllBaseInterfaces() {
+                let biSub = if object.ReferenceEquals(baseIface, iface) {
+                    receiverSub
+                } else {
+                    MergeSubstitutions(receiverSub, LevelSubstitution(baseIface, receiverSub))
+                }
                 for baseClr in baseIface.BaseClrInterfaces {
-                    if baseClr.ClrType is {} baseClrType {
-                        AddClrConstraint(baseClr, baseClrType)
+                    let effective = if biSub != nil {
+                        SubstituteIndexerType(baseClr, biSub)
+                    } else {
+                        baseClr
+                    }
+                    if effective.ClrType is {} baseClrType {
+                        AddClrConstraint(effective, baseClrType)
                     }
                 }
             }
@@ -7310,14 +7389,80 @@ internal partial class ExpressionBinder {
         return false
     }
 
-    /// Returns `true` when a source class/interface `userOwner` inherits from or implements `clrDeclaringType`,
-    /// so a member declared on `userOwner` hides the inherited CLR member while unrelated constraints stay ambiguous (#6388).
-    private func UserConstraintHidesClrMember(userOwner TypeSymbol, clrDeclaringType Type?) bool {
+    private func ClrSymbolicTypeInheritsOrEquals(candidateClrSym TypeSymbol, targetClrOwner TypeSymbol) bool {
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(candidateClrSym, targetClrOwner) {
+            return true
+        }
+        if candidateClrSym.ClrType is {} candClr && targetClrOwner.ClrType is {} targetClr && !targetClr.IsGenericType {
+            return ClrTypeUtilities.AreSame(candClr, targetClr) || MemberLookup.IsMoreDerivedClrType(candClr, targetClr)
+        }
+        if MemberLookup.GetProjectionReceiverImportedType(candidateClrSym) is {} projected {
+            if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(projected, targetClrOwner) {
+                return true
+            }
+            for rel in MemberLookup.GetClrRelationshipTypeSymbols(projected) {
+                if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(rel, targetClrOwner) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private func ClrSymbolicTypeStrictlyInherits(derivedClrSym TypeSymbol, baseClrOwner TypeSymbol) bool {
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(derivedClrSym, baseClrOwner) {
+            return false
+        }
+        return ClrSymbolicTypeInheritsOrEquals(derivedClrSym, baseClrOwner)
+    }
+
+    private func ViewConcreteClrInterfaceReceiver(
+        receiver BoundExpression,
+        clrSymbol TypeSymbol,
+        location TextLocation
+    ) BoundExpression -> if receiver.Type is InterfaceSymbol {
+        ViewIndexerReceiver(receiver, clrSymbol, location)
+    } else {
+        receiver
+    }
+
+    /// Returns `true` when a source class/interface `userOwner` inherits from or implements `clrDeclaringType`
+    /// (and, when provided, the constructed symbolic `clrDeclaringOwnerSymbol`), so a member declared on
+    /// `userOwner` hides only its own inherited CLR instantiation while distinct generic instantiations such as
+    /// `IIdx[A]` vs `IIdx[B]` remain ambiguous (#6388).
+    private func UserConstraintHidesClrMember(
+        userOwner TypeSymbol,
+        clrDeclaringType Type?,
+        clrDeclaringOwnerSymbol TypeSymbol? = nil
+    ) bool {
         if clrDeclaringType == nil {
             return false
         }
+        let MatchesClrTarget = func (candidateClrSym TypeSymbol) bool {
+            if clrDeclaringOwnerSymbol != nil {
+                return ClrSymbolicTypeInheritsOrEquals(candidateClrSym, clrDeclaringOwnerSymbol)
+            }
+            return candidateClrSym.ClrType is {} ic &&
+                (
+                ClrTypeUtilities.AreSame(ic, clrDeclaringType) || MemberLookup.IsMoreDerivedClrType(
+                    ic,
+                    clrDeclaringType
+                )
+            )
+        }
         if userOwner is StructSymbol userStruct {
-            if GetInheritedClrBaseType(userStruct) is {} inheritedClr &&
+            let userSub = LevelSubstitution(userStruct, outer: nil)
+            if TypeMemberModel.GetNearestImportedBase(userStruct) is {} importedBase {
+                let effectiveBase = if userSub != nil {
+                    SubstituteIndexerType(importedBase, userSub)
+                } else {
+                    cast[TypeSymbol](importedBase)
+                }
+                if MatchesClrTarget(effectiveBase) {
+                    return true
+                }
+            } else if clrDeclaringOwnerSymbol == nil &&
+                GetInheritedClrBaseType(userStruct) is {} inheritedClr &&
                 (
                 ClrTypeUtilities.AreSame(inheritedClr, clrDeclaringType) || MemberLookup.IsMoreDerivedClrType(
                     inheritedClr,
@@ -7328,27 +7473,37 @@ internal partial class ExpressionBinder {
             }
             if clrDeclaringType.IsInterface {
                 for level in userStruct.GetHierarchy() {
+                    let levelSub = MergeSubstitutions(userSub, LevelSubstitution(level, userSub))
                     for implClr in level.ImplementedClrInterfaces {
-                        if implClr.ClrType is {} ic &&
-                            (
-                            ClrTypeUtilities.AreSame(ic, clrDeclaringType) || MemberLookup.IsMoreDerivedClrType(
-                                ic,
-                                clrDeclaringType
-                            )
-                        ) {
+                        let effectiveImpl = if levelSub != nil {
+                            SubstituteIndexerType(implClr, levelSub)
+                        } else {
+                            implClr
+                        }
+                        if MatchesClrTarget(effectiveImpl) {
                             return true
                         }
                     }
                     for iface in level.Interfaces {
-                        for bi in iface.SelfAndAllBaseInterfaces() {
+                        let effectiveIface = if levelSub != nil {
+                            SubstituteIndexerType(iface, levelSub) as InterfaceSymbol ?? iface
+                        } else {
+                            iface
+                        }
+                        let ifaceSub = LevelSubstitution(effectiveIface, outer: nil)
+                        for bi in effectiveIface.SelfAndAllBaseInterfaces() {
+                            let biSub = if object.ReferenceEquals(bi, effectiveIface) {
+                                ifaceSub
+                            } else {
+                                MergeSubstitutions(ifaceSub, LevelSubstitution(bi, ifaceSub))
+                            }
                             for baseClr in bi.BaseClrInterfaces {
-                                if baseClr.ClrType is {} ic &&
-                                    (
-                                    ClrTypeUtilities.AreSame(ic, clrDeclaringType) || MemberLookup.IsMoreDerivedClrType(
-                                        ic,
-                                        clrDeclaringType
-                                    )
-                                ) {
+                                let effectiveBaseClr = if biSub != nil {
+                                    SubstituteIndexerType(baseClr, biSub)
+                                } else {
+                                    baseClr
+                                }
+                                if MatchesClrTarget(effectiveBaseClr) {
                                     return true
                                 }
                             }
@@ -7357,15 +7512,20 @@ internal partial class ExpressionBinder {
                 }
             }
         } else if userOwner is InterfaceSymbol userIface && clrDeclaringType.IsInterface {
+            let receiverSub = LevelSubstitution(userIface, outer: nil)
             for bi in userIface.SelfAndAllBaseInterfaces() {
+                let biSub = if object.ReferenceEquals(bi, userIface) {
+                    receiverSub
+                } else {
+                    MergeSubstitutions(receiverSub, LevelSubstitution(bi, receiverSub))
+                }
                 for baseClr in bi.BaseClrInterfaces {
-                    if baseClr.ClrType is {} ic &&
-                        (
-                        ClrTypeUtilities.AreSame(ic, clrDeclaringType) || MemberLookup.IsMoreDerivedClrType(
-                            ic,
-                            clrDeclaringType
-                        )
-                    ) {
+                    let effectiveBaseClr = if biSub != nil {
+                        SubstituteIndexerType(baseClr, biSub)
+                    } else {
+                        baseClr
+                    }
+                    if MatchesClrTarget(effectiveBaseClr) {
                         return true
                     }
                 }
@@ -7464,26 +7624,40 @@ internal partial class ExpressionBinder {
         return true
     }
 
-    /// Filters CLR member candidates by deduplicating metadata slots and hiding only along actual CLR
-    /// declaration ancestry (`MemberLookup.IsMoreDerivedClrType`) or a hiding source owner (#6388).
+    private func ResolveClrCandidateDeclaringOwner(receiverSym TypeSymbol, member MemberInfo) TypeSymbol {
+        let projected = MemberLookup.GetClrMemberDeclaringTypeSymbol(receiverSym, member)
+        if member.DeclaringType is {} decl && projected.ClrType is {} projClr && !ClrTypeUtilities.AreSame(
+            projClr,
+            decl
+        ) {
+            return TypeSymbol.FromClrTypeWithoutNullability(decl, NullabilityFreeReason.TypeStructure)
+        }
+        return projected
+    }
+
+    /// Filters CLR member candidates by deduplicating metadata slots (preserving distinct constructed
+    /// symbolic declaring owners such as `IIdx[A]` vs `IIdx[B]`) and hiding only along actual constructed
+    /// declaration ancestry or a hiding source owner (#6388).
     private func FilterRemainingConstrainedClrMembers(
         clrCandidates List[(Symbol TypeSymbol, Member MemberInfo)],
         remainingUserOwners List[TypeSymbol],
         remainingUserIndexers List[(Property PropertySymbol, Sub Dictionary[TypeParameterSymbol, TypeSymbol]?)]? = nil
     ) List[(Symbol TypeSymbol, Member MemberInfo)] {
-        let distinct = List[(Symbol TypeSymbol, Member MemberInfo)]()
+        let distinct = List[(Symbol TypeSymbol, Member MemberInfo, DeclaringOwner TypeSymbol)]()
         for candidate in clrCandidates {
+            let candOwner = ResolveClrCandidateDeclaringOwner(candidate.Symbol, candidate.Member)
             var seen = false
             for existing in distinct {
                 if object.ReferenceEquals(existing.Member.Module, candidate.Member.Module) &&
                     existing.Member.MetadataToken == candidate.Member.MetadataToken &&
-                    ClrTypeUtilities.AreSame(existing.Member.DeclaringType, candidate.Member.DeclaringType) {
+                    ClrTypeUtilities.AreSame(existing.Member.DeclaringType, candidate.Member.DeclaringType) &&
+                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(existing.DeclaringOwner, candOwner) {
                     seen = true
                     break
                 }
             }
             if !seen {
-                distinct.Add(candidate)
+                distinct.Add((candidate.Symbol, candidate.Member, candOwner))
             }
         }
         let remaining = List[(Symbol TypeSymbol, Member MemberInfo)]()
@@ -7492,7 +7666,7 @@ internal partial class ExpressionBinder {
             let candDecl = candidate.Member.DeclaringType
             if candDecl != nil {
                 for var u = 0; u < remainingUserOwners.Count; u++ {
-                    if UserConstraintHidesClrMember(remainingUserOwners[u], candDecl) &&
+                    if UserConstraintHidesClrMember(remainingUserOwners[u], candDecl, candidate.DeclaringOwner) &&
                         (
                         remainingUserIndexers == nil ||
                             !(candidate.Member is PropertyInfo candProp) ||
@@ -7511,6 +7685,7 @@ internal partial class ExpressionBinder {
                     for other in distinct {
                         let otherDecl = other.Member.DeclaringType
                         if otherDecl != nil && MemberLookup.IsMoreDerivedClrType(otherDecl, candDecl) &&
+                            ClrSymbolicTypeStrictlyInherits(other.DeclaringOwner, candidate.DeclaringOwner) &&
                             SameClrIndexerRefKind(other.Member, candidate.Member) {
                             hidden = true
                             break
@@ -7519,7 +7694,7 @@ internal partial class ExpressionBinder {
                 }
             }
             if !hidden {
-                remaining.Add(candidate)
+                remaining.Add((candidate.Symbol, candidate.Member))
             }
         }
         return remaining
@@ -7590,7 +7765,12 @@ internal partial class ExpressionBinder {
                     ) {
                         continue
                     }
-                    let owner TypeSymbol = cand.View ?? cand.Indexer.ContainingType ?? userStruct
+                    let rawOwner TypeSymbol = cand.View ?? cand.Indexer.ContainingType ?? userStruct
+                    let owner TypeSymbol = if cand.View == nil && cand.Substitution != nil {
+                        SubstituteIndexerType(rawOwner, cand.Substitution)
+                    } else {
+                        rawOwner
+                    }
                     AddUserCandidate(userStruct, owner, cand.Indexer, cand.Substitution, cand.View)
                 }
             } else if userConstraint is InterfaceSymbol userIface {
@@ -9338,10 +9518,15 @@ internal partial class ExpressionBinder {
                 }
             } else {
                 for visibleCandidate in GetVisibleUserIndexers(userConstraint) {
-                    let owner = visibleCandidate.View ??
+                    let rawOwner = visibleCandidate.View ??
                         visibleCandidate.Indexer.GetterSymbol?.ReceiverType ??
                         visibleCandidate.Indexer.SetterSymbol?.ReceiverType ??
                         userConstraint
+                    let owner = if visibleCandidate.View == nil && visibleCandidate.Substitution != nil {
+                        SubstituteIndexerType(rawOwner, visibleCandidate.Substitution)
+                    } else {
+                        rawOwner
+                    }
                     candidates.Add(
                         (owner, visibleCandidate.Indexer, visibleCandidate.Substitution, visibleCandidate.View)
                     )
@@ -9436,36 +9621,51 @@ internal partial class ExpressionBinder {
                 survivingUsers.Add(cand)
             }
         }
-        let survivingClrs = List[
-            (Symbol TypeSymbol, Property PropertyInfo, Synthetic FunctionSymbol, Applicable bool, Index int32)
+        let distinctClrs = List[
+            (
+                Symbol TypeSymbol,
+                Property PropertyInfo,
+                DeclaringOwner TypeSymbol,
+                Synthetic FunctionSymbol,
+                Applicable bool,
+                Index int32
+            )
         ]()
         for cand in clrMatches {
+            let candOwner = ResolveClrCandidateDeclaringOwner(cand.Symbol, cand.Property)
             var seen = false
-            for existing in survivingClrs {
+            for existing in distinctClrs {
                 if object.ReferenceEquals(existing.Property.Module, cand.Property.Module) &&
                     existing.Property.MetadataToken == cand.Property.MetadataToken &&
-                    ClrTypeUtilities.AreSame(existing.Property.DeclaringType, cand.Property.DeclaringType) {
+                    ClrTypeUtilities.AreSame(existing.Property.DeclaringType, cand.Property.DeclaringType) &&
+                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(existing.DeclaringOwner, candOwner) {
                     seen = true
                     break
                 }
             }
-            if seen {
-                continue
+            if !seen {
+                distinctClrs.Add((cand.Symbol, cand.Property, candOwner, cand.Synthetic, cand.Applicable, cand.Index))
             }
+        }
+        let survivingClrs = List[
+            (Symbol TypeSymbol, Property PropertyInfo, Synthetic FunctionSymbol, Applicable bool, Index int32)
+        ]()
+        for cand in distinctClrs {
             var hidden = false
             let candDecl = cand.Property.DeclaringType
             if candDecl != nil {
                 for u in survivingUsers {
-                    if UserConstraintHidesClrMember(u.Owner, candDecl) &&
+                    if UserConstraintHidesClrMember(u.Owner, candDecl, cand.DeclaringOwner) &&
                         SameFullIndexerSignature(u.Synthetic.Parameters, cand.Synthetic.Parameters) {
                         hidden = true
                         break
                     }
                 }
                 if !hidden {
-                    for other in clrMatches {
+                    for other in distinctClrs {
                         let otherDecl = other.Property.DeclaringType
                         if otherDecl != nil && MemberLookup.IsMoreDerivedClrType(otherDecl, candDecl) &&
+                            ClrSymbolicTypeStrictlyInherits(other.DeclaringOwner, cand.DeclaringOwner) &&
                             SameFullIndexerSignature(other.Synthetic.Parameters, cand.Synthetic.Parameters) {
                             hidden = true
                             break
@@ -9474,7 +9674,7 @@ internal partial class ExpressionBinder {
                 }
             }
             if !hidden {
-                survivingClrs.Add(cand)
+                survivingClrs.Add((cand.Symbol, cand.Property, cand.Synthetic, cand.Applicable, cand.Index))
             }
         }
         anySurvivingClr = survivingClrs.Count > 0
@@ -9830,10 +10030,15 @@ internal partial class ExpressionBinder {
                 statements,
                 alreadyCaptured: capturedReceiverAddress != nil
             )
+            let clrReadTarget = if tpIndexTarget != nil {
+                srcRef
+            } else {
+                ViewConcreteClrInterfaceReceiver(srcRef, c.Symbol, targetLocation)
+            }
             let read = ConversionClassifier.AutoDereferenceRefReturn(
                 BoundClrIndexExpression(
                     nil,
-                    srcRef,
+                    clrReadTarget,
                     c.Property,
                     convertedIdxArgs,
                     elementType,
@@ -10254,9 +10459,14 @@ internal partial class ExpressionBinder {
                     statements,
                     alreadyCaptured: capturedReceiverAddress != nil
                 )
+                let clrRefWriteTarget = if tpIndexTarget != nil {
+                    capturedTarget
+                } else {
+                    ViewConcreteClrInterfaceReceiver(capturedTarget, c.Symbol, diagnosticLocation)
+                }
                 let refReadExpr = BoundClrIndexExpression(
                     nil,
-                    capturedTarget,
+                    clrRefWriteTarget,
                     c.Property,
                     convertedArgs,
                     refElementType,
@@ -10297,11 +10507,19 @@ internal partial class ExpressionBinder {
                 statements,
                 alreadyCaptured: capturedReceiverAddress != nil
             )
+            let clrWriteTarget = if tpIndexTarget != nil {
+                capturedTarget
+            } else {
+                ViewConcreteClrInterfaceReceiver(capturedTarget, c.Symbol, diagnosticLocation)
+            }
             let value = bindValue(elementType)
-            let assign = if statements.Count > 0 || useLiveExpressionTarget {
+            let assign = if statements.Count > 0 || useLiveExpressionTarget || !object.ReferenceEquals(
+                clrWriteTarget,
+                capturedTarget
+            ) {
                 BoundClrIndexAssignmentExpression.WithExpressionTarget(
                     nil,
-                    capturedTarget,
+                    clrWriteTarget,
                     c.Property,
                     convertedArgs,
                     value,
@@ -10707,7 +10925,12 @@ internal partial class ExpressionBinder {
                     Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
                     return BoundErrorExpression.WithFailedOperands(target)
                 }
-                return BindRangeIndexerSlice(nativeTarget, $range, erc.Property, erc.Symbol)
+                return BindRangeIndexerSlice(
+                    ViewConcreteClrInterfaceReceiver(nativeTarget, erc.Symbol, targetLocation),
+                    $range,
+                    erc.Property,
+                    erc.Symbol
+                )
             }
             if userRangeAmbiguous {
                 Diagnostics.ReportAmbiguousOverloadResolution($range.Location, "this[]")
@@ -11173,8 +11396,9 @@ internal partial class ExpressionBinder {
                     indexLocation,
                     singleIndexSyntax: indexSyntax as ExpressionSyntax
                 )
+                let clrRangeValTarget = ViewConcreteClrInterfaceReceiver(nativeTarget, ervc.Symbol, targetLocation)
                 return ConversionClassifier.AutoDereferenceRefReturn(
-                    BoundClrIndexExpression(nil, nativeTarget, ervc.Property, convertedRangeVal, resultType)
+                    BoundClrIndexExpression(nil, clrRangeValTarget, ervc.Property, convertedRangeVal, resultType)
                 )
             }
             if userRangeValueAmbiguous {
