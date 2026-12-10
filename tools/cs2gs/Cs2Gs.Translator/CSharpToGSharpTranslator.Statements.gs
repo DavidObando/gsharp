@@ -667,26 +667,13 @@ partial class CSharpToGSharpTranslator {
                         initializer,
                         declarator.GetLocation()
                     )
-                    if isUsing {
-                        let emittedName = this.EmittedName(declarator, declarator.Identifier)
-                        results.Add(
-                            LocalDeclarationStatement(
-                                BindingKind.Let,
-                                emittedName,
-                                type,
-                                initializer,
-                                isUsing: true,
-                                isAwait: isAwait
+                    if this.state.PredeclaredSharedCaptureCellLocals.Contains(cellLocal) {
+                        sharedCell.ElementType = elementType
+                        if initializer != nil {
+                            results.Add(
+                                AssignmentStatement(this.SharedCaptureCellValueExpression(sharedCell), initializer)
                             )
-                        )
-                        results.Add(
-                            this.BuildSharedCaptureCellDeclaration(
-                                sharedCell,
-                                elementType,
-                                IdentifierExpression(emittedName),
-                                declarator.GetLocation()
-                            )
-                        )
+                        }
                     } else {
                         results.Add(
                             this.BuildSharedCaptureCellDeclaration(
@@ -7846,10 +7833,13 @@ partial class CSharpToGSharpTranslator {
 
         private func TranslateTry(node TryStatementSyntax) GStatement {
             let tryBlock = this.TranslateBlock(node.Block)
+            let preTryDeclarations = List[GStatement]()
             let catches = List[CatchClause]()
             for catchClause in node.Catches {
                 var variableName string? = nil
                 var exceptionType GTypeReference? = nil
+                var catchCell SharedCaptureCell? = nil
+                var catchCellElementType GTypeReference? = nil
                 if catchClause.Declaration != nil {
                     let typeSymbol ITypeSymbol? = this.context.GetTypeInfo(catchClause.Declaration!!.Type).Type
                     exceptionType = if typeSymbol != nil {
@@ -7858,29 +7848,54 @@ partial class CSharpToGSharpTranslator {
                         cast[GTypeReference](NamedTypeReference(catchClause.Declaration!!.Type.ToString()))
                     }
                     variableName = this.EmittedName(catchClause.Declaration, catchClause.Declaration!!.Identifier)
+                    if this.context.GetDeclaredSymbol(catchClause.Declaration) is ILocalSymbol catchLocal &&
+                        this.state.SharedCaptureCells.TryGetValue(catchLocal, out var existingCatchCell) {
+                        catchCell = existingCatchCell
+                        catchCellElementType = this.ResolveSharedCaptureCellElementType(
+                            existingCatchCell,
+                            catchLocal,
+                            exceptionType,
+                            initializerSyntax: nil,
+                            translatedInitializer: nil,
+                            location: catchClause.Declaration!!.GetLocation()
+                        )
+                        existingCatchCell.ElementType = catchCellElementType
+                        if catchClause.Filter != nil {
+                            preTryDeclarations.Add(
+                                this.BuildSharedCaptureCellDeclaration(
+                                    existingCatchCell,
+                                    catchCellElementType,
+                                    initializer: nil,
+                                    catchClause.Declaration!!.GetLocation()
+                                )
+                            )
+                        }
+                    }
                 }
-                let filter GExpression? = if catchClause.Filter == nil {
+                var filter GExpression? = if catchClause.Filter == nil {
                     default(GExpression?)
                 } else {
                     this.TranslateExpression(catchClause.Filter!!.FilterExpression)
                 }
-                var catchBlock = this.TranslateBlock(catchClause.Block)
-                if catchClause.Declaration != nil && this.context.GetDeclaredSymbol(
-                    catchClause.Declaration
-                ) is ILocalSymbol catchLocal &&
-                    this.state.SharedCaptureCells.TryGetValue(catchLocal, out var catchCell) {
-                    let elementType = this.ResolveSharedCaptureCellElementType(
-                        catchCell,
-                        catchLocal,
-                        exceptionType,
-                        initializerSyntax: nil,
-                        translatedInitializer: nil,
-                        location: catchClause.Declaration!!.GetLocation()
+                if catchCell != nil && filter != nil {
+                    filter = ParenthesizedExpression(
+                        BlockExpression(
+                            List[GStatement]{
+                                AssignmentStatement(
+                                    this.SharedCaptureCellValueExpression(catchCell),
+                                    IdentifierExpression(variableName)
+                                )
+                            },
+                            filter
+                        )
                     )
+                }
+                var catchBlock = this.TranslateBlock(catchClause.Block)
+                if catchCell != nil && catchClause.Filter == nil {
                     let cellStatements = List[GStatement]{
                         this.BuildSharedCaptureCellDeclaration(
                             catchCell,
-                            elementType,
+                            catchCellElementType!!,
                             IdentifierExpression(variableName),
                             catchClause.Declaration!!.GetLocation()
                         )
@@ -7895,7 +7910,12 @@ partial class CSharpToGSharpTranslator {
             } else {
                 default(BlockStatement?)
             }
-            return TryStatement(tryBlock, catches, finallyBlock)
+            let tryStatement = TryStatement(tryBlock, catches, finallyBlock)
+            if preTryDeclarations.Count > 0 {
+                preTryDeclarations.Add(tryStatement)
+                return BlockStatement(preTryDeclarations)
+            }
+            return tryStatement
         }
 
         private func TranslateUsingStatement(node UsingStatementSyntax) GStatement {
@@ -7909,11 +7929,26 @@ partial class CSharpToGSharpTranslator {
             // against an `IAsyncDisposable`-only type and gsc would reject it
             // (GS0119), so it must be threaded through, never elided.
             let isAwait = !node.AwaitKeyword.IsKind(SyntaxKind.None)
-            let statements = List[GStatement]()
+            var statements = List[GStatement]()
+            let activeUsingScopes = Stack[(OuterStatements List[GStatement], DisposeStatement GStatement)]()
             if node.Declaration != nil {
-                statements.AddRange(
-                    this.TranslateLocalDeclaration(node.Declaration, isConst: false, isUsing: true, isAwait: isAwait)
-                )
+                if this.HasSharedCaptureUsingDeclarator(node.Declaration) {
+                    this.EmitSharedCaptureUsingDeclaration(
+                        node.Declaration!!,
+                        isAwait,
+                        ref statements,
+                        activeUsingScopes
+                    )
+                } else {
+                    statements.AddRange(
+                        this.TranslateLocalDeclaration(
+                            node.Declaration,
+                            isConst: false,
+                            isUsing: true,
+                            isAwait: isAwait
+                        )
+                    )
+                }
             } else if node.Expression != nil {
                 // `using (expr) body` (no declaration): the resource is the
                 // expression value; bind it to a fresh `using let` so disposal
@@ -7931,6 +7966,7 @@ partial class CSharpToGSharpTranslator {
             }
             let bodyBlock = this.TranslateStatementAsBlock(node.Statement)
             statements.AddRange(bodyBlock.Statements)
+            statements = this.CloseSharedCaptureUsingScopes(statements, activeUsingScopes)
             return BlockStatement(statements)
         }
 

@@ -1506,6 +1506,27 @@ partial class CSharpToGSharpTranslator {
             let cases = List[SwitchStatementCase]()
             let guardDeclarations = List[GStatement]()
             let orderedBySection = this.RegisterSwitchLocalFunctionLifts(node)
+            if this.state.SharedCaptureCells.Count > 0 && node.Sections.Count > 1 {
+                for section in node.Sections {
+                    for statement in orderedBySection[section] {
+                        var current = statement
+                        while current is LabeledStatementSyntax labeled {
+                            current = labeled.Statement
+                        }
+                        if current is LocalDeclarationStatementSyntax localDecl &&
+                            !localDecl.IsConst &&
+                            localDecl.UsingKeyword.IsKind(SyntaxKind.None) {
+                            for declarator in localDecl.Declaration.Variables {
+                                this.PredeclareSingleSharedCaptureCellLocal(
+                                    localDecl.Declaration,
+                                    declarator,
+                                    guardDeclarations
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             // Issue #1884: a `goto case K;` / `goto default;` anywhere in this
             // switch (but not in a nested switch, whose own gotos target its
             // own labels) needs a synthesized label at the top of the arm it
@@ -1796,7 +1817,9 @@ partial class CSharpToGSharpTranslator {
             ordered IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax],
             injectLabel string? = nil
         ) BlockStatement {
-            let statements = List[GStatement]()
+            var statements = List[GStatement]()
+            this.PredeclareLabeledBlockSharedCaptureCells(ordered, statements)
+            let activeUsingScopes = Stack[(OuterStatements List[GStatement], DisposeStatement GStatement)]()
             // Recursive local-function state for every section is registered
             // once, up front, by TranslateSwitchStatement (the only caller), so
             // cross-section references see each section's lifts.
@@ -1810,6 +1833,18 @@ partial class CSharpToGSharpTranslator {
             )
             let capturedNamesInScope = HashSet[string]()
             for statement in ordered {
+                if statement is LocalDeclarationStatementSyntax usingLocalDecl && !usingLocalDecl.UsingKeyword.IsKind(
+                    SyntaxKind.None
+                ) &&
+                    this.HasSharedCaptureUsingDeclarator(usingLocalDecl.Declaration) {
+                    this.EmitSharedCaptureUsingDeclaration(
+                        usingLocalDecl.Declaration,
+                        isAwait: !usingLocalDecl.AwaitKeyword.IsKind(SyntaxKind.None),
+                        ref statements,
+                        activeUsingScopes
+                    )
+                    continue
+                }
                 statements.AddRange(this.TranslateStatement(statement))
                 if statement is Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax ifStatement {
                     this.EmitGuardedFieldLocalCaptures(
@@ -1820,6 +1855,7 @@ partial class CSharpToGSharpTranslator {
                     )
                 }
             }
+            statements = this.CloseSharedCaptureUsingScopes(statements, activeUsingScopes)
             if injectLabel != nil {
                 // Issue #1884: this arm is the target of a `goto case`/`goto
                 // default` elsewhere in the switch; attach the synthesized

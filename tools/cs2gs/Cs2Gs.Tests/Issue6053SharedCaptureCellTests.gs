@@ -512,4 +512,411 @@ class P {
     }
 }`, "prop!|boom!|res:True|True")
     }
+
+    @Fact
+    func ForeachNullableElementReadonlyCapture_PreservesNullableCellType() {
+        Issue5991WritablePatternTests.AssertParity(`#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+class Worker {
+    static void Remember(in string? value) { }
+    public async Task<string> Run() {
+        var results = new List<string>();
+        foreach (string? item in new string?[] { null, "ok" }) {
+            Remember(in item);
+            results.Add(await First(2));
+            async Task<string> First(int n) {
+                await Task.Yield();
+                return n == 0 ? (item ?? "nil") : await Second<int>(n - 1);
+            }
+            async Task<string> Second<T>(int n) =>
+                n == 0 ? (item ?? "nil") : await First(n - 1);
+        }
+        return string.Join("|", results);
+    }
+}
+
+class P {
+    static void Main() => Console.Write(new Worker().Run().GetAwaiter().GetResult());
+}`, "nil|ok", (
+                translated string
+            ) -> {
+                Assert.Contains(
+                    "StrongBox[string?]",
+                    translated,
+                    StringComparison.Ordinal
+                )
+                Assert.DoesNotContain(
+                    "StrongBox[string]",
+                    translated,
+                    StringComparison.Ordinal
+                )
+            })
+    }
+
+    @Fact
+    func ReadonlyNativeAndPositiveGuardPatterns_MaterializeSharedCell() {
+        Issue5991WritablePatternTests.AssertParity(`using System;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+
+class Worker {
+    static int anchor;
+    static IntPtr saved;
+    static void Remember(in int value) {
+        saved = Unsafe.ByteOffset(ref anchor, ref Unsafe.AsRef(in value));
+    }
+    static bool Same(in int value) =>
+        saved == Unsafe.ByteOffset(ref anchor, ref Unsafe.AsRef(in value));
+    static void RememberStr(in string value) { }
+
+    public async Task<string> Run(object a, object b, object c) {
+        string r1 = "miss";
+        if (a is int p) {
+            Remember(in p);
+            r1 = await First1(2);
+            async Task<string> First1(int n) {
+                await Task.Yield();
+                return n == 0 ? $"{p}:{Same(in p)}" : await Second1<int>(n - 1);
+            }
+            async Task<string> Second1<T>(int n) => n == 0 ? $"{p}" : await First1(n - 1);
+        }
+        string r2 = "miss";
+        if (b is int q && q > 0) {
+            Remember(in q);
+            r2 = First2(2);
+            string First2(int n) {
+                Func<string> f = () => $"{q}:{Same(in q)}";
+                return n == 0 ? f() : Second2<int>(n - 1);
+            }
+            string Second2<T>(int n) => n == 0 ? $"{q}" : First2(n - 1);
+        }
+        string r3 = "miss";
+        if (c is string s && s.Length > 0) {
+            RememberStr(in s);
+            r3 = await First3(2);
+            async Task<string> First3(int n) {
+                await Task.Yield();
+                return n == 0 ? s : await Second3<int>(n - 1);
+            }
+            async Task<string> Second3<T>(int n) => n == 0 ? s : await First3(n - 1);
+        }
+        return $"{r1}|{r2}|{r3}";
+    }
+}
+
+class P {
+    static void Main() => Console.Write(new Worker().Run(4, 7, "hi").GetAwaiter().GetResult());
+}`, "4:True|7:True|hi")
+    }
+
+    @Fact
+    func UsingStructAndAsyncUsingResources_DisposeCellStorageDirectly() {
+        Issue5991WritablePatternTests.AssertParity(`using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+struct MutableDisposable : IDisposable {
+    public static List<string> Log = new List<string>();
+    public string Tag;
+    public int N;
+    public void Inc(int delta) { N += delta; }
+    public void Dispose() {
+        Log.Add($"{Tag}:{N}");
+        N += 100;
+    }
+}
+
+class AsyncResource : IAsyncDisposable {
+    public static List<string> Log = new List<string>();
+    public int N;
+    public async ValueTask DisposeAsync() {
+        await Task.Yield();
+        Log.Add($"async:{N}");
+        N += 100;
+    }
+}
+
+class Worker {
+    public async Task<string> Run() {
+        Func<int> readStruct = () => -1;
+        Func<int> readAsync = () => -1;
+        {
+            using var s = new MutableDisposable { Tag = "decl", N = 0 };
+            readStruct = () => s.N;
+            await First(2);
+            async Task<int> First(int n) {
+                await Task.Yield();
+                if (n == 0) {
+                    s.Inc(1);
+                    return s.N;
+                }
+                return await Second<int>(n - 1);
+            }
+            async Task<int> Second<T>(int n) => n == 0 ? s.N : await First(n - 1);
+        }
+        using (MutableDisposable first = new MutableDisposable { Tag = "a", N = 1 }, second = new MutableDisposable { Tag = "b", N = 2 }) {
+            Bump(2);
+            int Bump(int n) {
+                Func<int> f = () => { first.Inc(10); second.Inc(20); return first.N + second.N; };
+                return n == 0 ? f() : Bump2<int>(n - 1);
+            }
+            int Bump2<T>(int n) => n == 0 ? first.N : Bump(n - 1);
+        }
+        {
+            await using var a = new AsyncResource { N = 3 };
+            readAsync = () => a.N;
+            await AFirst(2);
+            async Task<int> AFirst(int n) {
+                await Task.Yield();
+                if (n == 0) {
+                    a.N = 4;
+                    return a.N;
+                }
+                return await ASecond<int>(n - 1);
+            }
+            async Task<int> ASecond<T>(int n) => n == 0 ? a.N : await AFirst(n - 1);
+        }
+        return $"{string.Join(",", MutableDisposable.Log)}|{readStruct()}|{string.Join(",", AsyncResource.Log)}|{readAsync()}";
+    }
+}
+
+class P {
+    static void Main() => Console.Write(new Worker().Run().GetAwaiter().GetResult());
+}`, "decl:1,b:22,a:11|101|async:4|104")
+
+        let explicitStructUsingGap = `using System;
+using System.Threading.Tasks;
+struct ExplicitDisposable : IDisposable {
+    public int N;
+    public void Inc() { N++; }
+    void IDisposable.Dispose() { }
+}
+class Worker {
+    public async Task<int> Run() {
+        using var s = new ExplicitDisposable { N = 0 };
+        return await First(2);
+        async Task<int> First(int n) {
+            await Task.Yield();
+            if (n == 0) { s.Inc(); return s.N; }
+            return await Second<int>(n - 1);
+        }
+        async Task<int> Second<T>(int n) => n == 0 ? s.N : await First(n - 1);
+    }
+}
+class P {
+    static void Main() => Console.Write(new Worker().Run().GetAwaiter().GetResult());
+}`
+        Issue5991WritablePatternTests.AssertRejectedGap(explicitStructUsingGap, "1", 12, 9, "First")
+    }
+
+    @Fact
+    func OutVarWithCustomInterpolatedStringHandler_UsesSharedCell() {
+        Issue5991WritablePatternTests.AssertParity(`using System;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Threading.Tasks;
+
+[InterpolatedStringHandler]
+struct CustomHandler {
+    StringBuilder sb;
+    public CustomHandler(int literalLength, int formattedCount) {
+        sb = new StringBuilder();
+    }
+    public void AppendLiteral(string s) => sb.Append(s);
+    public void AppendFormatted<T>(T value) => sb.Append(value);
+    public override string ToString() => sb.ToString();
+}
+
+class Worker {
+    static string Capture(out int count, [InterpolatedStringHandlerArgument] CustomHandler handler) {
+        count = 5;
+        return handler.ToString();
+    }
+
+    public async Task<string> Run() {
+        var text = Capture(out var x, $"n={7}");
+        var after = await First(2);
+        return $"{text}|{after}|{x}";
+        async Task<int> First(int n) {
+            await Task.Yield();
+            if (n == 0) {
+                x += 10;
+                return x;
+            }
+            return await Second<int>(n - 1);
+        }
+        async Task<int> Second<T>(int n) => n == 0 ? x : await First(n - 1);
+    }
+}
+
+class P {
+    static void Main() => Console.Write(new Worker().Run().GetAwaiter().GetResult());
+}`, "n=7|15|15")
+    }
+
+    @Fact
+    func CatchWhenFilter_SharesInitializedCellWithHandlerAndClosures() {
+        Issue5991WritablePatternTests.AssertParity(`using System;
+using System.Threading.Tasks;
+
+class Worker {
+    public async Task<string> Run() {
+        Func<string> saved = () => "unset";
+        bool Record(Func<string> f, bool accept) { saved = f; return accept; }
+        try {
+            throw new InvalidOperationException("boom");
+        } catch (InvalidOperationException ex) when (Record(() => ex.Message, ex.Message.Length > 0)) {
+            var res = await First(2);
+            return $"{res}|{saved()}|{ex.Message}";
+            async Task<string> First(int n) {
+                await Task.Yield();
+                if (n == 0) {
+                    ex = new InvalidOperationException(ex.Message + "!");
+                    return ex.Message;
+                }
+                return await Second<int>(n - 1);
+            }
+            async Task<string> Second<T>(int n) => n == 0 ? ex.Message : await First(n - 1);
+        }
+        return "missed";
+    }
+}
+
+class P {
+    static void Main() => Console.Write(new Worker().Run().GetAwaiter().GetResult());
+}`, "boom!|boom!|boom!")
+    }
+
+    @Fact
+    func GotoSkippingCellDeclaration_DominatesReachableUses() {
+        Issue5991WritablePatternTests.AssertParity(`using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+class Worker {
+    public async Task<int> RunForward(bool skip) {
+        if (skip) goto L;
+        int x;
+    L:
+        x = skip ? 42 : 5;
+        return await First(2);
+        async Task<int> First(int n) {
+            await Task.Yield();
+            if (n == 0) {
+                x++;
+                return x;
+            }
+            return await Second<int>(n - 1);
+        }
+        async Task<int> Second<T>(int n) => n == 0 ? x : await First(n - 1);
+    }
+
+    public string RunBackward() {
+        var saved = new List<Func<int>>();
+        int i = 0;
+    Loop:
+        int v = i * 10;
+        First(2);
+        int First(int n) {
+            if (n == 0) {
+                saved.Add(() => ++v);
+                return v;
+            }
+            return Second<int>(n - 1);
+        }
+        int Second<T>(int n) => n == 0 ? v : First(n - 1);
+        if (++i < 3) goto Loop;
+        return $"{saved[0]()},{saved[1]()},{saved[2]()}";
+    }
+}
+
+class P {
+    static void Main() {
+        var w = new Worker();
+        Console.Write($"{w.RunForward(true).GetAwaiter().GetResult()}|{w.RunForward(false).GetAwaiter().GetResult()}|{w.RunBackward()}");
+    }
+}`, "43|6|21,22,23")
+    }
+
+    @Fact
+    func ParamsArrayParameter_UsesArrayCellElementType() {
+        Issue5991WritablePatternTests.AssertParity(`using System;
+using System.Threading.Tasks;
+
+class Worker {
+    static void Remember(in int[] values) { }
+    public static async Task<string> Run(params int[] p) {
+        Remember(in p);
+        var sum = await First(2);
+        return $"{sum}|{p.Length}";
+        async Task<int> First(int n) {
+            await Task.Yield();
+            if (n == 0) {
+                p = new int[] { 9, 8 };
+                return p[0] + p[1];
+            }
+            return await Second<int>(n - 1);
+        }
+        async Task<int> Second<T>(int n) => n == 0 ? p.Length : await First(n - 1);
+    }
+}
+
+class P {
+    static void Main() => Console.Write(Worker.Run(1, 2, 3).GetAwaiter().GetResult());
+}`, "17|2", (
+                translated string
+            ) -> {
+                Assert.Contains(
+                    "StrongBox[[]int32]",
+                    translated,
+                    StringComparison.Ordinal
+                )
+                Assert.DoesNotContain(
+                    "StrongBox[int32]",
+                    translated,
+                    StringComparison.Ordinal
+                )
+            })
+    }
+
+    @Fact
+    func LiftedRecursiveHelpersInsideLambdaInStaticMethod_EmitStaticHelpers() {
+        Issue5991WritablePatternTests.AssertParity(`using System;
+
+class Worker {
+    public static int Run() {
+        Func<int> f = () => {
+            int x = 1;
+            x = 2;
+            return First(2);
+            int First(int n) {
+                Func<int> read = () => { x += 5; return x; };
+                return n == 0 ? read() : Second<int>(n - 1);
+            }
+            int Second<T>(int n) => n == 0 ? x : First(n - 1);
+        };
+        return f();
+    }
+}
+
+class P {
+    static void Main() => Console.Write(Worker.Run());
+}`, "7", (
+                translated string
+            ) -> {
+                Assert.DoesNotContain(
+                    "this.First",
+                    translated,
+                    StringComparison.Ordinal
+                )
+                Assert.DoesNotContain(
+                    "this.Second",
+                    translated,
+                    StringComparison.Ordinal
+                )
+            })
+    }
 }

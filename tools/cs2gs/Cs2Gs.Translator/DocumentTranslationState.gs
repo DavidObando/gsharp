@@ -111,6 +111,7 @@ internal class DocumentTranslationState {
         UnsupportedSuspendingRefCaptureLocalFunctions = HashSet[IMethodSymbol](SymbolEqualityComparer.Default)
         UnsupportedNestedClosureRefCaptureLocalFunctions = HashSet[IMethodSymbol](SymbolEqualityComparer.Default)
         SharedCaptureCells = Dictionary[ISymbol, SharedCaptureCell](SymbolEqualityComparer.Default)
+        PredeclaredSharedCaptureCellLocals = HashSet[ILocalSymbol](SymbolEqualityComparer.Default)
         RecursiveLocalFunctionGroups = Dictionary[IMethodSymbol, RecursiveLocalFunctionGroup](
             SymbolEqualityComparer.Default
         )
@@ -655,6 +656,10 @@ internal class DocumentTranslationState {
     // helpers share through a StrongBox[T] heap cell so suspending helpers and
     // nested closures keep one shared storage slot without by-ref parameters.
     prop SharedCaptureCells Dictionary[ISymbol, SharedCaptureCell] {
+        get;
+    }
+
+    prop PredeclaredSharedCaptureCellLocals HashSet[ILocalSymbol] {
         get;
     }
 

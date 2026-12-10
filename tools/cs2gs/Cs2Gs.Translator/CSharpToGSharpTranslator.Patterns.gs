@@ -1267,12 +1267,33 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     replacement = this.BuildNegatedPatternBindingValue(binder, receiver, isPattern.Expression)
                 }
+                let sharedCell = if this.state.SharedCaptureCells.TryGetValue(binder, out var existingCell) {
+                    existingCell
+                } else {
+                    default(SharedCaptureCell?)
+                }
+                let nullableReceiverCapture = binder.Type.IsReferenceType && this.ScrutineeStorageIsNullableInGSharp(
+                    isPattern.Expression
+                ) &&
+                    ExpressionReferencesIdentifier(replacement, receiver)
+                let sharedCellKeepsNonNull = sharedCell != nil && !nullableReceiverCapture && !this.IsLocalReassigned(
+                    binder
+                ) &&
+                    !this.IsClosureAssignedVariable(binder) &&
+                    binder.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    !this.InferredLocalDeclarationIsNullable(binder)
                 var storageType GTypeReference? = this.typeMapper.Map(
-                    this.PatternBindingStorageType(binder),
+                    if sharedCellKeepsNonNull {
+                        this.PatternBindingStorageType(binder).WithNullableAnnotation(
+                            Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
+                        )
+                    } else {
+                        this.PatternBindingStorageType(binder)
+                    },
                     this.context,
                     isPattern.Pattern.GetLocation()
                 )
-                if binder.Type.IsReferenceType {
+                if binder.Type.IsReferenceType && !sharedCellKeepsNonNull {
                     storageType = MakeNullable(storageType)
                 }
                 if storageType != nil &&
@@ -1282,11 +1303,6 @@ partial class CSharpToGSharpTranslator {
                     replacement = nonNull.Operand
                 }
                 let name string? = this.EmittedName(binder, binder.Name)
-                let sharedCell = if this.state.SharedCaptureCells.TryGetValue(binder, out var existingCell) {
-                    existingCell
-                } else {
-                    default(SharedCaptureCell?)
-                }
                 let local GExpression = if sharedCell != nil {
                     this.SharedCaptureCellValueExpression(sharedCell)
                 } else {
@@ -1302,6 +1318,7 @@ partial class CSharpToGSharpTranslator {
                         translatedInitializer: nil,
                         location: isPattern.Pattern.GetLocation()
                     )
+                    this.state.EmittedLocalStorageAcceptsNil[binder] = cellElementType.IsNullable
                     declarations.Add(
                         this.BuildSharedCaptureCellDeclaration(
                             sharedCell,
@@ -1314,10 +1331,6 @@ partial class CSharpToGSharpTranslator {
                     declarations.Add(LocalDeclarationStatement(BindingKind.Var, name, storageType))
                 }
                 assignments.Add(AssignmentStatement(local, replacement))
-                let nullableReceiverCapture = binder.Type.IsReferenceType && this.ScrutineeStorageIsNullableInGSharp(
-                    isPattern.Expression
-                ) &&
-                    ExpressionReferencesIdentifier(replacement, receiver)
                 if nullableReceiverCapture {
                     this.state.StoredPatternCaptures.Add(local)
                 }
@@ -1328,6 +1341,7 @@ partial class CSharpToGSharpTranslator {
                     !nullableReceiverCapture &&
                     !this.IsLocalReassigned(binder) && !this.IsClosureAssignedVariable(binder)
                 this.state.PatternBindings[binder] = if binder.Type.IsReferenceType &&
+                    !sharedCellKeepsNonNull &&
                     !gscNarrowsAssignedLocal &&
                     !nullableReceiverCapture &&
                     binder.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {

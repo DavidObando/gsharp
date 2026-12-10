@@ -82,9 +82,34 @@ partial class CSharpToGSharpTranslator {
                 }
                 this.state.EmittedLocalStorageAcceptsNil[local] = type != nil && type.IsNullable
                 this.RecordEmittedLocalNullability(local, type, nil, nil)
-                (this.state.FunctionArgumentOutDeclarations ?? this.state.PendingSpillPrologue)?.Add(
-                    LocalDeclarationStatement(BindingKind.Var, this.EmittedName(local, local.Name), type)
-                )
+                let declarations = this.state.FunctionArgumentOutDeclarations ?? this.state.PendingSpillPrologue
+                if this.state.SharedCaptureCells.TryGetValue(local, out var sharedCell) {
+                    let elementType = this.ResolveSharedCaptureCellElementType(
+                        sharedCell,
+                        local,
+                        type,
+                        initializerSyntax: nil,
+                        translatedInitializer: nil,
+                        location: argument.GetLocation()
+                    )
+                    if declarations != nil && !declarations.Any(
+                        (statement GStatement) -> statement is LocalDeclarationStatement existing &&
+                            existing.Name == sharedCell.CellName
+                    ) {
+                        declarations.Add(
+                            this.BuildSharedCaptureCellDeclaration(
+                                sharedCell,
+                                elementType,
+                                initializer: nil,
+                                argument.GetLocation()
+                            )
+                        )
+                    }
+                } else {
+                    declarations?.Add(
+                        LocalDeclarationStatement(BindingKind.Var, this.EmittedName(local, local.Name), type)
+                    )
+                }
                 this.state.PredeclaredOutDesignations.Add(designation)
             }
         }
@@ -12478,18 +12503,33 @@ partial class CSharpToGSharpTranslator {
                         Designation: SingleVariableDesignationSyntax single
                     } {
                         if this.state.PredeclaredOutDesignations.Contains(single) {
-                            let outName = this.EmittedName(single, single.Identifier)!!
-                            let outId = IdentifierExpression(outName)
-                            this.state.HoistedHandlerArguments[argSyntax] = OutArgumentExpression("out", outName)
-                            addedArguments.Add(argSyntax)
-                            captures.Arguments[i] = CallSiteCapturedArgument(
-                                outId,
-                                param,
-                                argOp.Value.Type,
-                                argSyntax.Expression,
-                                isRefAlias: true,
-                                isReadOnlyAlias: false
-                            )
+                            if this.context.GetDeclaredSymbol(single) is ILocalSymbol outLocal &&
+                                this.state.SharedCaptureCells.TryGetValue(outLocal, out var sharedCell) {
+                                let cellValue = this.SharedCaptureCellValueExpression(sharedCell)
+                                this.state.HoistedHandlerArguments[argSyntax] = AddressOf(cellValue)
+                                addedArguments.Add(argSyntax)
+                                captures.Arguments[i] = CallSiteCapturedArgument(
+                                    cellValue,
+                                    param,
+                                    argOp.Value.Type,
+                                    argSyntax.Expression,
+                                    isRefAlias: true,
+                                    isReadOnlyAlias: false
+                                )
+                            } else {
+                                let outName = this.EmittedName(single, single.Identifier)!!
+                                let outId = IdentifierExpression(outName)
+                                this.state.HoistedHandlerArguments[argSyntax] = OutArgumentExpression("out", outName)
+                                addedArguments.Add(argSyntax)
+                                captures.Arguments[i] = CallSiteCapturedArgument(
+                                    outId,
+                                    param,
+                                    argOp.Value.Type,
+                                    argSyntax.Expression,
+                                    isRefAlias: true,
+                                    isReadOnlyAlias: false
+                                )
+                            }
                         }
                         continue
                     }

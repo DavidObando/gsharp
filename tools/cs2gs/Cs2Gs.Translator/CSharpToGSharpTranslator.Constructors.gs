@@ -3446,12 +3446,14 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func TranslateBlock(block BlockSyntax?) BlockStatement {
-            let statements = List[GStatement]()
+            var statements = List[GStatement]()
             let ordered = this.HoistCallBeforeDeclLocalFunctions(block)
             // Register structural nullable groups first; the fallback pass then
             // handles only signatures that cannot use that representation.
             this.RegisterCapturingRecursiveLocalFunctions(ordered)
             this.RegisterRecursiveLocalFunctionLifts(ordered)
+            this.PredeclareLabeledBlockSharedCaptureCells(ordered, statements)
+            let activeUsingScopes = Stack[(OuterStatements List[GStatement], DisposeStatement GStatement)]()
             // Issue #4262 follow-up (item 2): symbols already captured by an
             // earlier early-return guard IN THIS BLOCK, so a redundant later
             // guard on the same (still-unwritten) field skips re-capturing,
@@ -3466,6 +3468,19 @@ partial class CSharpToGSharpTranslator {
             var index = 0
             while index < ordered.Count {
                 let statement = ordered[index]
+                if statement is LocalDeclarationStatementSyntax usingLocalDecl && !usingLocalDecl.UsingKeyword.IsKind(
+                    SyntaxKind.None
+                ) &&
+                    this.HasSharedCaptureUsingDeclarator(usingLocalDecl.Declaration) {
+                    this.EmitSharedCaptureUsingDeclaration(
+                        usingLocalDecl.Declaration,
+                        isAwait: !usingLocalDecl.AwaitKeyword.IsKind(SyntaxKind.None),
+                        ref statements,
+                        activeUsingScopes
+                    )
+                    index++
+                    continue
+                }
                 let gsaIds = this.StatementGsaSuppressions(statement, out var firstDirectives)
                 if gsaIds.Count == 0 {
                     statements.AddRange(this.TranslateStatement(statement))
@@ -3483,7 +3498,14 @@ partial class CSharpToGSharpTranslator {
                 var end = index
                 let runDirectives = List[Dictionary[string, int32]]{firstDirectives}
                 while end + 1 < ordered.Count {
-                    let nextIds = this.StatementGsaSuppressions(ordered[end + 1], out var nextDirectives)
+                    let nextStatement = ordered[end + 1]
+                    if nextStatement is LocalDeclarationStatementSyntax nextUsing && !nextUsing.UsingKeyword.IsKind(
+                        SyntaxKind.None
+                    ) &&
+                        this.HasSharedCaptureUsingDeclarator(nextUsing.Declaration) {
+                        break
+                    }
+                    let nextIds = this.StatementGsaSuppressions(nextStatement, out var nextDirectives)
                     if !gsaIds.SequenceEqual(nextIds) {
                         break
                     }
@@ -3530,6 +3552,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 index = end + 1
             }
+            statements = this.CloseSharedCaptureUsingScopes(statements, activeUsingScopes)
             this.AppendDanglingComments(statements, block!!.CloseBraceToken)
             return BlockStatement(statements)
         }
@@ -4208,16 +4231,18 @@ partial class CSharpToGSharpTranslator {
                     )
                 )
                     .ToList()
-                var containingMethod IMethodSymbol? = pair.Symbol.ContainingSymbol as IMethodSymbol
-                while containingMethod?.MethodKind == MethodKind.LocalFunction {
-                    containingMethod = containingMethod!!.ContainingSymbol as IMethodSymbol
+                var containingOwner ISymbol? = pair.Symbol.ContainingSymbol
+                while containingOwner is IMethodSymbol{
+                    MethodKind: MethodKind.LocalFunction or MethodKind.AnonymousFunction
+                } {
+                    containingOwner = containingOwner.ContainingSymbol
                 }
                 let localName string? = this.EmittedName(pair.Symbol, pair.Syntax.Identifier.ValueText)
                 this
                     .state
                     .LiftedRecursiveLocalFunctions[pair.Symbol] = LiftedRecursiveLocalFunction(
                     this.AllocateLiftedLocalFunctionName(pair.Symbol, localName),
-                    containingMethod?.IsStatic != false,
+                    containingOwner?.IsStatic != false,
                     captures
                 )
             }
@@ -4304,8 +4329,26 @@ partial class CSharpToGSharpTranslator {
                         return false
                     }
                     let decl = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
-                    return decl is VariableDeclaratorSyntax ||
-                        decl is SingleVariableDesignationSyntax ||
+                    if decl is VariableDeclaratorSyntax{Parent: VariableDeclarationSyntax varDecl} {
+                        var isUsingDecl = false
+                        var isAwaitUsing = false
+                        if varDecl.Parent is LocalDeclarationStatementSyntax localDeclStmt &&
+                            !localDeclStmt.UsingKeyword.IsKind(SyntaxKind.None) {
+                            isUsingDecl = true
+                            isAwaitUsing = !localDeclStmt.AwaitKeyword.IsKind(SyntaxKind.None)
+                        } else if varDecl.Parent is UsingStatementSyntax usingStmt {
+                            isUsingDecl = true
+                            isAwaitUsing = !usingStmt.AwaitKeyword.IsKind(SyntaxKind.None)
+                        }
+                        if isUsingDecl && local.Type.IsValueType && !this.HasAccessibleDisposeMethod(
+                            local.Type,
+                            isAwaitUsing
+                        ) {
+                            return false
+                        }
+                        return true
+                    }
+                    return decl is SingleVariableDesignationSyntax ||
                         decl is ForEachStatementSyntax ||
                         decl is CatchDeclarationSyntax
                 }
@@ -4386,6 +4429,230 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
+        private func HasAccessibleDisposeMethod(type ITypeSymbol, isAwait bool) bool {
+            let methodName = if isAwait {
+                "DisposeAsync"
+            } else {
+                "Dispose"
+            }
+            let target = UnwrapNullable(type) ?? type
+            for var current ITypeSymbol? = target; current != nil; current = current!!.BaseType {
+                for member in current.GetMembers(methodName) {
+                    if member is IMethodSymbol method &&
+                        !method.IsStatic &&
+                        method.Parameters.Length == 0 &&
+                        method.DeclaredAccessibility == Accessibility.Public {
+                        return true
+                    }
+                }
+            }
+            if target.TypeKind == TypeKind.Interface {
+                for iface in target.AllInterfaces {
+                    for member in iface.GetMembers(methodName) {
+                        if member is IMethodSymbol method &&
+                            !method.IsStatic &&
+                            method.Parameters.Length == 0 &&
+                            method.DeclaredAccessibility == Accessibility.Public {
+                            return true
+                        }
+                    }
+                }
+            }
+            return false
+        }
+
+        private func HasSharedCaptureUsingDeclarator(declaration VariableDeclarationSyntax?) bool {
+            if declaration == nil || this.state.SharedCaptureCells.Count == 0 {
+                return false
+            }
+            for declarator in declaration.Variables {
+                if this.context.GetDeclaredSymbol(declarator) is ILocalSymbol local &&
+                    this.state.SharedCaptureCells.ContainsKey(local) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func BuildSharedCaptureUsingDisposeStatement(
+            cell SharedCaptureCell,
+            local ILocalSymbol,
+            isAwait bool,
+            location Location?
+        ) GStatement {
+            let methodName = if isAwait {
+                "DisposeAsync"
+            } else {
+                "Dispose"
+            }
+            let cellValue = this.SharedCaptureCellValueExpression(cell)
+            let isNullable = cell.ElementType?.IsNullable == true ||
+                local.Type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            var receiver GExpression = if isNullable {
+                cast[GExpression](NonNullAssertionExpression(cellValue))
+            } else {
+                cellValue
+            }
+            if !this.HasAccessibleDisposeMethod(local.Type, isAwait) {
+                let ifaceMeta = if isAwait {
+                    "System.IAsyncDisposable"
+                } else {
+                    "System.IDisposable"
+                }
+                let ifaceSymbol = this.context.Compilation.GetTypeByMetadataName(ifaceMeta)
+                let ifaceType GTypeReference = if ifaceSymbol != nil {
+                    this.typeMapper.Map(ifaceSymbol, this.context, location)!!
+                } else {
+                    NamedTypeReference(
+                        if isAwait {
+                            "IAsyncDisposable"
+                        } else {
+                            "IDisposable"
+                        }
+                    )
+                }
+                receiver = ConversionExpression(ifaceType, receiver, isCheckedReferenceCast: true)
+            }
+            var disposeExpr GExpression = InvocationExpression(
+                MemberAccessExpression(receiver, methodName),
+                Array.Empty[GExpression]()
+            )
+            if isAwait {
+                disposeExpr = AwaitExpression(disposeExpr)
+            }
+            let disposeStmt GStatement = ExpressionStatement(disposeExpr)
+            if isNullable {
+                return IfStatement(
+                    BinaryExpression(cellValue, "!=", LiteralExpression.Null()),
+                    BlockStatement(List[GStatement]{disposeStmt})
+                )
+            }
+            return disposeStmt
+        }
+
+        private func EmitSharedCaptureUsingDeclaration(
+            declaration VariableDeclarationSyntax,
+            isAwait bool,
+            ref statements List[GStatement],
+            activeUsingScopes Stack[(OuterStatements List[GStatement], DisposeStatement GStatement)]
+        ) {
+            let translated = this.TranslateLocalDeclaration(
+                declaration,
+                isConst: false,
+                isUsing: true,
+                isAwait: isAwait
+            )
+                .ToList()
+            let count = Math.Min(declaration.Variables.Count, translated.Count)
+            for var i = 0; i < count; i++ {
+                let declarator = declaration.Variables[i]
+                statements.Add(translated[i])
+                if this.context.GetDeclaredSymbol(declarator) is ILocalSymbol local &&
+                    this.state.SharedCaptureCells.TryGetValue(local, out var sharedCell) {
+                    let disposeStmt = this.BuildSharedCaptureUsingDisposeStatement(
+                        sharedCell,
+                        local,
+                        isAwait,
+                        declarator.GetLocation()
+                    )
+                    activeUsingScopes.Push((statements, disposeStmt))
+                    statements = List[GStatement]()
+                }
+            }
+            for var i = count; i < translated.Count; i++ {
+                statements.Add(translated[i])
+            }
+        }
+
+        private func CloseSharedCaptureUsingScopes(
+            statements List[GStatement],
+            activeUsingScopes Stack[(OuterStatements List[GStatement], DisposeStatement GStatement)]
+        ) List[GStatement] {
+            var current = statements
+            while activeUsingScopes.Count > 0 {
+                let (outerStatements, disposeStmt) = activeUsingScopes.Pop()
+                outerStatements.Add(
+                    TryStatement(
+                        BlockStatement(current),
+                        Array.Empty[CatchClause](),
+                        BlockStatement(List[GStatement]{disposeStmt})
+                    )
+                )
+                current = outerStatements
+            }
+            return current
+        }
+
+        private func PredeclareLabeledBlockSharedCaptureCells(
+            ordered IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax],
+            statements List[GStatement]
+        ) {
+            if this.state.SharedCaptureCells.Count == 0 {
+                return
+            }
+            let hasLabel = ordered.Any(
+                (s Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax) -> s is LabeledStatementSyntax
+            )
+            if !hasLabel {
+                return
+            }
+            for statement in ordered {
+                var current = statement
+                while current is LabeledStatementSyntax labeled {
+                    current = labeled.Statement
+                }
+                if current is not LocalDeclarationStatementSyntax localDecl ||
+                    localDecl.IsConst ||
+                    !localDecl.UsingKeyword.IsKind(SyntaxKind.None) {
+                    continue
+                }
+                for declarator in localDecl.Declaration.Variables {
+                    this.PredeclareSingleSharedCaptureCellLocal(localDecl.Declaration, declarator, statements)
+                }
+            }
+        }
+
+        private func PredeclareSingleSharedCaptureCellLocal(
+            declaration VariableDeclarationSyntax,
+            declarator VariableDeclaratorSyntax,
+            statements List[GStatement]
+        ) {
+            if this.context.GetDeclaredSymbol(declarator) is not ILocalSymbol local ||
+                !this.state.SharedCaptureCells.TryGetValue(local, out var sharedCell) ||
+                !this.state.PredeclaredSharedCaptureCellLocals.Add(local) {
+                return
+            }
+            let explicitType GTypeReference? = if !declaration.Type.IsVar {
+                this.PromoteStoredValueContract(
+                    this.PromoteIfUsedAsNullable(
+                        this.typeMapper.MapExplicitType(local.Type, this.context, declaration.Type.GetLocation()),
+                        local
+                    ),
+                    local
+                )
+            } else {
+                default(GTypeReference?)
+            }
+            let elementType = this.ResolveSharedCaptureCellElementType(
+                sharedCell,
+                local,
+                explicitType,
+                initializerSyntax: nil,
+                translatedInitializer: nil,
+                location: declarator.GetLocation()
+            )
+            sharedCell.ElementType = elementType
+            let cellType = this.BuildSharedCaptureCellType(elementType, declarator.GetLocation())
+            statements.Add(
+                LocalDeclarationStatement(
+                    BindingKind.Let,
+                    sharedCell.CellName,
+                    type: nil,
+                    initializer: InvocationExpression(TypeExpression(cellType), Array.Empty[GExpression]())
+                )
+            )
+        }
+
         private func ResolveSharedCaptureCellElementType(
             cell SharedCaptureCell,
             symbol ISymbol,
@@ -4408,6 +4675,16 @@ partial class CSharpToGSharpTranslator {
                     includeDefault: false
                 )
                 if mappedParameter.Type != nil {
+                    if mappedParameter.IsVariadic &&
+                        parameter.Type is IArrayTypeSymbol paramsArray &&
+                        !(paramsArray.ElementType is IArrayTypeSymbol) &&
+                        !IsSupportedParamsCollectionType(paramsArray.ElementType) {
+                        var arrayType GTypeReference = ArrayTypeReference(mappedParameter.Type, 1)
+                        if parameter.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                            arrayType = MakeNullable(arrayType)!!
+                        }
+                        return this.PromoteIfUsedAsNullable(arrayType, parameter)!!
+                    }
                     return mappedParameter.Type
                 }
             }
@@ -5338,21 +5615,6 @@ partial class CSharpToGSharpTranslator {
                     if nullableElement && loopSymbol != nil {
                         this.state.NullableForEachBindings.Add(loopSymbol)
                     }
-                    var loopBody BlockStatement
-                    try {
-                        loopBody = this.TranslateStatementAsBlock(forEach.Statement)
-                    } finally {
-                        if nullableElement && loopSymbol != nil {
-                            this.state.NullableForEachBindings.Remove(loopSymbol)
-                        }
-                        if projectedBinding {
-                            this
-                                .state
-                                .ManagedReferenceArrayNullable
-                                .ManagedReferenceArrayProjectedLocalType
-                                .Remove(projectedLoopLocal!!)
-                        }
-                    }
                     // Issue #3935: an IDENTITY element conversion means the
                     // declared type IS the sequence's element type, so a typed
                     // range clause (#3925) adds no information — and it actively
@@ -5379,6 +5641,7 @@ partial class CSharpToGSharpTranslator {
                             this.context.GetDeclaredSymbol(forEach)
                         )
                     }
+                    var loopCellDeclaration LocalDeclarationStatement? = nil
                     if loopSymbol != nil && this.state.SharedCaptureCells.TryGetValue(loopSymbol, out var loopCell) {
                         var cellElementType = loopVariableType
                         if cellElementType == nil {
@@ -5403,14 +5666,33 @@ partial class CSharpToGSharpTranslator {
                             translatedInitializer: nil,
                             location: forEach.Type.GetLocation()
                         )
-                        let cellStatements = List[GStatement]{
-                            this.BuildSharedCaptureCellDeclaration(
-                                loopCell,
-                                resolvedElementType,
-                                IdentifierExpression(loopIdentifier),
-                                forEach.GetLocation()
-                            )
+                        if loopSymbol is ILocalSymbol loopLocal {
+                            this.state.EmittedLocalStorageAcceptsNil[loopLocal] = resolvedElementType.IsNullable
                         }
+                        loopCellDeclaration = this.BuildSharedCaptureCellDeclaration(
+                            loopCell,
+                            resolvedElementType,
+                            IdentifierExpression(loopIdentifier),
+                            forEach.GetLocation()
+                        )
+                    }
+                    var loopBody BlockStatement
+                    try {
+                        loopBody = this.TranslateStatementAsBlock(forEach.Statement)
+                    } finally {
+                        if nullableElement && loopSymbol != nil {
+                            this.state.NullableForEachBindings.Remove(loopSymbol)
+                        }
+                        if projectedBinding {
+                            this
+                                .state
+                                .ManagedReferenceArrayNullable
+                                .ManagedReferenceArrayProjectedLocalType
+                                .Remove(projectedLoopLocal!!)
+                        }
+                    }
+                    if loopCellDeclaration != nil {
+                        let cellStatements = List[GStatement]{loopCellDeclaration}
                         cellStatements.AddRange(loopBody.Statements)
                         loopBody = BlockStatement(cellStatements, loopBody.IsUnsafe)
                     }

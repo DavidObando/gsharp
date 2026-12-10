@@ -972,7 +972,8 @@ partial class CSharpToGSharpTranslator {
             if targetSymbol == nil {
                 return false
             }
-            if this.context.GetDeclaredSymbol(single) is not ILocalSymbol patternSymbol {
+            if this.context.GetDeclaredSymbol(single) is not ILocalSymbol patternSymbol ||
+                this.state.SharedCaptureCells.ContainsKey(patternSymbol) {
                 return false
             }
             let localName string? = this.EmittedName(single, single!!.Identifier)
@@ -2203,7 +2204,8 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func PatternBindingNeedsStorage(local ILocalSymbol) bool ->
-        this.IsClosureAssignedVariable(local) || this.GetStorageRefKind(
+        this.state.SharedCaptureCells.ContainsKey(local) || this.IsClosureAssignedVariable(local) ||
+            this.GetStorageRefKind(
             local,
             this.state.CurrentBodyScope ?? local.DeclaringSyntaxReferences[0].SyntaxTree.GetRoot()
         ) != RefKind.None

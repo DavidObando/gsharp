@@ -698,8 +698,9 @@ partial class CSharpToGSharpTranslator {
                     local.Type.IsRefLikeType {
                     return false
                 }
-                // G# pattern variables are `let`-immutable.
-                if this.IsSymbolReassigned(local, scope_) {
+                // G# pattern variables are `let`-immutable, and cell-backed
+                // captures must materialize a StrongBox[T] cell instead.
+                if this.IsSymbolReassigned(local, scope_) || this.state.SharedCaptureCells.ContainsKey(local) {
                     return false
                 }
                 for identifier in scope_.DescendantNodes().OfType[IdentifierNameSyntax]() {

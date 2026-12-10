@@ -5437,6 +5437,17 @@ partial class CSharpToGSharpTranslator {
                             case VariableDeclaratorSyntax{
                                 Parent: VariableDeclarationSyntax declaration
                             }: declaration.Type
+                            case forEach is ForEachStatementSyntax: forEach.Type
+                            case catchDecl is CatchDeclarationSyntax: catchDecl.Type
+                            case SingleVariableDesignationSyntax{
+                                Parent: DeclarationExpressionSyntax declExpr
+                            }: declExpr.Type
+                            case SingleVariableDesignationSyntax{
+                                Parent: DeclarationPatternSyntax declPattern
+                            }: declPattern.Type
+                            case SingleVariableDesignationSyntax{
+                                Parent: RecursivePatternSyntax recPattern
+                            }: recPattern.Type
                             default: default(TypeSyntax?)
                         }
                     )
