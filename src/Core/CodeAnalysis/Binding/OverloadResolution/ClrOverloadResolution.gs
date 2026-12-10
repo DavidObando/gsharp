@@ -10634,6 +10634,15 @@ internal shared class ClrOverloadResolution {
         internal let DeferredNested List[
             (Arg Type, ArgSymbol TypeSymbol, RawConstraint Type, AnnotatedConstraint TypeSymbol?, IsContravariant bool)
         ]
+        internal let DeferredInterfaceProjections List[
+            (
+                RawDefParams[]Type,
+                RawTargetArgs[]Type,
+                IfaceDefParams[]Type,
+                IfaceArgSyms ImmutableArray[TypeSymbol],
+                MatchingImpls List[Type]
+            )
+        ]
         internal let ExpandedDeclaredUppers List[
             (Param Type, Witness TypeSymbol, DeclaringOwner Type, ConstraintIndex int32)
         ]
@@ -10649,6 +10658,15 @@ internal shared class ClrOverloadResolution {
                     RawConstraint Type,
                     AnnotatedConstraint TypeSymbol?,
                     IsContravariant bool
+                )
+            ]()
+            DeferredInterfaceProjections = List[
+                (
+                    RawDefParams[]Type,
+                    RawTargetArgs[]Type,
+                    IfaceDefParams[]Type,
+                    IfaceArgSyms ImmutableArray[TypeSymbol],
+                    MatchingImpls List[Type]
                 )
             ]()
             ExpandedDeclaredUppers = List[
@@ -10668,6 +10686,7 @@ internal shared class ClrOverloadResolution {
                 copy.UpperBounds[entry.Key] = List[(Symbol TypeSymbol, SlotAllowsNull bool)](entry.Value)
             }
             copy.DeferredNested.AddRange(DeferredNested)
+            copy.DeferredInterfaceProjections.AddRange(DeferredInterfaceProjections)
             copy.ExpandedDeclaredUppers.AddRange(ExpandedDeclaredUppers)
             return copy
         }
@@ -10687,6 +10706,8 @@ internal shared class ClrOverloadResolution {
             }
             DeferredNested.Clear()
             DeferredNested.AddRange(other.DeferredNested)
+            DeferredInterfaceProjections.Clear()
+            DeferredInterfaceProjections.AddRange(other.DeferredInterfaceProjections)
             ExpandedDeclaredUppers.Clear()
             ExpandedDeclaredUppers.AddRange(other.ExpandedDeclaredUppers)
         }
@@ -10697,14 +10718,36 @@ internal shared class ClrOverloadResolution {
             declaringOwner Type,
             constraintIndex int32
         ) bool {
+            let witnessHead = TryGetConstraintWitnessHeadDefinition(witness)
+            let witnessDepth = GetConstraintWitnessNestingDepth(witness)
+            var smallerSameHeadCount = 0
             for entry in ExpandedDeclaredUppers {
-                if ClrTypeUtilities.AreSame(entry.Param, param) && ClrTypeUtilities.AreSame(
+                if !ClrTypeUtilities.AreSame(entry.Param, param) || !ClrTypeUtilities.AreSame(
                     entry.DeclaringOwner,
                     declaringOwner
-                ) &&
-                    entry.ConstraintIndex == constraintIndex &&
-                    SameProjectedConstraintArgument(entry.Witness, witness) {
+                ) ||
+                    entry.ConstraintIndex != constraintIndex {
+                    continue
+                }
+                if SameProjectedConstraintArgument(entry.Witness, witness) {
                     return true
+                }
+                // Structural cycle guard (#6388): expansive recursive definitions such as
+                // `Grow<X> : IBox<Grow<Grow<X>>>` produce strictly deeper witnesses containing
+                // an earlier witness on the same `(param, owner, constraint)` slot (or repeating
+                // the same outer generic head at strictly increasing depth). Stop growing here
+                // without affecting independent non-cyclic constraints.
+                if ContainsProperStructuralSubterm(witness, entry.Witness) {
+                    return true
+                }
+                if witnessHead != nil &&
+                    GetConstraintWitnessNestingDepth(entry.Witness) < witnessDepth &&
+                    TryGetConstraintWitnessHeadDefinition(entry.Witness) is {} entryHead &&
+                    SameConstraintWitnessHead(entryHead, witnessHead) {
+                    smallerSameHeadCount++
+                    if smallerSameHeadCount >= 2 {
+                        return true
+                    }
                 }
             }
             return false
@@ -10725,6 +10768,87 @@ internal shared class ClrOverloadResolution {
             }
             list.Add((bound, slotAllowsNull))
         }
+    }
+
+    private func UnwrapWitnessForStructuralGuard(sym TypeSymbol) TypeSymbol {
+        let stripped = PlatformTypeSymbol.StripTopLevel(sym)
+        if stripped is NullableTypeSymbol nts &&
+            GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(nts.UnderlyingType) {
+            return PlatformTypeSymbol.StripTopLevel(nts.UnderlyingType)
+        }
+        return stripped
+    }
+
+    private func TryGetConstraintWitnessHeadDefinition(sym TypeSymbol) object? {
+        let bare = UnwrapWitnessForStructuralGuard(sym)
+        if bare is ImportedTypeSymbol imp && imp.OpenDefinition is {} openDef {
+            return openDef
+        }
+        if bare.ClrType is {IsGenericType: true} clr {
+            return if clr.IsGenericTypeDefinition {
+                clr
+            } else {
+                clr.GetGenericTypeDefinition()
+            }
+        }
+        if bare is StructSymbol ss {
+            return ss.Definition ?? ss
+        }
+        if bare is InterfaceSymbol isym {
+            return isym.Definition ?? isym
+        }
+        if bare is SliceTypeSymbol {
+            return "[]"
+        }
+        if bare is ArrayTypeSymbol or RectangularArrayTypeSymbol {
+            return "arr"
+        }
+        return nil
+    }
+
+    private func SameConstraintWitnessHead(left object, right object) bool {
+        if left is Type lt && right is Type rt {
+            return ClrTypeUtilities.AreSame(lt, rt)
+        }
+        return object.Equals(left, right)
+    }
+
+    private func GetConstraintWitnessNestingDepth(sym TypeSymbol, maxDepth int32 = 32) int32 {
+        if maxDepth <= 0 {
+            return 1
+        }
+        let bare = UnwrapWitnessForStructuralGuard(sym)
+        let positions = bare.GetElementPositions()
+        if positions.IsDefaultOrEmpty {
+            return 1
+        }
+        var bestChild = 0
+        for p in positions {
+            let d = GetConstraintWitnessNestingDepth(p, maxDepth - 1)
+            if d > bestChild {
+                bestChild = d
+            }
+        }
+        return 1 + bestChild
+    }
+
+    private func ContainsProperStructuralSubterm(outer TypeSymbol, target TypeSymbol, maxDepth int32 = 32) bool {
+        if maxDepth <= 0 {
+            return false
+        }
+        let bareOuter = UnwrapWitnessForStructuralGuard(outer)
+        let positions = bareOuter.GetElementPositions()
+        if positions.IsDefaultOrEmpty {
+            return false
+        }
+        for child in positions {
+            let bareChild = UnwrapWitnessForStructuralGuard(child)
+            if SameProjectedConstraintArgument(bareChild, target) ||
+                ContainsProperStructuralSubterm(bareChild, target, maxDepth - 1) {
+                return true
+            }
+        }
+        return false
     }
 
     private func TypeParameterHasValueTypeConstraint(tp TypeParameterSymbol) bool {
@@ -10922,6 +11046,36 @@ internal shared class ClrOverloadResolution {
                         typeArgSymbols
                     )
                 )
+            }
+            if state.DeferredInterfaceProjections.Count > 0 {
+                let proj = state.DeferredInterfaceProjections[0]
+                let restState = state.Clone()
+                restState.DeferredInterfaceProjections.RemoveAt(0)
+                for implIface in proj.MatchingImpls {
+                    let branchState = restState.Clone()
+                    if TryUnifyProjectedGenericInterface(
+                        implIface,
+                        proj.RawDefParams,
+                        proj.RawTargetArgs,
+                        proj.IfaceDefParams,
+                        proj.IfaceArgSyms,
+                        branchState,
+                        typeParams,
+                        typeArgs,
+                        typeArgSymbols
+                    ) &&
+                        MaySatisfyOpenGenericConstraintSet(
+                        pending,
+                        index,
+                        branchState,
+                        typeParams,
+                        typeArgs,
+                        typeArgSymbols
+                    ) {
+                        return true
+                    }
+                }
+                return false
             }
             // Route open-generic declared upper bounds (`U : IBox<W>`, `V : IBox<W>`, `U : IBox<List<W>>`,
             // `U : IPair<W, W>`, `U : List<V>`) through shared `OpenConstraintState` backtracking so
@@ -11735,65 +11889,180 @@ internal shared class ClrOverloadResolution {
             } else if actualIsRef && !ClrTypeUtilities.IsReferenceTypeForVariance(rawTargetClr) {
                 return false
             }
-            if rawTargetClr.IsClass && !rawTargetClr.IsInterface && !rawTargetClr.IsValueType {
-                let rawDef = if rawTargetClr.IsGenericType && !rawTargetClr.IsGenericTypeDefinition {
-                    rawTargetClr.GetGenericTypeDefinition()
-                } else {
-                    rawTargetClr
-                }
-                var visited HashSet[TypeParameterSymbol]? = nil
-                var cur TypeParameterSymbol? = actualTp
-                while cur != nil {
-                    if cur.EffectiveClassConstraint is {} clsBound &&
-                        clsBound.ClrType is {} boundClr &&
-                        boundClr.IsClass &&
-                        !boundClr.IsInterface &&
-                        !string.Equals(boundClr.FullName, "System.Object", StringComparison.Ordinal) {
+            let rawDef = if rawTargetClr.IsGenericType && !rawTargetClr.IsGenericTypeDefinition {
+                rawTargetClr.GetGenericTypeDefinition()
+            } else {
+                rawTargetClr
+            }
+            let rawDefParams = if rawDef.IsGenericTypeDefinition {
+                rawDef.GetGenericArguments()
+            } else {
+                Array.Empty[Type]()
+            }
+            let rawTargetArgs = if rawTargetClr.IsGenericType {
+                rawTargetClr.GetGenericArguments()
+            } else {
+                Array.Empty[Type]()
+            }
+            let isConcreteClassTarget = rawTargetClr.IsClass &&
+                !rawTargetClr.IsInterface &&
+                !rawTargetClr.IsValueType &&
+                !rawTargetClr.IsArray
+            let isStructTarget = rawTargetClr.IsValueType && !rawTargetClr.IsInterface
+            let mustSatisfyActualInterfaces = if rawTargetClr.IsInterface || rawTargetClr.IsArray {
+                variance == GenericParameterAttributes.Contravariant || variance == GenericParameterAttributes.None
+            } else {
+                variance == GenericParameterAttributes.Contravariant ||
+                    variance == GenericParameterAttributes.None ||
+                    (variance == GenericParameterAttributes.Covariant && (rawDef.IsSealed || isStructTarget))
+            }
+            var visited HashSet[TypeParameterSymbol]? = nil
+            var cur TypeParameterSymbol? = actualTp
+            while cur != nil {
+                if cur.EffectiveClassConstraint is {} clsBound &&
+                    clsBound.ClrType is {} boundClr &&
+                    boundClr.IsClass &&
+                    !boundClr.IsInterface &&
+                    !string.Equals(boundClr.FullName, "System.Object", StringComparison.Ordinal) {
+                    if rawTargetClr.IsInterface {
+                        if variance == GenericParameterAttributes.Contravariant ||
+                            variance == GenericParameterAttributes.None {
+                            return false
+                        }
+                    } else if rawTargetClr.IsArray {
+                        if !string.Equals(boundClr.FullName, "System.Array", StringComparison.Ordinal) {
+                            return false
+                        }
+                    } else if isStructTarget {
+                        if !string.Equals(boundClr.FullName, "System.ValueType", StringComparison.Ordinal) {
+                            return false
+                        }
+                    } else if isConcreteClassTarget {
                         let boundDef = if boundClr.IsGenericType && !boundClr.IsGenericTypeDefinition {
                             boundClr.GetGenericTypeDefinition()
                         } else {
                             boundClr
                         }
-                        if variance == GenericParameterAttributes.Contravariant {
-                            // Contravariant `rawTargetClr <= actualTp <= boundClr` requires `rawDef` to derive from `boundClr`.
-                            if !ClrTypeUtilities.AreSame(rawDef, boundDef) && !ClrTypeUtilities.IsAssignableByName(
-                                boundClr,
-                                rawDef
-                            ) {
+                        let sameDef = ClrTypeUtilities.AreSame(rawDef, boundDef)
+                        let boundDerivesFromRaw = sameDef || DerivesFromClassDefinition(boundClr, rawDef)
+                        let rawDerivesFromBound = !sameDef && DerivesFromClassDefinition(rawDef, boundDef)
+                        if variance == GenericParameterAttributes.Contravariant ||
+                            variance == GenericParameterAttributes.None {
+                            // Invariant (`rawTargetClr == actualTp <= boundClr`) and contravariant
+                            // (`rawTargetClr <= actualTp <= boundClr`) both require `rawDef` to equal or derive from `boundDef`.
+                            if !sameDef && !rawDerivesFromBound {
                                 return false
                             }
-                        } else if !ClrTypeUtilities.AreSame(rawDef, boundDef) && !ClrTypeUtilities.IsAssignableByName(
-                            boundClr,
-                            rawDef
-                        ) &&
-                            !ClrTypeUtilities.IsAssignableByName(rawDef, boundClr) {
+                        } else if !boundDerivesFromRaw && !rawDerivesFromBound {
                             return false
+                        }
+                        // Unify constructed class bound arguments against open target `rawTargetClr` into `state`
+                        // (e.g. `X : List<string>` vs `List<U>` with `U : struct`, or `X : Base<string>` vs `Derived<U>`)
+                        // because CLR generic classes are invariant in all type parameters (#6388).
+                        if boundDerivesFromRaw && rawTargetClr.IsGenericType {
+                            var unifiedBound = false
+                            for projArgs in MemberLookup.EnumerateConstructedTypeArgumentsThroughHierarchy(
+                                clsBound,
+                                rawDef
+                            ) {
+                                if projArgs.Length != rawTargetArgs.Length {
+                                    continue
+                                }
+                                unifiedBound = true
+                                for var k = 0; k < rawTargetArgs.Length; k++ {
+                                    if !MaySatisfyOpenTypeArgument(
+                                        rawTargetArgs[k],
+                                        projArgs[k],
+                                        GenericParameterAttributes.None,
+                                        typeParams,
+                                        typeArgs,
+                                        typeArgSymbols,
+                                        annotatedExpectedArg: nil,
+                                        state: state
+                                    ) {
+                                        return false
+                                    }
+                                }
+                                break
+                            }
+                            if !unifiedBound {
+                                let bareBound = UnwrapWitnessForStructuralGuard(clsBound)
+                                let boundArgSyms = bareBound.GetElementPositions()
+                                if sameDef && boundArgSyms.Length == rawTargetArgs.Length {
+                                    for var k = 0; k < rawTargetArgs.Length; k++ {
+                                        if !MaySatisfyOpenTypeArgument(
+                                            rawTargetArgs[k],
+                                            boundArgSyms[k],
+                                            GenericParameterAttributes.None,
+                                            typeParams,
+                                            typeArgs,
+                                            typeArgSymbols,
+                                            annotatedExpectedArg: nil,
+                                            state: state
+                                        ) {
+                                            return false
+                                        }
+                                    }
+                                }
+                            }
+                        } else if rawDerivesFromBound && boundClr.IsGenericType {
+                            let bareBound = UnwrapWitnessForStructuralGuard(clsBound)
+                            let boundArgSyms = bareBound.GetElementPositions()
+                            var baseCur Type? = ClrTypeUtilities.SafeGetBaseType(rawDef)
+                            while baseCur != nil {
+                                if baseCur.IsGenericType && ClrTypeUtilities.AreSame(
+                                    baseCur.GetGenericTypeDefinition(),
+                                    boundDef
+                                ) {
+                                    let baseArgs = baseCur.GetGenericArguments()
+                                    if baseArgs.Length == boundArgSyms.Length &&
+                                        rawDefParams.Length == rawTargetArgs.Length {
+                                        for var k = 0; k < baseArgs.Length; k++ {
+                                            var substArg = baseArgs[k]
+                                            for var p = 0; p < rawDefParams.Length; p++ {
+                                                substArg = SubstituteClrType(
+                                                    substArg,
+                                                    rawDefParams[p],
+                                                    rawTargetArgs[p]
+                                                )
+                                            }
+                                            if !MaySatisfyOpenTypeArgument(
+                                                substArg,
+                                                boundArgSyms[k],
+                                                GenericParameterAttributes.None,
+                                                typeParams,
+                                                typeArgs,
+                                                typeArgSymbols,
+                                                annotatedExpectedArg: nil,
+                                                state: state
+                                            ) {
+                                                return false
+                                            }
+                                        }
+                                    }
+                                    break
+                                }
+                                baseCur = ClrTypeUtilities.SafeGetBaseType(baseCur)
+                            }
                         }
                     }
-                    if variance == GenericParameterAttributes.Contravariant {
-                        // Contravariant `rawTargetClr <= actualTp` also requires concrete class `rawDef`
-                        // to satisfy `actualTp`'s interface bounds (e.g. `ICons<X>` where `X : IComparable`
-                        // cannot match `ICons<List<U>>`) (#6388).
-                        if cur.InterfaceConstraint != nil {
-                            return false
-                        }
-                        if cur.ClrInterfaceConstraint is {} clrIface {
-                            let ifaceBare = PlatformTypeSymbol.StripTopLevel(clrIface)
-                            let ifaceUnwrapped = if ifaceBare is NullableTypeSymbol iNts &&
-                                GSharp
-                                .Core
-                                .CodeAnalysis
-                                .Binding
-                                .Binder
-                                .IsReferenceTypeForConstraint(iNts.UnderlyingType) {
-                                iNts.UnderlyingType
-                            } else {
-                                ifaceBare
-                            }
-                            let ifaceClr = NullableLifting.GetEffectiveClrType(ifaceUnwrapped) ?? ifaceUnwrapped.ClrType
-                            if ifaceClr != nil {
+                }
+                if mustSatisfyActualInterfaces {
+                    if cur.InterfaceConstraint != nil {
+                        return false
+                    }
+                    if cur.ClrInterfaceConstraint is {} clrIface {
+                        let ifaceUnwrapped = UnwrapWitnessForStructuralGuard(clrIface)
+                        let ifaceClr = NullableLifting.GetEffectiveClrType(ifaceUnwrapped) ?? ifaceUnwrapped.ClrType
+                        if ifaceClr != nil {
+                            if rawTargetClr.IsArray {
+                                let sampleArray = if rawTargetClr.IsSZArray {
+                                    typeof([]object)
+                                } else {
+                                    typeof([,]object)
+                                }
                                 if !ifaceClr.IsGenericType {
-                                    if !ClrTypeUtilities.IsAssignableByName(ifaceClr, rawDef) {
+                                    if !ClrTypeUtilities.IsAssignableByName(ifaceClr, sampleArray) {
                                         return false
                                     }
                                 } else {
@@ -11802,91 +12071,108 @@ internal shared class ClrOverloadResolution {
                                     } else {
                                         ifaceClr.GetGenericTypeDefinition()
                                     }
-                                    let ifaceDefParams = ifaceDef.GetGenericArguments()
-                                    let ifaceArgSyms = ifaceUnwrapped.GetElementPositions()
-                                    let rawDefParams = if rawDef.IsGenericTypeDefinition {
-                                        rawDef.GetGenericArguments()
-                                    } else {
-                                        Array.Empty[Type]()
-                                    }
-                                    let rawTargetArgs = if rawTargetClr.IsGenericType {
-                                        rawTargetClr.GetGenericArguments()
-                                    } else {
-                                        Array.Empty[Type]()
-                                    }
-                                    let matchingImpls = List[Type]()
-                                    for implIface in ClrTypeUtilities.SafeGetInterfaces(rawDef) {
-                                        if implIface.IsGenericType && ClrTypeUtilities.AreSame(
-                                            implIface.GetGenericTypeDefinition(),
-                                            ifaceDef
-                                        ) {
-                                            matchingImpls.Add(implIface)
-                                        }
-                                    }
-                                    if matchingImpls.Count == 0 {
+                                    if !rawTargetClr.IsSZArray || !Conversion.IsArrayElementInterface(ifaceDef) {
                                         return false
                                     }
-                                    // Project `rawTargetClr`'s implemented generic interface (e.g. `List<U>` ->
-                                    // `IEnumerable<U>`) and unify its constructed arguments against `X`'s interface
-                                    // bound (`IEnumerable<string>`) into `state` so conflicting constraints like
-                                    // `U : struct` are rejected (#6388).
-                                    if ifaceArgSyms.Length == ifaceDefParams.Length &&
-                                        rawDefParams.Length == rawTargetArgs.Length {
+                                    let ifaceDefParams = ifaceDef.GetGenericArguments()
+                                    let ifaceArgSyms = ifaceUnwrapped.GetElementPositions()
+                                    if rawTargetClr.GetElementType() is {} elemClr &&
+                                        ifaceDefParams.Length == 1 &&
+                                        ifaceArgSyms.Length == 1 {
+                                        let slotVar = ifaceDefParams[0].GenericParameterAttributes &
+                                        GenericParameterAttributes.VarianceMask
+                                        let flippedVar = if slotVar == GenericParameterAttributes.Covariant {
+                                            GenericParameterAttributes.Contravariant
+                                        } else if slotVar == GenericParameterAttributes.Contravariant {
+                                            GenericParameterAttributes.Covariant
+                                        } else {
+                                            GenericParameterAttributes.None
+                                        }
+                                        if !MaySatisfyOpenTypeArgument(
+                                            elemClr,
+                                            ifaceArgSyms[0],
+                                            flippedVar,
+                                            typeParams,
+                                            typeArgs,
+                                            typeArgSymbols,
+                                            annotatedExpectedArg: nil,
+                                            state: state
+                                        ) {
+                                            return false
+                                        }
+                                    }
+                                }
+                            } else if !ifaceClr.IsGenericType {
+                                if !ClrTypeUtilities.AreSame(rawDef, ifaceClr) && !ClrTypeUtilities.IsAssignableByName(
+                                    ifaceClr,
+                                    rawDef
+                                ) {
+                                    return false
+                                }
+                            } else {
+                                let ifaceDef = if ifaceClr.IsGenericTypeDefinition {
+                                    ifaceClr
+                                } else {
+                                    ifaceClr.GetGenericTypeDefinition()
+                                }
+                                let ifaceDefParams = ifaceDef.GetGenericArguments()
+                                let ifaceArgSyms = ifaceUnwrapped.GetElementPositions()
+                                let matchingImpls = List[Type]()
+                                if rawDef.IsInterface && rawDef.IsGenericType && ClrTypeUtilities.AreSame(
+                                    rawDef,
+                                    ifaceDef
+                                ) {
+                                    matchingImpls.Add(rawDef)
+                                }
+                                for implIface in ClrTypeUtilities.SafeGetInterfaces(rawDef) {
+                                    if implIface.IsGenericType && ClrTypeUtilities.AreSame(
+                                        implIface.GetGenericTypeDefinition(),
+                                        ifaceDef
+                                    ) {
+                                        matchingImpls.Add(implIface)
+                                    }
+                                }
+                                if matchingImpls.Count == 0 {
+                                    return false
+                                }
+                                // Project `rawTargetClr`'s implemented generic interface(s) and unify constructed
+                                // arguments against `X`'s interface bound; when multiple projections exist
+                                // (e.g. `Choice<U> : IProd<List<U>>, IProd<string[]>`), defer onto
+                                // `state.DeferredInterfaceProjections` to backtrack jointly with remaining constraints (#6388).
+                                if ifaceArgSyms.Length == ifaceDefParams.Length &&
+                                    rawDefParams.Length == rawTargetArgs.Length {
+                                    if matchingImpls.Count == 1 {
+                                        if !TryUnifyProjectedGenericInterface(
+                                            matchingImpls[0],
+                                            rawDefParams,
+                                            rawTargetArgs,
+                                            ifaceDefParams,
+                                            ifaceArgSyms,
+                                            state,
+                                            typeParams,
+                                            typeArgs,
+                                            typeArgSymbols
+                                        ) {
+                                            return false
+                                        }
+                                    } else if state != nil {
+                                        state.DeferredInterfaceProjections.Add(
+                                            (rawDefParams, rawTargetArgs, ifaceDefParams, ifaceArgSyms, matchingImpls)
+                                        )
+                                    } else {
                                         var anyImplCompatible = false
                                         for implIface in matchingImpls {
-                                            let implArgs = implIface.GetGenericArguments()
-                                            if implArgs.Length != ifaceDefParams.Length {
-                                                continue
-                                            }
-                                            let branchState = if state != nil && matchingImpls.Count > 1 {
-                                                state.Clone()
-                                            } else {
-                                                state
-                                            }
-                                            var implOk = true
-                                            for var k = 0; k < implArgs.Length; k++ {
-                                                var substArg = implArgs[k]
-                                                for var p = 0; p < rawDefParams.Length; p++ {
-                                                    substArg = SubstituteClrType(
-                                                        substArg,
-                                                        rawDefParams[p],
-                                                        rawTargetArgs[p]
-                                                    )
-                                                }
-                                                let slotVar = ifaceDefParams[k].GenericParameterAttributes &
-                                                GenericParameterAttributes.VarianceMask
-                                                // `implIface[substArg] <= ifaceUnwrapped[ifaceArgSyms[k]]`:
-                                                // - covariant `out` slot: `substArg <= ifaceArgSyms[k]` (Contravariant wrt `ifaceArgSyms[k]`)
-                                                // - contravariant `in` slot: `ifaceArgSyms[k] <= substArg` (Covariant wrt `ifaceArgSyms[k]`)
-                                                // - invariant slot: `substArg == ifaceArgSyms[k]` (None)
-                                                let flippedVar = if slotVar == GenericParameterAttributes.Covariant {
-                                                    GenericParameterAttributes.Contravariant
-                                                } else if slotVar == GenericParameterAttributes.Contravariant {
-                                                    GenericParameterAttributes.Covariant
-                                                } else {
-                                                    GenericParameterAttributes.None
-                                                }
-                                                if !MaySatisfyOpenTypeArgument(
-                                                    substArg,
-                                                    ifaceArgSyms[k],
-                                                    flippedVar,
-                                                    typeParams,
-                                                    typeArgs,
-                                                    typeArgSymbols,
-                                                    annotatedExpectedArg: nil,
-                                                    state: branchState
-                                                ) {
-                                                    implOk = false
-                                                    break
-                                                }
-                                            }
-                                            if implOk {
-                                                if state != nil && branchState != nil && !object.ReferenceEquals(
-                                                    state,
-                                                    branchState
-                                                ) {
-                                                    state.CopyFrom(branchState)
-                                                }
+                                            if TryUnifyProjectedGenericInterface(
+                                                implIface,
+                                                rawDefParams,
+                                                rawTargetArgs,
+                                                ifaceDefParams,
+                                                ifaceArgSyms,
+                                                nil,
+                                                typeParams,
+                                                typeArgs,
+                                                typeArgSymbols
+                                            ) {
                                                 anyImplCompatible = true
                                                 break
                                             }
@@ -11899,16 +12185,76 @@ internal shared class ClrOverloadResolution {
                             }
                         }
                     }
-                    let next = cur.TypeParameterBound
-                    if next == nil {
-                        break
-                    }
-                    visited ??= HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
-                    if !visited.Add(cur) {
-                        break
-                    }
-                    cur = next
                 }
+                let next = cur.TypeParameterBound
+                if next == nil {
+                    break
+                }
+                visited ??= HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+                if !visited.Add(cur) {
+                    break
+                }
+                cur = next
+            }
+        }
+        return true
+    }
+
+    private func DerivesFromClassDefinition(sub Type, supDef Type) bool {
+        var cur Type? = sub
+        while cur != nil {
+            let curDef = if cur.IsGenericType && !cur.IsGenericTypeDefinition {
+                cur.GetGenericTypeDefinition()
+            } else {
+                cur
+            }
+            if ClrTypeUtilities.AreSame(curDef, supDef) {
+                return true
+            }
+            cur = ClrTypeUtilities.SafeGetBaseType(cur)
+        }
+        return false
+    }
+
+    private func TryUnifyProjectedGenericInterface(
+        implIface Type,
+        rawDefParams[]Type,
+        rawTargetArgs[]Type,
+        ifaceDefParams[]Type,
+        ifaceArgSyms ImmutableArray[TypeSymbol],
+        state OpenConstraintState?,
+        typeParams[]Type,
+        typeArgs[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?]
+    ) bool {
+        let implArgs = implIface.GetGenericArguments()
+        if implArgs.Length != ifaceDefParams.Length {
+            return false
+        }
+        for var k = 0; k < implArgs.Length; k++ {
+            var substArg = implArgs[k]
+            for var p = 0; p < rawDefParams.Length; p++ {
+                substArg = SubstituteClrType(substArg, rawDefParams[p], rawTargetArgs[p])
+            }
+            let slotVar = ifaceDefParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+            let flippedVar = if slotVar == GenericParameterAttributes.Covariant {
+                GenericParameterAttributes.Contravariant
+            } else if slotVar == GenericParameterAttributes.Contravariant {
+                GenericParameterAttributes.Covariant
+            } else {
+                GenericParameterAttributes.None
+            }
+            if !MaySatisfyOpenTypeArgument(
+                substArg,
+                ifaceArgSyms[k],
+                flippedVar,
+                typeParams,
+                typeArgs,
+                typeArgSymbols,
+                annotatedExpectedArg: nil,
+                state: state
+            ) {
+                return false
             }
         }
         return true
@@ -13123,7 +13469,34 @@ internal shared class ClrOverloadResolution {
                     return ClrTypeUtilities.IsAssignableByName(rawExpectedArg, bareActualClr)
                 }
                 if variance == GenericParameterAttributes.Contravariant {
-                    return ClrTypeUtilities.IsAssignableByName(bareActualClr, rawExpectedArg)
+                    if ClrTypeUtilities.IsAssignableByName(bareActualClr, rawExpectedArg) {
+                        return true
+                    }
+                    if rawExpectedArg.IsSZArray && bareActualClr.IsGenericType && Conversion.IsArrayElementInterface(
+                        bareActualClr.GetGenericTypeDefinition()
+                    ) &&
+                        rawExpectedArg.GetElementType() is {} expectedArrElem {
+                        let actualIfaceElem TypeSymbol? = if bareActual.GetElementPositions() is {Length: 1} ifacePos {
+                            ifacePos[0]
+                        } else if bareActualClr.GetGenericArguments() is {Length: 1} clrArgs {
+                            TypeSymbol.FromClrTypeWithoutNullability(clrArgs[0], NullabilityFreeReason.TypeStructure)
+                        } else {
+                            default(TypeSymbol?)
+                        }
+                        if actualIfaceElem != nil {
+                            return MaySatisfyOpenTypeArgument(
+                                expectedArrElem,
+                                actualIfaceElem,
+                                GenericParameterAttributes.Contravariant,
+                                typeParams,
+                                typeArgs,
+                                typeArgSymbols,
+                                annotatedExpectedArg: nil,
+                                state: state
+                            )
+                        }
+                    }
+                    return false
                 }
                 return false
             }
@@ -13504,7 +13877,23 @@ internal shared class ClrOverloadResolution {
                             let branchOk = if continuation != nil {
                                 continuation(superTrial)
                             } else {
-                                ValidateOpenConstraintState(superTrial, typeParams, typeArgs, typeArgSymbols)
+                                MaySatisfyOpenGenericConstraintSet(
+                                    List[
+                                        (
+                                            Arg Type,
+                                            ArgSymbol TypeSymbol?,
+                                            RawConstraint Type,
+                                            AnnotatedConstraint TypeSymbol?,
+                                            FailedConstraint Type?,
+                                            ParamIndex int32
+                                        )
+                                    ](),
+                                    0,
+                                    superTrial,
+                                    typeParams,
+                                    typeArgs,
+                                    typeArgSymbols
+                                )
                             }
                             if branchOk {
                                 if parentState != nil && continuation == nil {

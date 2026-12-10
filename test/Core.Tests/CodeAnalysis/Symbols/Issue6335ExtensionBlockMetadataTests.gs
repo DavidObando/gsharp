@@ -3148,6 +3148,232 @@ func Probe[
         }
     }
 
+    @Fact
+    func Issue6388_R28_LookupMembers_ConstructedClassBoundUnification_AndMultiInterfaceProjectionBacktracking() {
+        let dir = CreateWorkDir("issue6388-r28-class-unify-and-multi-proj")
+        try {
+            let cs = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR28Meta
+{
+    public interface IInvBox28<A> { }
+    public class SubList28<A> : List<A> { }
+    public class Base28<A> { }
+    public class Der28<A> : Base28<A> { }
+
+    public interface IProd28<out A> { }
+    public interface ICons28<in A> { }
+
+    // Implements IProd28 twice: first projection constrains U via List<U>, second uses string[].
+    public sealed class Choice28<U> : IProd28<List<U>>, IProd28<string[]> { }
+    // Implements IProd28 twice: both projections constrain U via List<U> / HashSet<U>.
+    public sealed class BadChoice28<U> : IProd28<List<U>>, IProd28<HashSet<U>> { }
+
+    public static class Ext28
+    {
+        // Item 2: invariant IInvBox28<List<U>> with U : struct vs U : class
+        extension<T, U>(T value) where T : IInvBox28<List<U>> where U : struct
+        {
+            public int this[U a, int tag1] => 1;
+        }
+        extension<T, U>(T value) where T : IInvBox28<List<U>> where U : class
+        {
+            public int this[U a, int tag1, int tag2] => 2;
+        }
+        // Item 2 (derived target): IInvBox28<Der28<U>> against X : Base28<string>
+        extension<T, U>(T value) where T : IInvBox28<Der28<U>> where U : struct
+        {
+            public int this[U a, int t1, int t2, int t3] => 3;
+        }
+        extension<T, U>(T value) where T : IInvBox28<Der28<U>> where U : class
+        {
+            public int this[U a, int t1, int t2, int t3, int t4] => 4;
+        }
+        // Item 2 (array target): IInvBox28<U[]> against X : IEnumerable<string>
+        extension<T, U>(T value) where T : IInvBox28<U[]> where U : struct
+        {
+            public int this[U a, int t1, int t2, int t3, int t4, int t5] => 5;
+        }
+        extension<T, U>(T value) where T : IInvBox28<U[]> where U : class
+        {
+            public int this[U a, int t1, int t2, int t3, int t4, int t5, int t6] => 6;
+        }
+        // Item 2 (covariant subclass): IProd28<List<U>> against X : SubList28<string>
+        extension<T, U>(T value) where T : IProd28<List<U>> where U : struct
+        {
+            public int this[U a, int t1, int t2, int t3, int t4, int t5, int t6, int t7, int t8, int t9] => 9;
+        }
+        extension<T, U>(T value) where T : IProd28<List<U>> where U : class
+        {
+            public int this[U a, int t1, int t2, int t3, int t4, int t5, int t6, int t7, int t8, int t9, int t10] => 10;
+        }
+        // Item 3: multi-projection Choice28<U> must backtrack from IProd28<List<U>> to IProd28<string[]>
+        extension<T, U>(T value) where T : ICons28<Choice28<U>> where U : struct
+        {
+            public int this[U a, int t1, int t2, int t3, int t4, int t5, int t6, int t7] => 7;
+        }
+        // Item 3 negative control: BadChoice28<U> fails U : struct on every projection
+        extension<T, U>(T value) where T : ICons28<BadChoice28<U>> where U : struct
+        {
+            public int this[U a, int t1, int t2, int t3, int t4, int t5, int t6, int t7, int t8] => 8;
+        }
+    }
+}
+`
+            let asmPath = CompileCSharp15(dir, "ExtR28Meta", cs)
+            let resolver = ReferenceResolver.WithReferences([]string{asmPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR28Meta
+
+class GsInvBox28[A] : IInvBox28[A] { }
+class GsProd28[A] : IProd28[A] { }
+class GsCons28[A] : ICons28[A] { }
+
+func Probe[
+    XListStr List[string],
+    XSubListStr SubList28[string],
+    XBaseStr Base28[string],
+    XEnumStr IEnumerable[string],
+    XProdEnumStr IProd28[IEnumerable[string]]
+](
+    listBox GsInvBox28[XListStr],
+    subListBox GsInvBox28[XSubListStr],
+    subListProd GsProd28[XSubListStr],
+    baseBox GsInvBox28[XBaseStr],
+    enumBox GsInvBox28[XEnumStr],
+    prodCons GsCons28[XProdEnumStr]
+) {
+    let _ = listBox
+    let _ = subListBox
+    let _ = subListProd
+    let _ = baseBox
+    let _ = enumBox
+    let _ = prodCons
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta28Unify.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = listBox", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, extraInts int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == 1 + extraInts)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+
+            // Item 2: X : List<string> unifies U = string, rejecting U : struct and accepting U : class.
+            Assert.Equal(0, LookupIdxCount(ParamType("listBox"), 1))
+            Assert.Equal(1, LookupIdxCount(ParamType("listBox"), 2))
+
+            // Item 2 (subclass): invariant IInvBox28<List<U>> cannot equal X : SubList28<string> (0/0),
+            // while covariant IProd28<List<U>> projects List<string>, rejecting U : struct and accepting U : class.
+            Assert.Equal(0, LookupIdxCount(ParamType("subListBox"), 1))
+            Assert.Equal(0, LookupIdxCount(ParamType("subListBox"), 2))
+            Assert.Equal(0, LookupIdxCount(ParamType("subListProd"), 9))
+            Assert.Equal(1, LookupIdxCount(ParamType("subListProd"), 10))
+
+            // Item 2 (derived open target): X : Base28<string> vs Der28<U> unifies U = string.
+            Assert.Equal(0, LookupIdxCount(ParamType("baseBox"), 3))
+            Assert.Equal(1, LookupIdxCount(ParamType("baseBox"), 4))
+
+            // Item 2 (open array target): X : IEnumerable<string> vs U[] unifies U <= string.
+            Assert.Equal(0, LookupIdxCount(ParamType("enumBox"), 5))
+            Assert.Equal(1, LookupIdxCount(ParamType("enumBox"), 6))
+
+            // Item 3: Choice28<U> backtracks past IProd28<List<U>> to IProd28<string[]>; BadChoice28<U> fails both.
+            Assert.Equal(1, LookupIdxCount(ParamType("prodCons"), 7))
+            Assert.Equal(0, LookupIdxCount(ParamType("prodCons"), 8))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
+    func Issue6388_R28_LookupMembers_ExpansiveRecursiveConstraintGrowth_TerminatesCleanly() {
+        let dir = CreateWorkDir("issue6388-r28-expansive-growth")
+        try {
+            let cs = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR28Grow
+{
+    public interface IProdGrow28<out X> { }
+    public interface IBoxGrow28<out X> { }
+
+    public class Grow28<X> : IBoxGrow28<Grow28<Grow28<X>>> { }
+    public sealed class GrowSealed28<X> : IBoxGrow28<GrowSealed28<GrowSealed28<X>>> { }
+    public class Mut28<X> : IBoxGrow28<Mut28<List<X>>> { }
+
+    public static class ExtGrow28
+    {
+        extension<T, U>(T value) where T : IProdGrow28<U> where U : IBoxGrow28<U>
+        {
+            public int this[U a, int t1] => 1;
+        }
+        extension<T, U>(T value) where T : IProdGrow28<U> where U : IBoxGrow28<U>, IDisposable
+        {
+            public int this[U a, int t1, int t2] => 2;
+        }
+    }
+}
+`
+            let asmPath = CompileCSharp15(dir, "ExtR28Grow", cs)
+            let resolver = ReferenceResolver.WithReferences([]string{asmPath})
+            let gsSrc = `package main
+import System
+import ExtR28Grow
+
+func Probe(
+    g IProdGrow28[Grow28[int32]],
+    gs IProdGrow28[GrowSealed28[int32]],
+    m IProdGrow28[Mut28[int32]]
+) {
+    let _ = g
+    let _ = gs
+    let _ = m
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta28Grow.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = g", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, extraInts int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == 1 + extraInts)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+
+            // Must terminate cleanly without stack overflow / OOM on expansive recursive types.
+            let growMembers = LookupIdxCount(ParamType("g"), 1)
+            let mutMembers = LookupIdxCount(ParamType("m"), 1)
+            Assert.True(growMembers >= 0)
+            Assert.True(mutMembers >= 0)
+            // Independent constraint (IDisposable on sealed GrowSealed28) still rejects cleanly.
+            Assert.Equal(0, LookupIdxCount(ParamType("gs"), 2))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))
