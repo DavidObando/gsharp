@@ -6837,6 +6837,16 @@ internal class ConversionClassifier {
             parameter ParameterInfo,
             typeSymbol TypeSymbol
         ) BoundExpression {
+            if !parameter.IsOptional && ClrOverloadResolution.IsParamsArrayParameter(parameter) {
+                let elem = VariadicCarriers.GetElementType(typeSymbol)
+                if elem != TypeSymbol.Error {
+                    return BoundArrayCreationExpression(
+                        nil,
+                        typeSymbol as SliceTypeSymbol ?? SliceTypeSymbol.Get(elem),
+                        ImmutableArray[BoundExpression].Empty
+                    )
+                }
+            }
             let valueTypeSymbol = GetOptionalDefaultValueType(typeSymbol)
             let parameterValueType = if parameter.ParameterType.IsByRef {
                 parameter.ParameterType.GetElementType()!!

@@ -219,7 +219,15 @@ internal class MemberLookup {
                 } else {
                     RefCapabilities.GetParameterRefKind(parameters[i])
                 }
-                let syntheticParam = ParameterSymbol(parameters[i].Name ?? "index${i}", pType, refKind: pRefKind)
+                let isVariadicParam = i == parameters.Length - 1 && ClrOverloadResolution.IsParamsArrayParameter(
+                    parameters[i]
+                )
+                let syntheticParam = ParameterSymbol(
+                    parameters[i].Name ?? "index${i}",
+                    pType,
+                    refKind: pRefKind,
+                    isVariadic: isVariadicParam
+                )
                 if parameters[i].IsOptional {
                     syntheticParam.SetExplicitDefaultValue(
                         if parameters[i].HasDefaultValue {
@@ -240,7 +248,8 @@ internal class MemberLookup {
             }
             var hasRequiredOmitted = false
             for var i = 1; i < parameters.Length; i++ {
-                if !parameters[i].IsOptional {
+                if !parameters[i].IsOptional &&
+                    !(i == parameters.Length - 1 && ClrOverloadResolution.IsParamsArrayParameter(parameters[i])) {
                     hasRequiredOmitted = true
                     break
                 }

@@ -8457,6 +8457,265 @@ func Probe(ic ICInt32, icIdx ICIdx32, eqInt EqualOptInt32, eqIdx EqualOptIdx32) 
         }
     }
 
+    @Fact
+    func Issue6388_R33_HidingBeforeArity_ParamsEmptyArray_JointExactClr_TieBreak_AndUnrelatedObjectIface_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r33-canonical-edge-cases")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR33Cases;
+
+public class ClrHideBase33
+{
+    public int this[Index idx, int tag = 0]
+    {
+        get => -111;
+        set { }
+    }
+}
+
+public class ClrHideDerived33 : ClrHideBase33
+{
+    public new int this[Index idx, int tag]
+    {
+        get => 222;
+        set { }
+    }
+}
+
+public class ClrParamsCounted33
+{
+    public int LastWrite = 0;
+    public int Length => 3;
+    public int this[int i, params int[] rest]
+    {
+        get => rest == null ? -500 : (i * 100 + rest.Length);
+        set => LastWrite = rest == null ? -500 : (value * 10 + rest.Length);
+    }
+}
+
+public class ClrParamsIndex33
+{
+    public int LastWrite = 0;
+    public int this[Index idx, params int[] rest]
+    {
+        get => rest == null ? -600 : (idx.Value * 10 + rest.Length);
+        set => LastWrite = rest == null ? -600 : (value * 10 + rest.Length);
+    }
+}
+
+public class ClrParamsObj33
+{
+    public int LastWrite = 0;
+    public int this[object key, params int[] rest]
+    {
+        get => rest == null ? -700 : (77 + rest.Length);
+        set => LastWrite = rest == null ? -700 : (value * 10 + rest.Length);
+    }
+}
+
+public class ClrExactIndexBase33
+{
+    public int Val = 55;
+    public int this[Index idx]
+    {
+        get => Val;
+        set => Val = value;
+    }
+    public int this[Range r] => 88;
+}
+
+public static class Ext33
+{
+    public static int ExtGets;
+    public static int ExtSets;
+    extension<T>(T self)
+    {
+        public int this[Index idx]
+        {
+            get { ExtGets++; return 901; }
+            set { ExtSets++; }
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR33Cases", fixtureSrc, nullable: true)
+            const okSrc = `package App6388R33Ok
+import System
+import ExtR33Cases
+
+open class SrcHideBase33 {
+    public prop this[idx Index, tag int32 = 0] int32 {
+        get {
+            return -222
+        }
+        set {
+        }
+    }
+}
+
+class SrcHideDerived33 : SrcHideBase33 {
+    public prop this[idx Index, tag int32] int32 {
+        get {
+            return 333
+        }
+        set {
+        }
+    }
+}
+
+class SrcSubWithOptIndex33 : ClrExactIndexBase33 {
+    public prop this[idx Index, bias int32 = 0] int32 {
+        get {
+            return -333
+        }
+        set {
+            Val = -333
+        }
+    }
+    public prop this[r Range, bias int32 = 0] int32 {
+        get {
+            return -444
+        }
+    }
+}
+
+class TieBreakOpt33 {
+    public var Last int32 = 0
+    public prop this[idx Index, a int32 = 0] int32 {
+        get {
+            return 41
+        }
+        set {
+            Last = value + 1
+        }
+    }
+    public prop this[idx Index, a int32 = 0, b bool = false] int32 {
+        get {
+            return -42
+        }
+        set {
+            Last = -42
+        }
+    }
+}
+
+func ReadConstrainedHide[T ClrHideDerived33](x T) int32 -> x[^1]
+func ReadConstrainedParamsCounted[T ClrParamsCounted33](x T) int32 -> x[^1]
+func WriteConstrainedParamsCounted[T ClrParamsCounted33](x T, v int32) {
+    x[^1] = v
+}
+func ReadConstrainedParamsIdx[T ClrParamsIndex33](x T) int32 -> x[^2]
+func WriteConstrainedParamsIdx[T ClrParamsIndex33](x T, v int32) {
+    x[^2] = v
+}
+func ReadConstrainedParamsObj[T ClrParamsObj33](x T) int32 -> x[^1]
+func WriteConstrainedParamsObj[T ClrParamsObj33](x T, v int32) {
+    x[^1] = v
+}
+
+func Main() {
+    // Item 1: derived required-trailing hides base optional-trailing (falls through to extension 901, NOT -111/-222).
+    let cd = ClrHideDerived33()
+    let sd = SrcHideDerived33()
+    let h1 = cd[^1]
+    cd[^1] = 1
+    let h2 = sd[^1]
+    sd[^1] = 2
+    let h3 = ReadConstrainedHide(cd)
+    Console.WriteLine("hide:" + h1.ToString() + ":" + h2.ToString() + ":" + h3.ToString() + ":" + Ext33.ExtGets.ToString() + ":" + Ext33.ExtSets.ToString())
+
+    // Item 2: omitted params receives non-null length-0 array on concrete & constrained reads & writes.
+    let pc = ClrParamsCounted33()
+    let pc1 = pc[^1]
+    pc[^1] = 5
+    let pc2 = ReadConstrainedParamsCounted(pc)
+    WriteConstrainedParamsCounted(pc, 6)
+    let pi = ClrParamsIndex33()
+    let pi1 = pi[^2]
+    pi[^2] = 7
+    let pi2 = ReadConstrainedParamsIdx(pi)
+    WriteConstrainedParamsIdx(pi, 8)
+    let po = ClrParamsObj33()
+    let po1 = po[^1]
+    po[^1] = 3
+    let po2 = ReadConstrainedParamsObj(po)
+    WriteConstrainedParamsObj(po, 4)
+    Console.WriteLine("params:" + pc1.ToString() + ":" + pc2.ToString() + ":" + pc.LastWrite.ToString() + ":" + pi1.ToString() + ":" + pi2.ToString() + ":" + pi.LastWrite.ToString() + ":" + po1.ToString() + ":" + po2.ToString() + ":" + po.LastWrite.ToString())
+
+    // Item 3: inherited exact CLR this[Index]/this[Range] beats source optional-trailing this[Index, int = 0].
+    let sub = SrcSubWithOptIndex33()
+    let e1 = sub[^1]
+    sub[^1] = 66
+    let e2 = sub[^1]
+    let e3 = sub[0..1]
+    Console.WriteLine("exactclr:" + e1.ToString() + ":" + e2.ToString() + ":" + e3.ToString())
+
+    // Item 4: fewer omitted defaults (2 params) beats more omitted defaults (3 params).
+    let tb = TieBreakOpt33()
+    let t1 = tb[^1]
+    tb[^1] = 90
+    Console.WriteLine("tie:" + t1.ToString() + ":" + tb.Last.ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", okSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R33 canonical edge cases must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{
+                    "hide:901:901:901:3:2",
+                    "params:200:200:60:20:20:80:77:77:40",
+                    "exactclr:55:66:88",
+                    "tie:41:91"
+                },
+                NonEmptyLines(output)
+            )
+
+            // Item 5: unrelated interfaces IC : IA, IB both declaring `this[object]` report GS0266 on `x[^1]`.
+            let diagCases = [](Tag string, Body string){
+                ("obj-iface-read", "let _ = ic[^1]"),
+                ("obj-iface-write", "ic[^1] = 1")
+            }
+            for c in diagCases {
+                let diagSrc = `package App6388R33Diag
+import System
+import ExtR33Cases
+
+interface IAObj33 {
+    prop this[key object] int32 { get; set; }
+}
+interface IBObj33 {
+    prop this[key object] int32 { get; set; }
+}
+interface ICObj33 : IAObj33, IBObj33 { }
+
+func Probe(ic ICObj33) {
+    ` + c.Body + `
+}
+`
+                let outDll = Path.Combine(dir, "diag_" + c.Tag + ".dll")
+                let diagLog = Compile(
+                    dir,
+                    "diag_" + c.Tag + ".gs",
+                    diagSrc,
+                    outDll,
+                    "/target:library",
+                    "/reference:" + libPath
+                )
+                Assert.False(File.Exists(outDll), "Case " + c.Tag + " must fail with GS0266:\n" + diagLog)
+                Assert.Contains("GS0266", diagLog, StringComparison.Ordinal)
+                Assert.DoesNotContain("GS9998", diagLog, StringComparison.Ordinal)
+            }
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

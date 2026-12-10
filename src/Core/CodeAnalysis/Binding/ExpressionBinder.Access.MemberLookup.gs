@@ -4924,16 +4924,20 @@ internal partial class ExpressionBinder {
         singleIndexSyntax ExpressionSyntax? = nil
     ) ImmutableArray[BoundExpression] {
         let indexParameters = indexer.GetIndexParameters()
-        let orderedArguments = if arguments.Length < indexParameters.Length {
-            OverloadResolver.BuildOrderedCallArguments(
+        var orderedArguments = arguments
+        if arguments.Length < indexParameters.Length {
+            let paramTypeOverrides = Dictionary[int32, TypeSymbol](indexParameters.Length - arguments.Length)
+            for var i = arguments.Length; i < indexParameters.Length; i++ {
+                paramTypeOverrides[i] = MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, i)
+            }
+            orderedArguments = OverloadResolver.BuildOrderedCallArguments(
                 arguments,
                 default(ImmutableArray[int32]),
                 indexParameters,
                 method: indexer.GetMethod ?? indexer.SetMethod,
-                receiverType: targetType
+                receiverType: targetType,
+                parameterTypeOverrides: paramTypeOverrides
             )
-        } else {
-            arguments
         }
         let converted = ImmutableArray.CreateBuilder[BoundExpression](orderedArguments.Length)
         for var i = 0; i < orderedArguments.Length; i++ {
@@ -5167,40 +5171,6 @@ internal partial class ExpressionBinder {
         // ADR-0187 / issue #4350: a user type that declares a
         // `this[System.Index]` indexer (among possibly several overloads)
         // receives the Index value directly, as C# binds it.
-        if target.Type is StructSymbol or InterfaceSymbol {
-            if TryGetUserIndexerTaking(
-                target.Type,
-                typeof(Index),
-                out var userIndexer,
-                out var substitution,
-                out var indexView,
-                out var userIndexAmbiguous
-            ) {
-                let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
-                return BindUserIndexerRead(
-                    ViewIndexerReceiver(nativeTarget, indexView, targetLocation),
-                    userIndexer,
-                    substitution,
-                    (i int32, parameterType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
-                        targetLocation,
-                        indexValue,
-                        parameterType,
-                        userIndexer!!.Parameters[i],
-                        i + 1
-                    ),
-                    targetLocation,
-                    writtenArgumentCount: 1,
-                    receiverTypeOverride: target.Type
-                )
-            }
-            if userIndexAmbiguous {
-                Diagnostics.ReportAmbiguousOverloadResolution(
-                    indexSyntax?.Location ?? indexValue.Syntax?.Location ?? targetLocation,
-                    "this[]"
-                )
-                return BoundErrorExpression.WithFailedOperands(target, indexValue)
-            }
-        }
         let clrType Type? = target.Type.ClrType ??
             (
             if target.Type is StructSymbol structIndexTarget {
@@ -5209,7 +5179,67 @@ internal partial class ExpressionBinder {
                 default(Type?)
             }
         )
-        if clrType != nil {
+        // ADR-0187 / issue #4350 / #6388: jointly resolve exact `this[System.Index]` across a
+        // user type and its inherited CLR base/interfaces so exact CLR `this[Index]` beats
+        // optional-trailing source `this[Index, int = 0]`, hiding applies before arity filtering,
+        // and ties report GS0266.
+        if target.Type is StructSymbol or InterfaceSymbol {
+            if TryResolveConcreteExactIndexer(
+                target.Type,
+                clrType,
+                target,
+                typeof(Index),
+                out var exactUser,
+                out var exactClr,
+                out var exactIndexAmbiguous
+            ) {
+                let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
+                if exactUser is {} eu {
+                    let boundUserIdx = eu.Indexer
+                    return BindUserIndexerRead(
+                        ViewIndexerReceiver(nativeTarget, eu.View, targetLocation),
+                        boundUserIdx,
+                        eu.Sub,
+                        (i int32, parameterType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
+                            targetLocation,
+                            indexValue,
+                            parameterType,
+                            boundUserIdx.Parameters[i],
+                            i + 1
+                        ),
+                        targetLocation,
+                        writtenArgumentCount: 1,
+                        receiverTypeOverride: target.Type
+                    )
+                }
+                let ec = exactClr!!
+                let allowProt = IsFamilyAccessibleClrMember(ec.Property.DeclaringType, target)
+                if GetVisibleGetter(ec.Property, fromDerivedType: allowProt) == nil {
+                    Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
+                    return BoundErrorExpression.WithFailedOperands(target, indexValue)
+                }
+                let resultType = ResolveIndexerElementType(ec.Symbol, ec.Property)
+                let indexLocation = indexSyntax?.Location ?? indexValue.Syntax?.Location ?? targetLocation
+                let convertedIdx = BindClrIndexerArguments(
+                    ec.Symbol,
+                    ec.Property,
+                    ImmutableArray.Create(indexValue),
+                    indexLocation,
+                    singleIndexSyntax: indexSyntax as ExpressionSyntax
+                )
+                return ConversionClassifier.AutoDereferenceRefReturn(
+                    BoundClrIndexExpression(nil, nativeTarget, ec.Property, convertedIdx, resultType)
+                )
+            }
+            if exactIndexAmbiguous {
+                Diagnostics.ReportAmbiguousOverloadResolution(
+                    indexSyntax?.Location ?? indexValue.Syntax?.Location ?? targetLocation,
+                    "this[]"
+                )
+                return BoundErrorExpression.WithFailedOperands(target, indexValue)
+            }
+        }
+        if clrType != nil && !(target.Type is StructSymbol or InterfaceSymbol) {
             let allowProtectedConcrete = IsFamilyAccessibleClrMember(clrType, target)
             if TryFindIndexIndexer(
                 clrType,
@@ -5513,84 +5543,184 @@ internal partial class ExpressionBinder {
         // ADR-0187 / issue #4350: a user `this[System.Index]` indexer
         // receives the Index value directly; a ref-returning getter with no
         // setter stores through the returned reference.
+        let clrType Type? = targetType.ClrType ??
+            (
+            if targetType is StructSymbol structIndexAssignTarget {
+                GetInheritedClrBaseType(structIndexAssignTarget)
+            } else {
+                default(Type?)
+            }
+        )
+        // ADR-0187 / issue #4350 / #6388: jointly resolve exact `this[System.Index]` across a
+        // user type and its inherited CLR base/interfaces on writes as well as reads.
         if targetType is StructSymbol || targetType is InterfaceSymbol {
-            if TryGetUserIndexerTaking(
+            if TryResolveConcreteExactIndexer(
                 targetType,
+                clrType,
+                target,
                 typeof(Index),
-                out var userIndexer,
-                out var substitution,
-                out var indexView,
+                out var exactWriteUser,
+                out var exactWriteClr,
                 out var userWriteIndexAmbiguous
             ) {
-                let userWriteTarget = ViewIndexerReceiver(liveWriteTarget, indexView, diagnosticLocation)
-                let parameterType = SubstituteIndexerType(userIndexer.Parameters[0].Type, substitution)
-                if userIndexer.SetterSymbol != nil {
-                    if isReadOnlyReceiver {
-                        Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
-                        return BoundErrorExpression(nil)
+                if exactWriteUser is {} ewu {
+                    let userIndexer = ewu.Indexer
+                    let substitution = ewu.Sub
+                    let userWriteTarget = ViewIndexerReceiver(liveWriteTarget, ewu.View, diagnosticLocation)
+                    let parameterType = SubstituteIndexerType(userIndexer.Parameters[0].Type, substitution)
+                    if userIndexer.SetterSymbol != nil {
+                        if isReadOnlyReceiver {
+                            Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
+                            return BoundErrorExpression(nil)
+                        }
+                        let valueType = SubstituteIndexerType(userIndexer.Type, substitution)
+                        let convertedIndex = conversions.BindCallArgumentWithRefKind(
+                            diagnosticLocation,
+                            indexValue,
+                            parameterType,
+                            userIndexer.Parameters[0],
+                            1
+                        )
+                        let value = bindValue(valueType)
+                        if !CheckUserIndexerAccessibility(
+                            userIndexer,
+                            requireGetter: false,
+                            requireSetter: true,
+                            diagnosticLocation
+                        ) {
+                            return BoundErrorExpression(nil)
+                        }
+                        return BoundUserInstanceCallExpression(
+                            nil,
+                            userWriteTarget,
+                            userIndexer.SetterSymbol!!,
+                            TrailingIndexerDefaults(userIndexer, 1, substitution).Insert(0, convertedIndex).Add(value)
+                        )
                     }
-                    let valueType = SubstituteIndexerType(userIndexer.Type, substitution)
-                    let convertedIndex = conversions.BindCallArgumentWithRefKind(
-                        diagnosticLocation,
-                        indexValue,
-                        parameterType,
-                        userIndexer.Parameters[0],
-                        1
-                    )
-                    let value = bindValue(valueType)
-                    if !CheckUserIndexerAccessibility(
-                        userIndexer,
-                        requireGetter: false,
-                        requireSetter: true,
-                        diagnosticLocation
-                    ) {
-                        return BoundErrorExpression(nil)
+                    if targetType is StructSymbol &&
+                        userIndexer.GetterSymbol is {ReturnRefKind: RefKind.Ref} refGetter {
+                        if isReadOnlyReceiver {
+                            Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
+                            return BoundErrorExpression(nil)
+                        }
+                        let refElementType = SubstituteIndexerType(refGetter.Type, substitution)
+                        let convertedIndex = conversions.BindCallArgumentWithRefKind(
+                            diagnosticLocation,
+                            indexValue,
+                            parameterType,
+                            userIndexer.Parameters[0],
+                            1
+                        )
+                        if !CheckUserIndexerAccessibility(
+                            userIndexer,
+                            requireGetter: true,
+                            requireSetter: false,
+                            diagnosticLocation
+                        ) {
+                            return BoundErrorExpression(nil)
+                        }
+                        let refGetCall = BoundUserInstanceCallExpression(
+                            nil,
+                            userWriteTarget,
+                            refGetter,
+                            TrailingIndexerDefaults(userIndexer, 1, substitution).Insert(0, convertedIndex),
+                            refElementType
+                        )
+                        ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
+                        let value = bindValue(refElementType)
+                        return BindRefReturnIndexerAssignment(
+                            diagnosticLocation,
+                            BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
+                            value
+                        )
                     }
-                    return BoundUserInstanceCallExpression(
-                        nil,
-                        userWriteTarget,
-                        userIndexer.SetterSymbol!!,
-                        TrailingIndexerDefaults(userIndexer, 1, substitution).Insert(0, convertedIndex).Add(value)
-                    )
+                    Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
+                    return BoundErrorExpression(nil)
                 }
-                if targetType is StructSymbol && userIndexer.GetterSymbol is {ReturnRefKind: RefKind.Ref} refGetter {
+                let ewc = exactWriteClr!!
+                let clrExactProp = ewc.Property
+                let exactClrArgs = BindClrIndexerArguments(
+                    ewc.Symbol,
+                    clrExactProp,
+                    ImmutableArray.Create(indexValue),
+                    indexSyntax.Location,
+                    singleIndexSyntax: indexSyntax
+                )
+                let allowProtExact = IsFamilyAccessibleClrMember(clrExactProp.DeclaringType, target)
+                let exactSetter = GetVisibleSetter(clrExactProp, fromDerivedType: allowProtExact)
+                let exactValueType = ResolveIndexerElementType(ewc.Symbol, clrExactProp)
+                if exactSetter == nil {
+                    let exactGetter = GetVisibleGetter(clrExactProp, fromDerivedType: allowProtExact)
+                    if exactGetter == nil || !exactGetter.ReturnType.IsByRef {
+                        Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
+                        if valueSyntax != nil {
+                            let _ = BindExpression(valueSyntax)
+                        }
+                        return BoundErrorExpression(nil)
+                    }
                     if isReadOnlyReceiver {
                         Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
+                        if valueSyntax != nil {
+                            let _ = BindExpression(valueSyntax)
+                        }
                         return BoundErrorExpression(nil)
                     }
-                    let refElementType = SubstituteIndexerType(refGetter.Type, substitution)
-                    let convertedIndex = conversions.BindCallArgumentWithRefKind(
-                        diagnosticLocation,
-                        indexValue,
-                        parameterType,
-                        userIndexer.Parameters[0],
-                        1
+                    if IsReadOnlyRefReturn(clrExactProp) {
+                        Diagnostics.ReportCannotAssignReadOnlySpanElement(diagnosticLocation, targetType)
+                        return BoundErrorExpression(nil)
+                    }
+                    let refElementType = if exactValueType is ByRefTypeSymbol {
+                        exactValueType
+                    } else {
+                        ByRefTypeSymbol.Get(exactValueType)
+                    }
+                    let pointeeType = if exactValueType is ByRefTypeSymbol byRef {
+                        byRef.PointeeType
+                    } else {
+                        exactValueType
+                    }
+                    let capturedTarget = CaptureUserIndexerWriteReceiver(
+                        liveWriteTarget,
+                        statements,
+                        alreadyCaptured: capturedReceiverAddress != nil
                     )
-                    if !CheckUserIndexerAccessibility(
-                        userIndexer,
-                        requireGetter: true,
-                        requireSetter: false,
-                        diagnosticLocation
-                    ) {
-                        return BoundErrorExpression(nil)
-                    }
-                    let refGetCall = BoundUserInstanceCallExpression(
+                    let refReadExpr = BoundClrIndexExpression(
                         nil,
-                        userWriteTarget,
-                        refGetter,
-                        TrailingIndexerDefaults(userIndexer, 1, substitution).Insert(0, convertedIndex),
+                        capturedTarget,
+                        clrExactProp,
+                        exactClrArgs,
                         refElementType
                     )
-                    ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
-                    let value = bindValue(refElementType)
-                    return BindRefReturnIndexerAssignment(
-                        diagnosticLocation,
-                        BoundAddressOfExpression(nil, refGetCall, unmanaged: false),
-                        value
+                    ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refReadExpr)
+                    let refValue = bindValue(pointeeType)
+                    return BindRefReturnIndexerAssignment(diagnosticLocation, refReadExpr, refValue, statements)
+                }
+                if isReadOnlyReceiver {
+                    Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
+                    if valueSyntax != nil {
+                        let _ = BindExpression(valueSyntax)
+                    }
+                    return BoundErrorExpression(nil)
+                }
+                return if useLiveWriteTarget {
+                    BoundClrIndexAssignmentExpression.WithExpressionTarget(
+                        nil,
+                        liveWriteTarget,
+                        clrExactProp,
+                        exactClrArgs,
+                        bindValue(exactValueType),
+                        exactValueType
+                    )
+                } else {
+                    BoundClrIndexAssignmentExpression(
+                        nil,
+                        variable,
+                        clrExactProp,
+                        exactClrArgs,
+                        bindValue(exactValueType),
+                        exactValueType
                     )
                 }
-                Diagnostics.ReportTypeNotIndexable(diagnosticLocation, targetType)
-                return BoundErrorExpression(nil)
             }
             if userWriteIndexAmbiguous {
                 Diagnostics.ReportAmbiguousOverloadResolution(indexSyntax.Location, "this[]")
@@ -5600,20 +5730,13 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression(indexSyntax)
             }
         }
-        let clrType Type? = targetType.ClrType ??
-            (
-            if targetType is StructSymbol structIndexAssignTarget {
-                GetInheritedClrBaseType(structIndexAssignTarget)
-            } else {
-                default(Type?)
-            }
-        )
         if clrType != nil {
             var indexer PropertyInfo? = nil
             var arguments = ImmutableArray[BoundExpression].Empty
             var foundClrIndexer = false
             let allowProtectedConcreteWrite = IsFamilyAccessibleClrMember(clrType, target)
-            if TryFindIndexIndexer(
+            if !(targetType is StructSymbol or InterfaceSymbol) &&
+                TryFindIndexIndexer(
                 clrType,
                 out indexer,
                 out var indexWriteAmbiguous,
@@ -5627,7 +5750,7 @@ internal partial class ExpressionBinder {
                     singleIndexSyntax: indexSyntax
                 )
                 foundClrIndexer = true
-            } else if indexWriteAmbiguous {
+            } else if !(targetType is StructSymbol or InterfaceSymbol) && indexWriteAmbiguous {
                 Diagnostics.ReportAmbiguousOverloadResolution(indexSyntax.Location, "this[]")
                 if valueSyntax != nil {
                     let _ = BindExpression(valueSyntax)
@@ -7152,11 +7275,33 @@ internal partial class ExpressionBinder {
             return false
         }
         for var i = 1; i < indexParams.Length; i++ {
-            if !indexParams[i].IsOptional && !HasParamArrayAttribute(indexParams[i]) {
+            if !indexParams[i].IsOptional &&
+                !(i == indexParams.Length - 1 && ClrOverloadResolution.IsParamsArrayParameter(indexParams[i])) {
                 return false
             }
         }
         return true
+    }
+
+    private func SingleArgUserIndexerArityRank(indexer PropertySymbol) int32 {
+        let len = indexer.Parameters.Length
+        let usesExpandedParams = len > 1 && indexer.Parameters[len - 1].IsVariadic
+        return if usesExpandedParams {
+            100000 + len
+        } else {
+            len
+        }
+    }
+
+    private func SingleArgClrIndexerArityRank(property PropertyInfo) int32 {
+        let indexParams = property.GetIndexParameters()
+        let len = indexParams.Length
+        let usesExpandedParams = len > 1 && ClrOverloadResolution.IsParamsArrayParameter(indexParams[len - 1])
+        return if usesExpandedParams {
+            100000 + len
+        } else {
+            len
+        }
     }
 
     private func UserIndexerSignatureMatchesClrIndexer(
@@ -7289,7 +7434,7 @@ internal partial class ExpressionBinder {
         for userConstraint in userConstraints {
             if userConstraint is StructSymbol userStruct {
                 for cand in GetVisibleUserIndexers(userStruct) {
-                    if !AcceptsIndexArgumentCount(cand.Indexer, 1) || cand.Indexer.Parameters.Length < 1 {
+                    if cand.Indexer.Parameters.Length < 1 {
                         continue
                     }
                     let rk = cand.Indexer.Parameters[0].RefKind
@@ -7325,11 +7470,7 @@ internal partial class ExpressionBinder {
                     }
                     let props = (bi.Definition ?? bi).Properties
                     for p in props {
-                        if !p.IsIndexer ||
-                            p.IsStatic ||
-                            p.HasExplicitInterfaceClause ||
-                            !AcceptsIndexArgumentCount(p, 1) ||
-                            p.Parameters.Length < 1 {
+                        if !p.IsIndexer || p.IsStatic || p.HasExplicitInterfaceClause || p.Parameters.Length < 1 {
                             continue
                         }
                         let rk = p.Parameters[0].RefKind
@@ -7347,7 +7488,10 @@ internal partial class ExpressionBinder {
                 }
             }
         }
-        let remainingUsers = List[
+        // Apply full-signature ancestry hiding BEFORE filtering for single-argument applicability so a
+        // derived declaration with required trailing parameters (`this[Index, int]`) still hides a base
+        // declaration with optional/params trailing parameters (`this[Index, int = 0]`) (#6388).
+        let unhiddenUsers = List[
             (
                 Constraint TypeSymbol,
                 Owner TypeSymbol,
@@ -7356,8 +7500,8 @@ internal partial class ExpressionBinder {
                 View TypeSymbol?
             )
         ]()
-        let remainingUserOwners = List[TypeSymbol]()
-        let remainingUserIndexers = List[(Property PropertySymbol, Sub Dictionary[TypeParameterSymbol, TypeSymbol]?)]()
+        let unhiddenUserOwners = List[TypeSymbol]()
+        let unhiddenUserIndexers = List[(Property PropertySymbol, Sub Dictionary[TypeParameterSymbol, TypeSymbol]?)]()
         for cand in userCandidates {
             var hidden = false
             for other in userCandidates {
@@ -7372,9 +7516,9 @@ internal partial class ExpressionBinder {
                 }
             }
             if !hidden {
-                remainingUsers.Add(cand)
-                remainingUserOwners.Add(cand.Owner)
-                remainingUserIndexers.Add((cand.Indexer, cand.Sub))
+                unhiddenUsers.Add(cand)
+                unhiddenUserOwners.Add(cand.Owner)
+                unhiddenUserIndexers.Add((cand.Indexer, cand.Sub))
             }
         }
         let clrCandidates = List[(Symbol TypeSymbol, Member MemberInfo)]()
@@ -7387,9 +7531,7 @@ internal partial class ExpressionBinder {
                 )
                 for property in candidateType.GetProperties(flags) {
                     let indexParams = property.GetIndexParameters()
-                    if ClrIndexerAcceptsSingleArg(indexParams) && ConversionClassifier.GetPlainValueClrParameterType(
-                        indexParams[0]
-                    )
+                    if indexParams.Length >= 1 && ConversionClassifier.GetPlainValueClrParameterType(indexParams[0])
                         .IsSameAs(expectedParamClrType) &&
                         (
                         GetVisibleGetter(property, fromDerivedType: allowProt) != nil ||
@@ -7400,52 +7542,62 @@ internal partial class ExpressionBinder {
                 }
             }
         }
-        let survivingClrs = FilterRemainingConstrainedClrMembers(
-            clrCandidates,
-            remainingUserOwners,
-            remainingUserIndexers
-        )
-        // Prefer exact single-parameter overloads over optional/params-trailing overloads (#6388).
-        var hasExactArity = false
+        let unhiddenClrs = FilterRemainingConstrainedClrMembers(clrCandidates, unhiddenUserOwners, unhiddenUserIndexers)
+        let remainingUsers = List[
+            (
+                Constraint TypeSymbol,
+                Owner TypeSymbol,
+                Indexer PropertySymbol,
+                Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
+                View TypeSymbol?
+            )
+        ]()
+        for u in unhiddenUsers {
+            if AcceptsIndexArgumentCount(u.Indexer, 1) {
+                remainingUsers.Add(u)
+            }
+        }
+        let survivingClrs = List[(Symbol TypeSymbol, Member MemberInfo)]()
+        for c in unhiddenClrs {
+            if c.Member is PropertyInfo cp && ClrIndexerAcceptsSingleArg(cp.GetIndexParameters()) {
+                survivingClrs.Add(c)
+            }
+        }
+        // Prefer non-expanded over expanded `params`, and fewer omitted defaults (`1 < 2 < 3`) (#6388).
+        var bestArityRank = int32.MaxValue
         for u in remainingUsers {
-            if u.Indexer.Parameters.Length == 1 {
-                hasExactArity = true
-                break
+            let rank = SingleArgUserIndexerArityRank(u.Indexer)
+            if rank < bestArityRank {
+                bestArityRank = rank
             }
         }
-        if !hasExactArity {
-            for c in survivingClrs {
-                if c.Member is PropertyInfo cp && cp.GetIndexParameters().Length == 1 {
-                    hasExactArity = true
-                    break
+        for c in survivingClrs {
+            if c.Member is PropertyInfo cp {
+                let rank = SingleArgClrIndexerArityRank(cp)
+                if rank < bestArityRank {
+                    bestArityRank = rank
                 }
             }
         }
-        var arityUsers = remainingUsers
-        var arityClrs = survivingClrs
-        if hasExactArity {
-            let exactUsers = List[
-                (
-                    Constraint TypeSymbol,
-                    Owner TypeSymbol,
-                    Indexer PropertySymbol,
-                    Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
-                    View TypeSymbol?
-                )
-            ]()
-            for u in remainingUsers {
-                if u.Indexer.Parameters.Length == 1 {
-                    exactUsers.Add(u)
-                }
+        let arityUsers = List[
+            (
+                Constraint TypeSymbol,
+                Owner TypeSymbol,
+                Indexer PropertySymbol,
+                Sub Dictionary[TypeParameterSymbol, TypeSymbol]?,
+                View TypeSymbol?
+            )
+        ]()
+        for u in remainingUsers {
+            if SingleArgUserIndexerArityRank(u.Indexer) == bestArityRank {
+                arityUsers.Add(u)
             }
-            arityUsers = exactUsers
-            let exactClrs = List[(Symbol TypeSymbol, Member MemberInfo)]()
-            for c in survivingClrs {
-                if c.Member is PropertyInfo cp && cp.GetIndexParameters().Length == 1 {
-                    exactClrs.Add(c)
-                }
+        }
+        let arityClrs = List[(Symbol TypeSymbol, Member MemberInfo)]()
+        for c in survivingClrs {
+            if c.Member is PropertyInfo cp && SingleArgClrIndexerArityRank(cp) == bestArityRank {
+                arityClrs.Add(c)
             }
-            arityClrs = exactClrs
         }
         // Prefer by-value over `in` when two surviving candidates come from the same or
         // inheritance-related declaring owners, while keeping unrelated interfaces ambiguous (#6388).
@@ -10267,38 +10419,6 @@ internal partial class ExpressionBinder {
         if target.Type == TypeSymbol.String {
             return BindStringSlice(target, $range)
         }
-        if target.Type is StructSymbol or InterfaceSymbol {
-            if TryGetUserIndexerTaking(
-                target.Type,
-                typeof(Range),
-                out var userRangeIndexer,
-                out var rangeSubstitution,
-                out var rangeView,
-                out var userRangeAmbiguous
-            ) {
-                let rangeValue = BuildSystemRangeValue($range)
-                let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
-                return BindUserIndexerRead(
-                    ViewIndexerReceiver(nativeTarget, rangeView, targetLocation),
-                    userRangeIndexer,
-                    rangeSubstitution,
-                    (i int32, parameterType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
-                        $range.Location,
-                        rangeValue,
-                        parameterType,
-                        userRangeIndexer!!.Parameters[i],
-                        i + 1
-                    ),
-                    targetLocation,
-                    writtenArgumentCount: 1,
-                    receiverTypeOverride: target.Type
-                )
-            }
-            if userRangeAmbiguous {
-                Diagnostics.ReportAmbiguousOverloadResolution($range.Location, "this[]")
-                return BoundErrorExpression.WithFailedOperands(target)
-            }
-        }
         let clrType Type? = target.Type.ClrType ??
             (
             if target.Type is StructSymbol structSliceTarget {
@@ -10307,9 +10427,53 @@ internal partial class ExpressionBinder {
                 default(Type?)
             }
         )
+        if target.Type is StructSymbol or InterfaceSymbol {
+            if TryResolveConcreteExactIndexer(
+                target.Type,
+                clrType,
+                target,
+                typeof(Range),
+                out var exactRangeUser,
+                out var exactRangeClr,
+                out var userRangeAmbiguous
+            ) {
+                let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
+                if exactRangeUser is {} eru {
+                    let boundRangeIdx = eru.Indexer
+                    let rangeValue = BuildSystemRangeValue($range)
+                    return BindUserIndexerRead(
+                        ViewIndexerReceiver(nativeTarget, eru.View, targetLocation),
+                        boundRangeIdx,
+                        eru.Sub,
+                        (i int32, parameterType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
+                            $range.Location,
+                            rangeValue,
+                            parameterType,
+                            boundRangeIdx.Parameters[i],
+                            i + 1
+                        ),
+                        targetLocation,
+                        writtenArgumentCount: 1,
+                        receiverTypeOverride: target.Type
+                    )
+                }
+                let erc = exactRangeClr!!
+                let allowProt = IsFamilyAccessibleClrMember(erc.Property.DeclaringType, target)
+                if GetVisibleGetter(erc.Property, fromDerivedType: allowProt) == nil {
+                    Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
+                    return BoundErrorExpression.WithFailedOperands(target)
+                }
+                return BindRangeIndexerSlice(nativeTarget, $range, erc.Property, erc.Symbol)
+            }
+            if userRangeAmbiguous {
+                Diagnostics.ReportAmbiguousOverloadResolution($range.Location, "this[]")
+                return BoundErrorExpression.WithFailedOperands(target)
+            }
+        }
         if clrType != nil {
             let allowProtectedRange = IsFamilyAccessibleClrMember(clrType, target)
-            if TryFindRangeIndexer(
+            if !(target.Type is StructSymbol or InterfaceSymbol) &&
+                TryFindRangeIndexer(
                 clrType,
                 out var rangeIndexer,
                 out var rangeIndexerAmbiguous,
@@ -10326,7 +10490,7 @@ internal partial class ExpressionBinder {
                     rangeIndexer
                 )
             }
-            if rangeIndexerAmbiguous {
+            if !(target.Type is StructSymbol or InterfaceSymbol) && rangeIndexerAmbiguous {
                 Diagnostics.ReportAmbiguousOverloadResolution($range.Location, "this[]")
                 return BoundErrorExpression($range)
             }
@@ -10605,12 +10769,14 @@ internal partial class ExpressionBinder {
     private func BindRangeIndexerSlice(
         target BoundExpression,
         $range RangeExpressionSyntax,
-        indexer PropertyInfo
+        indexer PropertyInfo,
+        receiverTypeOverride TypeSymbol? = nil
     ) BoundExpression {
         let rangeValue = BuildSystemRangeValue($range)
-        let resultType = MemberLookup.GetClrPropertyTypeSymbol(target.Type, indexer)
+        let effectiveType = receiverTypeOverride ?? target.Type
+        let resultType = MemberLookup.GetClrPropertyTypeSymbol(effectiveType, indexer)
         let convertedRange = BindClrIndexerArguments(
-            target.Type,
+            effectiveType,
             indexer,
             ImmutableArray.Create(rangeValue),
             $range.Location
@@ -10711,37 +10877,6 @@ internal partial class ExpressionBinder {
             )
             return BoundBlockExpression(nil, statements.ToImmutable(), call)
         }
-        if target.Type is StructSymbol or InterfaceSymbol {
-            if TryGetUserIndexerTaking(
-                target.Type,
-                typeof(Range),
-                out var userRangeIndexer,
-                out var rangeSubstitution,
-                out var rangeView,
-                out var userRangeValueAmbiguous
-            ) {
-                let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
-                return BindUserIndexerRead(
-                    ViewIndexerReceiver(nativeTarget, rangeView, targetLocation),
-                    userRangeIndexer,
-                    rangeSubstitution,
-                    (i int32, parameterType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
-                        targetLocation,
-                        rangeValue,
-                        parameterType,
-                        userRangeIndexer!!.Parameters[i],
-                        i + 1
-                    ),
-                    targetLocation,
-                    writtenArgumentCount: 1,
-                    receiverTypeOverride: target.Type
-                )
-            }
-            if userRangeValueAmbiguous {
-                Diagnostics.ReportAmbiguousOverloadResolution(rangeValue.Syntax?.Location ?? targetLocation, "this[]")
-                return BoundErrorExpression.WithFailedOperands(target, rangeValue)
-            }
-        }
         let clrType Type? = target.Type.ClrType ??
             (
             if target.Type is StructSymbol structRangeValueTarget {
@@ -10750,9 +10885,63 @@ internal partial class ExpressionBinder {
                 default(Type?)
             }
         )
+        if target.Type is StructSymbol or InterfaceSymbol {
+            if TryResolveConcreteExactIndexer(
+                target.Type,
+                clrType,
+                target,
+                typeof(Range),
+                out var exactRangeValUser,
+                out var exactRangeValClr,
+                out var userRangeValueAmbiguous
+            ) {
+                let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
+                if exactRangeValUser is {} ervu {
+                    let boundRangeValIdx = ervu.Indexer
+                    return BindUserIndexerRead(
+                        ViewIndexerReceiver(nativeTarget, ervu.View, targetLocation),
+                        boundRangeValIdx,
+                        ervu.Sub,
+                        (i int32, parameterType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
+                            targetLocation,
+                            rangeValue,
+                            parameterType,
+                            boundRangeValIdx.Parameters[i],
+                            i + 1
+                        ),
+                        targetLocation,
+                        writtenArgumentCount: 1,
+                        receiverTypeOverride: target.Type
+                    )
+                }
+                let ervc = exactRangeValClr!!
+                let allowProt = IsFamilyAccessibleClrMember(ervc.Property.DeclaringType, target)
+                if GetVisibleGetter(ervc.Property, fromDerivedType: allowProt) == nil {
+                    Diagnostics.ReportTypeNotIndexable(targetLocation, target.Type)
+                    return BoundErrorExpression.WithFailedOperands(target, rangeValue)
+                }
+                let resultType = MemberLookup.GetClrPropertyTypeSymbol(ervc.Symbol, ervc.Property)
+                let indexLocation = indexSyntax?.Location ?? rangeValue.Syntax?.Location ?? targetLocation
+                let convertedRangeVal = BindClrIndexerArguments(
+                    ervc.Symbol,
+                    ervc.Property,
+                    ImmutableArray.Create(rangeValue),
+                    indexLocation,
+                    singleIndexSyntax: indexSyntax as ExpressionSyntax
+                )
+                return ConversionClassifier.AutoDereferenceRefReturn(
+                    BoundClrIndexExpression(nil, nativeTarget, ervc.Property, convertedRangeVal, resultType)
+                )
+            }
+            if userRangeValueAmbiguous {
+                Diagnostics.ReportAmbiguousOverloadResolution(rangeValue.Syntax?.Location ?? targetLocation, "this[]")
+                return BoundErrorExpression.WithFailedOperands(target, rangeValue)
+            }
+        }
         if clrType != nil {
             let allowProtectedRangeVal = IsFamilyAccessibleClrMember(clrType, target)
-            if TryFindRangeIndexer(
+            if !(target.Type is StructSymbol or InterfaceSymbol) &&
+                TryFindRangeIndexer(
                 clrType,
                 out var rangeIndexer,
                 out var rangeValIndexerAmbiguous,
@@ -10777,7 +10966,7 @@ internal partial class ExpressionBinder {
                     BoundClrIndexExpression(nil, nativeTarget, rangeIndexer, convertedRangeVal, resultType)
                 )
             }
-            if rangeValIndexerAmbiguous {
+            if !(target.Type is StructSymbol or InterfaceSymbol) && rangeValIndexerAmbiguous {
                 Diagnostics.ReportAmbiguousOverloadResolution(
                     indexSyntax?.Location ?? rangeValue.Syntax?.Location ?? targetLocation,
                     "this[]"
@@ -11765,9 +11954,7 @@ internal partial class ExpressionBinder {
             )
             for property in candidateType.GetProperties(flags) {
                 let indexParams = property.GetIndexParameters()
-                if ClrIndexerAcceptsSingleArg(indexParams) && ConversionClassifier.GetPlainValueClrParameterType(
-                    indexParams[0]
-                )
+                if indexParams.Length >= 1 && ConversionClassifier.GetPlainValueClrParameterType(indexParams[0])
                     .IsSameAs(expectedParamClrType) &&
                     (
                     GetVisibleGetter(property, fromDerivedType: fromDerivedType) != nil ||
@@ -11777,24 +11964,27 @@ internal partial class ExpressionBinder {
                 }
             }
         }
-        var hasExactArity = false
-        for c in candidates {
-            if c.Member is PropertyInfo cp && cp.GetIndexParameters().Length == 1 {
-                hasExactArity = true
-                break
-            }
-        }
-        var resolvedCandidates = candidates
-        if hasExactArity {
-            let exact = List[(Symbol TypeSymbol, Member MemberInfo)]()
-            for c in candidates {
-                if c.Member is PropertyInfo cp && cp.GetIndexParameters().Length == 1 {
-                    exact.Add(c)
+        // Apply deduplication and ancestry hiding BEFORE single-argument applicability filtering so a
+        // derived declaration with required trailing parameters hides an inherited optional/params base (#6388).
+        let unhidden = FilterRemainingConstrainedClrMembers(candidates, List[TypeSymbol]())
+        let applicable = List[(Symbol TypeSymbol, Member MemberInfo)]()
+        var bestArityRank = int32.MaxValue
+        for c in unhidden {
+            if c.Member is PropertyInfo cp && ClrIndexerAcceptsSingleArg(cp.GetIndexParameters()) {
+                applicable.Add(c)
+                let rank = SingleArgClrIndexerArityRank(cp)
+                if rank < bestArityRank {
+                    bestArityRank = rank
                 }
             }
-            resolvedCandidates = exact
         }
-        if TryResolveClrMemberCandidates(resolvedCandidates, out var winner, out ambiguous) {
+        let ranked = List[(Symbol TypeSymbol, Member MemberInfo)]()
+        for c in applicable {
+            if c.Member is PropertyInfo cp && SingleArgClrIndexerArityRank(cp) == bestArityRank {
+                ranked.Add(c)
+            }
+        }
+        if TryResolveClrMemberCandidates(ranked, out var winner, out ambiguous) {
             indexer = cast[PropertyInfo](winner.Member)
             return true
         }
