@@ -4903,6 +4903,15 @@ partial class CSharpToGSharpTranslator {
                 let liftedIsAsync = localFunction.Modifiers.Any(SyntaxKind.AsyncKeyword)
                 let liftedParameters = this.MapParameters(recursiveLocal, localFunction.ParameterList, skipFirst: false)
                 for capture in recursiveLift.Captures {
+                    if this.state.SharedCaptureCells.TryGetValue(capture.Symbol, out var captureCell) {
+                        if this.BuildSharedCaptureCellType(
+                            captureCell,
+                            capture.Symbol.Locations.FirstOrDefault() ?? localFunction.GetLocation()
+                        ) is {} cellType {
+                            liftedParameters.Add(Parameter(captureCell.CellName, cellType, refKind: default(string?)))
+                        }
+                        continue
+                    }
                     var captureType ITypeSymbol? = switch capture.Symbol {
                         case local is ILocalSymbol: local.Type
                         case parameter is IParameterSymbol: parameter.Type
@@ -4946,7 +4955,8 @@ partial class CSharpToGSharpTranslator {
                 let liftedTypeParameters = this.MapMethodTypeParameters(recursiveLocal)
                 let captureBindings = Dictionary[ISymbol, GExpression](SymbolEqualityComparer.Default)
                 for capture in recursiveLift.Captures {
-                    if this.state.PatternBindings.TryGetValue(capture.Symbol, out var replacement) {
+                    if !this.state.SharedCaptureCells.ContainsKey(capture.Symbol) &&
+                        this.state.PatternBindings.TryGetValue(capture.Symbol, out var replacement) {
                         captureBindings.Add(capture.Symbol, replacement)
                         this
                             .state

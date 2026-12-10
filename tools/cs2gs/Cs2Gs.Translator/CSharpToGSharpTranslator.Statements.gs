@@ -589,6 +589,9 @@ partial class CSharpToGSharpTranslator {
                         type = promoted
                     }
                 }
+                let declaredCellLocal = this.context.GetDeclaredSymbol(declarator) as ILocalSymbol
+                let isSharedCaptureCell = declaredCellLocal != nil &&
+                    this.state.SharedCaptureCells.TryGetValue(declaredCellLocal, out var captureCell)
                 // Issue #5602: the initializer is a store into the storage that the
                 // declaration emits. A type clause fixes that storage, so a promoted
                 // value gets the bridge that an assignment to the local gets. Without
@@ -599,13 +602,13 @@ partial class CSharpToGSharpTranslator {
                         initializer,
                         bridgeTargetType,
                         bridgeTarget,
-                        includePromotedValue: type != nil
+                        includePromotedValue: type != nil || isSharedCaptureCell
                     )
                 }
                 // Issue #4709: gsc does not track field-by-field definite assignment of
                 // structs, so an uninitialized struct local that is written through its
                 // fields needs an explicit default initializer to satisfy `ref` uses.
-                if initializer == nil && type != nil && this.context.GetDeclaredSymbol(
+                if !isSharedCaptureCell && initializer == nil && type != nil && this.context.GetDeclaredSymbol(
                     declarator
                 ) is ILocalSymbol uninitializedStructLocal &&
                     this.RequiresStructFieldWiseDefaultInitializer(uninitializedStructLocal) {
@@ -650,6 +653,38 @@ partial class CSharpToGSharpTranslator {
                         this.context.GetDeclaredSymbol(declarator),
                         emittedTargetType: type
                     )
+                }
+                if isSharedCaptureCell && this.BuildSharedCaptureCellType(
+                    captureCell,
+                    declaration!!.Type.GetLocation(),
+                    explicitElementType: type
+                ) is {} cellType {
+                    let elementType = captureCell.ElementType
+                    if elementType != nil && declaredCellLocal != nil {
+                        this.InvalidateLocalPromotedValue(declaredCellLocal)
+                        this.state.EmittedLocalTypeClauses.Add(declaredCellLocal)
+                        this.state.EmittedLocalStorageAcceptsNil[declaredCellLocal] = elementType.IsNullable
+                    }
+                    this.RecordEmittedLocalNullability(
+                        declaredCellLocal,
+                        elementType,
+                        declarator.Initializer?.Value,
+                        initializer
+                    )
+                    let cellArguments = if initializer != nil {
+                        []GExpression{initializer}
+                    } else {
+                        []GExpression{}
+                    }
+                    results.Add(
+                        LocalDeclarationStatement(
+                            BindingKind.Let,
+                            captureCell.CellName,
+                            type: nil,
+                            BuildConstruction(cellType, cellArguments)
+                        )
+                    )
+                    continue
                 }
                 this.RecordEmittedLocalNullability(
                     this.context.GetDeclaredSymbol(declarator) as ILocalSymbol,

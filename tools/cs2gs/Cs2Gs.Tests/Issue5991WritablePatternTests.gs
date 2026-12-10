@@ -827,7 +827,11 @@ class P {
         "1"
     )
     @InlineData("x = 2;", "int Read() => x; return n == 0 ? Read() : Second<int>(n - 1);", "2")
-    func LiftedByReferenceCaptures_WithNestedClosure_AreDiagnosedAsGap(exposure string, body string, expected string) {
+    func LiftedByReferenceCaptures_WithNestedClosure_UseSharedCaptureCells(
+        exposure string,
+        body string,
+        expected string
+    ) {
         let source = `using System;
 class P {
     static void Remember(in int value) { }
@@ -842,7 +846,14 @@ class P {
     }
     static void Main() => Console.Write(Run());
 }`.Replace("EXPOSURE", exposure).Replace("BODY", body)
-        AssertRejectedGap(source, expected, 8, 9, "First")
+        AssertParity(
+            source,
+            expected,
+            (translated string) -> {
+                Assert.Contains("StrongBox[int32]", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("// unsupported:", translated, StringComparison.Ordinal)
+            }
+        )
     }
 
     @Theory
@@ -853,10 +864,10 @@ class P {
     )
     @InlineData(
         "x = 2;",
-        "return n == 0 ? (from _ in new[] { 0 } let y = x select y).First() : Second<int>(n - 1);",
+        "return n == 0 ? (from item in new[] { 0 } let y = x select y).First() : Second<int>(n - 1);",
         "2"
     )
-    func LiftedByReferenceCaptures_WithBareQueryClause_AreDiagnosedAsGap(
+    func LiftedByReferenceCaptures_WithBareQueryClause_UseSharedCaptureCells(
         exposure string,
         body string,
         expected string
@@ -876,7 +887,34 @@ class P {
     }
     static void Main() => Console.Write(Run());
 }`.Replace("EXPOSURE", exposure).Replace("BODY", body)
-        AssertRejectedGap(source, expected, 9, 9, "First")
+        AssertParity(
+            source,
+            expected,
+            (translated string) -> {
+                Assert.Contains("StrongBox[int32]", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("// unsupported:", translated, StringComparison.Ordinal)
+            }
+        )
+    }
+
+    @Fact
+    func LiftedUnboxableOutVarCapture_WithNestedClosure_RemainsDiagnosedAsGap() {
+        let source = `using System;
+class P {
+    static void Init(out int value) { value = 1; }
+    public static int Run() {
+        Init(out int x);
+        x = 2;
+        return First(2);
+        int First(int n) {
+            Func<int> read = () => x;
+            return n == 0 ? read() : Second<int>(n - 1);
+        }
+        int Second<T>(int n) => n == 0 ? x : First(n - 1);
+    }
+    static void Main() => Console.Write(Run());
+}`
+        AssertRejectedGap(source, "2", 8, 9, "First")
     }
 
     @Fact
