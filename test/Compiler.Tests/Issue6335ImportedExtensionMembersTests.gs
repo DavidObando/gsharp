@@ -7903,6 +7903,162 @@ func Main() {
         }
     }
 
+    @Fact
+    func Issue6388_R27_CompoundRefReturnAndRangeSingleEval_AndOrdinaryConstrainedReadCapture_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r27-compound-and-ord-capture")
+        try {
+            let libSrc = `#nullable enable
+using System;
+namespace ExtR27Comp
+{
+    public interface IClrRefIdx27
+    {
+        ref int this[Index i] { get; }
+        int GetterCalls { get; }
+    }
+    public sealed class ClrRefBox27 : IClrRefIdx27
+    {
+        private readonly int[] _a = new[] { 10, 20 };
+        public int GetterCalls { get; private set; }
+        public ref int this[Index i]
+        {
+            get
+            {
+                GetterCalls += 1;
+                return ref _a[i.Value];
+            }
+        }
+        public int First => _a[1];
+    }
+    public interface IClrRangeRw27
+    {
+        int this[Range r] { get; set; }
+    }
+    public sealed class ClrRangeBox27 : IClrRangeRw27
+    {
+        public int Val = 5;
+        public int LastKey;
+        public int this[Range r]
+        {
+            get { LastKey = r.Start.Value * 10 + r.End.Value; return Val; }
+            set { LastKey = r.Start.Value * 10 + r.End.Value; Val = value; }
+        }
+    }
+    public interface IClrIntIdx27
+    {
+        int this[int i] { get; }
+    }
+    public sealed class ClrIntBox27 : IClrIntIdx27
+    {
+        private readonly int _id;
+        public ClrIntBox27(int id) => _id = id;
+        public int this[int i] => _id + i;
+    }
+    public struct ClrMutIntStruct27 : IClrIntIdx27
+    {
+        public int Hits;
+        public int this[int i] { get { Hits += 1; return Hits * 10 + i; } }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR27Comp", libSrc, nullable: true)
+            let gsSrc = `package main
+import System
+import ExtR27Comp
+
+interface ISrcIntIdx27 {
+    prop this[i int32] int32 { get }
+}
+class SrcIntBox27 : ISrcIntIdx27 {
+    private let id int32
+    public init(id int32) { this.id = id }
+    public prop this[i int32] int32 { get { return id + i } }
+}
+struct SrcMutIntStruct27 : ISrcIntIdx27 {
+    public var Hits int32
+    public prop this[i int32] int32 {
+        get {
+            Hits += 1
+            return Hits * 10 + i
+        }
+    }
+}
+
+class Counters27 {
+    shared {
+        public var StartCalls int32
+        public var EndCalls int32
+        public func NextStart() int32 {
+            StartCalls += 1
+            return StartCalls
+        }
+        public func NextEnd() int32 {
+            EndCalls += 1
+            return EndCalls + 2
+        }
+    }
+}
+
+func SwapAndIdx[T](ref slot T, repl T) Index {
+    slot = repl
+    return ^1
+}
+func IncRef[T IClrRefIdx27 class](ref x T, repl T) {
+    x[SwapAndIdx[T](ref x, repl)] += 7
+}
+func IncLitRange[T IClrRangeRw27 class](x T) {
+    x[Counters27.NextStart()..Counters27.NextEnd()] += 5
+}
+
+func SwapAndInt[T](ref slot T, repl T) int32 {
+    slot = repl
+    return 3
+}
+func ReadSrcOrd[T ISrcIntIdx27](ref x T, repl T) int32 -> x[SwapAndInt[T](ref x, repl)]
+func ReadClrOrd[T IClrIntIdx27](ref x T, repl T) int32 -> x[SwapAndInt[T](ref x, repl)]
+func ReadSrcMut[T ISrcIntIdx27](ref x T) int32 -> x[4]
+func ReadClrMut[T IClrIntIdx27](ref x T) int32 -> x[4]
+
+func Main() {
+    var rb = ClrRefBox27()
+    let rbOrig = rb
+    let rbRepl = ClrRefBox27()
+    IncRef[ClrRefBox27](ref rb, rbRepl)
+    Console.WriteLine("ref:" + rbOrig.GetterCalls.ToString() + ":" + rbOrig.First.ToString() + ":" + rbRepl.GetterCalls.ToString() + ":" + rbRepl.First.ToString())
+
+    let rgb = ClrRangeBox27()
+    IncLitRange[ClrRangeBox27](rgb)
+    Console.WriteLine("range:" + Counters27.StartCalls.ToString() + ":" + Counters27.EndCalls.ToString() + ":" + rgb.Val.ToString() + ":" + rgb.LastKey.ToString())
+
+    var sb = SrcIntBox27(100)
+    var cb = ClrIntBox27(200)
+    let rSrc = ReadSrcOrd[SrcIntBox27](ref sb, SrcIntBox27(900))
+    let rClr = ReadClrOrd[ClrIntBox27](ref cb, ClrIntBox27(900))
+    Console.WriteLine("ord:" + rSrc.ToString() + ":" + rClr.ToString())
+
+    var ms = default(SrcMutIntStruct27)
+    var mc = ClrMutIntStruct27()
+    let vSrc = ReadSrcMut[SrcMutIntStruct27](ref ms)
+    let vClr = ReadClrMut[ClrMutIntStruct27](ref mc)
+    Console.WriteLine("mut:" + vSrc.ToString() + ":" + ms.Hits.ToString() + ":" + vClr.ToString() + ":" + mc.Hits.ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", gsSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R27 compound & ordinary capture test must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{"ref:1:27:0:20", "range:1:1:10:13", "ord:103:203", "mut:14:1:14:1"},
+                NonEmptyLines(output)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

@@ -8163,6 +8163,57 @@ internal class MemberLookup {
                         }
                     }
                 }
+            } else if source is TypeParameterSymbol tpSource {
+                for chainParam in Binder.EnumerateForwardedParameterChain(tpSource) {
+                    if chainParam.ClrInterfaceConstraint is {} clrIface &&
+                        GetProjectionReceiverImportedType(clrIface) is {} importedClrIface {
+                        seeds.Add(importedClrIface)
+                    }
+                    if chainParam.InterfaceConstraint is {} srcIface {
+                        for baseUserIface in srcIface.SelfAndAllBaseInterfaces() {
+                            for baseClr in baseUserIface.BaseClrInterfaces {
+                                if GetProjectionReceiverImportedType(baseClr) is {} importedBaseIface {
+                                    seeds.Add(importedBaseIface)
+                                }
+                            }
+                        }
+                    }
+                    if chainParam.EffectiveClassConstraint is {} clsBound {
+                        let bareCls = PlatformTypeSymbol.StripTopLevel(clsBound)
+                        let unwrappedCls = if bareCls is NullableTypeSymbol nts && Binder.IsReferenceTypeForConstraint(
+                            nts.UnderlyingType
+                        ) {
+                            nts.UnderlyingType
+                        } else {
+                            bareCls
+                        }
+                        if unwrappedCls is StructSymbol userCls {
+                            for level in userCls.GetHierarchy() {
+                                for implemented in level.ImplementedClrInterfaces {
+                                    if GetProjectionReceiverImportedType(implemented) is {} importedImpl {
+                                        seeds.Add(importedImpl)
+                                    }
+                                }
+                                for userIface in level.Interfaces {
+                                    for baseUserIface in userIface.SelfAndAllBaseInterfaces() {
+                                        for baseClr in baseUserIface.BaseClrInterfaces {
+                                            if GetProjectionReceiverImportedType(baseClr) is {} importedBaseIface {
+                                                seeds.Add(importedBaseIface)
+                                            }
+                                        }
+                                    }
+                                }
+                                if level.ImportedBaseType is {} importedBase &&
+                                    GetProjectionReceiverImportedType(importedBase) is {} importedBaseReceiver {
+                                    seeds.Add(importedBaseReceiver)
+                                }
+                            }
+                        } else if !(unwrappedCls is TypeParameterSymbol) &&
+                            GetProjectionReceiverImportedType(unwrappedCls) is {} importedCls {
+                            seeds.Add(importedCls)
+                        }
+                    }
+                }
             } else if GetProjectionReceiverImportedType(source) is {} rootImported {
                 seeds.Add(rootImported)
             }

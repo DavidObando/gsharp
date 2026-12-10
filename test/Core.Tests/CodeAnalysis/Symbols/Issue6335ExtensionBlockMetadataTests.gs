@@ -2935,6 +2935,219 @@ func Probe[
         }
     }
 
+    @Fact
+    func Issue6388_R27_LookupMembers_Over32Bounds_SymbolicOpenGenericBounds_SealedCovariant_ContraGenericIfaceArgs_ListXExcludesString_AndFastNullablePrune() {
+        let dir = CreateWorkDir("issue6388-r27-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+namespace ExtR27Meta
+{
+    public interface IBox27<T> { }
+    public interface ITag27<T> { }
+    public interface ICovShape27<out TA, out TB> { }
+    public interface ICons27<in T> { }
+
+    // 36-slot bundle for >32 correlated open-generic bounds (Item 3)
+    public interface IBundle36<
+        T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12,
+        T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23, T24,
+        T25, T26, T27, T28, T29, T30, T31, T32, T33, T34, T35, T36> { }
+
+    // 21-slot bundle for 20 nullable two-choice Ui? + 1 incompatible bound (Item 8)
+    public interface IBundle21<
+        T1, T2, T3, T4, T5, T6, T7, T8, T9, T10,
+        T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21> { }
+
+    public sealed class BoxStr27 : IBox27<string> { }
+    public sealed class BoxNullStr27 : IBox27<string?> { }
+
+    public sealed class BadBundle36 : IBundle36<
+        BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27,
+        BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27,
+        BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxNullStr27> { }
+
+    public sealed class GoodBundle36 : IBundle36<
+        BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27,
+        BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27,
+        BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27, BoxStr27> { }
+
+    public sealed class BadBundle21 : IBundle21<
+        BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?,
+        BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?, BoxStr27?, BoxNullStr27> { }
+
+    public static class Ext27
+    {
+        // Item 7: string-only extension method (must NOT appear on List[X])
+        extension(string self)
+        {
+            public int StringOnlyExt27() => self.Length;
+        }
+        // 1-arg: Item 4a - direct receiver T : List<U> (reject X : Exception, accept X : List<string>)
+        extension<T, U>(T self) where T : List<U>
+        {
+            public int this[U a] => 1;
+        }
+        // 2-arg: Item 4b - U : ITag27<W> (reject SPlain : struct without ITag27, accept STag : struct, ITag27<int>)
+        extension<T, U, W>(T self) where T : IBox27<U> where U : ITag27<W>
+        {
+            public int this[U a, W b] => 2;
+        }
+        // 3-arg: Item 5 - covariant sealed target string (reject X : IDisposable, accept X : IComparable)
+        extension<T, U>(T self) where T : ICovShape27<string, U>
+        {
+            public int this[U a, int b, int c] => 3;
+        }
+        // 4-arg: Item 6 - contravariant List<U> with U : struct (reject GsCons[X] where X : IEnumerable<string>)
+        extension<T, U>(T self) where T : ICons27<List<U>> where U : struct
+        {
+            public int this[U a, int b, int c, int d] => 4;
+        }
+        // 5-arg: Item 6 positive - contravariant List<U> with U : class (accept GsCons[X] where X : IEnumerable<string>)
+        extension<T, U>(T self) where T : ICons27<List<U>> where U : class
+        {
+            public int this[U a, int b, int c, int d, int e] => 5;
+        }
+        // 37-arg: Item 3 - >32 correlated open-generic bounds sharing W
+        extension<T,
+            U1, U2, U3, U4, U5, U6, U7, U8, U9, U10, U11, U12,
+            U13, U14, U15, U16, U17, U18, U19, U20, U21, U22, U23, U24,
+            U25, U26, U27, U28, U29, U30, U31, U32, U33, U34, U35, U36, W>(T self)
+            where T : IBundle36<
+                U1, U2, U3, U4, U5, U6, U7, U8, U9, U10, U11, U12,
+                U13, U14, U15, U16, U17, U18, U19, U20, U21, U22, U23, U24,
+                U25, U26, U27, U28, U29, U30, U31, U32, U33, U34, U35, U36>
+            where U1 : IBox27<W> where U2 : IBox27<W> where U3 : IBox27<W> where U4 : IBox27<W>
+            where U5 : IBox27<W> where U6 : IBox27<W> where U7 : IBox27<W> where U8 : IBox27<W>
+            where U9 : IBox27<W> where U10 : IBox27<W> where U11 : IBox27<W> where U12 : IBox27<W>
+            where U13 : IBox27<W> where U14 : IBox27<W> where U15 : IBox27<W> where U16 : IBox27<W>
+            where U17 : IBox27<W> where U18 : IBox27<W> where U19 : IBox27<W> where U20 : IBox27<W>
+            where U21 : IBox27<W> where U22 : IBox27<W> where U23 : IBox27<W> where U24 : IBox27<W>
+            where U25 : IBox27<W> where U26 : IBox27<W> where U27 : IBox27<W> where U28 : IBox27<W>
+            where U29 : IBox27<W> where U30 : IBox27<W> where U31 : IBox27<W> where U32 : IBox27<W>
+            where U33 : IBox27<W> where U34 : IBox27<W> where U35 : IBox27<W> where U36 : IBox27<W>
+        {
+            public int this[
+                U1 a1, U2 a2, U3 a3, U4 a4, U5 a5, U6 a6, U7 a7, U8 a8, U9 a9, U10 a10, U11 a11, U12 a12,
+                U13 a13, U14 a14, U15 a15, U16 a16, U17 a17, U18 a18, U19 a19, U20 a20, U21 a21, U22 a22, U23 a23, U24 a24,
+                U25 a25, U26 a26, U27 a27, U28 a28, U29 a29, U30 a30, U31 a31, U32 a32, U33 a33, U34 a34, U35 a35, U36 a36, W w] => 37;
+        }
+        // 23-arg: Item 8 - 20 two-choice nullable Ui? with open generic upper IBox27<Z> + 1 incompatible non-null W bound
+        extension<T,
+            U1, U2, U3, U4, U5, U6, U7, U8, U9, U10,
+            U11, U12, U13, U14, U15, U16, U17, U18, U19, U20, U21, Z, W>(T self)
+            where T : IBundle21<
+                U1?, U2?, U3?, U4?, U5?, U6?, U7?, U8?, U9?, U10?,
+                U11?, U12?, U13?, U14?, U15?, U16?, U17?, U18?, U19?, U20?, U21>
+            where U1 : class?, IBox27<Z> where U2 : class?, IBox27<Z> where U3 : class?, IBox27<Z> where U4 : class?, IBox27<Z>
+            where U5 : class?, IBox27<Z> where U6 : class?, IBox27<Z> where U7 : class?, IBox27<Z> where U8 : class?, IBox27<Z>
+            where U9 : class?, IBox27<Z> where U10 : class?, IBox27<Z> where U11 : class?, IBox27<Z> where U12 : class?, IBox27<Z>
+            where U13 : class?, IBox27<Z> where U14 : class?, IBox27<Z> where U15 : class?, IBox27<Z> where U16 : class?, IBox27<Z>
+            where U17 : class?, IBox27<Z> where U18 : class?, IBox27<Z> where U19 : class?, IBox27<Z> where U20 : class?, IBox27<Z>
+            where U21 : IBox27<W> where W : class
+        {
+            public int this[
+                U1 a1, U2 a2, U3 a3, U4 a4, U5 a5, U6 a6, U7 a7, U8 a8, U9 a9, U10 a10,
+                U11 a11, U12 a12, U13 a13, U14 a14, U15 a15, U16 a16, U17 a17, U18 a18, U19 a19, U20 a20, U21 a21, Z z, W w] => 23;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR27Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSource = `package main
+import System
+import System.Collections.Generic
+import ExtR27Meta
+
+class GsBox27[A] : IBox27[A] { }
+class GsCovShape27[A] : ICovShape27[A, object] { }
+class GsCons27[A] : ICons27[A] { }
+
+func Probe[
+    XExc Exception,
+    XList List[string],
+    SPlain struct,
+    STag ITag27[int32] struct,
+    XDisp IDisposable,
+    XComp IComparable,
+    XEnumStr IEnumerable[string],
+    XUncon
+](
+    excVal XExc,
+    listVal XList,
+    plainStructBox GsBox27[SPlain],
+    tagStructBox GsBox27[STag],
+    dispShape GsCovShape27[XDisp],
+    compShape GsCovShape27[XComp],
+    enumStrCons GsCons27[XEnumStr],
+    listOfUncon List[XUncon],
+    strVal string
+) {
+    let _ = excVal
+    let _ = listVal
+    let _ = plainStructBox
+    let _ = tagStructBox
+    let _ = dispShape
+    let _ = compShape
+    let _ = enumStrCons
+    let _ = listOfUncon
+    let _ = strVal
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSource, "Meta27.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSource.IndexOf("let _ = excVal", StringComparison.Ordinal)
+            let LookupIdxCount = func (sym TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+            let ResolveSym = func (name string) TypeSymbol {
+                Assert.True(resolver.TryResolveType(name, out var t))
+                return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
+            }
+
+            // Item 3: >32 correlated open-generic bounds (36th bound conflicts on W -> 0; all matching -> 1).
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR27Meta.BadBundle36"), 37))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR27Meta.GoodBundle36"), 37))
+
+            // Item 4a: symbolic X : Exception rejected for T : List<U>, X : List<string> accepted.
+            Assert.Equal(0, LookupIdxCount(ParamType("excVal"), 1))
+            Assert.Equal(1, LookupIdxCount(ParamType("listVal"), 1))
+
+            // Item 4b: SPlain : struct without ITag27 rejected for U : ITag27<W>, STag : ITag27[int32] struct accepted.
+            Assert.Equal(0, LookupIdxCount(ParamType("plainStructBox"), 2))
+            Assert.Equal(1, LookupIdxCount(ParamType("tagStructBox"), 2))
+
+            // Item 5: covariant sealed target string rejects X : IDisposable, accepts X : IComparable.
+            Assert.Equal(0, LookupIdxCount(ParamType("dispShape"), 3))
+            Assert.Equal(1, LookupIdxCount(ParamType("compShape"), 3))
+
+            // Item 6: contravariant ICons<List<U>> projects IEnumerable<U> against X : IEnumerable<string>.
+            Assert.Equal(0, LookupIdxCount(ParamType("enumStrCons"), 4))
+            Assert.Equal(1, LookupIdxCount(ParamType("enumStrCons"), 5))
+
+            // Item 7: LookupMembers(List[X]) excludes string-only extension methods while string includes them.
+            Assert.Empty(model.LookupMembers(offset, ParamType("listOfUncon"), "StringOnlyExt27"))
+            Assert.Single(model.LookupMembers(offset, ParamType("strVal"), "StringOnlyExt27"))
+
+            // Item 8: 20 nullable two-choice Ui? + 1 incompatible bound rejects cleanly without 2^20 blowup.
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR27Meta.BadBundle21"), 23))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

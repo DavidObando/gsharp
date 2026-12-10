@@ -3910,7 +3910,7 @@ internal partial class ExpressionBinder {
     ) bool {
         requiresSuspensionFreeCapture = false
         switch indexRead {
-            case block is BoundBlockExpression when block.Syntax == nil && block.Expression is {} innerExpr {
+            case block is BoundBlockExpression when block.Expression is {} innerExpr {
                 var unwrappedInner = innerExpr
                 let innerStatements = ImmutableArray.CreateBuilder[BoundStatement]()
                 innerStatements.AddRange(block.Statements)
@@ -8838,8 +8838,14 @@ internal partial class ExpressionBinder {
         ) {
             if readWinnerIsUser {
                 let u = visibleUsers[readWinnerIndex]
-                result = BindUserIndexerRead(
+                let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+                let srcRef = CaptureCountedReceiver(
                     nativeTarget,
+                    statements,
+                    alreadyCaptured: capturedReceiverAddress != nil
+                )
+                let read = BindUserIndexerRead(
+                    srcRef,
                     u.Indexer,
                     u.Sub,
                     (i int32, parameterType TypeSymbol) -> {
@@ -8859,6 +8865,11 @@ internal partial class ExpressionBinder {
                     constrainedReceiverTypeParameter: tpIndexTarget,
                     constrainedInterfaceType: u.View ?? u.Constraint
                 )
+                result = if statements.Count > 0 {
+                    BoundBlockExpression(indexSyntax, statements.ToImmutable(), read)
+                } else {
+                    read
+                }
                 return true
             }
             let c = resolvedClrs[readWinnerIndex]
@@ -8903,10 +8914,16 @@ internal partial class ExpressionBinder {
                 indexLocation,
                 singleIndexSyntax: singleIndexSyntax
             )
-            result = ConversionClassifier.AutoDereferenceRefReturn(
+            let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+            let srcRef = CaptureCountedReceiver(
+                nativeTarget,
+                statements,
+                alreadyCaptured: capturedReceiverAddress != nil
+            )
+            let read = ConversionClassifier.AutoDereferenceRefReturn(
                 BoundClrIndexExpression(
                     nil,
-                    nativeTarget,
+                    srcRef,
                     c.Property,
                     convertedIdxArgs,
                     elementType,
@@ -8914,6 +8931,11 @@ internal partial class ExpressionBinder {
                     declaringOwner
                 )
             )
+            result = if statements.Count > 0 {
+                BoundBlockExpression(indexSyntax, statements.ToImmutable(), read)
+            } else {
+                read
+            }
             return true
         }
         if jointReadAmbiguous {
