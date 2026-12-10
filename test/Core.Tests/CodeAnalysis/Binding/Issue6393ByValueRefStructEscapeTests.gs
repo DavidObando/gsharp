@@ -2542,6 +2542,39 @@ open class BaseInPicker {
 func Wrap(picker BaseInPicker, safe readonly span[byte]) readonly span[byte] {
     var local byte = 65
     return picker.Pick(safe, in local)
+}`, `package P
+import System
+open class BaseRefIn {
+    open func PickRef(safe readonly span[byte], scoped in x byte) ref readonly byte {
+        let _ = x
+        return ref safe[0]
+    }
+}
+func Wrap(picker BaseRefIn, safe readonly span[byte]) readonly span[byte] {
+    var local byte = 65
+    return ReadOnlySpan[byte](in picker.PickRef(safe, in local))
+}`, `package P
+import System
+open class BaseOutSpan {
+    open func Make(safe readonly span[byte], out x byte) readonly span[byte] {
+        x = 65
+        return safe
+    }
+}
+func Wrap(picker BaseOutSpan, safe readonly span[byte]) readonly span[byte] {
+    var local byte = 0
+    return picker.Make(safe, out local)
+}`, `package P
+import System
+open class BaseOutRef {
+    open func PickRef(safe readonly span[byte], out x byte) ref readonly byte {
+        x = 65
+        return ref safe[0]
+    }
+}
+func Wrap(picker BaseOutRef, safe readonly span[byte]) readonly span[byte] {
+    var local byte = 0
+    return ReadOnlySpan[byte](in picker.PickRef(safe, out local))
 }`}
         Assert.NotEmpty(cases)
         for source in cases {

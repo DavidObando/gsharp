@@ -169,11 +169,13 @@ internal shared class RefCapabilities {
         out isReadOnlyMember bool,
         out byRefArguments ImmutableArray[BoundExpression],
         out byValueByRefLikeArguments ImmutableArray[BoundExpression],
-        out hasUnsafePointerArgument bool
+        out hasUnsafePointerArgument bool,
+        widenUnverifiedOut bool = false
     ) bool -> TryGetMemberEscapeSources(
         expression,
         requireRefReturn: true,
         requireUpdatedImportedRules: false,
+        widenUnverifiedOut,
         out receiver,
         out isReadOnlyMember,
         out byRefArguments,
@@ -198,6 +200,7 @@ internal shared class RefCapabilities {
         expression,
         requireRefReturn: false,
         requireUpdatedImportedRules: true,
+        widenUnverifiedOut: true,
         out receiver,
         out isReadOnlyMember,
         out byRefArguments,
@@ -209,6 +212,7 @@ internal shared class RefCapabilities {
         expression BoundExpression,
         requireRefReturn bool,
         requireUpdatedImportedRules bool,
+        widenUnverifiedOut bool,
         out receiver BoundExpression?,
         out isReadOnlyMember bool,
         out byRefArguments ImmutableArray[BoundExpression],
@@ -220,6 +224,7 @@ internal shared class RefCapabilities {
         byRefArguments = ImmutableArray[BoundExpression].Empty
         byValueByRefLikeArguments = ImmutableArray[BoundExpression].Empty
         hasUnsafePointerArgument = false
+        let trustParameterScopedContract = HasVerifiedParameterScopedContract(expression)
         switch expression {
             // Native G# members decompose for `ref`-returning signatures and for
             // verified non-virtual by-value `ref struct` callables (#5242, #6393).
@@ -234,7 +239,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     call.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -252,7 +259,9 @@ internal shared class RefCapabilities {
                     uic.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments,
-                    paramOffset
+                    paramOffset,
+                    trustParameterScopedContract,
+                    widenUnverifiedOut
                 )
                 return true
             }
@@ -288,7 +297,9 @@ internal shared class RefCapabilities {
                     baseInterface.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments,
-                    paramOffset
+                    paramOffset,
+                    trustParameterScopedContract,
+                    widenUnverifiedOut
                 )
                 return true
             }
@@ -311,7 +322,9 @@ internal shared class RefCapabilities {
                     baseClass.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments,
-                    paramOffset
+                    paramOffset,
+                    trustParameterScopedContract,
+                    widenUnverifiedOut
                 )
                 return true
             }
@@ -338,7 +351,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     constrained.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -351,7 +366,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     ctor.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -366,7 +383,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     constrained.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -381,7 +400,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     imported.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -398,7 +419,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     imported.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -413,7 +436,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     imported.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -438,7 +463,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     index.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -452,7 +479,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     conversion.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -466,7 +495,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     conversion.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -481,7 +512,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     binary.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -496,7 +529,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     binary.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -509,7 +544,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     unary.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -522,7 +559,9 @@ internal shared class RefCapabilities {
                     requireRefReturn,
                     clrCtor.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    trustParameterScopedContract: trustParameterScopedContract,
+                    widenUnverifiedOut: widenUnverifiedOut
                 )
                 return true
             }
@@ -555,10 +594,9 @@ internal shared class RefCapabilities {
     }
 
     /// Returns whether the runtime dispatch target of [`expression`](paramref) is
-    /// guaranteed to enforce `scoped` parameter contracts declared on the signature.
-    /// Virtual/open/interface/delegate/function-pointer and legacy imported dispatches
-    /// fail closed (`false`) so `ByRefLikeEscapeAnalyzer` keeps `scoped` arguments as
-    /// potential escape sources.
+    /// fixed and guaranteed to enforce the `scoped` and `out` ref-safety contracts
+    /// declared on the signature. Open virtual, interface, constrained static-virtual,
+    /// delegate, function-pointer, and legacy imported dispatches fail closed (`false`).
     internal func HasVerifiedParameterScopedContract(expression BoundExpression) bool -> switch expression {
         case BoundCallExpression{IsConditionalElided: false} call: HasVerifiedNativeBody(call.Function)
         case BoundUserInstanceCallExpression{IsElidedConditionalCall: false} uic: HasVerifiedNativeInstanceBody(uic)
@@ -571,7 +609,6 @@ internal shared class RefCapabilities {
         case BoundBaseClassCallExpression{Property: {} property} baseClass: baseClass.BaseClass.ClrType == nil &&
             (baseClass.BaseClass.Definition ?? baseClass.BaseClass).ClrType == nil &&
             HasVerifiedNativePropertyBody(property)
-        case BoundConstrainedStaticCallExpression{ClrMethod: {} method}: UsesUpdatedEscapeRules(method)
         case ctor is BoundConstructorCallExpression: IsVerifiedNativeConstructor(ctor, rejectUnscopedRef: false, out _)
         case chain is BoundConstructorChainingExpression: IsVerifiedNativeConstructorSymbol(
             chain.SelectedConstructor,
@@ -589,23 +626,53 @@ internal shared class RefCapabilities {
         case binary is BoundClrBinaryOperatorExpression when binary.Method is {} method: UsesUpdatedEscapeRules(method)
         case unary is BoundClrUnaryOperatorExpression: UsesUpdatedEscapeRules(unary.Method)
         case imported is BoundImportedCallExpression: UsesUpdatedEscapeRules(imported.Function.Method)
-        case imported is BoundImportedInstanceCallExpression: UsesUpdatedEscapeRules(imported.Method)
+        case imported is BoundImportedInstanceCallExpression: UsesUpdatedEscapeRules(imported.Method) &&
+            (
+            imported.IsNonVirtualBaseCall ||
+                (
+                imported.ConstrainedReceiverTypeParameter == nil &&
+                    imported.ConstrainedInterfaceType == nil &&
+                    IsFixedClrDispatch(imported.Receiver.Type, imported.Method)
+            )
+        )
         case clrStatic is BoundClrStaticCallExpression: UsesUpdatedEscapeRules(clrStatic.Method)
         case clrCtor is BoundClrConstructorCallExpression: UsesUpdatedEscapeRules(clrCtor.Constructor)
-        case BoundClrPropertyAccessExpression{Member: PropertyInfo property}: property.GetGetMethod(
+        case BoundClrPropertyAccessExpression{Member: PropertyInfo property} access: property.GetGetMethod(
             nonPublic: true
         ) is {} getter &&
-            UsesUpdatedEscapeRules(getter)
-        case BoundClrPropertyAssignmentExpression{Member: PropertyInfo property}: (
+            UsesUpdatedEscapeRules(getter) &&
+            (
+            access.Receiver == nil ||
+                (
+                access.ConstrainedReceiverTypeParameter == nil &&
+                    access.ConstrainedInterfaceType == nil &&
+                    IsFixedClrDispatch(access.Receiver.Type, getter)
+            )
+        )
+        case BoundClrPropertyAssignmentExpression{Member: PropertyInfo property} assign: (
             property.GetSetMethod(nonPublic: true) ?? property.GetGetMethod(nonPublic: true)
         ) is {} accessor &&
-            UsesUpdatedEscapeRules(accessor)
+            UsesUpdatedEscapeRules(accessor) &&
+            (
+            assign.Receiver == nil ||
+                (
+                assign.ConstrainedReceiverTypeParameter == nil &&
+                    assign.ConstrainedInterfaceType == nil &&
+                    IsFixedClrDispatch(assign.Receiver.Type, accessor)
+            )
+        )
         case index is BoundClrIndexExpression: index.Indexer.GetGetMethod(nonPublic: true) is {} getter &&
-            UsesUpdatedEscapeRules(getter)
+            UsesUpdatedEscapeRules(getter) &&
+            index.ConstrainedReceiverTypeParameter == nil &&
+            index.ConstrainedInterfaceType == nil &&
+            IsFixedClrDispatch(index.Target.Type, getter)
         case indexAssign is BoundClrIndexAssignmentExpression: (
             indexAssign.Indexer.GetSetMethod(nonPublic: true) ?? indexAssign.Indexer.GetGetMethod(nonPublic: true)
         ) is {} accessor &&
-            UsesUpdatedEscapeRules(accessor)
+            UsesUpdatedEscapeRules(accessor) &&
+            indexAssign.ConstrainedReceiverTypeParameter == nil &&
+            indexAssign.ConstrainedInterfaceType == nil &&
+            IsFixedClrDispatch(indexAssign.TargetExpression?.Type ?? indexAssign.Target?.Type, accessor)
         case clrEvSub is BoundClrEventSubscriptionExpression: (
             if clrEvSub.IsAdd {
                 clrEvSub.Event.GetAddMethod(nonPublic: true)
@@ -613,8 +680,64 @@ internal shared class RefCapabilities {
                 clrEvSub.Event.GetRemoveMethod(nonPublic: true)
             }
         ) is {} accessor &&
-            UsesUpdatedEscapeRules(accessor)
+            UsesUpdatedEscapeRules(accessor) &&
+            (
+            clrEvSub.Receiver == nil ||
+                clrEvSub.IsNonVirtualBaseCall ||
+                (
+                clrEvSub.ConstrainedReceiverTypeParameter == nil &&
+                    clrEvSub.ConstrainedInterfaceType == nil &&
+                    IsFixedClrDispatch(clrEvSub.Receiver.Type, accessor)
+            )
+        )
         default: false
+    }
+
+    /// Returns the effective ref-safe-context of [`parameter`](paramref) at a call site.
+    /// When [`trustParameterScopedContract`](paramref) is `false`, function-local ref
+    /// contracts (`scoped` or ordinary `out`, which an unverified override could widen
+    /// with `@UnscopedRef`) widen conservatively to `ReturnOnly`.
+    internal func GetEffectiveParameterRefScope(
+        parameter ParameterSymbol,
+        trustParameterScopedContract bool,
+        widenUnverifiedOut bool = true
+    ) ParameterRefScope {
+        let effective = parameter.GetEffectiveRefScope()
+        if !trustParameterScopedContract &&
+            effective == ParameterRefScope.FunctionLocal &&
+            (widenUnverifiedOut || parameter.IsScoped) {
+            return ParameterRefScope.ReturnOnly
+        }
+        return effective
+    }
+
+    /// Returns whether [`parameter`](paramref)'s incoming by-ref-like value can escape
+    /// to the caller at a call site whose parameter contracts are trusted according to
+    /// [`trustParameterScopedContract`](paramref).
+    internal func CanParameterEscapeIncomingValueToCaller(
+        parameter ParameterSymbol,
+        trustParameterScopedContract bool
+    ) bool -> parameter.RefKind != RefKind.Out &&
+        (!trustParameterScopedContract || parameter.CanEscapeIncomingValueToCaller())
+
+    private func IsFixedClrDispatch(receiverType TypeSymbol?, method MethodInfo) bool {
+        if !method.IsVirtual || method.IsFinal {
+            return true
+        }
+        if receiverType == nil {
+            return false
+        }
+        let bare = receiverType.StripToBareShape()
+        if bare is StructSymbol structType {
+            return !structType.IsClass || (!structType.IsOpen && !structType.IsSealedHierarchy)
+        }
+        if bare is InterfaceSymbol || bare is TypeParameterSymbol {
+            return false
+        }
+        if bare.ClrType is {} clrType {
+            return !clrType.IsInterface && !clrType.IsGenericParameter && (clrType.IsValueType || clrType.IsSealed)
+        }
+        return false
     }
 
     internal func IsSealedOrNonVirtualNativeDispatch(receiverType TypeSymbol?, isVirtualOrOverride bool) bool {
@@ -1767,7 +1890,9 @@ internal shared class RefCapabilities {
         returnType TypeSymbol?,
         out byRefArguments ImmutableArray[BoundExpression],
         out byValueByRefLikeArguments ImmutableArray[BoundExpression],
-        paramOffset int32 = 0
+        paramOffset int32 = 0,
+        trustParameterScopedContract bool = true,
+        widenUnverifiedOut bool = false
     ) {
         if arguments.IsDefaultOrEmpty {
             byRefArguments = ImmutableArray[BoundExpression].Empty
@@ -1815,10 +1940,16 @@ internal shared class RefCapabilities {
             }
             let argPointeeType = UnwrapByRefType(argOperand.Type)
             let isByRefLike = TypeSymbol.IsByRefLike(parameter.Type) || TypeSymbol.IsByRefLike(argPointeeType)
-            if isByRef && parameter.GetEffectiveRefScope() != ParameterRefScope.FunctionLocal {
+            if isByRef &&
+                GetEffectiveParameterRefScope(
+                parameter,
+                trustParameterScopedContract,
+                widenUnverifiedOut
+            ) != ParameterRefScope.FunctionLocal {
                 refBuilder.Add(argOperand)
             }
-            if isByRefLike && parameter.CanEscapeIncomingValueToCaller() &&
+            if isByRefLike &&
+                CanParameterEscapeIncomingValueToCaller(parameter, trustParameterScopedContract) &&
                 (!isByRef || !IsDescriptorForwardingRefReturn(requireRefReturn, returnType, argPointeeType)) {
                 byValueBuilder.Add(argOperand)
             }

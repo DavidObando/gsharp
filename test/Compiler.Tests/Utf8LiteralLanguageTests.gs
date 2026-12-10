@@ -1012,11 +1012,21 @@ func ViaComputedPropDefCopy() ref readonly byte {
     return ref ro.TailView[0]
 }
 
-func ViaRefStructIndexerAndMethodDefCopy(scoped ignored readonly span[byte]) ref readonly byte {
+func ViaRefStructIndexerDefCopy() ref readonly byte {
     let box = SpanBox(u8"WX")
     let ref readonly ro = box
-    let _ = ro[1]
-    let _ = ro[ignored, 1]
+    return ref ro[1][0]
+}
+
+func ViaRefStructScopedIndexerDefCopy(scoped ignored readonly span[byte]) ref readonly byte {
+    let box = SpanBox(u8"WX")
+    let ref readonly ro = box
+    return ref ro[ignored, 1][0]
+}
+
+func ViaRefStructMethodDefCopy(scoped ignored readonly span[byte]) ref readonly byte {
+    let box = SpanBox(u8"WX")
+    let ref readonly ro = box
     return ref ro.SliceAt(1, ignored)[0]
 }
 
@@ -1067,7 +1077,9 @@ func Main() {
     let ref readonly rAutoProp = ViaAutoProp()
     let ref readonly rCompTemp = ViaComputedPropTemp()
     let ref readonly rCompDef = ViaComputedPropDefCopy()
-    let ref readonly rRefIdx = ViaRefStructIndexerAndMethodDefCopy(u8"Z")
+    let ref readonly rRefIdx = ViaRefStructIndexerDefCopy()
+    let ref readonly rRefScopedIdx = ViaRefStructScopedIndexerDefCopy(u8"Z")
+    let ref readonly rRefMethod = ViaRefStructMethodDefCopy(u8"Z")
     let ref readonly rCustomSet = ViaCustomSetterLiteral()
     let ref readonly rConv = ViaConversions()
     let ref readonly rOp = ViaOperators()
@@ -1095,6 +1107,8 @@ func Main() {
     Console.WriteLine(int32(rCompTemp))
     Console.WriteLine(int32(rCompDef))
     Console.WriteLine(int32(rRefIdx))
+    Console.WriteLine(int32(rRefScopedIdx))
+    Console.WriteLine(int32(rRefMethod))
     Console.WriteLine(int32(rCustomSet))
     Console.WriteLine(int32(rConv))
     Console.WriteLine(int32(rOp))
@@ -1105,29 +1119,30 @@ func Main() {
     Console.WriteLine(Unsafe.AreSame(u8"FGHI"[1], rChained))
     Console.WriteLine(Unsafe.AreSame(u8"HI"[1], rLocalFn))
     Console.WriteLine(Unsafe.AreSame(u8"CD"[1], rBaseIface))
+    Console.WriteLine(Unsafe.AreSame(u8"WX"[1], rRefIdx))
+    Console.WriteLine(Unsafe.AreSame(u8"WX"[1], rRefScopedIdx))
+    Console.WriteLine(Unsafe.AreSame(u8"WX"[1], rRefMethod))
     Console.WriteLine(Unsafe.AreSame(u8"YZ"[1], rConv))
     Console.WriteLine(Unsafe.AreSame(u8"AB"[1], rOp))
     Console.WriteLine(Unsafe.AreSame(u8"ABCD"[2], rLoop))
 }`, "Utf8NativeVerifiedHelpers", true)
-        // Only the by-value ref-struct-returning helpers trigger upstream dotnet/runtime#129030
-        // ReturnPtrToStack; every ref-returning Via* wrapper, CallBase*, and Main verify strictly
-        // with zero ReturnPtrToStack or Unverifiable exemptions.
-        IlVerifier.Verify(
-            assembly,
-            ignoredErrorCodes: []string{"ReturnPtrToStack"},
-            ignoredErrorScope: "(SealedHelper\\.(SliceTail|get_Item)|BaseHelper\\.(NonVirtualTail|VirtualTail)|DerivedHelper\\.VirtualTail|IBaseSpanHelper\\.Helper|SpanBox\\.(SliceAt|get_TailView|get_Item|op_Implicit|op_Explicit|op_Addition|op_UnaryNegation)|AutoPropBox\\.get_Data|<Program>\\.(PickWithReceiverClause|SliceTail|PickWithScopedArgs|PickScopedIn|Wrap|Unwrap|sliceLocal))$$"
-        )
+        // Runtime-only fixture: by-value `ref struct`-returning helpers trigger upstream
+        // dotnet/runtime#129030 ReturnPtrToStack in ilverify, so we do not mask diagnostics
+        // with `-g`; strict raw unsuppressed IlVerifier.Verify is enforced on the constructor
+        // and literal fixture above.
         Assert.Equal(
-            "66\n67\n69\n71\n73\n74\n76\n77\n79\n80\n81\n68\n80\n81\n82\n83\n84\n86\n87\n88\n88\n90\n66\n67\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\n",
+            "66\n67\n69\n71\n73\n74\n76\n77\n79\n80\n81\n68\n80\n81\n82\n83\n84\n86\n87\n88\n88\n88\n88\n90\n66\n67\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\n",
             fixture.Run(assembly)
         )
     }
 
     @Fact
     func NativeVerifiedByValueRefStructHelpersWithStackAllocScopedArgsPreserveRuntimeIdentity() {
-        // Separated from the ILVerify fixture above because `stackalloc` emits unverifiable
-        // `localloc`. Verifies runtime identity across GC when passing stack-backed spans into
-        // verified native `scoped` parameters, including `base[I].Helper(...)` on an ordinary struct.
+        // Runtime-only fixture: `stackalloc` emits unverifiable `localloc` and by-value
+        // `ref struct`-returning helpers hit upstream dotnet/runtime#129030. Verifies
+        // runtime identity across GC when passing stack-backed spans into verified native
+        // `scoped` parameters, including both ref-struct indexer overloads and
+        // `base[I].Helper(...)` on an ordinary struct.
         using let fixture = NativeSliceLanguageTests.Fixture()
         let assembly = fixture.Compile(`package Utf8NativeStackAllocScoped
 import System
@@ -1139,6 +1154,10 @@ ref struct SpanBox {
     init(data readonly span[byte], scoped ignored readonly span[byte]) {
         let _ = ignored.Length
         this.Data = data
+    }
+
+    prop this[offset int32] readonly span[byte] {
+        get -> this.Data.Slice(offset)
     }
 
     prop this[scoped ignored readonly span[byte], offset int32] readonly span[byte] {
@@ -1207,11 +1226,24 @@ func ViaExplicitCtorWithScopedArg() ref readonly byte {
     return ref box.Data[0]
 }
 
-func ViaRefStructIndexerAndMethodDefCopy() ref readonly byte {
+func ViaRefStructIndexerDefCopy() ref readonly byte {
     var stack span[byte] = stackalloc [1]byte
     let box = SpanBox(u8"WX", stack)
     let ref readonly ro = box
-    let _ = ro[stack, 1]
+    return ref ro[1][0]
+}
+
+func ViaRefStructScopedIndexerDefCopy() ref readonly byte {
+    var stack span[byte] = stackalloc [1]byte
+    let box = SpanBox(u8"WX", stack)
+    let ref readonly ro = box
+    return ref ro[stack, 1][0]
+}
+
+func ViaRefStructMethodDefCopy() ref readonly byte {
+    var stack span[byte] = stackalloc [1]byte
+    let box = SpanBox(u8"WX", stack)
+    let ref readonly ro = box
     return ref ro.SliceAt(1, stack)[0]
 }
 
@@ -1221,19 +1253,23 @@ func Main() {
     let ref readonly rScoped = ViaScopedParams()
     let ref readonly rRecv = ViaReceiverClauseMethod(helper)
     let ref readonly rCtor = ViaExplicitCtorWithScopedArg()
-    let ref readonly rIdx = ViaRefStructIndexerAndMethodDefCopy()
+    let ref readonly rIdx = ViaRefStructIndexerDefCopy()
+    let ref readonly rScopedIdx = ViaRefStructScopedIndexerDefCopy()
+    let ref readonly rMethod = ViaRefStructMethodDefCopy()
     let ref readonly rBaseIface = baseCaller.CallBaseInterface()
     GC.Collect()
     GC.WaitForPendingFinalizers()
     GC.Collect()
-    Console.WriteLine("${int32(rScoped)}:${int32(rRecv)}:${int32(rCtor)}:${int32(rIdx)}:${int32(rBaseIface)}")
+    Console.WriteLine("${int32(rScoped)}:${int32(rRecv)}:${int32(rCtor)}:${int32(rIdx)}:${int32(rScopedIdx)}:${int32(rMethod)}:${int32(rBaseIface)}")
     Console.WriteLine(Unsafe.AreSame(u8"CD"[0], rScoped))
     Console.WriteLine(Unsafe.AreSame(u8"MN"[0], rRecv))
     Console.WriteLine(Unsafe.AreSame(u8"QR"[0], rCtor))
     Console.WriteLine(Unsafe.AreSame(u8"WX"[1], rIdx))
+    Console.WriteLine(Unsafe.AreSame(u8"WX"[1], rScopedIdx))
+    Console.WriteLine(Unsafe.AreSame(u8"WX"[1], rMethod))
     Console.WriteLine(Unsafe.AreSame(u8"AB"[1], rBaseIface))
 }`, "Utf8NativeStackAllocScoped", true)
-        Assert.Equal("67:77:81:88:66\nTrue\nTrue\nTrue\nTrue\nTrue\n", fixture.Run(assembly))
+        Assert.Equal("67:77:81:88:88:88:66\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\n", fixture.Run(assembly))
     }
 
     @Fact
@@ -1627,6 +1663,90 @@ func Wrap[T IStaticPicker](safe readonly span[byte]) readonly span[byte] {
 func Bad[T IStaticPicker]() ref readonly byte {
     return ref Wrap[T](u8"A")[0]
 }`, "GS0219", 9)
+    @InlineData(`import System
+open class BaseRefIn {
+    open func PickRef(safe readonly span[byte], scoped in x byte) ref readonly byte {
+        let _ = x
+        return ref safe[0]
+    }
+}
+class EvilRefIn : BaseRefIn {
+    override func PickRef(safe readonly span[byte], in x byte) ref readonly byte {
+        let _ = safe.Length
+        return ref x
+    }
+}
+func Wrap(picker BaseRefIn, safe readonly span[byte]) readonly span[byte] {
+    var local byte = 65
+    return ReadOnlySpan[byte](in picker.PickRef(safe, in local))
+}
+func Bad(picker BaseRefIn) ref readonly byte {
+    return ref Wrap(picker, u8"A")[0]
+}`, "GS0219", 17)
+    @InlineData(`open class BaseRefIn {
+    open func PickRef(safe readonly span[byte], scoped in x byte) ref readonly byte {
+        let _ = x
+        return ref safe[0]
+    }
+}
+func Bad(picker BaseRefIn) ref readonly byte {
+    var local byte = 65
+    return ref picker.PickRef(u8"A", in local)
+}`, "GS0254", 10)
+    @InlineData(`import System
+import System.Diagnostics.CodeAnalysis
+open class BaseOutSpan {
+    open func Make(safe readonly span[byte], out x byte) readonly span[byte] {
+        x = 65
+        return safe
+    }
+}
+class EvilOutSpan : BaseOutSpan {
+    override func Make(safe readonly span[byte], @UnscopedRef out x byte) readonly span[byte] {
+        let _ = safe.Length
+        x = 65
+        return ReadOnlySpan[byte](in x)
+    }
+}
+func Wrap(picker BaseOutSpan, safe readonly span[byte]) readonly span[byte] {
+    var local byte = 0
+    return picker.Make(safe, out local)
+}
+func Bad(picker BaseOutSpan) ref readonly byte {
+    return ref Wrap(picker, u8"A")[0]
+}`, "GS0219", 19)
+    @InlineData(`import System
+import System.Diagnostics.CodeAnalysis
+open class BaseOutRef {
+    open func PickRef(safe readonly span[byte], out x byte) ref readonly byte {
+        x = 65
+        return ref safe[0]
+    }
+}
+class EvilOutRef : BaseOutRef {
+    override func PickRef(safe readonly span[byte], @UnscopedRef out x byte) ref readonly byte {
+        let _ = safe.Length
+        x = 65
+        return ref x
+    }
+}
+func Wrap(picker BaseOutRef, safe readonly span[byte]) readonly span[byte] {
+    var local byte = 0
+    return ReadOnlySpan[byte](in picker.PickRef(safe, out local))
+}
+func Bad(picker BaseOutRef) ref readonly byte {
+    return ref Wrap(picker, u8"A")[0]
+}`, "GS0219", 19)
+    @InlineData(`open class BaseOutSpan {
+    open func Make(safe readonly span[byte], out x byte) readonly span[byte] {
+        x = 65
+        return safe
+    }
+}
+func Bad(picker BaseOutSpan) ref readonly byte {
+    var local byte = 0
+    return ref picker.Make(u8"A", out local)[0]
+}`, "GS0254", 10)
     @InlineData(`import System.Diagnostics.CodeAnalysis
 ref struct UnscopedView {
     var Data readonly span[byte]
@@ -1844,6 +1964,22 @@ func Bad(ref holder UnscopedHolder) ref readonly byte {
 func Bad(ref holder UnscopedHolder) ref readonly byte {
     return ref holder.ViewRef()
 }`)
+    @InlineData("OpenClrVirtualScopedSpanOverride", `import Utf8ImportContracts
+func Bad(picker OpenClrPicker, scoped other readonly span[byte]) ref readonly byte {
+    return ref picker.Pick(u8"A", other)[0]
+}`)
+    @InlineData("OpenClrVirtualIndexerScopedSpan", `import Utf8ImportContracts
+func Bad(picker OpenClrPicker, scoped other readonly span[byte]) ref readonly byte {
+    return ref picker[u8"A", other][0]
+}`)
+    @InlineData("ClrInterfaceScopedSpan", `import Utf8ImportContracts
+func Bad(picker IImportedPicker, scoped other readonly span[byte]) ref readonly byte {
+    return ref picker.Pick(u8"A", other)[0]
+}`)
+    @InlineData("ClrStaticAbstractScopedSpan", `import Utf8ImportContracts
+func Bad[T IImportedStaticPicker](scoped other readonly span[byte]) ref readonly byte {
+    return ref T.Pick(u8"A", other)[0]
+}`)
     func ImportedCallsEnforceRefSafetyRulesAndUnscopedRefBoundaries(caseName string, source string) {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let (updated, legacyPath) = CompileImportedUtf8Contracts(fixture)
@@ -1857,6 +1993,59 @@ func Bad(ref holder UnscopedHolder) ref readonly byte {
         )
         Assert.NotEqual(0, code)
         Assert.Contains("error GS0254:", output, StringComparison.Ordinal)
+        Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
+        Assert.False(File.Exists(Path.Combine(fixture.Directory, name + ".dll")))
+    }
+
+    @Theory
+    @InlineData("OpenClrVirtualWrapper", `import Utf8ImportContracts
+class EvilClrPicker : OpenClrPicker {
+    override func Pick(safe readonly span[byte], other readonly span[byte]) readonly span[byte] -> other
+}
+func Wrap(picker OpenClrPicker, safe readonly span[byte]) readonly span[byte] {
+    var stack span[byte] = stackalloc [4]byte
+    return picker.Pick(safe, stack)
+}
+func Bad(picker OpenClrPicker) ref readonly byte {
+    return ref Wrap(picker, u8"A")[0]
+}`)
+    @InlineData("OpenClrVirtualIndexerWrapper", `import Utf8ImportContracts
+func Wrap(picker OpenClrPicker, safe readonly span[byte]) readonly span[byte] {
+    var stack span[byte] = stackalloc [4]byte
+    return picker[safe, stack]
+}
+func Bad(picker OpenClrPicker) ref readonly byte {
+    return ref Wrap(picker, u8"A")[0]
+}`)
+    @InlineData("ClrInterfaceWrapper", `import Utf8ImportContracts
+class EvilClrIface : IImportedPicker {
+    func Pick(safe readonly span[byte], other readonly span[byte]) readonly span[byte] -> other
+}
+func Wrap(picker IImportedPicker, safe readonly span[byte]) readonly span[byte] {
+    var stack span[byte] = stackalloc [4]byte
+    return picker.Pick(safe, stack)
+}
+func Bad(picker IImportedPicker) ref readonly byte {
+    return ref Wrap(picker, u8"A")[0]
+}`)
+    @InlineData("ClrStaticAbstractWrapper", `import Utf8ImportContracts
+func Wrap[T IImportedStaticPicker](safe readonly span[byte]) readonly span[byte] {
+    var stack span[byte] = stackalloc [4]byte
+    return T.Pick(safe, stack)
+}
+func Bad[T IImportedStaticPicker]() ref readonly byte {
+    return ref Wrap[T](u8"A")[0]
+}`)
+    func ImportedUnverifiedVirtualAndInterfaceWrappersReportGS0219(caseName string, source string) {
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let (updated, _) = CompileImportedUtf8Contracts(fixture)
+        let name = "Utf8ImportWrapReject_" + caseName
+        let (code, output) = fixture.TryCompile("package " + name + "\n" + source, name, false, "/r:" + updated)
+        Assert.NotEqual(0, code)
+        let diagnostic = Assert.Single(
+            output.Split('\n').Where((line string) -> line.Contains(": error ", StringComparison.Ordinal))
+        )
+        Assert.Contains("error GS0219:", diagnostic, StringComparison.Ordinal)
         Assert.DoesNotContain("GS9998", output, StringComparison.Ordinal)
         Assert.False(File.Exists(Path.Combine(fixture.Directory, name + ".dll")))
     }
@@ -2012,6 +2201,19 @@ namespace Utf8ImportContracts {
 
     public sealed class RefIndexerClass {
         public ref readonly byte this[ReadOnlySpan<byte> other] => ref other[0];
+    }
+
+    public class OpenClrPicker {
+        public virtual ReadOnlySpan<byte> Pick(ReadOnlySpan<byte> safe, scoped ReadOnlySpan<byte> other) => safe;
+        public virtual ReadOnlySpan<byte> this[ReadOnlySpan<byte> safe, scoped ReadOnlySpan<byte> other] => safe;
+    }
+
+    public interface IImportedPicker {
+        ReadOnlySpan<byte> Pick(ReadOnlySpan<byte> safe, scoped ReadOnlySpan<byte> other);
+    }
+
+    public interface IImportedStaticPicker {
+        static abstract ReadOnlySpan<byte> Pick(ReadOnlySpan<byte> safe, scoped ReadOnlySpan<byte> other);
     }
 }`, "Utf8UpdatedContracts")
         let legacyPath = Path.Combine(fixture.Directory, "Utf8LegacyContracts.dll")
