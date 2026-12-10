@@ -3377,6 +3377,55 @@ func Main() {
         }
     }
 
+    @Fact
+    func StaticExtension_ParamsNullableArrayMismatch_PrunedAgainstCompetingOverload() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R34StaticExtParamsNullability6405 {
+    public sealed class Box<T> { }
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static int Map<R>(Func<int, R> f, params T[] items) => 0;
+            public static int Map<R>(Func<string, R> f, params object[] items) => 1;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r34-null-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R34StaticExtParamsNullability6405",
+                csSource
+            )
+            const gsSource = `import System
+import R34StaticExtParamsNullability6405
+
+func Main() {
+    let items []string? = []string?{"a", nil}
+    let a = Box[string].Map(s -> s.Length, items)
+}
+`
+            let (errors, _, _) = BindWithModel(
+                gsSource,
+                "issue6405_r34_static_ext_params_nullability.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(errors)
+        } finally {
+            try {
+                Directory.Delete(dir, true)
+            } catch (Exception) { }
+        }
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],

@@ -2495,22 +2495,8 @@ internal partial class ExpressionBinder {
                 paramsParameter.Position,
                 symTypeArgs
             )
-            if Conversion.Classify(argExpr.Type, expectedCarrier).IsImplicit ||
-                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argExpr.Type, expectedCarrier) {
-                return true
-            }
-            if expectedCarrier.StripToBareShape().ClrType is {} closedCarrierClr {
-                var resolvedArgClr Type? = GetEffectiveArgumentClrTypeForOverloadResolution(argExpr.Type)
-                if resolvedArgClr == nil && argExpr.Type != TypeSymbol.Null {
-                    MemberLookup.TryProjectErasedClrType(argExpr.Type, out resolvedArgClr)
-                }
-                return resolvedArgClr != nil && ClrOverloadResolution.ClassifyImplicit(
-                    closedCarrierClr,
-                    resolvedArgClr
-                ) !=
-                ClrOverloadResolution.ImplicitConversionKind.None
-            }
-            return false
+            return Conversion.Classify(argExpr.Type, expectedCarrier).IsImplicit ||
+                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argExpr.Type, expectedCarrier)
         }
         var argClr Type? = GetEffectiveArgumentClrTypeForOverloadResolution(argExpr.Type)
         if argClr == nil && argExpr.Type != TypeSymbol.Null {
