@@ -9539,6 +9539,83 @@ func Probe(both IParamsBoth37) {
         }
     }
 
+    /// Issue #6388 R38: constrained `SetOnlyTie37` prefers non-expanded `this[int, int = 7]` over
+    /// expanded `this[int, params int[]]`; bare `default`/`nil` on `this[params int[]?]` passes `null`
+    /// in normal form instead of packing `[0]`; and two expanded `params` indexers prefer more fixed
+    /// parameters (`this[object, params object[]]` over `this[params object[]]`) per C# §12.6.4.3.
+    @Fact
+    func Issue6388_R38_ConstrainedParamsTie_DefaultParamsNull_AndExpandedFixedTieBreak_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r38")
+        try {
+            const csharpSource = `#nullable enable
+using System;
+namespace ExtR38Polish
+{
+    public class SetOnlyTie38
+    {
+        public int LastTag = -1;
+        public int this[int i, int tag = 7] { set => LastTag = tag + i * 100; }
+        public int this[int i, params int[] rest] { set => LastTag = -999; }
+    }
+
+    public class ParamsDefault38
+    {
+        public string this[params int[]? xs] => xs == null ? "null" : "len:" + xs.Length + ":" + (xs.Length > 0 ? xs[0] : -1);
+    }
+
+    public class ExpandedFixedTie38
+    {
+        public string this[params object[] rest] => "all_params:" + rest.Length;
+        public string this[object first, params object[] rest] => "fixed_plus_params:" + rest.Length;
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR38Polish", csharpSource, nullable: true)
+            const okSrc = `package App6388R38
+import System
+import ExtR38Polish
+
+class SrcObj38 { }
+
+func WriteConstrained[T SetOnlyTie38](x T) {
+    x[1] = 7
+}
+
+func Main() {
+    // Item 1 (PRRT_kwDOCzQNb87Cm5a6): constrained write picks non-expanded this[int, int = 7] (107), not this[int, params int[]] (-999).
+    let so = SetOnlyTie38()
+    WriteConstrained(so)
+    Console.WriteLine("constrained_setonly:" + so.LastTag.ToString())
+
+    // Item 2 (6ee3a8fe #1): bare default and nil on this[params int[]?] pass null in normal form, not [0]; 2 defaults still pack [0, 0].
+    let pd = ParamsDefault38()
+    Console.WriteLine("params_default:" + pd[default] + ":" + pd[nil] + ":" + pd[default, default])
+
+    // Item 3 (6ee3a8fe #2): between two expanded params indexers, more fixed parameters wins (this[object, params object[]]).
+    let eft = ExpandedFixedTie38()
+    Console.WriteLine("expanded_fixed:" + eft[SrcObj38(), SrcObj38()])
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", okSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R38 polish test must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{
+                    "constrained_setonly:107",
+                    "params_default:null:null:len:2:0",
+                    "expanded_fixed:fixed_plus_params:1"
+                },
+                NonEmptyLines(output)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

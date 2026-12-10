@@ -2244,7 +2244,16 @@ internal partial class OverloadResolver {
                 }
             }
             data.Add(
-                UserCandidateRankData(cand, kinds, paramTypes, openParamTypes, isTailSlot, defaultsUsed, isVariadic)
+                UserCandidateRankData(
+                    cand,
+                    kinds,
+                    paramTypes,
+                    openParamTypes,
+                    isTailSlot,
+                    defaultsUsed,
+                    isVariadic,
+                    isExpanded: isVariadic && !bindsCarrierInNormalForm
+                )
             )
         }
         // Phase 2a: pairwise domination. A candidate survives when no other
@@ -2279,7 +2288,16 @@ internal partial class OverloadResolver {
         // dead code.
         Debug.Assert(survivors.Count > 0, "pairwise domination must leave at least one survivor")
         var pool = survivors
-        // Phase 2b: prefer the fewest defaulted parameters (an exact-arity
+        // Phase 2b: prefer non-expanded (normal-form) candidates over expanded
+        // variadic/`params` candidates before comparing omitted optional defaults,
+        // matching C# §12.6.4.3 and concrete CLR overload resolution (#6388).
+        if pool.Count > 1 {
+            let nonExpanded = pool.Where((w UserCandidateRankData) -> !w.IsExpanded).ToList()
+            if nonExpanded.Count > 0 && nonExpanded.Count < pool.Count {
+                pool = nonExpanded
+            }
+        }
+        // Phase 2c: prefer the fewest defaulted parameters (an exact-arity
         // overload beats one that relies on defaults).
         if pool.Count > 1 {
             let minDefaults = pool.Min((w UserCandidateRankData) -> w.DefaultsUsed)
@@ -2288,8 +2306,8 @@ internal partial class OverloadResolver {
                 pool = fewestDefaults
             }
         }
-        // Phase 2c: prefer a non-variadic candidate over a variadic one (per
-        // ADR §6.6 — the normal-form / non-expanded-params preference).
+        // Phase 2c2: prefer a non-variadic declaration over a variadic one
+        // when otherwise tied in normal form (ADR-0063 §6.6).
         if pool.Count > 1 {
             let nonVariadic = pool.Where((w UserCandidateRankData) -> !w.IsVariadic).ToList()
             if nonVariadic.Count > 0 && nonVariadic.Count < pool.Count {
@@ -2435,7 +2453,8 @@ internal partial class OverloadResolver {
             openParamTypes[]TypeSymbol,
             isTailSlot[]bool,
             defaultsUsed int32,
-            isVariadic bool
+            isVariadic bool,
+            isExpanded bool
         ) {
             Candidate = candidate
             Kinds = kinds
@@ -2444,6 +2463,7 @@ internal partial class OverloadResolver {
             IsTailSlot = isTailSlot
             DefaultsUsed = defaultsUsed
             IsVariadic = isVariadic
+            IsExpanded = isExpanded
         }
 
         prop Candidate FunctionSymbol {
@@ -2474,6 +2494,10 @@ internal partial class OverloadResolver {
         }
 
         prop IsVariadic bool {
+            get;
+        }
+
+        prop IsExpanded bool {
             get;
         }
     }

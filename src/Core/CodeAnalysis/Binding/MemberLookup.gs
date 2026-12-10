@@ -8744,7 +8744,11 @@ internal class MemberLookup {
             let candidateParameters = candidateProperty.GetIndexParameters()
             let otherParameters = otherProperty.GetIndexParameters()
             if candidateParameters.Length != otherParameters.Length {
-                return candidateParameters.Length < otherParameters.Length
+                return if candidateIsExpanded {
+                    candidateParameters.Length > otherParameters.Length
+                } else {
+                    candidateParameters.Length < otherParameters.Length
+                }
             }
             var hasBetterPassingMode = false
             for var i = 0; i < arguments.Length; i++ {
