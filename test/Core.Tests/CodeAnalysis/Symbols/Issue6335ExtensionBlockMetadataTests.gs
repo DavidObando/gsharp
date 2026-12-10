@@ -1362,6 +1362,180 @@ func Probe(
         }
     }
 
+    @Fact
+    func Issue6388_R31_LookupMembers_OpenArrayRank_NullableAndTupleStructure_InvariantContext_AndValueVariance() {
+        let dir = CreateWorkDir("issue6388-r31-meta")
+        try {
+            let cs = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR31Meta
+{
+    public interface IInvBox31<A> { }
+    public interface IProd31<out A> { }
+    public interface ICov31<out A, B> { }
+
+    public sealed class IntBox31 : IInvBox31<int> { }
+    public sealed class StrBox31 : IInvBox31<string> { }
+    public sealed class StrArrBox31 : IInvBox31<string[]> { }
+    public sealed class IntArr2DBox31 : IInvBox31<int[,]> { }
+    public sealed class NullableIntBox31 : IInvBox31<int?> { }
+    public sealed class BadTupleBox31 : IInvBox31<(int, int)> { }
+    public sealed class GoodTupleBox31 : IInvBox31<(string, int)> { }
+    public sealed class InvCovStrBox31 : IInvBox31<ICov31<string, int>> { }
+    public sealed class InvCovObjBox31 : IInvBox31<ICov31<object, int>> { }
+    public sealed class ProdCovStr31 : IProd31<ICov31<string, int>> { }
+
+    public struct StructImplBox31 : IInvBox31<int> { }
+    public sealed class ClassImplBox31 : IInvBox31<int> { }
+    public sealed class ProdStructBox31 : IProd31<StructImplBox31> { }
+    public sealed class ProdClassBox31 : IProd31<ClassImplBox31> { }
+
+    public static class Ext31
+    {
+        // Item 4a: IInvBox31<U[]>
+        extension<T, U>(T value) where T : IInvBox31<U[]>
+        {
+            public int this[U key, int t1] => 1;
+        }
+        // Item 4b: IInvBox31<U[,]>
+        extension<T, U>(T value) where T : IInvBox31<U[,]>
+        {
+            public int this[U key, int t1, int t2] => 2;
+        }
+        // Item 5a: IInvBox31<U?> where U : struct
+        extension<T, U>(T value) where T : IInvBox31<U?> where U : struct
+        {
+            public int this[U key, int t1, int t2, int t3] => 3;
+        }
+        // Item 5b: IInvBox31<(string, U)>
+        extension<T, U>(T value) where T : IInvBox31<(string, U)>
+        {
+            public int this[U key, int t1, int t2, int t3, int t4] => 4;
+        }
+        // Item 6a: invariant IInvBox31<ICov31<object, U>>
+        extension<T, U>(T value) where T : IInvBox31<ICov31<object, U>>
+        {
+            public int this[U key, int t1, int t2, int t3, int t4, int t5] => 5;
+        }
+        // Item 6b: covariant IProd31<ICov31<object, U>>
+        extension<T, U>(T value) where T : IProd31<ICov31<object, U>>
+        {
+            public int this[U key, int t1, int t2, int t3, int t4, int t5, int t6] => 6;
+        }
+        // Item 7: covariant IProd31<IInvBox31<U>> rejects value-type struct implementations
+        extension<T, U>(T value) where T : IProd31<IInvBox31<U>>
+        {
+            public int this[U key, int t1, int t2, int t3, int t4, int t5, int t6, int t7] => 7;
+        }
+    }
+}
+`
+            let asmPath = CompileCSharp15(dir, "ExtR31Meta", cs)
+            using let resolver = ReferenceResolver.WithReferences([]string{asmPath})
+            let gsSrc = `package main
+import System
+import ExtR31Meta
+
+class GsIntBox31 : IInvBox31[int32] { }
+class GsStrBox31 : IInvBox31[string] { }
+class GsStrArrBox31 : IInvBox31[[]string] { }
+class GsIntArr2DBox31 : IInvBox31[[,]int32] { }
+class GsNullableIntBox31 : IInvBox31[int32?] { }
+class GsBadTupleBox31 : IInvBox31[(int32, int32)] { }
+class GsGoodTupleBox31 : IInvBox31[(string, int32)] { }
+class GsInvCovStrBox31 : IInvBox31[ICov31[string, int32]] { }
+class GsInvCovObjBox31 : IInvBox31[ICov31[object, int32]] { }
+class GsProdCovStr31 : IProd31[ICov31[string, int32]] { }
+class GsProdStructBox31 : IProd31[StructImplBox31] { }
+class GsProdClassBox31 : IProd31[ClassImplBox31] { }
+
+func Probe(
+    gsInt GsIntBox31,
+    gsStr GsStrBox31,
+    gsStrArr GsStrArrBox31,
+    gsInt2D GsIntArr2DBox31,
+    gsNullInt GsNullableIntBox31,
+    gsBadTup GsBadTupleBox31,
+    gsGoodTup GsGoodTupleBox31,
+    gsInvCovStr GsInvCovStrBox31,
+    gsInvCovObj GsInvCovObjBox31,
+    gsProdCovStr GsProdCovStr31,
+    gsProdStruct GsProdStructBox31,
+    gsProdClass GsProdClassBox31
+) {
+    let _ = gsInt
+    let _ = gsStr
+    let _ = gsStrArr
+    let _ = gsInt2D
+    let _ = gsNullInt
+    let _ = gsBadTup
+    let _ = gsGoodTup
+    let _ = gsInvCovStr
+    let _ = gsInvCovObj
+    let _ = gsProdCovStr
+    let _ = gsProdStruct
+    let _ = gsProdClass
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta31.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = gsInt", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, extraInts int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == 1 + extraInts)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+            let ResolveSym = func (name string) TypeSymbol {
+                Assert.True(resolver.TryResolveType(name, out var t))
+                return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
+            }
+
+            // Item 4: open array U[] / U[,] rejects non-arrays and rank mismatches before deferring U (both source & CLR receivers).
+            Assert.Equal(0, LookupIdxCount(ParamType("gsInt"), 1))
+            Assert.Equal(0, LookupIdxCount(ParamType("gsStr"), 1))
+            Assert.Equal(1, LookupIdxCount(ParamType("gsStrArr"), 1))
+            Assert.Equal(0, LookupIdxCount(ParamType("gsStrArr"), 2))
+            Assert.Equal(1, LookupIdxCount(ParamType("gsInt2D"), 2))
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR31Meta.IntBox31"), 1))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR31Meta.StrArrBox31"), 1))
+
+            // Item 5: open Nullable<U> and ValueTuple<(string, U)> check outer shape and closed elements (both source & CLR receivers).
+            Assert.Equal(0, LookupIdxCount(ParamType("gsStr"), 3))
+            Assert.Equal(0, LookupIdxCount(ParamType("gsInt"), 3))
+            Assert.Equal(1, LookupIdxCount(ParamType("gsNullInt"), 3))
+            Assert.Equal(0, LookupIdxCount(ParamType("gsBadTup"), 4))
+            Assert.Equal(0, LookupIdxCount(ParamType("gsStr"), 4))
+            Assert.Equal(1, LookupIdxCount(ParamType("gsGoodTup"), 4))
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR31Meta.BadTupleBox31"), 4))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR31Meta.GoodTupleBox31"), 4))
+
+            // Item 6: invariant context blocks inner ICov31<string, int> -> ICov31<object, U>, covariant outer allows it.
+            Assert.Equal(0, LookupIdxCount(ParamType("gsInvCovStr"), 5))
+            Assert.Equal(1, LookupIdxCount(ParamType("gsInvCovObj"), 5))
+            Assert.Equal(1, LookupIdxCount(ParamType("gsProdCovStr"), 6))
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR31Meta.InvCovStrBox31"), 5))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR31Meta.ProdCovStr31"), 6))
+
+            // Item 7: covariant IProd31<IInvBox31<U>> rejects struct implementing IInvBox31<int>, accepts class.
+            Assert.Equal(0, LookupIdxCount(ParamType("gsProdStruct"), 7))
+            Assert.Equal(1, LookupIdxCount(ParamType("gsProdClass"), 7))
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR31Meta.ProdStructBox31"), 7))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR31Meta.ProdClassBox31"), 7))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

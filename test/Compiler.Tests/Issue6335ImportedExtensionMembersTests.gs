@@ -8142,6 +8142,112 @@ func Main() {
         }
     }
 
+    @Fact
+    func Issue6388_R31_NativeObjectOverCounted_OptionalTrailingCounted_AndClrBaseCountWithSourceIndexer_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r31-counted-precedence")
+        try {
+            let libSrc = `#nullable enable
+using System;
+namespace ExtR31Idx
+{
+    public class ClrCountBase31
+    {
+        public int Count => 3;
+    }
+    public static class Ext31
+    {
+        public static int IndexExtCalls;
+        extension<T>(T self) where T : class
+        {
+            public int this[Index i]
+            {
+                get { IndexExtCalls += 1; return -999; }
+                set { IndexExtCalls += 1; }
+            }
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR31Idx", libSrc, nullable: true)
+            let gsSrc = `package main
+import System
+import ExtR31Idx
+
+class NativeObjOverCounted31 {
+    public var ObjGets int32
+    public var ObjSets int32
+    public var Val int32 = 50
+    public prop Length int32 { get { return 3 } }
+    public prop this[i int32] int32 {
+        get { return -10 }
+        set { }
+    }
+    public prop this[k object] int32 {
+        get {
+            ObjGets += 1
+            return Val
+        }
+        set {
+            ObjSets += 1
+            Val = value
+        }
+    }
+}
+
+class OptionalTrailingCounted31 {
+    private let data[]int32 = []int32{1, 2, 3}
+    public prop Length int32 { get { return data.Length } }
+    public prop this[i int32, bias int32 = 100] int32 {
+        get { return data[i] + bias }
+        set { data[i] = value - bias }
+    }
+}
+
+class ClrBaseCountSrcIdx31 : ClrCountBase31 {
+    private let data[]int32 = []int32{7, 8, 9}
+    public prop this[i int32] int32 {
+        get { return data[i] }
+        set { data[i] = value }
+    }
+}
+
+func Main() {
+    let o = NativeObjOverCounted31()
+    let o1 = o[^1]
+    o[^1] = 60
+    o[^1] += 5
+    Console.WriteLine("obj:" + o1.ToString() + ":" + o.Val.ToString() + ":" + o.ObjGets.ToString() + ":" + o.ObjSets.ToString())
+
+    let opt = OptionalTrailingCounted31()
+    let p1 = opt[^1]
+    opt[^1] = 150
+    let p2 = opt[^1]
+    opt[^2] += 10
+    let p3 = opt[^2]
+    Console.WriteLine("opt:" + p1.ToString() + ":" + p2.ToString() + ":" + p3.ToString())
+
+    let cb = ClrBaseCountSrcIdx31()
+    let b1 = cb[^1]
+    cb[^1] = 19
+    let b2 = cb[^1]
+    cb[^2] += 4
+    let b3 = cb[^2]
+    Console.WriteLine("clrbase:" + b1.ToString() + ":" + b2.ToString() + ":" + b3.ToString() + ":" + Ext31.IndexExtCalls.ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", gsSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R31 counted precedence test must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"obj:50:65:2:2", "opt:103:150:112", "clrbase:9:19:12:0"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

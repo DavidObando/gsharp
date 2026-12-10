@@ -11001,7 +11001,8 @@ internal shared class ClrOverloadResolution {
         openTargetDef Type,
         openTargetParams[]Type,
         substitutedArgs[]Type,
-        expectedArgs ImmutableArray[TypeSymbol]
+        expectedArgs ImmutableArray[TypeSymbol],
+        invariantContext bool = false
     ) bool {
         let unwrapped = UnwrapNullableAndPlatformForProjection(candidateSymbol)
         let openFullName = openTargetDef.FullName
@@ -11033,7 +11034,7 @@ internal shared class ClrOverloadResolution {
         }
         if singleElement != nil {
             let matchesInterface = if isSzArray {
-                IsSzArrayGenericInterfaceName(openFullName)
+                !invariantContext && IsSzArrayGenericInterfaceName(openFullName)
             } else if unwrapped is SequenceTypeSymbol {
                 openFullName == "System.Collections.Generic.IEnumerable`1"
             } else if unwrapped is AsyncSequenceTypeSymbol {
@@ -11042,16 +11043,31 @@ internal shared class ClrOverloadResolution {
                 false
             }
             if substitutedArgs.Length == 1 && matchesInterface {
-                // Defer open element slots to exact final constraint validation.
-                if substitutedArgs[0].IsGenericParameter || substitutedArgs[0].ContainsGenericParameters {
+                if substitutedArgs[0].IsGenericParameter {
                     return true
                 }
-                if !expectedArgs.IsDefaultOrEmpty && expectedArgs.Length == 1 {
-                    let variance = if openTargetParams.Length > 0 {
-                        openTargetParams[0].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                let variance = if invariantContext {
+                    GenericParameterAttributes.None
+                } else if openTargetParams.Length > 0 {
+                    openTargetParams[0].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                } else {
+                    GenericParameterAttributes.None
+                }
+                if substitutedArgs[0].ContainsGenericParameters {
+                    let expectedNode TypeSymbol? = if !expectedArgs.IsDefaultOrEmpty && expectedArgs.Length == 1 {
+                        expectedArgs[0]
                     } else {
-                        GenericParameterAttributes.None
+                        default(TypeSymbol?)
                     }
+                    return MatchesOpenGenericOrArraySlot(
+                        singleElement,
+                        substitutedArgs[0],
+                        expectedNode,
+                        variance,
+                        invariantContext: invariantContext || variance == GenericParameterAttributes.None
+                    )
+                }
+                if !expectedArgs.IsDefaultOrEmpty && expectedArgs.Length == 1 {
                     return IsProjectedConstraintArgumentCompatible(singleElement, expectedArgs[0], variance)
                 }
                 return true
@@ -11108,12 +11124,13 @@ internal shared class ClrOverloadResolution {
                         var allMatch = true
                         for var k = 0; k < substitutedArgs.Length; k++ {
                             // Defer bare open type-parameter slots to exact final constraint validation;
-                            // for nested open generics (e.g. `IEnumerable<List<V>>` against `List<int>`),
-                            // check the nested outer generic shape recursively in covariant/invariant slots.
+                            // for nested open generics/arrays/tuples/nullables, check finite AST structure.
                             if substitutedArgs[k].IsGenericParameter {
                                 continue
                             }
-                            let variance = if k < openTargetParams.Length {
+                            let variance = if invariantContext {
+                                GenericParameterAttributes.None
+                            } else if k < openTargetParams.Length {
                                 openTargetParams[k].GenericParameterAttributes &
                                 GenericParameterAttributes.VarianceMask
                             } else {
@@ -11130,7 +11147,8 @@ internal shared class ClrOverloadResolution {
                                     actualArgs[k],
                                     substitutedArgs[k],
                                     expectedNodeSym,
-                                    variance
+                                    variance,
+                                    invariantContext: invariantContext || variance == GenericParameterAttributes.None
                                 ) {
                                     allMatch = false
                                     break
@@ -11153,6 +11171,9 @@ internal shared class ClrOverloadResolution {
                             return true
                         }
                     }
+                }
+                if invariantContext {
+                    continue
                 }
                 var children = Array.Empty[TypeSymbol]()
                 try {
@@ -11190,17 +11211,102 @@ internal shared class ClrOverloadResolution {
         return hasIncomplete
     }
 
+    private func IsKnownValueTypeForVariance(sym TypeSymbol) bool {
+        let stripped = PlatformTypeSymbol.StripTopLevel(sym)
+        if stripped is TypeParameterSymbol tp {
+            return TypeParameterHasValueTypeConstraint(tp)
+        }
+        return !GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(stripped)
+    }
+
+    private func FlattenClrValueTupleArgs(tupleClr Type) List[Type] {
+        let result = List[Type]()
+        var cur = tupleClr
+        while cur.IsGenericType &&
+            cur.GetGenericTypeDefinition().FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) ==
+        true {
+            let args = cur.GetGenericArguments()
+            if args.Length == 8 &&
+                args[7].IsGenericType &&
+                args[7]
+                .GetGenericTypeDefinition()
+                .FullName
+                ?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true {
+                for var i = 0; i < 7; i++ {
+                    result.Add(args[i])
+                }
+                cur = args[7]
+            } else {
+                for a in args {
+                    result.Add(a)
+                }
+                break
+            }
+        }
+        return result
+    }
+
+    private func FlattenSymbolicValueTupleElems(sym TypeSymbol?) List[TypeSymbol]? {
+        if sym == nil {
+            return nil
+        }
+        let stripped = PlatformTypeSymbol.StripTopLevel(sym)
+        if stripped is TupleTypeSymbol tupleSym {
+            let list = List[TypeSymbol](tupleSym.ElementTypes.Length)
+            for e in tupleSym.ElementTypes {
+                list.Add(e)
+            }
+            return list
+        }
+        if TryGetGenericOpenDefinition(stripped) is {} openDef && openDef.FullName?.StartsWith(
+            "System.ValueTuple`",
+            StringComparison.Ordinal
+        ) == true {
+            let result = List[TypeSymbol]()
+            var cur = stripped
+            while TryGetGenericOpenDefinition(cur) is {} curDef && curDef.FullName?.StartsWith(
+                "System.ValueTuple`",
+                StringComparison.Ordinal
+            ) == true {
+                let args = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(cur)
+                if args.IsDefaultOrEmpty {
+                    return nil
+                }
+                if args.Length == 8 &&
+                    TryGetGenericOpenDefinition(PlatformTypeSymbol.StripTopLevel(args[7])) is {} rDef &&
+                    rDef.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true {
+                    for var i = 0; i < 7; i++ {
+                        result.Add(args[i])
+                    }
+                    cur = PlatformTypeSymbol.StripTopLevel(args[7])
+                } else {
+                    for a in args {
+                        result.Add(a)
+                    }
+                    break
+                }
+            }
+            return result
+        }
+        return nil
+    }
+
     private func MatchesOpenGenericOrArraySlot(
         actualSym TypeSymbol,
         expectedOpenClr Type,
         expectedAnnotatedSym TypeSymbol?,
-        variance GenericParameterAttributes
+        variance GenericParameterAttributes,
+        invariantContext bool = false
     ) bool {
+        let varMask = if invariantContext {
+            GenericParameterAttributes.None
+        } else {
+            variance & GenericParameterAttributes.VarianceMask
+        }
         // Validate outer reference nullability on open generic/array nodes before descending into children (#6388).
         if expectedAnnotatedSym != nil && (expectedOpenClr.IsArray || !expectedOpenClr.IsValueType) {
             let actualNull = actualSym.ReferenceNullability
             let expectedNull = expectedAnnotatedSym.ReferenceNullability
-            let varMask = variance & GenericParameterAttributes.VarianceMask
             if varMask == GenericParameterAttributes.None {
                 if actualNull != expectedNull {
                     return false
@@ -11222,17 +11328,15 @@ internal shared class ClrOverloadResolution {
                 }
             }
         }
-        let varMask = variance & GenericParameterAttributes.VarianceMask
         if expectedOpenClr.IsArray {
             if varMask != GenericParameterAttributes.None &&
                 !(varMask == GenericParameterAttributes.Covariant && expectedOpenClr.IsSZArray) {
                 return true
             }
-            let expectedElem = expectedOpenClr.GetElementType()
-            if expectedElem == nil || expectedElem.IsGenericParameter {
-                return true
-            }
             let unwrapped = UnwrapNullableAndPlatformForProjection(actualSym)
+            if unwrapped is TypeParameterSymbol tpArr {
+                return !TypeParameterHasValueTypeConstraint(tpArr)
+            }
             var actualElem TypeSymbol? = nil
             if expectedOpenClr.IsSZArray {
                 actualElem = switch unwrapped {
@@ -11251,8 +11355,18 @@ internal shared class ClrOverloadResolution {
                 multiClr.GetArrayRank() == expectedOpenClr.GetArrayRank() && multiClr.GetElementType() is {} mElemClr {
                 actualElem = TypeSymbol.FromClrTypeWithoutNullability(mElemClr, NullabilityFreeReason.TypeStructure)
             }
+            // Reject non-arrays and rank mismatches BEFORE deferring an unbound element parameter `U` (#6388).
             if actualElem == nil {
                 return false
+            }
+            let expectedElem = expectedOpenClr.GetElementType()
+            if expectedElem == nil || expectedElem.IsGenericParameter {
+                return true
+            }
+            let elemVar = if invariantContext || varMask == GenericParameterAttributes.None {
+                GenericParameterAttributes.None
+            } else {
+                varMask
             }
             let expectedElemSym TypeSymbol? = if expectedAnnotatedSym?.GetElementPositions() is {Length: 1} elemPos {
                 elemPos[0]
@@ -11260,25 +11374,133 @@ internal shared class ClrOverloadResolution {
                 default(TypeSymbol?)
             }
             if expectedElem.ContainsGenericParameters {
-                return MatchesOpenGenericOrArraySlot(actualElem, expectedElem, expectedElemSym, varMask)
+                return MatchesOpenGenericOrArraySlot(
+                    actualElem,
+                    expectedElem,
+                    expectedElemSym,
+                    elemVar,
+                    invariantContext: invariantContext || elemVar == GenericParameterAttributes.None
+                )
             }
             if expectedElemSym != nil {
-                return IsProjectedConstraintArgumentCompatible(actualElem, expectedElemSym, varMask)
+                return IsProjectedConstraintArgumentCompatible(actualElem, expectedElemSym, elemVar)
             }
             if !IsErasedForDependentCheck(actualElem) && actualElem.ClrType is {} actualElemClr {
-                return MatchesClosedClrConstraintArgument(actualElemClr, expectedElem, varMask)
+                return MatchesClosedClrConstraintArgument(actualElemClr, expectedElem, elemVar)
             }
             return true
         }
         if expectedOpenClr.IsGenericType &&
             (varMask == GenericParameterAttributes.Covariant || varMask == GenericParameterAttributes.None) {
             let subDef = expectedOpenClr.GetGenericTypeDefinition()
-            // Preserve dedicated Nullable<T> / ValueTuple<...> symbol handling (e.g. NullableTypeSymbol / TupleTypeSymbol).
             let subFullName = subDef.FullName
-            if subFullName == "System.Nullable`1" || subFullName?.StartsWith(
-                "System.ValueTuple`",
-                StringComparison.Ordinal
-            ) == true {
+            // CLR variance conversions are strictly reference conversions: a value type (e.g. `struct S : IBox<int>`)
+            // never converts to a reference interface/class target (`IBox<U>`) through a variant slot (#6388).
+            if varMask == GenericParameterAttributes.Covariant &&
+                !subDef.IsValueType &&
+                IsKnownValueTypeForVariance(actualSym) {
+                return false
+            }
+            // Structural match for `Nullable<U>`: `actualSym` must be a value-type nullable `V?` (#6388).
+            if subFullName == "System.Nullable`1" {
+                let actualBare = PlatformTypeSymbol.StripTopLevel(actualSym)
+                if actualBare is TypeParameterSymbol tpNull {
+                    return !GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(tpNull) &&
+                        !TypeParameterHasValueTypeConstraint(tpNull)
+                }
+                let actualUnderlying TypeSymbol? = if actualBare is NullableTypeSymbol vNts &&
+                    NullableLifting.IsAnyValueTypeNullable(vNts) {
+                    vNts.UnderlyingType
+                } else if actualBare.ClrType is {} vClr && NullableLifting.IsValueTypeNullableClr(vClr) {
+                    TypeSymbol.FromClrTypeWithoutNullability(
+                        vClr.GetGenericArguments()[0],
+                        NullabilityFreeReason.TypeStructure
+                    )
+                } else {
+                    default(TypeSymbol?)
+                }
+                if actualUnderlying == nil {
+                    return false
+                }
+                let expectedInner = expectedOpenClr.GetGenericArguments()[0]
+                if expectedInner.IsGenericParameter {
+                    return true
+                }
+                let expectedInnerSym TypeSymbol? = if expectedAnnotatedSym != nil && PlatformTypeSymbol.StripTopLevel(
+                    expectedAnnotatedSym
+                ) is NullableTypeSymbol expNts &&
+                    NullableLifting.IsAnyValueTypeNullable(expNts) {
+                    expNts.UnderlyingType
+                } else {
+                    default(TypeSymbol?)
+                }
+                if expectedInner.ContainsGenericParameters {
+                    return MatchesOpenGenericOrArraySlot(
+                        actualUnderlying,
+                        expectedInner,
+                        expectedInnerSym,
+                        GenericParameterAttributes.None,
+                        invariantContext: true
+                    )
+                }
+                if expectedInnerSym != nil {
+                    return IsProjectedConstraintArgumentCompatible(
+                        actualUnderlying,
+                        expectedInnerSym,
+                        GenericParameterAttributes.None
+                    )
+                }
+                return true
+            }
+            // Structural match for `ValueTuple<...>`: must be a tuple of matching arity; validate closed elements (#6388).
+            if subFullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true {
+                let actualBare = PlatformTypeSymbol.StripTopLevel(actualSym)
+                if actualBare is TypeParameterSymbol tpTup {
+                    return !GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(tpTup)
+                }
+                let actualElems = FlattenSymbolicValueTupleElems(actualBare)
+                let expectedClrElems = FlattenClrValueTupleArgs(expectedOpenClr)
+                if actualElems == nil || actualElems.Count != expectedClrElems.Count {
+                    return false
+                }
+                let expectedSymElems = FlattenSymbolicValueTupleElems(expectedAnnotatedSym)
+                for var k = 0; k < expectedClrElems.Count; k++ {
+                    if expectedClrElems[k].IsGenericParameter {
+                        continue
+                    }
+                    let expSym TypeSymbol? = if expectedSymElems != nil && k < expectedSymElems.Count {
+                        expectedSymElems[k]
+                    } else {
+                        default(TypeSymbol?)
+                    }
+                    if expectedClrElems[k].ContainsGenericParameters {
+                        if !MatchesOpenGenericOrArraySlot(
+                            actualElems[k],
+                            expectedClrElems[k],
+                            expSym,
+                            GenericParameterAttributes.None,
+                            invariantContext: true
+                        ) {
+                            return false
+                        }
+                    } else if expSym != nil {
+                        if !IsProjectedConstraintArgumentCompatible(
+                            actualElems[k],
+                            expSym,
+                            GenericParameterAttributes.None
+                        ) {
+                            return false
+                        }
+                    } else if !IsErasedForDependentCheck(actualElems[k]) &&
+                        actualElems[k].ClrType is {} aClr &&
+                        !MatchesClosedClrConstraintArgument(
+                        aClr,
+                        expectedClrElems[k],
+                        GenericParameterAttributes.None
+                    ) {
+                        return false
+                    }
+                }
                 return true
             }
             if varMask == GenericParameterAttributes.None {
@@ -11302,7 +11524,8 @@ internal shared class ClrOverloadResolution {
                 subDef,
                 subDef.GetGenericArguments(),
                 expectedOpenClr.GetGenericArguments(),
-                subExpectedArgs
+                subExpectedArgs,
+                invariantContext: invariantContext || varMask == GenericParameterAttributes.None || subDef.IsValueType
             )
         }
         return true

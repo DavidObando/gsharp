@@ -364,21 +364,41 @@ internal partial class ExpressionBinder {
         indexer = nil
         substitution = nil
         view = nil
+        var bestRank = int32.MaxValue
         for candidate in GetVisibleUserIndexers(receiverType) {
-            if candidate.Indexer.Parameters.Length == 1 && ClrTypeUtilities.AreSame(
+            if candidate.Indexer.Parameters.Length >= 1 &&
+                AcceptsIndexArgumentCount(candidate.Indexer, 1) &&
+                ClrTypeUtilities.AreSame(
                 SubstituteIndexerType(candidate.Indexer.Parameters[0].Type, candidate.Substitution).ClrType,
                 parameterClrType
             ) {
-                if candidate.Indexer.Parameters[0].RefKind == RefKind.None {
-                    indexer = candidate.Indexer
-                    substitution = candidate.Substitution
-                    view = candidate.View
-                    return true
+                let refKind = candidate.Indexer.Parameters[0].RefKind
+                if refKind != RefKind.None && refKind != RefKind.In {
+                    continue
                 }
-                if indexer == nil && candidate.Indexer.Parameters[0].RefKind == RefKind.In {
+                let exactArity = candidate.Indexer.Parameters.Length == 1
+                let rank = (
+                    if exactArity {
+                        0
+                    } else {
+                        2
+                    }
+                ) +
+                    (
+                    if refKind == RefKind.None {
+                        0
+                    } else {
+                        1
+                    }
+                )
+                if rank < bestRank {
+                    bestRank = rank
                     indexer = candidate.Indexer
                     substitution = candidate.Substitution
                     view = candidate.View
+                    if rank == 0 {
+                        return true
+                    }
                 }
             }
         }

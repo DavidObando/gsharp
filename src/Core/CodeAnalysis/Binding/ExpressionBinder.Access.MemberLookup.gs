@@ -5175,6 +5175,7 @@ internal partial class ExpressionBinder {
                     i + 1
                 ),
                 targetLocation,
+                writtenArgumentCount: 1,
                 receiverTypeOverride: target.Type
             )
         }
@@ -5220,6 +5221,23 @@ internal partial class ExpressionBinder {
                 )
                 return BoundErrorExpression.WithFailedOperands(target, indexValue)
             }
+        }
+        // Issue #6388: probe applicable native indexers convertible from `System.Index` (e.g. `this[object]`)
+        // AFTER exact `this[Index]` checks (user + CLR) and BEFORE counted `Length`/`Count` + `this[int32]` shapes.
+        if !(target.Type is TypeParameterSymbol) &&
+            TryBindFallbackNativeOrExtensionIndexRead(
+            target,
+            indexValue,
+            indexSyntax,
+            targetLocation,
+            capturedReceiverAddress,
+            out var nativeIndexRead,
+            allowExtensions: false
+        ) {
+            return nativeIndexRead
+        }
+        if clrType != nil {
+            let allowProtectedConcrete = IsFamilyAccessibleClrMember(clrType, target)
             if TryFindCountedIntIndexer(
                 clrType,
                 out var lengthMember,
@@ -5271,6 +5289,7 @@ internal partial class ExpressionBinder {
                             i + 1
                         ),
                         targetLocation,
+                        writtenArgumentCount: 1,
                         receiverTypeOverride: srcRef.Type
                     )
                     if statements.Count == 0 {
@@ -5302,8 +5321,8 @@ internal partial class ExpressionBinder {
                 return BoundErrorExpression.WithFailedOperands(target, indexValue)
             }
         }
-        // Issue #6388: concrete source classes, structs, and interfaces with `Length`/`Count` + `this[int32]`
-        // take precedence over imported `this[Index]` extension indexers.
+        // Issue #6388: concrete source classes, structs, and interfaces with `Length`/`Count` (declared on source
+        // OR inherited from a CLR base) + `this[int32]` take precedence over imported `this[Index]` extension indexers.
         if (target.Type is StructSymbol or InterfaceSymbol) &&
             TryGetUserIndexerTaking(
             target.Type,
@@ -5321,11 +5340,11 @@ internal partial class ExpressionBinder {
                 srcClrList,
                 target,
                 out var srcUserCount,
-                out _,
+                out var srcClrCount,
                 out var srcCountAmbiguous,
                 out var srcCountAmbiguousName
             ) &&
-                srcUserCount != nil {
+                (srcUserCount != nil || srcClrCount != nil) {
                 let statements = ImmutableArray.CreateBuilder[BoundStatement]()
                 let nativeTarget = ResolveCapturedWritableNativeReceiver(target, capturedReceiverAddress)
                 let srcRef = CaptureCountedReceiver(
@@ -5333,14 +5352,28 @@ internal partial class ExpressionBinder {
                     statements,
                     alreadyCaptured: !object.ReferenceEquals(nativeTarget, target) || capturedReceiverAddress != nil
                 )
-                let lengthExpr = BoundUserInstanceCallExpression(
-                    nil,
-                    ViewIndexerReceiver(srcRef, srcUserCount.Owner, targetLocation),
-                    srcUserCount.Property.GetterSymbol!!,
-                    ImmutableArray[BoundExpression].Empty,
-                    TypeSymbol.Int32
-                )
-                ApplySubExpressionNarrowingEffects(indexSyntax ?? indexValue.Syntax ?? target.Syntax, lengthExpr)
+                var lengthExpr BoundExpression
+                if srcUserCount != nil {
+                    lengthExpr = BoundUserInstanceCallExpression(
+                        nil,
+                        ViewIndexerReceiver(srcRef, srcUserCount.Owner, targetLocation),
+                        srcUserCount.Property.GetterSymbol!!,
+                        ImmutableArray[BoundExpression].Empty,
+                        TypeSymbol.Int32
+                    )
+                    ApplySubExpressionNarrowingEffects(indexSyntax ?? indexValue.Syntax ?? target.Syntax, lengthExpr)
+                } else {
+                    if !TryBuildCountedReceiverLength(
+                        srcRef,
+                        srcClrCount!!.Member,
+                        targetLocation,
+                        indexSyntax ?? indexValue.Syntax ?? target.Syntax,
+                        out var clrLengthExpr
+                    ) {
+                        return BoundErrorExpression(nil)
+                    }
+                    lengthExpr = clrLengthExpr
+                }
                 let idx = BuildSystemIndexOffset(indexValue, lengthExpr, statements)
                 let userRead = BindUserIndexerRead(
                     ViewIndexerReceiver(srcRef, srcIntView, targetLocation),
@@ -5354,6 +5387,7 @@ internal partial class ExpressionBinder {
                         i + 1
                     ),
                     targetLocation,
+                    writtenArgumentCount: 1,
                     receiverTypeOverride: srcRef.Type
                 )
                 if statements.Count == 0 {
@@ -5474,7 +5508,7 @@ internal partial class ExpressionBinder {
                     nil,
                     userWriteTarget,
                     userIndexer.SetterSymbol!!,
-                    ImmutableArray.Create(convertedIndex, value)
+                    TrailingIndexerDefaults(userIndexer, 1, substitution).Insert(0, convertedIndex).Add(value)
                 )
             }
             if targetType is StructSymbol && userIndexer.GetterSymbol is {ReturnRefKind: RefKind.Ref} refGetter {
@@ -5502,7 +5536,7 @@ internal partial class ExpressionBinder {
                     nil,
                     userWriteTarget,
                     refGetter,
-                    ImmutableArray.Create(convertedIndex),
+                    TrailingIndexerDefaults(userIndexer, 1, substitution).Insert(0, convertedIndex),
                     refElementType
                 )
                 ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
@@ -5549,6 +5583,25 @@ internal partial class ExpressionBinder {
                     let _ = BindExpression(valueSyntax)
                 }
                 return BoundErrorExpression(indexSyntax)
+            } else if !(targetType is TypeParameterSymbol) &&
+                precomputedCountedOffset == nil &&
+                TryBindFallbackNativeOrExtensionIndexWrite(
+                variable,
+                target,
+                targetType,
+                hasNarrowedTarget,
+                indexSyntax,
+                indexValue,
+                bindValue,
+                valueSyntax,
+                boundValueOverride,
+                diagnosticLocation,
+                isReadOnlyReceiver,
+                capturedReceiverAddress,
+                out var nativeClrIndexWrite,
+                allowExtensions: false
+            ) {
+                return nativeClrIndexWrite
             } else if TryFindCountedIntIndexer(
                 clrType,
                 out var lengthMember,
@@ -5625,11 +5678,14 @@ internal partial class ExpressionBinder {
                         let result = LocalVariableSymbol(resultName, isReadOnly: true, intValueType)
                         $scope.TryDeclareVariable(result)
                         let resultRead = BoundVariableExpression(nil, result)
+                        let userIntIdx = userIntIndexer!!
                         let call = BoundUserInstanceCallExpression(
                             nil,
                             userTarget,
-                            userIntIndexer!!.SetterSymbol!!,
-                            ImmutableArray.Create(convertedOffset, resultRead)
+                            userIntIdx.SetterSymbol!!,
+                            TrailingIndexerDefaults(userIntIdx, 1, intSubstitution).Insert(0, convertedOffset).Add(
+                                resultRead
+                            )
                         )
                         statements.Add(BoundVariableDeclaration(nil, result, value))
                         statements.Add(BoundExpressionStatement(nil, call))
@@ -5654,7 +5710,7 @@ internal partial class ExpressionBinder {
                             nil,
                             userTarget,
                             refIntGetter,
-                            ImmutableArray.Create(convertedOffset),
+                            TrailingIndexerDefaults(userIntIndexer, 1, intSubstitution).Insert(0, convertedOffset),
                             refElementType
                         )
                         ApplySubExpressionNarrowingEffects(target.Syntax ?? indexSyntax, refGetCall)
@@ -5784,8 +5840,31 @@ internal partial class ExpressionBinder {
         ) {
             return constrainedSysIdxWrite
         }
-        // Issue #6388: concrete source classes, structs, and interfaces with `Length`/`Count` + `this[int32]`
-        // take precedence over imported `this[Index]` extension indexers for writes and compound assignments.
+        // Issue #6388: for pure source types (`clrType == nil`), probe applicable native indexers convertible from
+        // `System.Index` (e.g. `this[object]`) BEFORE counted `Length`/`Count` + `this[int32]` shapes.
+        if clrType == nil &&
+            !(targetType is TypeParameterSymbol) &&
+            precomputedCountedOffset == nil &&
+            TryBindFallbackNativeOrExtensionIndexWrite(
+            variable,
+            target,
+            targetType,
+            hasNarrowedTarget,
+            indexSyntax,
+            indexValue,
+            bindValue,
+            valueSyntax,
+            boundValueOverride,
+            diagnosticLocation,
+            isReadOnlyReceiver,
+            capturedReceiverAddress,
+            out var nativeSourceIndexWrite,
+            allowExtensions: false
+        ) {
+            return nativeSourceIndexWrite
+        }
+        // Issue #6388: concrete source classes, structs, and interfaces with `Length`/`Count` (declared on source
+        // OR inherited from a CLR base) + `this[int32]` take precedence over imported `this[Index]` extension indexers.
         if (targetType is StructSymbol or InterfaceSymbol) &&
             TryGetUserIndexerTaking(
             targetType,
@@ -5803,11 +5882,11 @@ internal partial class ExpressionBinder {
                 srcWriteClrList,
                 target,
                 out var srcWriteUserCount,
-                out _,
+                out var srcWriteClrCount,
                 out var srcWriteCountAmbiguous,
                 out var srcWriteCountAmbiguousName
             ) &&
-                srcWriteUserCount != nil {
+                (srcWriteUserCount != nil || srcWriteClrCount != nil) {
                 var offsetExpr BoundExpression
                 if precomputedCountedOffset != nil {
                     offsetExpr = if precomputedCountedOffset is BoundAddressOfExpression addrOffset {
@@ -5823,15 +5902,30 @@ internal partial class ExpressionBinder {
                         liveWriteTarget = target
                         useLiveWriteTarget = true
                     }
-                    let lengthExpr = BoundUserInstanceCallExpression(
-                        nil,
-                        ViewIndexerReceiver(liveWriteTarget, srcWriteUserCount.Owner, diagnosticLocation),
-                        srcWriteUserCount.Property.GetterSymbol!!,
-                        ImmutableArray[BoundExpression].Empty,
-                        TypeSymbol.Int32
-                    )
-                    if applyLengthEffects {
-                        ApplySubExpressionNarrowingEffects(indexSyntax, lengthExpr)
+                    var lengthExpr BoundExpression
+                    if srcWriteUserCount != nil {
+                        lengthExpr = BoundUserInstanceCallExpression(
+                            nil,
+                            ViewIndexerReceiver(liveWriteTarget, srcWriteUserCount.Owner, diagnosticLocation),
+                            srcWriteUserCount.Property.GetterSymbol!!,
+                            ImmutableArray[BoundExpression].Empty,
+                            TypeSymbol.Int32
+                        )
+                        if applyLengthEffects {
+                            ApplySubExpressionNarrowingEffects(indexSyntax, lengthExpr)
+                        }
+                    } else {
+                        if !TryBuildCountedReceiverLength(
+                            liveWriteTarget,
+                            srcWriteClrCount!!.Member,
+                            diagnosticLocation,
+                            indexSyntax,
+                            out var clrWriteLengthExpr,
+                            applyLengthEffects
+                        ) {
+                            return BoundErrorExpression(nil)
+                        }
+                        lengthExpr = clrWriteLengthExpr
                     }
                     offsetExpr = BuildSystemIndexOffset(indexValue, lengthExpr, statements)
                 }
@@ -5956,7 +6050,8 @@ internal partial class ExpressionBinder {
         indexSyntax SyntaxNode?,
         targetLocation TextLocation,
         capturedReceiverAddress BoundExpression?,
-        @NotNullWhen(true) out result BoundExpression?
+        @NotNullWhen(true) out result BoundExpression?,
+        allowExtensions bool = true
     ) bool {
         result = nil
         let indexLocation = indexSyntax?.Location ?? indexValue.Syntax?.Location ?? targetLocation
@@ -6057,18 +6152,22 @@ internal partial class ExpressionBinder {
                 if readArguments.IsDefault && readIndexer.Parameters.Length >= 1 {
                     let soleParam = readIndexer.Parameters[0]
                     let soleParamType = SubstituteIndexerType(soleParam.Type, readSubstitution)
-                    if !IsSingleUserIndexerArgumentApplicable(resolvedReadArguments[0], soleParam, soleParamType) &&
-                        TryBindImportedExtensionIndexerRead(
-                        target,
-                        ImmutableArray.Create(indexLocation),
-                        idxArgs,
-                        targetLocation,
-                        out var extReadFallback,
-                        out _,
-                        capturedReceiverAddress
-                    ) {
-                        result = extReadFallback
-                        return true
+                    if !IsSingleUserIndexerArgumentApplicable(resolvedReadArguments[0], soleParam, soleParamType) {
+                        if !allowExtensions {
+                            return false
+                        }
+                        if TryBindImportedExtensionIndexerRead(
+                            target,
+                            ImmutableArray.Create(indexLocation),
+                            idxArgs,
+                            targetLocation,
+                            out var extReadFallback,
+                            out _,
+                            capturedReceiverAddress
+                        ) {
+                            result = extReadFallback
+                            return true
+                        }
                     }
                 }
                 var effectiveTarget = nativeTarget
@@ -6199,6 +6298,9 @@ internal partial class ExpressionBinder {
             result = BoundErrorExpression.WithFailedOperands(target, indexValue)
             return true
         }
+        if !allowExtensions {
+            return false
+        }
         if TryReportMissingApplicableInstanceIndexer(indexLocation, target, target.Type.ClrType, 1) {
             result = BoundErrorExpression.WithFailedOperands(target, indexValue)
             return true
@@ -6239,7 +6341,8 @@ internal partial class ExpressionBinder {
         diagnosticLocation TextLocation,
         isReadOnlyReceiver bool,
         capturedReceiverAddress BoundExpression?,
-        @NotNullWhen(true) out result BoundExpression?
+        @NotNullWhen(true) out result BoundExpression?,
+        allowExtensions bool = true
     ) bool {
         result = nil
         let idxArgs = ImmutableArray.Create(indexValue)
@@ -6309,21 +6412,25 @@ internal partial class ExpressionBinder {
                         resolvedWriteArguments[0],
                         soleWriteParam,
                         soleWriteParamType
-                    ) &&
-                        TryBindImportedExtensionIndexerWrite(
-                        target,
-                        ImmutableArray.Create(indexSyntax.Location),
-                        idxArgs,
-                        valueSyntax,
-                        boundValueOverride,
-                        diagnosticLocation,
-                        isReadOnlyReceiver,
-                        capturedReceiverAddress,
-                        out var extWriteFallback,
-                        out _
                     ) {
-                        result = extWriteFallback
-                        return true
+                        if !allowExtensions {
+                            return false
+                        }
+                        if TryBindImportedExtensionIndexerWrite(
+                            target,
+                            ImmutableArray.Create(indexSyntax.Location),
+                            idxArgs,
+                            valueSyntax,
+                            boundValueOverride,
+                            diagnosticLocation,
+                            isReadOnlyReceiver,
+                            capturedReceiverAddress,
+                            out var extWriteFallback,
+                            out _
+                        ) {
+                            result = extWriteFallback
+                            return true
+                        }
                     }
                 }
                 let userIndexer = selectedIndexer
@@ -6608,6 +6715,9 @@ internal partial class ExpressionBinder {
             let _ = ReportClrIndexerResolutionFailure(clrIndexerOutcome, indexSyntax.Location, targetType.ClrType, 1)
             result = BoundErrorExpression(nil)
             return true
+        }
+        if !allowExtensions {
+            return false
         }
         if TryReportMissingApplicableInstanceIndexer(indexSyntax.Location, target, targetType.ClrType, 1) {
             if valueSyntax != nil {
@@ -9941,6 +10051,7 @@ internal partial class ExpressionBinder {
                     i + 1
                 ),
                 targetLocation,
+                writtenArgumentCount: 1,
                 receiverTypeOverride: target.Type
             )
         }
@@ -10377,6 +10488,7 @@ internal partial class ExpressionBinder {
                     i + 1
                 ),
                 targetLocation,
+                writtenArgumentCount: 1,
                 receiverTypeOverride: target.Type
             )
         }
