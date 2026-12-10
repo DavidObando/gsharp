@@ -731,6 +731,32 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("name: test-build-outputs-csharp", download_csharp.group(0))
         self.assertNotIn("test-build-outputs-csharp", runtime_async_block)
 
+    def test_cs2gs_corpus_jobs_install_dotnet_10_targeting_pack_alongside_global_json(self):
+        # #6449: MSBuildWorkspace loads the net10.0 cs2gs corpus without a NuGet restore.
+        # Jobs that run `cs2gs migrate` under .NET 11 must install the .NET 10.0.x SDK.
+        main_sdk = re.compile(
+            r"      - name: [^\n]+\n"
+            r"        uses: actions/setup-dotnet@v5\n"
+            r"        with:\n"
+            r"          global-json-file: global\.json\n"
+        )
+        net10_sdk = re.compile(
+            r"      - name: [^\n]+\n"
+            r"        uses: actions/setup-dotnet@v5\n"
+            r"        with:\n"
+            r"          dotnet-version: '10\.0\.x'\n"
+        )
+        for filename, job_name in (("build.yml", "cs2gs-corpus"), ("cs2gs-nightly.yml", "nightly")):
+            with self.subTest(workflow=filename, job=job_name):
+                block = job((ROOT / ".github/workflows" / filename).read_text(), job_name)
+                main_match = main_sdk.search(block)
+                net10_match = net10_sdk.search(block)
+                self.assertIsNotNone(main_match, f"{filename}:{job_name} must set up global.json SDK")
+                self.assertIsNotNone(net10_match, f"{filename}:{job_name} must install dotnet-version: '10.0.x'")
+                migrate_index = block.index("cs2gs.dll migrate")
+                self.assertLess(main_match.start(), net10_match.start())
+                self.assertLess(net10_match.start(), migrate_index)
+
 
 class RulesTests(unittest.TestCase):
     def test_apply_creates_main_protection_before_narrowing_the_old_ruleset(self):
