@@ -151,6 +151,14 @@ partial class CSharpToGSharpTranslator {
                 // rewrite here cannot change meaning.
                 return NonNullAssertionExpression(IdentifierExpression(recursiveGroup.NameOf(recursiveLocal)))
             }
+            // Issue #6053: a capture lowered to a shared `StrongBox[T]` cell
+            // accesses its single heap slot via `__cell_<name>.Value`.
+            if this.state.SharedCaptureCells.Count > 0 &&
+                !(identifier.Parent is ArgumentSyntax cellNameOfArg && IsNameOfArgument(cellNameOfArg)) &&
+                this.context.GetSymbolInfo(identifier).Symbol is {} cellSymbol &&
+                this.state.SharedCaptureCells.TryGetValue(cellSymbol, out var captureCell) {
+                return MemberAccessExpression(IdentifierExpression(captureCell.CellName), "Value")
+            }
             // A switch-expression property-pattern binding (`Circle { Radius: var r }`)
             // has no G# equivalent; references to the bound local are rewritten to a
             // member access on the arm's type-pattern designator (`circle.Radius`).
@@ -224,6 +232,9 @@ partial class CSharpToGSharpTranslator {
         }
 
         private func WritableSymbolStorage(symbol ISymbol) GExpression {
+            if this.state.SharedCaptureCells.TryGetValue(symbol, out var captureCell) {
+                return MemberAccessExpression(IdentifierExpression(captureCell.CellName), "Value")
+            }
             if this.state.PatternBindings.TryGetValue(symbol, out var replacement) {
                 return if replacement is NonNullAssertionExpression asserted {
                     asserted.Operand
@@ -15184,7 +15195,8 @@ partial class CSharpToGSharpTranslator {
             let symbol ISymbol? = this.context.GetSymbolInfo(expression).Symbol
             if !(expression is IdentifierNameSyntax) ||
                 !((symbol is ILocalSymbol || symbol is IParameterSymbol)) ||
-                this.IsPrimaryConstructorFieldRead(symbol!!, expression) {
+                this.IsPrimaryConstructorFieldRead(symbol!!, expression) ||
+                this.state.SharedCaptureCells.ContainsKey(symbol!!) {
                 return false
             }
             let declaration Microsoft
