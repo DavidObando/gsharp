@@ -1245,6 +1245,123 @@ func Probe(
         }
     }
 
+    @Fact
+    func Issue6388_R30_LookupMembers_UniqueInvariantClose_OpenArrayAndValueGenericChildren_OpenNodeNullability_AndFixedArrayCovariant() {
+        let dir = CreateWorkDir("issue6388-r30-meta")
+        try {
+            let cs = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR30Meta
+{
+    public interface IInvBox30<A> { }
+    public interface ICov30<out A, B> { }
+
+    public sealed class BadKvpBox30 : IInvBox30<KeyValuePair<int, int>> { }
+    public sealed class GoodKvpBox30 : IInvBox30<KeyValuePair<string, int>> { }
+    public sealed class BadKvpArrBox30 : IInvBox30<KeyValuePair<int, int>[]> { }
+    public sealed class GoodKvpArrBox30 : IInvBox30<KeyValuePair<string, int>[]> { }
+    public sealed class NonNullListBox30 : IInvBox30<List<string>> { }
+    public sealed class NullListBox30 : IInvBox30<List<string>?> { }
+
+    public static class Ext30
+    {
+        // Item 2: unique invariant projection T : IInvBox30<U> closes U for U : struct
+        extension<T, U>(T value) where T : IInvBox30<U> where U : struct
+        {
+            public int this[U key, int t1] => 1;
+        }
+        // Item 3a: closed child inside open value generic KeyValuePair<string, U>
+        extension<T, U>(T value) where T : IInvBox30<KeyValuePair<string, U>>
+        {
+            public int this[U key, int t1, int t2] => 2;
+        }
+        // Item 3b: closed child inside open array KeyValuePair<string, U>[]
+        extension<T, U>(T value) where T : IInvBox30<KeyValuePair<string, U>[]>
+        {
+            public int this[U key, int t1, int t2, int t3] => 3;
+        }
+        // Item 4: outer nullability on invariant open generic node IInvBox30<List<U>?>
+        extension<T, U>(T value) where T : IInvBox30<List<U>?>
+        {
+            public int this[U key, int t1, int t2, int t3, int t4] => 4;
+        }
+        // Item 5: fixed-array [2]string covariant conversion to object
+        extension<T, U>(T value) where T : ICov30<object, U>
+        {
+            public int this[U key, int t1, int t2, int t3, int t4, int t5] => 5;
+        }
+    }
+}
+`
+            let asmPath = CompileCSharp15(dir, "ExtR30Meta", cs)
+            using let resolver = ReferenceResolver.WithReferences([]string{asmPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR30Meta
+
+class BadBox30 : IInvBox30[string] { }
+class GoodBox30 : IInvBox30[int32] { }
+class MultiBox30 : IInvBox30[string], IInvBox30[int32] { }
+class FixedArrCov30 : ICov30[[2]string, int32] { }
+
+func Probe(
+    bad BadBox30,
+    good GoodBox30,
+    multi MultiBox30,
+    fixedCov FixedArrCov30
+) {
+    let _ = bad
+    let _ = good
+    let _ = multi
+    let _ = fixedCov
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta30.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = bad", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, extraInts int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == 1 + extraInts)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+            let ResolveSym = func (name string) TypeSymbol {
+                Assert.True(resolver.TryResolveType(name, out var t))
+                return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
+            }
+
+            // Item 2: unique invariant projection rejects BadBox30 : IInvBox30[string], accepts GoodBox30 & MultiBox30.
+            Assert.Equal(0, LookupIdxCount(ParamType("bad"), 1))
+            Assert.Equal(1, LookupIdxCount(ParamType("good"), 1))
+            Assert.Equal(1, LookupIdxCount(ParamType("multi"), 1))
+
+            // Item 3: closed descendants inside open value generic KeyValuePair<string, U> and open array KeyValuePair<string, U>[].
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR30Meta.BadKvpBox30"), 2))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR30Meta.GoodKvpBox30"), 2))
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR30Meta.BadKvpArrBox30"), 3))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR30Meta.GoodKvpArrBox30"), 3))
+
+            // Item 4: outer nullability on invariant open generic node rejects List<string> for List<U>?, accepts List<string>?.
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR30Meta.NonNullListBox30"), 4))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR30Meta.NullListBox30"), 4))
+
+            // Item 5: fixed-array [2]string satisfies covariant ICov30<object, U>.
+            Assert.Equal(1, LookupIdxCount(ParamType("fixedCov"), 5))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

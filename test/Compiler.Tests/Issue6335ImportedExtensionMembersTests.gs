@@ -8059,6 +8059,89 @@ func Main() {
         }
     }
 
+    @Fact
+    func Issue6388_R30_ConcreteSourceCountedIndexPrecedence_AndMultiNativeIndexerRangeWriteFallback_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r30-src-counted-and-range-write")
+        try {
+            let libSrc = `#nullable enable
+using System;
+namespace ExtR30Idx
+{
+    public static class Ext30
+    {
+        public static int LastRangeSum;
+        public static int IndexExtCalls;
+        extension<T>(T self) where T : class
+        {
+            public int this[Index i]
+            {
+                get { IndexExtCalls += 1; return -999; }
+                set { IndexExtCalls += 1; }
+            }
+            public int this[Range r]
+            {
+                get => r.Start.Value * 10 + r.End.Value;
+                set => LastRangeSum = r.Start.Value * 100 + r.End.Value * 10 + value;
+            }
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR30Idx", libSrc, nullable: true)
+            let gsSrc = `package main
+import System
+import ExtR30Idx
+
+class SrcCounted30 {
+    private let data[]int32 = []int32{10, 20, 30}
+    public prop Length int32 { get { return data.Length } }
+    public prop this[i int32] int32 {
+        get { return data[i] }
+        set { data[i] = value }
+    }
+}
+
+class MultiNative30 {
+    public prop this[i int32] int32 {
+        get { return i }
+        set { }
+    }
+    public prop this[s string] int32 {
+        get { return s.Length }
+        set { }
+    }
+}
+
+func Main() {
+    let c = SrcCounted30()
+    let r1 = c[^1]
+    c[^1] = 44
+    let r2 = c[^1]
+    c[^2] += 5
+    let r3 = c[^2]
+    Console.WriteLine("counted:" + r1.ToString() + ":" + r2.ToString() + ":" + r3.ToString() + ":" + Ext30.IndexExtCalls.ToString())
+
+    let m = MultiNative30()
+    m[1..3] = 7
+    Console.WriteLine("range:" + Ext30.LastRangeSum.ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", gsSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(
+                File.Exists(okExe),
+                "R30 concrete source counted & range write fallback test must compile:\n" + okLog
+            )
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"counted:30:44:25:0", "range:137"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()
