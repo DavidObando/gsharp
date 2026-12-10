@@ -4,6 +4,7 @@ package GSharp.Compiler.Tests
 
 import Gsharp.Values
 import System
+import System.Diagnostics
 import System.Reflection
 import System.Runtime
 import System.Runtime.CompilerServices
@@ -417,56 +418,49 @@ func Main() {
             smallNodeSlice,
             smallNodeSlice.AsReadOnly()
         )
-        RunDedicatedWorkers(
-            4,
-            (worker int32) -> {
-                let intCopyTarget = Slice[int64].FromArray([LargeLen]int64)
-                let nodeCopyTarget = Slice[StressNode].FromArray([LargeLen]StressNode)
-                if worker < 2 {
-                    for var iter = 0; iter < Iterations; iter++ {
-                        let useLarge = ((iter + worker) & 1) == 0
-                        if useLarge {
-                            box.IntSlice = largeIntSlice
-                            box.IntSliceArray[0] = largeIntSlice
-                            box.ReadOnlyIntSlice = largeIntSlice.AsReadOnly()
-                            box.AppendIntSlice = appendLargeSlice
-                            box.NodeSlice = largeNodeSlice
-                            box.NodeSliceArray[0] = largeNodeSlice
-                            box.ReadOnlyNodeSlice = largeNodeSlice.AsReadOnly()
-                        } else {
-                            box.IntSlice = smallIntSlice
-                            box.IntSliceArray[0] = smallIntSlice
-                            box.ReadOnlyIntSlice = smallIntSlice.AsReadOnly()
-                            box.AppendIntSlice = appendSmallSlice
-                            box.NodeSlice = smallNodeSlice
-                            box.NodeSliceArray[0] = smallNodeSlice
-                            box.ReadOnlyNodeSlice = smallNodeSlice.AsReadOnly()
-                        }
-                        if worker == 0 && (iter % 650) == 0 {
-                            TriggerLohAndGen2Compaction(iter)
-                        }
-                    }
+        let intCopyTargets = []Slice[int64]{
+            Slice[int64].FromArray([LargeLen]int64),
+            Slice[int64].FromArray([LargeLen]int64)
+        }
+        let nodeCopyTargets = []Slice[StressNode]{
+            Slice[StressNode].FromArray([LargeLen]StressNode),
+            Slice[StressNode].FromArray([LargeLen]StressNode)
+        }
+        RunOverlappingPublishReadStress(
+            writerCount: 2,
+            readerCount: 2,
+            minWriterIterations: Iterations,
+            readerIterations: Iterations,
+            (worker int32, iter int32) -> {
+                let useLarge = ((iter + worker) & 1) == 0
+                if useLarge {
+                    box.IntSlice = largeIntSlice
+                    box.IntSliceArray[0] = largeIntSlice
+                    box.ReadOnlyIntSlice = largeIntSlice.AsReadOnly()
+                    box.AppendIntSlice = appendLargeSlice
+                    box.NodeSlice = largeNodeSlice
+                    box.NodeSliceArray[0] = largeNodeSlice
+                    box.ReadOnlyNodeSlice = largeNodeSlice.AsReadOnly()
                 } else {
-                    for var iter = 0; iter < Iterations; iter++ {
-                        ExercisePotentiallyTornIntSlice(box.IntSlice, intCopyTarget, appendTag, allowAppended: false)
-                        ExercisePotentiallyTornIntSlice(
-                            box.IntSliceArray[0],
-                            intCopyTarget,
-                            appendTag,
-                            allowAppended: false
-                        )
-                        ExercisePotentiallyTornReadOnlyIntSlice(box.ReadOnlyIntSlice, intCopyTarget)
-                        ExercisePotentiallyTornIntAppend(box.AppendIntSlice, appendTag)
-                        ExercisePotentiallyTornNodeSlice(box.NodeSlice, nodeCopyTarget, smallNodes, largeNodes)
-                        ExercisePotentiallyTornNodeSlice(box.NodeSliceArray[0], nodeCopyTarget, smallNodes, largeNodes)
-                        ExercisePotentiallyTornReadOnlyNodeSlice(
-                            box.ReadOnlyNodeSlice,
-                            nodeCopyTarget,
-                            smallNodes,
-                            largeNodes
-                        )
-                    }
+                    box.IntSlice = smallIntSlice
+                    box.IntSliceArray[0] = smallIntSlice
+                    box.ReadOnlyIntSlice = smallIntSlice.AsReadOnly()
+                    box.AppendIntSlice = appendSmallSlice
+                    box.NodeSlice = smallNodeSlice
+                    box.NodeSliceArray[0] = smallNodeSlice
+                    box.ReadOnlyNodeSlice = smallNodeSlice.AsReadOnly()
                 }
+            },
+            (readerIndex int32) -> {
+                let intCopyTarget = intCopyTargets[readerIndex]
+                let nodeCopyTarget = nodeCopyTargets[readerIndex]
+                ExercisePotentiallyTornIntSlice(box.IntSlice, intCopyTarget, appendTag, allowAppended: false)
+                ExercisePotentiallyTornIntSlice(box.IntSliceArray[0], intCopyTarget, appendTag, allowAppended: false)
+                ExercisePotentiallyTornReadOnlyIntSlice(box.ReadOnlyIntSlice, intCopyTarget)
+                ExercisePotentiallyTornIntAppend(box.AppendIntSlice, appendTag)
+                ExercisePotentiallyTornNodeSlice(box.NodeSlice, nodeCopyTarget, smallNodes, largeNodes)
+                ExercisePotentiallyTornNodeSlice(box.NodeSliceArray[0], nodeCopyTarget, smallNodes, largeNodes)
+                ExercisePotentiallyTornReadOnlyNodeSlice(box.ReadOnlyNodeSlice, nodeCopyTarget, smallNodes, largeNodes)
             }
         )
         // Primary backing arrays must remain untouched (zero out-of-bounds or stray writes).
@@ -851,37 +845,26 @@ func Main() {
             )
         )
         let box = ByteStringTearingBox(smallBytes)
+        let copyDests = []Slice[uint8]{Slice[uint8].FromArray([512]uint8), Slice[uint8].FromArray([512]uint8)}
 
-        RunDedicatedWorkers(
-            4,
-            (worker int32) -> {
-                let copyDest = Slice[uint8].FromArray([512]uint8)
-                if worker < 2 {
-                    for var iter = 0; iter < Iterations; iter++ {
-                        let candidate = if ((iter + worker) & 1) == 0 {
-                            largeBytes
-                        } else {
-                            smallBytes
-                        }
-                        box.Shared = candidate
-                        box.SharedArray[0] = candidate
-                        if worker == 0 && (iter % 650) == 0 {
-                            TriggerLohAndGen2Compaction(iter)
-                        }
-                    }
+        RunOverlappingPublishReadStress(
+            writerCount: 2,
+            readerCount: 2,
+            minWriterIterations: Iterations,
+            readerIterations: Iterations,
+            (worker int32, iter int32) -> {
+                let candidate = if ((iter + worker) & 1) == 0 {
+                    largeBytes
                 } else {
-                    for var iter = 0; iter < Iterations; iter++ {
-                        ExercisePotentiallyTornByteString(box.Shared, smallBytes, largeBytes, needle, suffix, copyDest)
-                        ExercisePotentiallyTornByteString(
-                            box.SharedArray[0],
-                            smallBytes,
-                            largeBytes,
-                            needle,
-                            suffix,
-                            copyDest
-                        )
-                    }
+                    smallBytes
                 }
+                box.Shared = candidate
+                box.SharedArray[0] = candidate
+            },
+            (readerIndex int32) -> {
+                let copyDest = copyDests[readerIndex]
+                ExercisePotentiallyTornByteString(box.Shared, smallBytes, largeBytes, needle, suffix, copyDest)
+                ExercisePotentiallyTornByteString(box.SharedArray[0], smallBytes, largeBytes, needle, suffix, copyDest)
             }
         )
         Assert.Equal("AB", smallBytes.DecodeUtf8(Utf8Decoding.Strict))
@@ -927,38 +910,33 @@ func Main() {
             () -> AssertMatchingNodeTarget(nodeTargets[0]!!, nodeExpected[1], nodeKeys, nodeExpected)
         )
         let box = ManagedRefSwapBox(intTargets[0]!!, roIntTargets[0]!!, nodeTargets[0]!!, roNodeTargets[0]!!)
-        RunDedicatedWorkers(
-            4,
-            (worker int32) -> {
-                if worker < 2 {
-                    for var iter = 0; iter < Iterations; iter++ {
-                        let idx = (iter + worker) % TargetCount
-                        box.IntRef = intTargets[idx]!!
-                        box.IntRefArray[0] = intTargets[idx]!!
-                        box.ReadOnlyIntRef = roIntTargets[idx]!!
-                        box.NodeRef = nodeTargets[idx]!!
-                        box.NodeRefArray[0] = nodeTargets[idx]!!
-                        box.ReadOnlyNodeRef = roNodeTargets[idx]!!
-                        if worker == 0 && (iter % 750) == 0 {
-                            TriggerLohAndGen2Compaction(iter)
-                        }
-                    }
-                } else {
-                    for var iter = 0; iter < Iterations; iter++ {
-                        let mInt = box.IntRef
-                        AssertMatchingIntTarget(mInt, mInt.Borrow(), intKeys, intExpected)
-                        let mIntArr = box.IntRefArray[0]
-                        AssertMatchingIntTarget(mIntArr, mIntArr.Borrow(), intKeys, intExpected)
-                        let roInt = box.ReadOnlyIntRef
-                        AssertMatchingIntTarget(roInt, roInt.Borrow(), intKeys, intExpected)
-                        let mNode = box.NodeRef
-                        AssertMatchingNodeTarget(mNode, mNode.Borrow(), nodeKeys, nodeExpected)
-                        let mNodeArr = box.NodeRefArray[0]
-                        AssertMatchingNodeTarget(mNodeArr, mNodeArr.Borrow(), nodeKeys, nodeExpected)
-                        let roNode = box.ReadOnlyNodeRef
-                        AssertMatchingNodeTarget(roNode, roNode.Borrow(), nodeKeys, nodeExpected)
-                    }
-                }
+        RunOverlappingPublishReadStress(
+            writerCount: 2,
+            readerCount: 2,
+            minWriterIterations: Iterations,
+            readerIterations: Iterations,
+            (worker int32, iter int32) -> {
+                let idx = (iter + worker) % TargetCount
+                box.IntRef = intTargets[idx]!!
+                box.IntRefArray[0] = intTargets[idx]!!
+                box.ReadOnlyIntRef = roIntTargets[idx]!!
+                box.NodeRef = nodeTargets[idx]!!
+                box.NodeRefArray[0] = nodeTargets[idx]!!
+                box.ReadOnlyNodeRef = roNodeTargets[idx]!!
+            },
+            (_ int32) -> {
+                let mInt = box.IntRef
+                AssertMatchingIntTarget(mInt, mInt.Borrow(), intKeys, intExpected)
+                let mIntArr = box.IntRefArray[0]
+                AssertMatchingIntTarget(mIntArr, mIntArr.Borrow(), intKeys, intExpected)
+                let roInt = box.ReadOnlyIntRef
+                AssertMatchingIntTarget(roInt, roInt.Borrow(), intKeys, intExpected)
+                let mNode = box.NodeRef
+                AssertMatchingNodeTarget(mNode, mNode.Borrow(), nodeKeys, nodeExpected)
+                let mNodeArr = box.NodeRefArray[0]
+                AssertMatchingNodeTarget(mNodeArr, mNodeArr.Borrow(), nodeKeys, nodeExpected)
+                let roNode = box.ReadOnlyNodeRef
+                AssertMatchingNodeTarget(roNode, roNode.Borrow(), nodeKeys, nodeExpected)
             }
         )
     }
@@ -1026,7 +1004,9 @@ async func SuspendAcrossCompactions(
     text bytestring
 ) int64 {
     let beforeKey = handle.GetLocation()
-    let closure = () -> *roHandle + view[0] + int64(text[0])
+    let localSlice = view[0..2]
+    let localBytes = text[0..2]
+    let closure = () -> *roHandle + localSlice[0] + int64(localBytes[0])
     let beforeSum = closure()
     await Task.Yield()
     ForceCompaction()
@@ -1695,6 +1675,83 @@ func Main() {
             return data
         }
 
+        private func RunOverlappingPublishReadStress(
+            writerCount int32,
+            readerCount int32,
+            minWriterIterations int32,
+            readerIterations int32,
+            publish(int32, int32) -> void,
+            read(int32) -> void
+        ) {
+            let state = OverlapCoordinator(writerCount, readerCount)
+            using let writersReady = CountdownEvent(writerCount)
+            RunDedicatedWorkers(
+                writerCount + readerCount,
+                (worker int32) -> {
+                    if worker < writerCount {
+                        Interlocked.Increment(ref state.ActiveWriters)
+                        writersReady.Signal()
+                        try {
+                            let deadline = Stopwatch.StartNew()
+                            var iter = 0
+                            var compactions = 0
+                            while (Volatile.Read(in state.RemainingReaders) > 0 || iter < minWriterIterations) &&
+                                deadline.Elapsed < TimeSpan.FromSeconds(15) {
+                                publish(worker, iter)
+                                Volatile.Write(ref state.WriterPublishes[worker], int64(iter + 1))
+                                if worker == 0 && compactions < 4 && (iter % 650) == 0 {
+                                    compactions++
+                                    TriggerLohAndGen2Compaction(iter)
+                                }
+                                iter++
+                                if iter >= 200000 && Volatile.Read(in state.RemainingReaders) > 0 {
+                                    Thread.Yield()
+                                }
+                            }
+                        } finally {
+                            Interlocked.Decrement(ref state.ActiveWriters)
+                        }
+                    } else {
+                        let readerIndex = worker - writerCount
+                        try {
+                            if !writersReady.Wait(TimeSpan.FromSeconds(15)) {
+                                throw TimeoutException("Timed out waiting for stress writers to start publishing.")
+                            }
+                            let startPublishes = state.ReadTotalPublishes()
+                            var localOverlapReads = 0
+                            for var iter = 0; iter < readerIterations; iter++ {
+                                let activeBefore = Volatile.Read(in state.ActiveWriters)
+                                read(readerIndex)
+                                let activeAfter = Volatile.Read(in state.ActiveWriters)
+                                if activeBefore > 0 && activeAfter > 0 {
+                                    localOverlapReads++
+                                }
+                            }
+                            let endPublishes = state.ReadTotalPublishes()
+                            Interlocked.Add(ref state.ReadsDuringPublish, localOverlapReads)
+                            if endPublishes > startPublishes {
+                                Interlocked.Increment(ref state.ReadersSeeingProgress)
+                            }
+                        } finally {
+                            Interlocked.Decrement(ref state.RemainingReaders)
+                        }
+                    }
+                }
+            )
+            Assert.True(
+                state.ReadTotalPublishes() >= int64(writerCount) * int64(minWriterIterations),
+                "Writers did not complete minimum publication iterations."
+            )
+            Assert.True(
+                Volatile.Read(in state.ReadsDuringPublish) > 0,
+                "Readers observed zero iterations while writers were actively publishing."
+            )
+            Assert.True(
+                Volatile.Read(in state.ReadersSeeingProgress) > 0,
+                "Writers made no publication progress while readers were sampling shared slots."
+            )
+        }
+
         private func RunDedicatedWorkers(workerCount int32, body(int32) -> void) {
             using let barrier = Barrier(workerCount)
             let threads = [workerCount]Thread
@@ -1866,5 +1923,26 @@ internal sealed class ManagedRefSwapBox {
         ReadOnlyNodeRef = readOnlyNodeRef
         IntRefArray = []managed[int64]{intRef}
         NodeRefArray = []managed[StressNode]{nodeRef}
+    }
+}
+
+internal sealed class OverlapCoordinator {
+    var ActiveWriters int32
+    var RemainingReaders int32
+    var ReadsDuringPublish int32
+    var ReadersSeeingProgress int32
+    let WriterPublishes[]int64
+
+    init(writerCount int32, readerCount int32) {
+        RemainingReaders = readerCount
+        WriterPublishes = [writerCount]int64
+    }
+
+    func ReadTotalPublishes() int64 {
+        var total = 0L
+        for var i = 0; i < WriterPublishes.Length; i++ {
+            total += Volatile.Read(in WriterPublishes[i])
+        }
+        return total
     }
 }
