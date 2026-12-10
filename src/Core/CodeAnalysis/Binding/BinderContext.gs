@@ -69,6 +69,10 @@ internal class BinderContext {
     /// `out` argument receivers. Mutated in place by callers.
     var OutDiscardCounter int32
 
+    /// Existing top-level global variables keyed by declaring identifier token for on-demand
+    /// SemanticModel rebinding of reused top-level statements (#6178).
+    internal var PreexistingTopLevelGlobals Dictionary[SyntaxNode, VariableSymbol]?
+
     /// ADR-0122 / issue #1014. Nesting depth of the current `unsafe`
     /// context. Greater than zero inside an `unsafe func`, the body of an
     /// `unsafe class` / `unsafe struct`, or an `unsafe { … }`

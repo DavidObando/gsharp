@@ -1879,6 +1879,19 @@ open class Compilation : IDisposable {
                 prefixTree,
                 allowPartialInPlaceRepoint: true
             )
+            if successor.ReusedGlobalScope != nil &&
+                previous.SyntaxTree.Prefix is {} prevPrefixCut &&
+                prevPrefixCut.HasAnyRecordedFacts {
+                let prevScan = SyntaxTreeDeclarationScan.Get(previous.SyntaxTree)
+                let newScan = SyntaxTreeDeclarationScan.Get(prefixTree)
+                prefixCut.CopyNonBodyRecordsFrom(
+                    prevPrefixCut,
+                    previous.SyntaxTree,
+                    prefixTree,
+                    prevScan.OuterBodySpans,
+                    newScan.OuterBodySpans
+                )
+            }
             if successor.isBodyOnlyReuse && successor.ReusedGlobalScope is {} reusedScope && prevProgram != nil {
                 if Binder.ComputeDirtyPrefixMembers(
                     reusedScope,
@@ -2680,7 +2693,7 @@ open class Compilation : IDisposable {
         using let overlayScope = EnterSymbolOverlay()
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
         let program = BoundProgram
-        if !Binder.HasStaleTreeBodiesForEmit(program) {
+        if !Binder.HasStaleTreeBodiesForEmit(GlobalScope, program, SyntaxTrees) {
             return nil
         }
         let fresh = CreateSuccessor(SyntaxTrees, shareBodyCache: false)

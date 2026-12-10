@@ -8218,6 +8218,7 @@ partial class Binder {
                 }
             }
             let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+            var topLevelCallEffects CallEffectDependencySnapshot? = nil
             if synthesizedEntryPoint != nil {
                 // Bind TLS through a function-scoped Binder. Its RootScope's
                 // parent is `binder.scope`, so all globally-declared imports /
@@ -8225,6 +8226,12 @@ partial class Binder {
                 // RootScope owns the `args` parameter declaration.
                 let tlsBinder = Binder(binder.$scope, synthesizedEntryPoint)
                 tlsBinder.binderCtx.IsLibrary = isLibrary
+                let tlsServices = binder.$scope.GetBindingServices()
+                let prevRecorder = tlsServices.CallEffectQueryRecorder
+                let prevConsumer = tlsServices.CurrentCallEffectConsumer
+                let tlsCallEffectRecorder = CallEffectQueryRecorder()
+                tlsServices.CallEffectQueryRecorder = tlsCallEffectRecorder
+                tlsServices.CurrentCallEffectConsumer = synthesizedEntryPoint
                 var previousPackage string? = nil
                 var previousTree SyntaxTree? = nil
                 var contextSet = false
@@ -8264,10 +8271,15 @@ partial class Binder {
                         )
                     )
                 } finally {
+                    tlsServices.CallEffectQueryRecorder = prevRecorder
+                    tlsServices.CurrentCallEffectConsumer = prevConsumer
                     if contextSet {
                         binder.$scope.SetCurrentDeclaringPackage(previousPackage)
                         binder.$scope.SetCurrentReferencingSyntaxTree(previousTree)
                     }
+                }
+                if !tlsCallEffectRecorder.IsEmpty {
+                    topLevelCallEffects = tlsCallEffectRecorder.ToSnapshot()
                 }
                 // Issue #1884: all TLS global statements share the synthesized
                 // entry point's label namespace, so undefined `goto` targets are
@@ -8434,6 +8446,7 @@ partial class Binder {
             // in a method body must unify to the SAME synthesized delegate.
             result.RefDelegateCache = binder.$scope.GetSynthesizedRefDelegateCache()
             result.AnonymousTypeCache = binder.$scope.GetAnonymousTypeCache()
+            result.TopLevelCallEffects = topLevelCallEffects
             // Issue #1929/#1953: collect producer-declared friend assemblies
             // (`@assembly:InternalsVisibleTo("...")`) so the emitter can write
             // real InternalsVisibleToAttribute rows. Diagnostics for malformed
@@ -8479,7 +8492,8 @@ partial class Binder {
                     LatestRichAnonymousObjectPlans = result.LatestRichAnonymousObjectPlans,
                     StructuralAdapters = result.StructuralAdapters,
                     RefDelegateCache = result.RefDelegateCache,
-                    AnonymousTypeCache = result.AnonymousTypeCache
+                    AnonymousTypeCache = result.AnonymousTypeCache,
+                    TopLevelCallEffects = result.TopLevelCallEffects
                 }
             }
             AttachPriorCellImports(binder.$scope, result)
@@ -9301,6 +9315,11 @@ partial class Binder {
             }
             let topLevelDiagStart = diagnostics.Count
             let unloweredTopLevel = BoundBlockStatement(nil, globalScope.Statements)
+            let topLevelRelocator = if bodyOptions.IsFork {
+                SymbolMemberOverlayContext.Active?.TopLevelDiagnosticRelocator
+            } else {
+                default(((Diagnostic) -> Diagnostic?)?)
+            }
             let topLevelFeatureDiagnostics = DiagnosticBag()
             CompilerFeatureRequiredAnalyzer.AnalyzeStatement(
                 unloweredTopLevel,
@@ -9308,7 +9327,13 @@ partial class Binder {
                 diagnostics,
                 topLevelFeatureDiagnostics
             )
-            diagnostics.AddRange(topLevelFeatureDiagnostics.ToImmutableArray())
+            if topLevelRelocator != nil {
+                diagnostics.AddRange(
+                    topLevelFeatureDiagnostics.Select((d Diagnostic) -> topLevelRelocator.Invoke(d) ?? d)
+                )
+            } else {
+                diagnostics.AddRange(topLevelFeatureDiagnostics.ToImmutableArray())
+            }
             var statement = Lowerer.Lower(unloweredTopLevel)
             let topLevelEscapeDiagnostics = DiagnosticBag()
             StatementBinder.ValidateByRefLikeEscapes(
@@ -9316,7 +9341,13 @@ partial class Binder {
                 globalScope.EntryPoint,
                 topLevelEscapeDiagnostics
             )
-            diagnostics.AddRange(topLevelEscapeDiagnostics.ToImmutableArray())
+            if topLevelRelocator != nil {
+                diagnostics.AddRange(
+                    topLevelEscapeDiagnostics.Select((d Diagnostic) -> topLevelRelocator.Invoke(d) ?? d)
+                )
+            } else {
+                diagnostics.AddRange(topLevelEscapeDiagnostics.ToImmutableArray())
+            }
             let recordedTopLevelDiags = sliceDiags(topLevelDiagStart)
             // If the entry point is the synthesized top-level function, its body is
             // the lowered top-level statements block. Register it under EntryPoint so

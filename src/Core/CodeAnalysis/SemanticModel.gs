@@ -266,12 +266,15 @@ partial class SemanticModel {
         let initial = index.Value
         let initialReused = initial.ReusedBodies
         let initialStaticInits = initial.ReusedStaticInits
+        let initialTopLevel = initial.HasReusedTopLevelStatements
         if (initialReused == nil || initialReused.IsEmpty) &&
-            (initialStaticInits == nil || initialStaticInits.IsEmpty) {
+            (initialStaticInits == nil || initialStaticInits.IsEmpty) &&
+            !initialTopLevel {
             return false
         }
         var targetSyntax SyntaxNode? = nil
         var isStaticInit = false
+        var isTopLevel = false
         if initialReused != nil {
             for pair in initialReused {
                 let bodySpan = pair.Key.Span
@@ -291,7 +294,18 @@ partial class SemanticModel {
                 }
             }
         }
-        if targetSyntax == nil {
+        if targetSyntax == nil && initialTopLevel {
+            for member in syntaxTree.Root.Members {
+                if member is GlobalStatementSyntax global {
+                    let gSpan = global.Span
+                    if gSpan.Start <= span.Start && span.End <= gSpan.End {
+                        isTopLevel = true
+                        break
+                    }
+                }
+            }
+        }
+        if targetSyntax == nil && !isTopLevel {
             return false
         }
         let program = compilation.GetBoundProgram(cancellationToken)
@@ -302,16 +316,20 @@ partial class SemanticModel {
                 let current = index.Get(cancellationToken)
                 var targetMember FunctionSymbol? = nil
                 var targetStruct StructSymbol? = nil
-                if isStaticInit {
+                if isTopLevel {
+                    if !current.HasReusedTopLevelStatements {
+                        return true
+                    }
+                } else if isStaticInit {
                     if current.ReusedStaticInits is not{} currentStaticInits || !currentStaticInits.TryGetValue(
-                        targetSyntax,
+                        targetSyntax!!,
                         out targetStruct
                     ) {
                         return true
                     }
                 } else {
                     if current.ReusedBodies is not{} currentReused || !currentReused.TryGetValue(
-                        targetSyntax,
+                        targetSyntax!!,
                         out targetMember
                     ) {
                         return true
@@ -367,7 +385,19 @@ partial class SemanticModel {
                     nextFailed
                 )
                 var reboundAny = false
-                if isStaticInit {
+                if isTopLevel {
+                    if Binder.BindTopLevelStatementsForSemanticModel(
+                        globalScope,
+                        compilation.References,
+                        program,
+                        syntaxTree,
+                        compilation.IsLibrary,
+                        compilation.Submission?.DefaultPackageName ?? "Default"
+                    ) is {} reboundTopLevel {
+                        walker.Visit(reboundTopLevel)
+                        reboundAny = true
+                    }
+                } else if isStaticInit {
                     let stmts = Binder.BindStaticInitializersForSemanticModel(
                         globalScope,
                         compilation.References,
@@ -404,8 +434,8 @@ partial class SemanticModel {
                     SemanticModel.RecordSymbolTypeClauses(nextDeclared, syntaxTree, nextTypeClauses)
                 }
                 let updatedLocals = SemanticModel.CollectLocalDeclarations(nextDeclared)
-                let nextReusedBodies = if !isStaticInit && current.ReusedBodies is {} curBodies {
-                    let rem = curBodies.Remove(targetSyntax)
+                let nextReusedBodies = if !isTopLevel && !isStaticInit && current.ReusedBodies is {} curBodies {
+                    let rem = curBodies.Remove(targetSyntax!!)
                     if rem.IsEmpty {
                         default(ImmutableDictionary[SyntaxNode, FunctionSymbol]?)
                     } else {
@@ -414,8 +444,8 @@ partial class SemanticModel {
                 } else {
                     current.ReusedBodies
                 }
-                let nextReusedStaticInits = if isStaticInit && current.ReusedStaticInits is {} curInits {
-                    let rem = curInits.Remove(targetSyntax)
+                let nextReusedStaticInits = if !isTopLevel && isStaticInit && current.ReusedStaticInits is {} curInits {
+                    let rem = curInits.Remove(targetSyntax!!)
                     if rem.IsEmpty {
                         default(ImmutableDictionary[SyntaxNode, StructSymbol]?)
                     } else {
@@ -423,6 +453,11 @@ partial class SemanticModel {
                     }
                 } else {
                     current.ReusedStaticInits
+                }
+                let nextHasReusedTopLevel = if isTopLevel {
+                    false
+                } else {
+                    current.HasReusedTopLevelStatements
                 }
                 let nextIndex = SemanticModel.Index(
                     nextBound,
@@ -437,7 +472,8 @@ partial class SemanticModel {
                     current.TypesByIdentifier,
                     current.TypesByPartStart,
                     nextReusedBodies,
-                    nextReusedStaticInits
+                    nextReusedStaticInits,
+                    nextHasReusedTopLevel
                 )
                 index.PublishUpdated(current, nextIndex)
             }
@@ -840,7 +876,8 @@ partial class SemanticModel {
             typesByIdentifier Dictionary[SyntaxToken, Symbol],
             typesByPartStart Dictionary[int32, Symbol],
             reusedBodies ImmutableDictionary[SyntaxNode, FunctionSymbol]? = nil,
-            reusedStaticInits ImmutableDictionary[SyntaxNode, StructSymbol]? = nil
+            reusedStaticInits ImmutableDictionary[SyntaxNode, StructSymbol]? = nil,
+            hasReusedTopLevelStatements bool = false
         ) {
             BoundBySyntax = boundBySyntax
             DeclaredBySyntax = declaredBySyntax
@@ -855,6 +892,7 @@ partial class SemanticModel {
             TypesByPartStart = typesByPartStart
             ReusedBodies = reusedBodies
             ReusedStaticInits = reusedStaticInits
+            HasReusedTopLevelStatements = hasReusedTopLevelStatements
         }
 
         internal prop BoundBySyntax Dictionary[SyntaxNode, BoundNode] {
@@ -894,6 +932,9 @@ partial class SemanticModel {
             get;
         }
         internal prop ReusedStaticInits ImmutableDictionary[SyntaxNode, StructSymbol]? {
+            get;
+        }
+        internal prop HasReusedTopLevelStatements bool {
             get;
         }
     }
@@ -1137,6 +1178,7 @@ partial class SemanticModel {
         internal let StaticInitializerStructs List[StructSymbol] = List[StructSymbol]()
         internal var ReusedBodies ImmutableDictionary[SyntaxNode, FunctionSymbol]?
         internal var ReusedStaticInits ImmutableDictionary[SyntaxNode, StructSymbol]?
+        internal var HasReusedTopLevelStatements bool
     }
 
     private class CompilationTreePartition {
@@ -1378,6 +1420,13 @@ partial class SemanticModel {
                     GetBucket(pair.Key).ReusedStaticInits = pair.Value.ToImmutable()
                 }
             }
+            if globalScope.EntryPoint is {Declaration: nil} {
+                for syntaxTreeItem in compilation.SyntaxTrees {
+                    if TreeHasReusedTopLevelStatements(syntaxTreeItem, globalScope, program) {
+                        GetBucket(syntaxTreeItem).HasReusedTopLevelStatements = true
+                    }
+                }
+            }
             let built = CompilationTreePartition(
                 generation,
                 globalScope,
@@ -1552,6 +1601,7 @@ partial class SemanticModel {
                 }
             }
             bucket.ReusedStaticInits = reusedStaticInits?.ToImmutable()
+            bucket.HasReusedTopLevelStatements = TreeHasReusedTopLevelStatements(tree, globalScope, program)
             let unanchoredFunctions = List[(Function FunctionSymbol, Body BoundBlockStatement)]()
             if globalScope.EntryPoint is {} entry && entry.Declaration == nil && program.Functions.TryGetValue(
                 entry,
@@ -1712,8 +1762,39 @@ partial class SemanticModel {
                     bucket.ReusedStaticInits
                 } else {
                     default(ImmutableDictionary[SyntaxNode, StructSymbol]?)
-                }
+                },
+                hasBucket && bucket.HasReusedTopLevelStatements
             )
+        }
+
+        private func TreeHasReusedTopLevelStatements(
+            tree SyntaxTree,
+            globalScope BoundGlobalScope,
+            program BoundProgram
+        ) bool {
+            if globalScope.EntryPoint is not{Declaration: nil} {
+                return false
+            }
+            let scan = SyntaxTreeDeclarationScan.Get(tree)
+            if !scan.HasTopLevelStatements {
+                return false
+            }
+            var hasActiveGlobal = false
+            for member in tree.Root.Members {
+                if member is GlobalStatementSyntax && globalScope.ConditionalCompilation?.IsActive(member) != false {
+                    hasActiveGlobal = true
+                    break
+                }
+            }
+            if !hasActiveGlobal {
+                return false
+            }
+            for stmt in program.Statement.Statements {
+                if stmt.Syntax is {} stmtSyntax && object.ReferenceEquals(stmtSyntax.SyntaxTree, tree) {
+                    return false
+                }
+            }
+            return true
         }
 
         private func RecordPartStarts(

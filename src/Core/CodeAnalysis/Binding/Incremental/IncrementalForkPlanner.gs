@@ -176,6 +176,7 @@ internal shared class IncrementalForkPlanner {
         let oldTreeSet = HashSet[SyntaxTree](ReferenceEqualityComparer.Instance)
         let treePairs = List[TreePair](changedTreeCount)
         var allBodyOnly = true
+        var anyTopLevelStatements = false
 
         for var i = 0; i < changedTreeCount; i++ {
             let oldTree = oldTrees[i]
@@ -207,15 +208,22 @@ internal shared class IncrementalForkPlanner {
                     changedTreeCount
                 )
             }
-            if oldScan.HasTopLevelStatements ||
-                oldScan.HasRichAnonymous ||
-                newScan.HasTopLevelStatements ||
-                newScan.HasRichAnonymous {
+            if oldScan.HasRichAnonymous || newScan.HasRichAnonymous {
                 return Miss(
                     IncrementalReuseMissReason.UnsupportedConstruct,
-                    "An edited syntax tree contains top-level statements or rich anonymous objects.",
+                    "An edited syntax tree contains rich anonymous objects.",
                     changedTreeCount
                 )
+            }
+            if oldScan.HasTopLevelStatements || newScan.HasTopLevelStatements {
+                anyTopLevelStatements = true
+                if !CanReuseTopLevelStatements(baseScope, treeIndex, oldTree, newTree, oldScan, newScan) {
+                    return Miss(
+                        IncrementalReuseMissReason.UnsupportedConstruct,
+                        "An edited syntax tree contains top-level statements that cannot be reused incrementally.",
+                        changedTreeCount
+                    )
+                }
             }
             if checkSuspensionSyntax && (oldScan.HasSuspensionSyntax || newScan.HasSuspensionSyntax) {
                 return Miss(
@@ -270,6 +278,13 @@ internal shared class IncrementalForkPlanner {
 
         if allBodyOnly {
             return BuildBodyOnlyPlan(baseScope, treeIndex, treePairs)
+        }
+        if anyTopLevelStatements {
+            return Miss(
+                IncrementalReuseMissReason.UnsupportedConstruct,
+                "Top-level statements support body-only incremental reuse only.",
+                changedTreeCount
+            )
         }
         return BuildMemberLevelPlan(baseCompilation, baseScope, effectiveRefs, oldTreeSet, treePairs)
     }
@@ -333,15 +348,21 @@ internal shared class IncrementalForkPlanner {
                     changedTreeCount
                 )
             }
-            if oldScan.HasTopLevelStatements ||
-                oldScan.HasRichAnonymous ||
-                newScan.HasTopLevelStatements ||
-                newScan.HasRichAnonymous {
+            if oldScan.HasRichAnonymous || newScan.HasRichAnonymous {
                 return Miss(
                     IncrementalReuseMissReason.UnsupportedConstruct,
-                    "An edited syntax tree contains top-level statements or rich anonymous objects.",
+                    "An edited syntax tree contains rich anonymous objects.",
                     changedTreeCount
                 )
+            }
+            if oldScan.HasTopLevelStatements || newScan.HasTopLevelStatements {
+                if !CanReuseTopLevelStatements(originScope, treeIndex, oldTree, newTree, oldScan, newScan) {
+                    return Miss(
+                        IncrementalReuseMissReason.UnsupportedConstruct,
+                        "An edited syntax tree contains top-level statements that cannot be reused incrementally.",
+                        changedTreeCount
+                    )
+                }
             }
             if checkSuspensionSyntax && (oldScan.HasSuspensionSyntax || newScan.HasSuspensionSyntax) {
                 return Miss(
@@ -417,11 +438,13 @@ internal shared class IncrementalForkPlanner {
         let spanMapsByOldTree = Dictionary[SyntaxTree, BodyGapSpanMap](ReferenceEqualityComparer.Instance)
         let treeAliases = Dictionary[SyntaxTree, SyntaxTree](treePairs.Count, ReferenceEqualityComparer.Instance)
 
+        var anyTopLevelWithDifferentText = false
         for pair in treePairs {
             let oldTree = pair.OldTree
             let newTree = pair.NewTree
             treeAliases[newTree] = oldTree
-            spanMapsByOldTree[oldTree] = BodyGapSpanMap(pair.OldBodies, pair.NewBodies)
+            let spanMap = BodyGapSpanMap(pair.OldBodies, pair.NewBodies)
+            spanMapsByOldTree[oldTree] = spanMap
 
             let oldScan = SyntaxTreeDeclarationScan.Get(oldTree)
             let newScan = SyntaxTreeDeclarationScan.Get(newTree)
@@ -475,6 +498,18 @@ internal shared class IncrementalForkPlanner {
                     treePairs.Count
                 )
             }
+            if oldScan.HasTopLevelStatements {
+                if !MapTopLevelGlobalsForOverlay(treeIndex, oldTree, newTree, spanMap, syntaxMap) {
+                    return Miss(
+                        IncrementalReuseMissReason.OverlayMappingFailed,
+                        "Could not map top-level global variable declarations onto the new tree.",
+                        treePairs.Count
+                    )
+                }
+                if !object.ReferenceEquals(oldTree.Text, newTree.Text) {
+                    anyTopLevelWithDifferentText = true
+                }
+            }
         }
 
         ApplyPartialStructDeclarationOverlays(partialStructUpdates, syntaxMap)
@@ -497,12 +532,18 @@ internal shared class IncrementalForkPlanner {
         for pair in treePairs {
             repointedTrees.Add((pair.OldTree, pair.NewTree))
         }
+        let topLevelRelocator = if anyTopLevelWithDifferentText {
+            BuildTopLevelDiagnosticRelocator(treePairs, spanMapsByOldTree)
+        } else {
+            default(((Diagnostic) -> Diagnostic?)?)
+        }
         let overlay = SymbolMemberOverlay(
             syntaxMap,
             propertyAccessors,
             eventAccessors,
             Dictionary[StructSymbol, StructMethodOverlay](ReferenceEqualityComparer.Instance),
-            repointedTrees.MoveToImmutable()
+            repointedTrees.MoveToImmutable(),
+            topLevelRelocator
         )
         let forkScope = baseScope.CreateForkCopy(relocatedDiags, baseScope.Functions, baseScope.FailedCalls)
         forkScope.AttachSharedTreeIndex(treeIndex, treeAliases)
@@ -525,6 +566,142 @@ internal shared class IncrementalForkPlanner {
             dirtyTrees,
             ImmutableHashSet[FunctionSymbol].Empty
         )
+    }
+
+    private func CanReuseTopLevelStatements(
+        baseScope BoundGlobalScope,
+        treeIndex GlobalScopeTreeIndex,
+        oldTree SyntaxTree,
+        newTree SyntaxTree,
+        oldScan SyntaxTreeDeclarationScan,
+        newScan SyntaxTreeDeclarationScan
+    ) bool {
+        if !oldScan.HasTopLevelStatements || !newScan.HasTopLevelStatements {
+            return false
+        }
+        if IncrementalGlobalScopeReuse.AreTopLevelCallEffectsAffectedByEdit(
+            baseScope.TopLevelCallEffects,
+            oldTree,
+            newTree,
+            oldScan,
+            newScan
+        ) {
+            return false
+        }
+        if treeIndex.HasAnySuspendingFunction || treeIndex.HasAnyReturnTypeInferred {
+            return false
+        }
+        if oldScan.HasSuspensionSyntax ||
+            newScan.HasSuspensionSyntax ||
+            oldScan.HasYieldStatement ||
+            newScan.HasYieldStatement ||
+            oldScan.HasAsyncSequenceYieldFunction ||
+            newScan.HasAsyncSequenceYieldFunction ||
+            oldScan.HasInferredAnonymousReturn ||
+            newScan.HasInferredAnonymousReturn {
+            return false
+        }
+        let oldPrefix = oldTree.Prefix
+        let newPrefix = newTree.Prefix
+        if oldPrefix == nil && newPrefix == nil {
+            return true
+        }
+        if oldPrefix == nil && newPrefix != nil {
+            return IncrementalGlobalScopeReuse.KeepsEveryLaterDeclaration(newTree)
+        }
+        if oldPrefix != nil && newPrefix != nil {
+            if IncrementalGlobalScopeReuse.KeepsEveryLaterDeclaration(oldTree) &&
+                IncrementalGlobalScopeReuse.KeepsEveryLaterDeclaration(newTree) {
+                return true
+            }
+            return IncrementalGlobalScopeReuse.IsNothingInOpenMemberAfterGlobals(oldTree, oldScan) &&
+                IncrementalGlobalScopeReuse.IsNothingInOpenMemberAfterGlobals(newTree, newScan) &&
+                oldScan.OpenMemberBodyStart == newScan.OpenMemberBodyStart
+        }
+        return false
+    }
+
+    private func MapTopLevelGlobalsForOverlay(
+        treeIndex GlobalScopeTreeIndex,
+        oldTree SyntaxTree,
+        newTree SyntaxTree,
+        spanMap BodyGapSpanMap,
+        syntaxMap Dictionary[SyntaxNode, SyntaxNode]
+    ) bool {
+        let oldGlobalNodes = IncrementalGlobalScopeReuse.GlobalStatementNodes(oldTree)
+        let newGlobalNodes = IncrementalGlobalScopeReuse.GlobalStatementNodes(newTree)
+        if oldGlobalNodes.Count != newGlobalNodes.Count {
+            return false
+        }
+        if oldGlobalNodes.Count == 0 {
+            return true
+        }
+        let globalMap = Dictionary[SyntaxNode, SyntaxNode](oldGlobalNodes.Count, ReferenceEqualityComparer.Instance)
+        for var i = 0; i < oldGlobalNodes.Count; i++ {
+            let before = oldGlobalNodes[i]
+            let after = newGlobalNodes[i]
+            if before.Kind != after.Kind || !spanMap.TryMapSpan(before.Span, out var expectedSpan) ||
+                expectedSpan.Start != after.Span.Start ||
+                expectedSpan.Length != after.Span.Length {
+                return false
+            }
+            globalMap[before] = after
+        }
+        let members = treeIndex.GetMembers(oldTree)
+        for variable in members.Variables {
+            if variable.RawDeclaringSyntax is not{} rawDecl || !object.ReferenceEquals(rawDecl.SyntaxTree, oldTree) {
+                continue
+            }
+            if !globalMap.TryGetValue(rawDecl, out var updatedDecl) {
+                return false
+            }
+            syntaxMap[rawDecl] = updatedDecl
+        }
+        return true
+    }
+
+    private func BuildTopLevelDiagnosticRelocator(
+        treePairs List[TreePair],
+        spanMapsByOldTree Dictionary[SyntaxTree, BodyGapSpanMap]
+    )(Diagnostic) -> Diagnostic? {
+        let pairByOldText = Dictionary[SourceText, TreePair](ReferenceEqualityComparer.Instance)
+        let pairByFileName = Dictionary[string, TreePair](StringComparer.OrdinalIgnoreCase)
+        for pair in treePairs {
+            pairByOldText[pair.OldTree.Text] = pair
+            if !string.IsNullOrEmpty(pair.OldTree.Text.FileName) {
+                pairByFileName[pair.OldTree.Text.FileName] = pair
+            }
+        }
+        return (diagnostic Diagnostic) -> {
+            let pair = FindPairForLocation(diagnostic.Location, pairByOldText, pairByFileName)
+            if pair == nil {
+                if TryRelocateAdditionalOnly(
+                    diagnostic,
+                    pairByOldText,
+                    pairByFileName,
+                    spanMapsByOldTree,
+                    out var movedAdditional
+                ) {
+                    return movedAdditional
+                }
+                return diagnostic
+            }
+            let spanMap = spanMapsByOldTree[pair.OldTree]
+            if TryRelocateDiagnostic(
+                diagnostic,
+                pair.OldTree.Text,
+                pair.NewTree.Text,
+                (span TextSpan) -> if spanMap.TryMapSpan(span, out var mapped) {
+                    mapped
+                } else {
+                    default(TextSpan?)
+                },
+                out var movedDiag
+            ) {
+                return movedDiag
+            }
+            return diagnostic
+        }
     }
 
     // ---- Path 2: Non-mutating member-level reuse (#6270) ----

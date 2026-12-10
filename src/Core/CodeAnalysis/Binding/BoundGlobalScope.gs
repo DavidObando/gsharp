@@ -635,6 +635,8 @@ class BoundGlobalScope {
         .Read[GlobalScopeTreeIndex?](&_treeIndex) != nil &&
         _treeIndexAliases != nil
 
+    internal var TopLevelCallEffects CallEffectDependencySnapshot?
+
     internal func AttachSharedTreeIndex(index GlobalScopeTreeIndex, aliases Dictionary[SyntaxTree, SyntaxTree]? = nil) {
         System.Threading.Volatile.Write[GlobalScopeTreeIndex?](&_treeIndex, index)
         _treeIndexAliases = aliases
@@ -683,6 +685,7 @@ class BoundGlobalScope {
         copy.HasExplicitConsumerAssemblyName = HasExplicitConsumerAssemblyName
         copy.SubmissionImports = SubmissionImports
         copy.AnonymousTypes = AnonymousTypes
+        copy.TopLevelCallEffects = TopLevelCallEffects
         if RichAnonymousClassMap.Count > 0 {
             for kv in RichAnonymousClassMap {
                 copy.RichAnonymousClassMap[kv.Key] = kv.Value
