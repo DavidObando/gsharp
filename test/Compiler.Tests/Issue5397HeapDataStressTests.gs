@@ -968,6 +968,7 @@ func Main() {
         using let fixture = NativeSliceLanguageTests.Fixture()
         let assembly = fixture.Compile(`package HeapAsyncTearingStress
 import System
+import System.Diagnostics
 import System.Runtime
 import System.Threading
 import System.Threading.Tasks
@@ -986,6 +987,11 @@ class SharedSlots {
     var ActiveBytes bytestring
     var ActiveRef managed[int64]
     var ActiveReadOnlyRef readonly managed[int64]
+    var WriterActive int32
+    var ReaderDone int32
+    var WriterIterations int32
+    var ReadsDuringPublish int32
+    var ReadOnlyReads int32
 
     init(
         activeSlice slice[int64],
@@ -1059,74 +1065,146 @@ func Main() {
     let roRefB readonly managed[int64] = readonly managed(holderB.Value)
 
     let shared = SharedSlots(smallSlice, smallBytes, refA, roRefA)
+    using let writerStarted = ManualResetEventSlim(false)
 
-    let writerTask = Task.Run(() -> {
-        for var i = 0; i < 1500; i++ {
-            if (i % 2) == 0 {
-                shared.ActiveSlice = largeSlice
-                shared.ActiveReadOnly = largeSlice
-                shared.ActiveBytes = largeBytes
-                shared.ActiveRef = refB
-                shared.ActiveReadOnlyRef = roRefB
-            } else {
-                shared.ActiveSlice = smallSlice
-                shared.ActiveReadOnly = smallSlice
-                shared.ActiveBytes = smallBytes
-                shared.ActiveRef = refA
-                shared.ActiveReadOnlyRef = roRefA
-            }
-            if (i % 500) == 0 {
-                ForceCompaction()
-            }
-        }
-    })
-
-    let readerTask = Task.Run(() -> {
-        for var i = 0; i < 1500; i++ {
-            let s = shared.ActiveSlice
+    let writerTask = Task.Factory.StartNew(
+        Action(() -> {
+            Volatile.Write(ref shared.WriterActive, 1)
+            writerStarted.Set()
             try {
-                if s.Length > 0 {
-                    let v0 = s[0]
-                    let vLast = s[s.Length - 1]
-                    if !IsValidTag(v0) || !IsValidTag(vLast) {
-                        throw InvalidOperationException("unexpected slice tag")
+                let deadline = Stopwatch.StartNew()
+                var i = 0
+                var compactions = 0
+                while (Volatile.Read(in shared.ReaderDone) == 0 || i < 1500) &&
+                    deadline.Elapsed < TimeSpan.FromSeconds(15) {
+                    if (i % 2) == 0 {
+                        shared.ActiveSlice = largeSlice
+                        shared.ActiveReadOnly = largeSlice
+                        shared.ActiveBytes = largeBytes
+                        shared.ActiveRef = refB
+                        shared.ActiveReadOnlyRef = roRefB
+                    } else {
+                        shared.ActiveSlice = smallSlice
+                        shared.ActiveReadOnly = smallSlice
+                        shared.ActiveBytes = smallBytes
+                        shared.ActiveRef = refA
+                        shared.ActiveReadOnlyRef = roRefA
                     }
-                    let span = s.AsSpan()
-                    if !IsValidTag(span[0]) {
-                        throw InvalidOperationException("unexpected span tag")
+                    if compactions < 4 && (i % 500) == 0 {
+                        compactions++
+                        ForceCompaction()
+                    }
+                    i++
+                    if i >= 200000 && Volatile.Read(in shared.ReaderDone) == 0 {
+                        Thread.Yield()
                     }
                 }
-            } catch (_ IndexOutOfRangeException) {
-            } catch (_ ArgumentOutOfRangeException) {
+                Volatile.Write(ref shared.WriterIterations, i)
+            } finally {
+                Volatile.Write(ref shared.WriterActive, 0)
             }
+        }),
+        CancellationToken.None,
+        TaskCreationOptions.LongRunning,
+        TaskScheduler.Default
+    )
 
-            let bs = shared.ActiveBytes
+    let readerTask = Task.Factory.StartNew(
+        Action(() -> {
             try {
-                if bs.Length > 0 {
-                    let b0 = bs[0]
-                    if b0 != 65 && b0 != 66 && b0 != 120 && b0 != 121 {
-                        throw InvalidOperationException("unexpected byte")
+                if !writerStarted.Wait(TimeSpan.FromSeconds(15)) {
+                    throw TimeoutException("writer did not start publishing")
+                }
+                var readsDuringPublish = 0
+                var readOnlyReads = 0
+                for var i = 0; i < 1500; i++ {
+                    let wasPublishing = Volatile.Read(in shared.WriterActive) != 0
+                    let s = shared.ActiveSlice
+                    try {
+                        if s.Length > 0 {
+                            let v0 = s[0]
+                            let vLast = s[s.Length - 1]
+                            if !IsValidTag(v0) || !IsValidTag(vLast) {
+                                throw InvalidOperationException("unexpected slice tag")
+                            }
+                            let span = s.AsSpan()
+                            if !IsValidTag(span[0]) {
+                                throw InvalidOperationException("unexpected span tag")
+                            }
+                        }
+                    } catch (_ IndexOutOfRangeException) {
+                    } catch (_ ArgumentOutOfRangeException) {
+                    }
+
+                    let ros = shared.ActiveReadOnly
+                    try {
+                        if ros.Length > 0 {
+                            let rv0 = ros[0]
+                            let rvLast = ros[ros.Length - 1]
+                            if !IsValidTag(rv0) || !IsValidTag(rvLast) {
+                                throw InvalidOperationException("unexpected readonly slice tag")
+                            }
+                            let roSpan = ros.AsSpan()
+                            if !IsValidTag(roSpan[0]) {
+                                throw InvalidOperationException("unexpected readonly span tag")
+                            }
+                            readOnlyReads++
+                        }
+                    } catch (_ IndexOutOfRangeException) {
+                    } catch (_ ArgumentOutOfRangeException) {
+                    }
+
+                    let bs = shared.ActiveBytes
+                    try {
+                        if bs.Length > 0 {
+                            let b0 = bs[0]
+                            if b0 != 65 && b0 != 66 && b0 != 120 && b0 != 121 {
+                                throw InvalidOperationException("unexpected byte")
+                            }
+                        }
+                    } catch (_ IndexOutOfRangeException) {
+                    } catch (_ ArgumentException) {
+                    }
+
+                    let m = shared.ActiveRef
+                    let ro = shared.ActiveReadOnlyRef
+                    let mv = *m
+                    let rv = *ro
+                    if (mv != 1000 && mv != 2256) || (rv != 1000 && rv != 2256) {
+                        throw InvalidOperationException("unexpected managed ref value")
+                    }
+                    if (mv == 1000 && !m.SameLocation(roRefA)) || (mv == 2256 && !m.SameLocation(roRefB)) {
+                        throw InvalidOperationException("managed ref identity mismatch")
+                    }
+
+                    if wasPublishing && Volatile.Read(in shared.WriterActive) != 0 {
+                        readsDuringPublish++
                     }
                 }
-            } catch (_ IndexOutOfRangeException) {
-            } catch (_ ArgumentException) {
+                Volatile.Write(ref shared.ReadsDuringPublish, readsDuringPublish)
+                Volatile.Write(ref shared.ReadOnlyReads, readOnlyReads)
+            } finally {
+                Volatile.Write(ref shared.ReaderDone, 1)
             }
-
-            let m = shared.ActiveRef
-            let ro = shared.ActiveReadOnlyRef
-            let mv = *m
-            let rv = *ro
-            if (mv != 1000 && mv != 2256) || (rv != 1000 && rv != 2256) {
-                throw InvalidOperationException("unexpected managed ref value")
-            }
-            if (mv == 1000 && !m.SameLocation(roRefA)) || (mv == 2256 && !m.SameLocation(roRefB)) {
-                throw InvalidOperationException("managed ref identity mismatch")
-            }
-        }
-    })
+        }),
+        CancellationToken.None,
+        TaskCreationOptions.LongRunning,
+        TaskScheduler.Default
+    )
 
     let asyncResult = SuspendAcrossCompactions(refB, roRefB, largeSlice, largeBytes).GetAwaiter().GetResult()
-    Task.WaitAll(writerTask, readerTask)
+    if !Task.WaitAll([]Task{writerTask, readerTask}, TimeSpan.FromSeconds(30)) {
+        throw TimeoutException("race tasks timed out")
+    }
+    if Volatile.Read(in shared.WriterIterations) <= 0 {
+        throw InvalidOperationException("writer performed no iterations")
+    }
+    if Volatile.Read(in shared.ReadsDuringPublish) <= 0 {
+        throw InvalidOperationException("reader observed no iterations during active publication")
+    }
+    if Volatile.Read(in shared.ReadOnlyReads) <= 0 {
+        throw InvalidOperationException("reader validated no readonly slice snapshots")
+    }
 
     Console.WriteLine(asyncResult)
     Console.WriteLine(smallArr[0])
