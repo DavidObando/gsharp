@@ -219,7 +219,7 @@ internal shared class CaptureBoxingRewriter {
         }
     }
 
-    private class CaptureWalker : BoundTreeRewriter {
+    private class CaptureWalker : BoundRewriterParityWalker {
         private let sink HashSet[VariableSymbol]
         private let nestedParameters HashSet[ParameterSymbol]?
         private let persistentRoots HashSet[VariableSymbol]?
@@ -237,9 +237,7 @@ internal shared class CaptureBoxingRewriter {
             this.retainedCaptureTypes = retainedCaptureTypes
         }
 
-        protected override func RewriteManagedReferenceExpression(
-            node BoundManagedReferenceExpression
-        ) BoundExpression {
+        protected override func VisitManagedReferenceExpression(node BoundManagedReferenceExpression) {
             ManagedReferenceOrigins.CollectRoots(node.Location, this.sink)
             if this.persistentRoots != nil {
                 ManagedReferenceOrigins.CollectRoots(node.Location, this.persistentRoots)
@@ -251,34 +249,30 @@ internal shared class CaptureBoxingRewriter {
                     this.retainedCaptureTypes!!.TryAdd(root, node.Type)
                 }
             }
-            return base.RewriteManagedReferenceExpression(node)
+            base.VisitManagedReferenceExpression(node)
         }
 
-        /// ```xmldoc
-        /// <inheritdoc />
-        /// ```
-        protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
-            if node.ClosedFirstArgument != nil {
-                this.RewriteExpression(node.ClosedFirstArgument)
+        public override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument is {} closedArg {
+                    this.VisitExpression(closedArg)
+                }
+                this.nestedParameters?.UnionWith(literal.Function.Parameters)
+                for captured in literal.CapturedVariables {
+                    this.sink.Add(captured)
+                }
+                // BoundTreeWalker treats a function literal as opaque. Recurse
+                // explicitly so nested lambdas-in-lambdas also contribute.
+                this.VisitStatement(literal.Body)
+                return
             }
-            this.nestedParameters?.UnionWith(node.Function.Parameters)
-            for captured in node.CapturedVariables {
-                this.sink.Add(captured)
-            }
-            // BoundTreeRewriter intentionally treats a function literal as a
-            // leaf (the body is a separate lexical scope). Recurse explicitly
-            // so nested lambdas-in-lambdas also contribute — defensive: the
-            // binder already propagates captures transitively, but this keeps
-            // the pass robust against future BoundTree changes.
-            this.RewriteStatement(node.Body)
-            return node
+            base.VisitExpression(node)
         }
 
-        protected override func RewriteLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) BoundStatement {
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) {
             this.nestedParameters?.UnionWith(node.Literal.Function.Parameters)
             this.sink.UnionWith(node.Literal.CapturedVariables)
-            this.RewriteStatement(node.Literal.Body)
-            return node
+            this.VisitStatement(node.Literal.Body)
         }
 
         shared {
@@ -289,7 +283,7 @@ internal shared class CaptureBoxingRewriter {
                 persistentRoots HashSet[VariableSymbol]? = nil,
                 retainedCaptureTypes Dictionary[VariableSymbol, TypeSymbol]? = nil
             ) {
-                CaptureWalker(sink, nestedParameters, persistentRoots, retainedCaptureTypes).RewriteStatement(root)
+                CaptureWalker(sink, nestedParameters, persistentRoots, retainedCaptureTypes).VisitStatement(root)
             }
         }
     }

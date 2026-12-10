@@ -14382,6 +14382,10 @@ partial class Binder {
                     // A metadata load failure did not disprove the constraint.
                     continue
                 }
+                if failedConstraint != nil && object.ReferenceEquals(failedConstraint, declaredParameter) {
+                    // Unreadable type bound: defer to caller's GS0647 missing-assembly diagnostic (#5176, #6425).
+                    return false
+                }
                 let constraintDescription = DescribeClrConstraint(declaredParameter, failedConstraint)
                 // Issue #4037: the same once-per-expression rule #4032 established.
                 // The receiver probes that made a single violation print three

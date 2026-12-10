@@ -300,41 +300,174 @@ internal shared class ExternalClrOverrideResolver {
     ) ImmutableArray[MethodInfo] {
         let hierarchy = GetTypeHierarchy(reflectionBaseType)
         hierarchy.Reverse()
-        // Reconstruct effective CLR virtual slots base-first. A newslot method
-        // must not satisfy a same-signature abstract slot hidden beneath it.
-        let slots = List[MethodInfo]()
+        // Reconstruct effective CLR virtual slots base-first, keyed strictly by each
+        // slot's primary introducing method (`PrimarySlot`), never by historical body
+        // tokens. Every `newslot` method introduces its own independent primary slot.
+        // For each type, apply ordinary slot updates first and explicit `MethodImpl`
+        // rows second so explicit mappings take precedence regardless of declaration
+        // order, propagating upward whenever a descendant overrides a `MethodImpl`
+        // body's primary slot (#5174). Propagation is strictly upward (derived body
+        // slot -> overridden ancestor slot): CoreCLR throws TypeLoadException if a
+        // descendant targets an ancestor directly and leaves an abstract intermediate
+        // slot unimplemented.
+        let slots = List[(PrimarySlot MethodInfo, Current MethodInfo, DelegatedBodySlot MethodInfo?)]()
         for current in hierarchy {
+            let hasMethodImpls = ClrSignatureMetadata.TryGetMethodImplRows(current, out var methodImplRows)
             let declaredMethods = ClrTypeUtilities.SafeGetMethods(
                 current,
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
             )
+            // Pass 1: ordinary newslot introductions and reuse-slot overrides.
             for method in declaredMethods {
                 if method.IsStatic || !method.IsVirtual {
                     continue
                 }
                 if ClrTypeUtilities.SafeIsOverride(method) {
+                    let baseSlot = ClrSignatureMetadata.GetBaseSlotDefinition(method)
+                    let canCompareTokens = !ClrTypeUtilities.IsUnfinishedEmitType(current) &&
+                        !ClrTypeUtilities.IsTypeBuilderInstantiation(current) && !ClrTypeUtilities.IsUnfinishedEmitType(
+                        baseSlot.DeclaringType
+                    ) &&
+                        !ClrTypeUtilities.IsTypeBuilderInstantiation(baseSlot.DeclaringType)
+                    let resolvedBaseSlot = canCompareTokens &&
+                        !(
+                        baseSlot.MetadataToken == method.MetadataToken && object.ReferenceEquals(
+                            baseSlot.Module,
+                            method.Module
+                        )
+                    )
                     var overriddenSlot = -1
                     for var i = slots.Count - 1; i >= 0; i-- {
-                        if SlotSignaturesMatch(method, slots[i], typeSubstitutions) {
+                        if resolvedBaseSlot {
+                            if SamePrimarySlot(slots[i].PrimarySlot, baseSlot) {
+                                overriddenSlot = i
+                                break
+                            }
+                        } else if !object.ReferenceEquals(slots[i].Current, method) &&
+                            SlotSignaturesMatch(method, slots[i].Current, typeSubstitutions) {
                             overriddenSlot = i
                             break
                         }
                     }
                     if overriddenSlot >= 0 {
-                        slots[overriddenSlot] = method
+                        UpdateSlotAndPropagate(slots, overriddenSlot, method, newDelegatedBody: nil)
                         continue
                     }
+                    slots.Add((baseSlot, method, nil))
+                } else {
+                    slots.Add((ClrSignatureMetadata.GetBaseSlotDefinition(method), method, nil))
                 }
-                slots.Add(method)
+            }
+            // Pass 2: explicit PE MethodImpl mappings declared on `current`.
+            if hasMethodImpls && !methodImplRows.IsDefaultOrEmpty {
+                for row in methodImplRows {
+                    if row.Target.DeclaringType is not{IsInterface: false} {
+                        continue
+                    }
+                    let bodyMethod = FindMethodImplBodyMethod(declaredMethods, slots, row.BodyModule, row.BodyToken)
+                    if bodyMethod == nil {
+                        continue
+                    }
+                    let targetPrimary = ClrSignatureMetadata.GetBaseSlotDefinition(row.Target)
+                    let bodyPrimary = ClrSignatureMetadata.GetBaseSlotDefinition(bodyMethod)
+                    let delegatedLink MethodInfo? = if !SamePrimarySlot(bodyPrimary, targetPrimary) {
+                        bodyPrimary
+                    } else {
+                        default(MethodInfo?)
+                    }
+                    for var i = slots.Count - 1; i >= 0; i-- {
+                        if SamePrimarySlot(slots[i].PrimarySlot, targetPrimary) {
+                            UpdateSlotAndPropagate(slots, i, bodyMethod, newDelegatedBody: delegatedLink)
+                            break
+                        }
+                    }
+                }
             }
         }
         let abstractSlots = ImmutableArray.CreateBuilder[MethodInfo]()
-        for method in slots {
-            if method.IsAbstract {
-                abstractSlots.Add(method)
+        let seenAbstract = HashSet[(Module, int32)]()
+        for slot in slots {
+            if !slot.Current.IsAbstract {
+                continue
             }
+            if !ClrTypeUtilities.IsUnfinishedEmitType(slot.Current.DeclaringType) &&
+                !ClrTypeUtilities.IsTypeBuilderInstantiation(slot.Current.DeclaringType) && !seenAbstract.Add(
+                (slot.Current.Module, slot.Current.MetadataToken)
+            ) {
+                continue
+            }
+            abstractSlots.Add(slot.Current)
         }
         return abstractSlots.ToImmutable()
+    }
+
+    private func UpdateSlotAndPropagate(
+        slots List[(PrimarySlot MethodInfo, Current MethodInfo, DelegatedBodySlot MethodInfo?)],
+        slotIndex int32,
+        newBody MethodInfo,
+        newDelegatedBody MethodInfo?
+    ) {
+        let rootPrimary = slots[slotIndex].PrimarySlot
+        slots[slotIndex] = (rootPrimary, newBody, newDelegatedBody)
+        let queue = Queue[MethodInfo]()
+        let seen = HashSet[(Module, int32)]()
+        queue.Enqueue(rootPrimary)
+        if !ClrTypeUtilities.IsUnfinishedEmitType(rootPrimary.DeclaringType) &&
+            !ClrTypeUtilities.IsTypeBuilderInstantiation(rootPrimary.DeclaringType) {
+            seen.Add((rootPrimary.Module, rootPrimary.MetadataToken))
+        }
+        while queue.Count > 0 {
+            let updatedPrimary = queue.Dequeue()
+            for var i = 0; i < slots.Count; i++ {
+                if slots[i].DelegatedBodySlot is not{} linkedFrom || !SamePrimarySlot(linkedFrom, updatedPrimary) {
+                    continue
+                }
+                slots[i] = (slots[i].PrimarySlot, newBody, linkedFrom)
+                let propagatedPrimary = slots[i].PrimarySlot
+                if !ClrTypeUtilities.IsUnfinishedEmitType(propagatedPrimary.DeclaringType) &&
+                    !ClrTypeUtilities.IsTypeBuilderInstantiation(propagatedPrimary.DeclaringType) && seen.Add(
+                    (propagatedPrimary.Module, propagatedPrimary.MetadataToken)
+                ) {
+                    queue.Enqueue(propagatedPrimary)
+                }
+            }
+        }
+    }
+
+    private func FindMethodImplBodyMethod(
+        declaredMethods[]MethodInfo,
+        slots List[(PrimarySlot MethodInfo, Current MethodInfo, DelegatedBodySlot MethodInfo?)],
+        bodyModule Module,
+        bodyToken int32
+    ) MethodInfo? {
+        for candidate in declaredMethods {
+            if !ClrTypeUtilities.IsUnfinishedEmitType(candidate.DeclaringType) &&
+                candidate.MetadataToken == bodyToken &&
+                object.ReferenceEquals(candidate.Module, bodyModule) {
+                return candidate
+            }
+        }
+        for slot in slots {
+            let candidate = slot.Current
+            if !ClrTypeUtilities.IsUnfinishedEmitType(candidate.DeclaringType) &&
+                candidate.MetadataToken == bodyToken &&
+                object.ReferenceEquals(candidate.Module, bodyModule) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private func SamePrimarySlot(left MethodInfo, right MethodInfo) bool {
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        if ClrTypeUtilities.IsUnfinishedEmitType(left.DeclaringType) || ClrTypeUtilities.IsUnfinishedEmitType(
+            right.DeclaringType
+        ) {
+            return false
+        }
+        return left.MetadataToken == right.MetadataToken && object.ReferenceEquals(left.Module, right.Module)
     }
 
     @NullabilityFunnel
@@ -658,7 +791,9 @@ internal shared class ExternalClrOverrideResolver {
             return ImmutableArray.Create(root)
         }
         let substitutions = ImmutableArray.CreateBuilder[TypeArgumentSubstitution]()
-        substitutions.Add(root)
+        // Keep the open definition's full symbolic arguments so open-method slot comparisons
+        // (such as GenericMid<U> : GenericRoot<List<U>> instantiated at int32) match (#5174).
+        substitutions.Add(TypeArgumentSubstitution(imported.OpenDefinition, imported.TypeArguments))
         for current in GetTypeHierarchy(imported.OpenDefinition!!.BaseType) {
             if !current.IsGenericType {
                 continue
