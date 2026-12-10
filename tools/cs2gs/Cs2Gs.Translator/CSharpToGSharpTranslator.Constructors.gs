@@ -4337,12 +4337,16 @@ partial class CSharpToGSharpTranslator {
 
         // Constructor `base(...)`/`this(...)` initializers run before the body
         // allocates shared cells, so reject parameters captured by initializer
-        // closures or exposed by address/write in the initializer (#6053).
+        // closures or exposed by address/write (including value-type member
+        // storage such as `in p.Value`) in the initializer (#6053).
         private func ConstructorInitializerSharesParameterSlot(
             initializer ConstructorInitializerSyntax,
             parameter IParameterSymbol
         ) bool {
             using let modelScope = this.context.UseSemanticModelFor(initializer.SyntaxTree)
+            if this.GetStorageRefKind(parameter, initializer) != RefKind.None {
+                return true
+            }
             for node in initializer.DescendantNodes(
                 (child Microsoft.CodeAnalysis.SyntaxNode) -> !(
                     child is InvocationExpressionSyntax &&
@@ -4361,13 +4365,6 @@ partial class CSharpToGSharpTranslator {
                         return true
                     }
                 }
-                if IsWriteTarget(identifier, includeAddress: true) {
-                    return true
-                }
-                if identifier.Parent is ArgumentSyntax argument &&
-                    (argument.RefKindKeyword.RawKind != 0 || this.TargetsSourceDeclaredInParameter(argument)) {
-                    return true
-                }
             }
             return false
         }
@@ -4382,11 +4379,25 @@ partial class CSharpToGSharpTranslator {
                         this.context.SemanticModel.GetOperation(child) is INameOfOperation
                 )
             ) {
-                if node is IdentifierNameSyntax identifier && SymbolEqualityComparer.Default.Equals(
-                    this.context.GetSymbolInfo(identifier).Symbol,
-                    symbol
-                ) {
-                    return true
+                if node is SimpleNameSyntax simpleName {
+                    let referenced = this.context.GetSymbolInfo(simpleName).Symbol
+                    if SymbolEqualityComparer.Default.Equals(referenced, symbol) {
+                        return true
+                    }
+                    if referenced is IMethodSymbol localMethod &&
+                        localMethod.MethodKind == MethodKind.LocalFunction &&
+                        this
+                        .state
+                        .LiftedRecursiveLocalFunctions
+                        .TryGetValue(localMethod.OriginalDefinition, out var lifted) &&
+                        lifted.Captures.Any(
+                        (capture LiftedLocalFunctionCapture) -> SymbolEqualityComparer.Default.Equals(
+                            capture.Symbol,
+                            symbol
+                        )
+                    ) {
+                        return true
+                    }
                 }
             }
             return false
@@ -4437,10 +4448,31 @@ partial class CSharpToGSharpTranslator {
             }
             let site = symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() ?? fallbackSite
             let stem = "__cell_" + SanitizeSharedCaptureCellStem(symbol.Name)
-            let cellName = this.AllocateScopedSynthesizedLocalName(stem, site, allocationPath: "shared-capture-cell")
+            let nestedOccupied = this.CollectSharedCaptureCellOccupiedNames(symbol)
+            let cellName = this.AllocateScopedSynthesizedLocalName(
+                stem,
+                site,
+                extraCollision: (candidate string) -> nestedOccupied.Contains(candidate),
+                allocationPath: "shared-capture-cell"
+            )
             let cell = SharedCaptureCellInfo(symbol, cellName, this.GetCaptureRefKind(symbol))
             this.state.SharedCaptureCells[symbol] = cell
             return cell
+        }
+
+        private func CollectSharedCaptureCellOccupiedNames(symbol ISymbol) HashSet[string] {
+            let occupied = HashSet[string](StringComparer.Ordinal)
+            for var scope_ ISymbol? = symbol.ContainingSymbol;
+                scope_ is IMethodSymbol;
+                scope_ = scope_!!
+                .ContainingSymbol {
+                for occupiedSymbol in this.GetLiftedHelperOccupiedSymbols(scope_) {
+                    if this.EmittedName(occupiedSymbol, occupiedSymbol.Name) is {} emittedName {
+                        occupied.Add(emittedName)
+                    }
+                }
+            }
+            return occupied
         }
 
         private func SanitizeSharedCaptureCellStem(name string) string {

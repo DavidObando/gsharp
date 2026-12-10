@@ -639,7 +639,11 @@ partial class CSharpToGSharpTranslator {
                     }
                     let mappedTarget = this.MapParameter(exactTargetParameter, parameter, promoteNullability: false)
                     this.state.ProjectedCallableParameterType[symbol] = exactTargetParameter.Type
-                    this.state.EmittedParameterTypes[symbol] = mappedTarget.Type
+                    if this.state.EmittedParameterTypes.TryGetValue(exactTargetParameter, out var exactStorageType) {
+                        this.state.EmittedParameterTypes[symbol] = exactStorageType
+                    } else if mappedTarget.Type != nil {
+                        this.state.EmittedParameterTypes[symbol] = mappedTarget.Type
+                    }
                     projectedParameters?.Add(symbol)
                     return Parameter(
                         this.EmittedName(parameter, parameter.Identifier, GSharpIdentifierNameContext.Parameter),
@@ -666,8 +670,15 @@ partial class CSharpToGSharpTranslator {
                 // Issue #5541: a lambda parameter that receives an element of oblivious
                 // container storage states the element's nullable positions.
                 let promoted = this.PromoteObliviousContainerStorage(mapped.Type, symbol)
-                if promoted != nil {
-                    this.state.EmittedParameterTypes[symbol] = promoted
+                if !object.ReferenceEquals(promoted, mapped.Type) && promoted != nil {
+                    this.state.EmittedParameterTypes[symbol] = if mapped.IsVariadic &&
+                        symbol.Type is IArrayTypeSymbol paramsArr &&
+                        !(paramsArr.ElementType is IArrayTypeSymbol) &&
+                        !IsSupportedParamsCollectionType(paramsArr.ElementType) {
+                        cast[GTypeReference](ArrayTypeReference(promoted, 1))
+                    } else {
+                        promoted
+                    }
                 }
                 return if object.ReferenceEquals(promoted, mapped.Type) {
                     mapped

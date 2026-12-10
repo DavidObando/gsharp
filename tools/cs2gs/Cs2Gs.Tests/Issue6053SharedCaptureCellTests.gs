@@ -579,6 +579,228 @@ public class Derived : Base {
     }
 
     @Fact
+    func FailClosed_ConstructorValueTypeMemberAddressInBaseInitializer_ReportsGap() {
+        let source = `using System;
+using System.Runtime.CompilerServices;
+
+public struct Box {
+    public int Value;
+}
+
+public class Base {
+    static int anchor;
+    static IntPtr saved;
+
+    protected static int Remember(in int value) {
+        saved = Unsafe.ByteOffset(ref anchor, ref Unsafe.AsRef(in value));
+        return value;
+    }
+
+    public readonly int Initial;
+    public Base(int initial) { Initial = initial; }
+}
+
+public class Derived : Base {
+    public readonly string Result;
+
+    public Derived(Box p) : base(Remember(in p.Value)) {
+        p.Value += 10;
+        Result = $"{Initial}:{First(1)}";
+        int First(int n) {
+            Func<int> read = () => p.Value;
+            return n == 0 ? read() : Second<int>(n - 1);
+        }
+        int Second<T>(int n) {
+            p.Value += 2;
+            return n == 0 ? p.Value : First(n - 1);
+        }
+    }
+
+    public static void Main() => Console.Write(new Derived(new Box { Value = 1 }).Result);
+}`
+        AssertRejectedGap(source, "1:13", 27, 9, "First")
+    }
+
+    @Fact
+    func ConstructorNameOfValueTypeMemberInBaseInitializer_StillUsesSharedCell() {
+        let source = `using System;
+
+public struct Box {
+    public int Value;
+}
+
+public class Base {
+    public readonly string Name;
+    public Base(string name) { Name = name; }
+}
+
+public class Derived : Base {
+    public readonly string Result;
+
+    public Derived(Box p) : base(nameof(p.Value)) {
+        p.Value += 10;
+        Result = $"{Name}:{First(1)}";
+        int First(int n) {
+            Func<int> read = () => p.Value;
+            return n == 0 ? read() : Second<int>(n - 1);
+        }
+        int Second<T>(int n) {
+            p.Value += 2;
+            return n == 0 ? p.Value : First(n - 1);
+        }
+    }
+
+    public static void Main() => Console.Write(new Derived(new Box { Value = 1 }).Result);
+}`
+        AssertParity(
+            source,
+            "Value:13",
+            (translated string) -> {
+                Assert.Contains("let __cell_p = StrongBox[Box](p)", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("// unsupported:", translated, StringComparison.Ordinal)
+            }
+        )
+    }
+
+    @Fact
+    func SelfReferencingLocalInitializer_CallingLiftedHelperCapturingLocal_AllocatesCellBeforeInit() {
+        let source = `using System;
+
+public class C {
+    static int InitLoop(out int value) {
+        value = 1;
+        return 4;
+    }
+
+    public string Run() {
+        int x = First(2);
+        int sum = 0;
+        for (int i = InitLoop(out i); i < 15; i += 5) {
+            sum += FirstLoop(2);
+
+            int FirstLoop(int n) {
+                Func<int> read = () => i;
+                return n == 0 ? read() : SecondLoop<int>(n - 1);
+            }
+
+            int SecondLoop<T>(int n) {
+                i += 1;
+                return n == 0 ? i : FirstLoop(n - 1);
+            }
+        }
+        return $"{x}|{sum}";
+
+        int First(int n) {
+            Func<int> write = () => { x = 10; return 12; };
+            return n == 0 ? write() : Second<int>(n - 1);
+        }
+
+        int Second<T>(int n) => n == 0 ? 7 : First(n - 1);
+    }
+
+    public static void Main() => Console.Write(new C().Run());
+}`
+        AssertParity(
+            source,
+            "12|16",
+            (translated string) -> {
+                Assert.Contains("let __cell_x = StrongBox[int32]()", translated, StringComparison.Ordinal)
+                Assert.Contains("let __cell_i = StrongBox[int32]()", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("// unsupported:", translated, StringComparison.Ordinal)
+            }
+        )
+    }
+
+    @Fact
+    func CellNameCollision_WithLiftedHelperAndNestedLambdaParameters_AllocatesUniqueName() {
+        let source = `using System;
+using System.Threading.Tasks;
+
+public class C {
+    public async Task<string> Run() {
+        int x = 1;
+        x += 4;
+        int fromAsync = await First(2, 100);
+        return $"{fromAsync}|{x}";
+
+        async Task<int> First(int n, int __cell_x) {
+            await Task.Yield();
+            Func<int, int> add = (__cell_x_2) => x + __cell_x + __cell_x_2;
+            x += 2;
+            return n == 0 ? add(1000) : await Second<int>(n - 1, __cell_x);
+        }
+
+        async Task<int> Second<T>(int n, int __cell_x) {
+            await Task.Yield();
+            x += 3;
+            return n == 0 ? x + __cell_x : await First(n - 1, __cell_x);
+        }
+    }
+
+    public static void Main() => Console.Write(new C().Run().GetAwaiter().GetResult());
+}`
+        AssertParity(
+            source,
+            "1112|12",
+            (translated string) -> {
+                Assert.Contains("let __cell_x_3 = StrongBox[int32](1)", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("// unsupported:", translated, StringComparison.Ordinal)
+            }
+        )
+    }
+
+    @Fact
+    func ParamsArrayParameter_InLocalFunctionAndMethod_BoxesArrayStorageType() {
+        let source = `using System;
+
+public class C {
+    public static string Run(params int[] outer) {
+        outer[0] += 1;
+        outer = new[] { outer[0], 20 };
+        int fromMethod = FirstM(2);
+
+        int Inner(params int[] xs) {
+            xs = new[] { xs[0] + 2, xs[1] + 3 };
+            return FirstI(2);
+
+            int FirstI(int n) {
+                Func<int> read = () => xs[0] + xs[1];
+                return n == 0 ? read() : SecondI<int>(n - 1);
+            }
+
+            int SecondI<T>(int n) {
+                xs[0] += 10;
+                return n == 0 ? xs[0] : FirstI(n - 1);
+            }
+        }
+
+        int FirstM(int n) {
+            Func<int> read = () => outer[0] + outer[1];
+            return n == 0 ? read() : SecondM<int>(n - 1);
+        }
+
+        int SecondM<T>(int n) {
+            outer[1] += 5;
+            return n == 0 ? outer[1] : FirstM(n - 1);
+        }
+
+        return $"{fromMethod}|{Inner(1, 2)}";
+    }
+
+    public static void Main() => Console.Write(Run(3, 4));
+}`
+        AssertParity(
+            source,
+            "29|18",
+            (translated string) -> {
+                Assert.Contains("let __cell_outer = StrongBox[[]int32](outer)", translated, StringComparison.Ordinal)
+                Assert.Contains("let __cell_xs = StrongBox[[]int32](xs)", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("// unsupported:", translated, StringComparison.Ordinal)
+            }
+        )
+    }
+
+    @Fact
     func FailClosed_PatternVariable_InNestedClosureLiftedHelper_ReportsGap() {
         let source = `using System;
 

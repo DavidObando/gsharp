@@ -2364,6 +2364,9 @@ partial class CSharpToGSharpTranslator {
             }
             while operations.Count > 0 {
                 let operation = operations.Pop()
+                if operation is INameOfOperation {
+                    continue
+                }
                 if operation is IArgumentOperation{Parameter: {} parameter, Value: {} value} argument &&
                     (parameter.RefKind == RefKind.In || parameter.RefKind == RefKind.RefReadOnlyParameter) &&
                     (
