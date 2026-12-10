@@ -4189,22 +4189,28 @@ partial class CSharpToGSharpTranslator {
                         this.RecordEmittedLocalNullability(local, type, nil, initializer)
                     }
                     if this.state.SharedCaptureCells.TryGetValue(local, out var sharedCell) {
-                        let cellElementType = this.ResolveSharedCaptureCellElementType(
-                            sharedCell,
-                            local,
-                            type,
-                            initializerSyntax: nil,
-                            translatedInitializer: initializer,
-                            location: single.GetLocation()
-                        )
-                        (conversions ?? statements).Add(
-                            this.BuildSharedCaptureCellDeclaration(
-                                sharedCell,
-                                cellElementType,
-                                initializer,
-                                single.GetLocation()
+                        if this.state.PredeclaredSharedCaptureCellLocals.Contains(local) {
+                            (conversions ?? statements).Add(
+                                AssignmentStatement(this.SharedCaptureCellValueExpression(sharedCell), initializer)
                             )
-                        )
+                        } else {
+                            let cellElementType = this.ResolveSharedCaptureCellElementType(
+                                sharedCell,
+                                local,
+                                type,
+                                initializerSyntax: nil,
+                                translatedInitializer: initializer,
+                                location: single.GetLocation()
+                            )
+                            (conversions ?? statements).Add(
+                                this.BuildSharedCaptureCellDeclaration(
+                                    sharedCell,
+                                    cellElementType,
+                                    initializer,
+                                    single.GetLocation()
+                                )
+                            )
+                        }
                         return this.SharedCaptureCellValueExpression(sharedCell)
                     }
                 }

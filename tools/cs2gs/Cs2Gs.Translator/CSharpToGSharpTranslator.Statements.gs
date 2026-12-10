@@ -682,7 +682,6 @@ partial class CSharpToGSharpTranslator {
                         declarator.GetLocation()
                     )
                     if this.state.PredeclaredSharedCaptureCellLocals.Contains(cellLocal) {
-                        sharedCell.ElementType = elementType
                         if initializer != nil {
                             results.Add(
                                 AssignmentStatement(this.SharedCaptureCellValueExpression(sharedCell), initializer)
@@ -6735,6 +6734,9 @@ partial class CSharpToGSharpTranslator {
             let name = this.EmittedName(single, single.Identifier)!!
             if this.context.GetDeclaredSymbol(single) is ILocalSymbol outLocal &&
                 this.state.SharedCaptureCells.TryGetValue(outLocal, out var sharedCell) {
+                if this.state.PredeclaredSharedCaptureCellLocals.Contains(outLocal) {
+                    return AddressOf(this.SharedCaptureCellValueExpression(sharedCell))
+                }
                 let ctorInit = single.Ancestors().OfType[ConstructorInitializerSyntax]().FirstOrDefault()
                 let escapesCtorInit = ctorInit?.Parent is ConstructorDeclarationSyntax ctor &&
                     (

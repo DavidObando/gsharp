@@ -422,22 +422,29 @@ partial class CSharpToGSharpTranslator {
                     cast[GExpression](sourceExpr)
                 }
                 if this.state.SharedCaptureCells.TryGetValue(mainBinder, out var mainCell) {
-                    let cellElementType = this.ResolveSharedCaptureCellElementType(
-                        mainCell,
-                        mainBinder,
-                        binderType,
-                        initializerSyntax: nil,
-                        translatedInitializer: binderInit,
-                        location: clause.GetLocation()
-                    )
-                    into.Add(
-                        this.BuildSharedCaptureCellDeclaration(
+                    if this.state.PredeclaredSharedCaptureCellLocals.Contains(mainBinder) {
+                        if mainCell.ElementType != nil {
+                            this.state.EmittedLocalStorageAcceptsNil[mainBinder] = mainCell.ElementType!!.IsNullable
+                        }
+                        into.Add(AssignmentStatement(this.SharedCaptureCellValueExpression(mainCell), binderInit))
+                    } else {
+                        let cellElementType = this.ResolveSharedCaptureCellElementType(
                             mainCell,
-                            cellElementType,
-                            binderInit,
-                            clause.GetLocation()
+                            mainBinder,
+                            binderType,
+                            initializerSyntax: nil,
+                            translatedInitializer: binderInit,
+                            location: clause.GetLocation()
                         )
-                    )
+                        into.Add(
+                            this.BuildSharedCaptureCellDeclaration(
+                                mainCell,
+                                cellElementType,
+                                binderInit,
+                                clause.GetLocation()
+                            )
+                        )
+                    }
                 } else {
                     into.Add(LocalDeclarationStatement(binding, binderName, binderType, binderInit))
                 }
@@ -516,22 +523,29 @@ partial class CSharpToGSharpTranslator {
                     projectedInit
                 }
                 if this.state.SharedCaptureCells.TryGetValue(nestedBinder, out var nestedCell) {
-                    let cellElementType = this.ResolveSharedCaptureCellElementType(
-                        nestedCell,
-                        nestedBinder,
-                        nestedType,
-                        initializerSyntax: nil,
-                        translatedInitializer: nestedInit,
-                        location: clause.GetLocation()
-                    )
-                    into.Add(
-                        this.BuildSharedCaptureCellDeclaration(
+                    if this.state.PredeclaredSharedCaptureCellLocals.Contains(nestedBinder) {
+                        if nestedCell.ElementType != nil {
+                            this.state.EmittedLocalStorageAcceptsNil[nestedBinder] = nestedCell.ElementType!!.IsNullable
+                        }
+                        into.Add(AssignmentStatement(this.SharedCaptureCellValueExpression(nestedCell), nestedInit))
+                    } else {
+                        let cellElementType = this.ResolveSharedCaptureCellElementType(
                             nestedCell,
-                            cellElementType,
-                            nestedInit,
-                            clause.GetLocation()
+                            nestedBinder,
+                            nestedType,
+                            initializerSyntax: nil,
+                            translatedInitializer: nestedInit,
+                            location: clause.GetLocation()
                         )
-                    )
+                        into.Add(
+                            this.BuildSharedCaptureCellDeclaration(
+                                nestedCell,
+                                cellElementType,
+                                nestedInit,
+                                clause.GetLocation()
+                            )
+                        )
+                    }
                 } else {
                     into.Add(LocalDeclarationStatement(nestedBinding, nestedName, nestedType, nestedInit))
                 }

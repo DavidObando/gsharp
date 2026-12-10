@@ -4340,10 +4340,9 @@ partial class CSharpToGSharpTranslator {
                             isUsingDecl = true
                             isAwaitUsing = !usingStmt.AwaitKeyword.IsKind(SyntaxKind.None)
                         }
-                        if isUsingDecl && local.Type.IsValueType && this.SharedCaptureUsingRequiresInterfaceDispatch(
-                            local.Type,
-                            isAwaitUsing
-                        ) {
+                        if isUsingDecl &&
+                            !local.Type.IsReferenceType &&
+                            this.SharedCaptureUsingRequiresInterfaceDispatch(local.Type, isAwaitUsing, decl.SpanStart) {
                             return false
                         }
                         return true
@@ -4429,47 +4428,60 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
-        private func HasAccessibleDisposeMethod(type ITypeSymbol, isAwait bool) bool {
+        private func TryFindAccessibleDisposeMethod(type ITypeSymbol, isAwait bool, position int32) IMethodSymbol? {
             let methodName = if isAwait {
                 "DisposeAsync"
             } else {
                 "Dispose"
             }
             let target = UnwrapNullable(type) ?? type
+            let IsZeroArgCallable = (method IMethodSymbol) -> !method.IsStatic &&
+                !method.IsGenericMethod &&
+                method.Parameters.All((p IParameterSymbol) -> p.IsOptional || p.IsParams) &&
+                this.context.SemanticModel.IsAccessible(position, method)
             for var current ITypeSymbol? = target; current != nil; current = current!!.BaseType {
+                var matched IMethodSymbol? = nil
                 for member in current.GetMembers(methodName) {
-                    if member is IMethodSymbol method &&
-                        !method.IsStatic &&
-                        method.Parameters.Length == 0 &&
-                        method.DeclaredAccessibility == Accessibility.Public {
-                        return true
-                    }
-                }
-            }
-            if target.TypeKind == TypeKind.Interface {
-                for iface in target.AllInterfaces {
-                    for member in iface.GetMembers(methodName) {
-                        if member is IMethodSymbol method &&
-                            !method.IsStatic &&
-                            method.Parameters.Length == 0 &&
-                            method.DeclaredAccessibility == Accessibility.Public {
-                            return true
+                    if member is IMethodSymbol method && IsZeroArgCallable(method) {
+                        if matched == nil || method.Parameters.Length < matched.Parameters.Length {
+                            matched = method
                         }
                     }
                 }
+                if matched != nil {
+                    return matched
+                }
             }
-            return false
+            if target.TypeKind == TypeKind.Interface {
+                var ifaceMatched IMethodSymbol? = nil
+                for iface in target.AllInterfaces {
+                    for member in iface.GetMembers(methodName) {
+                        if member is IMethodSymbol method && IsZeroArgCallable(method) {
+                            if ifaceMatched != nil && !SymbolEqualityComparer.Default.Equals(ifaceMatched, method) {
+                                return nil
+                            }
+                            ifaceMatched = method
+                        }
+                    }
+                }
+                return ifaceMatched
+            }
+            return nil
         }
 
-        private func SharedCaptureUsingRequiresInterfaceDispatch(type ITypeSymbol, isAwait bool) bool {
+        private func SharedCaptureUsingRequiresInterfaceDispatch(type ITypeSymbol, isAwait bool, position int32) bool {
             let target = UnwrapNullable(type) ?? type
             if isAwait {
-                // C# `await using` binds pattern-based public `DisposeAsync()` first,
-                // falling back to `IAsyncDisposable.DisposeAsync()` otherwise.
-                return !this.HasAccessibleDisposeMethod(target, isAwait: true)
+                // C# `await using` binds an accessible pattern `DisposeAsync` first
+                // (including `internal` and optional-parameter overloads), falling back
+                // to `IAsyncDisposable.DisposeAsync()` when none matches.
+                return this.TryFindAccessibleDisposeMethod(target, isAwait: true, position) == nil
             }
             // C# sync `using` dispatches through `IDisposable.Dispose()` whenever the
-            // type implements `IDisposable`, even if it also declares a separate public `Dispose()`.
+            // type implements `IDisposable` (including explicit, inherited, and
+            // `new`-hidden `Dispose()`). Reference types always cast to `IDisposable`
+            // (unless already `IDisposable`); value types require the interface
+            // implementation to be the exact accessible `Dispose()` on `T`.
             let iDisposable = this.context.Compilation.GetTypeByMetadataName("System.IDisposable")
             if iDisposable != nil &&
                 (
@@ -4477,8 +4489,11 @@ partial class CSharpToGSharpTranslator {
                     (iface INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(iface, iDisposable)
                 )
             ) {
-                if target.TypeKind == TypeKind.Interface {
+                if target.TypeKind == TypeKind.Interface && SymbolEqualityComparer.Default.Equals(target, iDisposable) {
                     return false
+                }
+                if target.IsReferenceType {
+                    return true
                 }
                 let ifaceMethod = iDisposable
                     .GetMembers("Dispose")
@@ -4486,13 +4501,15 @@ partial class CSharpToGSharpTranslator {
                     .FirstOrDefault((m IMethodSymbol) -> !m.IsStatic && m.Parameters.Length == 0)
                 if ifaceMethod != nil {
                     let impl = target.FindImplementationForInterfaceMember(ifaceMethod) as IMethodSymbol
+                    let surface = this.TryFindAccessibleDisposeMethod(target, isAwait: false, position)
                     return impl == nil ||
                         !impl.ExplicitInterfaceImplementations.IsDefaultOrEmpty ||
-                        impl.DeclaredAccessibility != Accessibility.Public ||
-                        impl.Name != "Dispose"
+                        impl.Name != "Dispose" ||
+                        surface == nil ||
+                        !SymbolEqualityComparer.Default.Equals(impl.OriginalDefinition, surface.OriginalDefinition)
                 }
             }
-            return !this.HasAccessibleDisposeMethod(target, isAwait: false)
+            return this.TryFindAccessibleDisposeMethod(target, isAwait: false, position) == nil
         }
 
         private func HasSharedCaptureUsingDeclarator(declaration VariableDeclarationSyntax?) bool {
@@ -4527,7 +4544,8 @@ partial class CSharpToGSharpTranslator {
             } else {
                 cellValue
             }
-            if this.SharedCaptureUsingRequiresInterfaceDispatch(local.Type, isAwait) {
+            let position = location?.SourceSpan.Start ?? 0
+            if this.SharedCaptureUsingRequiresInterfaceDispatch(local.Type, isAwait, position) {
                 let ifaceMeta = if isAwait {
                     "System.IAsyncDisposable"
                 } else {
@@ -4632,81 +4650,95 @@ partial class CSharpToGSharpTranslator {
             if !hasLabel {
                 return
             }
+            this.PredeclareBlockScopedSharedCaptureCells(ordered, statements)
+        }
+
+        private func PredeclareBlockScopedSharedCaptureCells(
+            ordered IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax],
+            statements List[GStatement]
+        ) {
+            if this.state.SharedCaptureCells.Count == 0 {
+                return
+            }
             for statement in ordered {
                 var current = statement
                 while current is LabeledStatementSyntax labeled {
                     current = labeled.Statement
                 }
-                if current is not LocalDeclarationStatementSyntax localDecl ||
-                    localDecl.IsConst ||
-                    !localDecl.UsingKeyword.IsKind(SyntaxKind.None) {
-                    continue
-                }
-                for declarator in localDecl.Declaration.Variables {
-                    this.PredeclareSingleSharedCaptureCellLocal(localDecl.Declaration, declarator, statements)
+                switch current {
+                    case localDecl is LocalDeclarationStatementSyntax {
+                        if localDecl.IsConst || !localDecl.UsingKeyword.IsKind(SyntaxKind.None) {
+                            continue
+                        }
+                        for declarator in localDecl.Declaration.Variables {
+                            this.PredeclareExpressionScopedSharedCaptureCells(declarator.Initializer?.Value, statements)
+                            this.PredeclareSingleSharedCaptureCellLocal(declarator, statements)
+                        }
+                    }
+                    case exprStmt is ExpressionStatementSyntax {
+                        this.PredeclareExpressionScopedSharedCaptureCells(exprStmt.Expression, statements)
+                    }
+                    case ifStmt is Microsoft.CodeAnalysis.CSharp.Syntax.IfStatementSyntax {
+                        this.PredeclareExpressionScopedSharedCaptureCells(ifStmt.Condition, statements)
+                    }
+                    case retStmt is ReturnStatementSyntax {
+                        this.PredeclareExpressionScopedSharedCaptureCells(retStmt.Expression, statements)
+                    }
+                    case throwStmt is ThrowStatementSyntax {
+                        this.PredeclareExpressionScopedSharedCaptureCells(throwStmt.Expression, statements)
+                    }
+                    case yieldStmt is YieldStatementSyntax {
+                        this.PredeclareExpressionScopedSharedCaptureCells(yieldStmt.Expression, statements)
+                    }
+                    case switchStmt is Microsoft.CodeAnalysis.CSharp.Syntax.SwitchStatementSyntax {
+                        this.PredeclareExpressionScopedSharedCaptureCells(switchStmt.Expression, statements)
+                    }
+                    case lockStmt is LockStatementSyntax {
+                        this.PredeclareExpressionScopedSharedCaptureCells(lockStmt.Expression, statements)
+                    }
+                    default { }
                 }
             }
         }
 
-        private func PredeclareSingleSharedCaptureCellLocal(
-            declaration VariableDeclarationSyntax,
-            declarator VariableDeclaratorSyntax,
+        private func PredeclareExpressionScopedSharedCaptureCells(
+            expression ExpressionSyntax?,
             statements List[GStatement]
         ) {
-            if this.context.GetDeclaredSymbol(declarator) is not ILocalSymbol local ||
+            if expression == nil {
+                return
+            }
+            for node in expression.DescendantNodesAndSelf(
+                (child SyntaxNode) -> child is not AnonymousFunctionExpressionSyntax &&
+                    child is not QueryExpressionSyntax &&
+                    child is not SwitchExpressionArmSyntax &&
+                    child is not Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax
+            ) {
+                if node is SingleVariableDesignationSyntax single {
+                    this.PredeclareSingleSharedCaptureCellLocal(single, statements)
+                }
+            }
+        }
+
+        private func PredeclareSingleSharedCaptureCellLocal(syntax SyntaxNode, statements List[GStatement]) {
+            if this.context.GetDeclaredSymbol(syntax) is not ILocalSymbol local ||
                 !this.state.SharedCaptureCells.TryGetValue(local, out var sharedCell) ||
                 !this.state.PredeclaredSharedCaptureCellLocals.Add(local) {
                 return
             }
-            var predeclaredType GTypeReference? = if !declaration.Type.IsVar {
-                this.PromoteStoredValueContract(
-                    this.PromoteIfUsedAsNullable(
-                        this.typeMapper.MapExplicitType(local.Type, this.context, declaration.Type.GetLocation()),
-                        local
-                    ),
-                    local
-                )
-            } else {
-                var inferred = this.MapInferredLocalDeclarationType(local, declarator.GetLocation())
-                if inferred != nil && local.Type.IsReferenceType {
-                    let isNullableInferred = local
-                        .Type
-                        .NullableAnnotation == Microsoft
-                        .CodeAnalysis
-                        .NullableAnnotation
-                        .Annotated ||
-                        this.InferredLocalDeclarationIsNullable(local) || this.IsTranslatorWidenedDeclaration(local) ||
-                        (
-                        declarator.Initializer?.Value is {} initExpr &&
-                            (
-                            this.LocalInitializerMakesStorageNullable(local, initExpr) ||
-                                this
-                                .context
-                                .GetTypeInfo(initExpr)
-                                .Type
-                                ?.NullableAnnotation == Microsoft
-                                .CodeAnalysis
-                                .NullableAnnotation
-                                .Annotated
-                        )
-                    )
-                    if isNullableInferred {
-                        inferred = MakeNullable(inferred)
-                    }
-                }
-                this.PromoteStoredValueContract(this.PromoteIfUsedAsNullable(inferred, local), local)
-            }
             let elementType = this.ResolveSharedCaptureCellElementType(
                 sharedCell,
                 local,
-                predeclaredType,
+                explicitType: nil,
                 initializerSyntax: nil,
                 translatedInitializer: nil,
-                location: declarator.GetLocation()
+                location: syntax.GetLocation()
             )
-            sharedCell.ElementType = elementType
+            this.InvalidateLocalPromotedValue(local)
+            this.state.EmittedLocalTypeClauses.Add(local)
             this.state.EmittedLocalStorageAcceptsNil[local] = elementType.IsNullable
-            let cellType = this.BuildSharedCaptureCellType(elementType, declarator.GetLocation())
+            this.RecordEmittedLocalNullability(local, elementType, nil, nil)
+            let cellType = this.BuildSharedCaptureCellType(elementType, syntax.GetLocation())
             statements.Add(
                 LocalDeclarationStatement(
                     BindingKind.Let,
@@ -4725,12 +4757,32 @@ partial class CSharpToGSharpTranslator {
             translatedInitializer GExpression?,
             location Location?
         ) GTypeReference {
-            if explicitType != nil {
-                return explicitType
-            }
             if cell.ElementType != nil {
                 return cell.ElementType!!
             }
+            let resolved = if explicitType != nil {
+                explicitType
+            } else {
+                this.ComputeCanonicalSharedCaptureCellElementType(
+                    symbol,
+                    initializerSyntax,
+                    translatedInitializer,
+                    location
+                )
+            }
+            cell.ElementType = resolved
+            if symbol is ILocalSymbol local && !this.state.EmittedLocalStorageAcceptsNil.ContainsKey(local) {
+                this.state.EmittedLocalStorageAcceptsNil[local] = resolved.IsNullable
+            }
+            return resolved
+        }
+
+        private func ComputeCanonicalSharedCaptureCellElementType(
+            symbol ISymbol,
+            initializerSyntax ExpressionSyntax?,
+            translatedInitializer GExpression?,
+            location Location?
+        ) GTypeReference {
             if symbol is IParameterSymbol parameter {
                 let mappedParameter = this.MapParameter(
                     parameter,
@@ -4750,6 +4802,194 @@ partial class CSharpToGSharpTranslator {
                         return this.PromoteIfUsedAsNullable(arrayType, parameter)!!
                     }
                     return mappedParameter.Type
+                }
+            }
+            if symbol is ILocalSymbol local {
+                let decl = local.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
+                if decl is VariableDeclaratorSyntax declarator &&
+                    declarator.Parent is VariableDeclarationSyntax declaration {
+                    using let modelScope = this.context.UseSemanticModelFor(declarator.SyntaxTree)
+                    let initExpr = initializerSyntax ?? declarator.Initializer?.Value
+                    let declLocation = location ?? declarator.GetLocation()
+                    var mapped GTypeReference? = nil
+                    if !declaration.Type.IsVar {
+                        let declaredType = this.GetEnumerateOnlyNullableElementArrayTargetType(local) ?? local.Type
+                        mapped = this.typeMapper.MapExplicitType(
+                            declaredType,
+                            this.context,
+                            declaration.Type.GetLocation()
+                        )
+                        if !this.IsEnumerateOnlyNullableElementArrayLocal(local) {
+                            mapped = this.PromoteObliviousContainerStorage(mapped, local)
+                            if mapped != nil && initExpr != nil && SymbolEqualityComparer.Default.Equals(
+                                declaredType,
+                                this.context.GetTypeInfo(initExpr).Type
+                            ) &&
+                                this.ObliviousValuePositions(initExpr) is {} explicitInitPositions &&
+                                explicitInitPositions.Nullable.Count > 0 {
+                                let nestedPositions = HashSet[string](
+                                    explicitInitPositions.Nullable,
+                                    System.StringComparer.Ordinal
+                                )
+                                nestedPositions.Remove("")
+                                if nestedPositions.Count > 0 {
+                                    mapped = PromoteNestedPositions(mapped, declaredType, nestedPositions, "")
+                                }
+                            }
+                        }
+                        mapped = this.PromoteIfUsedAsNullable(mapped, local)
+                        if mapped != nil && local.Type.IsReferenceType {
+                            let acceptsNil = (
+                                this.state.EmittedLocalStorageAcceptsNil.TryGetValue(local, out var emittedNil) &&
+                                    emittedNil
+                            ) ||
+                                this.ObliviousFlowLocalHasNullableTopLevel(local) ||
+                                (
+                                initExpr != nil &&
+                                    (
+                                    this.LocalInitializerMakesStorageNullable(local, initExpr) ||
+                                        IsNullOrSuppressedNull(initExpr)
+                                )
+                            )
+                            if acceptsNil {
+                                mapped = MakeNullable(mapped)
+                            }
+                        }
+                    } else {
+                        mapped = this.MapInferredLocalDeclarationType(local, declLocation)
+                        if this.StoresObliviousContainerElements(local) {
+                            mapped = this.PromoteObliviousContainerStorage(mapped, local)
+                        }
+                        if mapped != nil && local.Type.IsReferenceType {
+                            let acceptsNil = local
+                                .Type
+                                .NullableAnnotation == Microsoft
+                                .CodeAnalysis
+                                .NullableAnnotation
+                                .Annotated ||
+                                this.InferredLocalDeclarationIsNullable(local) || this.IsTranslatorWidenedDeclaration(
+                                local
+                            ) ||
+                                this.ObliviousFlowLocalHasNullableTopLevel(local) ||
+                                (
+                                this.state.EmittedLocalStorageAcceptsNil.TryGetValue(local, out var emittedNil) &&
+                                    emittedNil
+                            ) ||
+                                (
+                                initExpr != nil &&
+                                    (
+                                    this.LocalInitializerMakesStorageNullable(local, initExpr) ||
+                                        IsNullOrSuppressedNull(initExpr) ||
+                                        this
+                                        .context
+                                        .GetTypeInfo(initExpr)
+                                        .Type
+                                        ?.NullableAnnotation == Microsoft
+                                        .CodeAnalysis
+                                        .NullableAnnotation
+                                        .Annotated ||
+                                        this
+                                        .context
+                                        .GetTypeInfo(initExpr)
+                                        .Nullability
+                                        .Annotation == Microsoft
+                                        .CodeAnalysis
+                                        .NullableAnnotation
+                                        .Annotated ||
+                                        (
+                                        translatedInitializer != nil && !this.GSharpExpressionIsStaticallyNonNull(
+                                            initExpr,
+                                            translatedInitializer
+                                        )
+                                    )
+                                )
+                            )
+                            if acceptsNil {
+                                mapped = MakeNullable(mapped)
+                            }
+                        }
+                        mapped = this.PromoteIfUsedAsNullable(mapped, local)
+                    }
+                    if mapped != nil &&
+                        local.Type.TypeKind != TypeKind.Delegate &&
+                        (
+                        local.Type is INamedTypeSymbol{IsTupleType: true} ||
+                            ObliviousNullabilityAnalyzer.HasNestedTupleSlots(local.Type)
+                    ) {
+                        mapped = this.PromoteTupleDeclarationIfTainted(mapped, local.Type, local)
+                    }
+                    if mapped != nil {
+                        return this.PromoteStoredValueContract(mapped, local) ?? mapped
+                    }
+                } else if decl is SingleVariableDesignationSyntax single {
+                    using let modelScope = this.context.UseSemanticModelFor(single.SyntaxTree)
+                    let declLocation = location ?? single.GetLocation()
+                    var enclosingIsPattern IsPatternExpressionSyntax? = nil
+                    for ancestor in single.Ancestors() {
+                        if ancestor is Microsoft.CodeAnalysis.CSharp.Syntax.StatementSyntax ||
+                            ancestor is AnonymousFunctionExpressionSyntax {
+                            break
+                        }
+                        if ancestor is IsPatternExpressionSyntax isPat {
+                            enclosingIsPattern = isPat
+                            break
+                        }
+                    }
+                    if enclosingIsPattern != nil {
+                        let nullableReceiverCapture = local.Type.IsReferenceType &&
+                            this.ScrutineeStorageIsNullableInGSharp(enclosingIsPattern.Expression) &&
+                            single.Parent is VarPatternSyntax
+                        let keepsNonNull = !nullableReceiverCapture &&
+                            local.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                            !this.InferredLocalDeclarationIsNullable(local) && !this.ShouldPromoteToNullableReference(
+                            local
+                        ) &&
+                            !this.ObliviousFlowLocalHasNullableTopLevel(local) &&
+                            !(
+                            this.state.EmittedLocalStorageAcceptsNil.TryGetValue(local, out var emittedNil) &&
+                                emittedNil
+                        )
+                        var patternStorageType = this.typeMapper.Map(
+                            if keepsNonNull {
+                                this.PatternBindingStorageType(local).WithNullableAnnotation(
+                                    Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
+                                )
+                            } else {
+                                this.PatternBindingStorageType(local)
+                            },
+                            this.context,
+                            declLocation
+                        )!!
+                        if local.Type.IsReferenceType && !keepsNonNull {
+                            patternStorageType = MakeNullable(patternStorageType)!!
+                        }
+                        patternStorageType = this.PromoteIfUsedAsNullable(patternStorageType, local)!!
+                        return this.PromoteStoredValueContract(patternStorageType, local) ?? patternStorageType
+                    }
+                    var designationType = this.typeMapper.MapExplicitType(local.Type, this.context, declLocation)
+                    designationType = this.PromoteIfUsedAsNullable(designationType, local)
+                    if designationType != nil && local.Type.IsReferenceType {
+                        let acceptsNil = local
+                            .Type
+                            .NullableAnnotation == Microsoft
+                            .CodeAnalysis
+                            .NullableAnnotation
+                            .Annotated ||
+                            this.InferredLocalDeclarationIsNullable(local) || this.IsTranslatorWidenedDeclaration(
+                            local
+                        ) ||
+                            this.ObliviousFlowLocalHasNullableTopLevel(local) ||
+                            (
+                            this.state.EmittedLocalStorageAcceptsNil.TryGetValue(local, out var emittedNil) &&
+                                emittedNil
+                        )
+                        if acceptsNil {
+                            designationType = MakeNullable(designationType)
+                        }
+                    }
+                    if designationType != nil {
+                        return this.PromoteStoredValueContract(designationType, local) ?? designationType
+                    }
                 }
             }
             var captureType ITypeSymbol? = switch symbol {

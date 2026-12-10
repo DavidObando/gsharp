@@ -1228,4 +1228,314 @@ class P {
                 )
             })
     }
+
+    @Fact
+    func GotoSkippingOutVarDeconstructionAndIsPattern_PredeclaresCellsAndPreservesLoopFreshness() {
+        Issue5991WritablePatternTests.AssertParity(`using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+class Worker {
+    static void Produce(out int value) { value = 7; }
+    static (int, string) GetPair() => (3, "init");
+    static bool TryNext(int n, out int value) { value = n; return n <= 2; }
+
+    public async Task<int> RunOutVar(bool skip) {
+        int seen = 0;
+        if (skip) goto L;
+        Produce(out var x);
+        seen = x;
+    L:
+        x = skip ? 42 : seen + 1;
+        return await First(2);
+        async Task<int> First(int n) {
+            await Task.Yield();
+            if (n == 0) { x += 10; return x; }
+            return await Second<int>(n - 1);
+        }
+        async Task<int> Second<T>(int n) => n == 0 ? x : await First(n - 1);
+    }
+
+    public async Task<string> RunDeconstruction(bool skip) {
+        int seenA = 0;
+        string seenB = "";
+        if (skip) goto L;
+        var (a, b) = GetPair();
+        seenA = a;
+        seenB = b;
+    L:
+        a = skip ? 10 : seenA + 1;
+        b = skip ? "skip" : seenB + "!";
+        return await First(2);
+        async Task<string> First(int n) {
+            await Task.Yield();
+            if (n == 0) { a += 5; b += "*"; return $"{a}:{b}"; }
+            return await Second<int>(n - 1);
+        }
+        async Task<string> Second<T>(int n) => n == 0 ? $"{a}:{b}" : await First(n - 1);
+    }
+
+    public async Task<string> RunIsPattern(bool skip, object obj) {
+        string seen = "";
+        if (skip) goto L;
+        if (obj is string s) { seen = s; }
+    L:
+        s = skip ? "pat" : seen + "!";
+        return await First(2);
+        async Task<string> First(int n) {
+            await Task.Yield();
+            if (n == 0) { s += "*"; return s; }
+            return await Second<int>(n - 1);
+        }
+        async Task<string> Second<T>(int n) => n == 0 ? s : await First(n - 1);
+    }
+
+    public async Task<string> RunGuardIsNot(bool skip, object obj) {
+        string seen = "";
+        if (skip) goto L;
+        if (obj is not string g) return "none";
+        seen = g;
+    L:
+        g = skip ? "guard" : seen + "+";
+        return await First(2);
+        async Task<string> First(int n) {
+            await Task.Yield();
+            if (n == 0) { g += "!"; return g; }
+            return await Second<int>(n - 1);
+        }
+        async Task<string> Second<T>(int n) => n == 0 ? g : await First(n - 1);
+    }
+
+    public string RunLabeledBlockWithLoopOutVar(bool jump) {
+        var fns = new List<Func<int>>();
+        int i = 0;
+        if (jump) goto Done;
+        while (TryNext(++i, out var k)) {
+            First(2);
+            int First(int n) {
+                if (n == 0) { k += 10; fns.Add(() => k); return k; }
+                return Second<int>(n - 1);
+            }
+            int Second<T>(int n) => n == 0 ? k : First(n - 1);
+        }
+    Done:
+        return $"{fns[0]()},{fns[1]()}";
+    }
+}
+
+class P {
+    static void Main() {
+        var w = new Worker();
+        Console.Write(
+            $"{w.RunOutVar(true).GetAwaiter().GetResult()},{w.RunOutVar(false).GetAwaiter().GetResult()}|" +
+            $"{w.RunDeconstruction(true).GetAwaiter().GetResult()},{w.RunDeconstruction(false).GetAwaiter().GetResult()}|" +
+            $"{w.RunIsPattern(true, 1).GetAwaiter().GetResult()},{w.RunIsPattern(false, "ok").GetAwaiter().GetResult()}|" +
+            $"{w.RunGuardIsNot(true, 1).GetAwaiter().GetResult()},{w.RunGuardIsNot(false, "ok").GetAwaiter().GetResult()}|" +
+            $"{w.RunLabeledBlockWithLoopOutVar(false)}"
+        );
+    }
+}`, "52,18|15:skip*,9:init!*|pat*,ok!*|guard!,ok+!|11,12")
+    }
+
+    @Fact
+    func SyncUsingDerivedHidingDispose_DispatchesViaIDisposable() {
+        Issue5991WritablePatternTests.AssertParity(`using System;
+using System.Threading.Tasks;
+
+class Base : IDisposable {
+    public string Log = "";
+    public void Dispose() { Log += "base"; }
+}
+
+class Derived : Base {
+    public new void Dispose() { Log += "derived"; }
+}
+
+class Worker {
+    static void Remember(in Derived value) { }
+
+    public async Task<string> Run() {
+        Derived dRef;
+        {
+            using var d = new Derived();
+            dRef = d;
+            Remember(in d);
+            await First(2);
+            async Task<int> First(int n) {
+                await Task.Yield();
+                return n == 0 ? d.Log.Length : await Second<int>(n - 1);
+            }
+            async Task<int> Second<T>(int n) => n == 0 ? d.Log.Length : await First(n - 1);
+        }
+        return dRef.Log;
+    }
+}
+
+class P {
+    static void Main() => Console.Write(new Worker().Run().GetAwaiter().GetResult());
+}`, "base")
+    }
+
+    @Fact
+    func AwaitUsingAccessiblePatternDisposeAsync_MatchesCSharpLookup() {
+        Issue5991WritablePatternTests.AssertParity(`using System;
+using System.Threading.Tasks;
+
+class InternalAsync : IAsyncDisposable {
+    public string Log = "";
+    internal async ValueTask DisposeAsync() {
+        await Task.Yield();
+        Log += "internal";
+    }
+    async ValueTask IAsyncDisposable.DisposeAsync() {
+        await Task.Yield();
+        Log += "iface";
+    }
+}
+
+class OptionalParamAsync : IAsyncDisposable {
+    public string Log = "";
+    public async ValueTask DisposeAsync(bool flag = false) {
+        await Task.Yield();
+        Log += $"opt:{flag}";
+    }
+    async ValueTask IAsyncDisposable.DisposeAsync() {
+        await Task.Yield();
+        Log += "iface";
+    }
+}
+
+class BaseAsync : IAsyncDisposable {
+    public string Log = "";
+    public async ValueTask DisposeAsync() {
+        await Task.Yield();
+        Log += "base";
+    }
+}
+
+class DerivedNewAsync : BaseAsync {
+    public new async ValueTask DisposeAsync() {
+        await Task.Yield();
+        Log += "derived";
+    }
+}
+
+class PrivateAsync : IAsyncDisposable {
+    public string Log = "";
+    async ValueTask DisposeAsync() {
+        await Task.Yield();
+        Log += "private";
+    }
+    async ValueTask IAsyncDisposable.DisposeAsync() {
+        await Task.Yield();
+        Log += "iface";
+    }
+}
+
+class Worker {
+    static void Remember1(in InternalAsync value) { }
+    static void Remember2(in OptionalParamAsync value) { }
+    static void Remember3(in DerivedNewAsync value) { }
+    static void Remember4(in PrivateAsync value) { }
+
+    public async Task<string> Run() {
+        InternalAsync r1;
+        OptionalParamAsync r2;
+        DerivedNewAsync r3;
+        PrivateAsync r4;
+        {
+            await using var a = new InternalAsync();
+            r1 = a;
+            Remember1(in a);
+            await F1(2);
+            async Task<int> F1(int n) {
+                await Task.Yield();
+                return n == 0 ? a.Log.Length : await G1<int>(n - 1);
+            }
+            async Task<int> G1<T>(int n) => n == 0 ? a.Log.Length : await F1(n - 1);
+        }
+        {
+            await using var b = new OptionalParamAsync();
+            r2 = b;
+            Remember2(in b);
+            await F2(2);
+            async Task<int> F2(int n) {
+                await Task.Yield();
+                return n == 0 ? b.Log.Length : await G2<int>(n - 1);
+            }
+            async Task<int> G2<T>(int n) => n == 0 ? b.Log.Length : await F2(n - 1);
+        }
+        {
+            await using var c = new DerivedNewAsync();
+            r3 = c;
+            Remember3(in c);
+            await F3(2);
+            async Task<int> F3(int n) {
+                await Task.Yield();
+                return n == 0 ? c.Log.Length : await G3<int>(n - 1);
+            }
+            async Task<int> G3<T>(int n) => n == 0 ? c.Log.Length : await F3(n - 1);
+        }
+        {
+            await using var d = new PrivateAsync();
+            r4 = d;
+            Remember4(in d);
+            await F4(2);
+            async Task<int> F4(int n) {
+                await Task.Yield();
+                return n == 0 ? d.Log.Length : await G4<int>(n - 1);
+            }
+            async Task<int> G4<T>(int n) => n == 0 ? d.Log.Length : await F4(n - 1);
+        }
+        return $"{r1.Log}|{r2.Log}|{r3.Log}|{r4.Log}";
+    }
+}
+
+class P {
+    static void Main() => Console.Write(new Worker().Run().GetAwaiter().GetResult());
+}`, "internal|opt:False|derived|iface")
+    }
+
+    @Fact
+    func NullableSuppressedNullLocalWithTransitiveLiftedHelper_UnifiesCellElementType() {
+        Issue5991WritablePatternTests.AssertParity(`#nullable enable
+using System;
+using System.Threading.Tasks;
+
+class D {
+    public int V = 7;
+}
+
+class Worker {
+    static void Remember(in D value) { }
+
+    public async Task<int> Run() {
+        D d = null!;
+        Remember(in d);
+        return await A(2);
+        async Task<int> A(int n) {
+            await Task.Yield();
+            return n == 0 ? (d?.V ?? 9) : await B<int>(n - 1);
+        }
+        async Task<int> B<T>(int n) => n == 0 ? 1 : await A(n - 1);
+    }
+}
+
+class P {
+    static void Main() => Console.Write(new Worker().Run().GetAwaiter().GetResult());
+}`, "9", (
+                translated string
+            ) -> {
+                Assert.Contains(
+                    "StrongBox[D?]",
+                    translated,
+                    StringComparison.Ordinal
+                )
+                Assert.DoesNotContain(
+                    "StrongBox[D]",
+                    translated,
+                    StringComparison.Ordinal
+                )
+            })
+    }
 }

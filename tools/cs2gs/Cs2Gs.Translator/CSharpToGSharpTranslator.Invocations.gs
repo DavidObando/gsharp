@@ -84,26 +84,28 @@ partial class CSharpToGSharpTranslator {
                 this.RecordEmittedLocalNullability(local, type, nil, nil)
                 let declarations = this.state.FunctionArgumentOutDeclarations ?? this.state.PendingSpillPrologue
                 if this.state.SharedCaptureCells.TryGetValue(local, out var sharedCell) {
-                    let elementType = this.ResolveSharedCaptureCellElementType(
-                        sharedCell,
-                        local,
-                        type,
-                        initializerSyntax: nil,
-                        translatedInitializer: nil,
-                        location: argument.GetLocation()
-                    )
-                    if declarations != nil && !declarations.Any(
-                        (statement GStatement) -> statement is LocalDeclarationStatement existing &&
-                            existing.Name == sharedCell.CellName
-                    ) {
-                        declarations.Add(
-                            this.BuildSharedCaptureCellDeclaration(
-                                sharedCell,
-                                elementType,
-                                initializer: nil,
-                                argument.GetLocation()
-                            )
+                    if !this.state.PredeclaredSharedCaptureCellLocals.Contains(local) {
+                        let elementType = this.ResolveSharedCaptureCellElementType(
+                            sharedCell,
+                            local,
+                            type,
+                            initializerSyntax: nil,
+                            translatedInitializer: nil,
+                            location: argument.GetLocation()
                         )
+                        if declarations != nil && !declarations.Any(
+                            (statement GStatement) -> statement is LocalDeclarationStatement existing &&
+                                existing.Name == sharedCell.CellName
+                        ) {
+                            declarations.Add(
+                                this.BuildSharedCaptureCellDeclaration(
+                                    sharedCell,
+                                    elementType,
+                                    initializer: nil,
+                                    argument.GetLocation()
+                                )
+                            )
+                        }
                     }
                 } else {
                     declarations?.Add(

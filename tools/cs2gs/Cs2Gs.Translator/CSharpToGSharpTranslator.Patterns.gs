@@ -1276,12 +1276,14 @@ partial class CSharpToGSharpTranslator {
                     isPattern.Expression
                 ) &&
                     ExpressionReferencesIdentifier(replacement, receiver)
-                let sharedCellKeepsNonNull = sharedCell != nil && !nullableReceiverCapture && !this.IsLocalReassigned(
+                let sharedCellKeepsNonNull = sharedCell != nil &&
+                    !nullableReceiverCapture &&
+                    binder.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    !this.InferredLocalDeclarationIsNullable(binder) && !this.ShouldPromoteToNullableReference(
                     binder
                 ) &&
-                    !this.IsClosureAssignedVariable(binder) &&
-                    binder.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                    !this.InferredLocalDeclarationIsNullable(binder)
+                    !this.ObliviousFlowLocalHasNullableTopLevel(binder) &&
+                    (sharedCell.ElementType == nil || !sharedCell.ElementType!!.IsNullable)
                 var storageType GTypeReference? = this.typeMapper.Map(
                     if sharedCellKeepsNonNull {
                         this.PatternBindingStorageType(binder).WithNullableAnnotation(
@@ -1310,23 +1312,25 @@ partial class CSharpToGSharpTranslator {
                 }
                 this.RecordEmittedLocalNullability(binder, storageType, nil, nil)
                 if sharedCell != nil {
-                    let cellElementType = this.ResolveSharedCaptureCellElementType(
-                        sharedCell,
-                        binder,
-                        storageType,
-                        initializerSyntax: nil,
-                        translatedInitializer: nil,
-                        location: isPattern.Pattern.GetLocation()
-                    )
-                    this.state.EmittedLocalStorageAcceptsNil[binder] = cellElementType.IsNullable
-                    declarations.Add(
-                        this.BuildSharedCaptureCellDeclaration(
+                    if !this.state.PredeclaredSharedCaptureCellLocals.Contains(binder) {
+                        let cellElementType = this.ResolveSharedCaptureCellElementType(
                             sharedCell,
-                            cellElementType,
-                            initializer: nil,
-                            isPattern.Pattern.GetLocation()
+                            binder,
+                            storageType,
+                            initializerSyntax: nil,
+                            translatedInitializer: nil,
+                            location: isPattern.Pattern.GetLocation()
                         )
-                    )
+                        this.state.EmittedLocalStorageAcceptsNil[binder] = cellElementType.IsNullable
+                        declarations.Add(
+                            this.BuildSharedCaptureCellDeclaration(
+                                sharedCell,
+                                cellElementType,
+                                initializer: nil,
+                                isPattern.Pattern.GetLocation()
+                            )
+                        )
+                    }
                 } else {
                     declarations.Add(LocalDeclarationStatement(BindingKind.Var, name, storageType))
                 }
