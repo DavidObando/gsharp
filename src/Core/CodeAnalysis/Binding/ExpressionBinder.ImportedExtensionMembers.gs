@@ -3290,15 +3290,11 @@ internal partial class ExpressionBinder {
                             inferredTarget,
                             inferReturnTypeFromBody: true
                         )
-                        let bodyClean = !Diagnostics.HasErrorSince(bodyDiagMark) &&
+                        let hasTargetDependentReturn = HasTargetDependentReturnInLambdaBody(lambdaSyntax.Body)
+                        let bodyClean = !hasTargetDependentReturn && !Diagnostics.HasErrorSince(bodyDiagMark) &&
                             !(bodyProbe is BoundErrorExpression) &&
                             bodyProbe.Type is FunctionTypeSymbol{ReturnType: var bodyRet} &&
-                            bodyRet != TypeSymbol.Error &&
-                            !(
-                            bodyProbe is BoundFunctionLiteralExpression{
-                                Body: {Statements: [BoundReturnStatement{Expression: BoundDefaultExpression}]}
-                            }
-                        )
+                            bodyRet != TypeSymbol.Error
                         if bodyClean {
                             boundArgs[idx] = bodyProbe
                             boundAnyInPass = true
@@ -4412,6 +4408,35 @@ internal partial class ExpressionBinder {
         inferReturn = !AllMethodTypeParametersResolved(invoke.ReturnType, impl, symTypeArgsArray) ||
             resolvedFn.ReturnType == TypeSymbol.Error
         return true
+    }
+
+    /// Detects target-dependent return expressions (`default`, block/branch tail `default`, or
+    /// explicit `return default` statements) anywhere in a lambda body (excluding nested lambdas/local
+    /// functions) so speculative `object`-return binding never locks in a bogus return type (#6388).
+    private func HasTargetDependentReturnInLambdaBody(body ExpressionSyntax) bool {
+        if IsTargetDependentExpressionSyntax(body) {
+            return true
+        }
+        let stack = Stack[SyntaxNode]()
+        stack.Push(body)
+        while stack.Count > 0 {
+            let current = stack.Pop()
+            if !object.ReferenceEquals(current, body) &&
+                (current is LambdaExpressionSyntax or FunctionLiteralExpressionSyntax or FunctionDeclarationSyntax) {
+                continue
+            }
+            if current is ReturnStatementSyntax retStmt &&
+                retStmt.Expression is {} retExpr &&
+                IsTargetDependentExpressionSyntax(retExpr) {
+                return true
+            }
+            for child in current.GetChildren() {
+                if !(child is SyntaxToken) {
+                    stack.Push(child)
+                }
+            }
+        }
+        return false
     }
 
     /// Rejects obvious non-array arguments (such as scalar `int` `7`) against an open array parameter

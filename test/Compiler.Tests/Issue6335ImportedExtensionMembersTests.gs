@@ -9329,6 +9329,216 @@ func Probe(both IBothIn36) {
         }
     }
 
+    @Fact
+    func Issue6388_R37_AllNinePolishFixes_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r37-nine-fixes")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR37Nine;
+
+public interface ICounted37<T>
+{
+    int Length { get; }
+    T this[int i] { get; set; }
+    T Slice(int start, int length);
+}
+
+public interface IParamsA37
+{
+    int this[params object[] keys] { get; }
+}
+
+public interface IParamsB37
+{
+    int this[params object[] keys] { get; }
+}
+
+public interface IParamsBoth37 : IParamsA37, IParamsB37 { }
+
+public class GenericParamsBag37<T>
+{
+    public string LastRestType = "";
+    public int this[int i, params T[] rest]
+    {
+        get { LastRestType = rest.GetType().FullName ?? ""; return i + rest.Length; }
+    }
+}
+
+public class NormalOverParams37
+{
+    public int this[params int[] keys] => keys.Length * 10 + (keys.Length > 0 ? keys[0] : 0);
+}
+
+public class SetOnlyTie37
+{
+    public int LastTag = -1;
+    public int this[int i, int tag = 7] { set => LastTag = i * 100 + tag; }
+    public int this[int i, params int[] rest] { set => LastTag = -999; }
+}
+
+public class ObjBeatsSlice37
+{
+    public int Length => 5;
+    public int Slice(int start, int length) => -333;
+    public int this[object key] => 88;
+}
+
+public interface IKey37 { }
+
+public class ElemConvVsObj37
+{
+    public int this[object key] => -444;
+    public int this[params IKey37[] keys] => 77 + keys.Length;
+}
+
+public class UserConvElem37
+{
+    public int this[params IKey37[] keys] => 66 + keys.Length;
+}
+
+public static class Ext37
+{
+    extension<T>(List<T>)
+    {
+        public static string PickDef(int seed, Func<int, string?> f) => "str:" + (f(seed) ?? "null");
+        public static string PickDef(long seed, Func<int, int> f) => "int:" + f(1).ToString();
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR37Nine", fixtureSrc, nullable: true)
+            const okSrc = `package App6388R37Ok
+import System
+import System.Collections.Generic
+import ExtR37Nine
+
+class Item37 {
+    public var Code int32
+    public init(code int32) { Code = code }
+}
+
+interface ISubCounted37 : ICounted37[Item37] { }
+
+class SubCountedImpl37 : ISubCounted37 {
+    public var Data []Item37 = []Item37{ Item37(10), Item37(20), Item37(30) }
+    public prop Length int32 { get { return Data.Length } }
+    public prop this[i int32] Item37 {
+        get { return Data[i] }
+        set { Data[i] = value }
+    }
+    public func Slice(start int32, length int32) Item37 -> Item37(start * 100 + length)
+}
+
+class KeyToArr37 {
+    shared {
+        public func operator implicit(k KeyToArr37) []int32 -> []int32{ 4, 5 }
+    }
+}
+
+class SrcKey37 : IKey37 { }
+
+class WrapperToKey37 {
+    shared {
+        public func operator implicit(w WrapperToKey37) IKey37 -> SrcKey37()
+    }
+}
+
+func ConstrainedObjBeatsSlice[T ObjBeatsSlice37](x T) int32 {
+    let r = 1..3
+    return x[1..3] + x[r]
+}
+
+func Main() {
+    // Item 1: ISubCounted37 : ICounted37[Item37] emits count getter/setter/slice against ICounted37<Item37> (ILVerify!).
+    let cImpl = SubCountedImpl37()
+    let ci ISubCounted37 = cImpl
+    let c1 = ci[^1]
+    ci[^1] = Item37(99)
+    let c2 = ci[^1]
+    let cr = ci[1..3]
+    Console.WriteLine("counted:" + c1.Code.ToString() + ":" + c2.Code.ToString() + ":" + cr.Code.ToString())
+
+    // Item 3: GenericParamsBag37[Item37] with omitted params allocates Item37[] (NOT object[]).
+    let bag = GenericParamsBag37[Item37]()
+    let _ = bag[0]
+    Console.WriteLine("bag:" + bag.LastRestType.Contains("Item37").ToString())
+
+    // Item 4: KeyToArr37 with implicit operator []int32 binds this[params int[]] in normal form (length 2, first 4 -> 24).
+    let np = NormalOverParams37()
+    Console.WriteLine("normalconv:" + np[KeyToArr37()].ToString())
+
+    // Item 5: multi-statement block lambda with tail default does not commit bogus object return in PickDef.
+    let pick = List[int32].PickDef(1, (x) -> {
+        let ignored = x
+        default
+    })
+    Console.WriteLine("pickdef:" + pick)
+
+    // Item 6: set-only this[int, int = 7] beats omitted-params this[int, params int[]] on x[1] = 7.
+    let so = SetOnlyTie37()
+    so[1] = 7
+    Console.WriteLine("setonly:" + so.LastTag.ToString())
+
+    // Item 7: native this[object] beats Length+Slice on both concrete and constrained x[1..3] and x[r].
+    let os = ObjBeatsSlice37()
+    let rr = 1..3
+    Console.WriteLine("objslice:" + os[1..3].ToString() + ":" + os[rr].ToString() + ":" + ConstrainedObjBeatsSlice(os).ToString())
+
+    // Item 8 & 9: user-defined implicit conversion to params element, and this[params IKey37[]] beats this[object] for SrcKey37.
+    let evo = ElemConvVsObj37()
+    let uce = UserConvElem37()
+    Console.WriteLine("paramsrank:" + evo[SrcKey37()].ToString() + ":" + uce[WrapperToKey37()].ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", okSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R37 all-nine-fixes test must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{
+                    "counted:30:99:102",
+                    "bag:True",
+                    "normalconv:24",
+                    "pickdef:str:null",
+                    "setonly:107",
+                    "objslice:88:88:176",
+                    "paramsrank:78:67"
+                },
+                NonEmptyLines(output)
+            )
+
+            // Item 2: indexing IParamsBoth37 with 2 source-defined keys reports GS0266 without crashing (no IndexOutOfRangeException / GS9998).
+            const diagSrc = `package App6388R37Diag
+import ExtR37Nine
+
+class Key37 { }
+
+func Probe(both IParamsBoth37) {
+    let _ = both[Key37(), Key37()]
+}
+`
+            let diagDll = Path.Combine(dir, "diag_params_both.dll")
+            let diagLog = Compile(
+                dir,
+                "diag_params_both.gs",
+                diagSrc,
+                diagDll,
+                "/target:library",
+                "/reference:" + libPath
+            )
+            Assert.False(File.Exists(diagDll), "IParamsBoth37 2-key lookup must fail with GS0266:\n" + diagLog)
+            Assert.Contains("GS0266", diagLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS9998", diagLog, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

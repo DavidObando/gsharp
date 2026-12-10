@@ -389,10 +389,7 @@ internal class MemberLookup {
                 }
                 let parameterTypes = ImmutableArray.CreateBuilder[TypeSymbol](boundArguments.Length)
                 var candidateApplicable = true
-                var usesExpandedForm = false
-                if hasTrailingParams && boundArguments.Length > parameters.Length {
-                    usesExpandedForm = true
-                }
+                var usesExpandedForm = hasTrailingParams && boundArguments.Length != parameters.Length
                 for var i = 0; i < boundArguments.Length; i++ {
                     let paramIndex = if hasTrailingParams && i >= parameters.Length - 1 {
                         parameters.Length - 1
@@ -443,7 +440,12 @@ internal class MemberLookup {
                         continue
                     }
                     let conversion = ClassifySymbolicIndexerConversion(boundArguments[i], effectiveTargetType)
-                    if !conversion.IsImplicit {
+                    let hasUserImplicitNormal = !conversion.IsImplicit &&
+                        ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
+                        boundArguments[i].Type,
+                        effectiveTargetType
+                    )
+                    if !conversion.IsImplicit && !hasUserImplicitNormal {
                         if !usesExpandedForm &&
                             hasTrailingParams &&
                             paramIndex == parameters.Length - 1 &&
@@ -451,6 +453,10 @@ internal class MemberLookup {
                             singleExpElem != TypeSymbol.Error &&
                             (
                             ClassifySymbolicIndexerConversion(boundArguments[i], singleExpElem).IsImplicit ||
+                                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
+                                boundArguments[i].Type,
+                                singleExpElem
+                            ) ||
                                 (
                                 boundArguments[i].Syntax is InterpolatedStringExpressionSyntax &&
                                     ExpressionBinder.IsFormattableStringTargetType(singleExpElem)
@@ -483,37 +489,20 @@ internal class MemberLookup {
                 return ClrIndexerResolutionOutcome.MissingAssemblyReference
             }
             if applicable.Count != 0 {
-                var hasNormalForm = false
-                for c in applicable {
-                    if !c.IsExpanded {
-                        hasNormalForm = true
-                        break
-                    }
-                }
-                var rankedApplicable = applicable
-                if hasNormalForm {
-                    let normal = List[
-                        (Property PropertyInfo, ParameterTypes ImmutableArray[TypeSymbol], IsExpanded bool)
-                    ]()
-                    for c in applicable {
-                        if !c.IsExpanded {
-                            normal.Add(c)
-                        }
-                    }
-                    rankedApplicable = normal
-                }
                 var winnerProperty PropertyInfo? = nil
-                for candidate in rankedApplicable {
+                for candidate in applicable {
                     var betterThanAll = true
-                    for other in rankedApplicable {
+                    for other in applicable {
                         if object.ReferenceEquals(candidate.Property, other.Property) {
                             continue
                         }
                         if !IsBetterSymbolicIndexerCandidate(
                             candidate.Property,
                             candidate.ParameterTypes,
+                            candidate.IsExpanded,
                             other.Property,
                             other.ParameterTypes,
+                            other.IsExpanded,
                             boundArguments
                         ) {
                             betterThanAll = false
@@ -527,12 +516,25 @@ internal class MemberLookup {
                 }
                 if winnerProperty != nil {
                     indexer = winnerProperty
+                    let winParams = indexer!!.GetIndexParameters()
+                    var omittedOverrides Dictionary[int32, TypeSymbol]? = nil
+                    if boundArguments.Length < winParams.Length {
+                        omittedOverrides = Dictionary[int32, TypeSymbol](winParams.Length - boundArguments.Length)
+                        for var oi = boundArguments.Length; oi < winParams.Length; oi++ {
+                            var omittedType = GetIndexerParameterTypeSymbol(targetType, indexer!!, oi)
+                            if omittedType is ByRefTypeSymbol omittedByRef && winParams[oi].ParameterType.IsByRef {
+                                omittedType = omittedByRef.PointeeType
+                            }
+                            omittedOverrides[oi] = omittedType
+                        }
+                    }
                     resolvedArguments = OverloadResolver.BuildOrderedCallArguments(
                         boundArguments,
                         default(ImmutableArray[int32]),
-                        indexer!!.GetIndexParameters(),
+                        winParams,
                         method: indexer!!.GetMethod ?? indexer!!.SetMethod,
-                        receiverType: targetType
+                        receiverType: targetType,
+                        parameterTypeOverrides: omittedOverrides
                     )
                     return ClrIndexerResolutionOutcome.Resolved
                 }
@@ -649,12 +651,25 @@ internal class MemberLookup {
         if indexer == nil {
             return ClrIndexerResolutionOutcome.NoneApplicable
         }
+        let bestParams = best.GetParameters()
+        var bestOmittedOverrides Dictionary[int32, TypeSymbol]? = nil
+        if boundArguments.Length < bestParams.Length {
+            bestOmittedOverrides = Dictionary[int32, TypeSymbol](bestParams.Length - boundArguments.Length)
+            for var oi = boundArguments.Length; oi < bestParams.Length; oi++ {
+                var omittedType = GetIndexerParameterTypeSymbol(targetType, indexer!!, oi)
+                if omittedType is ByRefTypeSymbol omittedByRef && bestParams[oi].ParameterType.IsByRef {
+                    omittedType = omittedByRef.PointeeType
+                }
+                bestOmittedOverrides[oi] = omittedType
+            }
+        }
         resolvedArguments = OverloadResolver.BuildOrderedCallArguments(
             boundArguments,
             resolution.ParameterMapping,
-            best.GetParameters(),
+            bestParams,
             method: best,
-            receiverType: targetType
+            receiverType: targetType,
+            parameterTypeOverrides: bestOmittedOverrides
         )
         return ClrIndexerResolutionOutcome.Resolved
     }
@@ -8663,8 +8678,10 @@ internal class MemberLookup {
         private func IsBetterSymbolicIndexerCandidate(
             candidateProperty PropertyInfo,
             candidate ImmutableArray[TypeSymbol],
+            candidateIsExpanded bool,
             otherProperty PropertyInfo,
             other ImmutableArray[TypeSymbol],
+            otherIsExpanded bool,
             arguments ImmutableArray[BoundExpression]
         ) bool {
             var hasBetterConversion = false
@@ -8721,6 +8738,9 @@ internal class MemberLookup {
                     return false
                 }
             }
+            if candidateIsExpanded != otherIsExpanded {
+                return !candidateIsExpanded
+            }
             let candidateParameters = candidateProperty.GetIndexParameters()
             let otherParameters = otherProperty.GetIndexParameters()
             if candidateParameters.Length != otherParameters.Length {
@@ -8731,8 +8751,11 @@ internal class MemberLookup {
                 if arguments[i].Type is ByRefTypeSymbol {
                     continue
                 }
-                let candidateIsByValue = RefCapabilities.GetParameterRefKind(candidateParameters[i]) == RefKind.None
-                let otherIsByValue = RefCapabilities.GetParameterRefKind(otherParameters[i]) == RefKind.None
+                let candParamIdx = Math.Min(i, candidateParameters.Length - 1)
+                let otherParamIdx = Math.Min(i, otherParameters.Length - 1)
+                let candidateIsByValue = RefCapabilities.GetParameterRefKind(candidateParameters[candParamIdx]) ==
+                RefKind.None
+                let otherIsByValue = RefCapabilities.GetParameterRefKind(otherParameters[otherParamIdx]) == RefKind.None
                 if candidateIsByValue != otherIsByValue {
                     if !candidateIsByValue {
                         return false

@@ -5041,14 +5041,14 @@ internal partial class ExpressionBinder {
             let paramsIndex = indexParameters.Length - 1
             let paramsParamType = MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, paramsIndex)
             let paramsElemType = VariadicCarriers.GetElementType(paramsParamType)
-            let needsPacking = paramsElemType != TypeSymbol.Error &&
-                (
-                arguments.Length > indexParameters.Length || !Conversion.Classify(
-                    arguments[paramsIndex].Type,
-                    paramsParamType
-                )
-                    .IsImplicit
+            let hasNormalFormConversion = Conversion.Classify(arguments[paramsIndex].Type, paramsParamType)
+                .IsImplicit ||
+                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(
+                arguments[paramsIndex].Type,
+                paramsParamType
             )
+            let needsPacking = paramsElemType != TypeSymbol.Error &&
+                (arguments.Length > indexParameters.Length || !hasNormalFormConversion)
             if needsPacking {
                 let packedBuilder = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length - paramsIndex)
                 for var pi = paramsIndex; pi < arguments.Length; pi++ {
@@ -5563,7 +5563,7 @@ internal partial class ExpressionBinder {
                         )
                     } else {
                         if !TryBuildCountedReceiverLength(
-                            srcRef,
+                            ViewConcreteClrInterfaceReceiver(srcRef, srcClrCount!!.Symbol, targetLocation),
                             srcClrCount!!.Member,
                             targetLocation,
                             indexSyntax ?? indexValue.Syntax ?? target.Syntax,
@@ -6187,7 +6187,11 @@ internal partial class ExpressionBinder {
                             }
                         } else {
                             if !TryBuildCountedReceiverLength(
-                                liveWriteTarget,
+                                ViewConcreteClrInterfaceReceiver(
+                                    liveWriteTarget,
+                                    srcWriteClrCount!!.Symbol,
+                                    diagnosticLocation
+                                ),
                                 srcWriteClrCount!!.Member,
                                 diagnosticLocation,
                                 indexSyntax,
@@ -9215,6 +9219,27 @@ internal partial class ExpressionBinder {
             result = BoundErrorExpression($range)
             return true
         }
+        // 1b. Applicable native convertible indexers (e.g. `this[object]` via boxing) take precedence over
+        // `Length`/`Count` + `Slice(int32, int32)` shapes (#6388).
+        {
+            let probeDiagMark = Diagnostics.Count
+            let preProbeNarrowing = CaptureNarrowingBindSnapshot()
+            let probeRangeValue = BuildSystemRangeValue($range)
+            if TryBindFallbackNativeOrExtensionIndexRead(
+                target,
+                probeRangeValue,
+                $range,
+                targetLocation,
+                capturedReceiverAddress,
+                out var constrainedNativeRangeRead,
+                allowExtensions: false
+            ) {
+                result = constrainedNativeRangeRead
+                return true
+            }
+            Diagnostics.TruncateTo(probeDiagMark)
+            RestoreNarrowingBindSnapshot(preProbeNarrowing)
+        }
         // 2. Combined `Length`/`Count` + `Slice(int32, int32)` across source and CLR constraints.
         if TryResolveConstrainedCountProperty(
             userConstraints,
@@ -9378,6 +9403,20 @@ internal partial class ExpressionBinder {
         if exactAmbiguous {
             Diagnostics.ReportAmbiguousOverloadResolution(indexLocation, "this[]")
             result = BoundErrorExpression.WithFailedOperands(target, rangeValue)
+            return true
+        }
+        // 1b. Applicable native convertible indexers (e.g. `this[object]` via boxing) take precedence over
+        // `Length`/`Count` + `Slice(int32, int32)` shapes (#6388).
+        if TryBindFallbackNativeOrExtensionIndexRead(
+            target,
+            rangeValue,
+            indexSyntax,
+            targetLocation,
+            capturedReceiverAddress,
+            out var constrainedNativeRangeValRead,
+            allowExtensions: false
+        ) {
+            result = constrainedNativeRangeValRead
             return true
         }
         // 2. Combined `Length`/`Count` + `Slice(int32, int32)` across source and CLR constraints.
@@ -11009,18 +11048,43 @@ internal partial class ExpressionBinder {
                 Diagnostics.ReportAmbiguousOverloadResolution($range.Location, "this[]")
                 return BoundErrorExpression($range)
             }
-            if !(target.Type is StructSymbol or InterfaceSymbol) &&
-                TryFindSliceShape(
+        }
+        // Issue #6388: probe applicable native indexers convertible from `System.Range` (e.g. `this[object]`)
+        // AFTER exact `this[Range]` checks (source + CLR) and BEFORE `Length`/`Count` + `Slice(int32, int32)` shapes.
+        if !(target.Type is TypeParameterSymbol) &&
+            (
+            target.Type is StructSymbol or InterfaceSymbol or ImportedTypeSymbol || target.Type.HasNullabilityAnnotation
+        ) {
+            let probeDiagMark = Diagnostics.Count
+            let preProbeNarrowing = CaptureNarrowingBindSnapshot()
+            let probeRangeValue = BuildSystemRangeValue($range)
+            if TryBindFallbackNativeOrExtensionIndexRead(
+                target,
+                probeRangeValue,
+                $range,
+                targetLocation,
+                capturedReceiverAddress,
+                out var nativeRangeRead,
+                allowExtensions: false
+            ) {
+                return nativeRangeRead
+            }
+            Diagnostics.TruncateTo(probeDiagMark)
+            RestoreNarrowingBindSnapshot(preProbeNarrowing)
+        }
+        if clrType != nil && !(target.Type is StructSymbol or InterfaceSymbol) {
+            let allowProtectedRangeSlice = IsFamilyAccessibleClrMember(clrType, target)
+            if TryFindSliceShape(
                 clrType,
                 out var lengthMember,
                 out var sliceMethod,
                 out var sliceShapeAmbiguous,
                 out var sliceShapeAmbiguousName,
-                fromDerivedType: allowProtectedRange
+                fromDerivedType: allowProtectedRangeSlice
             ) {
                 return BindSpanLikeSlice(target, $range, lengthMember, sliceMethod)
             }
-            if !(target.Type is StructSymbol or InterfaceSymbol) && sliceShapeAmbiguous {
+            if sliceShapeAmbiguous {
                 Diagnostics.ReportAmbiguousOverloadResolution($range.Location, sliceShapeAmbiguousName ?? "Slice")
                 return BoundErrorExpression($range)
             }
@@ -11595,14 +11659,33 @@ internal partial class ExpressionBinder {
                 )
                 return BoundErrorExpression.WithFailedOperands(target, rangeValue)
             }
-            if !(target.Type is StructSymbol or InterfaceSymbol) &&
-                TryFindSliceShape(
+        }
+        // Issue #6388: probe applicable native indexers convertible from `System.Range` (e.g. `this[object]`)
+        // AFTER exact `this[Range]` checks (source + CLR) and BEFORE `Length`/`Count` + `Slice(int32, int32)` shapes.
+        if !(target.Type is TypeParameterSymbol) &&
+            (
+            target.Type is StructSymbol or InterfaceSymbol or ImportedTypeSymbol || target.Type.HasNullabilityAnnotation
+        ) &&
+            TryBindFallbackNativeOrExtensionIndexRead(
+            target,
+            rangeValue,
+            indexSyntax,
+            targetLocation,
+            capturedReceiverAddress,
+            out var nativeRangeValRead,
+            allowExtensions: false
+        ) {
+            return nativeRangeValRead
+        }
+        if clrType != nil && !(target.Type is StructSymbol or InterfaceSymbol) {
+            let allowProtectedRangeValSlice = IsFamilyAccessibleClrMember(clrType, target)
+            if TryFindSliceShape(
                 clrType,
                 out var lengthMember,
                 out var sliceMethod,
                 out var rangeValSliceAmbiguous,
                 out var rangeValSliceAmbiguousName,
-                fromDerivedType: allowProtectedRangeVal
+                fromDerivedType: allowProtectedRangeValSlice
             ) {
                 let statements = ImmutableArray.CreateBuilder[BoundStatement]()
                 var lengthReported = false
