@@ -326,6 +326,246 @@ func Accepted(a Money, b Money) (string?, Money?, Money?) {
         Assert.Empty(accepted.Diagnostics)
     }
 
+    @Fact
+    func SymbolicReturn_MergesDeclaredNullability_OnOpenTypeParameter_WhilePreservingUnconstrainedAndTuple() {
+        using let fixture = CSharpFixture(Contract)
+        let rejected = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
+
+class Src { }
+
+func Take() {
+    let s Src = SymbolicContracts.PickOrDefault(Src())
+}`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
+        Assert.Contains(
+            rejected.Diagnostics,
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
+                "Src?",
+                StringComparison.Ordinal
+            )
+        )
+
+        let constrainedRejected = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
+
+func PassClass[T class](x T) T {
+    return SymbolicContracts.PickOrDefault(x)
+}`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
+        Assert.Contains(
+            constrainedRejected.Diagnostics,
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
+                "T?",
+                StringComparison.Ordinal
+            )
+        )
+
+        let accepted = EmittedOracle.Evaluate([]string{`import System.Collections.Generic
+import System.Linq
+import Adr0193Contracts
+
+class Src { }
+
+func PassUnconstrained[T](x T) T -> SymbolicContracts.PickOrDefault(x)
+
+func Lowest[T](xs IEnumerable[T]) T -> xs.Min()
+
+func Highest[T](xs IEnumerable[T]) T -> xs.Max()
+
+func FirstTuple(xs List[(Key int32, Label string)]) int32 {
+    let first = xs.FirstOrDefault()
+    return first.Key + first.Label.Length
+}
+
+func TakeNullable() Src? -> SymbolicContracts.PickOrDefault(Src())`}, EmittedOracleOptions{
+                IsLibrary: true,
+                References: []string{fixture.AssemblyPath}
+            })
+        Assert.Empty(accepted.Diagnostics)
+    }
+
+    @Fact
+    func SymbolicAsyncReturns_PreserveDeclarationNullability() {
+        using let fixture = CSharpFixture(Contract)
+        for body in[]string{
+            "async func Run() { let s Src = await SymbolicContracts.MakeNullableTask(Src()) }",
+            "async func Run() { let s Src = await SymbolicContracts.MakeNullableValueTask(Src()) }",
+            "async func Run() { await for item in SymbolicContracts.MakeNullableAsyncSeq(Src()) { let s Src = item } }"
+        } {
+            let rejected = EmittedOracle.Evaluate(
+                []string{"import Adr0193Contracts\n\nclass Src { }\n\n" + body},
+                EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}}
+            )
+            Assert.Contains(
+                rejected.Diagnostics,
+                (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
+                    "Src?",
+                    StringComparison.Ordinal
+                )
+            )
+        }
+
+        let accepted = EmittedOracle.Evaluate([]string{`import System.Threading.Tasks
+import Adr0193Contracts
+
+class Src { }
+
+async func Run() Task[Src?] {
+    let a Src? = await SymbolicContracts.MakeNullableTask(Src())
+    let b Src? = await SymbolicContracts.MakeNullableValueTask(Src())
+    await for item in SymbolicContracts.MakeNullableAsyncSeq(Src()) {
+        let c Src? = item
+        if c != nil {
+            return c
+        }
+    }
+    return a ?? b
+}`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
+        Assert.Empty(accepted.Diagnostics)
+    }
+
+    @Fact
+    func SymbolicByRefOutVar_MergesDeclarationNullability() {
+        using let fixture = CSharpFixture(Contract)
+        let rejectedBox = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
+
+class Src { }
+
+func Take() {
+    let _ = SymbolicContracts.TryTakeBox(Src(), out var box)
+    let nonNull SymbolicBox[Src] = box
+}`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
+        Assert.Contains(
+            rejectedBox.Diagnostics,
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
+                "SymbolicBox[Src]?",
+                StringComparison.Ordinal
+            )
+        )
+
+        let rejectedItem = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
+
+class Src { }
+
+func Take() {
+    let _ = SymbolicContracts.TryTakeItem(Src(), out var item)
+    let nonNull Src = item
+}`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
+        Assert.Contains(
+            rejectedItem.Diagnostics,
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
+                "Src?",
+                StringComparison.Ordinal
+            )
+        )
+
+        let unconstrained = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
+
+func KeepUnconstrained[T](x T) T {
+    let _ = SymbolicContracts.TryTakeItem(x, out var item)
+    return item
+}`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
+        Assert.Empty(unconstrained.Diagnostics)
+
+        let obliviousRun = EmittedOracle.Evaluate([]string{`import System
+import Adr0193Contracts
+
+class Src { }
+
+func Main() {
+    let _ = ObliviousSymbolicContracts.TryTakeBox(Src(), out var box)
+    try {
+        let nonNull SymbolicBox[Src] = box
+        Console.WriteLine(nonNull.Value)
+    } catch (e NullReferenceException) {
+        Console.WriteLine("checked")
+    }
+}`}, EmittedOracleOptions{References: []string{fixture.AssemblyPath}})
+        Assert.Empty(obliviousRun.Diagnostics)
+        Assert.Equal("checked", obliviousRun.Output.Trim())
+    }
+
+    @Fact
+    func SymbolicDelegateTarget_MergesDeclarationNullability() {
+        using let fixture = CSharpFixture(Contract)
+        let ctorRejected = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
+
+class Src { }
+
+func Make() CtorDelegateBox[Src] -> CtorDelegateBox[Src](s -> {
+    let nonNull string = s
+    return Src()
+})`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
+        Assert.Contains(
+            ctorRejected.Diagnostics,
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
+                "string?",
+                StringComparison.Ordinal
+            )
+        )
+
+        let methodRejected = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
+
+class Src { }
+
+func Make() Src -> SymbolicContracts.RunCallback(Src(), s -> {
+    let nonNull string = s
+    return Src()
+})`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
+        Assert.Contains(
+            methodRejected.Diagnostics,
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
+                "string?",
+                StringComparison.Ordinal
+            )
+        )
+
+        let accepted = EmittedOracle.Evaluate([]string{`import System
+import System.Collections.Generic
+import Adr0193Contracts
+
+class Src {
+    var Score int32
+}
+
+func Main() {
+    let boxed = CtorDelegateBox[Src](s -> Src{Score: s?.Length ?? 3})
+    let ran = SymbolicContracts.RunCallback(Src{Score: 1}, (s string?) -> Src{Score: s?.Length ?? 4})
+    let maybe string? = nil
+    SymbolicContracts.CheckDelegateReturn(Src{Score: 5}, (x Src) -> maybe)
+    SymbolicContracts.CheckDelegateReturn(Src{Score: 5}, x -> nil)
+    let items = List[Src]{Src{Score: 2}, Src{Score: 1}}
+    items.Sort((a, b) -> a.Score - b.Score)
+    Console.WriteLine("${boxed.Value.Score}:${ran.Score}:${items[0].Score}")
+}`}, EmittedOracleOptions{References: []string{fixture.AssemblyPath}})
+        Assert.Empty(accepted.Diagnostics)
+        Assert.Equal("3:4:1", accepted.Output.Trim())
+    }
+
+    @Fact
+    func SymbolicParamsElement_MergesDeclarationNullability() {
+        using let fixture = CSharpFixture(Contract)
+        let rejected = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
+
+class Src { }
+
+func Count() int32 -> SymbolicContracts.CountNonNullBoxes(Src(), nil)`}, EmittedOracleOptions{
+                IsLibrary: true,
+                References: []string{fixture.AssemblyPath}
+            })
+        Assert.NotEmpty(rejected.Diagnostics)
+
+        let accepted = EmittedOracle.Evaluate([]string{`import System
+import Adr0193Contracts
+
+class Src { }
+
+func Main() {
+    let a = SymbolicContracts.CountNullableBoxes(Src(), nil, SymbolicBox[Src](Src()))
+    let b = ObliviousSymbolicContracts.CountBoxes(Src(), nil, SymbolicBox[Src](Src()))
+    Console.WriteLine("${a}:${b}")
+}`}, EmittedOracleOptions{References: []string{fixture.AssemblyPath}})
+        Assert.Empty(accepted.Diagnostics)
+        Assert.Equal("2:2", accepted.Output.Trim())
+    }
+
     shared {
         private const Contract string = `#nullable enable
 namespace Adr0193Contracts
@@ -364,7 +604,78 @@ namespace Adr0193Contracts
 
         public static Money? operator *(Money left, string? note) => null;
     }
+
+    public sealed class SymbolicBox<T>
+    {
+        public T Value;
+
+        public SymbolicBox(T value)
+        {
+            Value = value;
+        }
+    }
+
+    public sealed class CtorDelegateBox<T>
+    {
+        public T Value;
+
+        public CtorDelegateBox(System.Func<string?, T> factory)
+        {
+            Value = factory(null);
+        }
+    }
+
+    public static class SymbolicContracts
+    {
+        public static T? PickOrDefault<T>(T value) => default;
+
+        public static bool TryTakeBox<T>(T seed, out SymbolicBox<T>? box)
+        {
+            box = null;
+            return false;
+        }
+
+        public static bool TryTakeItem<T>(T seed, out T? item)
+        {
+            item = default;
+            return false;
+        }
+
+        public static T RunCallback<T>(T seed, System.Func<string?, T> factory) => factory(null);
+
+        public static void CheckDelegateReturn<T>(T seed, System.Func<T, string?> selector)
+        {
+            _ = selector(seed);
+        }
+
+        public static int CountNullableBoxes<T>(T seed, params SymbolicBox<T>?[] boxes) => boxes.Length;
+
+        public static int CountNonNullBoxes<T>(T seed, params SymbolicBox<T>[] boxes) => boxes.Length;
+
+        public static System.Threading.Tasks.Task<T?> MakeNullableTask<T>(T seed)
+            => System.Threading.Tasks.Task.FromResult<T?>(default);
+
+        public static System.Threading.Tasks.ValueTask<T?> MakeNullableValueTask<T>(T seed)
+            => new System.Threading.Tasks.ValueTask<T?>(default(T));
+
+        public static async System.Collections.Generic.IAsyncEnumerable<T?> MakeNullableAsyncSeq<T>(T seed)
+        {
+            yield return default;
+            await System.Threading.Tasks.Task.Yield();
+        }
+    }
 #nullable disable
+    public static class ObliviousSymbolicContracts
+    {
+        public static bool TryTakeBox<T>(T seed, out SymbolicBox<T> box)
+        {
+            box = null;
+            return false;
+        }
+
+        public static int CountBoxes<T>(T seed, params SymbolicBox<T>[] boxes) => boxes.Length;
+    }
+
     public sealed class ObliviousSliceWindow
     {
         public int Length => 4;

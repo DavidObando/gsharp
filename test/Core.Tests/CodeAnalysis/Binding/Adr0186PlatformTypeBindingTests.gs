@@ -922,6 +922,58 @@ func G(s string?, tag string = "") string {
         Assert.Equal(expected, world.LastProbeDisplay)
     }
 
+    /// ADR-0193 Phase 4 (issue #4363): a symbolic type argument (`string?`)
+    /// routes through `MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs`,
+    /// which merges the declaration's nullability through the Phase 2 funnel so
+    /// the concrete oblivious container keeps its platform `!` across array,
+    /// constructed-generic, `Task`, `ValueTask`, and `IAsyncEnumerable` returns.
+    /// @param globals The probe.
+    /// @param expected The expected display of the probe's type.
+    @Theory
+    @InlineData("let probe = Ob.EmptyArr[string?]()", "[]!string?")
+    @InlineData("let probe = Ob.Hold[string?](nil)", "Adr0186.Step2.Library.Holder[string?]!")
+    @InlineData("let probe = Ob.MakeTask[string?](nil)", "System.Threading.Tasks.Task[string?]!")
+    @InlineData("let probe = Ob.MakeAsyncSeq[string?](nil)", "System.Collections.Generic.IAsyncEnumerable[string?]!")
+    func Section2_ASymbolicTypeArgument_KeepsTheConcreteContainersPlatformType(globals string, expected string) {
+        using let world = World()
+        Assert.IsType[PlatformTypeSymbol](world.GlobalProbeType(globals, NullabilityMode.PlatformTypes))
+        Assert.Equal(expected, world.LastProbeDisplay)
+    }
+
+    /// ADR-0193 Phase 4 / ADR-0186 §2: `ValueTask<T>` is a value type, so an
+    /// oblivious `ValueTask<T>` return never receives a top-level `!` while
+    /// preserving the symbolic nullable type argument `string?`.
+    @Fact
+    func Section2_ASymbolicTypeArgument_ValueTask_PreservesInnerNullabilityWithoutPlatformWrapper() {
+        using let world = World()
+        let result = world.GlobalProbeType("let probe = Ob.MakeValueTask[string?](nil)", NullabilityMode.PlatformTypes)
+        Assert.IsType[ImportedTypeSymbol](result)
+        Assert.Equal(ReferenceNullabilityKind.NotApplicable, result.ReferenceNullability)
+        Assert.Equal("System.Threading.Tasks.ValueTask[string?]", world.LastProbeDisplay)
+    }
+
+    /// ADR-0193 Phase 4 / ADR-0186 §5b (issue #4363): a root-only `!` on a
+    /// concrete oblivious generic returned through a symbolic call — both
+    /// `List[Func[Src, int32]]!` and `ConvertDelegate[Src]!` — keeps its
+    /// symbolic projection across member lookup, delegate inference, and emit
+    /// without GS0159 or ILVerify errors.
+    @Fact
+    func Section5b_PlatformWrappedSymbolicGenericReturn_PreservesProjectionAndInference() {
+        const declarations = `class Src {
+    var Score int32
+}`
+        const body = `    let fns = Ob.MakeFuncList[Src]()
+    fns.Add((s Src) -> s.Score + 1)
+    let first = fns[0](Src{Score: 6})
+    let conv = Ob.MakeConverter[Src](s -> s.Score + 2)
+    let second = Ob.ApplyConverter(conv, Src{Score: 7})
+    Console.WriteLine(first)
+    Console.WriteLine(second)`
+        using let world = World()
+        let output = world.Run(body, NullabilityMode.PlatformTypes, extraDeclarations: declarations)
+        Assert.Equal("7\n9", output.Replace("\r\n", "\n", StringComparison.Ordinal).Trim())
+    }
+
     /// ADR-0186 §3 rule 2 at an <b>indexer parameter</b>: a
     /// `C[T!]` argument stays applicable to a `C[T?]` parameter.
     ///
@@ -1993,6 +2045,24 @@ public static class Ob
 
     public static Holder<T> Hold<T>(T value) => new Holder<T> { Value = value };
 
+    public static System.Threading.Tasks.Task<T> MakeTask<T>(T value)
+        => System.Threading.Tasks.Task.FromResult(value);
+
+    public static System.Threading.Tasks.ValueTask<T> MakeValueTask<T>(T value)
+        => new System.Threading.Tasks.ValueTask<T>(value);
+
+    public static async IAsyncEnumerable<T> MakeAsyncSeq<T>(T value)
+    {
+        yield return value;
+        await System.Threading.Tasks.Task.Yield();
+    }
+
+    public static List<Func<T, int>> MakeFuncList<T>() => new List<Func<T, int>>();
+
+    public static ConvertDelegate<T> MakeConverter<T>(Func<T, int> fn) => v => fn(v);
+
+    public static int ApplyConverter<T>(ConvertDelegate<T> conv, T value) => conv(value);
+
     // The receiver/value-position audit (issues #4323/#4325, and the
     // Adr0186PlatformTypeBindingTests.PositionAudit fixture): one nil
     // and one live source per remaining position shape.
@@ -2032,6 +2102,8 @@ public static class Ob
 
     public static object Obj() => "O";
 }
+
+public delegate int ConvertDelegate<T>(T value);
 
 public class Holder<T>
 {

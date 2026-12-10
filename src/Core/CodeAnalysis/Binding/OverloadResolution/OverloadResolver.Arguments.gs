@@ -113,21 +113,25 @@ internal partial class OverloadResolver {
                 paramsMethod.GetGenericMethodDefinition()
             }
             let openParameters = openMethod.GetParameters()
-            let openElementType Type? = openParameters[paramsIndex].ParameterType.GetElementType()
-            if openElementType != nil {
-                let symbolicElementType = MemberLookup.MapOpenSignatureWithoutDeclarationMerge(
-                    openElementType,
+            if paramsIndex >= 0 &&
+                paramsIndex < openParameters.Length &&
+                openParameters[paramsIndex].ParameterType.IsArray {
+                let openParamsType = MemberLookup.GetClrOpenParameterConversionTargetTypeSymbol(
+                    openParameters[paramsIndex],
                     openDefinition: nil,
                     typeArguments: default(ImmutableArray[TypeSymbol]),
-                    openMethodDefinition: openMethod,
+                    openMethod: openMethod,
                     methodTypeArguments: symbolicMethodTypeArgs
                 )
-                if TypeSymbol.RequiresSymbolicProjection(symbolicElementType) {
-                    elementTypeSymbol = if elementTypeSymbol.ReferenceNullability == ReferenceNullabilityKind.Nullable {
-                        NullabilityImportRule.ApplyOpenSlot(symbolicElementType, ClrNullabilityState.Annotated)
-                    } else {
+                if PeelParamsSliceElement(openParamsType) is {} symbolicElementType &&
+                    (
+                    TypeSymbol.RequiresSymbolicProjection(symbolicElementType) || TypeSymbol.ContainsTupleType(
                         symbolicElementType
-                    }
+                    ) ||
+                        TypeSymbol.ContainsSourceArrayShape(symbolicElementType) ||
+                        symbolicElementType.ReferenceNullability == ReferenceNullabilityKind.Platform
+                ) {
+                    elementTypeSymbol = symbolicElementType
                 }
             }
         }

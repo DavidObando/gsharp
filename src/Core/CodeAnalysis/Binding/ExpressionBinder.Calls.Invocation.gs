@@ -970,7 +970,6 @@ internal partial class ExpressionBinder {
         let convertedArgs = ImmutableArray.CreateBuilder[BoundExpression](arguments.Length)
         for var i = 0; i < arguments.Length; i++ {
             let argument = arguments[i]
-            let openParamType = openParameters[i].ParameterType
             let symbolicParamType = MemberLookup.GetClrOpenParameterTypeSymbol(
                 openParameters[i],
                 openDef,
@@ -981,14 +980,11 @@ internal partial class ExpressionBinder {
             // Nominal identity remains on the explicit symbolicDelegateParam
             // conversion below; only the mapped Invoke shape is needed here.
             if LambdaBinder.TryGetFunctionLiteral(argument, out var functionLiteral) &&
-                symbolicParamType is ImportedTypeSymbol symbolicDelegateParam &&
+                symbolicParamType.StripTopLevelReferenceNullability() is ImportedTypeSymbol symbolicDelegateParam &&
                 symbolicDelegateParam.OpenDefinition != nil &&
                 symbolicDelegateParam.HasTypeParameterArgument &&
-                TryBuildSymbolicDelegateTarget(
-                openParamType,
-                openDef,
-                symbolicArgs,
-                out _,
+                MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                symbolicParamType,
                 out var symbolicDelegateTarget
             ) {
                 // The substituted delegate target matches the literal's declared
@@ -2536,11 +2532,13 @@ internal partial class ExpressionBinder {
                 var returnHasInferredMethodTypeParameter = false
                 if openParameterType.IsGenericParameter {
                     if !TryBuildSymbolicDelegateTarget(
-                        openParameterType,
+                        openParameters[paramIndex],
                         receiverOpenDefinition,
                         receiverTypeArguments,
                         out mappedDelegate,
-                        out functionType
+                        out functionType,
+                        openMethod,
+                        methodTypeArgs
                     ) {
                         candidateUsable = false
                         break
@@ -2585,37 +2583,25 @@ internal partial class ExpressionBinder {
                         candidateUsable = false
                         break
                     }
-                    let parameterTypes = ImmutableArray.CreateBuilder[TypeSymbol](invokeParameters.Length)
-                    var slotUsable = true
-                    for invokeParameter in invokeParameters {
-                        let mapped TypeSymbol? = MemberLookup.MapOpenSignatureWithoutDeclarationMerge(
-                            PeelByRef(invokeParameter.ParameterType),
-                            receiverOpenDefinition,
-                            receiverTypeArguments,
-                            openMethod,
-                            methodTypeArgs
-                        )
-                        if mapped == nil || mapped == TypeSymbol.Error {
-                            slotUsable = false
-                            break
-                        }
-                        parameterTypes.Add(mapped)
-                    }
-                    if !slotUsable {
-                        candidateUsable = false
-                        break
-                    }
-                    mappedDelegate = MemberLookup.MapOpenSignatureWithoutDeclarationMerge(
-                        openParameterType,
+                    let rawMappedDelegate = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                        openParameters[paramIndex],
                         receiverOpenDefinition,
                         receiverTypeArguments,
                         openMethod,
                         methodTypeArgs
                     )
-                    if mappedDelegate == nil || mappedDelegate == TypeSymbol.Error {
+                    if rawMappedDelegate == TypeSymbol.Error || !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                        rawMappedDelegate,
+                        out var mergedFunctionType
+                    ) ||
+                        mergedFunctionType.ParameterTypes.Length != invokeParameters.Length ||
+                        mergedFunctionType.ParameterTypes.Any((p TypeSymbol) -> p == TypeSymbol.Error) {
                         candidateUsable = false
                         break
                     }
+                    // A lambda literal constructs a non-null delegate, so strip only
+                    // the top-level `?`/`!` wrapper while keeping merged inner flags.
+                    mappedDelegate = rawMappedDelegate.StripTopLevelReferenceNullability()
                     // Issue #3659: re-anchor the mapped delegate's ERASED CLR
                     // shape on this candidate's own closed parameter type.
                     // `MapOpenClrTypeToSymbolic` re-erases the symbolic type
@@ -2650,36 +2636,12 @@ internal partial class ExpressionBinder {
                         )
                     }
                     let returnClrType Type? = invoke.ReturnType
-                    var mappedReturnType = if returnClrType != nil && returnClrType.IsSameAs(typeof(Void)) {
+                    let mappedReturnType = if returnClrType != nil && returnClrType.IsSameAs(typeof(Void)) {
                         TypeSymbol.Void
                     } else {
-                        MemberLookup.MapOpenSignatureWithoutDeclarationMerge(
-                            returnClrType,
-                            receiverOpenDefinition,
-                            receiverTypeArguments,
-                            openMethod,
-                            methodTypeArgs
-                        )
+                        mergedFunctionType.ReturnType
                     }
-                    var resolvedParameterTypes = parameterTypes.ToImmutable()
-                    if MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
-                        MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
-                            openParameters[paramIndex],
-                            receiverOpenDefinition,
-                            receiverTypeArguments,
-                            openMethod,
-                            methodTypeArgs
-                        ),
-                        out var mergedFunctionType
-                    ) {
-                        if mergedFunctionType.ParameterTypes.Length == resolvedParameterTypes.Length {
-                            resolvedParameterTypes = mergedFunctionType.ParameterTypes
-                        }
-                        if mappedReturnType != TypeSymbol.Void {
-                            mappedReturnType = mergedFunctionType.ReturnType
-                        }
-                    }
-                    functionType = FunctionTypeSymbol.Get(resolvedParameterTypes, mappedReturnType)
+                    functionType = FunctionTypeSymbol.Get(mergedFunctionType.ParameterTypes, mappedReturnType)
                     returnGroundedInReceiver = returnClrType != nil &&
                         AllMethodTypeParametersResolved(returnClrType, openMethod, inferred)
                     returnHasInferredMethodTypeParameter = explicitTypeArgSymbols.IsDefaultOrEmpty &&
@@ -7896,43 +7858,41 @@ internal partial class ExpressionBinder {
             }
         }
 
-        /// Issue #1330: builds a (cref:FunctionTypeSymbol) for an open
-        /// delegate parameter type (e.g. `Comparison<T>`) by substituting
-        /// the receiver's symbolic type arguments into the delegate's
-        /// `Invoke` signature, producing the symbolic target
-        /// `(TResult, TResult) -> int32`. Returns `false` when
-        /// the parameter is not a delegate type.
+        /// Issue #1330 / ADR-0193 Phase 4: builds a (cref:FunctionTypeSymbol)
+        /// for an open delegate parameter by projecting the parameter through
+        /// (cref:MemberLookup.GetClrOpenParameterPointeeTypeSymbol) so both
+        /// symbolic type arguments and declaration nullability are merged.
+        /// Returns `false` when the parameter is not a delegate type.
         private func TryBuildSymbolicDelegateTarget(
-            openParameterType Type?,
+            openParameter ParameterInfo,
             openDefinition Type?,
             symbolicArgs ImmutableArray[TypeSymbol],
             @NotNullWhen(true) out mapped TypeSymbol?,
-            @NotNullWhen(true) out target FunctionTypeSymbol?
+            @NotNullWhen(true) out target FunctionTypeSymbol?,
+            openMethod MethodInfo? = nil,
+            methodTypeArgs ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
         ) bool {
             mapped = nil
             target = nil
-            if openParameterType == nil {
-                return false
-            }
             // Issue #2918: substitute the complete parameter before asking whether
             // it is a lambda target. The open parameter may itself be `T`, while
             // the receiver or method closes `T` to `Action[Src]`.
-            mapped = MemberLookup.MapOpenSignatureWithoutDeclarationMerge(
-                openParameterType,
+            let merged = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                openParameter,
                 openDefinition,
-                symbolicArgs
+                symbolicArgs,
+                openMethod,
+                methodTypeArgs
             )
-            if !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(mapped!!, out var candidate) {
+            if merged == TypeSymbol.Error || !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                merged,
+                out var candidate
+            ) {
                 return false
             }
+            mapped = merged.StripTopLevelReferenceNullability()
             target = candidate
             return true
-        }
-
-        private func PeelByRef(type Type?) Type? -> if type?.IsByRef == true {
-            type.GetElementType()
-        } else {
-            type
         }
 
         private func StripTopLevelNullability(type TypeSymbol) TypeSymbol -> type.StripTopLevelReferenceNullability()
@@ -8112,50 +8072,27 @@ internal partial class ExpressionBinder {
             if paramIndex < 0 || paramIndex >= openParams.Length {
                 return false
             }
-            // Issue #5543: a lambda is a plain value, so an `in` slot targets its pointee.
-            var openParamType Type? = ConversionClassifier.GetPlainValueClrParameterType(openParams[paramIndex])
-            // Issue #2365: an `Expression<TDelegate>` parameter is not itself a
-            // delegate (it exposes no `Invoke`), so unwrap it to the wrapped open
-            // delegate type first. Both a direct delegate parameter and an
-            // expression-tree-wrapped one recover through the identical
-            // substitution path below; the caller compares the result against the
-            // literal's own (unwrapped) delegate function type either way.
-            if MemberLookup.TryGetExpressionTreeDelegateType(openParamType, out var unwrappedOpenDelegate) {
-                openParamType = unwrappedOpenDelegate
-            }
-            let invoke MethodInfo? = openParamType?.GetMethodSafe("Invoke")
-            if invoke == nil {
+            // ADR-0193 Phase 4: project the open delegate (or `Expression<TDelegate>`)
+            // parameter through the canonical merged funnel so declaration nullability
+            // on the parameter flows into the recovered lambda target signature.
+            let mappedParameter = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
+                openParams[paramIndex],
+                receiverOpenDef,
+                receiverTypeArgs,
+                openMethod,
+                symbolicMethodTypeArgs
+            )
+            if mappedParameter == TypeSymbol.Error || !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
+                mappedParameter,
+                out var candidate
+            ) {
                 return false
             }
-            let invokeParameters = invoke.GetParameters()
-            let parameterTypes = ImmutableArray.CreateBuilder[TypeSymbol](invokeParameters.Length)
-            for parameter in invokeParameters {
-                parameterTypes.Add(
-                    MemberLookup.MapOpenSignatureWithoutDeclarationMerge(
-                        PeelByRef(parameter.ParameterType),
-                        receiverOpenDef,
-                        receiverTypeArgs,
-                        openMethod,
-                        AsNullableElements(nonNullSymbolicMethodTypeArgs)
-                    )
-                )
-            }
-            let returnType = if invoke.ReturnType.IsSameAs(typeof(Void)) {
-                TypeSymbol.Void
-            } else {
-                MemberLookup.MapOpenSignatureWithoutDeclarationMerge(
-                    invoke.ReturnType,
-                    receiverOpenDef,
-                    receiverTypeArgs,
-                    openMethod,
-                    AsNullableElements(nonNullSymbolicMethodTypeArgs)
-                )
-            }
-            let candidate = FunctionTypeSymbol.Get(parameterTypes.ToImmutable(), returnType)
             // Only override the erased target when the recovered shape actually
-            // carries a type parameter or same-compilation user type; otherwise the
-            // ordinary closed-CLR delegate target is already correct.
-            let carries = TypeSymbol.RequiresSymbolicProjection(returnType) || parameterTypes.Any(
+            // carries a type parameter, same-compilation user type, or symbolic
+            // nullability; otherwise the ordinary closed-CLR delegate target is
+            // already correct.
+            let carries = TypeSymbol.RequiresSymbolicProjection(candidate.ReturnType) || candidate.ParameterTypes.Any(
                 TypeSymbol.RequiresSymbolicProjection
             )
             if !carries {

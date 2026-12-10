@@ -3187,9 +3187,10 @@ internal class MemberLookup {
         /// Returns `null` when no symbolic substitution applies, so
         /// callers keep their existing return-type derivation.
         ///
-        /// Tuple-bearing, managed-reference and async-container returns use the canonical
-        /// merged reader to preserve declaration nullability. Other existing value-return,
-        /// parameter and delegate projection gaps stay tracked by ADR-0193.
+        /// ADR-0193 Phase 4: every non-null return routes through the canonical
+        /// merged reader (cref:GetClrOpenMethodReturnTypeSymbol) so declaration
+        /// nullability is preserved across open slots, concrete containers,
+        /// managed references, tuples, arrays, and async containers.
         /// @param closed The closed generic method selected by overload resolution.
         /// @param symbolicMethodTypeArgs Per-MVar symbolic type arguments; entries may be `null`.
         /// @param receiverType The receiver's static type symbol (for type-level Var substitution); may be
@@ -3216,13 +3217,14 @@ internal class MemberLookup {
             if openReturn == nil || openReturn.IsSameAs(typeof(Void)) {
                 return nil
             }
+            let mapped = GetClrOpenMethodReturnTypeSymbol(
+                openMethod,
+                receiverOpenDef,
+                receiverTypeArgs,
+                symbolicMethodTypeArgs
+            )
             if openReturn.IsByRef {
-                return GetClrOpenMethodReturnTypeSymbol(
-                    openMethod,
-                    receiverOpenDef,
-                    receiverTypeArgs,
-                    symbolicMethodTypeArgs
-                )
+                return mapped
             }
             if openReturn.IsGenericType && !openReturn.IsGenericTypeDefinition {
                 let openReturnDefinition = openReturn.GetGenericTypeDefinition()
@@ -3232,83 +3234,29 @@ internal class MemberLookup {
                         "System.Threading.Tasks.ValueTask`1" or
                         "System.Collections.Generic.IAsyncEnumerable`1"
                 ) {
-                    return GetClrOpenMethodReturnTypeSymbol(
-                        openMethod,
-                        receiverOpenDef,
-                        receiverTypeArgs,
-                        symbolicMethodTypeArgs
-                    )
+                    return mapped
                 }
             }
-            let mapped = TupleElementNamesReader.ApplyNames(
-                MapOpenSignatureWithoutDeclarationMerge(
-                    openReturn,
-                    receiverOpenDef,
-                    receiverTypeArgs,
-                    openMethod,
-                    symbolicMethodTypeArgs
-                ),
-                openMethod.ReturnParameter,
-                openReturn
-            )
             // ADR-0172: a named-tuple-bearing return shares its CLR backing with
             // the unnamed shape, so the CLR fallback would erase the names — keep
             // the symbolic projection for it too.
             // Issue #4024 (review finding 2): an ARRAY-shaped return needs the same
-            // treatment, and for the same reason — `[]T` and `[N]T` at every length
-            // share the one SZ-array `T[]`, so the CLR fallback erases which
-            // spelling the author wrote. Without this the call fell back to the
-            // metadata-only `List<int[]>`, whose shape is genuinely unknowable, and
-            // `var x List[[3]int32] = Factory.Make[[]int32]()` was accepted — this
-            // issue's own hole, reached through a generic factory RETURN rather
-            // than a construction, and measured accepted both on `main` and on this
-            // branch before the review.
-            //
-            // Two lines close it, and only two: this one and the
-            // `BuildSymbolicMethodTypeArgs` gate that decides whether a symbolic
-            // vector reaches this method at all. Ablated individually, each alone
-            // leaves the program accepted. Two further candidate sites
-            // (`MapOpenClrTypeToSymbolic`'s inner retention test, and a new arm in
-            // `ResolveImportedGenericReturnType` for a constructed-generic return)
-            // were written, measured to change nothing once these two were in
-            // place, and dropped.
-            // #4451 (ADR-0193 amendment): a return that IS a method type
-            // parameter bound to `T!` (an explicit argument at an oblivious
-            // declaration, or #4459's oblivious-slot inference) keeps it. The CLR
-            // fallback reads the closed `string` and would drop the `!`.
-            if TypeSymbol.ContainsTupleType(mapped) {
-                return GetClrOpenMethodReturnTypeSymbol(
-                    openMethod,
-                    receiverOpenDef,
-                    receiverTypeArgs,
-                    symbolicMethodTypeArgs
-                )
-            }
-            if TypeSymbol.RequiresSymbolicProjection(mapped) || TypeSymbol.ContainsSourceArrayShape(mapped) {
-                if (openReturn.IsGenericType && !openReturn.IsGenericTypeDefinition) || openReturn.IsArray {
-                    return GetClrOpenMethodReturnTypeSymbol(
-                        openMethod,
-                        receiverOpenDef,
-                        receiverTypeArgs,
-                        symbolicMethodTypeArgs
-                    )
-                }
+            // treatment, because `[]T` and `[N]T` at every length share `T[]`.
+            // #4451 (ADR-0193 amendment): a return bound to `T!` keeps it, since
+            // the CLR fallback reads the closed type and would drop the `!`.
+            if TypeSymbol.ContainsTupleType(mapped) || TypeSymbol.RequiresSymbolicProjection(mapped) ||
+                TypeSymbol.ContainsSourceArrayShape(mapped) ||
+                mapped.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return mapped
             }
-            return if mapped.ReferenceNullability == ReferenceNullabilityKind.Platform {
-                mapped
-            } else {
-                default(TypeSymbol?)
-            }
+            return nil
         }
 
-        /// Issue #4350: the by-ref counterpart of
+        /// Issue #4350 / ADR-0193 Phase 4: the by-ref counterpart of
         /// (cref:ResolveCallReturnTypeFromSymbolicTypeArgs) for an inline
-        /// `out var`. When the resolved generic method's parameter pointee
-        /// contains a method type parameter that maps to an in-scope G# type
-        /// parameter (`MemoryMarshal.TryGetArray[T](memory, out var segment)`
-        /// inside `Slice[T]`), the declared local takes the symbolic
-        /// `ArraySegment[T]` rather than the erased `ArraySegment[object]`.
+        /// `out var`. Projects the open parameter pointee through
+        /// (cref:GetClrOpenParameterPointeeTypeSymbol) so both symbolic type
+        /// arguments and declaration nullability are preserved.
         /// @param closed The closed generic method selected by overload resolution.
         /// @param parameterIndex The by-ref parameter's position.
         /// @param symbolicMethodTypeArgs Per-MVar symbolic type arguments; entries may be `null`.
@@ -3344,73 +3292,21 @@ internal class MemberLookup {
             if !openType.ContainsGenericParameters {
                 return nil
             }
-            let mapped = TupleElementNamesReader.ApplyNames(
-                MapOpenSignatureWithoutDeclarationMerge(
-                    openType,
-                    receiverOpenDef,
-                    receiverTypeArgs,
-                    openMethod,
-                    symbolicMethodTypeArgs
-                ),
+            let mapped = GetClrOpenParameterPointeeTypeSymbol(
                 parameters[parameterIndex],
-                openType
+                receiverOpenDef,
+                receiverTypeArgs,
+                openMethod,
+                symbolicMethodTypeArgs
             )
-            return if TypeSymbol.RequiresSymbolicProjection(mapped) || TypeSymbol.ContainsTupleType(mapped) {
+            return if TypeSymbol.RequiresSymbolicProjection(mapped) || TypeSymbol.ContainsTupleType(mapped) ||
+                TypeSymbol.ContainsSourceArrayShape(mapped) ||
+                mapped.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 mapped
             } else {
                 default(TypeSymbol?)
             }
         }
-
-        // The one suppression ADR-0193 Phase 2 allows. It covers exactly this
-        // member, whose body is the one door call the phase cannot close; a
-        // whole-member region is also the only shape cs2gs carries into the
-        // self-migrated tree as @SuppressDiagnostic (ADR-0175), so a pragma around
-        // the call alone would be dropped there. Merging here is blocked on Phase
-        // 3: the symbolic-projection consumers do not peel `PlatformTypeSymbol`,
-        // which is why PR #4362 round 3 (`b0c76053d`) backed the merge out. Phase
-        // 4 (issue #4363) adds the merge, attributes this member
-        // `[NullabilityFunnel]` and deletes the pragma. Every reference to it is
-        // pinned by Adr0193SymbolicProjectionGapCallersTests.
-        /// ADR-0193 Phase 2: the known symbolic-projection gap, in one place.
-        /// (cref:ResolveCallReturnTypeFromSymbolicTypeArgs) uses this to decide symbolic retention;
-        /// tuple-bearing signatures then use the canonical merged reader. Other value returns,
-        /// (cref:ResolveByRefParameterPointeeFromSymbolicTypeArgs) and the symbolic lambda- and delegate-target projections (the binder's
-        /// `TryBuildSymbolicDelegateTarget*` and deferred-lambda paths)
-        /// project a delegate-typed signature position through symbolic type
-        /// arguments and read the literal's target shape off the result. They
-        /// need the declaration's `[Nullable]` merged — a
-        /// `Func<string?, T>` parameter's `string?` lives in the
-        /// PARAMETER's flags, not `Invoke`'s — but the merge stamps a root
-        /// `!` or `?` onto the projected delegate, and every one of those
-        /// consumers tests the result for (cref:ImportedTypeSymbol) without
-        /// peeling it: exactly the blocker that keeps
-        /// non-tuple value-return, parameter and delegate projections unmerged.
-        /// The params-array element projection over symbolic method type
-        /// arguments (`OverloadResolver.ExpandParamsArguments`) shares the
-        /// same blocker. Routing them here, rather than calling the door from
-        /// several binder files, keeps the gap to one suppressed region that
-        /// Phase 4 closes by adding the merge in this one member.
-        /// @param openClr The open signature type to project.
-        /// @param openDefinition The open declaring type, if any.
-        /// @param typeArguments The declaring type's symbolic arguments.
-        /// @param openMethodDefinition The open generic method, if any.
-        /// @param methodTypeArguments The method's symbolic arguments.
-        /// @returns The unmerged symbolic projection.
-        @SuppressDiagnostic("GSA0007")
-        func MapOpenSignatureWithoutDeclarationMerge(
-            openClr Type?,
-            openDefinition Type?,
-            typeArguments ImmutableArray[TypeSymbol],
-            openMethodDefinition MethodInfo? = nil,
-            methodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
-        ) TypeSymbol -> MapOpenClrTypeToSymbolic(
-            openClr,
-            openDefinition,
-            typeArguments,
-            openMethodDefinition,
-            methodTypeArguments
-        )
 
         /// ADR-0193 amendment (2026-09-26, #4451): the type an explicit method
         /// type argument binds, decided by
