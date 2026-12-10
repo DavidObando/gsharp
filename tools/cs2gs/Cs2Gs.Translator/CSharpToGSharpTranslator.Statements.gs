@@ -136,8 +136,22 @@ partial class CSharpToGSharpTranslator {
                 return this.TranslateRefLocalDeclaration(declaration)
             }
             let results = List[GStatement]()
-            let hasExplicitType = !declaration!!.Type.IsVar
             for declarator in declaration!!.Variables {
+                this.TranslateLocalDeclarator(declaration, declarator, isConst, isUsing, isAwait, results)
+            }
+            return results
+        }
+
+        private func TranslateLocalDeclarator(
+            declaration VariableDeclarationSyntax?,
+            declarator VariableDeclaratorSyntax,
+            isConst bool,
+            isUsing bool,
+            isAwait bool,
+            results List[GStatement]
+        ) {
+            let hasExplicitType = !declaration!!.Type.IsVar
+            {
                 var localAcceptsNil = false
                 var bridgeTarget ILocalSymbol? = nil
                 var bridgeTargetType ITypeSymbol? = nil
@@ -684,7 +698,7 @@ partial class CSharpToGSharpTranslator {
                             )
                         )
                     }
-                    continue
+                    return
                 }
                 results.Add(
                     LocalDeclarationStatement(
@@ -697,7 +711,6 @@ partial class CSharpToGSharpTranslator {
                     )
                 )
             }
-            return results
         }
 
         private func LocalInitializerMakesStorageNullable(
@@ -6842,7 +6855,8 @@ partial class CSharpToGSharpTranslator {
             single SingleVariableDesignationSyntax,
             local ILocalSymbol
         ) bool {
-            if this.state.PredeclaredOutDesignations.Contains(single) {
+            if this.state.PredeclaredOutDesignations.Contains(single) ||
+                this.state.SharedCaptureCells.ContainsKey(local) {
                 return true
             }
             if single.Parent is DeclarationExpressionSyntax{Parent: ArgumentSyntax argument} &&

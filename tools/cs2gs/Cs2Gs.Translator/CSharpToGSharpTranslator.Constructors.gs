@@ -4340,7 +4340,7 @@ partial class CSharpToGSharpTranslator {
                             isUsingDecl = true
                             isAwaitUsing = !usingStmt.AwaitKeyword.IsKind(SyntaxKind.None)
                         }
-                        if isUsingDecl && local.Type.IsValueType && !this.HasAccessibleDisposeMethod(
+                        if isUsingDecl && local.Type.IsValueType && this.SharedCaptureUsingRequiresInterfaceDispatch(
                             local.Type,
                             isAwaitUsing
                         ) {
@@ -4461,6 +4461,40 @@ partial class CSharpToGSharpTranslator {
             return false
         }
 
+        private func SharedCaptureUsingRequiresInterfaceDispatch(type ITypeSymbol, isAwait bool) bool {
+            let target = UnwrapNullable(type) ?? type
+            if isAwait {
+                // C# `await using` binds pattern-based public `DisposeAsync()` first,
+                // falling back to `IAsyncDisposable.DisposeAsync()` otherwise.
+                return !this.HasAccessibleDisposeMethod(target, isAwait: true)
+            }
+            // C# sync `using` dispatches through `IDisposable.Dispose()` whenever the
+            // type implements `IDisposable`, even if it also declares a separate public `Dispose()`.
+            let iDisposable = this.context.Compilation.GetTypeByMetadataName("System.IDisposable")
+            if iDisposable != nil &&
+                (
+                SymbolEqualityComparer.Default.Equals(target, iDisposable) || target.AllInterfaces.Any(
+                    (iface INamedTypeSymbol) -> SymbolEqualityComparer.Default.Equals(iface, iDisposable)
+                )
+            ) {
+                if target.TypeKind == TypeKind.Interface {
+                    return false
+                }
+                let ifaceMethod = iDisposable
+                    .GetMembers("Dispose")
+                    .OfType[IMethodSymbol]()
+                    .FirstOrDefault((m IMethodSymbol) -> !m.IsStatic && m.Parameters.Length == 0)
+                if ifaceMethod != nil {
+                    let impl = target.FindImplementationForInterfaceMember(ifaceMethod) as IMethodSymbol
+                    return impl == nil ||
+                        !impl.ExplicitInterfaceImplementations.IsDefaultOrEmpty ||
+                        impl.DeclaredAccessibility != Accessibility.Public ||
+                        impl.Name != "Dispose"
+                }
+            }
+            return !this.HasAccessibleDisposeMethod(target, isAwait: false)
+        }
+
         private func HasSharedCaptureUsingDeclarator(declaration VariableDeclarationSyntax?) bool {
             if declaration == nil || this.state.SharedCaptureCells.Count == 0 {
                 return false
@@ -4493,7 +4527,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 cellValue
             }
-            if !this.HasAccessibleDisposeMethod(local.Type, isAwait) {
+            if this.SharedCaptureUsingRequiresInterfaceDispatch(local.Type, isAwait) {
                 let ifaceMeta = if isAwait {
                     "System.IAsyncDisposable"
                 } else {
@@ -4536,17 +4570,22 @@ partial class CSharpToGSharpTranslator {
             ref statements List[GStatement],
             activeUsingScopes Stack[(OuterStatements List[GStatement], DisposeStatement GStatement)]
         ) {
-            let translated = this.TranslateLocalDeclaration(
-                declaration,
-                isConst: false,
-                isUsing: true,
-                isAwait: isAwait
-            )
-                .ToList()
-            let count = Math.Min(declaration.Variables.Count, translated.Count)
-            for var i = 0; i < count; i++ {
-                let declarator = declaration.Variables[i]
-                statements.Add(translated[i])
+            for declarator in declaration.Variables {
+                let declaratorStatements = this.WithSpillSeam(
+                    func () IReadOnlyList[GStatement] {
+                        let results = List[GStatement]()
+                        this.TranslateLocalDeclarator(
+                            declaration,
+                            declarator,
+                            isConst: false,
+                            isUsing: true,
+                            isAwait: isAwait,
+                            results
+                        )
+                        return results
+                    }
+                )
+                statements.AddRange(declaratorStatements)
                 if this.context.GetDeclaredSymbol(declarator) is ILocalSymbol local &&
                     this.state.SharedCaptureCells.TryGetValue(local, out var sharedCell) {
                     let disposeStmt = this.BuildSharedCaptureUsingDisposeStatement(
@@ -4558,9 +4597,6 @@ partial class CSharpToGSharpTranslator {
                     activeUsingScopes.Push((statements, disposeStmt))
                     statements = List[GStatement]()
                 }
-            }
-            for var i = count; i < translated.Count; i++ {
-                statements.Add(translated[i])
             }
         }
 
@@ -4622,7 +4658,7 @@ partial class CSharpToGSharpTranslator {
                 !this.state.PredeclaredSharedCaptureCellLocals.Add(local) {
                 return
             }
-            let explicitType GTypeReference? = if !declaration.Type.IsVar {
+            var predeclaredType GTypeReference? = if !declaration.Type.IsVar {
                 this.PromoteStoredValueContract(
                     this.PromoteIfUsedAsNullable(
                         this.typeMapper.MapExplicitType(local.Type, this.context, declaration.Type.GetLocation()),
@@ -4631,17 +4667,45 @@ partial class CSharpToGSharpTranslator {
                     local
                 )
             } else {
-                default(GTypeReference?)
+                var inferred = this.MapInferredLocalDeclarationType(local, declarator.GetLocation())
+                if inferred != nil && local.Type.IsReferenceType {
+                    let isNullableInferred = local
+                        .Type
+                        .NullableAnnotation == Microsoft
+                        .CodeAnalysis
+                        .NullableAnnotation
+                        .Annotated ||
+                        this.InferredLocalDeclarationIsNullable(local) || this.IsTranslatorWidenedDeclaration(local) ||
+                        (
+                        declarator.Initializer?.Value is {} initExpr &&
+                            (
+                            this.LocalInitializerMakesStorageNullable(local, initExpr) ||
+                                this
+                                .context
+                                .GetTypeInfo(initExpr)
+                                .Type
+                                ?.NullableAnnotation == Microsoft
+                                .CodeAnalysis
+                                .NullableAnnotation
+                                .Annotated
+                        )
+                    )
+                    if isNullableInferred {
+                        inferred = MakeNullable(inferred)
+                    }
+                }
+                this.PromoteStoredValueContract(this.PromoteIfUsedAsNullable(inferred, local), local)
             }
             let elementType = this.ResolveSharedCaptureCellElementType(
                 sharedCell,
                 local,
-                explicitType,
+                predeclaredType,
                 initializerSyntax: nil,
                 translatedInitializer: nil,
                 location: declarator.GetLocation()
             )
             sharedCell.ElementType = elementType
+            this.state.EmittedLocalStorageAcceptsNil[local] = elementType.IsNullable
             let cellType = this.BuildSharedCaptureCellType(elementType, declarator.GetLocation())
             statements.Add(
                 LocalDeclarationStatement(

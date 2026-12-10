@@ -188,15 +188,18 @@ partial class CSharpToGSharpTranslator {
                     let innerBody = if lambda.Body is BlockSyntax asyncVoidBlock {
                         this.WithParameterShadows(lambda, this.TranslateBlock(asyncVoidBlock))
                     } else {
-                        BlockStatement(
-                            this.WithSpillSeam(
-                                func () IReadOnlyList[GStatement] {
-                                    return this.TranslateExpressionStatements(
-                                        cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](lambda.Body)
-                                    )!!.ToList()
-                                }
+                        this.WithParameterShadows(
+                            lambda,
+                            BlockStatement(
+                                this.WithSpillSeam(
+                                    func () IReadOnlyList[GStatement] {
+                                        return this.TranslateExpressionStatements(
+                                            cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](lambda.Body)
+                                        )!!.ToList()
+                                    }
+                                )
+                                    .ToList()
                             )
-                                .ToList()
                         )
                     }
                     return LambdaExpression(
@@ -252,15 +255,18 @@ partial class CSharpToGSharpTranslator {
                     voidHelper!!.ReturnsVoid {
                     return LambdaExpression(
                         parameters,
-                        blockBody: BlockStatement(
-                            this.WithSpillSeam(
-                                func () IReadOnlyList[GStatement] {
-                                    return this.TranslateExpressionStatements(
-                                        cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](lambda.Body)
-                                    )!!.ToList()
-                                }
+                        blockBody: this.WithParameterShadows(
+                            lambda,
+                            BlockStatement(
+                                this.WithSpillSeam(
+                                    func () IReadOnlyList[GStatement] {
+                                        return this.TranslateExpressionStatements(
+                                            cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](lambda.Body)
+                                        )!!.ToList()
+                                    }
+                                )
+                                    .ToList()
                             )
-                                .ToList()
                         ),
                         isAsync: false
                     )
@@ -274,23 +280,28 @@ partial class CSharpToGSharpTranslator {
                     // assignment expression below.
                     return LambdaExpression(
                         parameters,
-                        blockBody: BlockStatement(
-                            this.WithSpillSeam(
-                                func () IReadOnlyList[GStatement] {
-                                    return this.TranslateExpressionStatements(
-                                        if hasUnderscoreParameter &&
-                                            (
-                                            assignmentBody.Left is IdentifierNameSyntax and
-                                                {Identifier: {ValueText: "_"}}
-                                        ) {
-                                            assignmentBody.Right
-                                        } else {
-                                            cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](assignmentBody)
-                                        }
-                                    )!!.ToList()
-                                }
+                        blockBody: this.WithParameterShadows(
+                            lambda,
+                            BlockStatement(
+                                this.WithSpillSeam(
+                                    func () IReadOnlyList[GStatement] {
+                                        return this.TranslateExpressionStatements(
+                                            if hasUnderscoreParameter &&
+                                                (
+                                                assignmentBody.Left is IdentifierNameSyntax and
+                                                    {Identifier: {ValueText: "_"}}
+                                            ) {
+                                                assignmentBody.Right
+                                            } else {
+                                                cast[Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax](
+                                                    assignmentBody
+                                                )
+                                            }
+                                        )!!.ToList()
+                                    }
+                                )
+                                    .ToList()
                             )
-                                .ToList()
                         ),
                         isAsync: isAsync
                     )
@@ -300,13 +311,16 @@ partial class CSharpToGSharpTranslator {
                     this.context.GetTypeInfo(voidAsyncBody).Type?.SpecialType == SpecialType.System_Void {
                     return LambdaExpression(
                         parameters,
-                        blockBody: BlockStatement(
-                            this.WithSpillSeam(
-                                func () IReadOnlyList[GStatement] {
-                                    return this.TranslateExpressionStatements(voidAsyncBody)!!.ToList()
-                                }
+                        blockBody: this.WithParameterShadows(
+                            lambda,
+                            BlockStatement(
+                                this.WithSpillSeam(
+                                    func () IReadOnlyList[GStatement] {
+                                        return this.TranslateExpressionStatements(voidAsyncBody)!!.ToList()
+                                    }
+                                )
+                                    .ToList()
                             )
-                                .ToList()
                         ),
                         isAsync: true,
                         returnType: exactReturnType,
@@ -380,7 +394,8 @@ partial class CSharpToGSharpTranslator {
                     this.state.PendingSpillPrologue = savedSeam
                     this.state.FunctionArgumentOutDeclarations = savedOutDeclarations
                 }
-                if spillPrologue.Count == 0 {
+                let parameterShadows = this.WithParameterShadows(lambda, BlockStatement(List[GStatement]())).Statements
+                if spillPrologue.Count == 0 && parameterShadows.Count == 0 {
                     if exactTargetInvoke != nil {
                         return LambdaExpression(
                             parameters,
@@ -392,7 +407,9 @@ partial class CSharpToGSharpTranslator {
                     }
                     return LambdaExpression(parameters, expressionBody: expressionBody, isAsync: isAsync)
                 }
-                let bodyStatements = List[GStatement](spillPrologue){ReturnStatement(expressionBody)}
+                let bodyStatements = List[GStatement](parameterShadows)
+                bodyStatements.AddRange(spillPrologue)
+                bodyStatements.Add(ReturnStatement(expressionBody))
                 return LambdaExpression(
                     parameters,
                     blockBody: BlockStatement(bodyStatements),

@@ -5174,34 +5174,37 @@ partial class CSharpToGSharpTranslator {
                     // <see cref="WithSpillSeam"/> — evaluated per call, inside this
                     // very body, rather than being silently dropped by the
                     // enclosing null seam above.
-                    let innerBody = if localSymbol?.ReturnsVoid == false {
-                        BlockStatement(
-                            this.WithSpillSeam(
-                                func () IReadOnlyList[GStatement] {
-                                    return List[GStatement]{
-                                        ReturnStatement(
-                                            this.TranslateValueWithNullForgiveness(
-                                                localFunction.ExpressionBody!!.Expression
-                                            ),
-                                            isRef: localFunction.ExpressionBody!!.Expression is RefExpressionSyntax
-                                        )
+                    let innerBody = this.WithParameterShadows(
+                        localFunction,
+                        if localSymbol?.ReturnsVoid == false {
+                            BlockStatement(
+                                this.WithSpillSeam(
+                                    func () IReadOnlyList[GStatement] {
+                                        return List[GStatement]{
+                                            ReturnStatement(
+                                                this.TranslateValueWithNullForgiveness(
+                                                    localFunction.ExpressionBody!!.Expression
+                                                ),
+                                                isRef: localFunction.ExpressionBody!!.Expression is RefExpressionSyntax
+                                            )
+                                        }
                                     }
-                                }
+                                )
+                                    .ToList()
                             )
-                                .ToList()
-                        )
-                    } else {
-                        BlockStatement(
-                            this.WithSpillSeam(
-                                func () IReadOnlyList[GStatement] {
-                                    return this.TranslateExpressionStatements(
-                                        localFunction.ExpressionBody!!.Expression
-                                    )!!.ToList()
-                                }
+                        } else {
+                            BlockStatement(
+                                this.WithSpillSeam(
+                                    func () IReadOnlyList[GStatement] {
+                                        return this.TranslateExpressionStatements(
+                                            localFunction.ExpressionBody!!.Expression
+                                        )!!.ToList()
+                                    }
+                                )
+                                    .ToList()
                             )
-                                .ToList()
-                        )
-                    }
+                        }
+                    )
                     lambda = LambdaExpression(
                         parameters,
                         blockBody: innerBody,
