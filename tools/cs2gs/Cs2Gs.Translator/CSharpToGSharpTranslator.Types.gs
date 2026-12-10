@@ -449,8 +449,9 @@ partial class CSharpToGSharpTranslator {
             if bodyType == nil || !bodyType.IsReferenceType || this.ReadsPlatformTypedImportTopLevel(bodyUnwrapped) {
                 return false
             }
-            let bodyIsNullable = bodyType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                this.IsNullablePromotedValue(bodyUnwrapped)
+            let bodyIsNullable = NullabilityImportAdapter.IsDeclaredNullable(bodyType) || this.IsNullablePromotedValue(
+                bodyUnwrapped
+            )
             if !bodyIsNullable {
                 return false
             }
@@ -1199,14 +1200,7 @@ partial class CSharpToGSharpTranslator {
             ) &&
                 !this.IsGSharpFlowNarrowedFieldOrPropertyInSameCondition(expression) &&
                 (
-                this
-                    .context
-                    .GetTypeInfo(expression)
-                    .Type
-                    ?.NullableAnnotation == Microsoft
-                    .CodeAnalysis
-                    .NullableAnnotation
-                    .Annotated ||
+                NullabilityImportAdapter.IsDeclaredNullable(this.context.GetTypeInfo(expression).Type) ||
                     (this.IsObliviousCompilation() && this.IsNullablePromotedValue(expression)) ||
                     this.IsTranslatorWidenedDeclaration(this.context.GetSymbolInfo(expression).Symbol)
             )
@@ -1328,9 +1322,7 @@ partial class CSharpToGSharpTranslator {
                 let symbolSyntax = symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
                 let symbolType = if !nullableCapture &&
                     symbolSyntax?.Parent is not Microsoft.CodeAnalysis.CSharp.Syntax.VarPatternSyntax {
-                    this.PatternBindingStorageType(symbol).WithNullableAnnotation(
-                        Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
-                    )
+                    NullabilityImportAdapter.WithDeclaredNonNull(this.PatternBindingStorageType(symbol))
                 } else {
                     this.PatternBindingStorageType(symbol)
                 }
@@ -1892,16 +1884,15 @@ partial class CSharpToGSharpTranslator {
             var value GExpression? = this.TranslateValueWithNullForgiveness(node.Expression)
             let typeInfo = this.context.GetTypeInfo(node.Expression)
             let declaredType ITypeSymbol? = this.GetDeclaredValueType(node.Expression)
-            if declaredType?.IsReferenceType == true &&
-                declaredType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+            if declaredType?.IsReferenceType == true && NullabilityImportAdapter.IsDeclaredNullable(declaredType) &&
                 typeInfo.ConvertedType is {} convertedType &&
                 convertedType.IsReferenceType &&
-                convertedType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                !NullabilityImportAdapter.IsDeclaredNullable(convertedType) &&
                 this.context.GetSymbolInfo(node.Expression).Symbol is ILocalSymbol yieldedLocal &&
                 yieldedLocal.DeclaringSyntaxReferences.Any(
                 (reference SyntaxReference) -> reference.GetSyntax() is ForEachStatementSyntax
             ) &&
-                typeInfo.Nullability.FlowState == Microsoft.CodeAnalysis.NullableFlowState.NotNull {
+                NullabilityImportAdapter.IsFlowNonNull(typeInfo) {
                 // Preserve the non-null iterator element type through lowering;
                 // ordinary locals need no assertion at this seam.
                 value = EnsureNonNullAssertion(value)
@@ -2181,7 +2172,7 @@ partial class CSharpToGSharpTranslator {
                             .ManagedReferenceArrayProjectedLocalType[symbol] = projectedType
                         projectedBindings.Add(symbol)
                     }
-                    if projectedType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    if NullabilityImportAdapter.IsDeclaredNullable(projectedType) &&
                         this.IsReferenceLikeOrManagedReference(projectedType) &&
                         this.state.NullableForEachBindings.Add(symbol) {
                         nullableBindings.Add(symbol)
@@ -3923,9 +3914,7 @@ partial class CSharpToGSharpTranslator {
                 this.GetProjectedReceiverType(source)
             var projectedElement ITypeSymbol? = this.GetProjectedEnumerableElementType(projectedSource)
             if projectedElement != nil && this.ArrayExpressionHasNullableReferenceLikeElement(source) {
-                projectedElement = projectedElement.WithNullableAnnotation(
-                    Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                )
+                projectedElement = NullabilityImportAdapter.WithDeclaredNullable(projectedElement)
             }
             if anchor is FromClauseSyntax{Parent: QueryBodySyntax} additionalFrom &&
                 this
@@ -3999,7 +3988,7 @@ partial class CSharpToGSharpTranslator {
             }
             if this.ArrayExpressionHasNullableReferenceLikeElement(source) &&
                 GetEnumerableElementType(sourceType) is {} nullableElement {
-                return nullableElement.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+                return NullabilityImportAdapter.WithDeclaredNullable(nullableElement)
             }
             let enumerableElement ITypeSymbol? = GetEnumerableElementType(sourceType)
             if enumerableElement != nil {

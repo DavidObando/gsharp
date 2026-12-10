@@ -1693,7 +1693,7 @@ partial class CSharpToGSharpTranslator {
                     continue
                 }
                 if (receiver!!.TypeKind == TypeKind.Class || receiver!!.TypeKind == TypeKind.Struct) &&
-                    method.Parameters[0].NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    !NullabilityImportAdapter.IsParameterDeclaredNullable(method.Parameters[0]) &&
                     method.Parameters[0].Type is INamedTypeSymbol receiverType &&
                     !IsGenericReceiver(receiverType) &&
                     !HasApplicableInstanceMember(receiver!!, method) {
