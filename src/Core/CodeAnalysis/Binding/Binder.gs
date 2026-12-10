@@ -10849,6 +10849,8 @@ partial class Binder {
             } else {
                 default(TypeSymbol?)
             }
+            let hasErasedReceiverPart = TypeSymbol.ContainsSameCompilationUserType(receiverType) ||
+                TypeSymbol.ContainsTypeParameter(receiverType)
             let imported = ImmutableArray.CreateBuilder[ImportedExtensionIndexer]()
             for candidate in candidates {
                 let primaryAccessor = candidate.Getter ?? candidate.Setter
@@ -10856,11 +10858,13 @@ partial class Binder {
                     continue
                 }
                 try {
-                    let matchedDirect = ClrOverloadResolution.MayAcceptExtensionReceiver(
-                        primaryAccessor,
-                        probe,
-                        nil,
-                        nil
+                    let matchedDirect = (
+                        hasErasedReceiverPart || ClrOverloadResolution.MayAcceptExtensionReceiver(
+                            primaryAccessor,
+                            probe,
+                            nil,
+                            nil
+                        )
                     ) &&
                         AcceptsSymbolicExtensionReceiver(
                         primaryAccessor,
@@ -10870,7 +10874,14 @@ partial class Binder {
                     )
                     let matchedLifted = !matchedDirect &&
                         liftedProbe != nil &&
-                        ClrOverloadResolution.MayAcceptExtensionReceiver(primaryAccessor, liftedProbe, nil, nil) &&
+                        (
+                        hasErasedReceiverPart || ClrOverloadResolution.MayAcceptExtensionReceiver(
+                            primaryAccessor,
+                            liftedProbe,
+                            nil,
+                            nil
+                        )
+                    ) &&
                         AcceptsSymbolicExtensionReceiver(
                         primaryAccessor,
                         receiverType,

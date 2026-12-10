@@ -2753,6 +2753,188 @@ func Probe[TStruct struct, TUnman unmanaged, X Exception, Y Stream, ZArg Argumen
         }
     }
 
+    @Fact
+    func Issue6388_R26_LookupMembers_StructInterfaceBound_SharedOpenUpperBacktracking_NullableDepLeaf_GenericClassNullability_AndContraIface() {
+        let dir = CreateWorkDir("issue6388-r26-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+namespace ExtR26Meta
+{
+    public class Base26 { }
+    public sealed class Derived26 : Base26 { }
+    public interface IBox26<T> { }
+    public interface IPair26<T1, T2> { }
+    public interface IProd26<out T> { }
+    public interface ICons26<in T> { }
+    public interface ITag26<T> { }
+    public interface IWrap26<TT, TV> { }
+    public interface IShape26<TA, out TB> { }
+    public interface IBoundPair26<TW, TT> { }
+
+    public sealed class BoxStr26 : IBox26<string> { }
+    public sealed class BoxNullStr26 : IBox26<string?> { }
+    public sealed class BadSharedW26 : IPair26<BoxStr26, BoxNullStr26> { }
+    public sealed class GoodSharedW26 : IPair26<BoxStr26, BoxStr26> { }
+    public sealed class BadNestedOpen26 : IBox26<List<string?>> { }
+    public sealed class GoodNestedOpen26 : IBox26<List<string>> { }
+    public sealed class BadRepeatedW26 : IPair26<string?, string> { }
+    public sealed class GoodRepeatedW26 : IPair26<string, string> { }
+    public sealed class ProdDerivedNullTagBase26 : IProd26<Derived26?>, ITag26<Base26> { }
+    public sealed class ConsListNullStr26 : ICons26<List<string?>> { }
+    public sealed class ConsListStr26 : ICons26<List<string>> { }
+
+    public static class Ext26
+    {
+        // 1-arg: Item 2 - struct type param implementing IComparable<X> matches U : IComparable<U>
+        extension<T, U>(T self) where T : IBox26<U> where U : IComparable<U>
+        {
+            public int this[U a] => 1;
+        }
+        // 3-arg: Item 3a - shared W across U : IBox26<W> and V : IBox26<W>
+        extension<T, U, V, W>(T self) where T : IPair26<U, V> where U : IBox26<W> where V : IBox26<W>
+        {
+            public int this[U a, V b, W c] => 2;
+        }
+        // 2-arg: Item 3b - nested open IBox26<List<W>> with W : class (non-null)
+        extension<T, U, W>(T self) where T : IProd26<U> where U : IBox26<List<W>> where W : class
+        {
+            public int this[U a, W b] => 3;
+        }
+        // 4-arg: Item 3c - repeated W in IPair26<W, W>
+        extension<T, U, W>(T self) where T : IProd26<U> where U : IPair26<W, W>
+        {
+            public int this[U a, W b, int c, int d] => 4;
+        }
+        // 5-arg: Item 3d - symbolic List<X> vs List<V> where V = Y
+        extension<TT, TV, U>(IWrap26<TT, TV> self) where TT : IProd26<U> where U : List<TV>
+        {
+            public int this[U a, int b, int c, int d, int e] => 5;
+        }
+        // 6-arg: Item 4 - nullable dependent leaf U : V? with V : Base26 on IProd<Derived?>, ITag<Base>
+        extension<T, U, V>(T self) where T : IProd26<U>, ITag26<V> where U : V? where V : Base26
+        {
+            public int this[U a, V b, int c, int d, int e, int f] => 6;
+        }
+        // 7-arg: Item 4 negative control - non-null dependent leaf U : V with V : Base26
+        extension<T, U, V>(T self) where T : IProd26<U>, ITag26<V> where U : V where V : Base26
+        {
+            public int this[U a, V b, int c, int d, int e, int f, int g] => 7;
+        }
+        // 8-arg: Item 6 - class upper bound List<string> vs ICons<List<string?>> (nested nullability preserved)
+        extension<T, U>(T self) where T : ICons26<U> where U : List<string>
+        {
+            public int this[U a, int b, int c, int d, int e, int f, int g, int h] => 8;
+        }
+        // 9-arg: Item 7 - contravariant open class target ICons26<List<U>> checks interface bounds on X
+        extension<T, U>(T self) where T : ICons26<List<U>>
+        {
+            public int this[U a, int b, int c, int d, int e, int f, int g, int h, int i] => 9;
+        }
+    }
+    public sealed class ProdBadNestedOpen26 : IProd26<BadNestedOpen26> { }
+    public sealed class ProdGoodNestedOpen26 : IProd26<GoodNestedOpen26> { }
+    public sealed class ProdBadRepeatedW26 : IProd26<BadRepeatedW26> { }
+    public sealed class ProdGoodRepeatedW26 : IProd26<GoodRepeatedW26> { }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR26Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSource = `package main
+import System
+import System.Collections
+import System.Collections.Generic
+import System.IO
+import ExtR26Meta
+
+class GsBox26[A] : IBox26[A] { }
+class GsCons26[A] : ICons26[A] { }
+
+func Probe[
+    XCompStruct IComparable[XCompStruct] struct,
+    SPlain struct,
+    XUncon,
+    YUncon,
+    XExc Exception,
+    YStrm Stream,
+    XComp IComparable,
+    XEnum IEnumerable
+](
+    compStructBox GsBox26[XCompStruct],
+    plainStructBox GsBox26[SPlain],
+    compatListWrap IWrap26[IProd26[List[XUncon]], YUncon],
+    incompatListWrap IWrap26[IProd26[List[XExc]], YStrm],
+    compCons GsCons26[XComp],
+    enumCons GsCons26[XEnum]
+) {
+    let _ = compStructBox
+    let _ = plainStructBox
+    let _ = compatListWrap
+    let _ = incompatListWrap
+    let _ = compCons
+    let _ = enumCons
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSource, "Meta26.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSource.IndexOf("let _ = compStructBox", StringComparison.Ordinal)
+            let LookupIdxCount = func (sym TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, sym, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+            let ResolveSym = func (name string) TypeSymbol {
+                Assert.True(resolver.TryResolveType(name, out var t))
+                return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
+            }
+
+            // Item 2: struct type param implementing IComparable<X> matches U : IComparable<U>.
+            Assert.Equal(1, LookupIdxCount(ParamType("compStructBox"), 1))
+            Assert.Equal(0, LookupIdxCount(ParamType("plainStructBox"), 1))
+
+            // Item 3a: shared W across U : IBox26<W> and V : IBox26<W>.
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR26Meta.BadSharedW26"), 3))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR26Meta.GoodSharedW26"), 3))
+
+            // Item 3b: nested open IBox26<List<W>> with W : class (non-null).
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR26Meta.ProdBadNestedOpen26"), 2))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR26Meta.ProdGoodNestedOpen26"), 2))
+
+            // Item 3c: repeated W in IPair26<W, W>.
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR26Meta.ProdBadRepeatedW26"), 4))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR26Meta.ProdGoodRepeatedW26"), 4))
+
+            // Item 3d: symbolic List<X> vs List<Y> feasibility.
+            Assert.Equal(1, LookupIdxCount(ParamType("compatListWrap"), 5))
+            Assert.Equal(0, LookupIdxCount(ParamType("incompatListWrap"), 5))
+
+            // Item 4: nullable dependent leaf U : V? accepts IProd<Derived?>, ITag<Base>; non-null U : V rejects.
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR26Meta.ProdDerivedNullTagBase26"), 6))
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR26Meta.ProdDerivedNullTagBase26"), 7))
+
+            // Item 6: nested nullability on class bounds (List<string?> vs List<string> rejected, List<string> accepted).
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR26Meta.ConsListNullStr26"), 8))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR26Meta.ConsListStr26"), 8))
+
+            // Item 7: interface bounds on contravariant open class target ICons26<List<U>>.
+            Assert.Equal(0, LookupIdxCount(ParamType("compCons"), 9))
+            Assert.Equal(1, LookupIdxCount(ParamType("enumCons"), 9))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

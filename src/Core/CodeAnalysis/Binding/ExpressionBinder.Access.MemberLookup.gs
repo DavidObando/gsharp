@@ -7390,10 +7390,16 @@ internal partial class ExpressionBinder {
             out var exactClr,
             out var exactAmbiguous
         ) {
-            if exactUser is {} eu {
+            let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+            let srcRef = CaptureCountedReceiver(
+                nativeTarget,
+                statements,
+                alreadyCaptured: capturedReceiverAddress != nil
+            )
+            let read BoundExpression = if exactUser is {} eu {
                 let boundExactIdx = eu.Indexer
-                result = BindUserIndexerRead(
-                    nativeTarget,
+                BindUserIndexerRead(
+                    srcRef,
                     boundExactIdx,
                     eu.Sub,
                     (i int32, pType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
@@ -7409,18 +7415,23 @@ internal partial class ExpressionBinder {
                     constrainedReceiverTypeParameter: tp,
                     constrainedInterfaceType: eu.View ?? eu.Constraint
                 )
-                return true
+            } else {
+                BindSelectedConstrainedClrIndexerRead(
+                    tp,
+                    target,
+                    srcRef,
+                    exactClr!!,
+                    indexValue,
+                    indexSyntax,
+                    indexLocation,
+                    targetLocation
+                )
             }
-            result = BindSelectedConstrainedClrIndexerRead(
-                tp,
-                target,
-                nativeTarget,
-                exactClr!!,
-                indexValue,
-                indexSyntax,
-                indexLocation,
-                targetLocation
-            )
+            result = if statements.Count > 0 {
+                BoundBlockExpression(indexSyntax, statements.ToImmutable(), read)
+            } else {
+                read
+            }
             return true
         }
         if exactAmbiguous {
@@ -8073,11 +8084,17 @@ internal partial class ExpressionBinder {
             out var exactClr,
             out var exactAmbiguous
         ) {
+            let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+            let srcRef = CaptureCountedReceiver(
+                nativeTarget,
+                statements,
+                alreadyCaptured: capturedReceiverAddress != nil
+            )
             let rangeExpr = BuildSystemRangeValue($range)
-            if exactUser is {} eu {
+            let read BoundExpression = if exactUser is {} eu {
                 let boundExactRange = eu.Indexer
-                result = BindUserIndexerRead(
-                    nativeTarget,
+                BindUserIndexerRead(
+                    srcRef,
                     boundExactRange,
                     eu.Sub,
                     (i int32, pType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
@@ -8093,18 +8110,23 @@ internal partial class ExpressionBinder {
                     constrainedReceiverTypeParameter: tp,
                     constrainedInterfaceType: eu.View ?? eu.Constraint
                 )
-                return true
+            } else {
+                BindSelectedConstrainedClrIndexerRead(
+                    tp,
+                    target,
+                    srcRef,
+                    exactClr!!,
+                    rangeExpr,
+                    indexSyntax: nil,
+                    $range.Location,
+                    targetLocation
+                )
             }
-            result = BindSelectedConstrainedClrIndexerRead(
-                tp,
-                target,
-                nativeTarget,
-                exactClr!!,
-                rangeExpr,
-                indexSyntax: nil,
-                $range.Location,
-                targetLocation
-            )
+            result = if statements.Count > 0 {
+                BoundBlockExpression($range, statements.ToImmutable(), read)
+            } else {
+                read
+            }
             return true
         }
         if exactAmbiguous {
@@ -8228,10 +8250,16 @@ internal partial class ExpressionBinder {
             out var exactClr,
             out var exactAmbiguous
         ) {
-            if exactUser is {} eu {
+            let statements = ImmutableArray.CreateBuilder[BoundStatement]()
+            let srcRef = CaptureCountedReceiver(
+                nativeTarget,
+                statements,
+                alreadyCaptured: capturedReceiverAddress != nil
+            )
+            let read BoundExpression = if exactUser is {} eu {
                 let boundExactRange = eu.Indexer
-                result = BindUserIndexerRead(
-                    nativeTarget,
+                BindUserIndexerRead(
+                    srcRef,
                     boundExactRange,
                     eu.Sub,
                     (i int32, pType TypeSymbol) -> conversions.BindCallArgumentWithRefKind(
@@ -8247,18 +8275,23 @@ internal partial class ExpressionBinder {
                     constrainedReceiverTypeParameter: tp,
                     constrainedInterfaceType: eu.View ?? eu.Constraint
                 )
-                return true
+            } else {
+                BindSelectedConstrainedClrIndexerRead(
+                    tp,
+                    target,
+                    srcRef,
+                    exactClr!!,
+                    rangeValue,
+                    indexSyntax,
+                    indexLocation,
+                    targetLocation
+                )
             }
-            result = BindSelectedConstrainedClrIndexerRead(
-                tp,
-                target,
-                nativeTarget,
-                exactClr!!,
-                rangeValue,
-                indexSyntax,
-                indexLocation,
-                targetLocation
-            )
+            result = if statements.Count > 0 {
+                BoundBlockExpression(indexSyntax, statements.ToImmutable(), read)
+            } else {
+                read
+            }
             return true
         }
         if exactAmbiguous {
@@ -11247,8 +11280,11 @@ internal partial class ExpressionBinder {
                 continue
             }
             if ambiguous {
+                // Check ONLY surviving (unhidden) candidates so a hidden base `int Length` under
+                // two surviving non-`int` properties does not block `Count` or extension fallback (#6388).
+                let survivors = FilterRemainingConstrainedClrMembers(candidates, List[TypeSymbol]())
                 var anyValid = false
-                for c in candidates {
+                for c in survivors {
                     if c.Member is PropertyInfo cp && cp.PropertyType.IsSameAs(typeof(int32)) &&
                         GetVisibleGetter(cp, fromDerivedType: fromDerivedType) != nil {
                         anyValid = true

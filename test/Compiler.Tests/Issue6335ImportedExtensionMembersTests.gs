@@ -7741,6 +7741,168 @@ func Main() {
         }
     }
 
+    @Fact
+    func Issue6388_R26_ConstrainedExactIndexRangeReceiverCapture_AndHiddenLengthSurvivorsFallback_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r26-exact-capture-and-len-survivors")
+        try {
+            let libSrc = `#nullable enable
+using System;
+namespace ExtR26Capture
+{
+    public interface IClrExact26
+    {
+        int this[Index i] { get; }
+        int this[Range r] { get; }
+    }
+    public sealed class ClrBox26 : IClrExact26
+    {
+        private readonly int _id;
+        public ClrBox26(int id) => _id = id;
+        public int this[Index i] => _id + i.Value;
+        public int this[Range r] => _id + r.Start.Value * 10 + r.End.Value;
+    }
+    public struct ClrMutStruct26 : IClrExact26
+    {
+        public int Hits;
+        public int this[Index i] { get { Hits += 1; return Hits * 10 + i.Value; } }
+        public int this[Range r] { get { Hits += 1; return Hits * 10 + r.End.Value; } }
+    }
+
+    // Item 5: hidden base int Length under TWO surviving non-int Length properties
+    public interface IBaseIntLen26
+    {
+        int Length { get; }
+        int this[int i] { get; }
+    }
+    public interface IDerivedStrA26 : IBaseIntLen26
+    {
+        new string Length { get; }
+    }
+    public interface IDerivedStrB26 : IBaseIntLen26
+    {
+        new string Length { get; }
+    }
+    public interface ICombinedLen26 : IDerivedStrA26, IDerivedStrB26 { }
+    public sealed class CombinedLenImpl26 : ICombinedLen26
+    {
+        int IBaseIntLen26.Length => 3;
+        string IDerivedStrA26.Length => "a";
+        string IDerivedStrB26.Length => "b";
+        public int this[int i] => 10 + i;
+    }
+    public static class Ext26CombinedLen
+    {
+        extension<T>(T self) where T : ICombinedLen26
+        {
+            public int this[Index i] => 880 + i.Value;
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR26Capture", libSrc, nullable: true)
+            let gsSrc = `package main
+import System
+import ExtR26Capture
+
+interface ISrcExact26 {
+    prop this[i Index] int32 { get }
+    prop this[r Range] int32 { get }
+}
+class SrcBox26 : ISrcExact26 {
+    private let id int32
+    public init(id int32) { this.id = id }
+    public prop this[i Index] int32 { get { return id + i.Value } }
+    public prop this[r Range] int32 { get { return id + r.Start.Value * 10 + r.End.Value } }
+}
+struct SrcMutStruct26 : ISrcExact26 {
+    public var Hits int32
+    public prop this[i Index] int32 {
+        get {
+            Hits += 1
+            return Hits * 10 + i.Value
+        }
+    }
+    public prop this[r Range] int32 {
+        get {
+            Hits += 1
+            return Hits * 10 + r.End.Value
+        }
+    }
+}
+
+func SwapIdx[T](ref slot T, repl T) Index {
+    slot = repl
+    return ^2
+}
+func SwapEnd[T](ref slot T, repl T) int32 {
+    slot = repl
+    return 3
+}
+func SwapRange[T](ref slot T, repl T) Range {
+    slot = repl
+    return 1..4
+}
+
+func ReadClrIdx[T IClrExact26](ref x T, repl T) int32 -> x[SwapIdx[T](ref x, repl)]
+func ReadClrLitRange[T IClrExact26](ref x T, repl T) int32 -> x[1..SwapEnd[T](ref x, repl)]
+func ReadClrValRange[T IClrExact26](ref x T, repl T) int32 -> x[SwapRange[T](ref x, repl)]
+
+func ReadSrcIdx[T ISrcExact26](ref x T, repl T) int32 -> x[SwapIdx[T](ref x, repl)]
+func ReadSrcLitRange[T ISrcExact26](ref x T, repl T) int32 -> x[1..SwapEnd[T](ref x, repl)]
+func ReadSrcValRange[T ISrcExact26](ref x T, repl T) int32 -> x[SwapRange[T](ref x, repl)]
+
+func ReadClrStructIdx[T IClrExact26](ref x T) int32 -> x[^1]
+func ReadSrcStructIdx[T ISrcExact26](ref x T) int32 -> x[^1]
+
+func Main() {
+    var c1 = ClrBox26(100)
+    var c2 = ClrBox26(100)
+    var c3 = ClrBox26(100)
+    let cRepl = ClrBox26(900)
+    Console.WriteLine(
+        "clr:" +
+        ReadClrIdx[ClrBox26](ref c1, cRepl).ToString() + ":" +
+        ReadClrLitRange[ClrBox26](ref c2, cRepl).ToString() + ":" +
+        ReadClrValRange[ClrBox26](ref c3, cRepl).ToString()
+    )
+
+    var s1 = SrcBox26(200)
+    var s2 = SrcBox26(200)
+    var s3 = SrcBox26(200)
+    let sRepl = SrcBox26(900)
+    Console.WriteLine(
+        "src:" +
+        ReadSrcIdx[SrcBox26](ref s1, sRepl).ToString() + ":" +
+        ReadSrcLitRange[SrcBox26](ref s2, sRepl).ToString() + ":" +
+        ReadSrcValRange[SrcBox26](ref s3, sRepl).ToString()
+    )
+
+    var msClr = ClrMutStruct26()
+    var msSrc = default(SrcMutStruct26)
+    let rClr = ReadClrStructIdx[ClrMutStruct26](ref msClr)
+    let rSrc = ReadSrcStructIdx[SrcMutStruct26](ref msSrc)
+    Console.WriteLine("struct:" + rClr.ToString() + ":" + msClr.Hits.ToString() + ":" + rSrc.ToString() + ":" + msSrc.Hits.ToString())
+
+    let comb ICombinedLen26 = CombinedLenImpl26()
+    Console.WriteLine("comb:" + comb[^1].ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", gsSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R26 exact capture & hidden length test must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{"clr:102:113:114", "src:202:213:214", "struct:11:1:11:1", "comb:881"},
+                NonEmptyLines(output)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()
