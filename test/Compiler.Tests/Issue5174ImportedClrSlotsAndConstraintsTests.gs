@@ -1134,6 +1134,33 @@ public class GenRetRunner {
     }
 
     @Fact
+    func Issue5174_Driver_OrdinaryOverridePropagatesThroughNoAttributeMethodImplBody() {
+        let fixturePath = BuildNoAttributeMethodImplPropagationFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        let source = `import NoAttrProp5174
+
+public class CompleteNoAttr : NoAttrLater {
+    public override func Pending() int32 -> 42
+}
+
+public class NoAttrRunner {
+    shared {
+        public func Run() string {
+            let c = CompleteNoAttr()
+            return "${NoAttrCaller.CallA(c)}|${NoAttrCaller.CallB(c)}|${c.Pending()}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "CompleteNoAttrConsumer.gs", source, references)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, references)
+        let output = InvokeStaticString(result.AssemblyPath, "Default.NoAttrRunner", "Run", []string{fixturePath})
+        Assert.Equal("later-B|later-B|42", output)
+    }
+
+    @Fact
     func Issue5174_Driver_ClosedGenericOverloadCollision_PreservesVirtualSlotIdentity() {
         using let fixture = CSharpFixture(CollisionFixtureSource, assemblyName: "Collision5174")
         let paths = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
@@ -3294,6 +3321,114 @@ namespace CovariantGenRet5174
             genMid.CreateType()
 
             let path = Path.Combine(directory, "VarArgs5174.dll")
+            ab.Save(path)
+            return path
+        }
+
+        private func BuildNoAttributeMethodImplPropagationFixture(directory string) string {
+            let coreAssembly = typeof(object).Assembly
+            let asmName = AssemblyName("NoAttrProp5174"){Version = Version(1, 0, 0, 0)}
+            let ab = PersistedAssemblyBuilder(asmName, coreAssembly)
+            let mb = ab.DefineDynamicModule("NoAttrProp5174")
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+
+            // Root: abstract A().
+            let root = mb.DefineType(
+                "NoAttrProp5174.NoAttrRoot",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class
+            )
+            let rootCtor = root.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let rootCtorIl = rootCtor.GetILGenerator()
+            rootCtorIl.Emit(OpCodes.Ldarg_0)
+            rootCtorIl.Emit(OpCodes.Call, objectCtor)
+            rootCtorIl.Emit(OpCodes.Ret)
+            let rootA = root.DefineMethod(
+                "A",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let createdRoot = root.CreateType()
+
+            // Mid : Root — abstract newslot B() mapped to Root.A via MethodImpl WITHOUT [PreserveBaseOverrides].
+            let mid = mb.DefineType(
+                "NoAttrProp5174.NoAttrMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdRoot
+            )
+            let midCtor = mid.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let midCtorIl = midCtor.GetILGenerator()
+            midCtorIl.Emit(OpCodes.Ldarg_0)
+            midCtorIl.Emit(OpCodes.Call, rootCtor)
+            midCtorIl.Emit(OpCodes.Ret)
+            let midB = mid.DefineMethod(
+                "B",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            mid.DefineMethodOverride(midB, rootA)
+            let createdMid = mid.CreateType()
+
+            // Later : Mid — concrete ordinary reuse-slot override B(), leaving only Pending() abstract.
+            let later = mb.DefineType(
+                "NoAttrProp5174.NoAttrLater",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdMid
+            )
+            let laterCtor = later.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let laterCtorIl = laterCtor.GetILGenerator()
+            laterCtorIl.Emit(OpCodes.Ldarg_0)
+            laterCtorIl.Emit(OpCodes.Call, midCtor)
+            laterCtorIl.Emit(OpCodes.Ret)
+            let laterB = later.DefineMethod(
+                "B",
+                MethodAttributes.Public | MethodAttributes.Virtual,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let laterBIl = laterB.GetILGenerator()
+            laterBIl.Emit(OpCodes.Ldstr, "later-B")
+            laterBIl.Emit(OpCodes.Ret)
+            later.DefineMethod(
+                "Pending",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(int32),
+                Type.EmptyTypes
+            )
+            later.CreateType()
+
+            let caller = mb.DefineType(
+                "NoAttrProp5174.NoAttrCaller",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.Class
+            )
+            let callA = caller.DefineMethod(
+                "CallA",
+                MethodAttributes.Public | MethodAttributes.Static,
+                typeof(string),
+                []Type{createdRoot}
+            )
+            let callAIl = callA.GetILGenerator()
+            callAIl.Emit(OpCodes.Ldarg_0)
+            callAIl.Emit(OpCodes.Callvirt, rootA)
+            callAIl.Emit(OpCodes.Ret)
+            let callB = caller.DefineMethod(
+                "CallB",
+                MethodAttributes.Public | MethodAttributes.Static,
+                typeof(string),
+                []Type{createdMid}
+            )
+            let callBIl = callB.GetILGenerator()
+            callBIl.Emit(OpCodes.Ldarg_0)
+            callBIl.Emit(OpCodes.Callvirt, midB)
+            callBIl.Emit(OpCodes.Ret)
+            caller.CreateType()
+
+            let path = Path.Combine(directory, "NoAttrProp5174.dll")
             ab.Save(path)
             return path
         }
