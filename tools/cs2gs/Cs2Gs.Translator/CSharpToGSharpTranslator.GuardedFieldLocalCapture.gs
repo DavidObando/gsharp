@@ -277,8 +277,9 @@ partial class CSharpToGSharpTranslator {
             if !(declared != nil && declared.IsReferenceType == true) {
                 return false
             }
-            return declared.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
-                this.ShouldPromoteToNullableReference(symbol)
+            return NullabilityImportAdapter.IsDeclaredNullable(declared) || this.ShouldPromoteToNullableReference(
+                symbol
+            )
         }
 
         // True when `condition == true` proves `symbol` is null via a

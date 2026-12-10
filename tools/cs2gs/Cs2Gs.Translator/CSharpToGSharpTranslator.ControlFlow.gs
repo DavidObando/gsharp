@@ -374,7 +374,7 @@ partial class CSharpToGSharpTranslator {
                 }
                 let binderSyntax = mainBinder.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax()
                 let binderSymbolType = if !scrutineeIsNullable && binderSyntax?.Parent !is VarPatternSyntax {
-                    mainBinder.Type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated)
+                    NullabilityImportAdapter.WithDeclaredNonNull(mainBinder.Type)
                 } else {
                     mainBinder.Type
                 }
@@ -442,7 +442,7 @@ partial class CSharpToGSharpTranslator {
                 let nestedSymbolType = if wholeValueBinders.Contains(nestedBinder) &&
                     !scrutineeIsNullable &&
                     nestedSyntax?.Parent !is VarPatternSyntax {
-                    nestedBinder.Type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated)
+                    NullabilityImportAdapter.WithDeclaredNonNull(nestedBinder.Type)
                 } else {
                     nestedBinder.Type
                 }
@@ -1514,7 +1514,7 @@ partial class CSharpToGSharpTranslator {
                 designation!!.Parent !is VarPatternSyntax ||
                     (this.TryGetVarCaptureStaticNonNull(binder, out var inputIsNonNull) && inputIsNonNull)
             ) {
-                binder.Type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated)
+                NullabilityImportAdapter.WithDeclaredNonNull(binder.Type)
             } else {
                 binder.Type
             }
@@ -2694,7 +2694,7 @@ partial class CSharpToGSharpTranslator {
                     target == nil ||
                     scrutineeType.TypeKind == TypeKind.TypeParameter ||
                     target.TypeKind == TypeKind.TypeParameter ||
-                    scrutineeType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    NullabilityImportAdapter.IsDeclaredNullable(scrutineeType) {
                     return false
                 }
                 for var t ITypeSymbol? = scrutineeType; t != nil; t = t!!.BaseType {
