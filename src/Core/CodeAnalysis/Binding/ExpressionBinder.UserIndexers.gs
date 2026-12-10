@@ -86,6 +86,15 @@ internal partial class ExpressionBinder {
                     }
                 }
                 if !hidden {
+                    if isInterfaceHierarchy {
+                        for var i = builder.Count - 1; i >= 0; i-- {
+                            if UserTypeIsMoreDerived(effectiveOwner, owners[i]) &&
+                                SameSubstitutedIndexerSignature(builder[i], property, substitution) {
+                                builder.RemoveAt(i)
+                                owners.RemoveAt(i)
+                            }
+                        }
+                    }
                     builder.Add(VisibleUserIndexer(property, substitution, view))
                     owners.Add(effectiveOwner)
                 }

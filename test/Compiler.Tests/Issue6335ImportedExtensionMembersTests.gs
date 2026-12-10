@@ -8716,6 +8716,254 @@ func Probe(ic ICObj33) {
         }
     }
 
+    @Fact
+    func Issue6388_R34_ClrIfaceFallback_SymbolicHiding_NullableIndexExact_DiamondOrder_AndInGenericDefault_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r34-final-polish")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR34Polish;
+
+public interface IClrObjIdx34
+{
+    int this[object key] { get; set; }
+}
+
+public class ClrGenHideBase34<T>
+{
+    public int this[Index idx, T? extra = default]
+    {
+        get => -555;
+        set { }
+    }
+}
+
+public class ClrInGenericDefault34<T>
+{
+    public int LastWrite;
+    public int this[Index idx, in T tag = default!]
+    {
+        get => idx.Value * 10 + (tag is null ? 0 : 1);
+        set => LastWrite = value * 10 + (tag is null ? 0 : 1);
+    }
+}
+
+public static class Ext34
+{
+    public static int ExtGets;
+    public static int ExtSets;
+    extension<T>(T self)
+    {
+        public int this[Index idx]
+        {
+            get { ExtGets++; return 901; }
+            set { ExtSets++; }
+        }
+        public int this[Range r] => 902;
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR34Polish", fixtureSrc, nullable: true)
+            const okSrc = `package App6388R34Ok
+import System
+import ExtR34Polish
+
+interface ISubObj34 : IClrObjIdx34 { }
+
+class SubObjImpl34 : ISubObj34 {
+    public var Val int32 = 30
+    public prop this[key object] int32 {
+        get {
+            return Val
+        }
+        set {
+            Val = value
+        }
+    }
+}
+
+class Local34 { }
+
+class DerivedSame34 : ClrGenHideBase34[Local34] {
+    public prop this[idx Index, extra Local34] int32 {
+        get {
+            return 777
+        }
+        set {
+        }
+    }
+}
+
+class NullableAndExact34 {
+    public var Val int32 = 11
+    public prop this[idx Index] int32 {
+        get {
+            return Val
+        }
+        set {
+            Val = value
+        }
+    }
+    public prop this[idx Index?] int32 {
+        get {
+            return -11
+        }
+        set {
+            Val = -11
+        }
+    }
+}
+
+interface INullableAndExact34 {
+    prop this[idx Index] int32 { get; set; }
+    prop this[idx Index?] int32 { get; set; }
+}
+
+class NullableAndExactImpl34 : INullableAndExact34 {
+    public var Val int32 = 22
+    public prop this[idx Index] int32 {
+        get {
+            return Val
+        }
+        set {
+            Val = value
+        }
+    }
+    public prop this[idx Index?] int32 {
+        get {
+            return -22
+        }
+        set {
+            Val = -22
+        }
+    }
+}
+
+interface IA34 {
+    prop this[key object] int32 { get; set; }
+}
+interface IB34 : IA34 {
+    prop this[key object] int32 { get; set; }
+}
+interface IC34 : IA34, IB34 { }
+
+class DiamondImpl34 : IC34 {
+    public var Val int32 = 40
+    prop (IA34) this[key object] int32 {
+        get {
+            return -40
+        }
+        set {
+            Val = -40
+        }
+    }
+    prop (IB34) this[key object] int32 {
+        get {
+            return Val
+        }
+        set {
+            Val = value
+        }
+    }
+}
+
+func ReadInGen[T ClrInGenericDefault34[int32]](x T) int32 -> x[^2]
+func WriteInGen[T ClrInGenericDefault34[int32]](x T, v int32) {
+    x[^2] = v
+}
+
+func Main() {
+    // Item 1: source interface inheriting CLR this[object] uses CLR indexer on read, write, compound, range.
+    let impl = SubObjImpl34()
+    let iface ISubObj34 = impl
+    let r1 = iface[^1]
+    iface[^1] = 35
+    iface[^1] += 4
+    let r2 = iface[0..1]
+    Console.WriteLine("clriface:" + r1.ToString() + ":" + r2.ToString() + ":" + impl.Val.ToString())
+
+    // Item 2b: source this[Index, Local34] hides CLR ClrGenHideBase34<Local34>.this[Index, Local34? = default].
+    let ds = DerivedSame34()
+    let h1 = ds[^1]
+    Console.WriteLine("symhide:" + h1.ToString() + ":" + Ext34.ExtGets.ToString() + ":" + Ext34.ExtSets.ToString())
+
+    // Item 3: this[Index] + this[Index?] resolves cleanly to exact this[Index] on class & interface.
+    let ne = NullableAndExact34()
+    let ne1 = ne[^1]
+    ne[^1] = 15
+    let ne2 = ne[^1]
+    let nei INullableAndExact34 = NullableAndExactImpl34()
+    let nei1 = nei[^1]
+    nei[^1] = 25
+    let nei2 = nei[^1]
+    Console.WriteLine("nullidx:" + ne1.ToString() + ":" + ne2.ToString() + ":" + nei1.ToString() + ":" + nei2.ToString())
+
+    // Item 4: declaration-order diamond IC34 : IA34, IB34 (where IB34 : IA34) selects IB34 cleanly.
+    let dimpl = DiamondImpl34()
+    let dic IC34 = dimpl
+    let d1 = dic[^1]
+    dic[^1] = 48
+    let d2 = dic[^1]
+    Console.WriteLine("diamond:" + d1.ToString() + ":" + d2.ToString())
+
+    // Item 5: generic CLR this[Index, in T = default] unwraps byref pointee type cleanly (concrete & constrained).
+    let g = ClrInGenericDefault34[int32]()
+    let g1 = g[^3]
+    g[^3] = 5
+    let g2 = ReadInGen(g)
+    WriteInGen(g, 6)
+    Console.WriteLine("ingen:" + g1.ToString() + ":" + g2.ToString() + ":" + g.LastWrite.ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", okSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R34 final polish test must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{
+                    "clriface:30:39:39",
+                    "symhide:901:1:0",
+                    "nullidx:11:15:22:25",
+                    "diamond:40:48",
+                    "ingen:31:21:61"
+                },
+                NonEmptyLines(output)
+            )
+
+            // Item 2a: `DerivedDistinct34 : ClrGenHideBase34[Local34]` with `this[Index, object? = nil]` must NOT
+            // hide CLR `Base<Local34>.this[Index, Local34? = default]` — equal-arity tie must report GS0266.
+            const diagSrc = `package App6388R34Diag
+import System
+import ExtR34Polish
+
+class Local34 { }
+
+class DerivedDistinct34 : ClrGenHideBase34[Local34] {
+    public prop this[idx Index, extra object? = nil] int32 {
+        get {
+            return 123
+        }
+    }
+}
+
+func Probe(d DerivedDistinct34) {
+    let _ = d[^1]
+}
+`
+            let diagDll = Path.Combine(dir, "diag_distinct.dll")
+            let diagLog = Compile(dir, "diag_distinct.gs", diagSrc, diagDll, "/target:library", "/reference:" + libPath)
+            Assert.False(File.Exists(diagDll), "DerivedDistinct34 must fail with GS0266:\n" + diagLog)
+            Assert.Contains("GS0266", diagLog, StringComparison.Ordinal)
+            Assert.DoesNotContain("GS9998", diagLog, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()
