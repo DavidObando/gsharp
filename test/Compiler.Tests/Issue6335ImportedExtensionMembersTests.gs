@@ -8248,6 +8248,215 @@ func Main() {
         }
     }
 
+    @Fact
+    func Issue6388_R32_ConstrainedAndConcrete_CountedCanonicalUnification_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r32-counted-unification")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR32Unify;
+
+public class ClrIntIndexerBase32
+{
+    public int[] Data = new int[] { 10, 20, 30 };
+    public int this[int i]
+    {
+        get => Data[i];
+        set => Data[i] = value;
+    }
+}
+
+public static class Ext32
+{
+    public static int IndexExtCalls;
+    extension<T>(T self)
+    {
+        public int this[Index idx]
+        {
+            get { IndexExtCalls++; return -999; }
+            set { IndexExtCalls++; }
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR32Unify", fixtureSrc, nullable: true)
+            const okSrc = `package App6388R32Ok
+import System
+import ExtR32Unify
+
+class NativeObjOverCounted32 {
+    public var ObjGets int32 = 0
+    public var ObjSets int32 = 0
+    public var ObjVal int32 = 70
+    public var IntVal int32 = 7
+    public prop Length int32 {
+        get {
+            return 3
+        }
+    }
+    public prop this[i int32] int32 {
+        get {
+            return IntVal + i
+        }
+        set {
+            IntVal = value
+        }
+    }
+    public prop this[key object] int32 {
+        get {
+            ObjGets++
+            return ObjVal
+        }
+        set {
+            ObjSets++
+            ObjVal = value
+        }
+    }
+}
+
+class OptionalTrailingCounted32 {
+    public var Data []int32 = []int32{ 201, 202, 203 }
+    public prop Length int32 {
+        get {
+            return Data.Length
+        }
+    }
+    public prop this[i int32, bias int32 = 0] int32 {
+        get {
+            return Data[i] + bias
+        }
+        set {
+            Data[i] = value + bias
+        }
+    }
+}
+
+class SrcCountClrIntIdx32 : ClrIntIndexerBase32 {
+    public prop Length int32 {
+        get {
+            return Data.Length
+        }
+    }
+}
+
+func ReadObj[T NativeObjOverCounted32](x T) int32 -> x[^1]
+func WriteObj[T NativeObjOverCounted32](x T, v int32) {
+    x[^1] = v
+}
+func CompoundObj[T NativeObjOverCounted32](x T) {
+    x[^1] += 5
+}
+
+func ReadOpt[T OptionalTrailingCounted32](x T) int32 -> x[^1]
+func WriteOpt[T OptionalTrailingCounted32](x T, v int32) {
+    x[^1] = v
+}
+func CompoundOpt[T OptionalTrailingCounted32](x T) {
+    x[^2] += 8
+}
+
+func Main() {
+    let o = NativeObjOverCounted32()
+    let o1 = ReadObj(o)
+    WriteObj(o, 80)
+    CompoundObj(o)
+    let o2 = ReadObj(o)
+    Console.WriteLine("cobj:" + o1.ToString() + ":" + o2.ToString() + ":" + o.ObjGets.ToString() + ":" + o.ObjSets.ToString())
+
+    let p = OptionalTrailingCounted32()
+    let p1 = ReadOpt(p)
+    WriteOpt(p, 250)
+    let p2 = ReadOpt(p)
+    CompoundOpt(p)
+    let p3 = p[^2]
+    Console.WriteLine("copt:" + p1.ToString() + ":" + p2.ToString() + ":" + p3.ToString())
+
+    let s = SrcCountClrIntIdx32()
+    let s1 = s[^1]
+    s[^1] = 44
+    let s2 = s[^1]
+    s[^2] += 5
+    let s3 = s[^2]
+    Console.WriteLine("split:" + s1.ToString() + ":" + s2.ToString() + ":" + s3.ToString() + ":" + Ext32.IndexExtCalls.ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", okSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R32 canonical counted/constrained test must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"cobj:70:85:3:2", "copt:203:250:210", "split:30:44:25:0"}, NonEmptyLines(output))
+
+            // Concrete ambiguity diagnostics (GS0266): unrelated interfaces & equal-ranked optional overloads.
+            let diagCases = [](Tag string, Body string){
+                ("iface-int-read", "let _ = ic[^1]"),
+                ("iface-int-write", "ic[^1] = 1"),
+                ("iface-idx-read", "let _ = icIdx[^1]"),
+                ("iface-idx-write", "icIdx[^1] = 1"),
+                ("opt-int-read", "let _ = eqInt[^1]"),
+                ("opt-int-write", "eqInt[^1] = 1"),
+                ("opt-idx-read", "let _ = eqIdx[^1]"),
+                ("opt-idx-write", "eqIdx[^1] = 1")
+            }
+            for c in diagCases {
+                let diagSrc = `package App6388R32Diag
+import System
+import ExtR32Unify
+
+interface IAInt32 {
+    prop this[i int32] int32 { get; set; }
+}
+interface IBInt32 {
+    prop this[i int32] int32 { get; set; }
+}
+interface ICInt32 : IAInt32, IBInt32 {
+    prop Length int32 { get; }
+}
+
+interface IAIdx32 {
+    prop this[i Index] int32 { get; set; }
+}
+interface IBIdx32 {
+    prop this[i Index] int32 { get; set; }
+}
+interface ICIdx32 : IAIdx32, IBIdx32 { }
+
+class EqualOptInt32 {
+    public prop Length int32 { get { return 3 } }
+    public prop this[i int32, a int32 = 0] int32 { get { return i } set { } }
+    public prop this[i int32, b string = ""] int32 { get { return i } set { } }
+}
+
+class EqualOptIdx32 {
+    public prop this[i Index, a int32 = 0] int32 { get { return 1 } set { } }
+    public prop this[i Index, b string = ""] int32 { get { return 2 } set { } }
+}
+
+func Probe(ic ICInt32, icIdx ICIdx32, eqInt EqualOptInt32, eqIdx EqualOptIdx32) {
+    ` + c.Body + `
+}
+`
+                let outDll = Path.Combine(dir, "diag_" + c.Tag + ".dll")
+                let diagLog = Compile(
+                    dir,
+                    "diag_" + c.Tag + ".gs",
+                    diagSrc,
+                    outDll,
+                    "/target:library",
+                    "/reference:" + libPath
+                )
+                Assert.False(File.Exists(outDll), "Case " + c.Tag + " must fail with GS0266:\n" + diagLog)
+                Assert.Contains("GS0266", diagLog, StringComparison.Ordinal)
+                Assert.DoesNotContain("GS9998", diagLog, StringComparison.Ordinal)
+            }
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

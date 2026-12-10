@@ -11213,6 +11213,9 @@ internal shared class ClrOverloadResolution {
 
     private func IsKnownValueTypeForVariance(sym TypeSymbol) bool {
         let stripped = PlatformTypeSymbol.StripTopLevel(sym)
+        if stripped is NullableTypeSymbol nts {
+            return NullableLifting.IsAnyValueTypeNullable(nts)
+        }
         if stripped is TypeParameterSymbol tp {
             return TypeParameterHasValueTypeConstraint(tp)
         }
@@ -11329,8 +11332,7 @@ internal shared class ClrOverloadResolution {
             }
         }
         if expectedOpenClr.IsArray {
-            if varMask != GenericParameterAttributes.None &&
-                !(varMask == GenericParameterAttributes.Covariant && expectedOpenClr.IsSZArray) {
+            if varMask == GenericParameterAttributes.Contravariant {
                 return true
             }
             let unwrapped = UnwrapNullableAndPlatformForProjection(actualSym)

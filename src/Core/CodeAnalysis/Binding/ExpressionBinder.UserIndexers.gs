@@ -359,50 +359,28 @@ internal partial class ExpressionBinder {
         parameterClrType Type,
         @NotNullWhen(true) out indexer PropertySymbol?,
         out substitution Dictionary[TypeParameterSymbol, TypeSymbol]?,
-        out view TypeSymbol?
+        out view TypeSymbol?,
+        out ambiguous bool
     ) bool {
         indexer = nil
         substitution = nil
         view = nil
-        var bestRank = int32.MaxValue
-        for candidate in GetVisibleUserIndexers(receiverType) {
-            if candidate.Indexer.Parameters.Length >= 1 &&
-                AcceptsIndexArgumentCount(candidate.Indexer, 1) &&
-                ClrTypeUtilities.AreSame(
-                SubstituteIndexerType(candidate.Indexer.Parameters[0].Type, candidate.Substitution).ClrType,
-                parameterClrType
-            ) {
-                let refKind = candidate.Indexer.Parameters[0].RefKind
-                if refKind != RefKind.None && refKind != RefKind.In {
-                    continue
-                }
-                let exactArity = candidate.Indexer.Parameters.Length == 1
-                let rank = (
-                    if exactArity {
-                        0
-                    } else {
-                        2
-                    }
-                ) +
-                    (
-                    if refKind == RefKind.None {
-                        0
-                    } else {
-                        1
-                    }
-                )
-                if rank < bestRank {
-                    bestRank = rank
-                    indexer = candidate.Indexer
-                    substitution = candidate.Substitution
-                    view = candidate.View
-                    if rank == 0 {
-                        return true
-                    }
-                }
-            }
+        if TryResolveConstrainedIndexerByParamType(
+            List[TypeSymbol]{receiverType},
+            List[(Symbol TypeSymbol, ClrType Type)](),
+            target: nil,
+            parameterClrType,
+            out var winner,
+            out _,
+            out ambiguous
+        ) &&
+            winner is {} w {
+            indexer = w.Indexer
+            substitution = w.Sub
+            view = w.View
+            return true
         }
-        return indexer != nil
+        return false
     }
 
     /// Binds a read of a selected user indexer: converts each index argument

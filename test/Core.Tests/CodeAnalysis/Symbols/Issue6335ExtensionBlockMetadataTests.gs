@@ -1536,6 +1536,102 @@ func Probe(
         }
     }
 
+    @Fact
+    func Issue6388_R32_LookupMembers_NullableReferenceVariance_AndCovariantRectangularArray() {
+        let dir = CreateWorkDir("issue6388-r32-meta")
+        try {
+            const fixtureSrc = `#nullable enable
+namespace ExtR32Meta;
+
+public interface IBox32<T> { }
+public interface IProd32<out T> { }
+public class ClassBox32 : IBox32<int> { }
+public struct StructBox32 : IBox32<int> { }
+
+public sealed class ProdNullableClass32 : IProd32<ClassBox32?> { }
+public sealed class ProdNullableStruct32 : IProd32<StructBox32?> { }
+public sealed class ProdStr32 : IProd32<string> { }
+public sealed class ProdSzArr32 : IProd32<string[]> { }
+public sealed class ProdRectArr32 : IProd32<string[,]> { }
+
+public static class R32MetaExt
+{
+    extension<T, U>(T self) where T : IProd32<IBox32<U>?>
+    {
+        public int this[U k, int p1] => 1;
+    }
+
+    extension<T, U>(T self) where T : IProd32<U[,]>
+    {
+        public int this[U k, int p1, int p2] => 2;
+    }
+}
+`
+            let asmPath = CompileCSharp15(dir, "ExtR32Meta", fixtureSrc)
+            using let resolver = ReferenceResolver.WithReferences([]string{asmPath})
+            const gsSrc = `package Meta32
+import ExtR32Meta
+
+class GsProdNullableClass32 : IProd32[ClassBox32?] { }
+class GsProdNullableStruct32 : IProd32[StructBox32?] { }
+class GsProdStr32 : IProd32[string] { }
+class GsProdSzArr32 : IProd32[[]string] { }
+class GsProdRectArr32 : IProd32[[,]string] { }
+
+func Probe(
+    gsNullCls GsProdNullableClass32,
+    gsNullVal GsProdNullableStruct32,
+    gsStr GsProdStr32,
+    gsSz GsProdSzArr32,
+    gsRect GsProdRectArr32
+) {
+    let _ = gsNullCls
+    let _ = gsNullVal
+    let _ = gsStr
+    let _ = gsSz
+    let _ = gsRect
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta32.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = gsNullCls", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, extraInts int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == 1 + extraInts)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+            let ResolveSym = func (name string) TypeSymbol {
+                Assert.True(resolver.TryResolveType(name, out var t))
+                return ImportedTypeSymbol.GetWithoutNullability(t, NullabilityFreeReason.TypeStructure)
+            }
+
+            // Item 4: IProd32<ClassBox32?> is a nullable reference type and MUST satisfy IProd32<IBox32<U>?>,
+            // while IProd32<StructBox32?> is a nullable value type (Nullable<StructBox32>) and MUST NOT.
+            Assert.Equal(1, LookupIdxCount(ParamType("gsNullCls"), 1))
+            Assert.Equal(0, LookupIdxCount(ParamType("gsNullVal"), 1))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR32Meta.ProdNullableClass32"), 1))
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR32Meta.ProdNullableStruct32"), 1))
+
+            // Item 5: covariant IProd32<U[,]> rejects non-arrays and rank-1 arrays, accepts rank-2 arrays.
+            Assert.Equal(0, LookupIdxCount(ParamType("gsStr"), 2))
+            Assert.Equal(0, LookupIdxCount(ParamType("gsSz"), 2))
+            Assert.Equal(1, LookupIdxCount(ParamType("gsRect"), 2))
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR32Meta.ProdStr32"), 2))
+            Assert.Equal(0, LookupIdxCount(ResolveSym("ExtR32Meta.ProdSzArr32"), 2))
+            Assert.Equal(1, LookupIdxCount(ResolveSym("ExtR32Meta.ProdRectArr32"), 2))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))
