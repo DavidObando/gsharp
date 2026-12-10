@@ -6154,12 +6154,26 @@ internal partial class StatementBinder {
                     )
                 }
                 case baseIface is BoundBaseInterfaceCallExpression {
+                    let isRefReturn = baseIface.Method.ReturnRefKind != RefKind.None
+                    let receiver = if !isRefReturn && !Binder.IsReferenceTypeForConstraint(baseIface.Receiver.Type) &&
+                        !TypeSymbol.IsByRefLike(baseIface.Receiver.Type) {
+                        default(BoundExpression?)
+                    } else {
+                        baseIface.Receiver
+                    }
+                    let offset = if baseIface.Method.ExplicitReceiverParameter != nil &&
+                        baseIface.Method.Parameters.Length == baseIface.Arguments.Length +
+                        1 {
+                        1
+                    } else {
+                        0
+                    }
                     return EvaluateCallLike(
                         baseIface,
-                        baseIface.Receiver,
+                        receiver,
                         isReadOnlyMember: false,
                         baseIface.Method.Parameters,
-                        paramOffset: 0,
+                        offset,
                         baseIface.Arguments,
                         baseIface.Type,
                         state,
@@ -6583,6 +6597,7 @@ internal partial class StatementBinder {
                     )
                 )
             }
+            let trustParameterScopedContract = RefCapabilities.HasVerifiedParameterScopedContract(callExpression)
             var refReturnTarget CapturedAddress? = nil
             if isRefReturning {
                 let target = CapturedAddress(){IsPartialTarget = true}
@@ -6599,7 +6614,15 @@ internal partial class StatementBinder {
                 }
                 for entry in evaluatedArgs {
                     if entry.IsByRef && entry.RefReturnCapture is {} argCap {
-                        let refScope = entry.Parameter?.GetEffectiveRefScope() ?? ParameterRefScope.ReturnOnly
+                        let refScope = if entry.Parameter is {} p {
+                            if !trustParameterScopedContract && p.IsScoped {
+                                ParameterRefScope.ReturnOnly
+                            } else {
+                                p.GetEffectiveRefScope()
+                            }
+                        } else {
+                            ParameterRefScope.ReturnOnly
+                        }
                         if refScope != ParameterRefScope.FunctionLocal && (!resultIsByRefLike || entry.IsByRefLike) {
                             MergeCapturedAddress(target, argCap)
                         }
@@ -6658,25 +6681,33 @@ internal partial class StatementBinder {
                 } else {
                     entry.PreValScoped
                 }
-                let canEscapeValue = param == nil || param.CanEscapeIncomingValueToCaller()
+                let canEscapeValue = param == nil ||
+                    (
+                    param.RefKind != RefKind.Out &&
+                        (!trustParameterScopedContract || param.CanEscapeIncomingValueToCaller())
+                )
                 let argLoc = entry.Arg.Syntax?.Location ??
                     entry.Operand.Syntax?.Location ??
                     callExpression.Syntax?.Location ??
                     default(TextLocation)
+                let effectiveRefScope = if param != nil {
+                    if !trustParameterScopedContract && param.IsScoped {
+                        ParameterRefScope.ReturnOnly
+                    } else {
+                        param.GetEffectiveRefScope()
+                    }
+                } else {
+                    ParameterRefScope.ReturnOnly
+                }
                 if entry.IsByRefLike && canEscapeValue && argValScoped {
                     returnFromArgsScoped = true
                     escapeInputs.Add((entry.ArgIndex, false, argLoc, entry.PointeeType))
-                    if !entry.IsByRef || (param?.GetEffectiveRefScope() ?? ParameterRefScope.ReturnOnly) ==
-                    ParameterRefScope.FunctionLocal {
+                    if !entry.IsByRef || effectiveRefScope == ParameterRefScope.FunctionLocal {
                         nonTrackedRefReturnScoped = true
                     }
                 }
                 if entry.IsByRef {
-                    let refScope = if param != nil {
-                        param.GetEffectiveRefScope()
-                    } else {
-                        ParameterRefScope.ReturnOnly
-                    }
+                    let refScope = effectiveRefScope
                     if refScope != ParameterRefScope.FunctionLocal &&
                         HasFunctionLocalRefScope(entry.Operand, function, nil, nil, nil, visited) {
                         if !isRefReturning || !RefCapabilities.IsDescriptorForwardingRefReturn(

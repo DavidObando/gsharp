@@ -2507,6 +2507,72 @@ func Good(safe readonly span[byte]) readonly span[byte] {
         )
     }
 
+    @Fact
+    func UnverifiedVirtualInterfaceAndDelegateScopedParams_DoNotSuppressGS0219() {
+        let cases = []string{`package P
+open class BasePicker {
+    open func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] -> safe
+}
+class EvilPicker : BasePicker {
+    override func Pick(safe readonly span[byte], other readonly span[byte]) readonly span[byte] -> other
+}
+func Wrap(picker BasePicker, safe readonly span[byte]) readonly span[byte] {
+    var buf span[byte] = stackalloc [4]byte
+    return picker.Pick(safe, buf)
+}`, `package P
+interface IPicker {
+    func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte];
+}
+func Wrap(picker IPicker, safe readonly span[byte]) readonly span[byte] {
+    var buf span[byte] = stackalloc [4]byte
+    return picker.Pick(safe, buf)
+}`, `package P
+interface IStaticPicker {
+    shared {
+        func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte];
+    }
+}
+func Wrap[T IStaticPicker](safe readonly span[byte]) readonly span[byte] {
+    var buf span[byte] = stackalloc [4]byte
+    return T.Pick(safe, buf)
+}`, `package P
+open class BaseInPicker {
+    open func Pick(safe readonly span[byte], scoped in x byte) readonly span[byte] -> safe
+}
+func Wrap(picker BaseInPicker, safe readonly span[byte]) readonly span[byte] {
+    var local byte = 65
+    return picker.Pick(safe, in local)
+}`}
+        Assert.NotEmpty(cases)
+        for source in cases {
+            let diagnostics = Bind(source)
+            let diagnostic = Assert.Single(diagnostics)
+            Assert.Equal("GS0219", diagnostic.Id)
+        }
+
+        const safeBaseInterfaceSource = `package P
+interface IBaseSpanHelper {
+    func Helper(safe readonly span[byte], scoped ignored readonly span[byte]) readonly span[byte] {
+        let _ = ignored.Length
+        return safe.Slice(1)
+    }
+}
+struct StructBaseInterfaceCaller : IBaseSpanHelper {
+    func CallBaseByValue(safe readonly span[byte]) readonly span[byte] {
+        var stack span[byte] = stackalloc [2]byte
+        return base[IBaseSpanHelper].Helper(safe, stack)
+    }
+}`
+        let safeDiagnostics = Bind(safeBaseInterfaceSource)
+        Assert.True(
+            safeDiagnostics.IsEmpty,
+            "Expected no diagnostics for boxed ordinary-struct base[I] call, got: " + string.Join(
+                ", ",
+                safeDiagnostics.Select((d Diagnostic) -> "${d.Id}: ${d.Message}")
+            )
+        )
+    }
+
     shared {
         private func Bind(source string) ImmutableArray[Diagnostic] {
             let tree = SyntaxTree.Parse(SourceText.From(source))

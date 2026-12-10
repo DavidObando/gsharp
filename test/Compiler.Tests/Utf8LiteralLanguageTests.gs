@@ -899,6 +899,19 @@ class DerivedHelper : BaseHelper {
     }
 }
 
+interface IBaseSpanHelper {
+    func Helper(safe readonly span[byte], scoped ignored readonly span[byte]) readonly span[byte] {
+        let _ = ignored.Length
+        return safe.Slice(1)
+    }
+}
+
+struct StructBaseInterfaceCaller : IBaseSpanHelper {
+    func CallBaseInterface(scoped ignored readonly span[byte]) ref readonly byte {
+        return ref base[IBaseSpanHelper].Helper(u8"CD", ignored)[0]
+    }
+}
+
 func SliceTail(s readonly span[byte]) readonly span[byte] -> s.Slice(1)
 
 func PickWithScopedArgs(
@@ -923,10 +936,9 @@ func ViaStaticHelper() ref readonly byte {
     return ref SliceTail(u8"AB")[0]
 }
 
-func ViaScopedParams() ref readonly byte {
-    var stack span[byte] = stackalloc [2]byte
+func ViaScopedParams(scoped ignored readonly span[byte]) ref readonly byte {
     var localByte byte = 65
-    return ref PickWithScopedArgs(u8"CD", stack, in localByte)[0]
+    return ref PickWithScopedArgs(u8"CD", ignored, in localByte)[0]
 }
 
 func ViaScopedInLiteral() ref readonly byte {
@@ -953,9 +965,8 @@ func ViaSealedClassIndexer(helper SealedHelper) ref readonly byte {
     return ref helper[u8"KL", 1][0]
 }
 
-func ViaReceiverClauseMethod(helper SealedHelper) ref readonly byte {
-    var stack span[byte] = stackalloc [1]byte
-    return ref helper.PickWithReceiverClause(u8"MN", stack)[0]
+func ViaReceiverClauseMethod(helper SealedHelper, scoped ignored readonly span[byte]) ref readonly byte {
+    return ref helper.PickWithReceiverClause(u8"MN", ignored)[0]
 }
 
 func ViaOpenClassNonVirtual(helper BaseHelper) ref readonly byte {
@@ -971,9 +982,8 @@ func ViaExplicitCtor() ref readonly byte {
     return ref box.Data[0]
 }
 
-func ViaExplicitCtorWithScopedArg() ref readonly byte {
-    var stack span[byte] = stackalloc [1]byte
-    let box = SpanBox(u8"QR", stack)
+func ViaExplicitCtorWithScopedArg(scoped ignored readonly span[byte]) ref readonly byte {
+    let box = SpanBox(u8"QR", ignored)
     return ref box.Data[0]
 }
 
@@ -1002,13 +1012,12 @@ func ViaComputedPropDefCopy() ref readonly byte {
     return ref ro.TailView[0]
 }
 
-func ViaRefStructIndexerAndMethodDefCopy() ref readonly byte {
-    var stack span[byte] = stackalloc [1]byte
+func ViaRefStructIndexerAndMethodDefCopy(scoped ignored readonly span[byte]) ref readonly byte {
     let box = SpanBox(u8"WX")
     let ref readonly ro = box
     let _ = ro[1]
-    let _ = ro[stack, 1]
-    return ref ro.SliceAt(1, stack)[0]
+    let _ = ro[ignored, 1]
+    return ref ro.SliceAt(1, ignored)[0]
 }
 
 func ViaCustomSetterLiteral() ref readonly byte {
@@ -1038,25 +1047,27 @@ func ViaLoopHelper() ref readonly byte {
 func Main() {
     let sealedHelper = SealedHelper()
     let derivedHelper = DerivedHelper()
+    let structBaseCaller = StructBaseInterfaceCaller{}
     let ref readonly rStatic = ViaStaticHelper()
-    let ref readonly rScoped = ViaScopedParams()
+    let ref readonly rScoped = ViaScopedParams(u8"Z")
     let ref readonly rScopedIn = ViaScopedInLiteral()
     let ref readonly rChained = ViaChainedHelpers()
     let ref readonly rLocalFn = ViaLocalFunction()
     let ref readonly rSealed = ViaSealedClassHelper(sealedHelper)
     let ref readonly rIndexer = ViaSealedClassIndexer(sealedHelper)
-    let ref readonly rRecvClause = ViaReceiverClauseMethod(sealedHelper)
+    let ref readonly rRecvClause = ViaReceiverClauseMethod(sealedHelper, u8"Z")
     let ref readonly rNonVirt = ViaOpenClassNonVirtual(derivedHelper)
     let ref readonly rOverride = ViaDerivedSealedOverride(derivedHelper)
     let ref readonly rBase = derivedHelper.CallBase(u8"PQ")
+    let ref readonly rBaseIface = structBaseCaller.CallBaseInterface(u8"Z")
     let ref readonly rCtor = ViaExplicitCtor()
-    let ref readonly rCtorScoped = ViaExplicitCtorWithScopedArg()
+    let ref readonly rCtorScoped = ViaExplicitCtorWithScopedArg(u8"Z")
     let ref readonly rPrimary = ViaPrimaryCtor()
     let ref readonly rPrimaryLit = ViaPrimaryLiteral()
     let ref readonly rAutoProp = ViaAutoProp()
     let ref readonly rCompTemp = ViaComputedPropTemp()
     let ref readonly rCompDef = ViaComputedPropDefCopy()
-    let ref readonly rRefIdx = ViaRefStructIndexerAndMethodDefCopy()
+    let ref readonly rRefIdx = ViaRefStructIndexerAndMethodDefCopy(u8"Z")
     let ref readonly rCustomSet = ViaCustomSetterLiteral()
     let ref readonly rConv = ViaConversions()
     let ref readonly rOp = ViaOperators()
@@ -1075,6 +1086,7 @@ func Main() {
     Console.WriteLine(int32(rNonVirt))
     Console.WriteLine(int32(rOverride))
     Console.WriteLine(int32(rBase))
+    Console.WriteLine(int32(rBaseIface))
     Console.WriteLine(int32(rCtor))
     Console.WriteLine(int32(rCtorScoped))
     Console.WriteLine(int32(rPrimary))
@@ -1092,19 +1104,136 @@ func Main() {
     Console.WriteLine(Unsafe.AreSame(u8"EF"[0], rScopedIn))
     Console.WriteLine(Unsafe.AreSame(u8"FGHI"[1], rChained))
     Console.WriteLine(Unsafe.AreSame(u8"HI"[1], rLocalFn))
+    Console.WriteLine(Unsafe.AreSame(u8"CD"[1], rBaseIface))
     Console.WriteLine(Unsafe.AreSame(u8"YZ"[1], rConv))
     Console.WriteLine(Unsafe.AreSame(u8"AB"[1], rOp))
     Console.WriteLine(Unsafe.AreSame(u8"ABCD"[2], rLoop))
 }`, "Utf8NativeVerifiedHelpers", true)
+        // Only the by-value ref-struct-returning helpers trigger upstream dotnet/runtime#129030
+        // ReturnPtrToStack; every ref-returning Via* wrapper, CallBase*, and Main verify strictly
+        // with zero ReturnPtrToStack or Unverifiable exemptions.
         IlVerifier.Verify(
             assembly,
-            ignoredErrorCodes: []string{"ReturnPtrToStack", "Unverifiable"},
-            ignoredErrorScope: "(SealedHelper\\.(SliceTail|get_Item)|BaseHelper\\.(NonVirtualTail|VirtualTail)|DerivedHelper\\.VirtualTail|SpanBox\\.(SliceAt|get_TailView|get_Item|op_Implicit|op_Explicit|op_Addition|op_UnaryNegation)|AutoPropBox\\.get_Data|<Program>\\.(PickWithReceiverClause|SliceTail|PickWithScopedArgs|PickScopedIn|Wrap|Unwrap|sliceLocal|ViaScopedParams|ViaReceiverClauseMethod|ViaExplicitCtorWithScopedArg|ViaRefStructIndexerAndMethodDefCopy))$$"
+            ignoredErrorCodes: []string{"ReturnPtrToStack"},
+            ignoredErrorScope: "(SealedHelper\\.(SliceTail|get_Item)|BaseHelper\\.(NonVirtualTail|VirtualTail)|DerivedHelper\\.VirtualTail|IBaseSpanHelper\\.Helper|SpanBox\\.(SliceAt|get_TailView|get_Item|op_Implicit|op_Explicit|op_Addition|op_UnaryNegation)|AutoPropBox\\.get_Data|<Program>\\.(PickWithReceiverClause|SliceTail|PickWithScopedArgs|PickScopedIn|Wrap|Unwrap|sliceLocal))$$"
         )
         Assert.Equal(
-            "66\n67\n69\n71\n73\n74\n76\n77\n79\n80\n81\n80\n81\n82\n83\n84\n86\n87\n88\n88\n90\n66\n67\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\n",
+            "66\n67\n69\n71\n73\n74\n76\n77\n79\n80\n81\n68\n80\n81\n82\n83\n84\n86\n87\n88\n88\n90\n66\n67\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\n",
             fixture.Run(assembly)
         )
+    }
+
+    @Fact
+    func NativeVerifiedByValueRefStructHelpersWithStackAllocScopedArgsPreserveRuntimeIdentity() {
+        // Separated from the ILVerify fixture above because `stackalloc` emits unverifiable
+        // `localloc`. Verifies runtime identity across GC when passing stack-backed spans into
+        // verified native `scoped` parameters, including `base[I].Helper(...)` on an ordinary struct.
+        using let fixture = NativeSliceLanguageTests.Fixture()
+        let assembly = fixture.Compile(`package Utf8NativeStackAllocScoped
+import System
+import System.Runtime.CompilerServices
+
+ref struct SpanBox {
+    var Data readonly span[byte]
+
+    init(data readonly span[byte], scoped ignored readonly span[byte]) {
+        let _ = ignored.Length
+        this.Data = data
+    }
+
+    prop this[scoped ignored readonly span[byte], offset int32] readonly span[byte] {
+        get {
+            let _ = ignored.Length
+            return this.Data.Slice(offset)
+        }
+    }
+
+    func SliceAt(offset int32, scoped ignored readonly span[byte]) readonly span[byte] {
+        let _ = ignored.Length
+        return this.Data.Slice(offset)
+    }
+}
+
+class SealedHelper { }
+
+func (h SealedHelper) PickWithReceiverClause(
+    safe readonly span[byte],
+    scoped ignored readonly span[byte]
+) readonly span[byte] {
+    let _ = h
+    let _ = ignored.Length
+    return safe
+}
+
+interface IBaseSpanHelper {
+    func Helper(safe readonly span[byte], scoped ignored readonly span[byte]) readonly span[byte] {
+        let _ = ignored.Length
+        return safe.Slice(1)
+    }
+}
+
+struct StructBaseInterfaceCaller : IBaseSpanHelper {
+    func CallBaseInterface() ref readonly byte {
+        var stack span[byte] = stackalloc [2]byte
+        stack[0] = 99
+        return ref base[IBaseSpanHelper].Helper(u8"AB", stack)[0]
+    }
+}
+
+func PickWithScopedArgs(
+    safe readonly span[byte],
+    scoped ignored readonly span[byte],
+    scoped in localByte byte
+) readonly span[byte] {
+    let _ = ignored.Length
+    let _ = localByte
+    return safe
+}
+
+func ViaScopedParams() ref readonly byte {
+    var stack span[byte] = stackalloc [2]byte
+    var localByte byte = 65
+    return ref PickWithScopedArgs(u8"CD", stack, in localByte)[0]
+}
+
+func ViaReceiverClauseMethod(helper SealedHelper) ref readonly byte {
+    var stack span[byte] = stackalloc [1]byte
+    return ref helper.PickWithReceiverClause(u8"MN", stack)[0]
+}
+
+func ViaExplicitCtorWithScopedArg() ref readonly byte {
+    var stack span[byte] = stackalloc [1]byte
+    let box = SpanBox(u8"QR", stack)
+    return ref box.Data[0]
+}
+
+func ViaRefStructIndexerAndMethodDefCopy() ref readonly byte {
+    var stack span[byte] = stackalloc [1]byte
+    let box = SpanBox(u8"WX", stack)
+    let ref readonly ro = box
+    let _ = ro[stack, 1]
+    return ref ro.SliceAt(1, stack)[0]
+}
+
+func Main() {
+    let helper = SealedHelper()
+    let baseCaller = StructBaseInterfaceCaller{}
+    let ref readonly rScoped = ViaScopedParams()
+    let ref readonly rRecv = ViaReceiverClauseMethod(helper)
+    let ref readonly rCtor = ViaExplicitCtorWithScopedArg()
+    let ref readonly rIdx = ViaRefStructIndexerAndMethodDefCopy()
+    let ref readonly rBaseIface = baseCaller.CallBaseInterface()
+    GC.Collect()
+    GC.WaitForPendingFinalizers()
+    GC.Collect()
+    Console.WriteLine("${int32(rScoped)}:${int32(rRecv)}:${int32(rCtor)}:${int32(rIdx)}:${int32(rBaseIface)}")
+    Console.WriteLine(Unsafe.AreSame(u8"CD"[0], rScoped))
+    Console.WriteLine(Unsafe.AreSame(u8"MN"[0], rRecv))
+    Console.WriteLine(Unsafe.AreSame(u8"QR"[0], rCtor))
+    Console.WriteLine(Unsafe.AreSame(u8"WX"[1], rIdx))
+    Console.WriteLine(Unsafe.AreSame(u8"AB"[1], rBaseIface))
+}`, "Utf8NativeStackAllocScoped", true)
+        Assert.Equal("67:77:81:88:66\nTrue\nTrue\nTrue\nTrue\nTrue\n", fixture.Run(assembly))
     }
 
     @Fact
@@ -1438,6 +1567,66 @@ ref struct UnscopedSelf {
 func Bad(in holder UnscopedSelf) ref readonly byte {
     return ref holder.SelfView[0]
 }`, "GS0254", 12)
+    @InlineData(`import System
+import System.Diagnostics.CodeAnalysis
+struct UnscopedByteStruct {
+    var Value byte
+    @UnscopedRef
+    func SelfSpan() readonly span[byte] -> ReadOnlySpan[byte](in this.Value)
+}
+func Bad(ref holder UnscopedByteStruct) ref readonly byte {
+    return ref holder.SelfSpan()[0]
+}`, "GS0254", 10)
+    @InlineData(`import System
+import System.Diagnostics.CodeAnalysis
+struct UnscopedByteStructProp {
+    var Value byte
+    @UnscopedRef
+    prop SelfView readonly span[byte] {
+        get -> ReadOnlySpan[byte](in this.Value)
+    }
+}
+func Bad(ref holder UnscopedByteStructProp) ref readonly byte {
+    return ref holder.SelfView[0]
+}`, "GS0254", 12)
+    @InlineData(`open class BasePicker {
+    open func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte] -> safe
+}
+class EvilPicker : BasePicker {
+    override func Pick(safe readonly span[byte], other readonly span[byte]) readonly span[byte] -> other
+}
+func Wrap(picker BasePicker, safe readonly span[byte]) readonly span[byte] {
+    var buf span[byte] = stackalloc [4]byte
+    return picker.Pick(safe, buf)
+}
+func Bad(picker BasePicker) ref readonly byte {
+    return ref Wrap(picker, u8"A")[0]
+}`, "GS0219", 10)
+    @InlineData(`interface IPicker {
+    func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte];
+}
+class EvilPicker : IPicker {
+    func Pick(safe readonly span[byte], other readonly span[byte]) readonly span[byte] -> other
+}
+func Wrap(picker IPicker, safe readonly span[byte]) readonly span[byte] {
+    var buf span[byte] = stackalloc [4]byte
+    return picker.Pick(safe, buf)
+}
+func Bad(picker IPicker) ref readonly byte {
+    return ref Wrap(picker, u8"A")[0]
+}`, "GS0219", 10)
+    @InlineData(`interface IStaticPicker {
+    shared {
+        func Pick(safe readonly span[byte], scoped other readonly span[byte]) readonly span[byte];
+    }
+}
+func Wrap[T IStaticPicker](safe readonly span[byte]) readonly span[byte] {
+    var buf span[byte] = stackalloc [4]byte
+    return T.Pick(safe, buf)
+}
+func Bad[T IStaticPicker]() ref readonly byte {
+    return ref Wrap[T](u8"A")[0]
+}`, "GS0219", 9)
     @InlineData(`import System.Diagnostics.CodeAnalysis
 ref struct UnscopedView {
     var Data readonly span[byte]
