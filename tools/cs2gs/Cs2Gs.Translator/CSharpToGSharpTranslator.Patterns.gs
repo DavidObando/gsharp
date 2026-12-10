@@ -1282,9 +1282,37 @@ partial class CSharpToGSharpTranslator {
                     replacement = nonNull.Operand
                 }
                 let name string? = this.EmittedName(binder, binder.Name)
-                let local = IdentifierExpression(name)
+                let sharedCell = if this.state.SharedCaptureCells.TryGetValue(binder, out var existingCell) {
+                    existingCell
+                } else {
+                    default(SharedCaptureCell?)
+                }
+                let local GExpression = if sharedCell != nil {
+                    this.SharedCaptureCellValueExpression(sharedCell)
+                } else {
+                    cast[GExpression](IdentifierExpression(name))
+                }
                 this.RecordEmittedLocalNullability(binder, storageType, nil, nil)
-                declarations.Add(LocalDeclarationStatement(BindingKind.Var, name, storageType))
+                if sharedCell != nil {
+                    let cellElementType = this.ResolveSharedCaptureCellElementType(
+                        sharedCell,
+                        binder,
+                        storageType,
+                        initializerSyntax: nil,
+                        translatedInitializer: nil,
+                        location: isPattern.Pattern.GetLocation()
+                    )
+                    declarations.Add(
+                        this.BuildSharedCaptureCellDeclaration(
+                            sharedCell,
+                            cellElementType,
+                            initializer: nil,
+                            isPattern.Pattern.GetLocation()
+                        )
+                    )
+                } else {
+                    declarations.Add(LocalDeclarationStatement(BindingKind.Var, name, storageType))
+                }
                 assignments.Add(AssignmentStatement(local, replacement))
                 let nullableReceiverCapture = binder.Type.IsReferenceType && this.ScrutineeStorageIsNullableInGSharp(
                     isPattern.Expression
@@ -1293,7 +1321,8 @@ partial class CSharpToGSharpTranslator {
                 if nullableReceiverCapture {
                     this.state.StoredPatternCaptures.Add(local)
                 }
-                let gscNarrowsAssignedLocal = !negated &&
+                let gscNarrowsAssignedLocal = sharedCell == nil &&
+                    !negated &&
                     !outerBlockWrapped &&
                     !crossesShortCircuitBoundary &&
                     !nullableReceiverCapture &&

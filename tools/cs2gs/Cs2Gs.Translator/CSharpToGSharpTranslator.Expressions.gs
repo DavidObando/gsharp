@@ -162,6 +162,11 @@ partial class CSharpToGSharpTranslator {
                 }
                 return this.ReadPatternBinding(identifier, boundSymbol, replacement)
             }
+            if this.state.SharedCaptureCells.Count > 0 &&
+                this.context.GetSymbolInfo(identifier).Symbol is {} cellSymbol &&
+                this.state.SharedCaptureCells.TryGetValue(cellSymbol, out var sharedCell) {
+                return this.SharedCaptureCellValueExpression(sharedCell)
+            }
             // A C# bare sibling static field/property reference (`FfAc3ChannelsTab`)
             // carries an implicit type qualifier. A G# top-level `func` (e.g. a
             // lifted extension method whose former `static class` keeps the field
@@ -231,6 +236,9 @@ partial class CSharpToGSharpTranslator {
                     replacement
                 }
             }
+            if this.state.SharedCaptureCells.TryGetValue(symbol, out var sharedCell) {
+                return this.SharedCaptureCellValueExpression(sharedCell)
+            }
             return IdentifierExpression(this.EmittedName(symbol, symbol.Name))
         }
 
@@ -240,9 +248,19 @@ partial class CSharpToGSharpTranslator {
             replacement GExpression
         ) GExpression {
             // Materialized captures retain the matched-value proof only until their storage changes.
-            if replacement is NonNullAssertionExpression{Operand: IdentifierExpression storage} &&
+            if replacement is NonNullAssertionExpression{Operand: {} storage} &&
                 symbol is ILocalSymbol local &&
-                storage.Name == this.EmittedName(local, local.Name) &&
+                (
+                (storage is IdentifierExpression idStorage && idStorage.Name == this.EmittedName(local, local.Name)) ||
+                    (
+                    this.state.SharedCaptureCells.TryGetValue(local, out var sharedCell) &&
+                        storage is MemberAccessExpression{
+                        Target: IdentifierExpression cellReceiver,
+                        MemberName: "Value"
+                    } &&
+                        cellReceiver.Name == sharedCell.CellName
+                )
+            ) &&
                 local
                 .DeclaringSyntaxReferences
                 .FirstOrDefault()
@@ -15184,6 +15202,7 @@ partial class CSharpToGSharpTranslator {
             let symbol ISymbol? = this.context.GetSymbolInfo(expression).Symbol
             if !(expression is IdentifierNameSyntax) ||
                 !((symbol is ILocalSymbol || symbol is IParameterSymbol)) ||
+                this.state.SharedCaptureCells.ContainsKey(symbol!!) ||
                 this.IsPrimaryConstructorFieldRead(symbol!!, expression) {
                 return false
             }
@@ -15489,8 +15508,10 @@ partial class CSharpToGSharpTranslator {
             declaration Microsoft.CodeAnalysis.SyntaxNode?,
             declaringScope Microsoft.CodeAnalysis.SyntaxNode
         ) bool {
-            if this.IsByReferenceVariable(symbol) || this.IsSymbolReassigned(symbol, declaringScope) ||
-                this.IsClosureAssignedVariable(symbol) || this.state.HoistedNullableGuardLocals.Contains(symbol) {
+            if this.IsByReferenceVariable(symbol) ||
+                this.state.SharedCaptureCells.ContainsKey(symbol) ||
+                this.IsSymbolReassigned(symbol, declaringScope) || this.IsClosureAssignedVariable(symbol) ||
+                this.state.HoistedNullableGuardLocals.Contains(symbol) {
                 return false
             }
             if symbol is IParameterSymbol {

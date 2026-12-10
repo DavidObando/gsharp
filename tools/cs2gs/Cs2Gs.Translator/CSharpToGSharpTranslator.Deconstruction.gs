@@ -3586,7 +3586,10 @@ partial class CSharpToGSharpTranslator {
                             (
                             declaration.Designation is SingleVariableDesignationSyntax single &&
                                 this.context.GetDeclaredSymbol(single) is ILocalSymbol local &&
-                                this.DeconstructionLocalRequiresTypedDeclaration(local, declaration.Type.IsVar)
+                                (
+                                this.DeconstructionLocalRequiresTypedDeclaration(local, declaration.Type.IsVar) ||
+                                    this.state.SharedCaptureCells.ContainsKey(local)
+                            )
                         )
                     )
                 ) {
@@ -3774,6 +3777,7 @@ partial class CSharpToGSharpTranslator {
                     this.context.GetDeclaredSymbol(directSingle) is ILocalSymbol directLocal && !this.IsLocalReassigned(
                     directLocal
                 ) &&
+                    !this.state.SharedCaptureCells.ContainsKey(directLocal) &&
                     !this.DeconstructionLocalRequiresTypedDeclaration(directLocal, directDecl.Type.IsVar) &&
                     (
                     directDecl.Type.IsVar ||
@@ -4184,6 +4188,25 @@ partial class CSharpToGSharpTranslator {
                         this.state.EmittedLocalTypeClauses.Add(local)
                         this.RecordEmittedLocalNullability(local, type, nil, initializer)
                     }
+                    if this.state.SharedCaptureCells.TryGetValue(local, out var sharedCell) {
+                        let cellElementType = this.ResolveSharedCaptureCellElementType(
+                            sharedCell,
+                            local,
+                            type,
+                            initializerSyntax: nil,
+                            translatedInitializer: initializer,
+                            location: single.GetLocation()
+                        )
+                        (conversions ?? statements).Add(
+                            this.BuildSharedCaptureCellDeclaration(
+                                sharedCell,
+                                cellElementType,
+                                initializer,
+                                single.GetLocation()
+                            )
+                        )
+                        return this.SharedCaptureCellValueExpression(sharedCell)
+                    }
                 }
                 (conversions ?? statements).Add(
                     LocalDeclarationStatement(
@@ -4218,6 +4241,7 @@ partial class CSharpToGSharpTranslator {
                     this.context.GetDeclaredSymbol(childSingle) is ILocalSymbol local && !this.IsLocalReassigned(
                     local
                 ) &&
+                    !this.state.SharedCaptureCells.ContainsKey(local) &&
                     !this.DeconstructionLocalRequiresTypedDeclaration(local, inferredType) {
                     temps.Add(this.EmittedName(childSingle, childSingle.Identifier)!!)
                     directNames[i] = true
@@ -4428,7 +4452,8 @@ partial class CSharpToGSharpTranslator {
                     // designation, not a declarator.
                     if designation is SingleVariableDesignationSyntax indexCheckSingle {
                         if this.context.GetDeclaredSymbol(indexCheckSingle) is ILocalSymbol local {
-                            if this.DeconstructionLocalRequiresTypedDeclaration(local, true) {
+                            if this.DeconstructionLocalRequiresTypedDeclaration(local, true) ||
+                                this.state.SharedCaptureCells.ContainsKey(local) {
                                 return false
                             }
                             if this.IsLocalReassigned(local) {
@@ -4470,7 +4495,10 @@ partial class CSharpToGSharpTranslator {
                     // designation per tuple element.
                     if declaration.Designation is SingleVariableDesignationSyntax indexCheckSingle {
                         if this.context.GetDeclaredSymbol(indexCheckSingle) is ILocalSymbol local &&
-                            this.DeconstructionLocalRequiresTypedDeclaration(local, declaration.Type.IsVar) {
+                            (
+                            this.DeconstructionLocalRequiresTypedDeclaration(local, declaration.Type.IsVar) ||
+                                this.state.SharedCaptureCells.ContainsKey(local)
+                        ) {
                             return false
                         }
                         if this.context.GetDeclaredSymbol(indexCheckSingle) is ILocalSymbol reassignedLocal &&
@@ -4903,6 +4931,26 @@ partial class CSharpToGSharpTranslator {
                 let liftedIsAsync = localFunction.Modifiers.Any(SyntaxKind.AsyncKeyword)
                 let liftedParameters = this.MapParameters(recursiveLocal, localFunction.ParameterList, skipFirst: false)
                 for capture in recursiveLift.Captures {
+                    if capture.IsSharedCell && this.state.SharedCaptureCells.TryGetValue(capture.Symbol, out var cell) {
+                        let elementType = this.ResolveSharedCaptureCellElementType(
+                            cell,
+                            capture.Symbol,
+                            explicitType: nil,
+                            initializerSyntax: nil,
+                            translatedInitializer: nil,
+                            location: capture.Symbol.Locations.FirstOrDefault() ?? localFunction.GetLocation()
+                        )
+                        liftedParameters.Add(
+                            Parameter(
+                                cell.CellName,
+                                this.BuildSharedCaptureCellType(
+                                    elementType,
+                                    capture.Symbol.Locations.FirstOrDefault() ?? localFunction.GetLocation()
+                                )
+                            )
+                        )
+                        continue
+                    }
                     var captureType ITypeSymbol? = switch capture.Symbol {
                         case local is ILocalSymbol: local.Type
                         case parameter is IParameterSymbol: parameter.Type
@@ -4948,11 +4996,14 @@ partial class CSharpToGSharpTranslator {
                 for capture in recursiveLift.Captures {
                     if this.state.PatternBindings.TryGetValue(capture.Symbol, out var replacement) {
                         captureBindings.Add(capture.Symbol, replacement)
-                        this
-                            .state
-                            .PatternBindings[capture.Symbol] = IdentifierExpression(
-                            this.EmittedName(capture.Symbol, capture.Symbol.Name)
-                        )
+                        this.state.PatternBindings[capture.Symbol] = if capture.IsSharedCell &&
+                            this.state.SharedCaptureCells.TryGetValue(capture.Symbol, out var cell) {
+                            this.SharedCaptureCellValueExpression(cell)
+                        } else {
+                            cast[GExpression](
+                                IdentifierExpression(this.EmittedName(capture.Symbol, capture.Symbol.Name))
+                            )
+                        }
                     }
                 }
                 var liftedBody BlockStatement

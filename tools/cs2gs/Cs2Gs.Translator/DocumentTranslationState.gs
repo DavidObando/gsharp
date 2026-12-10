@@ -110,6 +110,7 @@ internal class DocumentTranslationState {
         )
         UnsupportedSuspendingRefCaptureLocalFunctions = HashSet[IMethodSymbol](SymbolEqualityComparer.Default)
         UnsupportedNestedClosureRefCaptureLocalFunctions = HashSet[IMethodSymbol](SymbolEqualityComparer.Default)
+        SharedCaptureCells = Dictionary[ISymbol, SharedCaptureCell](SymbolEqualityComparer.Default)
         RecursiveLocalFunctionGroups = Dictionary[IMethodSymbol, RecursiveLocalFunctionGroup](
             SymbolEqualityComparer.Default
         )
@@ -650,6 +651,13 @@ internal class DocumentTranslationState {
         get;
     }
 
+    // Issue #6053: outer locals and value parameters that lifted recursive
+    // helpers share through a StrongBox[T] heap cell so suspending helpers and
+    // nested closures keep one shared storage slot without by-ref parameters.
+    prop SharedCaptureCells Dictionary[ISymbol, SharedCaptureCell] {
+        get;
+    }
+
     // Issue #3399: local functions participating (directly or transitively) in
     // recursion/mutual recursion that cannot be lifted as static helpers
     // (they capture sibling locals), so G#'s non-recursive `let name = func …`
@@ -696,9 +704,10 @@ internal class LiftedRecursiveLocalFunction {
 }
 
 internal class LiftedLocalFunctionCapture {
-    init(symbol ISymbol, refKind RefKind) {
+    init(symbol ISymbol, refKind RefKind, isSharedCell bool = false) {
         Symbol = symbol
         RefKind = refKind
+        IsSharedCell = isSharedCell
     }
 
     prop Symbol ISymbol {
@@ -708,6 +717,32 @@ internal class LiftedLocalFunctionCapture {
     prop RefKind RefKind {
         get;
     }
+
+    prop IsSharedCell bool {
+        get;
+    }
+}
+
+internal class SharedCaptureCell {
+    init(symbol ISymbol, refKind RefKind, cellName string) {
+        Symbol = symbol
+        RefKind = refKind
+        CellName = cellName
+    }
+
+    prop Symbol ISymbol {
+        get;
+    }
+
+    prop RefKind RefKind {
+        get;
+    }
+
+    prop CellName string {
+        get;
+    }
+
+    prop ElementType GTypeReference?
 }
 
 /// Issue #1743: equality for the (symbol, scope) cache key used by

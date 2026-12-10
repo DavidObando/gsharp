@@ -211,6 +211,10 @@ partial class CSharpToGSharpTranslator {
                     )
                 }
                 for capture in recursiveLift.Captures {
+                    if capture.IsSharedCell && this.state.SharedCaptureCells.TryGetValue(capture.Symbol, out var cell) {
+                        recursiveArguments.Add(IdentifierExpression(cell.CellName))
+                        continue
+                    }
                     let captureArgument = this.WritableSymbolStorage(capture.Symbol)
                     recursiveArguments.Add(
                         switch capture.RefKind {

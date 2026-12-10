@@ -827,7 +827,7 @@ class P {
         "1"
     )
     @InlineData("x = 2;", "int Read() => x; return n == 0 ? Read() : Second<int>(n - 1);", "2")
-    func LiftedByReferenceCaptures_WithNestedClosure_AreDiagnosedAsGap(exposure string, body string, expected string) {
+    func LiftedByReferenceCaptures_WithNestedClosure_UseSharedCell(exposure string, body string, expected string) {
         let source = `using System;
 class P {
     static void Remember(in int value) { }
@@ -842,7 +842,16 @@ class P {
     }
     static void Main() => Console.Write(Run());
 }`.Replace("EXPOSURE", exposure).Replace("BODY", body)
-        AssertRejectedGap(source, expected, 8, 9, "First")
+        AssertParity(
+            source,
+            expected,
+            (translated string) -> {
+                Assert.Contains("StrongBox[int32]", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("in x int32", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("ref x int32", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("// unsupported:", translated, StringComparison.Ordinal)
+            }
+        )
     }
 
     @Theory
@@ -853,14 +862,10 @@ class P {
     )
     @InlineData(
         "x = 2;",
-        "return n == 0 ? (from _ in new[] { 0 } let y = x select y).First() : Second<int>(n - 1);",
+        "return n == 0 ? (from item in new[] { 0 } let y = x select y).First() : Second<int>(n - 1);",
         "2"
     )
-    func LiftedByReferenceCaptures_WithBareQueryClause_AreDiagnosedAsGap(
-        exposure string,
-        body string,
-        expected string
-    ) {
+    func LiftedByReferenceCaptures_WithBareQueryClause_UseSharedCell(exposure string, body string, expected string) {
         let source = `using System;
 using System.Linq;
 class P {
@@ -876,7 +881,37 @@ class P {
     }
     static void Main() => Console.Write(Run());
 }`.Replace("EXPOSURE", exposure).Replace("BODY", body)
-        AssertRejectedGap(source, expected, 9, 9, "First")
+        AssertParity(
+            source,
+            expected,
+            (translated string) -> {
+                Assert.Contains("StrongBox[int32]", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("// unsupported:", translated, StringComparison.Ordinal)
+            }
+        )
+    }
+
+    @Theory
+    @InlineData("ptr = &val;", "9")
+    @InlineData("Remember(in ptr);", "9")
+    func LiftedPointerCapture_WithNestedLocalFunction_RemainsDiagnosedAsGap(exposure string, expected string) {
+        let source = `using System;
+class P {
+    static unsafe void Remember(in int* value) { }
+    public static unsafe int Run() {
+        int val = 9;
+        int* ptr = &val;
+        EXPOSURE
+        return First(2);
+        int First(int n) {
+            int Read() => *ptr;
+            return n == 0 ? Read() : Second<int>(n - 1);
+        }
+        int Second<T>(int n) => n == 0 ? *ptr : First(n - 1);
+    }
+    static void Main() => Console.Write(Run());
+}`.Replace("EXPOSURE", exposure)
+        AssertRejectedGap(source, expected, 9, 9, "First", allowUnsafe: true)
     }
 
     @Fact
@@ -947,12 +982,13 @@ class P {
     }
 
     shared {
-        private func AssertRejectedGap(
+        internal func AssertRejectedGap(
             source string,
             expectedNative string,
             expectedLine int32,
             expectedColumn int32,
-            expectedSnippet string
+            expectedSnippet string,
+            allowUnsafe bool = false
         ) {
             let root = IlVerifyRunner().RepoRoot ?? throw DirectoryNotFoundException("Repository root not found.")
             let directory = Path.Combine(AppContext.BaseDirectory, "issue-5991", Guid.NewGuid().ToString("N"))
@@ -962,11 +998,16 @@ class P {
             Directory.CreateDirectory(input)
             try {
                 GsharpTestProjectRunner.WriteIsolationBoundary(input)
+                let unsafeProp = if allowUnsafe {
+                    "\n    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>"
+                } else {
+                    ""
+                }
                 File.WriteAllText(Path.Combine(input, "Probe.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>
-    <Nullable>disable</Nullable>
+    <Nullable>disable</Nullable>` + unsafeProp + `
   </PropertyGroup>
 </Project>`)
                 File.WriteAllText(Path.Combine(input, "Probe.cs"), source)
@@ -1032,7 +1073,7 @@ class P {
             }
         }
 
-        private func AssertParity(source string, expected string, verifyTranslation Action[string]? = nil) {
+        internal func AssertParity(source string, expected string, verifyTranslation Action[string]? = nil) {
             let root = IlVerifyRunner().RepoRoot ?? throw DirectoryNotFoundException("Repository root not found.")
             let directory = Path.Combine(AppContext.BaseDirectory, "issue-5991", Guid.NewGuid().ToString("N"))
             let input = Path.Combine(directory, "input")

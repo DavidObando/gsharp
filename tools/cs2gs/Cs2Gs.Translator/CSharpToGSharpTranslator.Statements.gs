@@ -657,6 +657,48 @@ partial class CSharpToGSharpTranslator {
                     declarator.Initializer?.Value,
                     initializer
                 )
+                if this.context.GetDeclaredSymbol(declarator) is ILocalSymbol cellLocal &&
+                    this.state.SharedCaptureCells.TryGetValue(cellLocal, out var sharedCell) {
+                    let elementType = this.ResolveSharedCaptureCellElementType(
+                        sharedCell,
+                        cellLocal,
+                        type,
+                        declarator.Initializer?.Value,
+                        initializer,
+                        declarator.GetLocation()
+                    )
+                    if isUsing {
+                        let emittedName = this.EmittedName(declarator, declarator.Identifier)
+                        results.Add(
+                            LocalDeclarationStatement(
+                                BindingKind.Let,
+                                emittedName,
+                                type,
+                                initializer,
+                                isUsing: true,
+                                isAwait: isAwait
+                            )
+                        )
+                        results.Add(
+                            this.BuildSharedCaptureCellDeclaration(
+                                sharedCell,
+                                elementType,
+                                IdentifierExpression(emittedName),
+                                declarator.GetLocation()
+                            )
+                        )
+                    } else {
+                        results.Add(
+                            this.BuildSharedCaptureCellDeclaration(
+                                sharedCell,
+                                elementType,
+                                initializer,
+                                declarator.GetLocation()
+                            )
+                        )
+                    }
+                    continue
+                }
                 results.Add(
                     LocalDeclarationStatement(
                         binding,
@@ -6691,6 +6733,59 @@ partial class CSharpToGSharpTranslator {
 
         private func TranslateOutVarDesignation(single SingleVariableDesignationSyntax) GExpression {
             let name = this.EmittedName(single, single.Identifier)!!
+            if this.context.GetDeclaredSymbol(single) is ILocalSymbol outLocal &&
+                this.state.SharedCaptureCells.TryGetValue(outLocal, out var sharedCell) {
+                let ctorInit = single.Ancestors().OfType[ConstructorInitializerSyntax]().FirstOrDefault()
+                let escapesCtorInit = ctorInit?.Parent is ConstructorDeclarationSyntax ctor &&
+                    (
+                    this.ScopeReferencesLocal(ctor.Body, outLocal) || this.ScopeReferencesLocal(
+                        ctor.ExpressionBody,
+                        outLocal
+                    )
+                )
+                if (
+                    this.state.FunctionArgumentOutDeclarations ?? this.state.PendingSpillPrologue
+                ) is not{} declarations ||
+                    escapesCtorInit {
+                    this.context.ReportUnsupported(
+                        single,
+                        "a constructor-initializer 'out' variable requiring a shared capture cell has no enclosing declaration seam in G# (issue #6053)."
+                    )
+                    return OutArgumentExpression("out var", name)
+                }
+                let type = this.PromoteIfUsedAsNullable(
+                    this.typeMapper.MapExplicitType(outLocal.Type, this.context, single.GetLocation()),
+                    outLocal
+                )
+                this.InvalidateLocalPromotedValue(outLocal)
+                if type != nil {
+                    this.state.EmittedLocalTypeClauses.Add(outLocal)
+                }
+                this.state.EmittedLocalStorageAcceptsNil[outLocal] = type != nil && type.IsNullable
+                this.RecordEmittedLocalNullability(outLocal, type, nil, nil)
+                let elementType = this.ResolveSharedCaptureCellElementType(
+                    sharedCell,
+                    outLocal,
+                    type,
+                    initializerSyntax: nil,
+                    translatedInitializer: nil,
+                    location: single.GetLocation()
+                )
+                if !declarations.Any(
+                    (statement GStatement) -> statement is LocalDeclarationStatement existing &&
+                        existing.Name == sharedCell.CellName
+                ) {
+                    declarations.Add(
+                        this.BuildSharedCaptureCellDeclaration(
+                            sharedCell,
+                            elementType,
+                            initializer: nil,
+                            single.GetLocation()
+                        )
+                    )
+                }
+                return AddressOf(this.SharedCaptureCellValueExpression(sharedCell))
+            }
             if this.state.PredeclaredOutDesignations.Contains(single) {
                 return OutArgumentExpression("out", name)
             }
@@ -7769,7 +7864,31 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     this.TranslateExpression(catchClause.Filter!!.FilterExpression)
                 }
-                catches.Add(CatchClause(variableName, exceptionType, this.TranslateBlock(catchClause.Block), filter))
+                var catchBlock = this.TranslateBlock(catchClause.Block)
+                if catchClause.Declaration != nil && this.context.GetDeclaredSymbol(
+                    catchClause.Declaration
+                ) is ILocalSymbol catchLocal &&
+                    this.state.SharedCaptureCells.TryGetValue(catchLocal, out var catchCell) {
+                    let elementType = this.ResolveSharedCaptureCellElementType(
+                        catchCell,
+                        catchLocal,
+                        exceptionType,
+                        initializerSyntax: nil,
+                        translatedInitializer: nil,
+                        location: catchClause.Declaration!!.GetLocation()
+                    )
+                    let cellStatements = List[GStatement]{
+                        this.BuildSharedCaptureCellDeclaration(
+                            catchCell,
+                            elementType,
+                            IdentifierExpression(variableName),
+                            catchClause.Declaration!!.GetLocation()
+                        )
+                    }
+                    cellStatements.AddRange(catchBlock.Statements)
+                    catchBlock = BlockStatement(cellStatements, catchBlock.IsUnsafe)
+                }
+                catches.Add(CatchClause(variableName, exceptionType, catchBlock, filter))
             }
             let finallyBlock BlockStatement? = if node.Finally != nil {
                 this.TranslateBlock(node.Finally!!.Block)

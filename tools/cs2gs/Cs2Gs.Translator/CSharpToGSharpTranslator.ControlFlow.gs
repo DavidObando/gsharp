@@ -285,7 +285,8 @@ partial class CSharpToGSharpTranslator {
                 this.PatternScrutineeMayChangeDuringMatch(isPattern)
             let separateMainBinder = mainBinder != nil &&
                 (
-                deferScrutineeCapture ||
+                this.state.SharedCaptureCells.ContainsKey(mainBinder) ||
+                    deferScrutineeCapture ||
                     (
                     (!(!negated && isPattern.Pattern is VarPatternSyntax)) &&
                         (
@@ -420,7 +421,26 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     cast[GExpression](sourceExpr)
                 }
-                into.Add(LocalDeclarationStatement(binding, binderName, binderType, binderInit))
+                if this.state.SharedCaptureCells.TryGetValue(mainBinder, out var mainCell) {
+                    let cellElementType = this.ResolveSharedCaptureCellElementType(
+                        mainCell,
+                        mainBinder,
+                        binderType,
+                        initializerSyntax: nil,
+                        translatedInitializer: binderInit,
+                        location: clause.GetLocation()
+                    )
+                    into.Add(
+                        this.BuildSharedCaptureCellDeclaration(
+                            mainCell,
+                            cellElementType,
+                            binderInit,
+                            clause.GetLocation()
+                        )
+                    )
+                } else {
+                    into.Add(LocalDeclarationStatement(binding, binderName, binderType, binderInit))
+                }
             }
             for nestedBinder in this.EnumeratePatternBinders(isPattern.Pattern) {
                 if !whenTrueBinders.Contains(nestedBinder) {
@@ -495,7 +515,26 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     projectedInit
                 }
-                into.Add(LocalDeclarationStatement(nestedBinding, nestedName, nestedType, nestedInit))
+                if this.state.SharedCaptureCells.TryGetValue(nestedBinder, out var nestedCell) {
+                    let cellElementType = this.ResolveSharedCaptureCellElementType(
+                        nestedCell,
+                        nestedBinder,
+                        nestedType,
+                        initializerSyntax: nil,
+                        translatedInitializer: nestedInit,
+                        location: clause.GetLocation()
+                    )
+                    into.Add(
+                        this.BuildSharedCaptureCellDeclaration(
+                            nestedCell,
+                            cellElementType,
+                            nestedInit,
+                            clause.GetLocation()
+                        )
+                    )
+                } else {
+                    into.Add(LocalDeclarationStatement(nestedBinding, nestedName, nestedType, nestedInit))
+                }
             }
         }
 
@@ -1150,7 +1189,8 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             let symbol ISymbol? = this.context.GetSymbolInfo(unwrapped).Symbol
-            return symbol is ILocalSymbol || symbol is IParameterSymbol
+            return (symbol is ILocalSymbol || symbol is IParameterSymbol) &&
+                !this.state.SharedCaptureCells.ContainsKey(symbol!!)
         }
 
         /// Lowers a C# negated type-pattern guard `if (receiver is not T t) {
@@ -1288,6 +1328,9 @@ partial class CSharpToGSharpTranslator {
             // `as` cast (when present) keeps its non-nullable reference target (a
             // nullable `as T?` target is rejected at emit time).
             let designationSymbol ISymbol? = this.context.GetDeclaredSymbol(single)
+            if designationSymbol != nil && this.state.SharedCaptureCells.ContainsKey(designationSymbol) {
+                return false
+            }
             let binding = if designationSymbol != nil && this.IsSymbolReassigned(
                 designationSymbol,
                 this.state.CurrentBodyScope ?? ifStatement
@@ -1407,6 +1450,7 @@ partial class CSharpToGSharpTranslator {
                 designation = designations[0]
             }
             if patternIndex < 0 || this.context.GetDeclaredSymbol(designation) is not ILocalSymbol binder ||
+                this.state.SharedCaptureCells.ContainsKey(binder) ||
                 terms.Where((_ ExpressionSyntax, index int32) -> index != patternIndex).Any(
                 (term ExpressionSyntax) -> term
                     .DescendantNodesAndSelf()
@@ -1620,6 +1664,9 @@ partial class CSharpToGSharpTranslator {
                     initializer = receiver
                 }
                 let designationSymbol ISymbol? = this.context.GetDeclaredSymbol(single)
+                if designationSymbol != nil && this.state.SharedCaptureCells.ContainsKey(designationSymbol) {
+                    return false
+                }
                 let binding = if designationSymbol != nil && this.IsSymbolReassigned(
                     designationSymbol,
                     this.state.CurrentBodyScope ?? ifStatement

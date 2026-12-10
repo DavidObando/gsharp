@@ -90,7 +90,8 @@ partial class CSharpToGSharpTranslator {
             }
             // G# `let` is immutable: a C# binder that is written to anywhere in
             // scope cannot become one.
-            if this.IsSymbolReassigned(binder, this.state.CurrentBodyScope ?? conditional) {
+            if this.IsSymbolReassigned(binder, this.state.CurrentBodyScope ?? conditional) ||
+                this.state.SharedCaptureCells.ContainsKey(binder) {
                 return false
             }
             let directBinding = bareNonNullPattern && !this.IsNullableIfLetReceiver(isPattern.Expression)
@@ -261,7 +262,7 @@ partial class CSharpToGSharpTranslator {
             // instead.
             let receiverType GTypeReference? = this.ResolveExpressionType(isPattern!!.Expression)
             let directBinding = bareNonNullPattern && !(receiverType != nil && receiverType.IsNullable == true)
-            if !directBinding && this.IsLocalReassigned(binder) {
+            if this.state.SharedCaptureCells.ContainsKey(binder) || (!directBinding && this.IsLocalReassigned(binder)) {
                 return false
             }
             // A leading prefix wraps the `if let` in an outer `if`, which would
@@ -470,6 +471,7 @@ partial class CSharpToGSharpTranslator {
             if this.context.GetDeclaredSymbol(designation) is not ILocalSymbol binder || this.IsLocalReassigned(
                 binder
             ) ||
+                this.state.SharedCaptureCells.ContainsKey(binder) ||
                 guards.Any(ContainsSpillHoistingConstruct) || ContainsSpillHoistingConstruct(isPattern.Expression) {
                 return false
             }
@@ -531,6 +533,7 @@ partial class CSharpToGSharpTranslator {
                 this.context.GetDeclaredSymbol(designation) is not ILocalSymbol binder || this.IsLocalReassigned(
                 binder
             ) ||
+                this.state.SharedCaptureCells.ContainsKey(binder) ||
                 IsTrivialPatternReceiver(isPattern.Expression) ||
                 guards.Any(ContainsSpillHoistingConstruct) {
                 return false

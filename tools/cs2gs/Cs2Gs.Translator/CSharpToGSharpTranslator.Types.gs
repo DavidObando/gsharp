@@ -175,6 +175,9 @@ partial class CSharpToGSharpTranslator {
             let previousBodyScope Microsoft.CodeAnalysis.SyntaxNode? = this.state.CurrentBodyScope
             this.state.CurrentBodyScope = lambda
             try {
+                if previousBodyScope == nil && lambda.DescendantNodes().OfType[LocalFunctionStatementSyntax]().Any() {
+                    this.PreRegisterSharedCaptureCellsInBody(lambda)
+                }
                 if isAsyncVoidTarget {
                     // Every C# lambda body shape reduces to a plain STATEMENT
                     // sequence here — never a `return`-wrapped value, even for
@@ -1206,12 +1209,18 @@ partial class CSharpToGSharpTranslator {
             let assignments = List[GStatement]()
             if sharesGuardStorage {
                 for (symbol, matchedValue) in mutableBindings {
-                    let local = IdentifierExpression(
-                        this.AllocateScopedSynthesizedLocalName(
-                            "patternLocal",
-                            symbol.DeclaringSyntaxReferences[0].GetSyntax()
+                    let local GExpression = if this.state.SharedCaptureCells.TryGetValue(symbol, out var sharedCell) {
+                        this.SharedCaptureCellValueExpression(sharedCell)
+                    } else {
+                        cast[GExpression](
+                            IdentifierExpression(
+                                this.AllocateScopedSynthesizedLocalName(
+                                    "patternLocal",
+                                    symbol.DeclaringSyntaxReferences[0].GetSyntax()
+                                )
+                            )
                         )
-                    )
+                    }
                     if this.state.StoredPatternCaptures.Contains(matchedValue) {
                         this.state.StoredPatternCaptures.Add(local)
                         this.state.HoistedNullableGuardLocals.Add(symbol)
@@ -1250,7 +1259,11 @@ partial class CSharpToGSharpTranslator {
             pattern Microsoft.CodeAnalysis.CSharp.Syntax.PatternSyntax
         ) List[GStatement] {
             for (symbol, matchedValue) in mutableBindings {
-                let localId = IdentifierExpression(this.EmittedName(symbol, symbol.Name))
+                let localId GExpression = if this.state.SharedCaptureCells.TryGetValue(symbol, out var sharedCell) {
+                    this.SharedCaptureCellValueExpression(sharedCell)
+                } else {
+                    cast[GExpression](IdentifierExpression(this.EmittedName(symbol, symbol.Name)))
+                }
                 if this.state.StoredPatternCaptures.Contains(matchedValue) {
                     this.state.StoredPatternCaptures.Add(localId)
                     this.state.HoistedNullableGuardLocals.Add(symbol)
@@ -1304,22 +1317,49 @@ partial class CSharpToGSharpTranslator {
                     declaredType = MakeNullable(declaredType)
                 }
                 this.RecordEmittedLocalNullability(symbol, declaredType, nil, nil)
-                declarations.Add(
-                    LocalDeclarationStatement(
-                        BindingKind.Var,
-                        if this.state.PatternBindings[symbol] is IdentifierExpression local {
-                            local.Name
-                        } else {
-                            this.EmittedName(symbol, symbol.Name)
-                        },
+                if this.state.SharedCaptureCells.TryGetValue(symbol, out var sharedCell) {
+                    let cellElementType = this.ResolveSharedCaptureCellElementType(
+                        sharedCell,
+                        symbol,
                         declaredType,
-                        initializer: if initialize {
+                        initializerSyntax: nil,
+                        translatedInitializer: if initialize {
                             matchedValue
                         } else {
                             default(GExpression?)
-                        }
+                        },
+                        location: pattern.GetLocation()
                     )
-                )
+                    declarations.Add(
+                        this.BuildSharedCaptureCellDeclaration(
+                            sharedCell,
+                            cellElementType,
+                            initializer: if initialize {
+                                matchedValue
+                            } else {
+                                default(GExpression?)
+                            },
+                            pattern.GetLocation()
+                        )
+                    )
+                } else {
+                    declarations.Add(
+                        LocalDeclarationStatement(
+                            BindingKind.Var,
+                            if this.state.PatternBindings[symbol] is IdentifierExpression local {
+                                local.Name
+                            } else {
+                                this.EmittedName(symbol, symbol.Name)
+                            },
+                            declaredType,
+                            initializer: if initialize {
+                                matchedValue
+                            } else {
+                                default(GExpression?)
+                            }
+                        )
+                    )
+                }
             }
             return declarations
         }
@@ -2329,6 +2369,7 @@ partial class CSharpToGSharpTranslator {
                     )
                 ) &&
                     !this.IsLocalReassigned(local) &&
+                    !this.state.SharedCaptureCells.ContainsKey(local) &&
                     !captured &&
                     !(inferredType && this.InferredLocalDefaultRequiresTypedDeclaration(local))
             ) {
@@ -2383,29 +2424,49 @@ partial class CSharpToGSharpTranslator {
                     isCheckedReferenceCast: true
                 )
             }
-            conversions.Add(
-                LocalDeclarationStatement(
-                    if this.IsLocalReassigned(local) {
-                        BindingKind.Var
-                    } else {
-                        BindingKind.Let
-                    },
-                    this.EmittedName(single, single.Identifier),
+            let initializer = if hasSlot && !conversion.IsIdentity {
+                this.BuildConvertedDeconstructionValue(
+                    value,
+                    sourceType,
+                    targetType,
                     mappedType,
-                    initializer: if hasSlot && !conversion.IsIdentity {
-                        this.BuildConvertedDeconstructionValue(
-                            value,
-                            sourceType,
-                            targetType,
-                            mappedType,
-                            conversion,
-                            single.GetLocation()
-                        )
-                    } else {
-                        value
-                    }
+                    conversion,
+                    single.GetLocation()
                 )
-            )
+            } else {
+                value
+            }
+            if this.state.SharedCaptureCells.TryGetValue(local, out var sharedCell) {
+                let cellElementType = this.ResolveSharedCaptureCellElementType(
+                    sharedCell,
+                    local,
+                    mappedType,
+                    initializerSyntax: nil,
+                    translatedInitializer: initializer,
+                    location: single.GetLocation()
+                )
+                conversions.Add(
+                    this.BuildSharedCaptureCellDeclaration(
+                        sharedCell,
+                        cellElementType,
+                        initializer,
+                        single.GetLocation()
+                    )
+                )
+            } else {
+                conversions.Add(
+                    LocalDeclarationStatement(
+                        if this.IsLocalReassigned(local) {
+                            BindingKind.Var
+                        } else {
+                            BindingKind.Let
+                        },
+                        this.EmittedName(single, single.Identifier),
+                        mappedType,
+                        initializer: initializer
+                    )
+                )
+            }
         }
 
         private func ForEachLeafConversionsRunUserCode(loop ForEachVariableStatementSyntax) bool {
