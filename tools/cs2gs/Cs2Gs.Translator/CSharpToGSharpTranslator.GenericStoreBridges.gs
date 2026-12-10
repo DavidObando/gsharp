@@ -181,7 +181,7 @@ partial class CSharpToGSharpTranslator {
             } else {
                 slotType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) +
                     " (" +
-                    slotType.NullableAnnotation.ToString() + ")"
+                    NullabilityImportAdapter.FormatDeclaredNullability(slotType) + ")"
             }
             // Keep the value on one line within 160 characters, reserving
             // space for the asserted synthesized leaf.
@@ -611,7 +611,7 @@ partial class CSharpToGSharpTranslator {
                 slotType,
                 iterator
             ) {
-                slotType = slotType!!.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+                slotType = NullabilityImportAdapter.WithDeclaredNullable(slotType!!)
             }
             return GetTupleSlot(slotType, tupleIndices)
         }

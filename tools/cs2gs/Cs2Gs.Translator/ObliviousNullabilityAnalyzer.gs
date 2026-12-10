@@ -1120,16 +1120,13 @@ internal shared class ObliviousNullabilityAnalyzer {
         }
         let arg = declaredInterface.TypeArguments[ordinal]
         let tp = declaredInterface.OriginalDefinition.TypeParameters[ordinal]
-        return arg.IsReferenceType &&
-            !(arg is ITypeParameterSymbol) &&
-            arg.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None &&
+        return arg.IsReferenceType && !(arg is ITypeParameterSymbol) && NullabilityImportAdapter.IsDeclaredOblivious(
+            arg
+        ) &&
             CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(arg) &&
             !tp.HasValueTypeConstraint &&
             !tp.HasNotNullConstraint &&
-            !(
-            tp.HasReferenceTypeConstraint &&
-                tp.ReferenceTypeConstraintNullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
-        ) &&
+            !(tp.HasReferenceTypeConstraint && NullabilityImportAdapter.IsReferenceTypeConstraintDeclaredNonNull(tp)) &&
             tp.ConstraintTypes.IsDefaultOrEmpty
     }
 
@@ -3336,13 +3333,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if IsCallableValueExpression(expression, model) {
             return
         }
-        let flowNotNull = model
-            .GetTypeInfo(expression)
-            .Nullability
-            .FlowState == Microsoft
-            .CodeAnalysis
-            .NullableFlowState
-            .NotNull
+        let flowNotNull = NullabilityImportAdapter.IsFlowNonNull(model.GetTypeInfo(expression))
         let guarded = IsNullGuardDominatedRead(expression, model) || IsNullGuardDominatedExpression(expression, model)
         if node.TuplePath.Length == 0 &&
             node.Symbol is IMethodSymbol{IsAsync: true} method &&
@@ -3850,8 +3841,9 @@ internal shared class ObliviousNullabilityAnalyzer {
         // translated to G# and self-hosted; see `CSharpToGSharpTranslator
         // .Constructors.cs`'s own explicit decomposition for the identical
         // hazard. Decomposed into a plain cast plus an ordinary `!=` check.
-        if parameter.Type is not IArrayTypeSymbol elementArrayType ||
-            elementArrayType.ElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.None {
+        if parameter.Type is not IArrayTypeSymbol elementArrayType || !NullabilityImportAdapter.IsDeclaredOblivious(
+            elementArrayType.ElementType
+        ) {
             return false
         }
         let parameterId string? = ParamsElementId(parameter)
@@ -4303,7 +4295,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     internal func IsSemanticallyNullableInitializer(expression ExpressionSyntax?, model SemanticModel) bool {
-        if model.GetTypeInfo(expression!!).Nullability.FlowState == Microsoft.CodeAnalysis.NullableFlowState.NotNull ||
+        if NullabilityImportAdapter.IsFlowNonNull(model.GetTypeInfo(expression!!)) ||
             IsNullGuardDominatedRead(expression, model) {
             return false
         }
@@ -4318,7 +4310,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     internal func IsObliviousConcreteReferencePosition(type ITypeSymbol?) bool -> type != nil &&
         type.IsReferenceType == true &&
         !(type is ITypeParameterSymbol) &&
-        type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None
+        NullabilityImportAdapter.IsDeclaredOblivious(type)
 
     // A disabled consumer reports every imported reference position as
     // Annotation.None, including metadata that explicitly says `T?`. Read the
@@ -4722,8 +4714,14 @@ internal shared class ObliviousNullabilityAnalyzer {
                 return if element == nil {
                     default(ITypeSymbol?)
                 } else {
-                    targetCompilation!!.CreateArrayTypeSymbol(element, array.Rank, array.ElementNullableAnnotation)
-                        .WithNullableAnnotation(array.NullableAnnotation)
+                    NullabilityImportAdapter.WithAnnotationFrom(
+                        NullabilityImportAdapter.CreateArrayTypeSymbolPreservingElementNullability(
+                            targetCompilation!!,
+                            element,
+                            array
+                        ),
+                        array
+                    )
                 }
             }
             let sourceDeclaration ISymbol? = RemapSourceDeclaration(targetCompilation, symbol)
@@ -4766,12 +4764,17 @@ internal shared class ObliviousNullabilityAnalyzer {
                     }
                     arguments[index] = mappedArgument
                 }
-                remapped = mappedNamed.ConstructedFrom.Construct(
+                remapped = NullabilityImportAdapter.ConstructPreservingTypeArgumentNullability(
+                    mappedNamed.ConstructedFrom,
                     arguments.ToImmutableArray(),
-                    named.TypeArgumentNullableAnnotations
+                    named
                 )
             }
-            return remapped?.WithNullableAnnotation(type.NullableAnnotation)
+            return if remapped != nil {
+                NullabilityImportAdapter.WithAnnotationFrom(remapped, type)
+            } else {
+                nil
+            }
         }
         if symbol is IParameterSymbol parameter {
             let sourceDeclaration ISymbol? = RemapSourceDeclaration(targetCompilation, symbol)
@@ -5408,11 +5411,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                     reads,
                     key,
                     (
-                        element?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                        NullabilityImportAdapter.IsDeclaredNullable(element) &&
                             expected != nil &&
                             SymbolEqualityComparer.IncludeNullability.Equals(
                             element,
-                            expected.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+                            NullabilityImportAdapter.WithDeclaredNullable(expected)
                         ),
                         default(string?)
                     )
@@ -5903,9 +5906,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                     NullArgumentKeys(expanded) is {Count: > 0} keys {
                     return (false, RegisterNullArgumentSlot(expanded, keys[0], run))
                 }
-                return if ParamsElementType(expanded) is {
-                    NullableAnnotation: Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                } {
+                return if NullabilityImportAdapter.IsDeclaredNullable(ParamsElementType(expanded)) {
                     (true, default(string?))
                 } else {
                     unsafe
@@ -6293,10 +6294,8 @@ internal shared class ObliviousNullabilityAnalyzer {
         return true
     }
 
-    private func IsExplicitlyNullableReferenceLocal(local ILocalSymbol) bool -> local.Type is {
-        IsReferenceType: true,
-        NullableAnnotation: Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-    } &&
+    private func IsExplicitlyNullableReferenceLocal(local ILocalSymbol) bool -> local.Type.IsReferenceType &&
+        NullabilityImportAdapter.IsDeclaredNullable(local.Type) &&
         !MentionsTypeParameter(local.Type) &&
         local.DeclaringSyntaxReferences.Any(
         (r SyntaxReference) -> r.GetSyntax() is VariableDeclaratorSyntax{
@@ -6342,11 +6341,10 @@ internal shared class ObliviousNullabilityAnalyzer {
             case method is IMethodSymbol: method.ReturnType
             default: default(ITypeSymbol?)
         }
-        if type is not{IsReferenceType: true} reference ||
-            reference.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+        if type is not{IsReferenceType: true} reference || NullabilityImportAdapter.IsDeclaredNullable(reference) {
             return false
         }
-        return reference.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.None ||
+        return !NullabilityImportAdapter.IsDeclaredOblivious(reference) ||
             IsEmittedByRun(slot.OriginalDefinition, graphs)
     }
 
@@ -6670,8 +6668,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     // `when model != null` hands a value the C# flow proved non-null to a `T`
     // parameter, and widening that parameter would make its body read a `T?`.
     private func IsRepaintableReference(type ITypeSymbol?) bool -> type is {IsReferenceType: true} reference &&
-        reference.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-        !IsTaskLike(reference)
+        !NullabilityImportAdapter.IsDeclaredNullable(reference) && !IsTaskLike(reference)
 
     // Issue #5508: the compilation-independent identities of a candidate, every
     // one of which stands for the same declaration. The documentation id alone
@@ -7265,7 +7262,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     private func IsPromotableArrayElement(type ITypeSymbol) bool -> type is IArrayTypeSymbol{
         ElementType: {IsReferenceType: true} element
     } &&
-        element.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+        !NullabilityImportAdapter.IsDeclaredNullable(element)
 
     // Issue #3848: the pure-forwarding closure for one compilation, keyed like
     // `NullTargets` above so it is computed at most once per compilation.
@@ -7396,7 +7393,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             symbol.ReturnsByRefReadonly ||
             symbol.IsAsync ||
             symbol.ReturnType is not{IsReferenceType: true} ||
-            symbol.ReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+            NullabilityImportAdapter.IsDeclaredNullable(symbol.ReturnType) ||
             IsSignatureFixedByAnotherDeclaration(symbol) ||
             symbol.OriginalDefinition.GetDocumentationCommentId() is not{} id {
             return
@@ -7490,10 +7487,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     // nullable-oblivious compilation Roslyn reports `FlowState.None`, so this
     // adds nothing there and #2113's analysis stays in charge.
     private func WritesNull(model SemanticModel, expression ExpressionSyntax?) bool -> WritesNull(expression) ||
-        (
-        expression != nil &&
-            model.GetTypeInfo(expression).Nullability.FlowState == Microsoft.CodeAnalysis.NullableFlowState.MaybeNull
-    )
+        (expression != nil && NullabilityImportAdapter.IsFlowMaybeNull(model.GetTypeInfo(expression)))
 
     // `null`, `default`, or either reachable through parentheses or a branch of
     // a conditional / switch expression — all of which make null one of the
@@ -8551,7 +8545,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                 if addParameters.IsDefaultOrEmpty ||
                     !(addParameters[^1] is {IsParams: true, Type: IArrayTypeSymbol addArray} addParamsParameter) ||
                     addArray.ElementType is not{IsReferenceType: true} ||
-                    addArray.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+                    NullabilityImportAdapter.IsDeclaredNullable(addArray.ElementType) {
                     continue
                 }
                 if ParamsElementId(addParamsParameter) is not{} addTarget {
@@ -8593,7 +8587,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             parameters.IsDefaultOrEmpty ||
             !(parameters[^1] is {IsParams: true, Type: IArrayTypeSymbol array} parameter) ||
             array.ElementType is not{IsReferenceType: true} ||
-            array.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+            NullabilityImportAdapter.IsDeclaredNullable(array.ElementType) {
             return
         }
         let target string? = ParamsElementId(parameter)
@@ -9233,10 +9227,7 @@ internal shared class ObliviousNullabilityAnalyzer {
                                         HasNestedTupleSlots(subType)
                                     if !hasNestedTupleLeaves &&
                                         (
-                                        typeParameter.NullableAnnotation == Microsoft
-                                            .CodeAnalysis
-                                            .NullableAnnotation
-                                            .Annotated ||
+                                        NullabilityImportAdapter.IsDeclaredNullable(typeParameter) ||
                                             CSharpTypeMapper.TypeParameterForbidsNullableReferenceArgument(
                                             typeParameter
                                         )
@@ -10591,8 +10582,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             return
         }
         let targetKey = TupleElementKey(target, targetPath)
-        if sourceType.IsReferenceType &&
-            sourceType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+        if sourceType.IsReferenceType && NullabilityImportAdapter.IsDeclaredNullable(sourceType) {
             tupleTainted.Add(targetKey)
         } else {
             tupleEdges.Add((targetKey, TupleElementKey(source, sourcePath)))
@@ -11848,7 +11838,7 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     private func IsEligibleTupleLeaf(type ITypeSymbol?) bool -> type != nil &&
         type.IsReferenceType &&
-        type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None
+        NullabilityImportAdapter.IsDeclaredOblivious(type)
 
     internal func IsSubstitutableMethodPosition(symbol ISymbol?, path string, valuePosition bool = false) bool {
         if !TryGetMethodTypeParameterPosition(symbol, path, out var parameter, out var isNestedLeaf, valuePosition) {
@@ -12121,9 +12111,7 @@ internal shared class ObliviousNullabilityAnalyzer {
 
     private func IsEligibleScalarTarget(symbol ISymbol?) bool {
         let type ITypeSymbol? = SymbolValueType(symbol)
-        return type != nil &&
-            type.IsReferenceType &&
-            type.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+        return type != nil && type.IsReferenceType && !NullabilityImportAdapter.IsDeclaredNullable(type)
     }
 
     private func IsDefaultTupleValue(expression ExpressionSyntax?, model SemanticModel) bool -> (
@@ -12330,7 +12318,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         // governed by this analysis; value types and `T?` declarations are left
         // untouched.
         if !(propertySymbol != nil && propertySymbol.Type.IsReferenceType == true) ||
-            propertySymbol.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+            NullabilityImportAdapter.IsDeclaredNullable(propertySymbol.Type) {
             return
         }
         let canonicalReturn ISymbol? = Canonical(propertySymbol)
@@ -12590,7 +12578,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         if first.ReturnsVoid ||
             second.ReturnsVoid ||
             !(effectiveReturnType != nil && effectiveReturnType.IsReferenceType == true) ||
-            effectiveReturnType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+            NullabilityImportAdapter.IsDeclaredNullable(effectiveReturnType) {
             return
         }
         let firstCanonical = CanonicalNonNull(first)
@@ -13397,10 +13385,7 @@ internal shared class ObliviousNullabilityAnalyzer {
             edges.Add((sourceCanonical, invokeCanonical))
             delegateReturnEdges.Add((invokeCanonical, sourceCanonical))
             delegateReturnEdges.Add((sourceCanonical, invokeCanonical))
-            if UnwrapAwaitedType(source.ReturnType).NullableAnnotation == Microsoft
-                .CodeAnalysis
-                .NullableAnnotation
-                .Annotated {
+            if NullabilityImportAdapter.IsDeclaredNullable(UnwrapAwaitedType(source.ReturnType)) {
                 tainted.Add(invokeCanonical)
             }
         }
@@ -14255,10 +14240,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     // Oblivious taint must not seed explicitly annotated (#nullable enable) declarations.
     private func TaintTarget(expression ExpressionSyntax, model SemanticModel, tainted HashSet[ISymbol]) {
         let symbol ISymbol? = ResolveAssignable(expression, model)
-        if symbol != nil && SymbolValueType(symbol)?.NullableAnnotation == Microsoft
-            .CodeAnalysis
-            .NullableAnnotation
-            .None {
+        if symbol != nil && NullabilityImportAdapter.IsDeclaredOblivious(SymbolValueType(symbol)) {
             tainted.Add(symbol)
         }
     }
@@ -14954,7 +14936,7 @@ internal shared class ObliviousNullabilityAnalyzer {
         // Flow nullability when the context happens to be enabled (inert in a
         // truly oblivious compilation, but harmless).
         let info = model.GetTypeInfo(expression)
-        if info.Nullability.Annotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+        if NullabilityImportAdapter.IsFlowNullable(info) {
             return true
         }
         // Issue #3802: `[return: NotNullIfNotNull(nameof(p))]` makes that
@@ -14993,11 +14975,7 @@ internal shared class ObliviousNullabilityAnalyzer {
     }
 
     internal func IsDeclaredNullablePosition(type ITypeSymbol?) bool -> IsNullableValueType(type) ||
-        (
-        type != nil &&
-            type.IsReferenceType == true &&
-            type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-    )
+        (type != nil && type.IsReferenceType == true && NullabilityImportAdapter.IsDeclaredNullable(type))
 
     private func IsReferenceLike(type ITypeSymbol?) bool -> (type != nil && type.IsReferenceType) ||
         type is ITypeParameterSymbol
@@ -15181,7 +15159,11 @@ internal shared class ObliviousNullabilityAnalyzer {
                     continue
                 }
                 named = if named.Arity > 0 {
-                    member.ConstructedFrom.Construct(named.TypeArguments, named.TypeArgumentNullableAnnotations)
+                    NullabilityImportAdapter.ConstructPreservingTypeArgumentNullability(
+                        member.ConstructedFrom,
+                        named.TypeArguments,
+                        named
+                    )
                 } else {
                     member
                 }
@@ -15196,12 +15178,16 @@ internal shared class ObliviousNullabilityAnalyzer {
         ) {
             cast[ITypeSymbol](named)
         } else if named.Arity > 0 {
-            named
-                .ConstructedFrom
-                .Construct(arguments.ToImmutableArray(), named.TypeArgumentNullableAnnotations)
-                .WithNullableAnnotation(named.NullableAnnotation)
+            NullabilityImportAdapter.WithAnnotationFrom(
+                NullabilityImportAdapter.ConstructPreservingTypeArgumentNullability(
+                    named.ConstructedFrom,
+                    arguments.ToImmutableArray(),
+                    named
+                ),
+                named
+            )
         } else {
-            named.WithNullableAnnotation(named.NullableAnnotation)
+            NullabilityImportAdapter.WithAnnotationFrom(named, named)
         }
     }
 }

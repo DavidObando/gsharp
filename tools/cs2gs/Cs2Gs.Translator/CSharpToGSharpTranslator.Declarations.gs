@@ -1922,7 +1922,7 @@ partial class CSharpToGSharpTranslator {
                         continue
                     }
                     let implEmitsNullable = (
-                        impl.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                        NullabilityImportAdapter.IsDeclaredNullable(impl.Type) &&
                             CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(impl.Type)
                     ) ||
                         this.ShouldPromoteToNullableReference(impl)

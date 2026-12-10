@@ -587,7 +587,7 @@ partial class CSharpToGSharpTranslator {
                 let type GTypeReference? = if symbol != nil {
                     this.PromoteObliviousContainerStorage(
                         this.typeMapper.MapEventType(
-                            symbol.Type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
+                            NullabilityImportAdapter.WithDeclaredNonNull(symbol.Type),
                             this.context,
                             declarator.GetLocation()
                         ),
@@ -691,7 +691,7 @@ partial class CSharpToGSharpTranslator {
             let type GTypeReference? = if symbol != nil {
                 this.PromoteObliviousContainerStorage(
                     this.typeMapper.MapEventType(
-                        symbol.Type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
+                        NullabilityImportAdapter.WithDeclaredNonNull(symbol.Type),
                         this.context,
                         node.GetLocation()
                     ),
@@ -874,7 +874,7 @@ partial class CSharpToGSharpTranslator {
                 if this.widenObliviousReferenceFields && CSharpTypeMapper.CanAnnotateNullableReferenceInGSharp(
                     symbol?.Type
                 ) &&
-                    symbol!!.Type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None {
+                    NullabilityImportAdapter.IsDeclaredOblivious(symbol!!.Type) {
                     type = MakeNullable(type)
                 }
                 // Issue #1072: a non-nullable reference/array field that is

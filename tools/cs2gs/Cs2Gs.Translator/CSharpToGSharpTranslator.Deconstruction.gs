@@ -398,8 +398,9 @@ partial class CSharpToGSharpTranslator {
                         this.context.GetDeclaredSymbol(recVar) is {} recBound {
                         this.state.PatternBindings[recBound] = guardedMemberReceiver!!
                     }
-                } else if this.IsGSharpNullablePatternReceiver(receiver) ||
-                    receiverType?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                } else if this.IsGSharpNullablePatternReceiver(receiver) || NullabilityImportAdapter.IsDeclaredNullable(
+                    receiverType
+                ) ||
                     IsNullableValueType(receiverType) {
                     guardedMemberReceiver = EnsureNonNullAssertion(receiver)
                 }
@@ -414,7 +415,7 @@ partial class CSharpToGSharpTranslator {
             } nullableValue {
                 return nullableValue.TypeArguments[0]
             }
-            return type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated)
+            return NullabilityImportAdapter.WithDeclaredNonNull(type)
         }
 
         private func BuildRecordDeconstructionAdapter(
@@ -1998,12 +1999,7 @@ partial class CSharpToGSharpTranslator {
                 this.typeMapper.TrackExtensionMethodNamespace(extension)
                 let receiverParam = constructedExtension.Parameters[0]
                 let originalReceiverParam = extension.Parameters[0]
-                let receiverAcceptsNull = receiverParam
-                    .Type
-                    .NullableAnnotation == Microsoft
-                    .CodeAnalysis
-                    .NullableAnnotation
-                    .Annotated ||
+                let receiverAcceptsNull = NullabilityImportAdapter.IsDeclaredNullable(receiverParam.Type) ||
                     this.IsTranslatorWidenedDeclaration(originalReceiverParam)
                 let receiver = if receiverSyntax != nil {
                     this.ForgiveNullableReferenceValue(
@@ -2464,8 +2460,9 @@ partial class CSharpToGSharpTranslator {
             if cache.Type.IsNullable {
                 this.state.StoredPatternCaptures.Add(local)
             }
-            if this.IsGSharpNullablePatternReceiver(memberAccess) ||
-                canonicalType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+            if this.IsGSharpNullablePatternReceiver(memberAccess) || NullabilityImportAdapter.IsDeclaredNullable(
+                canonicalType
+            ) {
                 this.state.GSharpNullablePatternReceivers.Add(local)
             }
             let innerTest = buildInner(local)
@@ -3394,9 +3391,11 @@ partial class CSharpToGSharpTranslator {
                     }
                     var promotionTarget ISymbol? = target
                     if this.LocalStoreAcceptsNil(target) {
-                        targetType = targetType?.WithNullableAnnotation(
-                            Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                        )
+                        targetType = if targetType is {} __nonNullType {
+                            NullabilityImportAdapter.WithDeclaredNullable(__nonNullType)
+                        } else {
+                            default(ITypeSymbol?)
+                        }
                     } else if target is ILocalSymbol inferredLocal &&
                         inferredLocal
                         .DeclaringSyntaxReferences
@@ -4923,17 +4922,13 @@ partial class CSharpToGSharpTranslator {
                     if captureType.IsReferenceType &&
                         capture.Symbol is ILocalSymbol local &&
                         this.state.EmittedLocalStorageAcceptsNil.TryGetValue(local, out var acceptsNil) {
-                        captureType = captureType.WithNullableAnnotation(
-                            if acceptsNil {
-                                Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                            } else {
-                                Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
-                            }
-                        )
+                        captureType = if acceptsNil {
+                            NullabilityImportAdapter.WithDeclaredNullable(captureType)
+                        } else {
+                            NullabilityImportAdapter.WithDeclaredNonNull(captureType)
+                        }
                     } else if captureType.IsReferenceType && !CaptureHasExplicitNullableType(capture.Symbol) {
-                        captureType = captureType.WithNullableAnnotation(
-                            Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
-                        )
+                        captureType = NullabilityImportAdapter.WithDeclaredNonNull(captureType)
                     }
                     liftedParameters.Add(
                         Parameter(

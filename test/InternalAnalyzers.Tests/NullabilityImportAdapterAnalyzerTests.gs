@@ -1,0 +1,209 @@
+// <copyright file="NullabilityImportAdapterAnalyzerTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.InternalAnalyzers.Tests
+
+import GSharp.InternalAnalyzers
+import System.Threading.Tasks
+import Xunit
+
+/// GSA0009 (ADR-0193 Phase 5): flags every read, comparison, switch, cast,
+/// mutation, signature, or reference to Roslyn's `NullableAnnotation` or
+/// `ClrNullabilityState` in `Cs2Gs.Translator` outside members marked
+/// `[NullabilityImportAdapterMember]` on `Cs2Gs.Translator.NullabilityImportAdapter`,
+/// regardless of enclosing member return type.
+class NullabilityImportAdapterAnalyzerTests {
+    private const Preamble = `package Microsoft.CodeAnalysis
+
+internal enum NullableAnnotation {
+    None,
+    NotAnnotated,
+    Annotated
+}
+
+internal struct NullabilityInfo {
+    prop Annotation NullableAnnotation -> NullableAnnotation.None
+}
+
+internal struct TypeInfo {
+    prop Nullability NullabilityInfo -> default(NullabilityInfo)
+}
+
+internal open class ITypeSymbol {
+    prop NullableAnnotation NullableAnnotation -> NullableAnnotation.None
+    func WithNullableAnnotation(annotation NullableAnnotation) ITypeSymbol -> this
+}
+
+internal class IArrayTypeSymbol : ITypeSymbol {
+    prop ElementNullableAnnotation NullableAnnotation -> NullableAnnotation.None
+}
+
+// ---8<--- cs2gs:next-compilation-unit ---
+package GSharp.Core.CodeAnalysis.Symbols
+
+internal enum ClrNullabilityState {
+    Oblivious,
+    NotAnnotated,
+    Annotated
+}
+
+// ---8<--- cs2gs:next-compilation-unit ---
+package Cs2Gs.Translator
+
+import System
+
+@AttributeUsage(AttributeTargets.Property | AttributeTargets.Method | AttributeTargets.Constructor, Inherited: false)
+internal class NullabilityImportAdapterMemberAttribute : Attribute {
+    init(reason string) {
+        Reason = reason
+    }
+    prop Reason string { get; }
+}
+
+// ---8<--- cs2gs:next-compilation-unit ---
+`
+
+    @Fact
+    func ReportsNullableAnnotationAndClrNullabilityStateOutsideAdapter() Task {
+        let source = Preamble + `package Cs2Gs.Translator
+
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+internal class TranslatorConsumer {
+    private func Box[T](value T) T -> value
+
+    internal func CheckType(t ITypeSymbol, arr IArrayTypeSymbol, info TypeInfo) bool {
+        let a = [|t.NullableAnnotation|] == [|NullableAnnotation.Annotated|]
+        let b = [|arr.ElementNullableAnnotation|] == [|NullableAnnotation.None|]
+        let c = [|info.Nullability.Annotation|] == [|NullableAnnotation.NotAnnotated|]
+        let d = [|t.WithNullableAnnotation([|NullableAnnotation.Annotated|])|]
+        let e = [|ClrNullabilityState.Oblivious|]
+        let _ = [|Box[NullableAnnotation]([|default(NullableAnnotation)|])|]
+        let _ = [|typeof(ClrNullabilityState)|]
+        let f = switch [|t.NullableAnnotation|] {
+            case [|NullableAnnotation.Annotated|]: 1
+            default: 0
+        }
+        return a || b || c || d != nil || e == [|ClrNullabilityState.Oblivious|] || f == 1
+    }
+}
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(
+            NullabilityImportAdapterAnalyzer(),
+            source,
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009"
+        )
+    }
+
+    @Fact
+    func ReportsUnmarkedMemberInsideAdapterAndMarkedMemberOutsideAdapter() Task {
+        let source = Preamble + `package Cs2Gs.Translator
+
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+internal shared class NullabilityImportAdapter {
+    internal func UnmarkedHelper(t ITypeSymbol) bool ->
+        [|t.NullableAnnotation|] == [|NullableAnnotation.Annotated|]
+}
+
+internal class RogueConsumer {
+    @NullabilityImportAdapterMember("Not allowed outside NullabilityImportAdapter")
+    internal func Bypass(t ITypeSymbol) bool ->
+        [|t.NullableAnnotation|] == [|NullableAnnotation.None|]
+}
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(
+            NullabilityImportAdapterAnalyzer(),
+            source,
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009"
+        )
+    }
+
+    @Fact
+    func ReportsForbiddenSignatureTypesOutsideAdapter() Task {
+        let source = Preamble + `package Cs2Gs.Translator
+
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+internal class BadSignatures {
+    [|internal func TakeAnnotation(a NullableAnnotation) bool -> true|]
+    [|internal func ReturnState() ClrNullabilityState -> [|ClrNullabilityState.Oblivious|]|]
+}
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(
+            NullabilityImportAdapterAnalyzer(),
+            source,
+            "GSA0009",
+            "GSA0009",
+            "GSA0009"
+        )
+    }
+
+    @Fact
+    func ExemptsMarkedAdapterMembersAndIgnoresOtherNamespaces() Task {
+        let source = Preamble + `package Cs2Gs.Translator
+
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+internal shared class NullabilityImportAdapter {
+    @NullabilityImportAdapterMember("Adapter predicate")
+    internal func IsDeclaredNullable(t ITypeSymbol) bool ->
+        Classify(t.NullableAnnotation) == ClrNullabilityState.Annotated
+
+    @NullabilityImportAdapterMember("Adapter flow predicate")
+    internal func IsFlowNullable(info TypeInfo) bool ->
+        Classify(info.Nullability.Annotation) == ClrNullabilityState.Annotated
+
+    @NullabilityImportAdapterMember("Adapter element predicate")
+    internal func IsElementDeclaredOblivious(arr IArrayTypeSymbol) bool ->
+        Classify(arr.ElementNullableAnnotation) == ClrNullabilityState.Oblivious
+
+    @NullabilityImportAdapterMember("Adapter mutator")
+    internal func WithDeclaredNullable(t ITypeSymbol) ITypeSymbol ->
+        t.WithNullableAnnotation(NullableAnnotation.Annotated)
+
+    @NullabilityImportAdapterMember("Adapter classifier")
+    private func Classify(annotation NullableAnnotation) ClrNullabilityState -> switch annotation {
+        case NullableAnnotation.Annotated: ClrNullabilityState.Annotated
+        case NullableAnnotation.NotAnnotated: ClrNullabilityState.NotAnnotated
+        default: ClrNullabilityState.Oblivious
+    }
+}
+
+// ---8<--- cs2gs:next-compilation-unit ---
+package Other.Tool
+
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+internal class NonTranslator {
+    func Check(t ITypeSymbol) bool ->
+        t.NullableAnnotation == NullableAnnotation.Annotated &&
+            ClrNullabilityState.Oblivious != ClrNullabilityState.Annotated
+}
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(NullabilityImportAdapterAnalyzer(), source)
+    }
+}

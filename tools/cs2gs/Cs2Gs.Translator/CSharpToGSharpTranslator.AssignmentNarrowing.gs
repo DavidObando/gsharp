@@ -36,9 +36,7 @@ partial class CSharpToGSharpTranslator {
                 return false
             }
             if type.IsReferenceType != true ||
-                (
-                type.NullableAnnotation != NullableAnnotation.Annotated && !this.IsTranslatorWidenedDeclaration(symbol)
-            ) {
+                (!NullabilityImportAdapter.IsDeclaredNullable(type) && !this.IsTranslatorWidenedDeclaration(symbol)) {
                 return false
             }
             // Share completed queries only within one analysis pass. Emission state can change before the next pass.
@@ -1520,9 +1518,7 @@ partial class CSharpToGSharpTranslator {
             let target = this.context.GetSymbolInfo(assignment.Left).Symbol
             let type = this.GetAssignmentTargetType(assignment.Left, target)
             // gsc target-types bare conditionals and switches, but binds parenthesized values without the assignment target.
-            return type?.NullableAnnotation == NullableAnnotation.Annotated || this.IsTranslatorWidenedDeclaration(
-                target
-            ) ||
+            return NullabilityImportAdapter.IsDeclaredNullable(type) || this.IsTranslatorWidenedDeclaration(target) ||
                 this.PatternLocalUsesNullableStorage(assignment.Left)
         }
 

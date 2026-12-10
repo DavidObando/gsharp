@@ -1417,6 +1417,64 @@ something the plan left open:
   `InternalAnalyzers` (today only `Cs2Gs.Tests` has one). Verify with the full
   self-migration gate.
 
+#### Phase 5 implementation note
+
+- **The census.** `GSA0009` (`NullabilityImportAdapterAnalyzer.gs` in
+  `src/Analyzers/InternalAnalyzers`, wired into `Cs2Gs.Translator.gsproj` via
+  `OutputItemType="GsharpCodeAnalyzer"`) reported **1,138** direct
+  `NullableAnnotation` sites across **21** files in `tools/cs2gs/Cs2Gs.Translator`
+  (511 enum references, 479 property reads across `NullableAnnotation`,
+  `ElementNullableAnnotation`, `TypeInfo.Nullability.Annotation`,
+  `TypeArgumentNullableAnnotations`, `ConstraintNullableAnnotations`, and
+  `ReferenceTypeConstraintNullableAnnotation`, 146 `WithNullableAnnotation`
+  calls, 1 generic type argument, and 1 parameter). Every site (plus all
+  `TypeInfo.Nullability.FlowState` reads) was migrated onto
+  `NullabilityImportAdapter`, leaving **zero** GSA0009 diagnostics, **zero**
+  suppressions, and **zero** path filters or unfinished-file allowlists in
+  `Cs2Gs.Translator`.
+- **The adapter surface.** `NullabilityImportAdapter` (`Cs2Gs.Translator`)
+  consumes `NullabilityImportRule`, `ClrNullabilityState`, `TypeArgumentKind`,
+  and `ImportedReferenceNullability` through Phase 1's `InternalsVisibleTo`
+  grant without changing `Core.gsproj`. No non-private member exposes raw
+  `ClrNullabilityState` or `Microsoft.CodeAnalysis.NullableAnnotation`. All
+  **35** `[NullabilityImportAdapterMember(reason)]` members are pinned by
+  `Adr0193NullabilityImportAdapterMembersTests` and covered by
+  `Adr0193NullabilityImportAdapterTests`:
+  - *Spelling operations:* `ApplyToDeclaration(GTypeReference, ITypeSymbol)`
+    (delegating concrete positions to `NullabilityImportRule.DecideConcrete` and
+    unknown-kind type parameters to `DecideOpenSlot` per ADR-0224),
+    `ApplyToOpenSlot(GTypeReference, ITypeParameterSymbol, ITypeSymbol)`
+    (delegating to `NullabilityImportRule.DecideOpenSlot`, preserving existing
+    `IsNullable` on `Unchanged`).
+  - *Type/array/flow predicates:* `IsDeclaredOblivious`, `IsDeclaredNullable`,
+    `IsDeclaredNonNull`, `HasSameDeclaredNullability`,
+    `IsElementDeclaredOblivious`, `IsElementDeclaredNullable`,
+    `IsElementDeclaredNonNull`, `IsFlowNullable`, `IsFlowNonNull`,
+    `IsFlowMaybeNull`, `HasFlowState`.
+  - *Symbol/generic/constraint predicates:* `IsLocalDeclaredNullable`,
+    `IsParameterDeclaredNullable`, `IsMethodTypeArgumentDeclaredNullable`,
+    `IsConstraintTypeDeclaredNullable`,
+    `IsReferenceTypeConstraintDeclaredNullable`,
+    `IsReferenceTypeConstraintDeclaredNonNull`.
+  - *Roslyn symbol transformers and builders:* `WithDeclaredNullable`,
+    `WithDeclaredNonNull`, `WithDeclaredOblivious`, `WithAnnotationFrom`,
+    `GetEffectiveMethodTypeArgument`, `GetEffectiveTypeArgument`,
+    `GetEffectiveTupleElementType`, `CreateArrayTypeSymbol`,
+    `CreateArrayTypeSymbolWithNullableElement`,
+    `CreateArrayTypeSymbolPreservingElementNullability`,
+    `ConstructWithArgumentNullability`,
+    `ConstructMethodWithArgumentNullability`,
+    `ConstructPreservingTypeArgumentNullability`, `CreateTupleTypeSymbol`,
+    `FormatDeclaredNullability`, and the private classifier
+    `Classify(NullableAnnotation)`.
+- **Per-member enforcement.** `GSA0009` exempts only members on
+  `Cs2Gs.Translator.NullabilityImportAdapter` carrying
+  `[NullabilityImportAdapterMember]`; unmarked members on the adapter and
+  marked members on any other type are still flagged. Omitted optional
+  parameters synthesized by the binder as `BoundDefaultExpression` (such as
+  Roslyn's `CreateTupleTypeSymbol` optional annotations array) are ignored by
+  requiring explicit `DefaultExpressionSyntax`.
+
 ## Consequences
 
 ### Positive

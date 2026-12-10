@@ -1354,7 +1354,7 @@ partial class CSharpToGSharpTranslator {
             let paramsArguments = arguments.Skip(consumedSyntaxArguments).ToList()
             // Same-run source contracts also govern callers bound through emitted reference assemblies.
             let widenPackedElement = rawParamsElementType.IsReferenceType &&
-                rawParamsElementType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                !NullabilityImportAdapter.IsDeclaredNullable(rawParamsElementType) &&
                 (
                 this.ObliviousParamsElementIsPromoted(paramsCollectionArg.Parameter!!) || paramsArguments.Any(
                     (a ArgumentSyntax) -> this.SinkInfersTypeFromValue(paramsCollectionArg.Parameter, a.Expression) &&
@@ -1362,7 +1362,7 @@ partial class CSharpToGSharpTranslator {
                 )
             )
             let paramsElementType = if widenPackedElement {
-                rawParamsElementType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+                NullabilityImportAdapter.WithDeclaredNullable(rawParamsElementType)
             } else {
                 rawParamsElementType
             }
@@ -1741,7 +1741,7 @@ partial class CSharpToGSharpTranslator {
                     )
                     let nonNullableValueType = parameter.Type.IsValueType &&
                         parameter.Type.OriginalDefinition?.SpecialType != SpecialType.System_Nullable_T &&
-                        parameter.Type.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                        !NullabilityImportAdapter.IsDeclaredNullable(parameter.Type)
                     if legitimateNull &&
                         (
                         nonNullableValueType ||
@@ -1854,9 +1854,7 @@ partial class CSharpToGSharpTranslator {
             }
             return storageType != nil &&
                 (
-                storageType.NullableAnnotation == NullableAnnotation.Annotated || this.IsTranslatorWidenedDeclaration(
-                    symbol
-                )
+                NullabilityImportAdapter.IsDeclaredNullable(storageType) || this.IsTranslatorWidenedDeclaration(symbol)
             )
         }
 
@@ -1877,20 +1875,18 @@ partial class CSharpToGSharpTranslator {
                 storageType != nil &&
                 storageType.IsReferenceType &&
                 (
-                storageType.NullableAnnotation == NullableAnnotation.Annotated || this.IsTranslatorWidenedDeclaration(
-                    symbol
-                )
+                NullabilityImportAdapter.IsDeclaredNullable(storageType) || this.IsTranslatorWidenedDeclaration(symbol)
             ) &&
                 boundParameter != nil &&
                 !boundParameter.ContainingSymbol.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
                 boundParameter.Type.IsReferenceType &&
-                boundParameter.Type.NullableAnnotation == NullableAnnotation.NotAnnotated &&
+                NullabilityImportAdapter.IsDeclaredNonNull(boundParameter.Type) &&
                 // GS0612 also reports nested differences, which the top-level flow state does not prove away.
             SymbolEqualityComparer.IncludeNullability.Equals(
-                storageType.WithNullableAnnotation(NullableAnnotation.NotAnnotated),
+                NullabilityImportAdapter.WithDeclaredNonNull(storageType),
                 boundParameter.Type
             ) &&
-                this.context.GetTypeInfo(operand).Nullability.FlowState == NullableFlowState.NotNull &&
+                NullabilityImportAdapter.IsFlowNonNull(this.context.GetTypeInfo(operand)) &&
                 !this.GSharpExpressionIsStaticallyNonNull(operand)
         }
 
@@ -2343,9 +2339,7 @@ partial class CSharpToGSharpTranslator {
                     cast[GExpression](
                         DefaultValueExpression(
                             this.typeMapper.Map(
-                                targetType.WithNullableAnnotation(
-                                    Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
-                                ),
+                                NullabilityImportAdapter.WithDeclaredNonNull(targetType),
                                 this.context,
                                 argument.Expression.GetLocation()
                             )
@@ -2772,7 +2766,7 @@ partial class CSharpToGSharpTranslator {
                     ) {
                         continue
                     }
-                    if observedProjection.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                    if NullabilityImportAdapter.IsDeclaredNullable(observedProjection) &&
                         NullableTypeArgumentViolatesTranslatedConstraints(typeParameter) {
                         this.context.ReportUnsupported(
                             argument,
@@ -2862,7 +2856,7 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     continue
                 }
-                if observedProjection.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
+                if NullabilityImportAdapter.IsDeclaredNullable(observedProjection) &&
                     NullableTypeArgumentViolatesTranslatedConstraints(typeParameter) {
                     this.context.ReportUnsupported(
                         argument,
@@ -3565,7 +3559,7 @@ partial class CSharpToGSharpTranslator {
                 return this.CoerceOperandTo(value, parameterType, location)
             }
             let mappedType GTypeReference? = this.typeMapper.Map(
-                parameterType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
+                NullabilityImportAdapter.WithDeclaredNonNull(parameterType),
                 this.context,
                 location
             )
@@ -5141,8 +5135,8 @@ partial class CSharpToGSharpTranslator {
                             effectiveProjectedArgument
                         )
                     ) {
-                        effectiveProjectedArgument = effectiveProjectedArgument!!.WithNullableAnnotation(
-                            Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                        effectiveProjectedArgument = NullabilityImportAdapter.WithDeclaredNullable(
+                            effectiveProjectedArgument!!
                         )
                     }
                     if apply && observedArguments.HasValue(i) && !SymbolEqualityComparer.IncludeNullability.Equals(
@@ -5177,12 +5171,8 @@ partial class CSharpToGSharpTranslator {
                     if SymbolEqualityComparer.IncludeNullability.Equals(typeArguments[i], effectiveProjectedArgument) {
                         continue
                     }
-                    if !apply &&
-                        typeArguments[i].NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                        effectiveProjectedArgument!!.NullableAnnotation != Microsoft
-                        .CodeAnalysis
-                        .NullableAnnotation
-                        .Annotated &&
+                    if !apply && NullabilityImportAdapter.IsDeclaredNullable(typeArguments[i]) &&
+                        !NullabilityImportAdapter.IsDeclaredNullable(effectiveProjectedArgument!!) &&
                         ProjectionTypeFitsDestination(effectiveProjectedArgument, typeArguments[i]) {
                         let singleReplacement = Dictionary[ITypeParameterSymbol, ITypeSymbol](
                             SymbolEqualityComparer.Default
@@ -5203,10 +5193,7 @@ partial class CSharpToGSharpTranslator {
                     if !apply {
                         continue
                     }
-                    if effectiveProjectedArgument!!.NullableAnnotation == Microsoft
-                        .CodeAnalysis
-                        .NullableAnnotation
-                        .Annotated &&
+                    if NullabilityImportAdapter.IsDeclaredNullable(effectiveProjectedArgument!!) &&
                         NullableTypeArgumentViolatesTranslatedConstraints(typeParameters[i]) {
                         blockedParameter ??= typeParameters[i]
                         continue
@@ -5849,7 +5836,7 @@ partial class CSharpToGSharpTranslator {
                     return true
                 }
                 if SymbolEqualityComparer.IncludeNullability.Equals(outLocal.Type, projectedParameterType) &&
-                    outLocal.Type.NullableAnnotation == projectedParameterType.NullableAnnotation {
+                    NullabilityImportAdapter.HasSameDeclaredNullability(outLocal.Type, projectedParameterType) {
                     return true
                 }
                 let scope_ = this.state.CurrentBodyScope ??
@@ -5912,7 +5899,7 @@ partial class CSharpToGSharpTranslator {
             }
             let storageType ITypeSymbol? = this.GetManagedReferenceArrayProjectedArgumentType(expression)
             return SymbolEqualityComparer.IncludeNullability.Equals(storageType, projectedParameterType) &&
-                storageType?.NullableAnnotation == projectedParameterType.NullableAnnotation
+                NullabilityImportAdapter.HasSameDeclaredNullability(storageType, projectedParameterType)
         }
 
         private func ObjectCreationCanProjectContainingType(creation BaseObjectCreationExpressionSyntax) bool {
@@ -6188,8 +6175,9 @@ partial class CSharpToGSharpTranslator {
                     this.typeMapper.Map(projectedType, this.context, canonicalLocation)
                 )
                 if string.Equals(mappedDestination, mappedProjected, StringComparison.Ordinal) {
-                    let canonicalEffectiveType = projectedType.WithNullableAnnotation(
-                        destinationType.NullableAnnotation
+                    let canonicalEffectiveType = NullabilityImportAdapter.WithAnnotationFrom(
+                        projectedType,
+                        destinationType
                     )
                     if sink is ILocalSymbol canonicalLocal {
                         this
@@ -6222,7 +6210,7 @@ partial class CSharpToGSharpTranslator {
             ) {
                 return destinationType
             }
-            let effectiveType = projectedArray.WithNullableAnnotation(destinationArray.NullableAnnotation)
+            let effectiveType = NullabilityImportAdapter.WithAnnotationFrom(projectedArray, destinationArray)
             if sink is ILocalSymbol local {
                 this.state.ManagedReferenceArrayNullable.ManagedReferenceArrayProjectedLocalType[local] = effectiveType
             }
@@ -6263,7 +6251,7 @@ partial class CSharpToGSharpTranslator {
             }
             // The declaration omits an equal explicit type and lets G# infer
             // the projected initializer shape; validate its later consumers.
-            let effectiveType = projectedArray.WithNullableAnnotation(destinationArray.NullableAnnotation)
+            let effectiveType = NullabilityImportAdapter.WithAnnotationFrom(projectedArray, destinationArray)
             return if this.InferredLocalAssignmentsMatch(local, value, effectiveType) {
                 effectiveType
             } else {
@@ -6603,7 +6591,7 @@ partial class CSharpToGSharpTranslator {
                                 this.context.SiblingCompilations,
                                 creation
                             ) {
-                                sinkType!!.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+                                NullabilityImportAdapter.WithDeclaredNullable(sinkType!!)
                             } else {
                                 sinkType
                             }
@@ -6619,7 +6607,7 @@ partial class CSharpToGSharpTranslator {
                     targetPath,
                     this.context.SiblingCompilations
                 ) {
-                    sinkType!!.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+                    NullabilityImportAdapter.WithDeclaredNullable(sinkType!!)
                 } else {
                     sinkType
                 }
@@ -6683,12 +6671,11 @@ partial class CSharpToGSharpTranslator {
                     if suppressedType == nil {
                         return false
                     }
-                    let effectiveSuppressedType ITypeSymbol = if suppressedType.NullableAnnotation == Microsoft
-                        .CodeAnalysis
-                        .NullableAnnotation
-                        .NotAnnotated &&
-                        projectedType!!.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
-                        suppressedType.WithNullableAnnotation(projectedType!!.NullableAnnotation)
+                    let effectiveSuppressedType ITypeSymbol = if NullabilityImportAdapter.IsDeclaredNonNull(
+                        suppressedType
+                    ) &&
+                        !NullabilityImportAdapter.IsDeclaredNullable(projectedType!!) {
+                        NullabilityImportAdapter.WithAnnotationFrom(suppressedType, projectedType!!)
                     } else {
                         suppressedType
                     }
@@ -6835,7 +6822,7 @@ partial class CSharpToGSharpTranslator {
                     argument
                 )
             ) {
-                type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+                NullabilityImportAdapter.WithDeclaredNullable(type)
             } else {
                 type
             }
@@ -7400,8 +7387,8 @@ partial class CSharpToGSharpTranslator {
                                 effectiveProjectedArgument
                             )
                         ) {
-                            effectiveProjectedArgument = effectiveProjectedArgument!!.WithNullableAnnotation(
-                                Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                            effectiveProjectedArgument = NullabilityImportAdapter.WithDeclaredNullable(
+                                effectiveProjectedArgument!!
                             )
                         }
                         if !this.ApplyProjectedNullabilityToOpenType(
@@ -7447,10 +7434,7 @@ partial class CSharpToGSharpTranslator {
                         ) {
                             continue
                         }
-                        if effectiveProjectedArgument!!.NullableAnnotation == Microsoft
-                            .CodeAnalysis
-                            .NullableAnnotation
-                            .Annotated &&
+                        if NullabilityImportAdapter.IsDeclaredNullable(effectiveProjectedArgument!!) &&
                             NullableTypeArgumentViolatesTranslatedConstraints(containingTypeParameters[i]) {
                             blockedParameter ??= containingTypeParameters[i]
                             continue
@@ -8433,8 +8417,8 @@ partial class CSharpToGSharpTranslator {
                 suppression.Operand == directParent {
                 return this.ProjectedValueFitsConsumerDestination(
                     suppression,
-                    originalType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
-                    projectedType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated)
+                    NullabilityImportAdapter.WithDeclaredNonNull(originalType),
+                    NullabilityImportAdapter.WithDeclaredNonNull(projectedType)
                 )
             }
             if directParent!!.Parent is Microsoft.CodeAnalysis.CSharp.Syntax.AwaitExpressionSyntax outerAwait &&
@@ -8569,14 +8553,14 @@ partial class CSharpToGSharpTranslator {
                     this.context.GetTypeInfo(otherArm).Type ??
                     this.context.GetTypeInfo(otherArm).ConvertedType
                 let projectedCoalesceType ITypeSymbol = if coalesce.Left == directParent && effectiveOther != nil {
-                    projectedType.WithNullableAnnotation(effectiveOther.NullableAnnotation)
+                    NullabilityImportAdapter.WithAnnotationFrom(projectedType, effectiveOther)
                 } else {
                     projectedType
                 }
                 if effectiveOther != nil && !this.CompositeArmFitsProjectedDestination(
                     otherArm,
                     effectiveOther,
-                    projectedCoalesceType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+                    NullabilityImportAdapter.WithDeclaredNullable(projectedCoalesceType)
                 ) {
                     return false
                 }
@@ -8600,8 +8584,8 @@ partial class CSharpToGSharpTranslator {
                 let originalConditionalType ITypeSymbol? = this.context.GetTypeInfo(outerConditionalExpr).Type ??
                     originalType
                 let projectedConditionalType ITypeSymbol = if effectiveOther != nil &&
-                    effectiveOther.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
-                    projectedType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+                    NullabilityImportAdapter.IsDeclaredNullable(effectiveOther) {
+                    NullabilityImportAdapter.WithDeclaredNullable(projectedType)
                 } else {
                     projectedType
                 }
@@ -8635,11 +8619,8 @@ partial class CSharpToGSharpTranslator {
                     ) ??
                         this.context.GetTypeInfo(arm.Expression).Type ??
                         this.context.GetTypeInfo(arm.Expression).ConvertedType
-                    if effectiveArm != nil &&
-                        effectiveArm.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
-                        projectedSwitchType = projectedSwitchType.WithNullableAnnotation(
-                            Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                        )
+                    if effectiveArm != nil && NullabilityImportAdapter.IsDeclaredNullable(effectiveArm) {
+                        projectedSwitchType = NullabilityImportAdapter.WithDeclaredNullable(projectedSwitchType)
                     }
                     if effectiveArm != nil && !this.CompositeArmFitsProjectedDestination(
                         arm.Expression,
@@ -9333,10 +9314,7 @@ partial class CSharpToGSharpTranslator {
                             ) {
                                 if hasExplicitTypeArgs ||
                                     (
-                                    inferredTypeArg.NullableAnnotation == Microsoft
-                                        .CodeAnalysis
-                                        .NullableAnnotation
-                                        .Annotated &&
+                                    NullabilityImportAdapter.IsDeclaredNullable(inferredTypeArg) &&
                                         NullableTypeArgumentViolatesTranslatedConstraints(
                                         openExtension.TypeParameters[i]
                                     )
@@ -9903,7 +9881,7 @@ partial class CSharpToGSharpTranslator {
                 Microsoft.CodeAnalysis.CSharp.SyntaxKind.DefaultLiteralExpression
             ) ||
                 valueExpression is Microsoft.CodeAnalysis.CSharp.Syntax.DefaultExpressionSyntax {
-                return projectedTargetType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated ||
+                return NullabilityImportAdapter.IsDeclaredNullable(projectedTargetType) ||
                     !CSharpTypeMapper.IsRecognizedManagedReferenceConsumerType(
                     projectedTargetType,
                     this.context.Compilation
@@ -9931,7 +9909,7 @@ partial class CSharpToGSharpTranslator {
                     valueExpression
                 )
             ) {
-                argumentType = argumentType.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+                argumentType = NullabilityImportAdapter.WithDeclaredNullable(argumentType)
             }
             if argumentType == nil || this.ProjectionTypeFitsCompositeDestination(argumentType, projectedTargetType) {
                 return true
@@ -10012,10 +9990,7 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             let immutableArguments = arguments.ToImmutableArray()
-            return definition.Construct(
-                immutableArguments,
-                immutableArguments.Select((argument ITypeSymbol) -> argument.NullableAnnotation).ToImmutableArray()
-            )
+            return NullabilityImportAdapter.ConstructWithArgumentNullability(definition, immutableArguments)
         }
 
         private func SubstituteTypeParameters(
@@ -10024,8 +9999,8 @@ partial class CSharpToGSharpTranslator {
         ) ITypeSymbol {
             if type is ITypeParameterSymbol parameter {
                 if typeParameterMap.TryGetValue(parameter.OriginalDefinition, out var replacement) {
-                    return if type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
-                        replacement.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.Annotated)
+                    return if NullabilityImportAdapter.IsDeclaredNullable(type) {
+                        NullabilityImportAdapter.WithDeclaredNullable(replacement)
                     } else {
                         replacement
                     }
@@ -10034,36 +10009,33 @@ partial class CSharpToGSharpTranslator {
             }
             if type is IArrayTypeSymbol array {
                 let element = this.SubstituteTypeParameters(array.ElementType, typeParameterMap)
-                return this
-                    .context
-                    .Compilation
-                    .CreateArrayTypeSymbol(element, array.Rank, element.NullableAnnotation)
-                    .WithNullableAnnotation(array.NullableAnnotation)
+                return NullabilityImportAdapter.WithAnnotationFrom(
+                    NullabilityImportAdapter.CreateArrayTypeSymbol(this.context.Compilation, element, array.Rank),
+                    array
+                )
             }
             if type is INamedTypeSymbol{IsTupleType: true} tuple {
                 let elements = tuple
                     .TupleElements
                     .Select((element IFieldSymbol) -> this.SubstituteTypeParameters(element.Type, typeParameterMap))
                     .ToImmutableArray()
-                return this
-                    .context
-                    .Compilation
-                    .CreateTupleTypeSymbol(
-                    elements,
+                return NullabilityImportAdapter.WithAnnotationFrom(
+                    NullabilityImportAdapter.CreateTupleTypeSymbol(
+                        this.context.Compilation,
+                        elements,
+                        tuple
+                            .TupleElements
+                            .Select(
+                            (element IFieldSymbol) -> if element.IsImplicitlyDeclared {
+                                default(string?)
+                            } else {
+                                element.Name
+                            }
+                        )
+                            .ToImmutableArray()
+                    ),
                     tuple
-                        .TupleElements
-                        .Select(
-                        (element IFieldSymbol) -> if element.IsImplicitlyDeclared {
-                            default(string?)
-                        } else {
-                            element.Name
-                        }
-                    )
-                        .ToImmutableArray(),
-                    default(ImmutableArray[Location?]),
-                    elements.Select((element ITypeSymbol) -> element.NullableAnnotation).ToImmutableArray()
                 )
-                    .WithNullableAnnotation(tuple.NullableAnnotation)
             }
             if type is INamedTypeSymbol named && (named.Arity > 0 || named.ContainingType != nil) {
                 var definition = named.ConstructedFrom
@@ -10080,17 +10052,16 @@ partial class CSharpToGSharpTranslator {
                         definition
                 }
                 if named.Arity == 0 {
-                    return definition.WithNullableAnnotation(named.NullableAnnotation)
+                    return NullabilityImportAdapter.WithAnnotationFrom(definition, named)
                 }
                 let arguments = named
                     .TypeArguments
                     .Select((argument ITypeSymbol) -> this.SubstituteTypeParameters(argument, typeParameterMap))
                     .ToImmutableArray()
-                return definition.Construct(
-                    arguments,
-                    arguments.Select((argument ITypeSymbol) -> argument.NullableAnnotation).ToImmutableArray()
+                return NullabilityImportAdapter.WithAnnotationFrom(
+                    NullabilityImportAdapter.ConstructWithArgumentNullability(definition, arguments),
+                    named
                 )
-                    .WithNullableAnnotation(named.NullableAnnotation)
             }
             return type
         }
@@ -10108,7 +10079,7 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     return false
                 }
-                applied = openType.WithNullableAnnotation(projectedClosedType.NullableAnnotation)
+                applied = NullabilityImportAdapter.WithAnnotationFrom(openType, projectedClosedType)
                 return true
             }
             if openType is IArrayTypeSymbol openArray &&
@@ -10121,11 +10092,14 @@ partial class CSharpToGSharpTranslator {
                 ) {
                     return false
                 }
-                applied = this
-                    .context
-                    .Compilation
-                    .CreateArrayTypeSymbol(projectedElement!!, openArray.Rank, projectedElement!!.NullableAnnotation)
-                    .WithNullableAnnotation(closedArray.NullableAnnotation)
+                applied = NullabilityImportAdapter.WithAnnotationFrom(
+                    NullabilityImportAdapter.CreateArrayTypeSymbol(
+                        this.context.Compilation,
+                        projectedElement!!,
+                        openArray.Rank
+                    ),
+                    closedArray
+                )
                 return true
             }
             if openType is INamedTypeSymbol{IsTupleType: true} openTuple &&
@@ -10143,32 +10117,30 @@ partial class CSharpToGSharpTranslator {
                     elements.Add(projectedElement!!)
                 }
                 let immutableElements = elements.ToImmutableArray()
-                applied = this
-                    .context
-                    .Compilation
-                    .CreateTupleTypeSymbol(
-                    immutableElements,
-                    openTuple
-                        .TupleElements
-                        .Select(
-                        (element IFieldSymbol) -> if element.IsImplicitlyDeclared {
-                            default(string?)
-                        } else {
-                            element.Name
-                        }
-                    )
-                        .ToImmutableArray(),
-                    default(ImmutableArray[Location?]),
-                    immutableElements.Select((element ITypeSymbol) -> element.NullableAnnotation).ToImmutableArray()
+                applied = NullabilityImportAdapter.WithAnnotationFrom(
+                    NullabilityImportAdapter.CreateTupleTypeSymbol(
+                        this.context.Compilation,
+                        immutableElements,
+                        openTuple
+                            .TupleElements
+                            .Select(
+                            (element IFieldSymbol) -> if element.IsImplicitlyDeclared {
+                                default(string?)
+                            } else {
+                                element.Name
+                            }
+                        )
+                            .ToImmutableArray()
+                    ),
+                    closedTuple
                 )
-                    .WithNullableAnnotation(closedTuple.NullableAnnotation)
                 return true
             }
             if openType is INamedTypeSymbol openNamed &&
                 projectedClosedType is INamedTypeSymbol closedNamed &&
                 SameTypeDefinition(openNamed, closedNamed) {
                 if CSharpTypeMapper.IsRecognizedManagedReferenceConsumerType(openNamed, this.context.Compilation) {
-                    applied = openNamed.WithNullableAnnotation(closedNamed.NullableAnnotation)
+                    applied = NullabilityImportAdapter.WithAnnotationFrom(openNamed, closedNamed)
                     return true
                 }
                 var definition = openNamed.ConstructedFrom
@@ -10186,7 +10158,7 @@ partial class CSharpToGSharpTranslator {
                         definition
                 }
                 if openNamed.Arity == 0 {
-                    applied = definition.WithNullableAnnotation(closedNamed.NullableAnnotation)
+                    applied = NullabilityImportAdapter.WithAnnotationFrom(definition, closedNamed)
                     return true
                 }
                 if openNamed.TypeArguments.Length != closedNamed.TypeArguments.Length {
@@ -10204,15 +10176,14 @@ partial class CSharpToGSharpTranslator {
                     arguments.Add(projectedArgument!!)
                 }
                 let immutableArguments = arguments.ToImmutableArray()
-                applied = definition.Construct(
-                    immutableArguments,
-                    immutableArguments.Select((argument ITypeSymbol) -> argument.NullableAnnotation).ToImmutableArray()
+                applied = NullabilityImportAdapter.WithAnnotationFrom(
+                    NullabilityImportAdapter.ConstructWithArgumentNullability(definition, immutableArguments),
+                    closedNamed
                 )
-                    .WithNullableAnnotation(closedNamed.NullableAnnotation)
                 return true
             }
             if SymbolEqualityComparer.Default.Equals(openType, projectedClosedType) {
-                applied = openType.WithNullableAnnotation(projectedClosedType.NullableAnnotation)
+                applied = NullabilityImportAdapter.WithAnnotationFrom(openType, projectedClosedType)
                 return true
             }
             return false
@@ -10254,53 +10225,47 @@ partial class CSharpToGSharpTranslator {
         private func SubstituteBaseTypeInType(type ITypeSymbol, projectedBase INamedTypeSymbol) ITypeSymbol {
             if type is IArrayTypeSymbol array {
                 let element = this.SubstituteBaseTypeInType(array.ElementType, projectedBase)
-                return this
-                    .context
-                    .Compilation
-                    .CreateArrayTypeSymbol(element, array.Rank, element.NullableAnnotation)
-                    .WithNullableAnnotation(array.NullableAnnotation)
+                return NullabilityImportAdapter.WithAnnotationFrom(
+                    NullabilityImportAdapter.CreateArrayTypeSymbol(this.context.Compilation, element, array.Rank),
+                    array
+                )
             }
             if type is INamedTypeSymbol{IsTupleType: true} tuple {
                 let elements = tuple
                     .TupleElements
                     .Select((element IFieldSymbol) -> this.SubstituteBaseTypeInType(element.Type, projectedBase))
                     .ToImmutableArray()
-                return this
-                    .context
-                    .Compilation
-                    .CreateTupleTypeSymbol(
-                    elements,
+                return NullabilityImportAdapter.WithAnnotationFrom(
+                    NullabilityImportAdapter.CreateTupleTypeSymbol(
+                        this.context.Compilation,
+                        elements,
+                        tuple
+                            .TupleElements
+                            .Select(
+                            (element IFieldSymbol) -> if element.IsImplicitlyDeclared {
+                                default(string?)
+                            } else {
+                                element.Name
+                            }
+                        )
+                            .ToImmutableArray()
+                    ),
                     tuple
-                        .TupleElements
-                        .Select(
-                        (element IFieldSymbol) -> if element.IsImplicitlyDeclared {
-                            default(string?)
-                        } else {
-                            element.Name
-                        }
-                    )
-                        .ToImmutableArray(),
-                    default(ImmutableArray[Location?]),
-                    elements.Select((element ITypeSymbol) -> element.NullableAnnotation).ToImmutableArray()
                 )
-                    .WithNullableAnnotation(tuple.NullableAnnotation)
             }
             if type is INamedTypeSymbol named {
                 if SameTypeDefinition(named, projectedBase) {
-                    return projectedBase.WithNullableAnnotation(named.NullableAnnotation)
+                    return NullabilityImportAdapter.WithAnnotationFrom(projectedBase, named)
                 }
                 if named.Arity > 0 {
                     let arguments = named
                         .TypeArguments
                         .Select((argument ITypeSymbol) -> this.SubstituteBaseTypeInType(argument, projectedBase))
                         .ToImmutableArray()
-                    return named
-                        .ConstructedFrom
-                        .Construct(
-                        arguments,
-                        arguments.Select((argument ITypeSymbol) -> argument.NullableAnnotation).ToImmutableArray()
+                    return NullabilityImportAdapter.WithAnnotationFrom(
+                        NullabilityImportAdapter.ConstructWithArgumentNullability(named.ConstructedFrom, arguments),
+                        named
                     )
-                        .WithNullableAnnotation(named.NullableAnnotation)
                 }
             }
             return type
@@ -10586,7 +10551,11 @@ partial class CSharpToGSharpTranslator {
                         return ValidatePatternLocal(
                             local,
                             local.Type,
-                            declaredType?.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated)
+                            if declaredType is {} __nonNullType {
+                                NullabilityImportAdapter.WithDeclaredNonNull(__nonNullType)
+                            } else {
+                                default(ITypeSymbol?)
+                            }
                         )
                     }
                     return true
@@ -10795,9 +10764,7 @@ partial class CSharpToGSharpTranslator {
                             this.ArrayExpressionHasNullableElement(argument.Expression) ||
                                 this.IsNullableArrayElementAccess(argument.Expression)
                         ) {
-                            argumentType = argumentType.WithNullableAnnotation(
-                                Microsoft.CodeAnalysis.NullableAnnotation.Annotated
-                            )
+                            argumentType = NullabilityImportAdapter.WithDeclaredNullable(argumentType)
                         }
                         for var i = 0; i < openMethod.TypeParameters.Length && i < typeArguments.Length; i++ {
                             if !this.TryGetProjectedTypeArgument(
@@ -12067,7 +12034,7 @@ partial class CSharpToGSharpTranslator {
                                 !recvType.IsReferenceType &&
                                 !(
                                 rawTranslatedRecv is NonNullAssertionExpression &&
-                                    recvType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                                    NullabilityImportAdapter.IsDeclaredNullable(recvType)
                             )
                             if canAliasReceiverStorage && this.CanCaptureValueTypeAsRefAlias(
                                 receiverSyntax,
@@ -12339,10 +12306,7 @@ partial class CSharpToGSharpTranslator {
                                         !tempType.IsNullable &&
                                         (
                                         IsNullOrSuppressedNull(extRecvExpr) ||
-                                            extRecvType?.NullableAnnotation == Microsoft
-                                            .CodeAnalysis
-                                            .NullableAnnotation
-                                            .Annotated ||
+                                            NullabilityImportAdapter.IsDeclaredNullable(extRecvType) ||
                                             this.ReceiverIsNullableReferenceFieldOrProperty(extRecvExpr) ||
                                             this.YieldsValueNilableBeyondItsCSharpType(extRecvExpr)
                                     ) {
@@ -13090,10 +13054,7 @@ partial class CSharpToGSharpTranslator {
                 srcNum != dstNum {
                 result = this.CoerceOperandTo(result, parameter.Type, location)
             }
-            let sourceMayBeNull = sourceType?.NullableAnnotation == Microsoft
-                .CodeAnalysis
-                .NullableAnnotation
-                .Annotated ||
+            let sourceMayBeNull = NullabilityImportAdapter.IsDeclaredNullable(sourceType) ||
                 (
                 sourceSyntax != nil &&
                     (
@@ -13115,7 +13076,7 @@ partial class CSharpToGSharpTranslator {
                 this.TargetWillRemainNonNullableReference(parameter.Type, parameter, sourceSyntax) {
                 if isDeferredReceiver {
                     let nonNullTarget = this.typeMapper.Map(
-                        parameter.Type.WithNullableAnnotation(Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated),
+                        NullabilityImportAdapter.WithDeclaredNonNull(parameter.Type),
                         this.context,
                         location
                     )
@@ -13523,9 +13484,7 @@ partial class CSharpToGSharpTranslator {
                     cast[GExpression](
                         DefaultValueExpression(
                             this.typeMapper.Map(
-                                targetType.WithNullableAnnotation(
-                                    Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated
-                                ),
+                                NullabilityImportAdapter.WithDeclaredNonNull(targetType),
                                 this.context,
                                 expression.GetLocation()
                             )
@@ -14323,7 +14282,7 @@ partial class CSharpToGSharpTranslator {
                 destinationType ITypeSymbol?
             ) bool -> destinationType == nil ||
                 SymbolEqualityComparer.IncludeNullability.Equals(
-                destinationType.WithNullableAnnotation(projectedType!!.NullableAnnotation),
+                NullabilityImportAdapter.WithAnnotationFrom(destinationType, projectedType!!),
                 projectedType
             )
 
@@ -14469,10 +14428,7 @@ partial class CSharpToGSharpTranslator {
                     }
                 }
                 let immutableArguments = arguments.ToImmutableArray()
-                return definition.Construct(
-                    immutableArguments,
-                    immutableArguments.Select((argument ITypeSymbol) -> argument.NullableAnnotation).ToImmutableArray()
-                )
+                return NullabilityImportAdapter.ConstructWithArgumentNullability(definition, immutableArguments)
             }
 
             private func GetContainingInvocation(generic GenericNameSyntax) InvocationExpressionSyntax? {

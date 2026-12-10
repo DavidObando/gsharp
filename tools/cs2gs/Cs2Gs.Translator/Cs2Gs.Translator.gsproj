@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../Cs2Gs.CodeModel/Cs2Gs.CodeModel.gsproj" />
+    <ProjectReference Include="../../../src/Analyzers/InternalAnalyzers/InternalAnalyzers.gsproj" OutputItemType="GsharpCodeAnalyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
