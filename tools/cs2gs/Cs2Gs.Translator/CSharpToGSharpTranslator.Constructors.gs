@@ -4261,7 +4261,8 @@ partial class CSharpToGSharpTranslator {
                     .ToList()
                 var containingSymbol ISymbol? = pair.Symbol.ContainingSymbol
                 while containingSymbol is IMethodSymbol{
-                    MethodKind: MethodKind.LocalFunction or MethodKind.AnonymousFunction
+                    MethodKind: MethodKind.LocalFunction or MethodKind.AnonymousFunction,
+                    IsStatic: false
                 } nestedCallable {
                     containingSymbol = nestedCallable.ContainingSymbol
                 }

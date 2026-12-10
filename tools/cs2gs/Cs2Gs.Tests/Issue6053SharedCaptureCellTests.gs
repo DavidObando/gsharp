@@ -801,6 +801,84 @@ public class C {
     }
 
     @Fact
+    func StaticCallableInsideInstanceMethod_LiftsNestedRecursivePairAsStatic() {
+        let source = `using System;
+
+public class C {
+    public string Run() {
+        return $"{Outer(1)}|{DirectStatic()}";
+
+        static int Outer(int k) {
+            if (k > 0) {
+                return OuterHelper<int>(k - 1);
+            }
+            Func<int> runStatic = static () => {
+                int x = 1;
+                x += 4;
+                return First(2);
+                int First(int n) {
+                    Func<int> read = () => x;
+                    return n == 0 ? read() : Second<int>(n - 1);
+                }
+                int Second<T>(int n) {
+                    x += 2;
+                    return n == 0 ? x : First(n - 1);
+                }
+            };
+            Func<int> runNested = () => {
+                int z = 2;
+                z += 3;
+                return FirstN(2);
+                int FirstN(int n) {
+                    Func<int> read = () => z;
+                    return n == 0 ? read() : SecondN<int>(n - 1);
+                }
+                int SecondN<T>(int n) {
+                    z += 6;
+                    return n == 0 ? z : FirstN(n - 1);
+                }
+            };
+            return runStatic() * 100 + runNested();
+        }
+
+        static int OuterHelper<T>(int k) => Outer(k);
+
+        int DirectStatic() {
+            Func<int> run = static () => {
+                int y = 3;
+                y += 1;
+                return FirstD(2);
+                int FirstD(int n) {
+                    Func<int> read = () => y;
+                    return n == 0 ? read() : SecondD<int>(n - 1);
+                }
+                int SecondD<T>(int n) {
+                    y += 5;
+                    return n == 0 ? y : FirstD(n - 1);
+                }
+            };
+            return run();
+        }
+    }
+
+    public static void Main() => Console.Write(new C().Run());
+}`
+        AssertParity(
+            source,
+            "711|9",
+            (translated string) -> {
+                Assert.Contains("let __cell_x = StrongBox[int32](1)", translated, StringComparison.Ordinal)
+                Assert.Contains("let __cell_z = StrongBox[int32](2)", translated, StringComparison.Ordinal)
+                Assert.Contains("let __cell_y = StrongBox[int32](3)", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("this.First(", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("this.FirstN(", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("this.FirstD(", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("// unsupported:", translated, StringComparison.Ordinal)
+            }
+        )
+    }
+
+    @Fact
     func FailClosed_PatternVariable_InNestedClosureLiftedHelper_ReportsGap() {
         let source = `using System;
 
