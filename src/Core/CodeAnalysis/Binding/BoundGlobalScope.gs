@@ -635,6 +635,12 @@ class BoundGlobalScope {
         .Read[GlobalScopeTreeIndex?](&_treeIndex) != nil &&
         _treeIndexAliases != nil
 
+    internal var TopLevelCallEffects CallEffectDependencySnapshot?
+
+    /// Exact syntax trees from which (cref:Statements) were bound, preserving provenance even when
+    /// top-level lowering wraps the root block in a synthesized statement without syntax (e.g. `defer`) (#6178).
+    internal var GlobalStatementTrees ImmutableArray[SyntaxTree] = ImmutableArray[SyntaxTree].Empty
+
     internal func AttachSharedTreeIndex(index GlobalScopeTreeIndex, aliases Dictionary[SyntaxTree, SyntaxTree]? = nil) {
         System.Threading.Volatile.Write[GlobalScopeTreeIndex?](&_treeIndex, index)
         _treeIndexAliases = aliases
@@ -683,6 +689,8 @@ class BoundGlobalScope {
         copy.HasExplicitConsumerAssemblyName = HasExplicitConsumerAssemblyName
         copy.SubmissionImports = SubmissionImports
         copy.AnonymousTypes = AnonymousTypes
+        copy.TopLevelCallEffects = TopLevelCallEffects
+        copy.GlobalStatementTrees = GlobalStatementTrees
         if RichAnonymousClassMap.Count > 0 {
             for kv in RichAnonymousClassMap {
                 copy.RichAnonymousClassMap[kv.Key] = kv.Value

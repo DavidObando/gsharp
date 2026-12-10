@@ -38,6 +38,10 @@ internal sealed class SyntaxTreeDeclarationScan {
     internal var HasRichAnonymous bool
     internal var HasSuspensionSyntax bool
     internal var HasAsyncSequenceYieldFunction bool
+    internal var HasYieldStatement bool
+    internal var HasInferredAnonymousReturn bool
+    internal var OpenMemberBodyStart int32 = -1
+    internal var MaxTopLevelStatementEnd int32 = -1
 
     internal prop HasBodyFacts bool -> System.Threading.Volatile.Read(&bodyFactsScanned)
 
@@ -114,6 +118,9 @@ internal sealed class SyntaxTreeDeclarationScan {
                     }
                 }
             }
+            if node.Kind == SyntaxKind.YieldStatement {
+                HasYieldStatement = true
+            }
             if node.Kind == SyntaxKind.GoStatement ||
                 node.Kind == SyntaxKind.ChannelReceiveExpression ||
                 node.Kind == SyntaxKind.ChannelSendStatement ||
@@ -126,10 +133,19 @@ internal sealed class SyntaxTreeDeclarationScan {
                 ContainsYield(body) {
                 HasAsyncSequenceYieldFunction = true
             }
+            if !HasInferredAnonymousReturn &&
+                node is FunctionDeclarationSyntax{Type: nil, Body: {} inferredBody} &&
+                ContainsAnonymousClass(inferredBody) {
+                HasInferredAnonymousReturn = true
+            }
             let count = node.ChildCount
             for var i = count - 1; i >= 0; i-- {
                 let child = node.GetChild(i)
-                if !(child is SyntaxToken) {
+                if child is SyntaxToken tok {
+                    if tok.Kind == SyntaxKind.LeftArrowToken {
+                        HasSuspensionSyntax = true
+                    }
+                } else {
                     pending.Push(child)
                 }
             }
@@ -177,6 +193,7 @@ internal sealed class SyntaxTreeDeclarationScan {
                         if fn.Body is {} body {
                             scan.BodySpans.Add(body.Span)
                             rawOuter.Add(body.Span)
+                            RecordOpenMemberBody(tree, body, scan)
                             skipBody = body
                         }
                     }
@@ -197,6 +214,7 @@ internal sealed class SyntaxTreeDeclarationScan {
                         if ctor.Body is {} body {
                             scan.BodySpans.Add(body.Span)
                             rawOuter.Add(body.Span)
+                            RecordOpenMemberBody(tree, body, scan)
                             skipBody = body
                         }
                     }
@@ -205,6 +223,7 @@ internal sealed class SyntaxTreeDeclarationScan {
                         if deinit.Body is {} body {
                             scan.BodySpans.Add(body.Span)
                             rawOuter.Add(body.Span)
+                            RecordOpenMemberBody(tree, body, scan)
                             skipBody = body
                         }
                     }
@@ -218,6 +237,7 @@ internal sealed class SyntaxTreeDeclarationScan {
                         if propAccessor.Body is {} body {
                             scan.BodySpans.Add(body.Span)
                             rawOuter.Add(body.Span)
+                            RecordOpenMemberBody(tree, body, scan)
                             skipBody = body
                         }
                     }
@@ -228,6 +248,7 @@ internal sealed class SyntaxTreeDeclarationScan {
                         if evAccessor.Body is {} body {
                             scan.BodySpans.Add(body.Span)
                             rawOuter.Add(body.Span)
+                            RecordOpenMemberBody(tree, body, scan)
                             skipBody = body
                         }
                     }
@@ -247,8 +268,11 @@ internal sealed class SyntaxTreeDeclarationScan {
                             skipBody = body
                         }
                     }
-                    case _ is GlobalStatementSyntax {
+                    case global is GlobalStatementSyntax {
                         scan.HasTopLevelStatements = true
+                        if global.Span.End > scan.MaxTopLevelStatementEnd {
+                            scan.MaxTopLevelStatementEnd = global.Span.End
+                        }
                     }
                     case annotation is AnnotationSyntax when ConditionalCompilationMap.IsIf(annotation) {
                         scan.HasConditionalInclusion = true
@@ -292,6 +316,32 @@ internal sealed class SyntaxTreeDeclarationScan {
                     spans[i] = TextSpan.FromBounds(spans[i].Start, removedEnd)
                 }
             }
+        }
+
+        private func RecordOpenMemberBody(tree SyntaxTree, body BlockStatementSyntax, scan SyntaxTreeDeclarationScan) {
+            if tree.Prefix is {} prefixCut && body.Span.End == prefixCut.Cut && PrefixBindingContext.IsOpen(body) &&
+                (scan.OpenMemberBodyStart < 0 || body.Span.Start < scan.OpenMemberBodyStart) {
+                scan.OpenMemberBodyStart = body.Span.Start
+            }
+        }
+
+        private func ContainsAnonymousClass(body SyntaxNode) bool {
+            let pending = Stack[SyntaxNode]()
+            pending.Push(body)
+            while pending.Count > 0 {
+                let node = pending.Pop()
+                if node is AnonymousClassExpressionSyntax {
+                    return true
+                }
+                let count = node.ChildCount
+                for var i = count - 1; i >= 0; i-- {
+                    let child = node.GetChild(i)
+                    if !(child is SyntaxToken) {
+                        pending.Push(child)
+                    }
+                }
+            }
+            return false
         }
 
         private func ContainsYield(body SyntaxNode) bool {
