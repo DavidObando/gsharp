@@ -3044,12 +3044,12 @@ internal partial class OverloadResolver {
                 return false
             }
             let specializedTarget TypeParameterSymbol? = switch candidate.Type {
-                case sequence_ is SequenceTypeSymbol when sequence_.ElementType is NullableTypeSymbol: (
-                    cast[NullableTypeSymbol](sequence_.ElementType)
-                ).UnderlyingType as TypeParameterSymbol
-                case sequence_ is AsyncSequenceTypeSymbol when sequence_.ElementType is NullableTypeSymbol: (
-                    cast[NullableTypeSymbol](sequence_.ElementType)
-                ).UnderlyingType as TypeParameterSymbol
+                case sequence_ is SequenceTypeSymbol when sequence_.ElementType.TryGetStatedNullableUnderlying(
+                    out var seqUnderlying
+                ): seqUnderlying as TypeParameterSymbol
+                case sequence_ is AsyncSequenceTypeSymbol when sequence_.ElementType.TryGetStatedNullableUnderlying(
+                    out var asyncSeqUnderlying
+                ): asyncSeqUnderlying as TypeParameterSymbol
                 default: default(TypeParameterSymbol?)
             }
             if specializedTarget == nil {
@@ -3486,8 +3486,9 @@ internal partial class OverloadResolver {
                 conversions.HasUserDefinedImplicitConversion(argType, paramType) {
                 return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
             }
-            if paramType is NullableTypeSymbol nullableParam && argType == nullableParam.UnderlyingType {
-                if NullableLifting.IsValueTypeNullable(nullableParam) {
+            if paramType.TryGetStatedNullableUnderlying(out var nullableParamUnderlying) &&
+                argType == nullableParamUnderlying {
+                if NullableLifting.IsValueTypeNullable(paramType) {
                     return ClrOverloadResolution.ImplicitConversionKind.NullableWrap
                 }
                 return ClrOverloadResolution.ImplicitConversionKind.Reference
@@ -3646,17 +3647,15 @@ internal partial class OverloadResolver {
             targetA TypeSymbol?,
             targetB TypeSymbol?
         ) int32 {
-            if !(source is PlatformTypeSymbol) || targetA == nil || targetB == nil {
+            if source?.ReferenceNullability != ReferenceNullabilityKind.Platform || targetA == nil || targetB == nil {
                 return 0
             }
-            if !(targetA is NullableTypeSymbol) &&
-                targetB is NullableTypeSymbol nilableB &&
-                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetA, nilableB.UnderlyingType) {
+            if !targetA.IsStatedNullable && targetB.TryGetStatedNullableUnderlying(out var nilableBUnderlying) &&
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetA, nilableBUnderlying) {
                 return -1
             }
-            if !(targetB is NullableTypeSymbol) &&
-                targetA is NullableTypeSymbol nilableA &&
-                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetB, nilableA.UnderlyingType) {
+            if !targetB.IsStatedNullable && targetA.TryGetStatedNullableUnderlying(out var nilableAUnderlying) &&
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(targetB, nilableAUnderlying) {
                 return 1
             }
             return 0
@@ -3699,14 +3698,7 @@ internal partial class OverloadResolver {
             NumericWideningLattice.IsNumericPrimitive(fullName)
 
         private func IsNullTolerantObjectTarget(type TypeSymbol) bool {
-            var current = type
-            while current is NullableTypeSymbol or PlatformTypeSymbol {
-                if current is NullableTypeSymbol nullable {
-                    current = nullable.UnderlyingType
-                } else if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                }
-            }
+            let current = type.UnwrapAnyNullability()
             return object.Equals(current, TypeSymbol.Object) || current.ClrType?.IsSameAs(typeof(object)) == true
         }
 
@@ -3910,11 +3902,11 @@ internal partial class OverloadResolver {
         /// underlyings, so value-type nullables and nullable type-parameter
         /// underlyings are unaffected.
         private func IsNullableReferenceGateRejected(argType TypeSymbol, paramType TypeSymbol) bool {
-            if argType is not NullableTypeSymbol argNullable {
+            if !argType.TryGetStatedNullableUnderlying(out var argUnderlying) {
                 return false
             }
             // Only a REFERENCE-like nullable underlying is subject to the gate.
-            if !IsReferenceLikeType(argNullable.UnderlyingType) {
+            if !IsReferenceLikeType(argUnderlying) {
                 return false
             }
             // A null-tolerant parameter (`object`/`object?` or any nullable target)
@@ -3946,8 +3938,7 @@ internal partial class OverloadResolver {
             // `string?` against the same unrelated overload set misattributed
             // identically on the parent commit, through the `ClrType` fallback that
             // has answered for `string` since #1552. Fixing it here repairs both.
-            let underlying = argNullable.UnderlyingType
-            let underlyingConversion = Conversion.Classify(underlying, paramType)
+            let underlyingConversion = Conversion.Classify(argUnderlying, paramType)
             return underlyingConversion.Exists && (underlyingConversion.IsImplicit || underlyingConversion.IsIdentity)
         }
 
@@ -4003,8 +3994,8 @@ internal partial class OverloadResolver {
             }
             let count = Math.Min(argumentCount, boundArguments.Count)
             for var i = 0; i < count; i++ {
-                if boundArguments[i]?.Type is not NullableTypeSymbol argNullable ||
-                    !IsReferenceLikeType(argNullable.UnderlyingType) {
+                if boundArguments[i]?.Type?.TryGetStatedNullableUnderlying(out var argUnderlying) != true ||
+                    !IsReferenceLikeType(argUnderlying) {
                     continue
                 }
                 var sawCandidate = false
@@ -4027,8 +4018,8 @@ internal partial class OverloadResolver {
                         continue
                     }
                     sawCandidate = true
-                    if IsConvertibleForNullSafetyAttribution(argNullable, parameter.Type) ||
-                        IsConvertibleForNullSafetyAttribution(argNullable.UnderlyingType, parameter.Type) {
+                    if IsConvertibleForNullSafetyAttribution(boundArguments[i].Type, parameter.Type) ||
+                        IsConvertibleForNullSafetyAttribution(argUnderlying, parameter.Type) {
                         everyCandidateRejectsBothForms = false
                         break
                     }
@@ -4070,7 +4061,8 @@ internal partial class OverloadResolver {
             let count = Math.Min(argumentCount, boundArguments.Count)
             for var i = 0; i < count; i++ {
                 let argType = boundArguments[i]?.Type
-                if argType is not NullableTypeSymbol argNullable || !IsReferenceLikeType(argNullable.UnderlyingType) {
+                if argType == nil || !argType.TryGetStatedNullableUnderlying(out var argUnderlying) ||
+                    !IsReferenceLikeType(argUnderlying) {
                     continue
                 }
                 for candidate in candidates {
@@ -4174,16 +4166,16 @@ internal partial class OverloadResolver {
                 }
                 return false
             }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                return ContainsAnyTypeParameter(annotatedBase, typeParameters)
+            }
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                return ContainsAnyTypeParameter(nullableUnderlying, typeParameters)
+            }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                return ContainsAnyTypeParameter(platformUnderlying, typeParameters)
+            }
             switch type {
-                case annotated is NullabilityAnnotatedTypeSymbol {
-                    return ContainsAnyTypeParameter(annotated.BaseType, typeParameters)
-                }
-                case nullable is NullableTypeSymbol {
-                    return ContainsAnyTypeParameter(nullable.UnderlyingType, typeParameters)
-                }
-                case platform is PlatformTypeSymbol {
-                    return ContainsAnyTypeParameter(platform.UnderlyingType, typeParameters)
-                }
                 case slice is SliceTypeSymbol {
                     return ContainsAnyTypeParameter(slice.ElementType, typeParameters)
                 }

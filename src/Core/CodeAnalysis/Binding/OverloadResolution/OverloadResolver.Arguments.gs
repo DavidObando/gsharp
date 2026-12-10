@@ -65,18 +65,12 @@ internal partial class OverloadResolver {
             if paramType == nil {
                 return nil
             }
-            var current = paramType
-            while current is NullableTypeSymbol nullable {
-                current = nullable.UnderlyingType
-            }
-            while current is PlatformTypeSymbol platform {
-                current = platform.UnderlyingType
-            }
+            let current = paramType.UnwrapAnyNullability()
             if current is SliceTypeSymbol slice {
                 return slice.ElementType
             }
-            if current is NullabilityAnnotatedTypeSymbol annotated {
-                let elements = annotated.GetElementPositions()
+            if current.HasNullabilityAnnotation {
+                let elements = current.GetElementPositions()
                 if elements.Length == 1 {
                     return elements[0]
                 }
@@ -1324,17 +1318,12 @@ internal partial class OverloadResolver {
             // `params T[]` element is not oblivious at all — §2 gives it the
             // substituted argument's own nullability, issue #4361 — so this peel
             // exposes whatever `ClrNullability`'s projection decided for it.)
-            var parameterType = ClrNullability.GetParameterTypeSymbol(parameter)
-            parameterType = switch parameterType {
-                case nullableArray is NullableTypeSymbol: nullableArray.UnderlyingType
-                case platformArray is PlatformTypeSymbol: platformArray.UnderlyingType
-                default: parameterType
-            }
+            let parameterType = ClrNullability.GetParameterTypeSymbol(parameter).UnwrapAnyNullability()
             // A parameter that states nothing about its element positions (no
             // annotation wrapper) has an element type with no nullability to
             // read, which is the element CLR type as it stands.
-            return if parameterType is NullabilityAnnotatedTypeSymbol annotated {
-                annotated.GetTypeArgumentSymbolForClrType(elementClrType)
+            return if parameterType.TryGetAnnotatedTypeArgumentForClrType(elementClrType, out var annotatedElem) {
+                annotatedElem
             } else {
                 TypeSymbol.FromClrTypeWithoutNullability(elementClrType, NullabilityFreeReason.TypeStructure)
             }

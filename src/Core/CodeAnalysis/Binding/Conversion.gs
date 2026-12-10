@@ -399,12 +399,15 @@ class Conversion {
             target TypeSymbol
         ) bool -> TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target) ||
             (
-            !NullableLifting.IsAnyValueTypeNullable(source as NullableTypeSymbol) &&
+            !source.IsValueTypeNullable &&
                 (
-                IsMapInterfaceReferenceUpcast(source.StripToBareShape(), target.StripToBareShape()) ||
+                IsMapInterfaceReferenceUpcast(
+                    source.StripReferenceNullability(deep: false),
+                    target.StripReferenceNullability(deep: false)
+                ) ||
                     TryClassifyConstructedImportedReferenceConversion(
-                    source.StripToBareShape(),
-                    target.StripToBareShape(),
+                    source.StripReferenceNullability(deep: false),
+                    target.StripReferenceNullability(deep: false),
                     clrArgumentBoundary: true
                 )
             )
@@ -682,10 +685,11 @@ class Conversion {
             if to != nil && NativeProtocolMetadata.IsProtocol(to) &&
                 from != TypeSymbol.Null &&
                 from != TypeSymbol.Error &&
-                from is not NullableTypeSymbol &&
-                from is not PlatformTypeSymbol &&
+                from != nil &&
+                !from.IsStatedNullable &&
+                from.ReferenceNullability != ReferenceNullabilityKind.Platform &&
                 from is not ByRefTypeSymbol &&
-                !TypeSymbol.IsByRefLike(from!!) {
+                !TypeSymbol.IsByRefLike(from) {
                 return Implicit
             }
             if NativeSliceTypes.HaveIncompatibleElements(from, to) || ManagedReferenceTypes.HaveIncompatibleElements(
@@ -720,8 +724,7 @@ class Conversion {
             // `ClassifyPlatformType` instead is correct AND still applies this
             // rule, because its recursion re-enters `ClassifyCore` with the outer
             // wrapper stripped and reaches this arm then.
-            if !(from is PlatformTypeSymbol) &&
-                !(to is PlatformTypeSymbol) &&
+            if from?.TryGetPlatformUnderlying(out _) != true && to?.TryGetPlatformUnderlying(out _) != true &&
                 TryClassifyPlatformTypeArgumentMismatch(from, to, out var platformArgumentMismatch) {
                 if !platformArgumentMismatch.Exists &&
                     allowExplicitReference &&
@@ -730,14 +733,7 @@ class Conversion {
                 }
                 return platformArgumentMismatch
             }
-            // #4479: the inference fix can produce the faithful target
-            // `sequence[string!]` for a symbolic `List[string!]`, but the ordinary
-            // CLR upcast below cannot prove the cross-context constructed interface
-            // relation after nullability is erased. Reuse #4420's hierarchy
-            // projection and accept only an exact symbolic argument vector; illegal
-            // and variant projections were already decided by the mismatch arm.
-            if !(from is NullableTypeSymbol) &&
-                !(from is PlatformTypeSymbol) &&
+            if from?.IsStatedNullable != true && from?.TryGetPlatformUnderlying(out _) != true &&
                 TryProjectTypeArgumentsToSupertype(from, to, out var projectedArguments, out var targetArguments) &&
                 !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(from, to) &&
                 projectedArguments.Length == targetArguments.Length {
@@ -755,50 +751,17 @@ class Conversion {
                     return Conversion.Implicit
                 }
             }
-            // ADR-0186 §3: the platform type `T!` owns its whole conversion table,
-            // and it must own it here, ahead of every arm below.
-            //
-            // Before this arm existed, `T! -> T` was admitted silently and
-            // unconditionally. `PlatformTypeSymbol` relays its underlying's
-            // `ClrType` (§1), so the two sides looked like one ordinary reference
-            // type to the CLR-assignability arm near the end of this method, which
-            // classified the coercion as a no-op reference upcast. The `T? -> T`
-            // rejection further down (`from is NullableTypeSymbol
-            // fromNullableUpcastSrc ... return None`) is what stops the identical
-            // leak for a nullable source — issue #1627's `S? -> S` hole — and a
-            // platform wrapper matches none of it. The consequence was not merely a
-            // missing diagnostic: §4's check is inserted AT this boundary, so a
-            // conversion admitted before the boundary is ever classified is a
-            // conversion whose check can never be emitted, no matter where the
-            // emission code is written.
-            //
-            // Placing the arm above the identity/equivalence arms rather than
-            // beside the nullable ones is also what closes §3's generic-container
-            // hole: `AreRuntimeEquivalentIgnoringReferenceNullability` strips a
-            // platform wrapper by design (it answers a question about RUNTIME
-            // shape, where `string!` and `string` genuinely are one type), and
-            // three separate arms below consult it. Any of them would answer
-            // "identity" for `List[string!] -> List[string]`.
-            //
-            // #4443: it also runs before either side's nullable-flags annotation
-            // is stripped just below. The strip keeps
-            // the outer CLR shape and drops the argument nullability the flags
-            // carry, and the platform arm's rule-3 comparison needs exactly those
-            // arguments. With the strip first, `List[string!]! -> List[string!]`
-            // (an oblivious list whose top level inference stripped, the
-            // destination held as the flags-annotated `List<string>`) compared its
-            // `string!` element against the bare base's `string` and was rejected
-            // as rule 3's `C[T!] -> C[T]`. The platform arm reads annotated
-            // arguments itself (`TryGetConstructedGenericArguments`) and re-enters
-            // this method for the underlying pair, which strips them then.
-            if from is PlatformTypeSymbol || to is PlatformTypeSymbol {
+            if from?.TryGetPlatformUnderlying(out _) == true || to?.TryGetPlatformUnderlying(out _) == true {
                 return ClassifyPlatformType(from!!, to!!, allowStructuralProjection, allowExplicitReference)
             }
             // Imported aggregates and explicit constructions must compare decoded arguments before the annotation carrier is removed.
             // Preserve invariant contracts, including nullable positions nested inside an argument.
             let aggregateFrom = UnwrapPlatformAndNullable(from)
             let aggregateTo = UnwrapPlatformAndNullable(to)
-            if (aggregateFrom?.StripToBareShape() is StructSymbol || aggregateTo?.StripToBareShape() is StructSymbol) &&
+            if (
+                aggregateFrom?.StripReferenceNullability(deep: false) is StructSymbol ||
+                    aggregateTo?.StripReferenceNullability(deep: false) is StructSymbol
+            ) &&
                 TryGetConstructedGenericShape(
                 aggregateFrom,
                 out var aggregateFromOpen,
@@ -806,7 +769,7 @@ class Conversion {
             ) &&
                 TryGetConstructedGenericShape(aggregateTo, out var aggregateToOpen, out var aggregateToArguments) &&
                 ClrTypeUtilities.AreSame(aggregateFromOpen, aggregateToOpen) {
-                if from is NullableTypeSymbol && to is not NullableTypeSymbol {
+                if from?.IsStatedNullable == true && to?.IsStatedNullable != true {
                     return Conversion.None
                 }
                 if aggregateFromArguments.Length != aggregateToArguments.Length {
@@ -817,7 +780,7 @@ class Conversion {
                         return InvariantArgumentMismatch
                     }
                 }
-                return if from is not NullableTypeSymbol && to is NullableTypeSymbol {
+                return if from?.IsStatedNullable != true && to?.IsStatedNullable == true {
                     Conversion.Implicit
                 } else {
                     Conversion.Identity
@@ -825,19 +788,12 @@ class Conversion {
             }
             let annotatedFrom = from
             let annotatedTo = to
-            // Inner generic nullability metadata does not change the outer CLR type's
-            // conversion rules. Expose the symbolic generic/interface shape beneath
-            // it before applying identity, hierarchy, and variance classification.
-            while from is NullabilityAnnotatedTypeSymbol fromAnnotated {
-                from = fromAnnotated.BaseType
-            }
-            while to is NullabilityAnnotatedTypeSymbol toAnnotated {
-                to = toAnnotated.BaseType
-            }
+            from = from?.StripNullabilityAnnotation()
+            to = to?.StripNullabilityAnnotation()
             from = Invariant.Required(from, "conversion classification always has a source type", expression: "from")
             to = Invariant.Required(to, "conversion classification always has a target type", expression: "to")
             if from == to {
-                if (annotatedFrom is NullabilityAnnotatedTypeSymbol || annotatedTo is NullabilityAnnotatedTypeSymbol) &&
+                if (annotatedFrom?.HasNullabilityAnnotation == true || annotatedTo?.HasNullabilityAnnotation == true) &&
                     annotatedFrom != nil &&
                     annotatedTo != nil &&
                     !IsDelegateConformanceBoundary(annotatedFrom) &&
@@ -855,35 +811,9 @@ class Conversion {
                 }
                 return Conversion.Identity
             }
-            // Issue #3093: sequence[T] is an identity alias, not merely a
-            // reference conversion, for the matching enumerable interface.
-            //
-            // Issue #3997: the arm must not also erase the `?`. Its shape probe
-            // reaches a `NullableTypeSymbol` through the final `ClrType` fallback
-            // (a nullable RELAYS its underlying's CLR type — the same relay that
-            // produced issue #1627's leak), and
-            // `AreRuntimeEquivalentIgnoringReferenceNullability` then answers
-            // `true` for `sequence[int32]?` against `sequence[int32]` by
-            // construction. So a nullable enumerable reaching a NON-nullable
-            // enumerable slot was classified IDENTITY: measured on the parent
-            // commit, `takes(s)` with `s (sequence[int32])?` at `sequence[int32]`
-            // compiled silently, as did `IEnumerable[int32]?` at
-            // `IEnumerable[int32]` — while `string?`, `List[int32]?`,
-            // `Dictionary[string, int32]?` and `map[string, int32]?` all
-            // correctly reported GS0154 at their own non-nullable forms. The
-            // enumerable shapes were the only reference types in the language
-            // exempt from Kotlin-model null safety, and only because this alias
-            // arm ran before the rules that enforce it. Declining here lets the
-            // conversion fall through to the ordinary explicit-reference arm,
-            // which classifies the annotation-dropping `S? -> S` exactly as it
-            // does for every other reference type.
-            //
-            // Only this direction is restricted. `sequence[T] -> IEnumerable[T]?`
-            // and `sequence[T]? -> IEnumerable[T]?` keep the alias identity: they
-            // ADD or PRESERVE the annotation and drop nothing.
             if SequenceTypeSymbol.TryGetEnumerableInterfaceShape(from, out var fromSeqDef, out var fromSeqElem) &&
                 SequenceTypeSymbol.TryGetEnumerableInterfaceShape(to, out var toSeqDef, out var toSeqElem) &&
-                !(from is NullableTypeSymbol && !(to is NullableTypeSymbol)) &&
+                !(from.IsStatedNullable && !to.IsStatedNullable) &&
                 (
                 if TypeSymbol.ContainsFunctionPointer(from) || TypeSymbol.ContainsFunctionPointer(to) {
                     ClrTypeUtilities.AreSame(fromSeqDef, toSeqDef) &&
@@ -1102,7 +1032,7 @@ class Conversion {
             if from is TypeParameterSymbol fromTpForInterface &&
                 IsInterfaceLikeType(to) &&
                 (
-                to is NullableTypeSymbol || Binder.SatisfiesNotNullConstraint(fromTpForInterface) ||
+                to.IsStatedNullable || Binder.SatisfiesNotNullConstraint(fromTpForInterface) ||
                     !TypeParameterConvertsTo(fromTpForInterface, NullableTypeSymbol.Get(to))
             ) {
                 return Conversion.Explicit
@@ -1132,7 +1062,7 @@ class Conversion {
             if from is TypeParameterSymbol fromTpForObject && !(to is TypeParameterSymbol) && to?.ClrType?.IsSameAs(
                 typeof(object)
             ) == true {
-                return if to is NullableTypeSymbol || !Binder.HasNullableConstraintWithoutNotNull(fromTpForObject) {
+                return if to.IsStatedNullable || !Binder.HasNullableConstraintWithoutNotNull(fromTpForObject) {
                     Conversion.Implicit
                 } else {
                     Conversion.None
@@ -1182,8 +1112,10 @@ class Conversion {
                 if from == TypeSymbol.Null && to is FunctionPointerTypeSymbol {
                     return Conversion.Implicit
                 }
-                if from is FunctionPointerTypeSymbol fromFp &&
-                    to is NullableTypeSymbol{UnderlyingType: FunctionPointerTypeSymbol toNullableFp} &&
+                if from is FunctionPointerTypeSymbol fromFp && to.TryGetStatedNullableUnderlying(
+                    out var toFpUnderlying
+                ) &&
+                    toFpUnderlying is FunctionPointerTypeSymbol toNullableFp &&
                     fromFp.SignatureEquals(toNullableFp, HaveIdenticalTypeArgumentContracts) {
                     return Conversion.Implicit
                 }
@@ -1223,8 +1155,8 @@ class Conversion {
             if IsTupleClrEquivalent(annotatedFrom, annotatedTo) {
                 return Conversion.Identity
             }
-            if from is not NullableTypeSymbol &&
-                to is not NullableTypeSymbol &&
+            if !from.IsStatedNullable &&
+                !to.IsStatedNullable &&
                 annotatedFrom != nil &&
                 annotatedTo != nil &&
                 (from is TupleTypeSymbol || to is TupleTypeSymbol) &&
@@ -1361,27 +1293,23 @@ class Conversion {
             // Phase 3.C.1 / ADR-0001: T → T? is an implicit widening; T? → T?
             // when underlyings match is identity. T? → T requires the bang
             // operator (Phase 3.C.3) and is not implicit here.
-            if to is NullableTypeSymbol toNullable {
+            if to.TryGetStatedNullableUnderlying(out var toNullableUnderlying) {
                 if from == TypeSymbol.Null {
                     return Conversion.Implicit
                 }
-                if from is NullableTypeSymbol fromNullable {
-                    if fromNullable.UnderlyingType == toNullable.UnderlyingType {
+                if from.TryGetStatedNullableUnderlying(out var fromNullableUnderlying) {
+                    if fromNullableUnderlying == toNullableUnderlying {
                         return Conversion.Identity
                     }
-                    // Issues #1236/#2616: lift both implicit and explicit numeric
-                    // conversions through Nullable<T>. Compound char assignment
-                    // uses the explicit int32? -> char? direction; ordinary
-                    // widening remains implicit.
-                    if fromNullable.UnderlyingType?.ClrType is {} fromNullableClr && ClrTypeUtilities.SafeIsValueType(
+                    if fromNullableUnderlying.ClrType is {} fromNullableClr && ClrTypeUtilities.SafeIsValueType(
                         fromNullableClr
                     ) &&
-                        toNullable.UnderlyingType?.ClrType is {} toNullableClr &&
+                        toNullableUnderlying.ClrType is {} toNullableClr &&
                         ClrTypeUtilities.SafeIsValueType(toNullableClr) && NumericWideningLattice.IsNumericPrimitive(
                         fromNullableClr.FullName
                     ) &&
                         NumericWideningLattice.IsNumericPrimitive(toNullableClr.FullName) {
-                        let liftedUnderlying = Classify(fromNullable.UnderlyingType, toNullable.UnderlyingType)
+                        let liftedUnderlying = Classify(fromNullableUnderlying, toNullableUnderlying)
                         if liftedUnderlying.Exists && !liftedUnderlying.IsIdentity {
                             return if liftedUnderlying.IsImplicit {
                                 Conversion.Implicit
@@ -1390,29 +1318,8 @@ class Conversion {
                             }
                         }
                     }
-                    // Issue #1255: lifted nullable reference upcast — `T? → U?` is an
-                    // implicit conversion whenever the underlying `T → U` is an
-                    // implicit reference/interface upcast (T derives from or
-                    // implements U). This mirrors the non-null #1121 rule (`T → U?`)
-                    // for the nullable-source case so the two stay consistent. For
-                    // reference-type underlyings a nullable wrapper shares the CLR
-                    // representation of the bare reference (null stays null, a
-                    // non-null value reference-upcasts), so this is a representation-
-                    // preserving no-op conversion — never boxing or wrapping. The
-                    // value-type underlying case is handled by the lifted numeric
-                    // rule above and intentionally excluded here. Note this never
-                    // makes `T? → U` (non-nullable target, handled below) implicit,
-                    // so the narrowing null-dropping conversion still errors.
-                    let fromUnderlying = Invariant.Required(
-                        fromNullable.UnderlyingType,
-                        "a nullable source has an underlying type",
-                        expression: "fromNullable.UnderlyingType"
-                    )
-                    let toUnderlying = Invariant.Required(
-                        toNullable.UnderlyingType,
-                        "a nullable target has an underlying type",
-                        expression: "toNullable.UnderlyingType"
-                    )
+                    let fromUnderlying = fromNullableUnderlying
+                    let toUnderlying = toNullableUnderlying
                     if IsReferenceLikeTarget(fromUnderlying) && IsReferenceLikeTarget(toUnderlying) {
                         let underlyingConversion = ClassifyCore(
                             fromUnderlying,
@@ -1443,85 +1350,38 @@ class Conversion {
                             return Conversion.Implicit
                         }
                     }
-                    // Issue #2229: lifted boxing — `T? → U?` where `T` is a value
-                    // type and `U` is reference-like (e.g. `int32? → object?`) is
-                    // implicit whenever the bare `T → U` boxing conversion is
-                    // implicit. Unlike the reference-upcast arm above, this DOES
-                    // change representation: a `HasValue == false` source becomes an
-                    // actual `null` reference and a `HasValue == true` source boxes
-                    // its underlying value. `BindConversion` materialises this as a
-                    // `BoundConversionExpression` so emit inserts the box.
-                    if NullableLifting.IsAnyValueTypeNullable(fromNullable) && IsReferenceLikeTarget(toUnderlying) {
+                    if from.IsValueTypeNullable && IsReferenceLikeTarget(toUnderlying) {
                         let boxedConversion = ClassifyNonStructural(fromUnderlying, toUnderlying)
                         if boxedConversion.Exists && boxedConversion.IsImplicit {
                             return Conversion.Implicit
                         }
                     }
-                    // Issue #2492: nullable annotations on boxed/reference sources
-                    // do not remove C#'s explicit unboxing conversion to a nullable
-                    // value type. `object?` / `I?` -> `T?` lowers to
-                    // `unbox.any Nullable<T>`: null becomes an empty nullable, a
-                    // boxed T becomes a present nullable, and a mismatched box
-                    // throws InvalidCastException. Keep this explicit-only and
-                    // symbol-aware so primitive/imported/user enum or struct
-                    // targets and `[T struct] T?` all share the same rule.
-                    if HasExplicitUnboxingConversion(fromUnderlying, toNullable) {
+                    if HasExplicitUnboxingConversion(fromUnderlying, to) {
                         return Conversion.Explicit
                     }
                     return Conversion.None
                 }
-                // Issue #1283 cycle 5: imports in separate source files can mint
-                // distinct symbols for the same referenced CLR type. Compare the
-                // bare source with the nullable underlying through the ordinary
-                // identity classifier instead of reference equality.
                 if ClassifyNonStructural(
                     Invariant.Required(from, "conversion classification has a source type", expression: "from"),
-                    Invariant.Required(
-                        toNullable.UnderlyingType,
-                        "a nullable target has an underlying type",
-                        expression: "toNullable.UnderlyingType"
-                    )
+                    toNullableUnderlying
                 ).IsIdentity {
                     return Conversion.Implicit
                 }
                 if from is TupleTypeSymbol fromTupleToNullable &&
-                    IsTupleTypeArgumentPair(fromTupleToNullable, toNullable.UnderlyingType) &&
+                    IsTupleTypeArgumentPair(fromTupleToNullable, toNullableUnderlying) &&
                     (
                     fromTupleToNullable.HasNilElement || TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
                         fromTupleToNullable,
-                        toNullable.UnderlyingType
+                        toNullableUnderlying
                     )
                 ) &&
-                    ClassifyNonStructural(fromTupleToNullable, toNullable.UnderlyingType).IsImplicit {
+                    ClassifyNonStructural(fromTupleToNullable, toNullableUnderlying).IsImplicit {
                     return Conversion.Implicit
                 }
-                // Issue #1121: a non-nullable T is implicitly convertible to U?
-                // whenever T is implicitly convertible to its underlying U. This
-                // combines a reference upcast (to a base class or an implemented
-                // interface of T) with nullable wrapping into a single implicit
-                // conversion — a non-null reference is always a valid U?. For a
-                // reference-type underlying U the nullable wrap is a representation
-                // no-op, so we defer to the full implicit-conversion classification
-                // of `T → U` (identity, reference/upcast, interface implementation,
-                // boxing-to-object). Restricted to reference-like underlying targets
-                // so numeric nullable lifting (e.g. int32 → int64?) is unaffected.
-                if IsReferenceLikeTarget(toNullable.UnderlyingType) {
-                    // Issue #3218: honor the caller's structural-projection
-                    // eligibility and PRESERVE the projection classification when
-                    // the underlying `T → U` conversion is one. Returning a plain
-                    // Implicit here erased the IsStructuralProjection flag, so
-                    // BindConversion skipped the ADR-0148 bind-time lowering and
-                    // emitted a raw BoundConversionExpression the emitter has no
-                    // arm for (NotSupportedException at emit for e.g.
-                    // `Source → System.Uri?`). ClassifyNonStructural callers now
-                    // also stop classifying a projection-only pair as implicit.
+                if IsReferenceLikeTarget(toNullableUnderlying) {
                     let underlyingConversion = ClassifyCore(
                         Invariant.Required(from, "conversion classification has a source type", expression: "from"),
-                        Invariant.Required(
-                            toNullable.UnderlyingType,
-                            "a nullable target has an underlying type",
-                            expression: "toNullable.UnderlyingType"
-                        ),
+                        toNullableUnderlying,
                         allowStructuralProjection,
                         allowExplicitReference
                     )
@@ -1569,8 +1429,8 @@ class Conversion {
             // materialises the appropriate `box` instruction. Scoped to `object`
             // and constraint-satisfying interface targets so no narrowing or
             // otherwise-invalid conversion is admitted.
-            if from is NullableTypeSymbol fromNullableTypeParam && !(to is NullableTypeSymbol) {
-                let nullableUnderlyingTypeParam TypeParameterSymbol? = fromNullableTypeParam.UnderlyingType as TypeParameterSymbol
+            if from.TryGetStatedNullableUnderlying(out var fromNullableTpUnderlying) && !to.IsStatedNullable {
+                let nullableUnderlyingTypeParam TypeParameterSymbol? = fromNullableTpUnderlying as TypeParameterSymbol
                 if nullableUnderlyingTypeParam != nil &&
                     !nullableUnderlyingTypeParam.HasReferenceTypeConstraint &&
                     nullableUnderlyingTypeParam.ClassConstraint == nil {
@@ -1586,16 +1446,7 @@ class Conversion {
                     }
                 }
             }
-            // Issue #4316: `nil` converts only into a slot that declares it can
-            // hold nil — `T?` (handled above) or `T!` (ADR-0186 §3, handled in
-            // `ClassifyPlatformType`). Every other target is refused, whatever
-            // its kind: a value type, a string, an imported class, and equally a
-            // G#-declared class, an interface or a reference-constrained type
-            // parameter. This is the one place that answers "can `nil` be
-            // assigned to this slot?"; assignment, initializers, returns,
-            // arguments, fields, elements and generic instantiations all reach it
-            // through `Classify`.
-            if from == TypeSymbol.Null && !(to is NullableTypeSymbol) {
+            if from == TypeSymbol.Null && !to.IsStatedNullable {
                 return Conversion.None
             }
             // ADR-0102 follow-up / issue #818: two anonymous function types that
@@ -1714,8 +1565,7 @@ class Conversion {
             if fromClr != nil && toClr != nil && NumericWideningLattice.IsNumericPrimitive(fromClr) &&
                 NumericWideningLattice.IsNumericPrimitive(toClr) {
                 // Issue #5400: numeric widening does not implicitly discard value optionality.
-                if !NullableLifting.IsAnyValueTypeNullable(from as NullableTypeSymbol) &&
-                    NumericWideningLattice.IsWidening(fromClr, toClr) {
+                if !from.IsValueTypeNullable && NumericWideningLattice.IsWidening(fromClr, toClr) {
                     return Conversion.Implicit
                 }
                 return Conversion.Explicit
@@ -1790,10 +1640,7 @@ class Conversion {
             // Issue #2390: a nullable over a same-compilation value type has no
             // ClrType during binding, but its CLR storage is still Nullable<T> and
             // therefore has the standard nullable boxing conversion to object.
-            if from is NullableTypeSymbol fromUserValueNullable && NullableLifting.IsAnyValueTypeNullable(
-                fromUserValueNullable
-            ) &&
-                to?.ClrType.IsSameAs(typeof(object)) == true {
+            if from.IsValueTypeNullable && to?.ClrType.IsSameAs(typeof(object)) == true {
                 return Conversion.Implicit
             }
             // Issues #1218/#3280: value types box implicitly to System.ValueType,
@@ -2363,19 +2210,17 @@ class Conversion {
             // explicit unboxing cast — which must still see a genuine `S?` source
             // and classify it on its own terms. Every `S? -> U?` (nullable
             // target) case was already handled above and never reaches this arm.
-            if allowExplicitReference &&
-                from is NullableTypeSymbol nullableReferenceSource &&
-                IsReferenceLikeTarget(nullableReferenceSource.UnderlyingType) &&
-                to != nil &&
-                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                nullableReferenceSource.UnderlyingType,
-                to
+            if allowExplicitReference && from.TryGetStatedNullableUnderlying(
+                out var nullableReferenceSourceUnderlying
             ) &&
+                IsReferenceLikeTarget(nullableReferenceSourceUnderlying) &&
+                to != nil &&
+                !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(nullableReferenceSourceUnderlying, to) &&
                 HasCheckedReferenceConversion(annotatedFrom, annotatedTo) {
                 return Conversion.Explicit
             }
-            if from is NullableTypeSymbol fromNullableUpcastSrc &&
-                IsReferenceLikeTarget(fromNullableUpcastSrc.UnderlyingType) {
+            if from.TryGetStatedNullableUnderlying(out var fromNullableUpcastUnderlying) &&
+                IsReferenceLikeTarget(fromNullableUpcastUnderlying) {
                 return Conversion.None
             }
             // Issue #2735: an object-erased constructed generic must not fall
@@ -2728,12 +2573,10 @@ class Conversion {
 
         /// Checks whether a predefined conversion preserves a known null payload.
         internal func PreservesNull(source TypeSymbol, target TypeSymbol) bool {
-            let sourceNullable = NullableLifting.IsAnyValueTypeNullable(source as NullableTypeSymbol) ||
-                NullableLifting.IsValueTypeNullableClr(source.ClrType)
-            let targetNullable = NullableLifting.IsAnyValueTypeNullable(target as NullableTypeSymbol) ||
-                NullableLifting.IsValueTypeNullableClr(target.ClrType)
-            let sourceReference = source.StripToBareShape()
-            let targetReference = target.StripToBareShape()
+            let sourceNullable = source.IsValueTypeNullable || NullableLifting.IsValueTypeNullableClr(source.ClrType)
+            let targetNullable = target.IsValueTypeNullable || NullableLifting.IsValueTypeNullableClr(target.ClrType)
+            let sourceReference = source.StripReferenceNullability(deep: false)
+            let targetReference = target.StripReferenceNullability(deep: false)
             if source == TypeSymbol.Null {
                 return targetNullable || IsNullDefault(targetReference)
             }
@@ -2751,10 +2594,10 @@ class Conversion {
             return sourceNullable && conversion.IsImplicit && IsReferenceLikeTarget(targetReference)
         }
 
-        // The default is null in every instantiation only for nullable values or reference types.
-        // A type parameter needs an explicit `class` constraint. An `Enum` base constraint can admit value types.
-        internal func IsNullDefault(type TypeSymbol) bool -> if type is NullableTypeSymbol nullable {
-            NullableLifting.IsAnyValueTypeNullable(nullable) || IsNullDefaultReference(nullable.UnderlyingType)
+        internal func IsNullDefault(type TypeSymbol) bool -> if type.TryGetStatedNullableUnderlying(
+            out var underlying
+        ) {
+            type.IsValueTypeNullable || IsNullDefaultReference(underlying)
         } else {
             IsNullDefaultReference(type)
         }
@@ -3241,23 +3084,13 @@ class Conversion {
         ) bool -> HasExplicitUnboxingConversion(from, to) ||
             HasExplicitNullableValueUnwrap(from, to)
 
-        internal func HasExplicitNullableValueUnwrap(
-            from TypeSymbol?,
-            to TypeSymbol?
-        ) bool -> from is NullableTypeSymbol sourceNullable &&
-            NullableLifting.IsAnyValueTypeNullable(sourceNullable) &&
+        internal func HasExplicitNullableValueUnwrap(from TypeSymbol?, to TypeSymbol?) bool -> from != nil &&
+            from.TryGetValueNullableUnderlying(out var sourceUnderlying) &&
             to != nil &&
-            !(to is NullableTypeSymbol) &&
+            !to.IsStatedNullable &&
             !IsReferenceLikeTarget(to) &&
-            ClassifyNonStructural(sourceNullable.UnderlyingType, to).Exists
+            ClassifyNonStructural(sourceUnderlying, to).Exists
 
-        /// Returns whether `to(fromValue)` is a checked CLR reference cast.
-        /// The conversion preserves a null reference, returns the target reference
-        /// on success, and throws (cref:InvalidCastException) for an
-        /// incompatible non-null runtime value.
-        /// @param from Static source type.
-        /// @param to Requested target type.
-        /// @returns `true` for an explicit checked reference conversion.
         internal func HasCheckedReferenceConversion(from TypeSymbol?, to TypeSymbol?) bool {
             let rawFrom = from
             let rawTo = to
@@ -3266,9 +3099,11 @@ class Conversion {
             if from != nil && to != nil && !HaveCompatibleOptionalContracts(from, to) {
                 return false
             }
-            let removesReferenceNullability = from is NullableTypeSymbol nullableFrom &&
-                IsReferenceLikeTarget(nullableFrom.UnderlyingType) &&
-                !(to is NullableTypeSymbol)
+            let removesReferenceNullability = from != nil && from.TryGetStatedNullableUnderlying(
+                out var nullableFromUnderlying
+            ) &&
+                IsReferenceLikeTarget(nullableFromUnderlying) &&
+                to?.IsStatedNullable != true
             from = UnwrapReferenceNullable(from)
             to = UnwrapReferenceNullable(to)
             if from == nil || to == nil || !IsReferenceLikeTarget(from) || !IsReferenceLikeTarget(to) {
@@ -3721,8 +3556,9 @@ class Conversion {
                     return !HaveIdenticalTypeArgumentContracts(targetArrayElem, sourceArrayElem)
                 }
                 if IsReferenceAssignableIgnoringNullability(sourceArrayElem, targetArrayElem) {
-                    let sourceCanBeNull = sourceArrayElem is NullableTypeSymbol || sourceArrayElem is PlatformTypeSymbol
-                    let targetIsNullable = targetArrayElem is NullableTypeSymbol
+                    let sourceCanBeNull = sourceArrayElem.IsStatedNullable ||
+                        sourceArrayElem.ReferenceNullability == ReferenceNullabilityKind.Platform
+                    let targetIsNullable = targetArrayElem.IsStatedNullable
                     if sourceCanBeNull != targetIsNullable {
                         return true
                     }
@@ -3787,8 +3623,9 @@ class Conversion {
         ) bool {
             let sourceBare = UnwrapPlatformAndNullable(sourceArg)
             let targetBare = UnwrapPlatformAndNullable(targetArg)
-            let sourceCanBeNull = sourceArg is NullableTypeSymbol || sourceArg is PlatformTypeSymbol
-            let targetIsNullable = targetArg is NullableTypeSymbol
+            let sourceCanBeNull = sourceArg.IsStatedNullable ||
+                sourceArg.ReferenceNullability == ReferenceNullabilityKind.Platform
+            let targetIsNullable = targetArg.IsStatedNullable
             let isErasedRefPosition = sourceBare != nil &&
                 targetBare != nil &&
                 !IsProvenValueKind(sourceBare) &&
@@ -3916,10 +3753,10 @@ class Conversion {
             if rawSourceElement == nil || rawTargetElement == nil {
                 return false
             }
-            let sourceIsNullable = rawSourceElement is NullableTypeSymbol
-            let sourceIsPlatform = rawSourceElement is PlatformTypeSymbol
-            let targetIsNullable = rawTargetElement is NullableTypeSymbol
-            let targetIsPlatform = rawTargetElement is PlatformTypeSymbol
+            let sourceIsNullable = rawSourceElement.IsStatedNullable
+            let sourceIsPlatform = rawSourceElement.ReferenceNullability == ReferenceNullabilityKind.Platform
+            let targetIsNullable = rawTargetElement.IsStatedNullable
+            let targetIsPlatform = rawTargetElement.ReferenceNullability == ReferenceNullabilityKind.Platform
             if sourceIsPlatform {
                 if !targetIsNullable {
                     return false
@@ -3978,21 +3815,33 @@ class Conversion {
         /// when [`type`](paramref) is not one.
         /// @param type The candidate array-like type.
         /// @returns The element type, or `null`.
-        internal func OneDimensionalArrayElement(type TypeSymbol?) TypeSymbol? -> switch type {
-            case annotated is NullabilityAnnotatedTypeSymbol when OneDimensionalArrayElement(
-                annotated.BaseType
-            ) != nil &&
-                annotated.GetElementPositions() is {Length: 1} positions: positions[0]
-            case slice is SliceTypeSymbol: slice.ElementType
-            case array is ArrayTypeSymbol: array.ElementType
-            case _ is RectangularArrayTypeSymbol: default(TypeSymbol?)
-            case imported is ImportedTypeSymbol when imported.ClrType is {IsSZArray: true} clrArray: if !imported
-                .TypeArguments
-                .IsDefaultOrEmpty &&
-                imported.TypeArguments.Length == 1 {
-                imported.TypeArguments[0]
-            } else {
-                MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
+        internal func OneDimensionalArrayElement(type TypeSymbol?) TypeSymbol? {
+            if type != nil && type.TryGetNullabilityAnnotationBase(out var annotatedBase) &&
+                OneDimensionalArrayElement(annotatedBase) != nil &&
+                type.GetElementPositions() is {Length: 1} positions {
+                return positions[0]
+            }
+            return switch type {
+                case slice is SliceTypeSymbol: slice.ElementType
+                case array is ArrayTypeSymbol: array.ElementType
+                case _ is RectangularArrayTypeSymbol: default(TypeSymbol?)
+                case imported is ImportedTypeSymbol when imported.ClrType is {IsSZArray: true} clrArray: if !imported
+                    .TypeArguments
+                    .IsDefaultOrEmpty &&
+                    imported.TypeArguments.Length == 1 {
+                    imported.TypeArguments[0]
+                } else {
+                    MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
+                        clrArray.GetElementType(),
+                        openDefinition: nil,
+                        ImmutableArray[TypeSymbol].Empty,
+                        openMethodDefinition: nil,
+                        default(ImmutableArray[TypeSymbol?]),
+                        NullabilityFreeReason.TypeStructure,
+                        preserveReferenceTupleIdentity: true
+                    )
+                }
+                case {ClrType: {IsSZArray: true} clrArray}: MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
                     clrArray.GetElementType(),
                     openDefinition: nil,
                     ImmutableArray[TypeSymbol].Empty,
@@ -4001,17 +3850,8 @@ class Conversion {
                     NullabilityFreeReason.TypeStructure,
                     preserveReferenceTupleIdentity: true
                 )
+                default: default(TypeSymbol?)
             }
-            case {ClrType: {IsSZArray: true} clrArray}: MemberLookup.MapOpenClrTypeToSymbolicWithoutNullability(
-                clrArray.GetElementType(),
-                openDefinition: nil,
-                ImmutableArray[TypeSymbol].Empty,
-                openMethodDefinition: nil,
-                default(ImmutableArray[TypeSymbol?]),
-                NullabilityFreeReason.TypeStructure,
-                preserveReferenceTupleIdentity: true
-            )
-            default: default(TypeSymbol?)
         }
 
         /// Issue #2354 follow-up: true when [`from`](paramref) and
@@ -4223,29 +4063,28 @@ class Conversion {
         )
 
         private func UnwrapReferenceNullable(type TypeSymbol?) TypeSymbol? {
-            var type = type
-            while type is NullabilityAnnotatedTypeSymbol annotated {
-                type = annotated.BaseType
+            var current = type?.StripNullabilityAnnotation()
+            while current != nil && current.TryGetStatedNullableUnderlying(out var underlying) &&
+                IsReferenceLikeTarget(underlying) {
+                current = underlying
             }
-            while type is NullableTypeSymbol nullable && IsReferenceLikeTarget(nullable.UnderlyingType) {
-                type = nullable.UnderlyingType
-            }
-            return type
+            return current
         }
 
-        /// Review follow-up (#1927/PR #1955): reports whether a variance type
-        /// argument is a CLR reference type. CLR generic-interface variance
-        /// (ECMA-335 II.9.7) only applies to reference-typed arguments; a value
-        /// type (primitive, enum, or user struct) boxes to satisfy `Classify`'s
-        /// implicit-conversion check but the emitter's variance path emits no
-        /// box/cast, so it must never be treated as variance-eligible.
         private func IsReferenceTypeArgument(type TypeSymbol) bool {
+            if type == nil {
+                return false
+            }
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                return !type.IsValueTypeNullable && IsReferenceTypeArgument(nullableUnderlying)
+            }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                return IsReferenceTypeArgument(platformUnderlying)
+            }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                return IsReferenceTypeArgument(annotatedBase)
+            }
             return switch type {
-                case nil: false
-                case nullable is NullableTypeSymbol: !NullableLifting.IsAnyValueTypeNullable(nullable) &&
-                    IsReferenceTypeArgument(nullable.UnderlyingType)
-                case platform is PlatformTypeSymbol: IsReferenceTypeArgument(platform.UnderlyingType)
-                case annotated is NullabilityAnnotatedTypeSymbol: IsReferenceTypeArgument(annotated.BaseType)
                 case _ is EnumSymbol: false
                 case s is StructSymbol: s.IsClass
                 case tp is TypeParameterSymbol: tp.ProvesNonUniversalReferenceConstraint
@@ -4276,14 +4115,9 @@ class Conversion {
             if target == TypeSymbol.Object || target?.ClrType?.IsSameAs(typeof(object)) == true {
                 return false
             }
-            let targetIsNullable = target is NullableTypeSymbol || target is PlatformTypeSymbol
-            let lookupTarget = if target is NullableTypeSymbol nullableTarget {
-                nullableTarget.UnderlyingType
-            } else if target is PlatformTypeSymbol platformTarget {
-                platformTarget.UnderlyingType
-            } else {
-                target
-            }
+            let targetIsNullable = target.IsStatedNullable ||
+                target.ReferenceNullability == ReferenceNullabilityKind.Platform
+            let lookupTarget = target.UnwrapAnyNullability()
             if lookupTarget == TypeSymbol.Object || lookupTarget?.ClrType?.IsSameAs(typeof(object)) == true {
                 return false
             }
@@ -4319,9 +4153,9 @@ class Conversion {
             }
             // Imported CLR interface bound: a `T : ISomeClrInterface` constraint.
             if typeParam.ClrInterfaceConstraint is TypeSymbol clrInterface &&
-                (targetIsNullable || !(clrInterface is NullableTypeSymbol) || satisfiesNotNull) {
-                let unwrappedClrInterface = if clrInterface is NullableTypeSymbol nullableClrIface {
-                    nullableClrIface.UnderlyingType
+                (targetIsNullable || !clrInterface.IsStatedNullable || satisfiesNotNull) {
+                let unwrappedClrInterface = if clrInterface.TryGetStatedNullableUnderlying(out var nullableClrIface) {
+                    nullableClrIface
                 } else {
                     clrInterface
                 }
@@ -4333,12 +4167,12 @@ class Conversion {
                     return true
                 }
             }
-            // Base-class constraint: include the class, its transitive base
-            // classes, and every interface it (transitively) implements.
             if typeParam.EffectiveClassConstraint is TypeSymbol rawClassConstraint &&
-                (targetIsNullable || !(rawClassConstraint is NullableTypeSymbol) || satisfiesNotNull) {
-                let unwrappedClassConstraint = if rawClassConstraint is NullableTypeSymbol nullableClass {
-                    nullableClass.UnderlyingType
+                (targetIsNullable || !rawClassConstraint.IsStatedNullable || satisfiesNotNull) {
+                let unwrappedClassConstraint = if rawClassConstraint.TryGetStatedNullableUnderlying(
+                    out var nullableClass
+                ) {
+                    nullableClass
                 } else {
                     rawClassConstraint
                 }
@@ -4352,8 +4186,10 @@ class Conversion {
                         Binder.SatisfiesClassConstraint(unwrappedClassConstraint, lookupTarget)
                     }
                 }
-                let classConstraint = if satisfiesNotNull && rawClassConstraint is NullableTypeSymbol nc {
-                    nc.UnderlyingType
+                let classConstraint = if satisfiesNotNull && rawClassConstraint.TryGetStatedNullableUnderlying(
+                    out var nc
+                ) {
+                    nc
                 } else {
                     rawClassConstraint
                 }
@@ -4436,10 +4272,7 @@ class Conversion {
             @NotNullWhen(true) out openDefinition Type?,
             out typeArguments ImmutableArray[TypeSymbol]
         ) bool {
-            var shape = symbol
-            while shape is NullabilityAnnotatedTypeSymbol annotatedShape {
-                shape = annotatedShape.BaseType
-            }
+            let shape = symbol?.StripNullabilityAnnotation()
             // #4731: aliases must use the same symbolic relation AND rejection
             // guard as their imported interface spellings, never erased CLR probes.
             if (symbol is SequenceTypeSymbol or AsyncSequenceTypeSymbol) &&
@@ -4581,14 +4414,13 @@ class Conversion {
             if type == nil {
                 return false
             }
-            if type is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) {
-                underlying = nullable.UnderlyingType
+            if type.TryGetValueNullableUnderlying(out var valueUnderlying) {
+                underlying = valueUnderlying
                 return true
             }
-            if type is NullabilityAnnotatedTypeSymbol annotated && NullableLifting.IsValueTypeNullableClr(
-                annotated.ClrType
-            ) {
-                underlying = annotated.GetTypeArgumentSymbol(0)
+            if type.HasNullabilityAnnotation && NullableLifting.IsValueTypeNullableClr(type.ClrType) &&
+                type.TryGetAnnotatedTypeArgument(0, out var annotatedUnderlying) {
+                underlying = annotatedUnderlying
                 return underlying != TypeSymbol.Error
             }
             if type is ImportedTypeSymbol imported && NullableLifting.IsValueTypeNullableClr(imported.ClrType) {
@@ -4618,42 +4450,45 @@ class Conversion {
                     toIsValueNullable &&
                     HaveIdenticalTypeArgumentContracts(fromValueUnderlying!!, toValueUnderlying!!)
             }
-            let fromBare = from.StripToBareShape()
-            let toBare = to.StripToBareShape()
+            let fromBare = from.StripReferenceNullability(deep: false)
+            let toBare = to.StripReferenceNullability(deep: false)
             if fromBare is FunctionPointerTypeSymbol || toBare is FunctionPointerTypeSymbol {
-                return from.ReferenceNullability == to.ReferenceNullability && NullableLifting.IsAnyValueTypeNullable(
-                    fromBare as NullableTypeSymbol
-                ) ==
-                NullableLifting.IsAnyValueTypeNullable(toBare as NullableTypeSymbol) &&
-                    (
-                    fromBare as FunctionPointerTypeSymbol ??
-                        (fromBare as NullableTypeSymbol)?.UnderlyingType as FunctionPointerTypeSymbol
-                ) is {} fromFp &&
-                    (
-                    toBare as FunctionPointerTypeSymbol ??
-                        (toBare as NullableTypeSymbol)?.UnderlyingType as FunctionPointerTypeSymbol
-                ) is {} toFp &&
+                let fromFpCandidate = if fromBare.TryGetStatedNullableUnderlying(out var fromFpUnderlying) {
+                    fromFpUnderlying as FunctionPointerTypeSymbol
+                } else {
+                    fromBare as FunctionPointerTypeSymbol
+                }
+                let toFpCandidate = if toBare.TryGetStatedNullableUnderlying(out var toFpUnderlying) {
+                    toFpUnderlying as FunctionPointerTypeSymbol
+                } else {
+                    toBare as FunctionPointerTypeSymbol
+                }
+                return from.ReferenceNullability == to.ReferenceNullability &&
+                    fromBare.IsValueTypeNullable == toBare.IsValueTypeNullable &&
+                    fromFpCandidate is {} fromFp &&
+                    toFpCandidate is {} toFp &&
                     fromFp.SignatureEquals(toFp, HaveIdenticalTypeArgumentContracts)
             }
             if fromBare is PointerTypeSymbol || toBare is PointerTypeSymbol {
-                return from.ReferenceNullability == to.ReferenceNullability && NullableLifting.IsAnyValueTypeNullable(
-                    fromBare as NullableTypeSymbol
-                ) ==
-                NullableLifting.IsAnyValueTypeNullable(toBare as NullableTypeSymbol) &&
-                    (
-                    fromBare as PointerTypeSymbol ??
-                        (fromBare as NullableTypeSymbol)?.UnderlyingType as PointerTypeSymbol
-                ) is {} fromPtr &&
-                    (
-                    toBare as PointerTypeSymbol ?? (toBare as NullableTypeSymbol)?.UnderlyingType as PointerTypeSymbol
-                ) is {} toPtr &&
+                let fromPtrCandidate = if fromBare.TryGetStatedNullableUnderlying(out var fromPtrUnderlying) {
+                    fromPtrUnderlying as PointerTypeSymbol
+                } else {
+                    fromBare as PointerTypeSymbol
+                }
+                let toPtrCandidate = if toBare.TryGetStatedNullableUnderlying(out var toPtrUnderlying) {
+                    toPtrUnderlying as PointerTypeSymbol
+                } else {
+                    toBare as PointerTypeSymbol
+                }
+                return from.ReferenceNullability == to.ReferenceNullability &&
+                    fromBare.IsValueTypeNullable == toBare.IsValueTypeNullable &&
+                    fromPtrCandidate is {} fromPtr &&
+                    toPtrCandidate is {} toPtr &&
                     HaveIdenticalTypeArgumentContracts(fromPtr.PointeeType, toPtr.PointeeType)
             }
             // Value optionality changes storage even when the symbol relays its underlying CLR type.
-            if from.ReferenceNullability != to.ReferenceNullability || NullableLifting.IsAnyValueTypeNullable(
-                fromBare as NullableTypeSymbol
-            ) !=
-            NullableLifting.IsAnyValueTypeNullable(toBare as NullableTypeSymbol) ||
+            if from.ReferenceNullability != to.ReferenceNullability ||
+                fromBare.IsValueTypeNullable != toBare.IsValueTypeNullable ||
                 !TryGetIdenticalTypeArgumentPositions(from, to, out var fromPositions, out var toPositions) {
                 return false
             }
@@ -4946,26 +4781,20 @@ class Conversion {
             // ADR-0186 §9's oblivious scope would be unusable (ADR-0155 A9 records
             // that `!!` cannot bridge a literal `nil`).
             if from == TypeSymbol.Null {
-                return if to is PlatformTypeSymbol {
+                return if to.TryGetPlatformUnderlying(out _) {
                     Conversion.Implicit
                 } else {
                     Conversion.None
                 }
             }
-            if to is PlatformTypeSymbol toPlatform {
-                // `T -> T!` and `T? -> T!`, both implicit and representation-free.
-                // `T? -> T!` is the row that looks alarming and is in fact the
-                // point: an oblivious parameter genuinely admits nil — that is
-                // what oblivious MEANS — so passing a `T?` to it is exactly
-                // correct, and requiring `!!` there is the ceremony that produced
-                // ADR-0186's 12,100-assertion ceiling.
-                let source = if from is PlatformTypeSymbol sourcePlatform {
-                    sourcePlatform.UnderlyingType
+            if to.TryGetPlatformUnderlying(out var toPlatformUnderlying) {
+                let source = if from.TryGetPlatformUnderlying(out var sourcePlatformUnderlying) {
+                    sourcePlatformUnderlying
                 } else {
                     (
-                        if from is NullableTypeSymbol sourceNullable &&
-                            IsReferenceLikeTarget(sourceNullable.UnderlyingType) {
-                            sourceNullable.UnderlyingType
+                        if from.TryGetStatedNullableUnderlying(out var sourceNullableUnderlying) &&
+                            IsReferenceLikeTarget(sourceNullableUnderlying) {
+                            sourceNullableUnderlying
                         } else {
                             from
                         }
@@ -4973,11 +4802,10 @@ class Conversion {
                 }
                 let toTarget = ClassifyCore(
                     source,
-                    toPlatform.UnderlyingType,
+                    toPlatformUnderlying,
                     allowStructuralProjection,
                     allowExplicitReference
                 )
-                // Never a check: the destination is not a non-null reference type.
                 return if toTarget.IsIdentity || !toTarget.Exists {
                     toTarget
                 } else {
@@ -4990,18 +4818,12 @@ class Conversion {
                     )
                 }
             }
-            let fromPlatform = cast[PlatformTypeSymbol](from)
-            let underlying = fromPlatform.UnderlyingType
-            // Both paths classify the underlying value through the shared container/view rules before adding the outer check.
-            // `T! -> T?` (and `T! -> U?` for any nilable destination): implicit,
-            // no check — no conversion to non-null occurs, so interop-to-interop
-            // flow costs nothing.
-            //
-            // Deliberately NOT classified as identity even when the underlyings
-            // match. See `Conversion.PlatformChecked`: an identity here would beat
-            // the checked `T! -> T` row in the overload ranker and invert §3's
-            // tie-break, which says `T` wins.
-            if to is NullableTypeSymbol {
+            let underlying = if from.TryGetPlatformUnderlying(out var fromPlatformUnderlying) {
+                fromPlatformUnderlying
+            } else {
+                from
+            }
+            if to.IsStatedNullable {
                 let nilable = ClassifyCore(underlying, to, allowStructuralProjection, allowExplicitReference)
                 return if nilable.Exists && nilable.IsIdentity {
                     Conversion.Implicit
@@ -5009,12 +4831,6 @@ class Conversion {
                     nilable
                 }
             }
-            // Everything else: classify `T -> to` exactly as it would be for a
-            // plain `T` source — an unrelated target keeps whatever answer `T`
-            // gets — and add the check when the destination is a non-null
-            // REFERENCE type. A value-type destination (a boxing/unboxing pair, an
-            // enum conversion) needs no platform check: there is no reference to
-            // be nil.
             let classified = ClassifyCore(underlying, to, allowStructuralProjection, allowExplicitReference)
             if !classified.Exists || !IsNonNullReferenceDestination(to) {
                 return classified
@@ -5032,27 +4848,17 @@ class Conversion {
             }
         }
 
-        /// ADR-0186 §3/§4: whether [`destination`](paramref) is a destination
-        /// "whose declared type is a non-null reference type" — the exact phrase
-        /// §4's rule turns on.
-        /// @param destination The conversion target.
-        /// @returns `true` when a platform source must be checked into it.
         private func IsNonNullReferenceDestination(destination TypeSymbol?) bool {
-            var destination = destination
             if destination == nil ||
-                destination is NullableTypeSymbol ||
-                destination is PlatformTypeSymbol ||
+                destination.IsStatedNullable ||
+                destination.ReferenceNullability == ReferenceNullabilityKind.Platform ||
                 destination == TypeSymbol.Error ||
                 destination == TypeSymbol.Void {
                 return false
             }
-            while destination is NullabilityAnnotatedTypeSymbol annotated {
-                destination = annotated.BaseType
-            }
-            // A value-type destination boxes or unboxes; a nil source cannot reach
-            // it as a non-null reference, so there is nothing for a check to add.
-            return (destination?.ClrType != nil && !ClrTypeUtilities.SafeIsValueType(destination.ClrType)) ||
-                IsReferenceLikeTarget(destination!!)
+            let unwrapped = destination.StripNullabilityAnnotation()
+            return (unwrapped.ClrType != nil && !ClrTypeUtilities.SafeIsValueType(unwrapped.ClrType)) ||
+                IsReferenceLikeTarget(unwrapped)
         }
 
         /// ADR-0186 §3 rule 3: `C[T!]`, `C[T]` and `C[T?]` are three
@@ -5450,7 +5256,7 @@ class Conversion {
                     if !widens {
                         return false
                     }
-                    if from is NullableTypeSymbol && !(to is NullableTypeSymbol) {
+                    if from?.IsStatedNullable == true && to?.IsStatedNullable != true {
                         return false
                     }
                     conversion = Conversion.Implicit
@@ -5519,7 +5325,7 @@ class Conversion {
                                     anyExactLegal = true
                                     break
                                 }
-                                if from is NullableTypeSymbol && !(to is NullableTypeSymbol) {
+                                if from?.IsStatedNullable == true && to?.IsStatedNullable != true {
                                     anyLegalWithOuterNullable = true
                                 } else {
                                     anyWideningLegal = true
@@ -5594,8 +5400,8 @@ class Conversion {
                 }
             }
             // Stated outer contracts remain invariant even when a descendant is platform-typed.
-            if a is not PlatformTypeSymbol &&
-                b is not PlatformTypeSymbol &&
+            if a.ReferenceNullability != ReferenceNullabilityKind.Platform &&
+                b.ReferenceNullability != ReferenceNullabilityKind.Platform &&
                 a.ReferenceNullability != b.ReferenceNullability {
                 return if TryGetPlatformArgumentPairs(a, b, out _, out _) ||
                     AreTypeArgumentsEquivalent(UnwrapPlatformAndNullable(a), UnwrapPlatformAndNullable(b)) {
@@ -5634,30 +5440,20 @@ class Conversion {
                     relation
                 }
             }
-            let sourcePlatform PlatformTypeSymbol? = a as PlatformTypeSymbol
-            let targetPlatform PlatformTypeSymbol? = b as PlatformTypeSymbol
-            if sourcePlatform != nil && targetPlatform == nil {
-                // Rule 2: the only legal direction, and only into an explicitly
-                // nilable destination argument. Sound because every read through
-                // the destination view has type `T?` and must be narrowed before
-                // non-null use, so no view of the object can produce an unchecked
-                // non-null read.
-                if b is NullableTypeSymbol nilableTarget &&
+            let hasSourcePlatform = a.TryGetPlatformUnderlying(out var sourcePlatformUnderlying)
+            let hasTargetPlatform = b.TryGetPlatformUnderlying(out var targetPlatformUnderlying)
+            if hasSourcePlatform && !hasTargetPlatform {
+                if b.TryGetStatedNullableUnderlying(out var nilableTargetUnderlying) &&
                     (
                     TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                        sourcePlatform.UnderlyingType,
-                        nilableTarget.UnderlyingType
+                        sourcePlatformUnderlying!!,
+                        nilableTargetUnderlying
                     ) ||
-                        TryGetPlatformArgumentPairs(
-                        sourcePlatform.UnderlyingType,
-                        nilableTarget.UnderlyingType,
-                        out _,
-                        out _
-                    )
+                        TryGetPlatformArgumentPairs(sourcePlatformUnderlying!!, nilableTargetUnderlying, out _, out _)
                 ) {
                     let nestedRelation = RelateNestedPlatformArguments(
-                        sourcePlatform.UnderlyingType,
-                        nilableTarget.UnderlyingType
+                        sourcePlatformUnderlying!!,
+                        nilableTargetUnderlying
                     )
                     return if nestedRelation is PlatformArgumentRelation.Same or PlatformArgumentRelation.Widening {
                         PlatformArgumentRelation.Widening
@@ -5665,22 +5461,8 @@ class Conversion {
                         nestedRelation
                     }
                 }
-                // Rule 3's `C[T!] -> C[T]` — but only when the two positions
-                // really are the same underlying type differing in reference
-                // nullability, which is the only thing rule 3 is about.
-                //
-                // The sibling arm below already had this guard; this one did not,
-                // and the asymmetry was a second Copilot review finding on the
-                // flip PR. Without it, an UNRELATED pair such as
-                // `List[object!] -> List[Payload]` (where a same-compilation
-                // `Payload` erases to `object`) was rejected outright, though
-                // rule 3 has no opinion on it and the reverse direction already
-                // declined correctly. `Unrelated` means "this arm cannot decide"
-                // and hands the pair back to the ordinary rules; `Illegal` means
-                // "no conversion exists", and only the genuinely
-                // nullability-differing pair earns that.
                 return if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                    sourcePlatform.UnderlyingType,
+                    sourcePlatformUnderlying!!,
                     UnwrapPlatformAndNullable(b) ?? b
                 ) {
                     PlatformArgumentRelation.IllegalFromPlatform
@@ -5688,30 +5470,10 @@ class Conversion {
                     PlatformArgumentRelation.Unrelated
                 }
             }
-            if targetPlatform != nil && sourcePlatform == nil {
-                // `C[T] -> C[T!]` and `C[T?] -> C[T!]`: both would let §3's
-                // `nil -> T!` row deposit a nil into a container another holder
-                // reads as non-null.
-                //
-                // But ONLY when the two positions are the same underlying type
-                // differing in reference nullability — which is the only thing
-                // rule 3 is about. Without the equivalence test this arm answered
-                // "illegal" for any pair whose target happened to be
-                // platform-wrapped, including pairs it has no opinion on at all,
-                // and the sibling arm above already tests exactly this before
-                // admitting the legal direction. The asymmetry was the defect.
-                //
-                // Measured: `Issue2471DictionaryIndexerSameCompilationTypeTests`
-                // reported *"Cannot convert type 'List[Payload2471]' to
-                // 'List[object!]!'"*. `Payload2471` is a SAME-COMPILATION type,
-                // so its closed generic erases to `List<object>` and the
-                // conversion is the ordinary erased-identity one the rest of
-                // `ClassifyCore` already admits; `Payload2471` and `object` are
-                // simply different types, which is `Unrelated` — "this arm cannot
-                // decide" — not `Illegal`.
+            if hasTargetPlatform && !hasSourcePlatform {
                 return if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
                     UnwrapPlatformAndNullable(a) ?? a,
-                    targetPlatform.UnderlyingType
+                    targetPlatformUnderlying!!
                 ) {
                     PlatformArgumentRelation.IllegalToPlatform
                 } else {
@@ -5719,8 +5481,16 @@ class Conversion {
                 }
             }
             return RelateNestedPlatformArguments(
-                sourcePlatform?.UnderlyingType ?? a,
-                targetPlatform?.UnderlyingType ?? b
+                if hasSourcePlatform {
+                    sourcePlatformUnderlying!!
+                } else {
+                    a
+                },
+                if hasTargetPlatform {
+                    targetPlatformUnderlying!!
+                } else {
+                    b
+                }
             )
         }
 
@@ -5845,13 +5615,14 @@ class Conversion {
         private func IsVariantPlatformEscape(
             platformSide TypeSymbol?,
             otherSide TypeSymbol?
-        ) bool -> platformSide is PlatformTypeSymbol platform &&
+        ) bool -> platformSide != nil &&
+            platformSide.TryGetPlatformUnderlying(out var platformUnderlying) &&
             otherSide != nil &&
-            !(otherSide is NullableTypeSymbol) &&
-            !(otherSide is PlatformTypeSymbol) &&
-            !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(platform.UnderlyingType, otherSide) &&
+            !otherSide.IsStatedNullable &&
+            otherSide.ReferenceNullability != ReferenceNullabilityKind.Platform &&
+            !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(platformUnderlying, otherSide) &&
             IsNonNullReferenceDestination(otherSide) &&
-            ClassifyCore(platform.UnderlyingType, otherSide, allowStructuralProjection: false).IsImplicit
+            ClassifyCore(platformUnderlying, otherSide, allowStructuralProjection: false).IsImplicit
 
         private func AnyContainsPlatformType(types ImmutableArray[TypeSymbol]) bool {
             for type in types {
@@ -6611,17 +6382,7 @@ class Conversion {
         /// arguments and so reject the one conversion §3 permits.
         /// @param type The type to strip.
         /// @returns The type beneath any platform/nullable wrappers.
-        private func UnwrapPlatformAndNullable(type TypeSymbol?) TypeSymbol? {
-            var type = type
-            while (type is PlatformTypeSymbol or NullableTypeSymbol) {
-                type = if type is PlatformTypeSymbol platform {
-                    platform.UnderlyingType
-                } else {
-                    (cast[NullableTypeSymbol](type!!)).UnderlyingType
-                }
-            }
-            return type
-        }
+        private func UnwrapPlatformAndNullable(type TypeSymbol?) TypeSymbol? -> type?.UnwrapAnyNullability()
 
         private func IsDelegateConformanceBoundary(type TypeSymbol?) bool {
             var type = type
@@ -6748,11 +6509,10 @@ class Conversion {
                     elements = type.GetElementPositions()
                     return CompositeContainerKind.Tuple
                 }
-                case annotated is NullabilityAnnotatedTypeSymbol when IsSingleDimensionArray(
-                    annotated.ClrType,
-                    out var annotatedElement
-                ) {
-                    elements = ImmutableArray.Create(annotated.GetTypeArgumentSymbolForClrType(annotatedElement))
+                case _ when type.HasNullabilityAnnotation &&
+                    IsSingleDimensionArray(type.ClrType, out var annotatedElement) &&
+                    type.TryGetAnnotatedTypeArgumentForClrType(annotatedElement, out var annotatedArg) {
+                    elements = ImmutableArray.Create(annotatedArg)
                     return CompositeContainerKind.Slice
                 }
                 case imported is ImportedTypeSymbol when IsSingleDimensionArray(
@@ -6816,14 +6576,20 @@ class Conversion {
                 arguments = ImmutableArray.Create(elementType)
                 return true
             }
-            if type is NullabilityAnnotatedTypeSymbol annotated {
-                if annotated.ClrType is not{IsGenericType: true, IsGenericTypeDefinition: false} annotatedClr {
+            if type.HasNullabilityAnnotation {
+                if type.ClrType is not{IsGenericType: true, IsGenericTypeDefinition: false} annotatedClr {
                     return false
                 }
                 let count = annotatedClr.GetGenericArguments().Length
                 let builder = ImmutableArray.CreateBuilder[TypeSymbol](count)
                 for var i = 0; i < count; i++ {
-                    builder.Add(annotated.GetTypeArgumentSymbol(i))
+                    builder.Add(
+                        if type.TryGetAnnotatedTypeArgument(i, out var arg) {
+                            arg
+                        } else {
+                            TypeSymbol.Error
+                        }
+                    )
                 }
                 arguments = builder.MoveToImmutable()
                 return true
@@ -6833,7 +6599,7 @@ class Conversion {
                 return true
             }
             // Tuple and Nullable<V> positions do not represent their CLR generic slots.
-            if type.IsTupleType || NullableLifting.IsAnyValueTypeNullable(type as NullableTypeSymbol) {
+            if type.IsTupleType || type.IsValueTypeNullable {
                 return false
             }
             let positions = type.GetElementPositions()
@@ -6863,17 +6629,17 @@ class Conversion {
             }
             var current = type
             for var depth = 0; depth < 8; depth++ {
+                if current.ReferenceNullability == ReferenceNullabilityKind.Platform {
+                    return true
+                }
+                if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    current = nullableUnderlying
+                    continue
+                }
+                if current.HasNullabilityAnnotation {
+                    break
+                }
                 switch current {
-                    case PlatformTypeSymbol {
-                        return true
-                    }
-                    case n is NullableTypeSymbol {
-                        current = n.UnderlyingType
-                        if current == nil {
-                            return false
-                        }
-                        continue
-                    }
                     case s is SliceTypeSymbol {
                         current = s.ElementType
                         continue
@@ -6917,11 +6683,7 @@ class Conversion {
                         }
                         break
                     }
-                    case NullabilityAnnotatedTypeSymbol or
-                        MapTypeSymbol or
-                        FunctionTypeSymbol or
-                        FunctionPointerTypeSymbol or
-                        TupleTypeSymbol {
+                    case MapTypeSymbol or FunctionTypeSymbol or FunctionPointerTypeSymbol or TupleTypeSymbol {
                         break
                     }
                     default {
@@ -6930,19 +6692,6 @@ class Conversion {
                 }
                 break
             }
-            // Iterative with cycle detection, not recursion with a depth cap.
-            //
-            // The cap was the bug: answering `false` at depth 17 means "no
-            // platform type here", and every caller reads that as "this arm has
-            // no business with this pair" — so a `C[...[T!]...]` nested deeply
-            // enough fell straight through to the ordinary rules, which erase
-            // inner nullability, and the container check silently switched off.
-            // A guard against pathological input must not be spelled as a
-            // negative ANSWER when the caller cannot tell the two apart.
-            //
-            // The real hazard the cap was reaching for is a cyclic symbol graph
-            // (CRTP: `class C[T] : Base[C[T]]`), and a visited set handles that
-            // exactly, with no arbitrary limit and no wrong answers below it.
             let pending = Stack[TypeSymbol]()
             let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
             pending.Push(current)
@@ -6951,16 +6700,14 @@ class Conversion {
                 if !visited.Add(current) {
                     continue
                 }
-                if current is PlatformTypeSymbol {
+                if current.ReferenceNullability == ReferenceNullabilityKind.Platform {
                     return true
                 }
-                if current is NullabilityAnnotatedTypeSymbol annotated {
-                    for argument in annotated.GetElementPositions() {
+                if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                    for argument in current.GetElementPositions() {
                         pending.Push(argument)
                     }
-                    if annotated.BaseType is {} annotatedBase {
-                        pending.Push(annotatedBase)
-                    }
+                    pending.Push(annotatedBase)
                     continue
                 }
                 // `GetWrappedTypes` already yields an `ImportedTypeSymbol`'s type
@@ -7016,10 +6763,11 @@ class Conversion {
                 return arrA.Length == arrB.Length && AreTypeArgumentsEquivalent(arrA.ElementType, arrB.ElementType)
             }
             // After stripping, a remaining wrapper is value optionality: `Nullable<V>` is a different runtime argument than `V`.
-            if a is NullableTypeSymbol || b is NullableTypeSymbol {
-                return a is NullableTypeSymbol aValue &&
-                    b is NullableTypeSymbol bValue &&
-                    AreTypeArgumentsEquivalent(aValue.UnderlyingType, bValue.UnderlyingType)
+            if a.IsStatedNullable || b.IsStatedNullable {
+                return a.TryGetStatedNullableUnderlying(out var aValue) && b.TryGetStatedNullableUnderlying(
+                    out var bValue
+                ) &&
+                    AreTypeArgumentsEquivalent(aValue, bValue)
             }
             if (a is FunctionTypeSymbol || b is FunctionTypeSymbol) &&
                 TryGetNaturalDelegateShape(a, out var aDelegate, out var aDelegateArgs) &&
@@ -7152,11 +6900,7 @@ class Conversion {
         /// @param type The type to unwrap, possibly `null`.
         /// @returns The underlying type when [`type`](paramref) is nullable- or platform-wrapped; otherwise
         /// [`type`](paramref) itself.
-        private func UnwrapNullableForVariance(type TypeSymbol?) TypeSymbol? -> switch type {
-            case nullable is NullableTypeSymbol: nullable.UnderlyingType
-            case platform is PlatformTypeSymbol: platform.UnderlyingType
-            default: type
-        }
+        private func UnwrapNullableForVariance(type TypeSymbol?) TypeSymbol? -> type?.UnwrapAnyNullability()
 
         /// Issue #4184 (and its return-side sibling, #4186): true when accepting
         /// [`source`](paramref) for [`target`](paramref) would rely
@@ -7697,8 +7441,9 @@ class Conversion {
                 case fromSlice is SliceTypeSymbol when to is SliceTypeSymbol toSlice {
                     return IsCrossContextIdenticalElement(fromSlice.ElementType, toSlice.ElementType)
                 }
-                case fromNullable is NullableTypeSymbol when to is NullableTypeSymbol toNullable {
-                    return IsCrossContextIdenticalElement(fromNullable.UnderlyingType, toNullable.UnderlyingType)
+                case _ when from.TryGetStatedNullableUnderlying(out var fromNullableUnderlying) &&
+                    to.TryGetStatedNullableUnderlying(out var toNullableUnderlying) {
+                    return IsCrossContextIdenticalElement(fromNullableUnderlying, toNullableUnderlying)
                 }
                 case fromByRef is ByRefTypeSymbol when to is ByRefTypeSymbol toByRef {
                     return IsCrossContextIdenticalElement(fromByRef.PointeeType, toByRef.PointeeType)
@@ -7747,9 +7492,10 @@ class Conversion {
                 if fromElement == toElement {
                     continue
                 }
-                if !(fromElement is NullableTypeSymbol) &&
-                    !(toElement is NullableTypeSymbol) &&
-                    TupleTypeSymbol.TryGetTupleShape(fromElement, out var nestedFrom) &&
+                if !fromElement.IsStatedNullable && !toElement.IsStatedNullable && TupleTypeSymbol.TryGetTupleShape(
+                    fromElement,
+                    out var nestedFrom
+                ) &&
                     TupleTypeSymbol.TryGetTupleShape(toElement, out var nestedTo) {
                     if !AreCrossContextIdenticalTupleElements(nestedFrom, nestedTo) {
                         return false
@@ -7788,9 +7534,8 @@ class Conversion {
             out conversion Conversion
         ) bool {
             conversion = Conversion.None
-            if from.StripToBareShape().GetType() == to.StripToBareShape().GetType() ||
-                from is NullableTypeSymbol ||
-                to is NullableTypeSymbol {
+            if from.StripReferenceNullability(deep: false).GetType() ==
+            to.StripReferenceNullability(deep: false).GetType() || from.IsStatedNullable || to.IsStatedNullable {
                 return false
             }
             var identical bool
@@ -7864,7 +7609,7 @@ class Conversion {
             // A nullable wrapper on either side is not this conversion; the lifted
             // rules answer over the underlying pair, exactly as they do for the
             // class arm and for the channel lattice.
-            if from is NullableTypeSymbol || to is NullableTypeSymbol {
+            if from.IsStatedNullable || to.IsStatedNullable {
                 return false
             }
             if !MapTypeSymbol.TryGetMapShape(from, out var key, out var value) {
@@ -7940,13 +7685,10 @@ class Conversion {
             out openDefinitionName string?,
             out typeArguments ImmutableArray[TypeSymbol]
         ) bool {
-            var type = type
             openDefinitionName = nil
             typeArguments = ImmutableArray[TypeSymbol].Empty
-            while type is NullabilityAnnotatedTypeSymbol annotated {
-                type = annotated.BaseType
-            }
-            if type is not ImportedTypeSymbol imported {
+            let unwrapped = type?.StripNullabilityAnnotation()
+            if unwrapped is not ImportedTypeSymbol imported {
                 return false
             }
             var openDefinition Type? = imported.OpenDefinition
@@ -8013,7 +7755,7 @@ class Conversion {
             }
             // A nullable wrapper on either side is not a channel conversion; the
             // lifted rules handle it over the underlying pair.
-            if from is NullableTypeSymbol || to is NullableTypeSymbol {
+            if from?.IsStatedNullable == true || to?.IsStatedNullable == true {
                 return false
             }
             if !IsCrossContextIdenticalElement(fromElement, toElement) &&
@@ -8203,9 +7945,8 @@ class Conversion {
             // (non-struct-constrained) type-parameter underlying and for any
             // reference type, so both of this rule's own pinned cases are
             // unaffected.
-            if toReturn is NullableTypeSymbol toNullable &&
-                toNullable.UnderlyingType == fromReturn &&
-                !NullableLifting.IsAnyValueTypeNullable(toNullable) {
+            if toReturn.TryGetReferenceNullableUnderlying(out var toReturnUnderlying) &&
+                toReturnUnderlying == fromReturn {
                 return true
             }
             // Issue #2542: same-compilation classes and interfaces have no CLR
@@ -8250,14 +7991,14 @@ class Conversion {
         private func HasExplicitUnboxingConversion(from TypeSymbol?, to TypeSymbol?) bool {
             var from = from
             var to = to
-            if from is NullableTypeSymbol nullableFrom {
-                from = nullableFrom.UnderlyingType
+            if from != nil && from.TryGetStatedNullableUnderlying(out var nullableFrom) {
+                from = nullableFrom
             }
-            if to is NullableTypeSymbol nullableTo {
-                if !NullableLifting.IsAnyValueTypeNullable(nullableTo) {
+            if to != nil && to.TryGetStatedNullableUnderlying(out var nullableTo) {
+                if !to.IsValueTypeNullable {
                     return false
                 }
-                to = nullableTo.UnderlyingType
+                to = nullableTo
             } else if !IsValueTypeLikeFrom(to) {
                 return false
             }
@@ -8281,7 +8022,7 @@ class Conversion {
             if type is TypeParameterSymbol && type.HasValueTypeConstraint == true {
                 return true
             }
-            if type is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) {
+            if type?.IsValueTypeNullable == true {
                 return true
             }
             // User structs (non-class StructSymbol) and user enums are CLR value
@@ -8307,8 +8048,8 @@ class Conversion {
         private func IsValueTypeAssignableToInterface(from TypeSymbol?, to TypeSymbol?) bool {
             // Nullable<T> has the boxing conversions of its underlying value type:
             // a present value boxes as T and a missing value boxes as null.
-            if from is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) {
-                return IsValueTypeAssignableToInterface(nullable.UnderlyingType, to)
+            if from != nil && from.TryGetValueNullableUnderlying(out var fromValueUnderlying) {
+                return IsValueTypeAssignableToInterface(fromValueUnderlying, to)
             }
             // A same-compilation enum has no ClrType yet, but its emitted base type
             // is System.Enum, so it implements the CLR interfaces exposed by Enum.
@@ -8391,11 +8132,11 @@ class Conversion {
             // Scalar value-type nullables (`int32?`) never reach this helper — it
             // only fires when one side is a `TupleTypeSymbol` — so this is scoped
             // to the ValueTuple-shaped case the issue describes.
-            if a is NullableTypeSymbol || b is NullableTypeSymbol {
+            if a.IsStatedNullable || b.IsStatedNullable {
                 return false
             }
-            let bareA = a.StripToBareShape()
-            let bareB = b.StripToBareShape()
+            let bareA = a.StripReferenceNullability(deep: false)
+            let bareB = b.StripReferenceNullability(deep: false)
             // Issue #3552 / #4321: closed ValueTuple shapes preserve element contracts.
             if bareA is TupleTypeSymbol ta && !(bareB is TupleTypeSymbol) {
                 return ta.ClrType != nil && b.ClrType != nil && ta.ClrType.IsSameAs(b.ClrType) &&

@@ -1748,9 +1748,7 @@ internal partial class StatementBinder {
             // value types are never nil, so their cleanup stays unconditional.
             // When the resource's type does not support `!= nil` at all,
             // BuildCleanupTryStatement drops the guard again.
-            if variable.Type is NullableTypeSymbol valueNullable && NullableLifting.IsAnyValueTypeNullable(
-                valueNullable
-            ) {
+            if variable.Type.IsValueTypeNullable {
                 return variable
             }
             let clrType = NullableTypeSymbol.GetEffectiveClrType(variable.Type)

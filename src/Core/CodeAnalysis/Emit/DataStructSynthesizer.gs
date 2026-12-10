@@ -1648,7 +1648,7 @@ internal class DataStructSynthesizer {
         let printsThroughAddress = !IsPointerOrFunctionPointer(type) && ReflectionMetadataEmitter.IsValueTypeSymbol(
             type
         ) &&
-            !(type is NullableTypeSymbol)
+            !type.IsStatedNullable
         if member.Field is {} field {
             // A readonly field is copied before ToString runs, as C# does: taking
             // its address would let a mutating ToString change the readonly field.

@@ -883,7 +883,7 @@ internal shared class IncrementalGlobalScopeReuse {
         previousResult bool,
         newBody BlockStatementSyntax
     ) bool {
-        if fn.Type is NullableTypeSymbol {
+        if fn.Type.IsStatedNullable {
             return previousResult
         }
         let typeName = fn.Type.Name

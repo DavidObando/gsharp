@@ -271,7 +271,7 @@ internal partial class ExpressionBinder {
             Syntax: not CallExpressionSyntax,
             Expression: BoundBinaryExpression{Op: {Kind: BoundBinaryOperatorKind.NullCoalesce}} coalesce
         } &&
-            coalesce.Type is not PlatformTypeSymbol {
+            coalesce.Type.ReferenceNullability != ReferenceNullabilityKind.Platform {
             return coalesce.Type
         }
         return current.Type
@@ -771,7 +771,7 @@ internal partial class ExpressionBinder {
         // BindFieldAssignmentExpression: pure CLR types go through reflection;
         // user-defined StructSymbols use the symbol tables; both can fall
         // through to ImportedBaseType lookup for inherited CLR members.
-        if !(receiverType is StructSymbol) && !(receiverType is NullableTypeSymbol) && receiverType.ClrType != nil {
+        if !(receiverType is StructSymbol) && !receiverType.IsStatedNullable && receiverType.ClrType != nil {
             let clrReceiverType = receiverType.ClrType
             var instanceMember MemberInfo? = SafeGetVisibleInstanceProperty(clrReceiverType, propertyName)
             if instanceMember is PropertyInfo idxProp && idxProp.GetIndexParameters().Length != 0 {
@@ -1334,7 +1334,7 @@ internal partial class ExpressionBinder {
         }
         // Stream B: instance-CLR receiver → property/field write via reflection.
         if !(assignmentReceiverType is StructSymbol) &&
-            !(assignmentReceiverType is NullableTypeSymbol) &&
+            assignmentReceiverType?.IsStatedNullable != true &&
             assignmentReceiverType?.ClrType != nil {
             let clrReceiverType = assignmentReceiverType.ClrType
             let fieldName = syntax.FieldIdentifier.ValueText
@@ -2083,8 +2083,8 @@ internal partial class ExpressionBinder {
         if op != nil {
             let binary = BoundBinaryExpression(nil, left, op, right, binderCtx.IsCheckedContext)
             let targetType = leftRead.Type
-            let targetUnderlying = if targetType is NullableTypeSymbol nullableTarget {
-                nullableTarget.UnderlyingType
+            let targetUnderlying = if targetType.TryGetStatedNullableUnderlying(out var nullableTargetUnderlying) {
+                nullableTargetUnderlying
             } else {
                 targetType
             }
@@ -5632,7 +5632,7 @@ internal partial class ExpressionBinder {
     ) BoundExpression {
         if !binderCtx.TryGetNarrowedAccessPath(receiver, out var path, out _) ||
             path.HasMembers ||
-            path.Root.Type is NullableTypeSymbol ||
+            path.Root.Type.IsStatedNullable ||
             !CanRecoverDeclaredMemberWriteReceiver(path.Root.Type, requiredType) {
             return receiver
         }
@@ -5777,7 +5777,7 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out path AccessPath?
     ) bool -> binderCtx.TryGetNarrowedAccessPath(receiver, out path, out _) &&
         !path.HasMembers &&
-        !(path!!.Root.Type is NullableTypeSymbol)
+        !path!!.Root.Type.IsStatedNullable
 
     private func RecoverDeclaredWriteReceiver(
         receiver BoundExpression,
@@ -6444,8 +6444,8 @@ internal partial class ExpressionBinder {
         /// @param type The receiver variable's type.
         /// @returns `true` when the receiver is a reference type.
         private func ReceiverTypeIsReference(type TypeSymbol) bool {
-            let underlying = if type is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            let underlying = if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                nullableUnderlying
             } else {
                 type
             }

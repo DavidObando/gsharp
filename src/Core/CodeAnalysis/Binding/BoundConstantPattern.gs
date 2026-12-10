@@ -75,18 +75,16 @@ class BoundConstantPattern : BoundPattern {
             }
             if valueType == TypeSymbol.String ||
                 (
-                valueType is NullableTypeSymbol nullableString && nullableString.UnderlyingType == TypeSymbol.String
+                valueType.TryGetStatedNullableUnderlying(out var nullableString) && nullableString == TypeSymbol.String
             ) ||
-                (valueType is PlatformTypeSymbol platformString && platformString.UnderlyingType == TypeSymbol.String) {
+                (valueType.TryGetPlatformUnderlying(out var platformString) && platformString == TypeSymbol.String) {
                 return ConstantPatternTestKind.StringEquals
             }
             if valueType == TypeSymbol.Decimal {
                 return ConstantPatternTestKind.DecimalEquals
             }
             let isObject = valueType.ClrType is {} clrType && ClrTypeInspector.IsSameAs(clrType, typeof(object))
-            let isValueNullable = valueType is NullableTypeSymbol nullable && NullableLifting.IsValueTypeNullable(
-                nullable
-            )
+            let isValueNullable = NullableLifting.IsValueTypeNullable(valueType)
             if !isObject && !isValueNullable {
                 return ConstantPatternTestKind.PrimitiveEquals
             }

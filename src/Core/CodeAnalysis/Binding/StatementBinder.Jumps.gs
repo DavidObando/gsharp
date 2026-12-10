@@ -3639,7 +3639,7 @@ internal partial class StatementBinder {
             }
             if source == TypeSymbol.Null {
                 return !Binder.IsReferenceTypeForConstraint(target) &&
-                    target is not NullableTypeSymbol &&
+                    !target.IsStatedNullable &&
                     target is not PointerTypeSymbol &&
                     target is not FunctionPointerTypeSymbol
             }
@@ -3652,8 +3652,8 @@ internal partial class StatementBinder {
                 NumericWideningLattice.IsNumericPrimitive(srcClr) && NumericWideningLattice.IsNumericPrimitive(dstClr) {
                 return conv.IsChecked
             }
-            if target is NullableTypeSymbol nullableTarget &&
-                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, nullableTarget.UnderlyingType) {
+            if target.TryGetStatedNullableUnderlying(out var targetUnderlying) &&
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, targetUnderlying) {
                 return false
             }
             if Binder.IsReferenceTypeForConstraint(source) && Binder.IsReferenceTypeForConstraint(target) {
@@ -4698,7 +4698,7 @@ internal partial class StatementBinder {
                 case propPattern is BoundPropertyPattern {
                     let effectiveType = subjectType ?? propPattern.Type
                     if effectiveType == nil || Binder.IsReferenceTypeForConstraint(effectiveType) ||
-                        effectiveType is NullableTypeSymbol ||
+                        effectiveType.IsStatedNullable ||
                         effectiveType is TypeParameterSymbol {
                         return true
                     }
@@ -4827,7 +4827,7 @@ internal partial class StatementBinder {
                     let canFailNullCheck = effectiveSubjectType == nil || Binder.IsReferenceTypeForConstraint(
                         effectiveSubjectType
                     ) ||
-                        effectiveSubjectType is NullableTypeSymbol ||
+                        effectiveSubjectType.IsStatedNullable ||
                         effectiveSubjectType is TypeParameterSymbol
                     let accumulatedFail = if canFailNullCheck {
                         CloneState(state)

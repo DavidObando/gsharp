@@ -351,21 +351,18 @@ internal partial class DeclarationBinder {
                                 continue
                             }
                             let isValueNullablePair = (
-                                storage is NullableTypeSymbol storageNullable && NullableLifting.IsAnyValueTypeNullable(
-                                    storageNullable
-                                ) &&
-                                    !(expectedType is NullableTypeSymbol) &&
+                                storage.TryGetValueNullableUnderlying(out var storageUnderlying) &&
+                                    !expectedType.IsStatedNullable &&
                                     TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                                    storageNullable.UnderlyingType,
+                                    storageUnderlying,
                                     expectedType
                                 )
                             ) ||
                                 (
-                                expectedType is NullableTypeSymbol expectedNullable &&
-                                    NullableLifting.IsAnyValueTypeNullable(expectedNullable) &&
-                                    !(storage is NullableTypeSymbol) &&
+                                expectedType.TryGetValueNullableUnderlying(out var expectedUnderlying) &&
+                                    !storage.IsStatedNullable &&
                                     TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                                    expectedNullable.UnderlyingType,
+                                    expectedUnderlying,
                                     storage
                                 )
                             )
@@ -493,18 +490,12 @@ internal partial class DeclarationBinder {
             // `object[]` the constructed type reports. Building the erased one
             // boxed each element and handed an `object[]` to a MemberRef whose
             // signature says `T0[]`, which ILVerify rejects.
-            var projectedParams = TryProjectSymbolicBaseParameterType(
+            let projectedParams = TryProjectSymbolicBaseParameterType(
                 openBaseCtorParams,
                 openBaseDefinition,
                 baseTypeArguments,
                 paramsIndex
-            )
-            while projectedParams is NullableTypeSymbol nullableParams {
-                projectedParams = nullableParams.UnderlyingType
-            }
-            while projectedParams is PlatformTypeSymbol platformParams {
-                projectedParams = platformParams.UnderlyingType
-            }
+            )?.UnwrapAnyNullability()
             let symbolicParamsSlice SliceTypeSymbol? = projectedParams as SliceTypeSymbol
             // The packed array's element, read through the funnel and taken
             // bare: the emitter pushes an array of the erased element shape.

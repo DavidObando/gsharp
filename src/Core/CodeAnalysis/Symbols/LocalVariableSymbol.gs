@@ -50,13 +50,7 @@ open class LocalVariableSymbol : VariableSymbol {
 
     /// Gets whether literal emission can represent this constant without typed storage.
     internal prop CanInlineConstantValue bool -> IsConst &&
-        (
-        ConstantValue != nil ||
-            (
-            !NullableLifting.IsAnyValueTypeNullable(Type as NullableTypeSymbol) &&
-                !NullableLifting.IsValueTypeNullableClr(Type.ClrType)
-        )
-    )
+        (ConstantValue != nil || (!Type.IsValueTypeNullable && !NullableLifting.IsValueTypeNullableClr(Type.ClrType)))
 
     internal prop ManagedReferenceOrigin BoundExpression?
     internal prop ManagedReferenceStorage LocalVariableSymbol?

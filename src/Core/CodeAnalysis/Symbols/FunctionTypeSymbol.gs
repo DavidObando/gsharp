@@ -356,6 +356,22 @@ class FunctionTypeSymbol : TypeSymbol {
                 builder.Append("!ut").Append(uid)
                 return
             }
+            if type != nil && type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                builder.Append("!nullable(")
+                AppendIdentityKey(builder, nullableUnderlying)
+                builder.Append(')')
+                return
+            }
+            if type != nil && type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                builder.Append("!platform(")
+                AppendIdentityKey(builder, platformUnderlying)
+                builder.Append(')')
+                return
+            }
+            if type != nil && type.HasNullabilityAnnotation {
+                AppendStructuralKey(builder, type)
+                return
+            }
             switch type {
                 case tp is TypeParameterSymbol {
                     // A boxed, process-unique id keyed off the symbol instance.
@@ -381,16 +397,6 @@ class FunctionTypeSymbol : TypeSymbol {
                     builder.Append(")->")
                     AppendIdentityKey(builder, fn.ReturnType)
                 }
-                case nt is NullableTypeSymbol {
-                    builder.Append("!nullable(")
-                    AppendIdentityKey(builder, nt.UnderlyingType)
-                    builder.Append(')')
-                }
-                case pt is PlatformTypeSymbol {
-                    builder.Append("!platform(")
-                    AppendIdentityKey(builder, pt.UnderlyingType)
-                    builder.Append(')')
-                }
                 case SliceTypeSymbol,
                 ArrayTypeSymbol,
                 RectangularArrayTypeSymbol,
@@ -399,7 +405,6 @@ class FunctionTypeSymbol : TypeSymbol {
                 AsyncSequenceTypeSymbol,
                 ChannelTypeSymbol,
                 PinnedTypeSymbol,
-                NullabilityAnnotatedTypeSymbol,
                 TupleTypeSymbol,
                 ByRefTypeSymbol,
                 PointerTypeSymbol,
@@ -441,6 +446,36 @@ class FunctionTypeSymbol : TypeSymbol {
             var appendLeaf = appendLeaf
             appendComponent ??= AppendIdentityKey
             appendLeaf ??= AppendNameOrClrIdentityKey
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                builder.Append("!nullable(")
+                appendComponent(builder, nullableUnderlying)
+                builder.Append(')')
+                return
+            }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                // ADR-0186: see the matching arm in `AppendIdentityKey`. This
+                // copy is reachable through the `ContainsTypeParameter` /
+                // same-compilation-user-type routes, which come here directly.
+                builder.Append("!platform(")
+                appendComponent(builder, platformUnderlying)
+                builder.Append(')')
+                return
+            }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) && type.TryGetAnnotatedNullableFlags(
+                out var annotatedFlags
+            ) {
+                // Include NullableFlags so two annotations of the same base
+                // type with different inner-position nullability (e.g. key
+                // vs. value nullable in Dictionary<K,V>) also key distinctly,
+                // not just annotated-vs-bare.
+                builder.Append("!nann(")
+                for var i = 0; i < annotatedFlags.Length; i++ {
+                    builder.Append(annotatedFlags[i]).Append(',')
+                }
+                appendComponent(builder, annotatedBase)
+                builder.Append(')')
+                return
+            }
             switch type {
                 case function is FunctionTypeSymbol {
                     builder.Append("!function(")
@@ -453,19 +488,6 @@ class FunctionTypeSymbol : TypeSymbol {
                     }
                     builder.Append(")->")
                     appendComponent(builder, function.ReturnType)
-                }
-                case n is NullableTypeSymbol {
-                    builder.Append("!nullable(")
-                    appendComponent(builder, n.UnderlyingType)
-                    builder.Append(')')
-                }
-                case p2 is PlatformTypeSymbol {
-                    // ADR-0186: see the matching arm in `AppendIdentityKey`. This
-                    // copy is reachable through the `ContainsTypeParameter` /
-                    // same-compilation-user-type routes, which come here directly.
-                    builder.Append("!platform(")
-                    appendComponent(builder, p2.UnderlyingType)
-                    builder.Append(')')
                 }
                 case s is SliceTypeSymbol {
                     builder.Append("!slice(")
@@ -489,18 +511,6 @@ class FunctionTypeSymbol : TypeSymbol {
                 case p is PinnedTypeSymbol {
                     builder.Append("!pinned(")
                     appendComponent(builder, p.UnderlyingType)
-                    builder.Append(')')
-                }
-                case na is NullabilityAnnotatedTypeSymbol {
-                    // Include NullableFlags so two annotations of the same base
-                    // type with different inner-position nullability (e.g. key
-                    // vs. value nullable in Dictionary<K,V>) also key distinctly,
-                    // not just annotated-vs-bare.
-                    builder.Append("!nann(")
-                    for var i = 0; i < na.NullableFlags.Length; i++ {
-                        builder.Append(na.NullableFlags[i]).Append(',')
-                    }
-                    appendComponent(builder, na.BaseType)
                     builder.Append(')')
                 }
                 case seq is SequenceTypeSymbol {

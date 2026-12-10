@@ -72,18 +72,21 @@ data class BoundUnaryOperator : IEquatable[BoundUnaryOperator] {
                 // same point, which is what keeps every existing `!!` in the
                 // migrated corpus compiling and meaning precisely what it means
                 // today.
-                let underlying = switch operandType {
-                    case n is NullableTypeSymbol: n.UnderlyingType
-                    case p is PlatformTypeSymbol: p.UnderlyingType
-                    default: operandType
+                let underlying = if operandType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    nullableUnderlying
+                } else if operandType.TryGetPlatformUnderlying(out var platformUnderlying) {
+                    platformUnderlying
+                } else {
+                    operandType
                 }
                 return BoundUnaryOperator(syntaxKind, BoundUnaryOperatorKind.NullAssertion, operandType, underlying)
             }
             // Issue #2544: predefined unary operators lift from T to T? when T is
             // a value type. Resolve the underlying operation first so invalid
             // combinations (for example, +bool? or !int32?) still fail normally.
-            if operandType is NullableTypeSymbol nullable && nullable.UnderlyingType?.ClrType is {IsValueType: true} {
-                let underlyingOperator BoundUnaryOperator? = Bind(syntaxKind, nullable.UnderlyingType)
+            if operandType.TryGetStatedNullableUnderlying(out var liftedUnderlying) &&
+                liftedUnderlying?.ClrType is {IsValueType: true} {
+                let underlyingOperator BoundUnaryOperator? = Bind(syntaxKind, liftedUnderlying)
                 if underlyingOperator != nil {
                     return BoundUnaryOperator(
                         syntaxKind,

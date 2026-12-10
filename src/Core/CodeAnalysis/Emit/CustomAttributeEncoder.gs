@@ -1197,18 +1197,13 @@ internal class CustomAttributeEncoder {
     /// @param type The symbolic type.
     /// @returns The name part and the assembly part.
     private func GetSerializedTypeParts(type TypeSymbol)(Name string, Assembly string) {
+        if type.TryGetValueNullableUnderlying(out var valueUnderlying) {
+            return this.BuildNullableParts(valueUnderlying)
+        }
+        if type.TryGetReferenceNullableUnderlying(out var referenceUnderlying) {
+            return this.GetSerializedTypeParts(referenceUnderlying)
+        }
         switch type {
-            case nullable is NullableTypeSymbol when nullable.UnderlyingType is {} underlying {
-                // A nullable REFERENCE has no distinct runtime type (ADR: the
-                // annotation is metadata over the same CLR shape), so it
-                // serialises as its underlying type. A nullable VALUE type is a
-                // real `System.Nullable<T>` instantiation.
-                return if NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    this.BuildNullableParts(underlying)
-                } else {
-                    this.GetSerializedTypeParts(underlying)
-                }
-            }
             case _ is MapTypeSymbol or
                 _ is TupleTypeSymbol or
                 _ is FunctionTypeSymbol or
@@ -1626,7 +1621,7 @@ internal class CustomAttributeEncoder {
             if type == nil {
                 return false
             }
-            if type is PlatformTypeSymbol {
+            if type.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return true
             }
             for element in type.GetElementPositions() {
@@ -2627,17 +2622,19 @@ internal class CustomAttributeEncoder {
             let unwrappedSupplied = UnwrapAttributeReferenceNullability(suppliedType)
             let unwrappedDeclared = UnwrapAttributeReferenceNullability(declaredParamType)
             if NullableLifting.GetValueTypeNullableUnderlyingClr(paramType) is {} nullableUnderlying {
-                if unwrappedSupplied is NullableTypeSymbol suppliedNullable {
+                if unwrappedSupplied != nil && unwrappedSupplied.TryGetStatedNullableUnderlying(
+                    out var suppliedUnderlying
+                ) {
                     return if supplied == nil {
                         ClassifyTypedNullAttributeArgumentConversion(
                             NormalizeWellKnownType(nullableUnderlying)!!,
-                            suppliedNullable.UnderlyingType,
+                            suppliedUnderlying,
                             unwrappedDeclared
                         )
                     } else if ClassifyAttributeArgumentConversion(
                         supplied,
                         nullableUnderlying,
-                        suppliedNullable.UnderlyingType,
+                        suppliedUnderlying,
                         declaredParamType
                     ) !=
                     AttributeArgumentConversionKind.NotApplicable {
@@ -2684,7 +2681,7 @@ internal class CustomAttributeEncoder {
                     AttributeArgumentConversionKind.ObjectFallback
                 }
             }
-            if suppliedIsObject || (unwrappedSupplied is NullableTypeSymbol && paramType.IsValueType) {
+            if suppliedIsObject || (unwrappedSupplied?.IsStatedNullable == true && paramType.IsValueType) {
                 return AttributeArgumentConversionKind.NotApplicable
             }
             if supplied == nil {
@@ -2969,20 +2966,9 @@ internal class CustomAttributeEncoder {
         private func IsObjectArrayType(type Type) bool -> type.IsArray && type.GetArrayRank() == 1 &&
             type.GetElementType()?.FullName == "System.Object"
 
-        private func UnwrapAttributeReferenceNullability(type TypeSymbol?) TypeSymbol? {
-            var current = type
-            while true {
-                if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                    continue
-                }
-                if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    current = nullable.UnderlyingType
-                    continue
-                }
-                return current
-            }
-        }
+        private func UnwrapAttributeReferenceNullability(
+            type TypeSymbol?
+        ) TypeSymbol? -> type?.StripTopLevelReferenceNullability()
 
         private func GetOneDimensionalArrayElementType(
             type TypeSymbol?

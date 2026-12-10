@@ -99,8 +99,8 @@ internal class RuntimeAsyncMethodPlan {
         }
 
         private func ResolveInnerClrType(returnType TypeSymbol, references ReferenceResolver) Type? {
-            if returnType is NullableTypeSymbol nullable &&
-                nullable.UnderlyingType?.ClrType is {IsValueType: true} innerVt {
+            if returnType.TryGetStatedNullableUnderlying(out var returnUnderlying) &&
+                returnUnderlying.ClrType is {IsValueType: true} innerVt {
                 if !references.TryResolveType(
                     "System.Nullable`1",
                     requireExternalVisibility: false,

@@ -77,7 +77,7 @@ internal class BlittableDetector {
     }
 
     private func ClassifyImpl(type TypeSymbol, visiting HashSet[TypeSymbol], unmanaged bool) bool {
-        if type is NullableTypeSymbol {
+        if type.IsStatedNullable {
             return false
         }
         if IsBlittablePrimitive(type) {
@@ -209,7 +209,7 @@ internal class BlittableDetector {
         /// @returns Whether the type has a value-struct layout.
         internal func IsValueStruct(type TypeSymbol?) bool {
             return type != nil &&
-                type is not NullableTypeSymbol &&
+                !type.IsStatedNullable &&
                 type is not EnumSymbol &&
                 (
                 type is StructSymbol{IsClass: false} ||

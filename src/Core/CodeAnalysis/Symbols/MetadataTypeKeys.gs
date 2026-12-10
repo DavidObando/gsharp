@@ -54,9 +54,9 @@ internal shared class MetadataTypeKeys {
                 return builtIn.Value
             }
         }
-        if type is NullableTypeSymbol nullable {
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             let nullableArguments = List[string]()
-            nullableArguments.Add(Of(nullable.UnderlyingType))
+            nullableArguments.Add(Of(nullableUnderlying))
             return Generic(NullableName, nullableArguments)
         }
         if type is MetadataTypeSymbol definition {
@@ -148,8 +148,8 @@ internal shared class MetadataTypeKeys {
         if type is MetadataModifiedTypeSymbol modified {
             return ImmutableArray.Create(modified.Unmodified)
         }
-        if type is NullableTypeSymbol nullable {
-            return ImmutableArray.Create(nullable.UnderlyingType)
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return ImmutableArray.Create(nullableUnderlying)
         }
         if type is ConstructedMetadataTypeSymbol constructed {
             return constructed.TypeArguments

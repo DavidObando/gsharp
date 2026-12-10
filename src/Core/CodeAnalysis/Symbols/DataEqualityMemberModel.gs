@@ -255,24 +255,7 @@ internal shared class DataEqualityMemberModel {
     // `IEquatable[Item?]` and `IEquatable[Item]` are one runtime interface: `?` and
     // platform marks on a reference type are metadata only. A nullable VALUE type
     // (`Item?` on a data struct) is `Nullable<Item>`, a different interface.
-    private func StripReferenceNullability(type TypeSymbol) TypeSymbol {
-        var type = type
-        while true {
-            switch type {
-                case NullableTypeSymbol{UnderlyingType: StructSymbol{IsClass: true} referenceType} {
-                    type = referenceType
-                    continue
-                }
-                case platform is PlatformTypeSymbol {
-                    type = platform.UnderlyingType
-                    continue
-                }
-                default {
-                    return type
-                }
-            }
-        }
-    }
+    private func StripReferenceNullability(type TypeSymbol) TypeSymbol -> type.StripTopLevelReferenceNullability()
 
     // `IEquatable[Item[int32]]` is a different interface from `IEquatable[Item[T]]`:
     // the argument must be the type itself, closed over its own type parameters.

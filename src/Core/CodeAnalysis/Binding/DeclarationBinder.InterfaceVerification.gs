@@ -2554,16 +2554,17 @@ internal partial class DeclarationBinder {
             ) {
                 return false
             }
-            let implementationIsNullable = implementationType is NullableTypeSymbol
+            let implementationIsNullable = implementationType.IsStatedNullable
             let substitutedInterfaceType = SubstituteInterfacePropertyType(interfaceType, typeParameterMap)
             // ADR-0186: a platform property (declared in an ADR-0186 §9 oblivious
             // scope, or read from oblivious metadata) states nothing about nil, so
             // it conforms to a slot written either way — including a settable
             // `T?` slot, which the exact-nullability rule below would reject.
-            if implementationType is PlatformTypeSymbol || substitutedInterfaceType is PlatformTypeSymbol {
+            if implementationType.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                substitutedInterfaceType.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return true
             }
-            let interfaceIsNullable = substitutedInterfaceType is NullableTypeSymbol
+            let interfaceIsNullable = substitutedInterfaceType.IsStatedNullable
             return if hasSetter {
                 interfaceIsNullable == implementationIsNullable
             } else {
@@ -2595,13 +2596,13 @@ internal partial class DeclarationBinder {
             typeParameterMap Dictionary[TypeParameterSymbol, TypeSymbol]?
         ) TypeSymbol {
             let substituted = SubstituteInterfacePropertyType(interfaceType, typeParameterMap)
-            if interfaceType is NullableTypeSymbol{UnderlyingType: TypeParameterSymbol declaredTypeParameter} &&
+            if interfaceType.TryGetStatedNullableUnderlying(out var interfaceUnderlying) &&
+                interfaceUnderlying is TypeParameterSymbol declaredTypeParameter &&
                 !declaredTypeParameter.HasValueTypeConstraint &&
-                substituted is NullableTypeSymbol substitutedNullable &&
-                NullableLifting.IsAnyValueTypeNullable(substitutedNullable) {
+                substituted.IsValueTypeNullable {
                 return GetInterfacePropertySlotType(interfaceType, typeParameterMap)
             }
-            return if interfaceType is NullableTypeSymbol {
+            return if interfaceType.IsStatedNullable {
                 substituted
             } else {
                 GetInterfacePropertySlotType(interfaceType, typeParameterMap)
@@ -3858,20 +3859,9 @@ internal partial class DeclarationBinder {
             return false
         }
 
-        private func UnwrapNullableConstraintType(type TypeSymbol) TypeSymbol {
-            var current = type
-            while true {
-                if current is PlatformTypeSymbol platformType {
-                    current = platformType.UnderlyingType
-                } else if current is NullableTypeSymbol nullableType && !NullableLifting.IsAnyValueTypeNullable(
-                    nullableType
-                ) {
-                    current = nullableType.UnderlyingType
-                } else {
-                    return current
-                }
-            }
-        }
+        private func UnwrapNullableConstraintType(
+            type TypeSymbol
+        ) TypeSymbol -> type.StripTopLevelReferenceNullability()
 
         private func TryGetMethodGenericPosition(type TypeSymbol, out position int32) bool {
             let unwrapped = UnwrapNullableConstraintType(type)
@@ -3951,14 +3941,11 @@ internal partial class DeclarationBinder {
         }
 
         private func IsExplicitNullableWrapperOverTypeParameter(type TypeSymbol) bool ->
-        type is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) &&
-            (
-            UnwrapNullableConstraintType(nullable) is TypeParameterSymbol ||
-                TryGetMethodGenericPosition(nullable, out _)
-        )
+        type.TryGetReferenceNullableUnderlying(out _) &&
+            (UnwrapNullableConstraintType(type) is TypeParameterSymbol || TryGetMethodGenericPosition(type, out _))
 
         private func IsBareTypeParameter(type TypeSymbol) bool ->
-        !(type is NullableTypeSymbol) &&
+        !type.IsStatedNullable &&
             (UnwrapNullableConstraintType(type) is TypeParameterSymbol || TryGetMethodGenericPosition(type, out _))
 
         private func ConstraintNullabilityEquivalent(
@@ -3969,7 +3956,8 @@ internal partial class DeclarationBinder {
         ) bool {
             let projectedFirst = SubstituteConstraintBound(first, firstMap)
             let projectedSecond = SubstituteConstraintBound(second, secondMap)
-            if projectedFirst is PlatformTypeSymbol || projectedSecond is PlatformTypeSymbol {
+            if projectedFirst.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                projectedSecond.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return true
             }
             if (IsExplicitNullableWrapperOverTypeParameter(projectedFirst) && IsBareTypeParameter(projectedSecond)) ||
@@ -4264,10 +4252,10 @@ internal partial class DeclarationBinder {
             visited HashSet[TypeSymbol]? = nil
         ) bool {
             let projected = SubstituteConstraintBound(bound, ifaceTypeParamMap)
-            if projected is PlatformTypeSymbol {
+            if projected.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return false
             }
-            if projected is NullableTypeSymbol nullableBound && !NullableLifting.IsAnyValueTypeNullable(nullableBound) {
+            if projected.TryGetReferenceNullableUnderlying(out _) {
                 return false
             }
             if projected is TypeParameterSymbol tp {
@@ -4290,7 +4278,7 @@ internal partial class DeclarationBinder {
             ifaceTypeParamMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil
         ) bool {
             let projected = SubstituteConstraintBound(bound, ifaceTypeParamMap)
-            if projected is NullableTypeSymbol nullableBound && !NullableLifting.IsAnyValueTypeNullable(nullableBound) {
+            if projected.TryGetReferenceNullableUnderlying(out _) {
                 return true
             }
             if projected is TypeParameterSymbol tp {
@@ -4343,7 +4331,8 @@ internal partial class DeclarationBinder {
                 return true
             }
             for bound in bounds {
-                if bound is PlatformTypeSymbol && TypeBoundImpliesNonUniversalReferenceType(bound) {
+                if bound.ReferenceNullability == ReferenceNullabilityKind.Platform &&
+                    TypeBoundImpliesNonUniversalReferenceType(bound) {
                     return true
                 }
             }
@@ -4394,7 +4383,7 @@ internal partial class DeclarationBinder {
             @NotNullWhen(true) out openDefinition Type?,
             out typeArguments ImmutableArray[TypeSymbol]
         ) bool {
-            if type is NullabilityAnnotatedTypeSymbol && type.ClrType is {IsConstructedGenericType: true} annotatedClr {
+            if type.HasNullabilityAnnotation && type.ClrType is {IsConstructedGenericType: true} annotatedClr {
                 let positions = type.GetElementPositions()
                 if !positions.IsDefaultOrEmpty {
                     openDefinition = annotatedClr.GetGenericTypeDefinition()

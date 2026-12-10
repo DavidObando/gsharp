@@ -1106,10 +1106,8 @@ internal partial class StatementBinder {
             } else {
                 type
             }
-            if !keepNullableValueTypes && unref is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
-            } else if !keepNullableValueTypes && unref is PlatformTypeSymbol platform {
-                platform.UnderlyingType
+            if !keepNullableValueTypes {
+                unref?.UnwrapAnyNullability()
             } else {
                 unref
             }
@@ -1173,34 +1171,34 @@ internal partial class StatementBinder {
         }
         let symbol = type.Symbol
         let elementStep = step.Kind == RegionReceiverStepKind.Index || step.Kind == RegionReceiverStepKind.Element
-        switch symbol {
-            case nil {
+        if symbol == nil {
+            return StepUnresolved
+        }
+        if symbol.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            if StripAllNullability(nullableUnderlying) is not{} underlying {
                 return StepUnresolved
             }
-            case nullable is NullableTypeSymbol {
-                if StripAllNullability(nullable.UnderlyingType) is not{} underlying {
-                    return StepUnresolved
-                }
-                let nullableOutcome = AddClrStepTypes(
-                    typeof(Nullable[_]),
-                    step,
-                    ImmutableArray.Create[TypeSymbol](underlying),
-                    typeof(Nullable[_]),
-                    next
-                )
-                if nullableOutcome == StepUnresolved {
-                    return StepUnresolved
-                }
-                let underlyingOutcome = AddStepTypes(ReceiverType(underlying, nil), step, next)
-                if underlyingOutcome == StepUnresolved {
-                    return StepUnresolved
-                }
-                return if nullableOutcome == StepFound || underlyingOutcome == StepFound {
-                    StepFound
-                } else {
-                    StepAbsent
-                }
+            let nullableOutcome = AddClrStepTypes(
+                typeof(Nullable[_]),
+                step,
+                ImmutableArray.Create[TypeSymbol](underlying),
+                typeof(Nullable[_]),
+                next
+            )
+            if nullableOutcome == StepUnresolved {
+                return StepUnresolved
             }
+            let underlyingOutcome = AddStepTypes(ReceiverType(underlying, nil), step, next)
+            if underlyingOutcome == StepUnresolved {
+                return StepUnresolved
+            }
+            return if nullableOutcome == StepFound || underlyingOutcome == StepFound {
+                StepFound
+            } else {
+                StepAbsent
+            }
+        }
+        switch symbol {
             case array is ArrayTypeSymbol {
                 if elementStep {
                     return Outcome(AddSymbolType(array.ElementType, next))
@@ -3306,9 +3304,10 @@ internal partial class StatementBinder {
             .IsStructuralProjection
     }
 
-    private func StripNullableValue(type TypeSymbol) TypeSymbol -> if type is NullableTypeSymbol nullable &&
-        NullableLifting.IsAnyValueTypeNullable(nullable) {
-        nullable.UnderlyingType
+    private func StripNullableValue(type TypeSymbol) TypeSymbol -> if type.TryGetValueNullableUnderlying(
+        out var valueUnderlying
+    ) {
+        valueUnderlying
     } else {
         type
     }
@@ -3323,7 +3322,7 @@ internal partial class StatementBinder {
         ) {
             return false
         }
-        if type is NullableTypeSymbol || type is TypeParameterSymbol || type is ByRefTypeSymbol || !type.IsValueType {
+        if type.IsStatedNullable || type is TypeParameterSymbol || type is ByRefTypeSymbol || !type.IsValueType {
             return true
         }
         return type.ClrType is {} clr && NullableLifting.IsValueTypeNullableClr(clr)
@@ -4103,7 +4102,7 @@ internal partial class StatementBinder {
         // A non-nullable value type compared with `nil` may select a user-defined `==`, as may a reference-typed
         // variable or implicit member narrowed to a value type at the entry scope or inside the region.
         if object.Equals(StripAllNullability(comparedType), TypeSymbol.Object) ||
-            (comparedType !is NullableTypeSymbol && !IsReferenceLikeType(comparedType)) {
+            (!comparedType.IsStatedNullable && !IsReferenceLikeType(comparedType)) {
             return true
         }
         let symbol = $scope.TryLookupSymbol(name)
@@ -4120,7 +4119,7 @@ internal partial class StatementBinder {
         } else if effects.ContainsMemberTypeTest || HasEntryMemberTypeTest() {
             return true
         }
-        if !NullableLifting.IsAnyValueTypeNullable(comparedType as NullableTypeSymbol) &&
+        if !comparedType.IsValueTypeNullable &&
             NilCompareRunsUserOperator(
             RegionReceiverPath(name, false, nil, nil, ImmutableArray[RegionReceiverStep].Empty),
             effects,
@@ -4151,7 +4150,7 @@ internal partial class StatementBinder {
             if !forReferenceStorage {
                 if type.Symbol is {} symbol {
                     if object.Equals(symbol, TypeSymbol.Object) ||
-                        (symbol !is NullableTypeSymbol && !IsReferenceLikeType(symbol)) {
+                        (!symbol.IsStatedNullable && !IsReferenceLikeType(symbol)) {
                         return true
                     }
                 } else if type.Clr is {} clrType && ReflectionType(clrType) is {} reflectedClr {
@@ -4269,23 +4268,23 @@ internal partial class StatementBinder {
             return ClrReadRunsUserCode(clr, member, false)
         }
         let symbol = type.Symbol
-        switch symbol {
-            case nil {
+        if symbol == nil {
+            return true
+        }
+        if symbol.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            if StripAllNullability(nullableUnderlying) is not{} underlying {
                 return true
             }
-            case nullable is NullableTypeSymbol {
-                if StripAllNullability(nullable.UnderlyingType) is not{} underlying {
-                    return true
-                }
-                if member == "Value" {
-                    return true
-                }
-                if member == "HasValue" {
-                    return TypeDeclaresMember(underlying, "HasValue") &&
-                        ReadOfTypeRunsUserCode(ReceiverType(underlying, nil), "HasValue")
-                }
-                return ReadOfTypeRunsUserCode(ReceiverType(underlying, nil), member)
+            if member == "Value" {
+                return true
             }
+            if member == "HasValue" {
+                return TypeDeclaresMember(underlying, "HasValue") &&
+                    ReadOfTypeRunsUserCode(ReceiverType(underlying, nil), "HasValue")
+            }
+            return ReadOfTypeRunsUserCode(ReceiverType(underlying, nil), member)
+        }
+        switch symbol {
             case ArrayTypeSymbol, SliceTypeSymbol, RectangularArrayTypeSymbol {
                 // An element and the length of an array or a slice are intrinsic reads.
                 return false
@@ -4658,23 +4657,9 @@ internal partial class StatementBinder {
     private func StripAllNullability(type TypeSymbol?) TypeSymbol? -> StripNullability(type)
 
     // The type without reference nullability and platform layers; a nullable value type keeps its `?`.
-    private func StripReferenceNullability(type TypeSymbol?) TypeSymbol? {
-        var current = type
-        while current is NullableTypeSymbol or PlatformTypeSymbol {
-            if current is NullableTypeSymbol nullable {
-                if NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    return current
-                }
-                current = nullable.UnderlyingType
-            } else if current is PlatformTypeSymbol platform {
-                current = platform.UnderlyingType
-            }
-        }
-        return current
-    }
+    private func StripReferenceNullability(type TypeSymbol?) TypeSymbol? -> type?.StripTopLevelReferenceNullability()
 
-    private func IsNullableValueType(type TypeSymbol) bool -> type is NullableTypeSymbol nullable &&
-        NullableLifting.IsAnyValueTypeNullable(nullable)
+    private func IsNullableValueType(type TypeSymbol) bool -> type.IsValueTypeNullable
 
     /// Whether the fact at [`path`](paramref) is a type-test fact: the narrowed type differs from
     /// the declared type with one nullable layer removed. A member path is never one here.
@@ -4791,7 +4776,7 @@ internal partial class StatementBinder {
                     why = "construction-type-unresolved"
                     return false
                 }
-                if !IsReferenceLikeType(constructed) || constructed is NullableTypeSymbol {
+                if !IsReferenceLikeType(constructed) || constructed.IsStatedNullable {
                     why = "construction-of-value-type"
                     return false
                 }
@@ -16245,8 +16230,8 @@ internal partial class StatementBinder {
                         localTypes,
                         out _
                     )
-                    return if opType is NullableTypeSymbol n {
-                        n.UnderlyingType
+                    return if opType != nil && opType.TryGetStatedNullableUnderlying(out var n) {
+                        n
                     } else {
                         opType
                     }
@@ -16695,8 +16680,8 @@ internal partial class StatementBinder {
                     calleeTypeParams,
                     localTypes
                 )
-                return if inner is NullableTypeSymbol n {
-                    n.UnderlyingType
+                return if inner != nil && inner.TryGetStatedNullableUnderlying(out var n) {
+                    n
                 } else {
                     inner
                 }

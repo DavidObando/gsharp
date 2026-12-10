@@ -568,16 +568,16 @@ internal partial class StatementBinder {
     ) {
         if $scope.TryLookupSymbol(fieldName) is ImplicitFieldVariableSymbol fieldVar &&
             (receiver == nil || TargetsImplicitThis(receiver, fieldVar)) &&
-            fieldVar.Type is NullableTypeSymbol nullable {
-            SetPersistentNarrowing(frame, fieldVar, nullable.UnderlyingType)
+            fieldVar.Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            SetPersistentNarrowing(frame, fieldVar, nullableUnderlying)
         }
     }
 
     private func NarrowFieldIfNullable(fieldName string, frame NarrowingFrame, receiver BoundExpression? = nil) {
         if $scope.TryLookupSymbol(fieldName) is ImplicitFieldVariableSymbol fieldVar &&
             (receiver == nil || TargetsImplicitThis(receiver, fieldVar)) &&
-            fieldVar.Type is NullableTypeSymbol nullable {
-            SetPersistentNarrowing(frame, fieldVar, nullable.UnderlyingType)
+            fieldVar.Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            SetPersistentNarrowing(frame, fieldVar, nullableUnderlying)
         }
     }
 
@@ -1215,12 +1215,12 @@ internal partial class StatementBinder {
     }
 
     private func CallPreservesNonNullByRefVariable(expr BoundExpression, target VariableSymbol) bool {
-        if !SmartCastStability.IsAssignmentNarrowingRoot(target) ||
-            target.Type is not NullableTypeSymbol nullable ||
-            !IsReferenceLikeType(nullable.UnderlyingType) {
+        if !SmartCastStability.IsAssignmentNarrowingRoot(target) || !target.Type.TryGetStatedNullableUnderlying(
+            out var underlying
+        ) ||
+            !IsReferenceLikeType(underlying) {
             return false
         }
-        let underlying = nullable.UnderlyingType
         switch expr {
             case call is BoundCallExpression {
                 return UserCallPreservesNonNullByRefVariable(
@@ -1321,10 +1321,11 @@ internal partial class StatementBinder {
                 IsReadOnly: false,
                 Operand: BoundVariableExpression{Variable: var outVar}
             } &&
-                SmartCastStability.IsAssignmentNarrowingRoot(outVar) &&
-                outVar.Type is NullableTypeSymbol nullable &&
-                IsReferenceLikeType(nullable.UnderlyingType) &&
-                OutputTypeDischargesNullableWidening(param.Type, nullable.UnderlyingType) &&
+                SmartCastStability.IsAssignmentNarrowingRoot(outVar) && outVar.Type.TryGetStatedNullableUnderlying(
+                out var outVarUnderlying
+            ) &&
+                IsReferenceLikeType(outVarUnderlying) &&
+                OutputTypeDischargesNullableWidening(param.Type, outVarUnderlying) &&
                 !HasCompetingWritableReferenceArgument(arguments, i, outVar) {
                 sink.Add(outVar)
             }
@@ -1346,7 +1347,7 @@ internal partial class StatementBinder {
         if current is BoundBlockExpression block {
             return IsNonNullByRefInitializer(block.Expression, underlying)
         }
-        if current.Type is PlatformTypeSymbol {
+        if current.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
             return false
         }
         return AssignmentTypePreservesNarrowing(current.Type, underlying) ||
@@ -1733,19 +1734,17 @@ internal partial class StatementBinder {
         if !SmartCastStability.IsAssignmentNarrowingRoot(assign.Variable) || assign.Variable.IsReadOnly {
             return false
         }
-        let nullable = assign.Variable.Type as NullableTypeSymbol ?? binderCtx.NarrowedVariables.Query(
-            AccessPath.ForVariable(assign.Variable)
-        ) as NullableTypeSymbol
-        if nullable == nil && !includeNonNullableStorage {
+        var nullableUnderlying TypeSymbol? = nil
+        if assign.Variable.Type.TryGetStatedNullableUnderlying(out var declaredUnderlying) {
+            nullableUnderlying = declaredUnderlying
+        } else if binderCtx.NarrowedVariables.Query(AccessPath.ForVariable(assign.Variable)) is {} queried &&
+            queried.TryGetStatedNullableUnderlying(out var queriedUnderlying) {
+            nullableUnderlying = queriedUnderlying
+        }
+        if nullableUnderlying == nil && !includeNonNullableStorage {
             return false
         }
-        // Issue #1123 is scoped to reference (and interface) types. Nullable
-        // value types (`int32?` → `int32`) are excluded: the existing narrowed-
-        // read emit path does not unwrap `Nullable<T>` to its underlying value
-        // for a `var`-local read, so a narrowed value-type read produces
-        // unverifiable IL. Reference nullability is purely an annotation, so a
-        // narrowed reference read needs no special emit.
-        let u = nullable?.UnderlyingType ?? assign.Variable.Type
+        let u = nullableUnderlying ?? assign.Variable.Type
         if !IsReferenceLikeType(u) {
             return false
         }
@@ -1764,10 +1763,9 @@ internal partial class StatementBinder {
     }
 
     internal func DischargesNullableWidening(bound BoundExpression, path AccessPath, widenedType TypeSymbol) bool {
-        if path.HasMembers || widenedType is not NullableTypeSymbol widenedNullable {
+        if path.HasMembers || !widenedType.TryGetStatedNullableUnderlying(out var underlying) {
             return false
         }
-        let underlying = widenedNullable.UnderlyingType
         if !IsReferenceLikeType(underlying) || !SmartCastStability.IsAssignmentNarrowingRoot(path.Root) ||
             path.Root.IsReadOnly {
             return false
@@ -1899,9 +1897,7 @@ internal partial class StatementBinder {
         if pointee is ByRefTypeSymbol byRefParam {
             pointee = byRefParam.PointeeType
         }
-        if pointee == nil ||
-            pointee is PlatformTypeSymbol ||
-            pointee.ReferenceNullability == ReferenceNullabilityKind.Platform {
+        if pointee == nil || pointee.ReferenceNullability == ReferenceNullabilityKind.Platform {
             return false
         }
         return AssignmentTypePreservesNarrowing(pointee, underlying)
@@ -2028,8 +2024,8 @@ internal partial class StatementBinder {
             if !normalStatementExits.TryGetValue(ifStmt, out var joined) {
                 return false
             }
-            let underlying = if widenedType is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            let underlying = if widenedType.TryGetStatedNullableUnderlying(out var nullable) {
+                nullable
             } else {
                 widenedType
             }
@@ -2065,22 +2061,21 @@ internal partial class StatementBinder {
             binary.Right.Type == TypeSymbol.Never || IsDefinitelyNonNullValue(binary.Right)
             case literal is BoundLiteralExpression: literal.Value != nil
             case BoundVariableExpression{NarrowedType: not nil} variable when(
-                variable.Variable.Type is NullableTypeSymbol || variable.Variable.Type is TypeParameterSymbol
+                variable.Variable.Type.IsStatedNullable || variable.Variable.Type is TypeParameterSymbol
             ) &&
-                !(variable.NarrowedType is NullableTypeSymbol): true
-            case BoundFieldAccessExpression{NarrowedType: not nil} field when !(
-                field.NarrowedType is NullableTypeSymbol
-            ): true
-            case BoundPropertyAccessExpression{NarrowedType: not nil} prop when !(
-                prop.NarrowedType is NullableTypeSymbol
-            ): true
-            case BoundClrPropertyAccessExpression{NarrowedType: not nil} clrProp when !(
-                clrProp.NarrowedType is NullableTypeSymbol
-            ): true
+                variable.NarrowedType?.IsStatedNullable != true: true
+            case BoundFieldAccessExpression{NarrowedType: not nil} field when field
+                .NarrowedType
+                ?.IsStatedNullable != true: true
+            case BoundPropertyAccessExpression{NarrowedType: not nil} prop when prop
+                .NarrowedType
+                ?.IsStatedNullable != true: true
+            case BoundClrPropertyAccessExpression{NarrowedType: not nil} clrProp when clrProp
+                .NarrowedType
+                ?.IsStatedNullable != true: true
             case _ when SmartCastStability.TryGetStableMemberPath(expression, out var path, out _) &&
                 path != nil &&
-                binderCtx.NarrowedVariables.Query(path) is {} pathNarrowed &&
-                !(pathNarrowed is NullableTypeSymbol): true
+                binderCtx.NarrowedVariables.Query(path) is {} pathNarrowed && !pathNarrowed.IsStatedNullable: true
             case variable is BoundVariableExpression: IsDefinitelyNonNullVariable(variable.Variable)
             case call is BoundCallExpression: FunctionReturnsDefinitelyNonNull(call.Function)
             default: false
@@ -2105,7 +2100,7 @@ internal partial class StatementBinder {
     BodyReturnsDefinitelyNonNull(function, body)
 
     private func BodyReturnsDefinitelyNonNull(function FunctionSymbol, body SyntaxNode) bool {
-        if function.Type is NullableTypeSymbol {
+        if function.Type.IsStatedNullable {
             return false
         }
         let descendants = DescendantsAndSelf(body).ToArray()
@@ -3766,7 +3761,7 @@ internal partial class StatementBinder {
             TryClassifyNonNullAssignment(assigned, out var variable, out var type, includeNonNullableStorage: true) {
             state[AccessPath.ForVariable(variable!!)] = type!!
         } else if TryExtractNullCoalescingAssignmentFromExpression(node, out var ncaAssign) && ncaAssign != nil {
-            if !(ncaAssign.Variable.Type is NullableTypeSymbol) {
+            if !ncaAssign.Variable.Type.IsStatedNullable {
                 let path = AccessPath.ForVariable(ncaAssign.Variable)
                 if DischargesNullableWidening(node, path, NullableTypeSymbol.Get(ncaAssign.Variable.Type)) {
                     state[path] = ncaAssign.Variable.Type
@@ -3780,7 +3775,7 @@ internal partial class StatementBinder {
         } else if node is BoundCallOperationExpression callOp {
             for child in callOp.ChildNodes {
                 if child is BoundAddressOfExpression{IsReadOnly: false, Operand: BoundVariableExpression outVar} &&
-                    !(outVar.Variable.Type is NullableTypeSymbol) {
+                    !outVar.Variable.Type.IsStatedNullable {
                     let path = AccessPath.ForVariable(outVar.Variable)
                     if DischargesNullableWidening(node, path, NullableTypeSymbol.Get(outVar.Variable.Type)) {
                         state[path] = outVar.Variable.Type
@@ -4250,8 +4245,8 @@ internal partial class StatementBinder {
                     if binding.TypeClause != nil &&
                         bindTypeClause(binding.TypeClause) is {} declaredType &&
                         initExpr is not BoundErrorExpression {
-                        let declaredUnderlying = if declaredType is NullableTypeSymbol declNullable {
-                            declNullable.UnderlyingType
+                        let declaredUnderlying = if declaredType.TryGetStatedNullableUnderlying(out var declNullable) {
+                            declNullable
                         } else {
                             declaredType
                         }
@@ -4262,8 +4257,8 @@ internal partial class StatementBinder {
                         )
                         ApplySubExpressionNarrowingEffects(binding.Initializer, initExpr)
                     }
-                    let valueType = if initExpr.Type is NullableTypeSymbol nullable {
-                        nullable.UnderlyingType
+                    let valueType = if initExpr.Type.TryGetStatedNullableUnderlying(out var initNullable) {
+                        initNullable
                     } else {
                         initExpr.Type
                     }
@@ -10636,7 +10631,7 @@ internal partial class StatementBinder {
         }
         if !binderCtx.IsPreservedTopLevelGlobal(variable) {
             variable!!.HasDefinitelyNonNullValue = isReadOnly &&
-                !(variableType is NullableTypeSymbol) &&
+                !variableType.IsStatedNullable &&
                 IsDefinitelyNonNullValue(convertedInitializer)
             variable!!.CallableParameterNameTree = BuildCallableParameterNameTree(convertedInitializer)
         }
@@ -10707,9 +10702,9 @@ internal partial class StatementBinder {
         if SmartCastStability.IsAssignmentNarrowingRoot(declaredVariable) &&
             syntax.Initializer != nil &&
             convertedInitializer != nil &&
-            declaredVariable.Type is NullableTypeSymbol nonNullTarget &&
-            IsReferenceLikeType(nonNullTarget.UnderlyingType) &&
-            IsNonNullByRefInitializer(convertedInitializer, nonNullTarget.UnderlyingType) {
+            declaredVariable.Type.TryGetStatedNullableUnderlying(out var nonNullTargetUnderlying) &&
+            IsReferenceLikeType(nonNullTargetUnderlying) &&
+            IsNonNullByRefInitializer(convertedInitializer, nonNullTargetUnderlying) {
             binderCtx.NonNullByRefVariables.Add(declaredVariable)
         }
         if convertedInitializer is {} callableInitializer && IsExternalCallableSource(callableInitializer) {
@@ -10746,9 +10741,8 @@ internal partial class StatementBinder {
                 out constValue
             ) ||
                 (
-                declaredVariable is LocalVariableSymbol && NullableLifting.IsAnyValueTypeNullable(
-                    declaredVariable.Type as NullableTypeSymbol
-                ) &&
+                declaredVariable is LocalVariableSymbol &&
+                    declaredVariable.Type.IsValueTypeNullable &&
                     ConstantExpressionEvaluator.TryEvaluate(convertedInitializer, out constValue) && constValue == nil
             ) {
                 // Nullable value constants have no CLR Constant row. Keep their null payload on local symbols only.
@@ -11340,14 +11334,10 @@ internal partial class StatementBinder {
         if receiverType == nil ||
             receiverType == TypeSymbol.Error ||
             receiverType.ReferenceNullability == ReferenceNullabilityKind.Nullable ||
-            NullableLifting.IsAnyValueTypeNullable(receiverType.StripToBareShape() as NullableTypeSymbol) {
+            receiverType.StripReferenceNullability(deep: false).IsValueTypeNullable {
             return false
         }
-        let bareReceiverType = if receiverType is NullabilityAnnotatedTypeSymbol annotated {
-            annotated.BaseType
-        } else {
-            receiverType
-        }
+        let bareReceiverType = receiverType.StripNullabilityAnnotation()
         let instanceMatches = List[(Method FunctionSymbol, DeclaringInterface InterfaceSymbol?)]()
         let rootIface = (bareReceiverType as InterfaceSymbol) ??
             (bareReceiverType as TypeParameterSymbol)?.InterfaceConstraint
@@ -12162,16 +12152,11 @@ internal partial class StatementBinder {
 
     private func TryResolveDeconstructionAggregate(type TypeSymbol, out structType StructSymbol?) bool {
         structType = nil
-        if type.ReferenceNullability == ReferenceNullabilityKind.Nullable || NullableLifting.IsAnyValueTypeNullable(
-            type.StripToBareShape() as NullableTypeSymbol
-        ) {
+        if type.ReferenceNullability == ReferenceNullabilityKind.Nullable || type.StripReferenceNullability(deep: false)
+            .IsValueTypeNullable {
             return false
         }
-        structType = switch type {
-            case direct is StructSymbol: direct
-            case NullabilityAnnotatedTypeSymbol{BaseType: StructSymbol annotated}: annotated
-            default: default(StructSymbol?)
-        }
+        structType = type.StripNullabilityAnnotation() as StructSymbol
         if structType == nil && type.ClrType is {} clrType && $scope.TryCreateSemanticAggregate(
             clrType,
             out var importedAggregate
@@ -12385,7 +12370,7 @@ internal partial class StatementBinder {
             if assignedType == nil ||
                 assignedType == TypeSymbol.Error ||
                 assignedType == TypeSymbol.Null ||
-                assignedType is NullableTypeSymbol ||
+                assignedType.IsStatedNullable ||
                 (assignedType is TypeParameterSymbol assignedTp && !Binder.SatisfiesNotNullConstraint(assignedTp)) {
                 return false
             }
@@ -12393,12 +12378,6 @@ internal partial class StatementBinder {
             return conversion.Exists && conversion.IsImplicit
         }
 
-        /// Issue #3907: whether [`value`](paramref) — the right-hand side of
-        /// an assignment — is itself an assignment whose own value proves the outer
-        /// target non-nil.
-        /// @param value The outer assignment's right-hand side.
-        /// @param narrowedType The outer target's underlying non-nullable type.
-        /// @returns `true` when the nested assignment narrows the outer target.
         internal func NestedAssignmentPreservesNarrowing(value BoundExpression?, narrowedType TypeSymbol) bool {
             var value = value
             while value is BoundConversionExpression conversion {
@@ -12408,13 +12387,13 @@ internal partial class StatementBinder {
                 return false
             }
             if value.Syntax is NullCoalescingAssignmentExpressionSyntax &&
-                value.Type is not PlatformTypeSymbol &&
+                value.Type.ReferenceNullability != ReferenceNullabilityKind.Platform &&
                 AssignmentTypePreservesNarrowing(value.Type, narrowedType) {
                 return true
             }
             if TryExtractNullCoalescingAssignmentFromExpression(value, out var nestedNca) && nestedNca != nil {
                 return (
-                    nestedNca.AssignedValueType is not PlatformTypeSymbol &&
+                    nestedNca.AssignedValueType.ReferenceNullability != ReferenceNullabilityKind.Platform &&
                         AssignmentTypePreservesNarrowing(nestedNca.AssignedValueType, narrowedType)
                 ) ||
                     NestedAssignmentPreservesNarrowing(nestedNca.Expression, narrowedType)
@@ -12445,7 +12424,9 @@ internal partial class StatementBinder {
                 return false
             }
             let inner BoundExpression? = switch value {
-                case nestedLocal is BoundAssignmentExpression: if nestedLocal.AssignedValueType is not PlatformTypeSymbol &&
+                case nestedLocal is BoundAssignmentExpression: if nestedLocal
+                    .AssignedValueType
+                    .ReferenceNullability != ReferenceNullabilityKind.Platform &&
                     AssignmentTypePreservesNarrowing(nestedLocal.AssignedValueType, narrowedType) {
                     return true
                 } else {
@@ -12457,8 +12438,8 @@ internal partial class StatementBinder {
             if inner == nil {
                 return false
             }
-            if inner.Type is not NullableTypeSymbol &&
-                inner.Type is not PlatformTypeSymbol &&
+            if !inner.Type.IsStatedNullable &&
+                inner.Type.ReferenceNullability != ReferenceNullabilityKind.Platform &&
                 (
                 AssignmentTypePreservesNarrowing(inner.Type, narrowedType) ||
                     (
@@ -12474,7 +12455,7 @@ internal partial class StatementBinder {
                 innerValue = innerConversion.Expression
             }
             return (
-                innerValue.Type is not PlatformTypeSymbol &&
+                innerValue.Type.ReferenceNullability != ReferenceNullabilityKind.Platform &&
                     (
                     AssignmentTypePreservesNarrowing(innerValue.Type, narrowedType) ||
                         (
@@ -12541,7 +12522,7 @@ internal partial class StatementBinder {
             }
             if !SmartCastStability.IsAssignmentNarrowingRoot(variable) ||
                 !variable.IsReadOnly ||
-                variable.Type is NullableTypeSymbol {
+                variable.Type.IsStatedNullable {
                 return false
             }
             return variable.HasDefinitelyNonNullValue
@@ -13037,17 +13018,7 @@ internal partial class StatementBinder {
             return ChainsOverlap(first, second)
         }
 
-        private func StripNullability(type TypeSymbol?) TypeSymbol? {
-            var current = type
-            while current is NullableTypeSymbol or PlatformTypeSymbol {
-                if current is NullableTypeSymbol nullable {
-                    current = nullable.UnderlyingType
-                } else if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                }
-            }
-            return current
-        }
+        private func StripNullability(type TypeSymbol?) TypeSymbol? -> type?.UnwrapAnyNullability()
 
         /// ADR-0208 R12 (#5292, amendment A3): whether two by-reference storages of these types can be one
         /// storage. The answer is "no" only when the types are provably disjoint: both are plain named class
@@ -13384,10 +13355,7 @@ internal partial class StatementBinder {
                 !(property.IsVirtual || property.IsOverride) {
                 return false
             }
-            var type = PlatformTypeSymbol.StripTopLevel(receiverType)
-            if type is NullableTypeSymbol nullable {
-                type = nullable.UnderlyingType
-            }
+            let type = receiverType.UnwrapAnyNullability()
             return !(
                 type is StructSymbol structType &&
                     (!structType.IsClass || (!structType.IsOpen && !structType.IsSealedHierarchy))
@@ -13456,7 +13424,7 @@ internal partial class StatementBinder {
             case BoundDiscardPattern{Variable: nil}: false
             case property is BoundPropertyPattern: property.InputVariable != nil ||
                 property.Fields.Length > 0 ||
-                property.Type is NullableTypeSymbol ||
+                property.Type.IsStatedNullable ||
                 !GSharp.Core.CodeAnalysis.Emit.ReflectionMetadataEmitter.IsValueTypeSymbol(property.Type)
             case binary is BoundBinaryPattern: PatternReadsInput(binary.Left) || PatternReadsInput(binary.Right)
             case negation is BoundNotPattern: PatternReadsInput(negation.Pattern)
@@ -13504,13 +13472,13 @@ internal partial class StatementBinder {
             if node.Op.IsReferenceEquality {
                 return false
             }
-            let leftType = if node.Left.Type is NullableTypeSymbol leftNullable {
-                leftNullable.UnderlyingType
+            let leftType = if node.Left.Type.TryGetStatedNullableUnderlying(out var leftNullable) {
+                leftNullable
             } else {
                 node.Left.Type
             }
-            let rightType = if node.Right.Type is NullableTypeSymbol rightNullable {
-                rightNullable.UnderlyingType
+            let rightType = if node.Right.Type.TryGetStatedNullableUnderlying(out var rightNullable) {
+                rightNullable
             } else {
                 node.Right.Type
             }
@@ -13544,10 +13512,9 @@ internal partial class StatementBinder {
             if test != ConstantPatternTestKind.ObjectEquals || valueIsNull {
                 return false
             }
-            if inputType is not NullableTypeSymbol nullable {
+            if !inputType.TryGetStatedNullableUnderlying(out var underlying) {
                 return true
             }
-            let underlying = nullable.UnderlyingType
             if underlying is EnumSymbol {
                 return false
             }

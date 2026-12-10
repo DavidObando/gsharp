@@ -7673,36 +7673,7 @@ internal class ReflectionMetadataEmitter {
             if type is TupleTypeSymbol {
                 return true
             }
-            if type is NullableTypeSymbol && type.UnderlyingType is TupleTypeSymbol {
-                return true
-            }
-            // Issue #806: a `T?` over a value-type-constrained type parameter
-            // lowers to `Nullable<T>` (a struct). Without recognising this
-            // symbolic form, instance-method calls on the receiver would emit
-            // `callvirt` + value-on-stack instead of `call` + managed pointer,
-            // producing PEVerify-rejected IL.
-            if type is NullableTypeSymbol nullableTp {
-                let tp = nullableTp.UnderlyingType as TypeParameterSymbol
-                if tp?.HasValueTypeConstraint == true {
-                    return true
-                }
-            }
-            // Issue #1298: `E?` over a user-declared enum lowers to the CLR struct
-            // `System.Nullable<E>`. The enum has no ClrType on the symbol, so the
-            // ClrType-based branch below misses it; recognise the symbolic form so
-            // default-init (`ldloca; initobj; ldloc`) and boxing decisions treat it
-            // as a value type.
-            //
-            // Issue #1572: the same applies to `S?` over a user-declared value-type
-            // struct (`!IsClass`). Both underlyings have a null ClrType during emit,
-            // so without this arm `EmitDefault` takes the `ldnull` reference path
-            // for a `Nullable<UserStruct>` nil-default — producing invalid IL.
-            if type is NullableTypeSymbol nullableUserVt && NullableLifting.IsUserValueTypeNullable(nullableUserVt) {
-                return true
-            }
-            if type is NullableTypeSymbol symbolicNullable && NullableLifting.RequiresSymbolicNullableGetValue(
-                symbolicNullable
-            ) {
+            if type != nil && (type.IsValueTypeNullable || NullableLifting.RequiresSymbolicNullableGetValue(type)) {
                 return true
             }
             // Issue #2335: a bare (non-nullable) value-type-constrained generic
@@ -7736,8 +7707,8 @@ internal class ReflectionMetadataEmitter {
         /// Returns `true` when [`type`](paramref) is a non-nullable value type.
         /// Issue #6248: non-nullable value types cannot hold `nil` and cannot be tested with `brtrue`.
         internal func IsNonNullableValueType(type TypeSymbol?) bool -> type != nil &&
-            !(type is NullableTypeSymbol) &&
-            !(type is PlatformTypeSymbol) &&
+            !type.IsStatedNullable &&
+            type.ReferenceNullability != ReferenceNullabilityKind.Platform &&
             !NullableLifting.IsValueTypeNullableClr(type.ClrType) && IsValueTypeSymbol(type)
 
         internal func ImportedInstanceReceiverRequiresBoxing(receiverType TypeSymbol, method MethodInfo) bool {
@@ -7823,8 +7794,6 @@ internal class ReflectionMetadataEmitter {
         // `newobj Nullable<T>::.ctor(T)` for the lift, an `initobj` for the
         // default value, and `box Nullable<T>` for object widening — none of
         // which the reference-type path handles.
-        internal func IsValueTypeNullable(nullable NullableTypeSymbol) bool -> NullableLifting.IsValueTypeNullable(
-            nullable
-        )
+
     }
 }

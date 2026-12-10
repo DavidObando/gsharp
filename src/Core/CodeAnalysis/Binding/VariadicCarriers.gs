@@ -85,22 +85,7 @@ internal shared class VariadicCarriers {
             TryClassifyCollectionCarrier(bareElement, out _)
     }
 
-    private func StripReferenceNullability(type TypeSymbol) TypeSymbol {
-        var current = type
-        while true {
-            switch current {
-                case nullable is NullableTypeSymbol when !nullable.UnderlyingType.IsValueType {
-                    current = nullable.UnderlyingType
-                }
-                case platform is PlatformTypeSymbol when !platform.UnderlyingType.IsValueType {
-                    current = platform.UnderlyingType
-                }
-                default {
-                    return current
-                }
-            }
-        }
-    }
+    private func StripReferenceNullability(type TypeSymbol) TypeSymbol -> type.StripTopLevelReferenceNullability()
 
     /// Gets the carrier kind for a variadic parameter's declared type.
     /// A non-carrier type (only possible for error recovery) reports Array.
@@ -121,18 +106,20 @@ internal shared class VariadicCarriers {
     /// slice/array element, or the collection's single type argument.
     /// @param carrierType The variadic parameter's declared type.
     /// @returns The element type; (cref:TypeSymbol.Error) when the shape is unrecognized.
-    internal func GetElementType(carrierType TypeSymbol) TypeSymbol -> (
-        switch PlatformTypeSymbol.StripTopLevel(StripReferenceNullability(carrierType)) {
+    internal func GetElementType(carrierType TypeSymbol) TypeSymbol {
+        let stripped = StripReferenceNullability(carrierType)
+        return switch stripped {
             case slice is SliceTypeSymbol: slice.ElementType
             case array is ArrayTypeSymbol: array.ElementType
             case metaArray is MetadataArrayTypeSymbol: metaArray.ElementType
             case ImportedTypeSymbol{TypeArguments: [var symbolicElement]}: symbolicElement
-            case NullabilityAnnotatedTypeSymbol{
-                ClrType: {IsArray: true} annotatedArray
-            } annotatedCarrier: annotatedCarrier.GetTypeArgumentSymbolForClrType(annotatedArray.GetElementType())
-            case NullabilityAnnotatedTypeSymbol{
-                ClrType: {IsGenericType: true, IsGenericTypeDefinition: false}
-            } annotatedGeneric: annotatedGeneric.GetTypeArgumentSymbol(0)
+            case _ when stripped.ClrType is {IsArray: true} annotatedArray &&
+                stripped.TryGetAnnotatedTypeArgumentForClrType(
+                annotatedArray.GetElementType()!!,
+                out var annotatedArrElem
+            ): annotatedArrElem
+            case _ when stripped.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} &&
+                stripped.TryGetAnnotatedTypeArgument(0, out var annotatedGenElem): annotatedGenElem
             case _ when carrierType.ClrType is {IsArray: true} clrArray &&
                 clrArray.GetElementType() is {} elemClr: TypeSymbol.FromClrTypeWithoutNullability(
                 elemClr,
@@ -147,7 +134,7 @@ internal shared class VariadicCarriers {
             )
             default: TypeSymbol.Error
         }
-    )
+    }
 
     /// Wraps a freshly packed element array in the carrier's construction
     /// form: the array itself for the array family, an implicit upcast for

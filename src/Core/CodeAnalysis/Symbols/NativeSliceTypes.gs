@@ -36,11 +36,11 @@ internal shared class NativeSliceTypes {
         element = nil
         readOnly = false
         let clrType = type.ClrType
-        if type is NullableTypeSymbol || !IsDefinition(clrType, out readOnly) {
+        if type.IsStatedNullable || !IsDefinition(clrType, out readOnly) {
             return false
         }
-        if type is NullabilityAnnotatedTypeSymbol annotated {
-            element = annotated.GetTypeArgumentSymbol(0)
+        if type.TryGetAnnotatedTypeArgument(0, out var annotatedElement) {
+            element = annotatedElement
             return true
         }
         let arguments = type.ConstructedTypeArguments
@@ -83,22 +83,20 @@ internal shared class NativeSliceTypes {
     }
 
     internal func HaveIncompatibleElements(source TypeSymbol?, target TypeSymbol?) bool {
-        var source = source
-        var target = target
-        source = if source is NullableTypeSymbol nullableSource {
-            nullableSource.UnderlyingType
+        let unwrappedSource = if source != nil && source.TryGetStatedNullableUnderlying(out var nullableSource) {
+            nullableSource
         } else {
             source
         }
-        target = if target is NullableTypeSymbol nullableTarget {
-            nullableTarget.UnderlyingType
+        let unwrappedTarget = if target != nil && target.TryGetStatedNullableUnderlying(out var nullableTarget) {
+            nullableTarget
         } else {
             target
         }
-        return source != nil &&
-            target != nil &&
-            TryGetElement(source, out var from, out _) &&
-            TryGetElement(target, out var to, out _) &&
+        return unwrappedSource != nil &&
+            unwrappedTarget != nil &&
+            TryGetElement(unwrappedSource, out var from, out _) &&
+            TryGetElement(unwrappedTarget, out var to, out _) &&
             (
             !Conversion.ClassifyNonStructural(from, to).IsIdentity || !NullableFlagsBuilder.Build(from).SequenceEqual(
                 NullableFlagsBuilder.Build(to)

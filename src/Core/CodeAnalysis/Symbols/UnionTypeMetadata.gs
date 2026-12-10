@@ -1330,9 +1330,9 @@ internal shared class UnionTypeMetadata {
                 unwrapped
             }
         }
-        if unwrapped is NullableTypeSymbol nullable {
-            let inner = SubstituteMetadataType(nullable.UnderlyingType, ownerArgs)
-            return if object.ReferenceEquals(inner, nullable.UnderlyingType) {
+        if unwrapped.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            let inner = SubstituteMetadataType(nullableUnderlying, ownerArgs)
+            return if object.ReferenceEquals(inner, nullableUnderlying) {
                 unwrapped
             } else {
                 NullableTypeSymbol.Get(inner)

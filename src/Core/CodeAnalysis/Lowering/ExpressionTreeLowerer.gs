@@ -1183,10 +1183,11 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             typeof(UnaryExpression),
             NullabilityFreeReason.TypeLiteral
         )
-        let conversionTarget = if !conversion.IsLifted &&
-            conversion.Type is NullableTypeSymbol targetNullable &&
-            NullableLifting.IsAnyValueTypeNullable(targetNullable) && !ReturnsValueTypeNullable(conversion) {
-            targetNullable.UnderlyingType
+        let conversionTarget = if !conversion.IsLifted && conversion.Type.TryGetValueNullableUnderlying(
+            out var targetUnderlying
+        ) &&
+            !ReturnsValueTypeNullable(conversion) {
+            targetUnderlying
         } else {
             conversion.Type
         }
@@ -2298,14 +2299,8 @@ internal class ExpressionTreeLowerer : NestedFunctionBodyRewriter {
             }
         }
 
-        private func UnwrapConversionOwnerType(type TypeSymbol) TypeSymbol {
-            let bare = type.StripToBareShape()
-            return if bare is NullableTypeSymbol nullable {
-                nullable.UnderlyingType.StripToBareShape()
-            } else {
-                bare
-            }
-        }
+        private func UnwrapConversionOwnerType(type TypeSymbol) TypeSymbol -> type.UnwrapAnyNullabilityAndAnnotation()
+            .StripReferenceNullability(deep: false)
 
         private func ReturnsValueTypeNullable(
             conversion BoundClrConversionCallExpression

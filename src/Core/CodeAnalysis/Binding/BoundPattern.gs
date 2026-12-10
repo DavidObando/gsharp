@@ -43,7 +43,7 @@ abstract class BoundPattern : BoundNode {
                     if property.InputVariable != nil {
                         return 1
                     }
-                    var count = if property.Type is NullableTypeSymbol ||
+                    var count = if property.Type.IsStatedNullable ||
                         (!property.Type.IsValueType && !(property.Type is TupleTypeSymbol)) {
                         1
                     } else {

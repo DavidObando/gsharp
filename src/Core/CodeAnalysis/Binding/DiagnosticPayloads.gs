@@ -299,15 +299,15 @@ internal shared class DiagnosticPayloads {
         if type == nil || type == TypeSymbol.Error || type == TypeSymbol.Null {
             return nil
         }
-        let unwrapped = PlatformTypeSymbol.StripTopLevel(type)
-        if unwrapped is NullabilityAnnotatedTypeSymbol annotated {
-            return GetTypeId(annotated.BaseType)
+        let unwrapped = type.StripTopLevelPlatform()
+        if unwrapped.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return GetTypeId(annotatedBase)
         }
-        if unwrapped is NullableTypeSymbol nullable {
-            if NullableLifting.IsAnyValueTypeNullable(nullable) {
+        if unwrapped.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            if unwrapped.IsValueTypeNullable {
                 return "T:System.Nullable`1"
             }
-            return GetTypeId(nullable.UnderlyingType)
+            return GetTypeId(nullableUnderlying)
         }
         if SymbolDocumentationIdProvider.GetDocumentationId(type: unwrapped) is {Length: > 0} sourceDocId {
             return sourceDocId
@@ -839,19 +839,7 @@ internal shared class DiagnosticPayloads {
         return builder.ToString()
     }
 
-    private func UnwrapSymbolicOwner(type TypeSymbol?) TypeSymbol? {
-        if type == nil {
-            return nil
-        }
-        let unwrapped = PlatformTypeSymbol.StripTopLevel(type)
-        if unwrapped is NullabilityAnnotatedTypeSymbol annotated {
-            return UnwrapSymbolicOwner(annotated.BaseType)
-        }
-        if unwrapped is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-            return UnwrapSymbolicOwner(nullable.UnderlyingType)
-        }
-        return unwrapped
-    }
+    private func UnwrapSymbolicOwner(type TypeSymbol?) TypeSymbol? -> type?.StripReferenceNullability(deep: false)
 
     private func FormatIndexerSignature(property PropertySymbol, owner TypeSymbol?) string {
         let builder = StringBuilder()

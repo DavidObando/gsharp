@@ -2783,8 +2783,7 @@ internal partial class ExpressionBinder {
             if primaryAccessor == nil {
                 continue
             }
-            if receiverType is NullableTypeSymbol nullableReceiver &&
-                !ExtensionReceiverAcceptsNullable(primaryAccessor, nullableReceiver) {
+            if receiverType.IsStatedNullable && !ExtensionReceiverAcceptsNullable(primaryAccessor, receiverType) {
                 continue
             }
             candidates.Add(candidate)
@@ -2889,8 +2888,7 @@ internal partial class ExpressionBinder {
             if primaryAccessor == nil {
                 continue
             }
-            if receiverType is NullableTypeSymbol nullableReceiver &&
-                !ExtensionReceiverAcceptsNullable(primaryAccessor, nullableReceiver) {
+            if receiverType.IsStatedNullable && !ExtensionReceiverAcceptsNullable(primaryAccessor, receiverType) {
                 continue
             }
             let primaryParams = primaryAccessor.GetParameters()
@@ -2994,7 +2992,7 @@ internal partial class ExpressionBinder {
         }
         var resolution = ResolvePool()
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.NoneApplicable &&
-            receiverType is NullableTypeSymbol &&
+            receiverType.IsStatedNullable &&
             NullableLifting.GetEffectiveClrType(receiverType) is {} liftedReceiverClr && !ClrTypeUtilities.AreSame(
             liftedReceiverClr,
             receiverClrType
@@ -3116,7 +3114,7 @@ internal partial class ExpressionBinder {
         }
         var resolution = ResolveOnce()
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.NoneApplicable &&
-            receiverType is NullableTypeSymbol &&
+            receiverType.IsStatedNullable &&
             NullableLifting.GetEffectiveClrType(receiverType) is {} liftedReceiverClr && !ClrTypeUtilities.AreSame(
             liftedReceiverClr,
             receiverClrType
@@ -3373,7 +3371,7 @@ internal partial class ExpressionBinder {
 
     /// ADR-0186 / ADR-0193: a stated-nullable receiver (`T?`) matches only an extension whose receiver parameter
     /// explicitly accepts `nil` (`Nullable<V>` or `[Nullable(2)]` reference type).
-    private func ExtensionReceiverAcceptsNullable(method MethodInfo, receiverType NullableTypeSymbol) bool {
+    private func ExtensionReceiverAcceptsNullable(method MethodInfo, receiverType TypeSymbol) bool {
         let openMethod = if method.IsGenericMethod && !method.IsGenericMethodDefinition {
             method.GetGenericMethodDefinition()
         } else {
@@ -3388,7 +3386,8 @@ internal partial class ExpressionBinder {
         if NullableLifting.IsValueTypeNullableClr(unwrappedClr) {
             return true
         }
-        if receiverType.UnderlyingType.ClrType?.IsValueType == true {
+        if receiverType.TryGetStatedNullableUnderlying(out var receiverUnderlying) &&
+            receiverUnderlying.ClrType?.IsValueType == true {
             return false
         }
         return ClrNullability.GetParameterDeclaredState(param0) == ClrNullabilityState.Annotated
@@ -3407,13 +3406,7 @@ internal partial class ExpressionBinder {
     ) bool {
         closedOrOpenMethod = nil
         symbolicTypeArgs = default(ImmutableArray[TypeSymbol?])
-        var unwrapped = receiverType
-        while unwrapped is PlatformTypeSymbol platform {
-            unwrapped = platform.UnderlyingType
-        }
-        while unwrapped is NullableTypeSymbol nullable {
-            unwrapped = nullable.UnderlyingType
-        }
+        let unwrapped = receiverType.UnwrapAnyNullability()
         if !TryProjectExtensionReceiverClrType(unwrapped, out var targetClrType) {
             return false
         }
@@ -4319,13 +4312,7 @@ internal partial class ExpressionBinder {
                 paramsPos,
                 mergedTypeArgs
             )
-            var unwrapped = carrierType
-            while unwrapped is NullableTypeSymbol nullable {
-                unwrapped = nullable.UnderlyingType
-            }
-            while unwrapped is PlatformTypeSymbol platform {
-                unwrapped = platform.UnderlyingType
-            }
+            let unwrapped = carrierType.UnwrapAnyNullability()
             var elemType TypeSymbol = if unwrapped is SliceTypeSymbol slice {
                 slice.ElementType
             } else if unwrapped.GetElementPositions() is {Length: 1} positions {

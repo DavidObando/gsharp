@@ -1270,19 +1270,12 @@ internal class MemberDefEmitter {
 
     /// ADR-0052: resolves the EntityHandle for the event handler type used in the EventDef row.
     private func GetEventTypeHandle(type TypeSymbol) EntityHandle {
-        var type = type
         // Issue #4391: a field-like event is usually declared nullable
         // (`event E EventHandler[T]?`). The `?` / `!` wrapper is a G#
         // annotation only, so peel it before choosing the token; otherwise
         // none of the branches below match and the wrapper's erased ClrType
         // (`EventHandler<object>`) becomes the accessor's castclass token.
-        while type is NullableTypeSymbol || type is PlatformTypeSymbol {
-            type = if type is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
-            } else {
-                (cast[PlatformTypeSymbol](type)).UnderlyingType
-            }
-        }
+        let type = type.UnwrapAnyNullability()
         // Issue #4391: a type that mentions an in-scope type parameter
         // (`EventHandler[T]` on `GB[T]`) has only an erased runtime ClrType;
         // encode it as a TypeSpec (`EventHandler`1<!T>`) so the castclass
