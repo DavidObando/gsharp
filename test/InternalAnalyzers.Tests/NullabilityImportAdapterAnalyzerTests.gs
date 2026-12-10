@@ -161,6 +161,99 @@ internal class BadSignatures {
     }
 
     @Fact
+    func ReportsNamedDelegatesAndBodylessInterfaceAndAbstractMembers() Task {
+        let source = Preamble + `package Cs2Gs.Translator
+
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+[|internal delegate ReadAnnotation() NullableAnnotation;|]
+
+[|internal delegate ConsumeState(state ClrNullabilityState) bool;|]
+
+internal interface IAnnotationReader {
+    [|func Read() NullableAnnotation;|]
+    [|func Write(a NullableAnnotation);|]
+    [|prop Current NullableAnnotation { get; }|]
+}
+
+internal abstract class AbstractAnnotationReader {
+    [|open func ReadAbstract() NullableAnnotation;|]
+}
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(
+            NullabilityImportAdapterAnalyzer(),
+            source,
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009"
+        )
+    }
+
+    @Fact
+    func ReportsConstructorAndArrayCreationTypesWithoutDoubleReportingInitializedLocals() Task {
+        let source = Preamble + `package Cs2Gs.Translator
+
+import System.Collections.Generic
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+internal class Box[T] {
+    init() { }
+}
+
+internal class Creations {
+    internal func Build() int32 {
+        let annotations = [|List[NullableAnnotation]()|]
+        let box = [|Box[ClrNullabilityState]()|]
+        let slice = [|[]NullableAnnotation{}|]
+        let fixedArr = [|[1]NullableAnnotation|]
+        let entries = [|map[string, ClrNullabilityState]{}|]
+        return annotations.Count + if box != nil && slice != nil && fixedArr != nil && entries != nil { 1 } else { 0 }
+    }
+}
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(
+            NullabilityImportAdapterAnalyzer(),
+            source,
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009"
+        )
+    }
+
+    @Fact
+    func ReportsSliceRectangularArrayAndCompoundRawEnumSignatures() Task {
+        let source = Preamble + `package Cs2Gs.Translator
+
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+internal class CompoundSignatures {
+    [|internal func CheckSlice(values []NullableAnnotation) bool -> values[0] == values[1]|]
+    [|internal func CheckRect(values [,]NullableAnnotation) int32 -> 0|]
+    [|internal func CheckMap(values map[string, ClrNullabilityState]) int32 -> 0|]
+    [|internal func CheckSeq(values sequence[NullableAnnotation]) int32 -> 0|]
+    [|internal func CheckFunc(cb (NullableAnnotation) -> bool) int32 -> 0|]
+}
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(
+            NullabilityImportAdapterAnalyzer(),
+            source,
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009"
+        )
+    }
+
+    @Fact
     func ExemptsMarkedAdapterMembersAndIgnoresOtherNamespaces() Task {
         let source = Preamble + `package Cs2Gs.Translator
 

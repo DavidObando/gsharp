@@ -30,7 +30,15 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None)
         context.EnableConcurrentExecution()
         context.RegisterBoundBodyAction(AnalyzeBlock)
-        context.RegisterSymbolAction(AnalyzeSymbol, SymbolKind.Function, SymbolKind.Property, SymbolKind.Field)
+        context.RegisterSymbolAction(
+            AnalyzeSymbol,
+            SymbolKind.Type,
+            SymbolKind.Function,
+            SymbolKind.Property,
+            SymbolKind.Field,
+            SymbolKind.Event,
+            SymbolKind.GlobalVariable
+        )
     }
 
     shared {
@@ -72,6 +80,16 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                         CheckExpressionType(context, conversion, conversion.Type, "cast")
                     } else if node is BoundTypeOfExpression typeOfExpr {
                         CheckExpressionType(context, typeOfExpr, typeOfExpr.OperandType, "typeof")
+                    } else if node is BoundConstructorCallExpression ctorCall {
+                        CheckExpressionType(context, ctorCall, ctorCall.Type, "constructor call")
+                    } else if node is BoundClrConstructorCallExpression clrCtorCall {
+                        CheckExpressionType(context, clrCtorCall, clrCtorCall.Type, "constructor call")
+                    } else if node is BoundStructLiteralExpression structLiteral {
+                        CheckExpressionType(context, structLiteral, structLiteral.Type, "object creation")
+                    } else if node is BoundArrayCreationExpression arrayCreation {
+                        CheckExpressionType(context, arrayCreation, arrayCreation.ElementType, "array creation")
+                    } else if node is BoundMapLiteralExpression mapLiteral {
+                        CheckExpressionType(context, mapLiteral, mapLiteral.MapType, "map creation")
                     } else if node is BoundCallOperationExpression call {
                         if IsWithNullableAnnotationCall(call) {
                             ReportBody(context, call, NullableAnnotationTypeName, "WithNullableAnnotation call")
@@ -79,8 +97,8 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                             CheckTypeArguments(context, call)
                         }
                     } else if node is BoundVariableDeclaration varDecl {
-                        // Only flag explicit declarations whose initializer does not already
-                        // carry the offending type (or when there is no initializer).
+                        // Only flag uninitialized declarations; initialized locals are checked via
+                        // their initializer expression (including constructors and array/map creations).
                         if varDecl.Initializer == nil {
                             CheckExpressionType(context, varDecl, varDecl.Variable.Type, "local declaration")
                         }
@@ -95,6 +113,41 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 return
             }
             switch symbol {
+                case delegateSym is DelegateTypeSymbol {
+                    let location = delegateSym.Declaration?.Location ?? default(TextLocation)
+                    CheckSymbolType(context, location, delegateSym.ReturnType, "delegate return type")
+                    for param in delegateSym.Parameters {
+                        CheckSymbolType(context, location, param.Type, "delegate parameter")
+                    }
+                }
+                case ifaceSym is InterfaceSymbol {
+                    for method in ifaceSym.Methods {
+                        if method.Declaration?.Body == nil {
+                            let location = method.Declaration?.Location ?? ifaceSym.Declaration.Location
+                            CheckSymbolType(context, location, method.Type, "interface method return type")
+                            for param in method.Parameters {
+                                CheckSymbolType(context, location, param.Type, "interface method parameter")
+                            }
+                        }
+                    }
+                    for method in ifaceSym.StaticMethods {
+                        if method.Declaration?.Body == nil {
+                            let location = method.Declaration?.Location ?? ifaceSym.Declaration.Location
+                            CheckSymbolType(context, location, method.Type, "interface method return type")
+                            for param in method.Parameters {
+                                CheckSymbolType(context, location, param.Type, "interface method parameter")
+                            }
+                        }
+                    }
+                    for propSym in ifaceSym.Properties {
+                        let location = propSym.Declaration?.Location ?? ifaceSym.Declaration.Location
+                        CheckSymbolType(context, location, propSym.Type, "interface property type")
+                    }
+                    for eventSym in ifaceSym.Events {
+                        let location = eventSym.Declaration?.Location ?? ifaceSym.Declaration.Location
+                        CheckSymbolType(context, location, eventSym.Type, "interface event type")
+                    }
+                }
                 case funcSym is FunctionSymbol {
                     let location = funcSym.Declaration?.Location ?? default(TextLocation)
                     CheckSymbolType(context, location, funcSym.Type, "return type")
@@ -109,6 +162,18 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 case fieldSym is FieldSymbol {
                     let location = fieldSym.Declaration?.Location ?? default(TextLocation)
                     CheckSymbolType(context, location, fieldSym.Type, "field type")
+                }
+                case eventSym is EventSymbol {
+                    let location = eventSym.Declaration?.Location ?? default(TextLocation)
+                    CheckSymbolType(context, location, eventSym.Type, "event type")
+                }
+                case globalSym is GlobalVariableSymbol {
+                    let location = if !globalSym.DeclaringSyntaxNodes.IsDefaultOrEmpty {
+                        globalSym.DeclaringSyntaxNodes[0].Location
+                    } else {
+                        default(TextLocation)
+                    }
+                    CheckSymbolType(context, location, globalSym.Type, "global variable type")
                 }
             }
         }
@@ -238,8 +303,36 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                     current = byRef.PointeeType
                     continue
                 }
+                if current is PointerTypeSymbol pointer {
+                    current = pointer.PointeeType
+                    continue
+                }
+                if current is PinnedTypeSymbol pinned {
+                    current = pinned.UnderlyingType
+                    continue
+                }
                 if current is ArrayTypeSymbol array {
                     current = array.ElementType
+                    continue
+                }
+                if current is SliceTypeSymbol slice {
+                    current = slice.ElementType
+                    continue
+                }
+                if current is RectangularArrayTypeSymbol rectangular {
+                    current = rectangular.ElementType
+                    continue
+                }
+                if current is SequenceTypeSymbol seq {
+                    current = seq.ElementType
+                    continue
+                }
+                if current is AsyncSequenceTypeSymbol asyncSeq {
+                    current = asyncSeq.ElementType
+                    continue
+                }
+                if current is ChannelTypeSymbol ch {
+                    current = ch.ElementType
                     continue
                 }
                 break
@@ -262,6 +355,9 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 ClrNullabilityStateTypeName {
                 return ClrNullabilityStateTypeName
             }
+            if current is MapTypeSymbol mapType {
+                return TryGetForbiddenTypeName(mapType.KeyType) ?? TryGetForbiddenTypeName(mapType.ValueType)
+            }
             if current is TupleTypeSymbol tuple {
                 for elem in tuple.ElementTypes {
                     if TryGetForbiddenTypeName(elem) is {} found {
@@ -270,6 +366,56 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 }
                 return nil
             }
+            if current is FunctionTypeSymbol fnType {
+                if TryGetForbiddenTypeName(fnType.ReturnType) is {} found {
+                    return found
+                }
+                for paramType in fnType.ParameterTypes {
+                    if TryGetForbiddenTypeName(paramType) is {} found {
+                        return found
+                    }
+                }
+                return nil
+            }
+            if current is FunctionPointerTypeSymbol fnPtr {
+                if TryGetForbiddenTypeName(fnPtr.ReturnType) is {} found {
+                    return found
+                }
+                for paramType in fnPtr.ParameterTypes {
+                    if TryGetForbiddenTypeName(paramType) is {} found {
+                        return found
+                    }
+                }
+                return nil
+            }
+            if current is StructSymbol s && !s.TypeArguments.IsDefaultOrEmpty {
+                for arg in s.TypeArguments {
+                    if TryGetForbiddenTypeName(arg) is {} found {
+                        return found
+                    }
+                }
+            }
+            if current is InterfaceSymbol i && !i.TypeArguments.IsDefaultOrEmpty {
+                for arg in i.TypeArguments {
+                    if TryGetForbiddenTypeName(arg) is {} found {
+                        return found
+                    }
+                }
+            }
+            if current is DelegateTypeSymbol d && !d.TypeArguments.IsDefaultOrEmpty {
+                for arg in d.TypeArguments {
+                    if TryGetForbiddenTypeName(arg) is {} found {
+                        return found
+                    }
+                }
+            }
+            if current is ImportedTypeSymbol imp && !imp.TypeArguments.IsDefaultOrEmpty {
+                for arg in imp.TypeArguments {
+                    if TryGetForbiddenTypeName(arg) is {} found {
+                        return found
+                    }
+                }
+            }
             let typeArgs = current.ConstructedTypeArguments
             if !typeArgs.IsDefaultOrEmpty {
                 for arg in typeArgs {
@@ -277,11 +423,9 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                         return found
                     }
                 }
-            } else if current.ClrType is {} clr && clr.IsGenericType {
-                for clrArg in clr.GetGenericArguments() {
-                    if TryGetForbiddenClrTypeName(clrArg) is {} found {
-                        return found
-                    }
+            } else if current.ClrType is {} clr {
+                if TryGetForbiddenClrTypeName(clr) is {} found {
+                    return found
                 }
             }
             return nil
@@ -310,7 +454,13 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
         }
 
         private func IsInTranslator(symbol Symbol?) bool {
-            let ns string? = symbol?.ContainingNamespace
+            let ns string? = if symbol is DelegateTypeSymbol delegateSym && !string.IsNullOrEmpty(
+                delegateSym.PackageName
+            ) {
+                delegateSym.PackageName
+            } else {
+                symbol?.ContainingNamespace
+            }
             return ns != nil &&
                 (
                 ns == TranslatorNamespacePrefix || ns.StartsWith(
