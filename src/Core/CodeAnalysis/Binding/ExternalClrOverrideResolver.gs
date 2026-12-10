@@ -300,11 +300,11 @@ internal shared class ExternalClrOverrideResolver {
     ) ImmutableArray[MethodInfo] {
         let hierarchy = GetTypeHierarchy(reflectionBaseType)
         hierarchy.Reverse()
-        // Reconstruct effective CLR virtual slots base-first. A newslot method
-        // without a MethodImpl override must not satisfy a hidden abstract slot;
-        // explicit PE MethodImpl rows (covariant-return and renamed base overrides)
-        // replace every base slot they target (#5174).
-        let slots = List[(Current MethodInfo, Covered List[MethodInfo])]()
+        // Reconstruct effective CLR virtual slots base-first, keyed strictly by each
+        // slot's primary introducing method (`PrimarySlot`), never by historical body
+        // tokens. Every `newslot` method introduces its own independent primary slot
+        // even when it also fills base slot(s) via PE `MethodImpl` (#5174).
+        let slots = List[(PrimarySlot MethodInfo, Current MethodInfo)]()
         for current in hierarchy {
             let hasMethodImpls = ClrSignatureMetadata.TryGetMethodImplRows(current, out var methodImplRows)
             let declaredMethods = ClrTypeUtilities.SafeGetMethods(
@@ -315,7 +315,6 @@ internal shared class ExternalClrOverrideResolver {
                 if method.IsStatic || !method.IsVirtual {
                     continue
                 }
-                var replacedSlot = false
                 if hasMethodImpls && !methodImplRows.IsDefaultOrEmpty {
                     let methodToken = method.MetadataToken
                     let methodModule = method.Module
@@ -324,19 +323,15 @@ internal shared class ExternalClrOverrideResolver {
                             row.Target.DeclaringType is not{IsInterface: false} {
                             continue
                         }
+                        let targetPrimary = ClrSignatureMetadata.GetBaseSlotDefinition(row.Target)
                         for var i = slots.Count - 1; i >= 0; i-- {
-                            if SlotCoversTarget(slots[i].Covered, row.Target) {
-                                slots[i].Covered.Add(method)
-                                slots[i] = (method, slots[i].Covered)
-                                replacedSlot = true
+                            if SamePrimarySlot(slots[i].PrimarySlot, targetPrimary) {
+                                slots[i] = (slots[i].PrimarySlot, method)
                                 break
                             }
                         }
                     }
                 }
-                // A reuse-slot method can also carry explicit MethodImpl rows targeting a
-                // different inherited slot; process both the explicit targets and the
-                // ordinary reuse-slot override (#5174).
                 if ClrTypeUtilities.SafeIsOverride(method) {
                     let baseSlot = ClrSignatureMetadata.GetBaseSlotDefinition(method)
                     let canCompareTokens = !ClrTypeUtilities.IsUnfinishedEmitType(current) &&
@@ -353,49 +348,54 @@ internal shared class ExternalClrOverrideResolver {
                     )
                     var overriddenSlot = -1
                     for var i = slots.Count - 1; i >= 0; i-- {
-                        if object.ReferenceEquals(slots[i].Current, method) {
-                            continue
-                        }
                         if resolvedBaseSlot {
-                            if SlotCoversTarget(slots[i].Covered, baseSlot) {
+                            if SamePrimarySlot(slots[i].PrimarySlot, baseSlot) {
                                 overriddenSlot = i
                                 break
                             }
-                        } else if SlotSignaturesMatch(method, slots[i].Current, typeSubstitutions) {
+                        } else if !object.ReferenceEquals(slots[i].Current, method) &&
+                            SlotSignaturesMatch(method, slots[i].Current, typeSubstitutions) {
                             overriddenSlot = i
                             break
                         }
                     }
                     if overriddenSlot >= 0 {
-                        slots[overriddenSlot].Covered.Add(method)
-                        slots[overriddenSlot] = (method, slots[overriddenSlot].Covered)
-                        replacedSlot = true
+                        slots[overriddenSlot] = (slots[overriddenSlot].PrimarySlot, method)
+                        continue
                     }
+                    slots.Add((baseSlot, method))
+                } else {
+                    slots.Add((ClrSignatureMetadata.GetBaseSlotDefinition(method), method))
                 }
-                if replacedSlot {
-                    continue
-                }
-                slots.Add((method, List[MethodInfo]{method}))
             }
         }
         let abstractSlots = ImmutableArray.CreateBuilder[MethodInfo]()
+        let seenAbstract = HashSet[(Module, int32)]()
         for slot in slots {
-            if slot.Current.IsAbstract {
-                abstractSlots.Add(slot.Current)
+            if !slot.Current.IsAbstract {
+                continue
             }
+            if !ClrTypeUtilities.IsUnfinishedEmitType(slot.Current.DeclaringType) &&
+                !ClrTypeUtilities.IsTypeBuilderInstantiation(slot.Current.DeclaringType) && !seenAbstract.Add(
+                (slot.Current.Module, slot.Current.MetadataToken)
+            ) {
+                continue
+            }
+            abstractSlots.Add(slot.Current)
         }
         return abstractSlots.ToImmutable()
     }
 
-    private func SlotCoversTarget(covered List[MethodInfo], target MethodInfo) bool {
-        let targetToken = target.MetadataToken
-        let targetModule = target.Module
-        for existing in covered {
-            if existing.MetadataToken == targetToken && object.ReferenceEquals(existing.Module, targetModule) {
-                return true
-            }
+    private func SamePrimarySlot(left MethodInfo, right MethodInfo) bool {
+        if object.ReferenceEquals(left, right) {
+            return true
         }
-        return false
+        if ClrTypeUtilities.IsUnfinishedEmitType(left.DeclaringType) || ClrTypeUtilities.IsUnfinishedEmitType(
+            right.DeclaringType
+        ) {
+            return false
+        }
+        return left.MetadataToken == right.MetadataToken && object.ReferenceEquals(left.Module, right.Module)
     }
 
     @NullabilityFunnel

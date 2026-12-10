@@ -106,7 +106,9 @@ public class Runner {
         )
         Assert.Empty(thrown)
         Assert.True(overrideSame)
-        Assert.True(covariantSame)
+        // CovariantMid.Build is `virtual newslot` with a MethodImpl targeting CovariantRoot.Build:
+        // its primary slot is independent of CovariantRoot.Build (#5174).
+        Assert.False(covariantSame)
         Assert.True(genericSame)
         Assert.False(newSlotSame)
         Assert.False(distinctSame)
@@ -342,6 +344,101 @@ public class DualRunner {
         IlVerifier.Verify(result.AssemblyPath, references)
         let output = InvokeStaticString(result.AssemblyPath, "Default.DualRunner", "Run", []string{fixturePath})
         Assert.Equal("mid-a|mid-a|5|mid-a|leaf-b", output)
+    }
+
+    @Fact
+    func Issue5174_Driver_ReabstractedDualSlot_ConcreteMethodImplTargetingOldBodyDoesNotClearReabstractedSlot() {
+        let fixturePath = BuildReabstractedDualSlotFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        let source = `import ReabstractDual5174
+
+public class Incomplete : DualMid3 { }
+`
+        let result = CompileSource(scratchDir, "ReabstractDualConsumer.gs", source, references)
+        Assert.True(result.ExitCode != 0, result.Output)
+        Assert.Contains("GS0387", result.Output, StringComparison.Ordinal)
+        Assert.False(File.Exists(result.AssemblyPath), result.Output)
+    }
+
+    @Fact
+    func Issue5174_Driver_NewSlotMethodWithMethodImplTarget_PreservesIndependentSlotAndDispatch() {
+        let fixturePath = BuildSplitNewSlotFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        using let mlc = MetadataLoadContext(
+            PathAssemblyResolver(references),
+            coreAssemblyName: "System.Private.CoreLib"
+        )
+        let asm = mlc.LoadFromAssemblyPath(fixturePath)
+        let rootA = asm.GetType("SplitSlot5174.SplitRoot", true)!!.GetMethod("A", Type.EmptyTypes)!!
+        let midB = asm.GetType("SplitSlot5174.SplitMid", true)!!.GetMethod("B", Type.EmptyTypes)!!
+        Assert.False(ExpressionBinder.SameClrMethodSlot(midB, rootA))
+
+        let source = `import SplitSlot5174
+
+public class SplitRunner {
+    shared {
+        public func CallBOnNarrowedRoot(r SplitRoot) string {
+            if r is SplitLeaf {
+                return r.B()
+            }
+            return r.A()
+        }
+
+        public func Run() string {
+            let leaf = SplitLeaf()
+            let root SplitRoot = leaf
+            return "${CallBOnNarrowedRoot(leaf)}|${root.A()}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "SplitDispatchConsumer.gs", source, references)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, references)
+        let output = InvokeStaticString(result.AssemblyPath, "Default.SplitRunner", "Run", []string{fixturePath})
+        Assert.Equal("mid-b|leaf-a", output)
+    }
+
+    @Fact
+    func Issue5174_Driver_AbstractNewSlotWithMethodImplTarget_RetainsIndependentAbstractSlot() {
+        let fixturePath = BuildSplitNewSlotFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+
+        // AbsSplitMid2 implements only AbsSplitRoot.A via MethodImpl; AbsSplitMid.B's independent
+        // abstract newslot remains unimplemented and must produce GS0387.
+        let incompleteSource = `import SplitSlot5174
+
+public class Incomplete : AbsSplitMid2 { }
+`
+        let incomplete = CompileSource(scratchDir, "AbsSplitIncomplete.gs", incompleteSource, references)
+        Assert.True(incomplete.ExitCode != 0, incomplete.Output)
+        Assert.Contains("GS0387", incomplete.Output, StringComparison.Ordinal)
+        Assert.False(File.Exists(incomplete.AssemblyPath), incomplete.Output)
+
+        let completeSource = `import SplitSlot5174
+
+public class Complete : AbsSplitMid2 {
+    public override func B() string -> "complete-b"
+}
+
+public class AbsSplitRunner {
+    shared {
+        public func Run() string {
+            let c = Complete()
+            let root AbsSplitRoot = c
+            let mid AbsSplitMid = c
+            return "${root.A()}|${mid.B()}"
+        }
+    }
+}
+`
+        let complete = CompileSource(scratchDir, "AbsSplitComplete.gs", completeSource, references)
+        Assert.True(complete.ExitCode == 0, complete.Output)
+        Assert.True(File.Exists(complete.AssemblyPath), complete.Output)
+        IlVerifier.Verify(complete.AssemblyPath, references)
+        let output = InvokeStaticString(complete.AssemblyPath, "Default.AbsSplitRunner", "Run", []string{fixturePath})
+        Assert.Equal("mid2-a|complete-b", output)
     }
 
     @Fact
@@ -1204,6 +1301,247 @@ namespace Identity5175
             leaf.CreateType()
 
             let path = Path.Combine(directory, "DualSlot5174.dll")
+            ab.Save(path)
+            return path
+        }
+
+        private func BuildReabstractedDualSlotFixture(directory string) string {
+            let coreAssembly = typeof(object).Assembly
+            let asmName = AssemblyName("ReabstractDual5174"){Version = Version(1, 0, 0, 0)}
+            let ab = PersistedAssemblyBuilder(asmName, coreAssembly)
+            let mb = ab.DefineDynamicModule("ReabstractDual5174")
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+
+            let root = mb.DefineType(
+                "ReabstractDual5174.DualRoot",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class
+            )
+            let rootCtor = root.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let rootCtorIl = rootCtor.GetILGenerator()
+            rootCtorIl.Emit(OpCodes.Ldarg_0)
+            rootCtorIl.Emit(OpCodes.Call, objectCtor)
+            rootCtorIl.Emit(OpCodes.Ret)
+            root.DefineMethod(
+                "A",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let rootB = root.DefineMethod(
+                "B",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let createdRoot = root.CreateType()
+
+            let mid = mb.DefineType(
+                "ReabstractDual5174.DualMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdRoot
+            )
+            let midCtor = mid.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let midCtorIl = midCtor.GetILGenerator()
+            midCtorIl.Emit(OpCodes.Ldarg_0)
+            midCtorIl.Emit(OpCodes.Call, rootCtor)
+            midCtorIl.Emit(OpCodes.Ret)
+            let midA = mid.DefineMethod(
+                "A",
+                MethodAttributes.Public | MethodAttributes.Virtual,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let midAIl = midA.GetILGenerator()
+            midAIl.Emit(OpCodes.Ldstr, "mid-a")
+            midAIl.Emit(OpCodes.Ret)
+            mid.DefineMethodOverride(midA, rootB)
+            let createdMid = mid.CreateType()
+
+            // Mid2 reabstracts DualRoot.B.
+            let mid2 = mb.DefineType(
+                "ReabstractDual5174.DualMid2",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdMid
+            )
+            let mid2Ctor = mid2.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let mid2CtorIl = mid2Ctor.GetILGenerator()
+            mid2CtorIl.Emit(OpCodes.Ldarg_0)
+            mid2CtorIl.Emit(OpCodes.Call, midCtor)
+            mid2CtorIl.Emit(OpCodes.Ret)
+            let reabstractB = mid2.DefineMethod(
+                "B",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            mid2.DefineMethodOverride(reabstractB, rootB)
+            let createdMid2 = mid2.CreateType()
+
+            // Mid3 maps a concrete MethodImpl to Mid.A (primary slot DualRoot.A); DualRoot.B stays abstract.
+            let mid3 = mb.DefineType(
+                "ReabstractDual5174.DualMid3",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdMid2
+            )
+            let mid3Ctor = mid3.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let mid3CtorIl = mid3Ctor.GetILGenerator()
+            mid3CtorIl.Emit(OpCodes.Ldarg_0)
+            mid3CtorIl.Emit(OpCodes.Call, mid2Ctor)
+            mid3CtorIl.Emit(OpCodes.Ret)
+            let mid3Body = mid3.DefineMethod(
+                "OverrideA",
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let mid3BodyIl = mid3Body.GetILGenerator()
+            mid3BodyIl.Emit(OpCodes.Ldstr, "mid3-a")
+            mid3BodyIl.Emit(OpCodes.Ret)
+            mid3.DefineMethodOverride(mid3Body, midA)
+            mid3.CreateType()
+
+            let path = Path.Combine(directory, "ReabstractDual5174.dll")
+            ab.Save(path)
+            return path
+        }
+
+        private func BuildSplitNewSlotFixture(directory string) string {
+            let coreAssembly = typeof(object).Assembly
+            let asmName = AssemblyName("SplitSlot5174"){Version = Version(1, 0, 0, 0)}
+            let ab = PersistedAssemblyBuilder(asmName, coreAssembly)
+            let mb = ab.DefineDynamicModule("SplitSlot5174")
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+
+            // Part 1: Concrete newslot SplitMid.B mapped via MethodImpl to SplitRoot.A; SplitLeaf overrides only SplitRoot.A.
+            let root = mb.DefineType("SplitSlot5174.SplitRoot", TypeAttributes.Public | TypeAttributes.Class)
+            let rootCtor = root.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, Type.EmptyTypes)
+            let rootCtorIl = rootCtor.GetILGenerator()
+            rootCtorIl.Emit(OpCodes.Ldarg_0)
+            rootCtorIl.Emit(OpCodes.Call, objectCtor)
+            rootCtorIl.Emit(OpCodes.Ret)
+            let rootA = root.DefineMethod(
+                "A",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let rootAIl = rootA.GetILGenerator()
+            rootAIl.Emit(OpCodes.Ldstr, "root-a")
+            rootAIl.Emit(OpCodes.Ret)
+            let createdRoot = root.CreateType()
+
+            let mid = mb.DefineType("SplitSlot5174.SplitMid", TypeAttributes.Public | TypeAttributes.Class, createdRoot)
+            let midCtor = mid.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, Type.EmptyTypes)
+            let midCtorIl = midCtor.GetILGenerator()
+            midCtorIl.Emit(OpCodes.Ldarg_0)
+            midCtorIl.Emit(OpCodes.Call, rootCtor)
+            midCtorIl.Emit(OpCodes.Ret)
+            let midB = mid.DefineMethod(
+                "B",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let midBIl = midB.GetILGenerator()
+            midBIl.Emit(OpCodes.Ldstr, "mid-b")
+            midBIl.Emit(OpCodes.Ret)
+            mid.DefineMethodOverride(midB, rootA)
+            let createdMid = mid.CreateType()
+
+            let leaf = mb.DefineType(
+                "SplitSlot5174.SplitLeaf",
+                TypeAttributes.Public | TypeAttributes.Class,
+                createdMid
+            )
+            let leafCtor = leaf.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, Type.EmptyTypes)
+            let leafCtorIl = leafCtor.GetILGenerator()
+            leafCtorIl.Emit(OpCodes.Ldarg_0)
+            leafCtorIl.Emit(OpCodes.Call, midCtor)
+            leafCtorIl.Emit(OpCodes.Ret)
+            let leafA = leaf.DefineMethod(
+                "LeafA",
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let leafAIl = leafA.GetILGenerator()
+            leafAIl.Emit(OpCodes.Ldstr, "leaf-a")
+            leafAIl.Emit(OpCodes.Ret)
+            leaf.DefineMethodOverride(leafA, rootA)
+            leaf.CreateType()
+
+            // Part 2: Abstract newslot AbsSplitMid.B mapped via MethodImpl to AbsSplitRoot.A; AbsSplitMid2 implements only AbsSplitRoot.A.
+            let absRoot = mb.DefineType(
+                "SplitSlot5174.AbsSplitRoot",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class
+            )
+            let absRootCtor = absRoot.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let absRootCtorIl = absRootCtor.GetILGenerator()
+            absRootCtorIl.Emit(OpCodes.Ldarg_0)
+            absRootCtorIl.Emit(OpCodes.Call, objectCtor)
+            absRootCtorIl.Emit(OpCodes.Ret)
+            let absRootA = absRoot.DefineMethod(
+                "A",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let createdAbsRoot = absRoot.CreateType()
+
+            let absMid = mb.DefineType(
+                "SplitSlot5174.AbsSplitMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdAbsRoot
+            )
+            let absMidCtor = absMid.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let absMidCtorIl = absMidCtor.GetILGenerator()
+            absMidCtorIl.Emit(OpCodes.Ldarg_0)
+            absMidCtorIl.Emit(OpCodes.Call, absRootCtor)
+            absMidCtorIl.Emit(OpCodes.Ret)
+            let absMidB = absMid.DefineMethod(
+                "B",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            absMid.DefineMethodOverride(absMidB, absRootA)
+            let createdAbsMid = absMid.CreateType()
+
+            let absMid2 = mb.DefineType(
+                "SplitSlot5174.AbsSplitMid2",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdAbsMid
+            )
+            let absMid2Ctor = absMid2.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let absMid2CtorIl = absMid2Ctor.GetILGenerator()
+            absMid2CtorIl.Emit(OpCodes.Ldarg_0)
+            absMid2CtorIl.Emit(OpCodes.Call, absMidCtor)
+            absMid2CtorIl.Emit(OpCodes.Ret)
+            let mid2ImplA = absMid2.DefineMethod(
+                "ImplA",
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let mid2ImplAIl = mid2ImplA.GetILGenerator()
+            mid2ImplAIl.Emit(OpCodes.Ldstr, "mid2-a")
+            mid2ImplAIl.Emit(OpCodes.Ret)
+            absMid2.DefineMethodOverride(mid2ImplA, absRootA)
+            absMid2.CreateType()
+
+            let path = Path.Combine(directory, "SplitSlot5174.dll")
             ab.Save(path)
             return path
         }
