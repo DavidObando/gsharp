@@ -497,9 +497,9 @@ namespace Demo
     }
 
     @Theory
-    @InlineData("x = 42;")
-    @InlineData("Remember(in x);")
-    func AsyncRecursiveLift_WithSharedCapture_RemainsALoudGap(exposure string) {
+    @InlineData("x = 42;", "42")
+    @InlineData("Remember(in x);", "1")
+    func AsyncRecursiveLift_WithSharedCapture_UsesSharedCaptureCell(exposure string, expected string) {
         let printed = LocalFunctionHoistTranslationTests.TranslateUnit(`using System.Threading.Tasks;
 
 namespace Demo {
@@ -515,23 +515,20 @@ namespace Demo {
                 n == 0 ? x : await First(n - 1);
         }
     }
-}`.Replace("EXPOSURE", exposure), "suspending recursive helpers cannot carry ref captures")
-        Assert.Contains(
-            "// unsupported: suspending recursive local function 'First' requires a ref capture",
+}`.Replace("EXPOSURE", exposure))
+        Assert.DoesNotContain("// unsupported:", printed, StringComparison.Ordinal)
+        Assert.Contains("StrongBox[int32]", printed, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
             printed,
-            StringComparison.Ordinal
-        )
-        Assert.Contains(
-            "// unsupported: suspending recursive local function 'Second' requires a ref capture",
-            printed,
-            StringComparison.Ordinal
+            "Console.WriteLine(C().Run().GetAwaiter().GetResult())",
+            expected
         )
     }
 
     @Theory
-    @InlineData("x = 42;")
-    @InlineData("Remember(in x);")
-    func IteratorRecursiveLift_WithSharedCapture_RemainsALoudGap(exposure string) {
+    @InlineData("x = 42;", "42")
+    @InlineData("Remember(in x);", "1")
+    func IteratorRecursiveLift_WithSharedCapture_UsesSharedCaptureCell(exposure string, expected string) {
         let printed = LocalFunctionHoistTranslationTests.TranslateUnit(`using System.Collections.Generic;
 
 namespace Demo {
@@ -565,21 +562,18 @@ namespace Demo {
             }
         }
     }
-}`.Replace("EXPOSURE", exposure), "suspending recursive helpers cannot carry ref captures")
-        Assert.Contains(
-            "// unsupported: suspending recursive local function 'First' requires a ref capture",
+}`.Replace("EXPOSURE", exposure))
+        Assert.DoesNotContain("// unsupported:", printed, StringComparison.Ordinal)
+        Assert.Contains("StrongBox[int32]", printed, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
             printed,
-            StringComparison.Ordinal
-        )
-        Assert.Contains(
-            "// unsupported: suspending recursive local function 'Second' requires a ref capture",
-            printed,
-            StringComparison.Ordinal
+            "Console.WriteLine(string.Join(\",\", C().Run()))",
+            expected
         )
     }
 
     @Fact
-    func NonrecursiveIteratorDependency_WithWrittenCapture_RemainsALoudGap() {
+    func NonrecursiveIteratorDependency_WithWrittenCapture_UsesSharedCaptureCell() {
         let printed = LocalFunctionHoistTranslationTests.TranslateUnit(`using System.Collections.Generic;
 
 namespace Demo {
@@ -599,9 +593,41 @@ namespace Demo {
             }
         }
     }
-}`, "suspending recursive dependencies cannot carry ref captures")
+}`)
+        Assert.DoesNotContain("// unsupported:", printed, StringComparison.Ordinal)
+        Assert.Contains("StrongBox[int32]", printed, StringComparison.Ordinal)
+        LocalFunctionHoistTranslationTests.CompileAndRun(
+            printed,
+            "Console.WriteLine(string.Join(\",\", C().Run()))",
+            "42"
+        )
+    }
+
+    @Fact
+    func AsyncRecursiveLift_WithUnboxableOutVarCapture_RemainsALoudGap() {
+        let printed = LocalFunctionHoistTranslationTests.TranslateUnit(`using System.Threading.Tasks;
+
+namespace Demo {
+    public class C {
+        private static void Init(out int value) { value = 1; }
+        public async Task<int> Run() {
+            Init(out int x);
+            x = 42;
+            return await First(1);
+            async Task<int> First(int n) =>
+                n == 0 ? x : await Second<int>(n - 1);
+            async Task<int> Second<T>(int n) =>
+                n == 0 ? x : await First(n - 1);
+        }
+    }
+}`, "out-var captures cannot be boxed into a shared capture cell")
         Assert.Contains(
-            "// unsupported: suspending recursive local function 'Leaf' requires a ref capture",
+            "// unsupported: suspending recursive local function 'First' requires a ref capture",
+            printed,
+            StringComparison.Ordinal
+        )
+        Assert.Contains(
+            "// unsupported: suspending recursive local function 'Second' requires a ref capture",
             printed,
             StringComparison.Ordinal
         )

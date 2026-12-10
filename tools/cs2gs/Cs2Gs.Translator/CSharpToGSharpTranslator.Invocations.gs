@@ -211,14 +211,18 @@ partial class CSharpToGSharpTranslator {
                     )
                 }
                 for capture in recursiveLift.Captures {
-                    let captureArgument = this.WritableSymbolStorage(capture.Symbol)
-                    recursiveArguments.Add(
-                        switch capture.RefKind {
-                            case RefKind.Ref: cast[GExpression](UnaryExpression("&", captureArgument))
-                            case RefKind.In: cast[GExpression](UnaryExpression("in ", captureArgument))
-                            default: captureArgument
-                        }
-                    )
+                    if this.state.SharedCaptureCells.TryGetValue(capture.Symbol, out var captureCell) {
+                        recursiveArguments.Add(IdentifierExpression(captureCell.CellName))
+                    } else {
+                        let captureArgument = this.WritableSymbolStorage(capture.Symbol)
+                        recursiveArguments.Add(
+                            switch capture.RefKind {
+                                case RefKind.Ref: cast[GExpression](UnaryExpression("&", captureArgument))
+                                case RefKind.In: cast[GExpression](UnaryExpression("in ", captureArgument))
+                                default: captureArgument
+                            }
+                        )
+                    }
                 }
                 let recursiveOwner INamedTypeSymbol? = this.state.CurrentEmittedAggregate ??
                     recursiveLocal.ContainingType
