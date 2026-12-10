@@ -2380,22 +2380,24 @@ internal partial class ExpressionBinder {
                     if impl.IsGenericMethodDefinition {
                         let implTypeParams = impl.GetGenericArguments()
                         let partialClrArgs = [implArity]Type
+                        let objClr = $scope.References!!.GetCoreType("System.Object")
                         for var i = 0; i < implArity; i++ {
-                            partialClrArgs[i] = if i < groupingArity {
-                                blockClrArgs[i]
+                            if i < groupingArity {
+                                partialClrArgs[i] = blockClrArgs[i]
                             } else if symTypeArgsArray[i] is {} resolvedSym {
-                                NullableLifting.GetEffectiveClrType(resolvedSym) ??
+                                let rawClr = NullableLifting.GetEffectiveClrType(resolvedSym) ??
                                     resolvedSym.ClrType ??
-                                    typeof(object)
+                                    objClr
+                                partialClrArgs[i] = $scope.References!!.MapClrTypeToReferences(rawClr) ?? rawClr
                             } else {
-                                implTypeParams[i]
+                                partialClrArgs[i] = implTypeParams[i]
                             }
                         }
                         if !ClrOverloadResolution.SatisfiesGenericConstraints(
                             impl,
                             partialClrArgs,
                             symTypeArgs,
-                            validateOpenGenericConstraintShapes: true
+                            allowPartialUnresolvedTypeArgs: true
                         ) {
                             continue
                         }
@@ -2981,22 +2983,25 @@ internal partial class ExpressionBinder {
                                 if srcImpl.IsGenericMethodDefinition {
                                     let srcTypeParams = srcImpl.GetGenericArguments()
                                     let simPartialClr = [srcImplArity]Type
+                                    let simObjClr = $scope.References!!.GetCoreType("System.Object")
                                     for var k = 0; k < srcImplArity; k++ {
-                                        simPartialClr[k] = if k < srcGroupingArity {
-                                            src.BlockClrArgs[k]
+                                        if k < srcGroupingArity {
+                                            simPartialClr[k] = src.BlockClrArgs[k]
                                         } else if simSymArray[k] is {} resolvedSym {
-                                            NullableLifting.GetEffectiveClrType(resolvedSym) ??
+                                            let rawSimClr = NullableLifting.GetEffectiveClrType(resolvedSym) ??
                                                 resolvedSym.ClrType ??
-                                                typeof(object)
+                                                simObjClr
+                                            simPartialClr[k] = $scope.References!!.MapClrTypeToReferences(rawSimClr) ??
+                                                rawSimClr
                                         } else {
-                                            srcTypeParams[k]
+                                            simPartialClr[k] = srcTypeParams[k]
                                         }
                                     }
                                     if !ClrOverloadResolution.SatisfiesGenericConstraints(
                                         srcImpl,
                                         simPartialClr,
                                         simSymImm,
-                                        validateOpenGenericConstraintShapes: true
+                                        allowPartialUnresolvedTypeArgs: true
                                     ) {
                                         formFailed = true
                                         break
@@ -3537,7 +3542,7 @@ internal partial class ExpressionBinder {
                                             srcImpl,
                                             constraintCheckClr,
                                             constraintCheckSymImm,
-                                            validateOpenGenericConstraintShapes: true
+                                            allowPartialUnresolvedTypeArgs: true
                                         ) {
                                             continue
                                         }

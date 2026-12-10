@@ -11062,7 +11062,7 @@ partial class Binder {
                     primaryAccessor,
                     clrTypeArgs,
                     symTypeArgs,
-                    validateOpenGenericConstraintShapes: true
+                    allowPartialUnresolvedTypeArgs: true
                 ) {
                     return false
                 }
