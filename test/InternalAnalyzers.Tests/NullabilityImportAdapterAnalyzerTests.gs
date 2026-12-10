@@ -260,6 +260,105 @@ internal class CompoundSignatures {
     }
 
     @Fact
+    func ReportsGenericBaseClassAndBaseInterfaceCalls() Task {
+        let source = Preamble + `package Cs2Gs.Translator
+
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+internal open class BaseHelper {
+    open func Check[T]() bool -> true
+}
+
+internal interface IDefaultHelper {
+    func CheckDim[T]() bool {
+        return true
+    }
+}
+
+internal class DerivedHelper : BaseHelper, IDefaultHelper {
+    internal func Run() bool {
+        let a = [|base.Check[NullableAnnotation]()|]
+        let b = [|base[IDefaultHelper].CheckDim[ClrNullabilityState]()|]
+        return a && b
+    }
+}
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(
+            NullabilityImportAdapterAnalyzer(),
+            source,
+            "GSA0009",
+            "GSA0009"
+        )
+    }
+
+    @Fact
+    func ReportsGenericConstraintsOnFunctionsTypesDelegatesAndInterfaces() Task {
+        let source = Preamble + `package Cs2Gs.Translator
+
+import System
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+internal interface IMarker[T] { }
+internal open class BaseHolder[T] { }
+
+[|internal delegate ConstrainedDelegate[T IMarker[NullableAnnotation]](value T) bool;|]
+
+[|internal interface IConstrainedInterface[T IMarker[NullableAnnotation]] {
+    [|func Work[U IComparable[ClrNullabilityState]](value U) bool;|]
+}|]
+
+[|internal class ConstrainedClass[T BaseHolder[NullableAnnotation]] {
+    [|internal func Check[U IComparable[NullableAnnotation]](value U) bool -> true|]
+}|]
+
+[|internal class DerivedFromHolder : BaseHolder[ClrNullabilityState] { }|]
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(
+            NullabilityImportAdapterAnalyzer(),
+            source,
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009"
+        )
+    }
+
+    @Fact
+    func ReportsNestedNativeStructAndInterfaceEnclosingTypeArguments() Task {
+        let source = Preamble + `package Cs2Gs.Translator
+
+import Microsoft.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Symbols
+
+internal class Outer[T] {
+    internal class Inner[U] { }
+    internal class PlainInner { }
+    internal interface IInner[U] { }
+    internal interface IPlainInner { }
+}
+
+internal class NestedConsumers {
+    [|internal func TakeGenericInner(x Outer[NullableAnnotation].Inner[int32]) bool -> x != nil|]
+    [|internal func TakePlainInner(x Outer[ClrNullabilityState].PlainInner) bool -> x != nil|]
+    [|internal func TakeGenericIface(x Outer[NullableAnnotation].IInner[int32]) bool -> x != nil|]
+    [|internal func TakePlainIface(x Outer[ClrNullabilityState].IPlainInner) bool -> x != nil|]
+}
+`
+        return AnalyzerTestHelper.AssertDiagnosticsAsync(
+            NullabilityImportAdapterAnalyzer(),
+            source,
+            "GSA0009",
+            "GSA0009",
+            "GSA0009",
+            "GSA0009"
+        )
+    }
+
+    @Fact
     func ExemptsMarkedAdapterMembersAndIgnoresOtherNamespaces() Task {
         let source = Preamble + `package Cs2Gs.Translator
 

@@ -13,6 +13,7 @@ import GSharp.Core.CodeAnalysis.Text
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.Reflection
 
 /// GSA0009 (ADR-0193 Phase 5): enforces that `Cs2Gs.Translator` routes every
 /// Roslyn `NullableAnnotation` read/comparison/mutation and every
@@ -50,6 +51,18 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
         private const CoreSymbolsNamespace string = "GSharp.Core.CodeAnalysis.Symbols"
         private const NullableAnnotationTypeName string = "NullableAnnotation"
         private const ClrNullabilityStateTypeName string = "ClrNullabilityState"
+
+        // Read internal properties on BoundBaseInterfaceCallExpression and InterfaceSymbol
+        // via cached reflection so the analyzer compiles against the pinned N-1 GSharp.Core.dll.
+        private let BaseInterfaceCallMethodTypeArgumentsProperty PropertyInfo? =
+        typeof(BoundBaseInterfaceCallExpression).GetProperty(
+            "MethodTypeArguments",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
+        )
+        private let InterfaceEnclosingTypeArgumentsProperty PropertyInfo? = typeof(InterfaceSymbol).GetProperty(
+            "EnclosingTypeArguments",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
+        )
 
         private func AnalyzeBlock(context BoundBodyAnalysisContext) {
             let owner = context.OwningSymbol
@@ -105,6 +118,22 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                         )
                     } else if node is BoundMapLiteralExpression mapLiteral {
                         CheckExpressionType(context, mapLiteral, mapLiteral.MapType, "map creation", reportedNodes)
+                    } else if node is BoundBaseClassCallExpression baseCall {
+                        CheckExpressionType(context, baseCall, baseCall.BaseClass, "base call", reportedNodes)
+                        if !baseCall.MethodTypeArguments.IsDefaultOrEmpty {
+                            for arg in baseCall.MethodTypeArguments {
+                                CheckExpressionType(context, baseCall, arg, "type argument", reportedNodes)
+                            }
+                        }
+                    } else if node is BoundMethodGroupExpression methodGroup {
+                        if methodGroup.StaticOwnerType is {} staticOwner {
+                            CheckExpressionType(context, methodGroup, staticOwner, "method group", reportedNodes)
+                        }
+                        if !methodGroup.MethodTypeArguments.IsDefaultOrEmpty {
+                            for arg in methodGroup.MethodTypeArguments {
+                                CheckExpressionType(context, methodGroup, arg, "type argument", reportedNodes)
+                            }
+                        }
                     } else if node is BoundCallOperationExpression call {
                         if IsWithNullableAnnotationCall(call) {
                             ReportBody(
@@ -157,17 +186,46 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 return
             }
             switch symbol {
+                case structSym is StructSymbol {
+                    let location = structSym.Declaration?.Location ?? default(TextLocation)
+                    CheckTypeParameters(context, location, structSym.TypeParameters)
+                    CheckSymbolType(context, location, structSym.BaseType, "base type")
+                    if !structSym.Interfaces.IsDefaultOrEmpty {
+                        for iface in structSym.Interfaces {
+                            CheckSymbolType(context, location, iface, "implemented interface")
+                        }
+                    }
+                    if !structSym.ImplementedClrInterfaces.IsDefaultOrEmpty {
+                        for clrIface in structSym.ImplementedClrInterfaces {
+                            CheckSymbolType(context, location, clrIface, "implemented interface")
+                        }
+                    }
+                }
                 case delegateSym is DelegateTypeSymbol {
                     let location = delegateSym.Declaration?.Location ?? default(TextLocation)
+                    CheckTypeParameters(context, location, delegateSym.TypeParameters)
                     CheckSymbolType(context, location, delegateSym.ReturnType, "delegate return type")
                     for param in delegateSym.Parameters {
                         CheckSymbolType(context, location, param.Type, "delegate parameter")
                     }
                 }
                 case ifaceSym is InterfaceSymbol {
+                    let ifaceLocation = ifaceSym.Declaration.Location
+                    CheckTypeParameters(context, ifaceLocation, ifaceSym.TypeParameters)
+                    if !ifaceSym.BaseInterfaces.IsDefaultOrEmpty {
+                        for baseIface in ifaceSym.BaseInterfaces {
+                            CheckSymbolType(context, ifaceLocation, baseIface, "base interface")
+                        }
+                    }
+                    if !ifaceSym.BaseClrInterfaces.IsDefaultOrEmpty {
+                        for baseClrIface in ifaceSym.BaseClrInterfaces {
+                            CheckSymbolType(context, ifaceLocation, baseClrIface, "base interface")
+                        }
+                    }
                     for method in ifaceSym.Methods {
                         if method.Declaration?.Body == nil {
-                            let location = method.Declaration?.Location ?? ifaceSym.Declaration.Location
+                            let location = method.Declaration?.Location ?? ifaceLocation
+                            CheckTypeParameters(context, location, method.TypeParameters)
                             CheckSymbolType(context, location, method.Type, "interface method return type")
                             for param in method.Parameters {
                                 CheckSymbolType(context, location, param.Type, "interface method parameter")
@@ -176,7 +234,8 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                     }
                     for method in ifaceSym.StaticMethods {
                         if method.Declaration?.Body == nil {
-                            let location = method.Declaration?.Location ?? ifaceSym.Declaration.Location
+                            let location = method.Declaration?.Location ?? ifaceLocation
+                            CheckTypeParameters(context, location, method.TypeParameters)
                             CheckSymbolType(context, location, method.Type, "interface method return type")
                             for param in method.Parameters {
                                 CheckSymbolType(context, location, param.Type, "interface method parameter")
@@ -184,14 +243,14 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                         }
                     }
                     for propSym in ifaceSym.Properties {
-                        let location = propSym.Declaration?.Location ?? ifaceSym.Declaration.Location
+                        let location = propSym.Declaration?.Location ?? ifaceLocation
                         CheckSymbolType(context, location, propSym.Type, "interface property type")
                         for param in propSym.Parameters {
                             CheckSymbolType(context, location, param.Type, "interface indexer parameter")
                         }
                     }
                     for eventSym in ifaceSym.Events {
-                        let location = eventSym.Declaration?.Location ?? ifaceSym.Declaration.Location
+                        let location = eventSym.Declaration?.Location ?? ifaceLocation
                         CheckSymbolType(context, location, eventSym.Type, "interface event type")
                     }
                 }
@@ -200,6 +259,7 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                         return
                     }
                     let location = funcSym.Declaration?.Location ?? default(TextLocation)
+                    CheckTypeParameters(context, location, funcSym.TypeParameters)
                     CheckSymbolType(context, location, funcSym.Type, "return type")
                     for param in funcSym.Parameters {
                         CheckSymbolType(context, location, param.Type, "parameter")
@@ -231,6 +291,21 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
             }
         }
 
+        private func CheckTypeParameters(
+            context SymbolAnalysisContext,
+            location TextLocation,
+            typeParameters ImmutableArray[TypeParameterSymbol]
+        ) {
+            if typeParameters.IsDefaultOrEmpty {
+                return
+            }
+            for tp in typeParameters {
+                CheckSymbolType(context, location, tp.ClassConstraint, "generic constraint")
+                CheckSymbolType(context, location, tp.InterfaceConstraint, "generic constraint")
+                CheckSymbolType(context, location, tp.ClrInterfaceConstraint, "generic constraint")
+            }
+        }
+
         private func CheckTypeArguments(
             context BoundBodyAnalysisContext,
             call BoundCallOperationExpression,
@@ -245,6 +320,14 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
             } else if call is BoundUserInstanceCallExpression instCall {
                 if !instCall.MethodTypeArguments.IsDefaultOrEmpty {
                     for arg in instCall.MethodTypeArguments {
+                        CheckExpressionType(context, call, arg, "type argument", reportedNodes)
+                    }
+                }
+            } else if call is BoundBaseInterfaceCallExpression baseIfaceCall {
+                CheckExpressionType(context, call, baseIfaceCall.Interface, "base interface call", reportedNodes)
+                let baseIfaceArgs = GetBaseInterfaceCallMethodTypeArguments(baseIfaceCall)
+                if !baseIfaceArgs.IsDefaultOrEmpty {
+                    for arg in baseIfaceArgs {
                         CheckExpressionType(context, call, arg, "type argument", reportedNodes)
                     }
                 }
@@ -273,6 +356,22 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                     }
                 }
             }
+        }
+
+        private func GetBaseInterfaceCallMethodTypeArguments(call BoundBaseInterfaceCallExpression) ImmutableArray[
+            TypeSymbol
+        ] {
+            if BaseInterfaceCallMethodTypeArgumentsProperty?.GetValue(call) is ImmutableArray[TypeSymbol]args {
+                return args
+            }
+            return ImmutableArray[TypeSymbol].Empty
+        }
+
+        private func GetInterfaceEnclosingTypeArguments(iface InterfaceSymbol) ImmutableArray[TypeSymbol] {
+            if InterfaceEnclosingTypeArgumentsProperty?.GetValue(iface) is ImmutableArray[TypeSymbol]args {
+                return args
+            }
+            return ImmutableArray[TypeSymbol].Empty
         }
 
         private func IsWithNullableAnnotationCall(call BoundCallOperationExpression) bool {
@@ -346,7 +445,12 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
             return false
         }
 
-        private func TryGetForbiddenTypeName(type TypeSymbol?) string? {
+        private func TryGetForbiddenTypeName(type TypeSymbol?) string? -> TryGetForbiddenTypeNameCore(
+            type,
+            visited: nil
+        )
+
+        private func TryGetForbiddenTypeNameCore(type TypeSymbol?, visited HashSet[TypeSymbol]?) string? {
             if type == nil {
                 return nil
             }
@@ -420,62 +524,100 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 ClrNullabilityStateTypeName {
                 return ClrNullabilityStateTypeName
             }
+            var seen = visited
+            if seen != nil && !seen.Add(current) {
+                return nil
+            }
             if current is MapTypeSymbol mapType {
-                return TryGetForbiddenTypeName(mapType.KeyType) ?? TryGetForbiddenTypeName(mapType.ValueType)
+                seen ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance){current}
+                return TryGetForbiddenTypeNameCore(mapType.KeyType, seen) ??
+                    TryGetForbiddenTypeNameCore(mapType.ValueType, seen)
             }
             if current is TupleTypeSymbol tuple {
+                seen ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance){current}
                 for elem in tuple.ElementTypes {
-                    if TryGetForbiddenTypeName(elem) is {} found {
+                    if TryGetForbiddenTypeNameCore(elem, seen) is {} found {
                         return found
                     }
                 }
                 return nil
             }
             if current is FunctionTypeSymbol fnType {
-                if TryGetForbiddenTypeName(fnType.ReturnType) is {} found {
+                seen ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance){current}
+                if TryGetForbiddenTypeNameCore(fnType.ReturnType, seen) is {} found {
                     return found
                 }
                 for paramType in fnType.ParameterTypes {
-                    if TryGetForbiddenTypeName(paramType) is {} found {
+                    if TryGetForbiddenTypeNameCore(paramType, seen) is {} found {
                         return found
                     }
                 }
                 return nil
             }
             if current is FunctionPointerTypeSymbol fnPtr {
-                if TryGetForbiddenTypeName(fnPtr.ReturnType) is {} found {
+                seen ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance){current}
+                if TryGetForbiddenTypeNameCore(fnPtr.ReturnType, seen) is {} found {
                     return found
                 }
                 for paramType in fnPtr.ParameterTypes {
-                    if TryGetForbiddenTypeName(paramType) is {} found {
+                    if TryGetForbiddenTypeNameCore(paramType, seen) is {} found {
                         return found
                     }
                 }
                 return nil
             }
-            if current is StructSymbol s && !s.TypeArguments.IsDefaultOrEmpty {
-                for arg in s.TypeArguments {
-                    if TryGetForbiddenTypeName(arg) is {} found {
-                        return found
+            if current is StructSymbol s {
+                if !s.EnclosingTypeArguments.IsDefaultOrEmpty || !s.TypeArguments.IsDefaultOrEmpty {
+                    seen ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance){current}
+                    if !s.EnclosingTypeArguments.IsDefaultOrEmpty {
+                        for arg in s.EnclosingTypeArguments {
+                            if TryGetForbiddenTypeNameCore(arg, seen) is {} found {
+                                return found
+                            }
+                        }
+                    }
+                    if !s.TypeArguments.IsDefaultOrEmpty {
+                        for arg in s.TypeArguments {
+                            if TryGetForbiddenTypeNameCore(arg, seen) is {} found {
+                                return found
+                            }
+                        }
                     }
                 }
-            } else if current is InterfaceSymbol i && !i.TypeArguments.IsDefaultOrEmpty {
-                for arg in i.TypeArguments {
-                    if TryGetForbiddenTypeName(arg) is {} found {
-                        return found
+            } else if current is InterfaceSymbol i {
+                let enclosingArgs = GetInterfaceEnclosingTypeArguments(i)
+                if !enclosingArgs.IsDefaultOrEmpty || !i.TypeArguments.IsDefaultOrEmpty {
+                    seen ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance){current}
+                    if !enclosingArgs.IsDefaultOrEmpty {
+                        for arg in enclosingArgs {
+                            if TryGetForbiddenTypeNameCore(arg, seen) is {} found {
+                                return found
+                            }
+                        }
+                    }
+                    if !i.TypeArguments.IsDefaultOrEmpty {
+                        for arg in i.TypeArguments {
+                            if TryGetForbiddenTypeNameCore(arg, seen) is {} found {
+                                return found
+                            }
+                        }
                     }
                 }
-            } else if current is DelegateTypeSymbol d && !d.TypeArguments.IsDefaultOrEmpty {
-                for arg in d.TypeArguments {
-                    if TryGetForbiddenTypeName(arg) is {} found {
-                        return found
+            } else if current is DelegateTypeSymbol d {
+                if !d.TypeArguments.IsDefaultOrEmpty {
+                    seen ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance){current}
+                    for arg in d.TypeArguments {
+                        if TryGetForbiddenTypeNameCore(arg, seen) is {} found {
+                            return found
+                        }
                     }
                 }
             } else {
                 let typeArgs = current.ConstructedTypeArguments
                 if !typeArgs.IsDefaultOrEmpty {
+                    seen ??= HashSet[TypeSymbol](ReferenceEqualityComparer.Instance){current}
                     for arg in typeArgs {
-                        if TryGetForbiddenTypeName(arg) is {} found {
+                        if TryGetForbiddenTypeNameCore(arg, seen) is {} found {
                             return found
                         }
                     }
