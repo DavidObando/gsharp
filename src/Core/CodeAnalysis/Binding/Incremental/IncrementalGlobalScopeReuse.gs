@@ -128,9 +128,20 @@ internal shared class IncrementalGlobalScopeReuse {
         // and the same text, and the skeleton check below proves that the statements did not change.
         let hasTopLevel = previousScan.HasTopLevelStatements || updatedScan.HasTopLevelStatements
         let sharesText = hasTopLevel && object.ReferenceEquals(previousText, updatedText) &&
-            ReusableGlobalStatements($scope, previousTree, updatedTree)
+            ReusableGlobalStatements($scope, previousTree, updatedTree, previousScan, updatedScan)
         if (hasTopLevel && !sharesText) ||
             (!allowPartialTypes && (previousScan.HasPartialTypes || updatedScan.HasPartialTypes)) {
+            return false
+        }
+        // Check cross-body top-level dependencies even when the edited tree is declarations-only (#6178).
+        if !hasTopLevel &&
+            AreTopLevelCallEffectsAffectedByEdit(
+            $scope.TopLevelCallEffects,
+            previousTree,
+            updatedTree,
+            previousScan,
+            updatedScan
+        ) {
             return false
         }
         // Blank out every body-bearing member body and require everything else —
@@ -708,66 +719,297 @@ internal shared class IncrementalGlobalScopeReuse {
     }
 
     // #6178: the reused global statements keep their bound form, so nothing that the open body can change
-    // may affect them. With nothing after the cut, or with the cut in the top-level statements, a report in
-    // them reads the provisional expressions of the prefix cut (ADR-0225 D6.8), which only a bind records.
-    // A suspending function (ADR-0174) can change how a retained call of it is bound, and a return type that
-    // a body infers can change with the open body, so neither may occur before or after the edit.
+    // may affect them. A suspending function (ADR-0174) can change how a retained call of it is bound, a
+    // return type that a body infers can change with the open body, and cross-body narrowing or non-null
+    // return dependencies in top-level statements can change when a member body changes.
     private func ReusableGlobalStatements(
         $scope BoundGlobalScope,
         previousTree SyntaxTree,
-        updatedTree SyntaxTree
+        updatedTree SyntaxTree,
+        previousScan SyntaxTreeDeclarationScan,
+        updatedScan SyntaxTreeDeclarationScan
     ) bool {
-        // A later declaration or overload can still change what a retained statement resolved to, and only a
-        // bind records that (the cut in the top-level statements, or nothing kept). The reused statements carry
-        // the finality of the previous cut, so both cuts must rule it out.
-        if !KeepsEveryLaterDeclaration(previousTree) || !KeepsEveryLaterDeclaration(updatedTree) {
+        if !previousScan.HasTopLevelStatements || !updatedScan.HasTopLevelStatements {
             return false
         }
-        // A return type that a body infers can change with the open body.
-        for function in EnumerateFunctionSymbols($scope) {
-            if function.IsSuspending || function.IsReturnTypeInferred {
-                return false
-            }
-        }
-        // A function without a return type whose body returns an anonymous object takes the object's type
-        // (DeclarationBinder), so the open body can change a signature; neither tree may have one.
-        if InfersAnonymousReturn(previousTree) || InfersAnonymousReturn(updatedTree) {
+        if AreTopLevelCallEffectsAffectedByEdit(
+            $scope.TopLevelCallEffects,
+            previousTree,
+            updatedTree,
+            previousScan,
+            updatedScan
+        ) {
             return false
         }
-        // A function becomes an async iterator with its first `yield`, and the reused symbol keeps
-        // the earlier classification, so neither tree may have one.
-        for node in Descendants(previousTree.Root) {
-            if node.Kind == SyntaxKind.YieldStatement {
-                return false
-            }
+        // Both cuts must either keep every later declaration in a member body, or both be under
+        // PrefixRemainder.Nothing inside the same open member body strictly after all top-level statements.
+        let bothKeepDeclarations = KeepsEveryLaterDeclaration(previousTree) && KeepsEveryLaterDeclaration(updatedTree)
+        let bothNothingInSameOpenMember = IsNothingInOpenMemberAfterGlobals(previousTree, previousScan) &&
+            IsNothingInOpenMemberAfterGlobals(updatedTree, updatedScan) &&
+            previousScan.OpenMemberBodyStart == updatedScan.OpenMemberBodyStart
+        if !bothKeepDeclarations && !bothNothingInSameOpenMember {
+            return false
         }
-        for node in Descendants(updatedTree.Root) {
-            if node.Kind == SyntaxKind.YieldStatement ||
-                node.Kind == SyntaxKind.LeftArrowToken ||
-                node.Kind == SyntaxKind.GoStatement ||
-                node.Kind == SyntaxKind.ChannelReceiveExpression ||
-                node.Kind == SyntaxKind.ChannelSendStatement ||
-                node.Kind == SyntaxKind.SelectStatement ||
-                node.Kind == SyntaxKind.SuspendKeyword {
-                return false
-            }
+        let treeIndex = $scope.GetOrBuildTreeIndex()
+        if treeIndex.HasAnySuspendingFunction || treeIndex.HasAnyReturnTypeInferred {
+            return false
+        }
+        if previousScan.HasInferredAnonymousReturn ||
+            updatedScan.HasInferredAnonymousReturn ||
+            previousScan.HasYieldStatement ||
+            updatedScan.HasYieldStatement ||
+            previousScan.HasAsyncSequenceYieldFunction ||
+            updatedScan.HasAsyncSequenceYieldFunction ||
+            previousScan.HasSuspensionSyntax ||
+            updatedScan.HasSuspensionSyntax {
+            return false
         }
         return true
     }
 
-    private func KeepsEveryLaterDeclaration(tree SyntaxTree) bool {
+    internal func KeepsEveryLaterDeclaration(tree SyntaxTree) bool {
         return tree.Prefix is {} cut &&
             cut.Remainder == PrefixRemainder.KeepDeclarations &&
             !cut.LaterDeclarationsPossible &&
             !cut.LaterOverloadsPossible
     }
 
-    private func InfersAnonymousReturn(tree SyntaxTree) bool {
-        for node in Descendants(tree.Root) {
-            if node is FunctionDeclarationSyntax{Type: nil, Body: {} body} && Descendants(body).Any(
-                (n SyntaxNode) -> n is AnonymousClassExpressionSyntax
-            ) {
+    internal func IsNothingInOpenMemberAfterGlobals(tree SyntaxTree, scan SyntaxTreeDeclarationScan) bool {
+        return tree.Prefix is {} cut &&
+            cut.Remainder == PrefixRemainder.Nothing &&
+            scan.OpenMemberBodyStart >= 0 &&
+            scan.MaxTopLevelStatementEnd <= scan.OpenMemberBodyStart
+    }
+
+    /// Returns `true` when any member body changed between [`oldTree`](paramref) and [`newTree`](paramref)
+    /// can affect cross-body narrowing, non-null return, or written-field queries recorded while binding
+    /// top-level statements (#6178).
+    internal func AreTopLevelCallEffectsAffectedByEdit(
+        topLevelEffects CallEffectDependencySnapshot?,
+        oldTree SyntaxTree,
+        newTree SyntaxTree,
+        oldScan SyntaxTreeDeclarationScan,
+        newScan SyntaxTreeDeclarationScan
+    ) bool {
+        if topLevelEffects == nil || topLevelEffects.IsEmpty {
+            return false
+        }
+        if !topLevelEffects.WrittenFieldNameQueries.IsEmpty {
+            return true
+        }
+        let oldBodies = oldScan.OuterBodySpans
+        let newBodies = newScan.OuterBodySpans
+        if oldBodies.Count != newBodies.Count {
+            return true
+        }
+        let oldText = oldTree.Text
+        let newText = newTree.Text
+        if oldText == nil || newText == nil {
+            return true
+        }
+        let sameText = object.ReferenceEquals(oldText, newText)
+        let oldCut = oldTree.Prefix
+        let newCut = newTree.Prefix
+        let changedBodyPairs = List[(OldSpan TextSpan, NewSpan TextSpan, NewIndex int32)]()
+        for var i = 0; i < oldBodies.Count; i++ {
+            let oldSpan = oldBodies[i]
+            let newSpan = newBodies[i]
+            let touchedByCut = (oldCut != nil && oldSpan.Start <= oldCut.Cut && oldCut.Cut <= oldSpan.End) ||
+                (newCut != nil && newSpan.Start <= newCut.Cut && newCut.Cut <= newSpan.End)
+            if touchedByCut || !BodyTextEquals(oldText, oldSpan, newText, newSpan, sameText) {
+                changedBodyPairs.Add((oldSpan, newSpan, i))
+            }
+        }
+        if changedBodyPairs.Count == 0 {
+            return false
+        }
+        let changedOldBodies = List[TextSpan](changedBodyPairs.Count)
+        for item in changedBodyPairs {
+            changedOldBodies.Add(item.OldSpan)
+        }
+        using let suspendOverlay = SymbolMemberOverlayContext.Enter(nil)
+        for pair in topLevelEffects.Summaries {
+            let slot = pair.Value
+            if slot.OverridesNoSeq != nil || slot.OverridesSeq != nil {
                 return true
+            }
+            if FunctionOverlapsChangedBodies(pair.Key, oldTree, changedOldBodies) {
+                return true
+            }
+        }
+        for pair in topLevelEffects.NonNullReturnQueries {
+            if FunctionOverlapsChangedBodies(pair.Key, oldTree, changedOldBodies) {
+                if TryFindCorrespondingNewFunctionBody(pair.Key, oldTree, oldScan, newScan, out var newBody) &&
+                    newBody != nil &&
+                    !MayChangeNonNullReturnProof(pair.Key, pair.Value.ReturnsNonNull, newBody) {
+                    continue
+                }
+                return true
+            }
+        }
+        for pair in topLevelEffects.StructRefDependents {
+            if StructOverlapsChangedBodies(pair.Key, oldTree, changedOldBodies) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func TryFindCorrespondingNewFunctionBody(
+        fn FunctionSymbol,
+        oldTree SyntaxTree,
+        oldScan SyntaxTreeDeclarationScan,
+        newScan SyntaxTreeDeclarationScan,
+        out newBody BlockStatementSyntax?
+    ) bool {
+        newBody = nil
+        if fn.Declaration is not{} oldDecl || !object.ReferenceEquals(oldDecl.SyntaxTree, oldTree) {
+            return false
+        }
+        if oldScan.Functions.Count != newScan.Functions.Count {
+            return false
+        }
+        for var i = 0; i < oldScan.Functions.Count; i++ {
+            if object.ReferenceEquals(oldScan.Functions[i], oldDecl) {
+                newBody = newScan.Functions[i].Body
+                return newBody != nil
+            }
+        }
+        return false
+    }
+
+    private func MayChangeNonNullReturnProof(
+        fn FunctionSymbol,
+        previousResult bool,
+        newBody BlockStatementSyntax
+    ) bool {
+        if fn.Type is NullableTypeSymbol {
+            return previousResult
+        }
+        let typeName = fn.Type.Name
+        let isStructReturn = fn.Type is StructSymbol
+        var returnCount = 0
+        var hasShadowingLocal = false
+        var allGuaranteedNonNull = true
+        var anyNeedsScopeCheck = false
+        let stack = Stack[SyntaxNode]()
+        stack.Push(newBody)
+        while stack.Count > 0 {
+            let node = stack.Pop()
+            if node is VariableDeclarationSyntax variable && string.Equals(
+                variable.Identifier.ValueText,
+                typeName,
+                StringComparison.Ordinal
+            ) {
+                hasShadowingLocal = true
+            } else if node is ReturnStatementSyntax ret {
+                returnCount++
+                if ret.Expression is LiteralExpressionSyntax literal && literal.Value != nil {
+                    // Guaranteed non-null without scope lookup.
+
+                } else if isStructReturn &&
+                    ret.Expression is CallExpressionSyntax call &&
+                    call.Callee == nil &&
+                    call.NullableQuestionToken == nil &&
+                    string.Equals(call.Identifier.ValueText, typeName, StringComparison.Ordinal) {
+                    anyNeedsScopeCheck = true
+                } else {
+                    allGuaranteedNonNull = false
+                }
+            }
+            let count = node.ChildCount
+            for var i = count - 1; i >= 0; i-- {
+                let child = node.GetChild(i)
+                if !(child is SyntaxToken) {
+                    stack.Push(child)
+                }
+            }
+        }
+        if hasShadowingLocal || returnCount == 0 || !allGuaranteedNonNull {
+            return previousResult
+        }
+        if anyNeedsScopeCheck {
+            return true
+        }
+        return !previousResult
+    }
+
+    private func BodyTextEquals(
+        oldText SourceText,
+        oldSpan TextSpan,
+        newText SourceText,
+        newSpan TextSpan,
+        sameText bool
+    ) bool {
+        if oldSpan.Length != newSpan.Length {
+            return false
+        }
+        if sameText && oldSpan.Start == newSpan.Start {
+            return true
+        }
+        let len = oldSpan.Length
+        let oStart = oldSpan.Start
+        let nStart = newSpan.Start
+        for var i = 0; i < len; i++ {
+            if oldText[oStart + i] != newText[nStart + i] {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func FunctionOverlapsChangedBodies(
+        fn FunctionSymbol,
+        oldTree SyntaxTree,
+        changedOldBodies List[TextSpan]
+    ) bool {
+        let decl SyntaxNode? = fn.Declaration
+        if decl == nil {
+            // Computed property/event accessors, constructors, and deinitializers have no
+            // FunctionDeclarationSyntax; invalidate conservatively whenever any body changed (#6178).
+            return true
+        }
+        if !object.ReferenceEquals(decl.SyntaxTree, oldTree) {
+            return false
+        }
+        let span = decl.Span
+        for changed in changedOldBodies {
+            if span.Start <= changed.End && changed.Start <= span.End {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func StructOverlapsChangedBodies(
+        structSym StructSymbol,
+        oldTree SyntaxTree,
+        changedOldBodies List[TextSpan]
+    ) bool {
+        let decl = structSym.Declaration
+        if decl == nil {
+            return false
+        }
+        if object.ReferenceEquals(decl.SyntaxTree, oldTree) {
+            let span = decl.Span
+            for changed in changedOldBodies {
+                if span.Start <= changed.End && changed.Start <= span.End {
+                    return true
+                }
+            }
+        }
+        if !decl.PartialPartLocations.IsDefaultOrEmpty {
+            for loc in decl.PartialPartLocations {
+                if object.ReferenceEquals(loc.Text, oldTree.Text) || SourcePathIdentity.AreSame(
+                    loc.FileName,
+                    oldTree.Text?.FileName
+                ) {
+                    for changed in changedOldBodies {
+                        if loc.Span.Start <= changed.End && changed.Start <= loc.Span.End {
+                            return true
+                        }
+                    }
+                }
             }
         }
         return false
@@ -968,7 +1210,7 @@ internal shared class IncrementalGlobalScopeReuse {
     }
 
     // The nodes of the top-level statements of [`tree`](paramref), in document order.
-    private func GlobalStatementNodes(tree SyntaxTree) List[SyntaxNode] {
+    internal func GlobalStatementNodes(tree SyntaxTree) List[SyntaxNode] {
         let nodes = List[SyntaxNode]()
         for member in tree.Root.Members {
             if member is GlobalStatementSyntax global {

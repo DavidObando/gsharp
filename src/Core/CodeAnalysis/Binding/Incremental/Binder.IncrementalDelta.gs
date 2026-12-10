@@ -1327,9 +1327,153 @@ partial class Binder {
             }
         }
 
+        /// Replays the compilation's path-ordered top-level statements on demand for SemanticModel
+        /// queries (#6178) without mutating the compilation, global scope, preserved globals, or overlay.
+        internal func BindTopLevelStatementsForSemanticModel(
+            globalScope BoundGlobalScope,
+            references ReferenceResolver?,
+            program BoundProgram,
+            syntaxTrees ImmutableArray[SyntaxTree],
+            targetTree SyntaxTree,
+            isLibrary bool,
+            defaultPackageName string
+        ) BoundBlockStatement? {
+            if globalScope.EntryPoint is not{Declaration: nil} entryPoint {
+                return nil
+            }
+            let activeTrees = HashSet[SyntaxTree](ReferenceEqualityComparer.Instance)
+            let packageByTree = Dictionary[SyntaxTree, string](ReferenceEqualityComparer.Instance)
+            for st in syntaxTrees {
+                activeTrees.Add(st)
+                packageByTree[st] = PackageNameOfTree(st, defaultPackageName)
+            }
+            let orderedTrees = syntaxTrees.OrderBy(
+                (st SyntaxTree) -> st.Text?.FileName ?? string.Empty,
+                StringComparer.Ordinal
+            )
+                .ToArray()
+            let topLevelStatements = ImmutableArray.CreateBuilder[StatementSyntax]()
+            var hasTargetGlobal = false
+            for st in orderedTrees {
+                for member in st.Root.Members {
+                    if member is GlobalStatementSyntax global && globalScope.ConditionalCompilation?.IsActive(
+                        member
+                    ) != false {
+                        topLevelStatements.Add(global.Statement)
+                        if object.ReferenceEquals(st, targetTree) {
+                            hasTargetGlobal = true
+                        }
+                    }
+                }
+            }
+            if !hasTargetGlobal || topLevelStatements.Count == 0 {
+                return nil
+            }
+            let existingGlobals = Dictionary[SyntaxNode, VariableSymbol](ReferenceEqualityComparer.Instance)
+            let preservedGlobals = HashSet[VariableSymbol](ReferenceEqualityComparer.Instance)
+            for variable in globalScope.Variables {
+                if variable.DeclaringSyntax is {} decl && activeTrees.Contains(decl.SyntaxTree) {
+                    existingGlobals[decl] = variable
+                    preservedGlobals.Add(variable)
+                }
+            }
+            // Build replay parent without current-compilation globals so earlier statements cannot
+            // resolve to later globals; preserved globals are introduced in source order as statements replay.
+            let parentScope = CreateBodyPassScope(
+                globalScope,
+                references,
+                default(BodyBindingOptions),
+                recordedBodyDiagnostics: nil,
+                recordedBodyFailedCalls: nil,
+                speculative: true,
+                includeVariables: false
+            )
+            if program.BodyPassAnonymousTypeCache is {} progAnonCache {
+                parentScope.InstallAnonymousTypeCache(progAnonCache.CreateBodyPassCopy())
+            }
+            if program.BodyPassRefDelegateCache is {} progRefDelCache {
+                parentScope.InstallSynthesizedRefDelegateCache(progRefDelCache.CreateSpeculativeCopy())
+            }
+            let builtStatements = topLevelStatements.ToImmutable()
+            let initialTree = builtStatements[0].SyntaxTree
+            let initialPackage = if packageByTree.TryGetValue(initialTree, out var pkg) {
+                pkg
+            } else {
+                defaultPackageName
+            }
+            let previousPackage = parentScope.SetCurrentDeclaringPackage(initialPackage)
+            let previousTree = parentScope.SetCurrentReferencingSyntaxTree(initialTree)
+            try {
+                let tlsBinder = Binder(parentScope, entryPoint)
+                tlsBinder.binderCtx.IsLibrary = isLibrary
+                tlsBinder.binderCtx.PreexistingTopLevelGlobals = existingGlobals
+                tlsBinder.binderCtx.PreservedTopLevelGlobals = preservedGlobals
+                tlsBinder.binderCtx.FunctionContainsUserGotoOrLabel = builtStatements.Any(
+                    (statement StatementSyntax) -> StatementBinder.ContainsUserGotoOrLabel(
+                        statement,
+                        tlsBinder.$scope.ConditionalCompilation
+                    )
+                )
+                let boundStatements = tlsBinder.statements.BindStatementList(
+                    builtStatements,
+                    (statement StatementSyntax) -> {
+                        let st = statement.SyntaxTree
+                        let stmtPackage = if packageByTree.TryGetValue(st, out var resolvedPkg) {
+                            resolvedPkg
+                        } else {
+                            defaultPackageName
+                        }
+                        parentScope.SetCurrentDeclaringPackage(stmtPackage)
+                        parentScope.SetCurrentReferencingSyntaxTree(st)
+                        return
+                    }
+                )
+                tlsBinder.statements.FinalizeUserLabels()
+                return Lowerer.Lower(BoundBlockStatement(nil, boundStatements))
+            } finally {
+                parentScope.SetCurrentDeclaringPackage(previousPackage)
+                parentScope.SetCurrentReferencingSyntaxTree(previousTree)
+            }
+        }
+
         /// Returns true when [`program`](paramref) retains any member body or `shared { init { ... } }`
         /// statement anchored to an older syntax tree than its current overlay declaration (#6442).
-        internal func HasStaleTreeBodiesForEmit(program BoundProgram) bool {
+        internal func HasStaleTreeBodiesForEmit(program BoundProgram) bool -> HasStaleTreeBodiesForEmit(
+            globalScope: nil,
+            program,
+            default(ImmutableArray[SyntaxTree])
+        )
+
+        /// Returns true when [`program`](paramref) retains any member body, `shared { init { ... } }`
+        /// statement, or top-level statement anchored to an older syntax tree (#6178, #6442).
+        internal func HasStaleTreeBodiesForEmit(
+            globalScope BoundGlobalScope?,
+            program BoundProgram,
+            syntaxTrees ImmutableArray[SyntaxTree]
+        ) bool {
+            if globalScope != nil && !syntaxTrees.IsDefault && globalScope.EntryPoint is {Declaration: nil} {
+                if !globalScope.GlobalStatementTrees.IsDefaultOrEmpty {
+                    for boundTree in globalScope.GlobalStatementTrees {
+                        if !ContainsSyntaxTreeRef(syntaxTrees, boundTree) {
+                            return true
+                        }
+                    }
+                }
+                for stmt in globalScope.Statements {
+                    if stmt.Syntax is {} stmtSyntax &&
+                        stmtSyntax.SyntaxTree is {} stmtTree &&
+                        !ContainsSyntaxTreeRef(syntaxTrees, stmtTree) {
+                        return true
+                    }
+                }
+                for stmt in program.Statement.Statements {
+                    if stmt.Syntax is {} stmtSyntax &&
+                        stmtSyntax.SyntaxTree is {} stmtTree &&
+                        !ContainsSyntaxTreeRef(syntaxTrees, stmtTree) {
+                        return true
+                    }
+                }
+            }
             if program.DeltaSnapshot is not{} delta {
                 return false
             }
@@ -1364,6 +1508,15 @@ partial class Binder {
                             return true
                         }
                     }
+                }
+            }
+            return false
+        }
+
+        private func ContainsSyntaxTreeRef(trees ImmutableArray[SyntaxTree], target SyntaxTree) bool {
+            for tree in trees {
+                if object.ReferenceEquals(tree, target) {
+                    return true
                 }
             }
             return false

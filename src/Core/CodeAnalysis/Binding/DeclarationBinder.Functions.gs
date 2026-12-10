@@ -2093,6 +2093,11 @@ internal partial class DeclarationBinder {
             existingLocal.IsReadOnly == isReadOnly &&
             existingLocal.Type == type {
             variable = existingLocal
+        } else if inTopLevelContext &&
+            declare &&
+            binderCtx.PreexistingTopLevelGlobals is {} preexistingGlobals &&
+            preexistingGlobals.TryGetValue(identifier, out var existingGlobal) && existingGlobal.Name == name {
+            variable = existingGlobal
         } else {
             variable = if inTopLevelContext {
                 cast[VariableSymbol](
