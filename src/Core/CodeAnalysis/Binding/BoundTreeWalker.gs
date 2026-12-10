@@ -12,6 +12,31 @@ internal abstract class BoundSemanticTreeWalker : BoundTreeWalker {
     internal override prop VisitElidedConditionalCallOperands bool -> true
 }
 
+/// Read-only walker that preserves (cref:BoundTreeRewriter)'s child traversal:
+/// skips constructor-owned declaration initializers on value-struct literals
+/// and visits `BoundGoStatement.ResultCell`.
+internal abstract class BoundRewriterParityWalker : BoundTreeWalker {
+    protected override func VisitStructLiteralExpression(node BoundStructLiteralExpression) {
+        if node.CopySource != nil {
+            VisitExpression(node.CopySource)
+        }
+        let skipDeclarationInitializers = node.StructType.NeedsSynthesizedValueStructDefaultCtor
+        for init in node.Initializers {
+            if skipDeclarationInitializers && init.IsDeclarationInitializer {
+                continue
+            }
+            VisitExpression(init.Value)
+        }
+    }
+
+    protected override func VisitGoStatement(node BoundGoStatement) {
+        base.VisitGoStatement(node)
+        if node.ResultCell != nil {
+            VisitExpression(node.ResultCell)
+        }
+    }
+}
+
 /// Abstract bound-tree visitor that, by default, recurses into every child of
 /// every node — mirroring the coverage of (cref:BoundTreeRewriter).
 /// Subclasses override `VisitX` methods to observe nodes of interest;

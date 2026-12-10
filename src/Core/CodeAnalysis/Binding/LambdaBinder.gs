@@ -4416,7 +4416,7 @@ internal class LambdaBinder {
     // arguments (`BoundAddressOfExpression(BoundVariableExpression(local))` where
     // the local's declaring syntax is an inline RefArgumentExpressionSyntax) within
     // a single body.
-    private class InlineOutVarDeclarationCollector : BoundTreeWalker {
+    private class InlineOutVarDeclarationCollector : BoundRewriterParityWalker {
         init() {
             Declared = HashSet[VariableSymbol]()
             DeclaredFunctions = HashSet[FunctionSymbol]()
@@ -4625,7 +4625,7 @@ internal class LambdaBinder {
     /// Issue #2861: collects the variables captured by function literals nested
     /// inside a body. (cref:BoundTreeWalker) treats a literal as a leaf,
     /// so this walker descends explicitly to reach literals-in-literals.
-    private class NestedCaptureCollector : BoundTreeWalker {
+    private class NestedCaptureCollector : BoundRewriterParityWalker {
         private let sink HashSet[VariableSymbol]
 
         init(sink HashSet[VariableSymbol]) {
@@ -4657,7 +4657,7 @@ internal class LambdaBinder {
     /// refreshing — not just a generic local-function group's own top-level
     /// members, but a plain or generic local function declared inside one of
     /// their bodies that itself calls a sibling.
-    private class NestedFunctionLiteralCollector : BoundTreeWalker {
+    private class NestedFunctionLiteralCollector : BoundRewriterParityWalker {
         private let sink List[BoundFunctionLiteralExpression]
 
         init(sink List[BoundFunctionLiteralExpression]) {
@@ -5084,7 +5084,7 @@ internal class LambdaBinder {
         }
     }
 
-    private class CapturedVariableCollector : BoundTreeWalker {
+    private class CapturedVariableCollector : BoundRewriterParityWalker {
         private let parameters HashSet[VariableSymbol]
         private let seen HashSet[VariableSymbol]
         private let declared HashSet[VariableSymbol]

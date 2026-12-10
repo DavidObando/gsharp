@@ -219,7 +219,7 @@ internal shared class CaptureBoxingRewriter {
         }
     }
 
-    private class CaptureWalker : BoundTreeWalker {
+    private class CaptureWalker : BoundRewriterParityWalker {
         private let sink HashSet[VariableSymbol]
         private let nestedParameters HashSet[ParameterSymbol]?
         private let persistentRoots HashSet[VariableSymbol]?

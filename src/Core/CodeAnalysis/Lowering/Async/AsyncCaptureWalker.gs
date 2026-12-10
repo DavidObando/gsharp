@@ -69,7 +69,7 @@ shared class AsyncCaptureWalker {
         }
     }
 
-    private class ReferenceCollector : BoundTreeWalker {
+    private class ReferenceCollector : BoundRewriterParityWalker {
         private let seen HashSet[LocalVariableSymbol] = HashSet[LocalVariableSymbol]()
         private let fixedLocals HashSet[VariableSymbol] = HashSet[VariableSymbol]()
         private let orderedLocals List[LocalVariableSymbol] = List[LocalVariableSymbol]()
@@ -127,7 +127,7 @@ shared class AsyncCaptureWalker {
     /// captures onto every enclosing literal (#503), so the recursion below
     /// is normally a no-op, but keeps this collector correct if that
     /// invariant ever changes.
-    private class LambdaCaptureCollector : BoundTreeWalker {
+    private class LambdaCaptureCollector : BoundRewriterParityWalker {
         private let sink HashSet[VariableSymbol] = HashSet[VariableSymbol]()
 
         public override func VisitExpression(node BoundExpression?) {

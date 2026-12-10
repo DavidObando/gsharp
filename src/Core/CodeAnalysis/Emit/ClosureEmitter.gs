@@ -935,7 +935,7 @@ internal class ClosureEmitter {
     /// `RegisterConstructedTypeAliases` drives this collector to
     /// alias every constructed type into the same TypeDef / ctor / field
     /// rows as its definition.
-    class ConstructedTypeCollector : BoundTreeWalker {
+    class ConstructedTypeCollector : BoundRewriterParityWalker {
         init() {
             Constructed = HashSet[StructSymbol]()
         }

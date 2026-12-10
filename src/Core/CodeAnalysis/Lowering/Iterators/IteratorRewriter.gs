@@ -18,7 +18,7 @@ import System.Linq
 /// state-machine classes implementing `IEnumerable<T>` and
 /// `IEnumerator<T>` (ADR-0040).
 shared class IteratorRewriter {
-    private class NestedIteratorCollector : BoundTreeWalker {
+    private class NestedIteratorCollector : BoundRewriterParityWalker {
         private let plans ImmutableArray[IteratorStateMachinePlan].Builder
 
         init(plans ImmutableArray[IteratorStateMachinePlan].Builder) {
