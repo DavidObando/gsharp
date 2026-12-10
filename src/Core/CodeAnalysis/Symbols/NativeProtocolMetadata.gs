@@ -129,15 +129,15 @@ internal shared class NativeProtocolMetadata {
         TypeSignature(left, string.Empty) == TypeSignature(right, string.Empty)
 
     private func TypeShape(type TypeSymbol, localAssembly string) string {
-        if type is NullabilityAnnotatedTypeSymbol annotated {
-            return TypeShape(annotated.BaseType, localAssembly)
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return TypeShape(annotatedBase, localAssembly)
         }
-        if type is PlatformTypeSymbol platform {
-            return TypeShape(platform.UnderlyingType, localAssembly)
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return TypeShape(platformUnderlying, localAssembly)
         }
-        if type is NullableTypeSymbol nullable {
-            let shape = TypeShape(nullable.UnderlyingType, localAssembly)
-            return if nullable.UnderlyingType.IsValueType {
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            let shape = TypeShape(nullableUnderlying, localAssembly)
+            return if nullableUnderlying.IsValueType {
                 "nullable-value(" + shape + ")"
             } else {
                 shape
@@ -224,10 +224,12 @@ internal shared class NativeProtocolMetadata {
     }
 
     internal func IsProtocol(type TypeSymbol) bool {
-        if type is NullabilityAnnotatedTypeSymbol annotated {
-            return IsProtocol(annotated.BaseType)
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return IsProtocol(annotatedBase)
         }
-        if type is NullableTypeSymbol || type is PlatformTypeSymbol || type is ByRefTypeSymbol {
+        if type.IsStatedNullable ||
+            type.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+            type is ByRefTypeSymbol {
             return false
         }
         if type is InterfaceSymbol source {

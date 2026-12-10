@@ -3715,11 +3715,11 @@ class StructSymbol : TypeSymbol {
                 return SubstituteTypeForConstruction(nested, subst, mapClrType, eraseReferenceNullability)
             }
             if eraseReferenceNullability {
-                if type is NullabilityAnnotatedTypeSymbol annotated {
-                    return SubstituteNested(annotated.BaseType)
+                if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                    return SubstituteNested(annotatedBase)
                 }
-                if type is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    return SubstituteNested(nullable.UnderlyingType)
+                if type.TryGetReferenceNullableUnderlying(out var referenceUnderlying) {
+                    return SubstituteNested(referenceUnderlying)
                 }
             }
             if type is TypeParameterSymbol tp {

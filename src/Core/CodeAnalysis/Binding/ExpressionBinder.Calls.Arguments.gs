@@ -852,12 +852,7 @@ internal partial class ExpressionBinder {
                 effectiveInterfaceOwner
             )
         }
-        var callableType = if memberType is NullableTypeSymbol nullableMember {
-            nullableMember.UnderlyingType
-        } else {
-            memberType
-        }
-        callableType = PlatformTypeSymbol.StripTopLevel(callableType)
+        let callableType = memberType.UnwrapAnyNullability()
         if !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(callableType, out var functionType) ||
             functionType == nil {
             return false
@@ -1133,9 +1128,10 @@ internal partial class ExpressionBinder {
             case unwrap is BoundUnaryExpression when unwrap.Op.Kind == BoundUnaryOperatorKind.NullAssertion: unwrap.Type
             default: memberType
         }
-        var callableType = if ce.NullableQuestionToken != nil &&
-            effectiveMemberType is NullableTypeSymbol nullableMember {
-            nullableMember.UnderlyingType
+        var callableType = if ce.NullableQuestionToken != nil && effectiveMemberType.TryGetStatedNullableUnderlying(
+            out var nullableMemberUnderlying
+        ) {
+            nullableMemberUnderlying
         } else {
             effectiveMemberType
         }
@@ -1158,10 +1154,12 @@ internal partial class ExpressionBinder {
             }
         }
         let allowExtensionFallback = !isStatic && receiver != nil && ce.NullableQuestionToken == nil
-        let underlyingCallableForFallback = if effectiveMemberType is NullableTypeSymbol nullableFallback {
-            PlatformTypeSymbol.StripTopLevel(nullableFallback.UnderlyingType)
+        let underlyingCallableForFallback = if effectiveMemberType.TryGetStatedNullableUnderlying(
+            out var nullableFallbackUnderlying
+        ) {
+            nullableFallbackUnderlying.StripTopLevelPlatform()
         } else {
-            PlatformTypeSymbol.StripTopLevel(callableType)
+            callableType.StripTopLevelPlatform()
         }
         if PlatformTypeSymbol.StripTopLevel(callableType) is FunctionPointerTypeSymbol functionPointerType {
             if ce.TypeArgumentList is {} fpTypeArgumentList {
@@ -1246,7 +1244,7 @@ internal partial class ExpressionBinder {
         // Check extension fallback before reporting GS0503 when a nullable delegate member does not
         // match explicit type arguments or the supplied value arguments (#6283).
         if allowExtensionFallback &&
-            effectiveMemberType is NullableTypeSymbol &&
+            effectiveMemberType.IsStatedNullable &&
             MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
             underlyingCallableForFallback,
             out var underlyingDelegateFn
@@ -1538,9 +1536,8 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(syntax)
         }
         var resultSlot LocalVariableSymbol? = nil
-        if resultType is NullableTypeSymbol nullableResult && ReflectionMetadataEmitter.IsValueTypeSymbol(
-            nullableResult.UnderlyingType
-        ) {
+        if resultType.TryGetStatedNullableUnderlying(out var nullableResultUnderlying) &&
+            ReflectionMetadataEmitter.IsValueTypeSymbol(nullableResultUnderlying) {
             let resultSlotName = "$$nres_" + binderCtx.NullConditionalCaptureCounter.ToString(
                 CultureInfo.InvariantCulture
             )
@@ -1631,8 +1628,8 @@ internal partial class ExpressionBinder {
             default: delegateLoad.Type
         }
         let initialCallableType = if ce.NullableQuestionToken != nil &&
-            initialEffectiveType is NullableTypeSymbol nullableInitial {
-            nullableInitial.UnderlyingType
+            initialEffectiveType.TryGetStatedNullableUnderlying(out var nullableInitialUnderlying) {
+            nullableInitialUnderlying
         } else {
             initialEffectiveType
         }
@@ -1744,8 +1741,8 @@ internal partial class ExpressionBinder {
         // `?(…)` form below replaces this receiver with its guarded capture.
         var invokeReceiver = PlatformCoercion.CheckDelegateInvocationTarget(delegateLoad, ce.Identifier.Location)
         if ce.NullableQuestionToken != nil {
-            let captureType = if effectiveMemberType is NullableTypeSymbol nullableMember {
-                nullableMember.UnderlyingType
+            let captureType = if effectiveMemberType.TryGetStatedNullableUnderlying(out var nullableMemberUnderlying) {
+                nullableMemberUnderlying
             } else {
                 effectiveMemberType
             }
@@ -1876,8 +1873,8 @@ internal partial class ExpressionBinder {
             default: delegateLoad.Type
         }
         let initialStaticCallableType = if ce.NullableQuestionToken != nil &&
-            initialEffectiveType is NullableTypeSymbol nullableStaticInitial {
-            nullableStaticInitial.UnderlyingType
+            initialEffectiveType.TryGetStatedNullableUnderlying(out var nullableStaticInitialUnderlying) {
+            nullableStaticInitialUnderlying
         } else {
             initialEffectiveType
         }
@@ -1968,8 +1965,8 @@ internal partial class ExpressionBinder {
         // ADR-0186 §4: as for the instance member above.
         var invokeReceiver = PlatformCoercion.CheckDelegateInvocationTarget(delegateLoad, ce.Identifier.Location)
         if ce.NullableQuestionToken != nil {
-            let captureType = if effectiveMemberType is NullableTypeSymbol nullableMember {
-                nullableMember.UnderlyingType
+            let captureType = if effectiveMemberType.TryGetStatedNullableUnderlying(out var nullableMemberUnderlying) {
+                nullableMemberUnderlying
             } else {
                 effectiveMemberType
             }
@@ -3122,7 +3119,7 @@ internal partial class ExpressionBinder {
         // extensions that legitimately match the underlying type keep binding
         // exactly as before.
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.NoneApplicable &&
-            receiver.Type is NullableTypeSymbol &&
+            receiver.Type.IsStatedNullable &&
             NullableLifting.GetEffectiveClrType(receiver.Type) is {} liftedReceiverClrType && !ClrTypeUtilities.AreSame(
             liftedReceiverClrType,
             receiverClrType
@@ -6494,11 +6491,7 @@ internal partial class ExpressionBinder {
                 if !ClrTypeUtilities.AreSame(argTypes[i + argumentOffset], source) {
                     continue
                 }
-                let rawType = switch boundArguments[i].Type {
-                    case nullable is NullableTypeSymbol: nullable.UnderlyingType
-                    case platform is PlatformTypeSymbol: platform.UnderlyingType
-                    default: boundArguments[i].Type
-                }
+                let rawType = boundArguments[i].Type.UnwrapAnyNullability()
                 if rawType is StructSymbol{IsClass: true} ss {
                     if UserClassImplementsInterface(ss, target) {
                         return true

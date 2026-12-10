@@ -1535,7 +1535,7 @@ shared class SpillSequenceSpiller {
             }
             sideEffects.Add(BoundLabelStatement(nil, useLeftLabel))
             var leftValue BoundExpression = BoundVariableExpression(nil, leftLocal)
-            if leftLocal.Type is NullableTypeSymbol {
+            if leftLocal.Type.IsStatedNullable {
                 let unwrapOp = Invariant.Required(
                     BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, leftLocal.Type),
                     "the left operand of null coalescing is nullable and always supports `!!`",
@@ -2534,7 +2534,7 @@ shared class SpillSequenceSpiller {
                 }
                 case pp is BoundPropertyPattern {
                     if pp.InputVariable == nil &&
-                        !(pp.Type is NullableTypeSymbol) &&
+                        !pp.Type.IsStatedNullable &&
                         ReflectionMetadataEmitter.IsValueTypeSymbol(pp.Type) {
                         for field in pp.Fields {
                             EmitSpilledPatternTest(
@@ -2783,7 +2783,7 @@ shared class SpillSequenceSpiller {
         ) {
             var receiver = input
             var receiverType = pp.Type
-            if pp.Type is NullableTypeSymbol nullableType {
+            if pp.Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
                 let nonNullPattern = BoundPropertyPattern(
                     pp.Syntax,
                     pp.Type,
@@ -2791,19 +2791,19 @@ shared class SpillSequenceSpiller {
                 )
                 let isPresent = BoundIsExpression(pp.Syntax, input, nonNullPattern)
                 sideEffects.Add(BoundConditionalGotoStatement(pp.Syntax, failLabel, isPresent, jumpIfTrue: false))
-                if NullableLifting.IsAnyValueTypeNullable(nullableType) {
+                if pp.Type.IsValueTypeNullable {
                     let unwrapOp = Invariant.Required(
-                        BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, nullableType),
+                        BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, pp.Type),
                         "a nullable value type binds the `!!` unwrap operator",
-                        expression: "BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, nullableType)"
+                        expression: "BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, pp.Type)"
                     )
                     let unwrapped = BoundUnaryExpression(pp.Syntax, unwrapOp, input)
                     receiver = StoreOperand(unwrapped, locals, sideEffects)
                 } else {
-                    let converted = BoundConversionExpression(pp.Syntax, nullableType.UnderlyingType, input)
+                    let converted = BoundConversionExpression(pp.Syntax, nullableUnderlying, input)
                     receiver = StoreOperand(converted, locals, sideEffects)
                 }
-                receiverType = nullableType.UnderlyingType
+                receiverType = nullableUnderlying
             } else {
                 if !ReflectionMetadataEmitter.IsValueTypeSymbol(pp.Type) {
                     let nonNullPattern = BoundPropertyPattern(
@@ -3102,8 +3102,7 @@ shared class SpillSequenceSpiller {
             // receiver value. The shared variable emitter routes hoisted
             // captures to state-machine fields (issue #2771), but it cannot
             // reconcile this wrapper/unwrapped type mismatch.
-            let isValueTypeNullableReceiver = nc.Receiver.Type is NullableTypeSymbol ncReceiverNullable &&
-                NullableLifting.IsAnyValueTypeNullable(ncReceiverNullable)
+            let isValueTypeNullableReceiver = nc.Receiver.Type.IsValueTypeNullable
             let isNonNullableValueTypeReceiver = ReflectionMetadataEmitter.IsNonNullableValueType(nc.Receiver.Type)
             let receiverHasAwait = HasAwait(nc.Receiver)
             let whenNotNullHasAwait = HasAwait(nc.WhenNotNull)
@@ -3152,7 +3151,7 @@ shared class SpillSequenceSpiller {
                     )
                 }
                 var value = spilledWhenNotNull.Value
-                if nc.ResultSlot != nil && !(value.Type is NullableTypeSymbol) {
+                if nc.ResultSlot != nil && !value.Type.IsStatedNullable {
                     value = BoundConversionExpression(nil, nc.Type, value)
                 }
                 let resultLocal = MakeSpillTemp(nc.Type)
@@ -3249,7 +3248,7 @@ shared class SpillSequenceSpiller {
                 // WhenNotNull sub-tree pushes the raw underlying value, which
                 // must be lifted into the Nullable<T>/nc.Type shape — unless
                 // it's already a Nullable<T> itself (ADR-0073 chained `?.`).
-                if nc.ResultSlot != nil && !(value.Type is NullableTypeSymbol) {
+                if nc.ResultSlot != nil && !value.Type.IsStatedNullable {
                     value = BoundConversionExpression(nil, nc.Type, value)
                 }
                 sideEffects.Add(BoundExpressionStatement(nil, BoundAssignmentExpression(nil, resultLocal, value)))

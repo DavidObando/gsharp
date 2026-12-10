@@ -193,7 +193,7 @@ internal shared class SmartCastStability {
             IsAcceptableBareVariable(lv.Variable, restrictBareVariableToLocalsAndParams) &&
             StatementBinder.IsNilLiteral(right) {
             target = lv.Variable
-            targetType = if lv.NarrowedType is NullableTypeSymbol {
+            targetType = if lv.NarrowedType?.IsStatedNullable == true {
                 lv.NarrowedType
             } else {
                 lv.Variable.Type
@@ -202,7 +202,7 @@ internal shared class SmartCastStability {
             IsAcceptableBareVariable(rv.Variable, restrictBareVariableToLocalsAndParams) &&
             StatementBinder.IsNilLiteral(left) {
             target = rv.Variable
-            targetType = if rv.NarrowedType is NullableTypeSymbol {
+            targetType = if rv.NarrowedType?.IsStatedNullable == true {
                 rv.NarrowedType
             } else {
                 rv.Variable.Type
@@ -227,11 +227,16 @@ internal shared class SmartCastStability {
         // value types from the category entirely, so there is no
         // storage-versus-narrowed-type divergence of the kind the value-type
         // guard below exists for. Narrowing here is an IL no-op.
-        let narrowedUnderlying TypeSymbol? = switch targetType {
-            case nullableTarget is NullableTypeSymbol: nullableTarget.UnderlyingType
-            case platformTarget is PlatformTypeSymbol: platformTarget.UnderlyingType
-            case tpTarget is TypeParameterSymbol when !Binder.SatisfiesNotNullConstraint(tpTarget): tpTarget
-            default: default(TypeSymbol?)
+        let narrowedUnderlying TypeSymbol? = if targetType == nil {
+            default(TypeSymbol?)
+        } else if targetType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            nullableUnderlying
+        } else if targetType.TryGetPlatformUnderlying(out var platformUnderlying) {
+            platformUnderlying
+        } else if targetType is TypeParameterSymbol tpTarget && !Binder.SatisfiesNotNullConstraint(tpTarget) {
+            tpTarget
+        } else {
+            default(TypeSymbol?)
         }
         if target == nil || narrowedUnderlying == nil {
             target = nil
@@ -269,7 +274,7 @@ internal shared class SmartCastStability {
         }
         // Stripping the nullable wrapper alone counts as narrowing
         // (`string? → string`).
-        if declared is NullableTypeSymbol declaredNullable && declaredNullable.UnderlyingType == candidate {
+        if declared.TryGetStatedNullableUnderlying(out var declaredUnderlying) && declaredUnderlying == candidate {
             return true
         }
         // Issue #1636: a candidate distinct from the declared type is a genuine
@@ -306,10 +311,10 @@ internal shared class SmartCastStability {
         // plain, non-`open`/non-`sealed` (truly CLR-sealed, no-subclass)
         // class is excluded — matching the checked-cast eligibility rule in
         // Conversion.HasCheckedReferenceConversion.
-        let declaredCore = if declared is NullableTypeSymbol declaredNullableCore {
-            declaredNullableCore.UnderlyingType
-        } else if declared is PlatformTypeSymbol declaredPlatformCore {
-            declaredPlatformCore.UnderlyingType
+        let declaredCore = if declared.TryGetStatedNullableUnderlying(out var declaredNullableCore) {
+            declaredNullableCore
+        } else if declared.TryGetPlatformUnderlying(out var declaredPlatformCore) {
+            declaredPlatformCore
         } else {
             declared
         }

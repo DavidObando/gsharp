@@ -355,22 +355,21 @@ internal class BinderContext {
         if type == nil {
             return true
         }
-        if type is NullableTypeSymbol{UnderlyingType: TypeParameterSymbol} nullable {
-            let parameter = cast[TypeParameterSymbol](nullable.UnderlyingType)
-            if inputs != nil && !inputs.Contains(TypeSymbol.Null) && inputs.Any(
-                (input TypeSymbol) -> ContainsNullableParameter(input, parameter)
-            ) {
-                return true
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            if nullableUnderlying is TypeParameterSymbol parameter {
+                if inputs != nil && !inputs.Contains(TypeSymbol.Null) && inputs.Any(
+                    (input TypeSymbol) -> ContainsNullableParameter(input, parameter)
+                ) {
+                    return true
+                }
+                return ValidateSourceNullable(location, parameter, isOperator: true)
             }
-            return ValidateSourceNullable(location, parameter, isOperator: true)
-        }
-        if type is NullableTypeSymbol nullableResult {
             return ValidateSourceNullableResult(
-                nullableResult.UnderlyingType,
+                nullableUnderlying,
                 location,
                 inputs?.Where((input TypeSymbol) -> input != TypeSymbol.Null).Select(
-                    (input TypeSymbol) -> if input is NullableTypeSymbol existing {
-                        existing.UnderlyingType
+                    (input TypeSymbol) -> if input.TryGetStatedNullableUnderlying(out var existingUnderlying) {
+                        existingUnderlying
                     } else {
                         input
                     }
@@ -394,7 +393,10 @@ internal class BinderContext {
     }
 
     private func ContainsNullableParameter(type TypeSymbol, parameter TypeParameterSymbol) bool {
-        if type is NullableTypeSymbol nullable && object.ReferenceEquals(nullable.UnderlyingType, parameter) {
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) && object.ReferenceEquals(
+            nullableUnderlying,
+            parameter
+        ) {
             return true
         }
         return TypeSymbol.GetWrappedTypes(type).Any((inner TypeSymbol) -> ContainsNullableParameter(inner, parameter))
@@ -1682,13 +1684,12 @@ internal class BinderContext {
             if narrowedType == nil || declaredType == narrowedType {
                 return false
             }
-            if declaredType is PlatformTypeSymbol platform && platform.UnderlyingType == narrowedType {
+            if declaredType.TryGetPlatformUnderlying(out var platformUnderlying) && platformUnderlying == narrowedType {
                 return false
             }
-            if declaredType is NullableTypeSymbol nullable && nullable.UnderlyingType == narrowedType {
-                return NullableLifting.IsValueTypeNullable(nullable) || NullableLifting.IsUserValueTypeNullable(
-                    nullable
-                )
+            if declaredType.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+                nullableUnderlying == narrowedType {
+                return declaredType.IsValueTypeNullable
             }
             return declaredType.ClrType == nil ||
                 narrowedType.ClrType == nil ||

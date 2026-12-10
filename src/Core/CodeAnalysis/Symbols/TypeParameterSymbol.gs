@@ -84,7 +84,7 @@ class TypeParameterSymbol : TypeSymbol {
     internal prop HasNullableClassBound bool
 
     internal prop EffectiveClassConstraint TypeSymbol? -> if ClassConstraint is {} classBound {
-        if HasNullableClassBound && !(classBound is NullableTypeSymbol) {
+        if HasNullableClassBound && !classBound.IsStatedNullable {
             cast[TypeSymbol](NullableTypeSymbol.Get(classBound))
         } else {
             classBound
@@ -93,8 +93,9 @@ class TypeParameterSymbol : TypeSymbol {
         nil
     }
 
-    internal prop UnwrappedClassConstraintStruct StructSymbol? -> if ClassConstraint is NullableTypeSymbol nullableClass {
-        nullableClass.UnderlyingType as StructSymbol
+    internal prop UnwrappedClassConstraintStruct StructSymbol? -> if ClassConstraint is {} classConstraint &&
+        classConstraint.TryGetStatedNullableUnderlying(out var nullableClass) {
+        nullableClass as StructSymbol
     } else {
         ClassConstraint as StructSymbol
     }
@@ -250,8 +251,8 @@ class TypeParameterSymbol : TypeSymbol {
                 if p.HasNullableReferenceTypeConstraint ||
                     p.HasNullableClassBound ||
                     p.HasNullableInterfaceConstraint ||
-                    p.ClassConstraint is NullableTypeSymbol ||
-                    p.ClrInterfaceConstraint is NullableTypeSymbol {
+                    p.ClassConstraint?.IsStatedNullable == true ||
+                    p.ClrInterfaceConstraint?.IsStatedNullable == true {
                     return true
                 }
                 if p.TypeParameterBound is {} tpBound && visited.Add(tpBound) {
@@ -323,8 +324,8 @@ class TypeParameterSymbol : TypeSymbol {
             if classConstraint == nil {
                 return false
             }
-            let unwrapped = if classConstraint is NullableTypeSymbol nullableClass {
-                nullableClass.UnderlyingType
+            let unwrapped = if classConstraint.TryGetStatedNullableUnderlying(out var nullableClass) {
+                nullableClass
             } else {
                 classConstraint
             }

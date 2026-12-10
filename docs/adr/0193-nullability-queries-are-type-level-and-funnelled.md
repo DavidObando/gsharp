@@ -1286,6 +1286,35 @@ something the plan left open:
   lowering+display) so it can be reviewed in those slices without being landed
   in them.
 
+#### Phase 3 implementation note
+
+- **The census.** GSA0008 (`NullabilityRepresentationAnalyzer.gs`, written
+  directly in self-hosted G# against the `GSharpDiagnosticAnalyzer` API)
+  reported **1,302** direct wrapper-type inspection sites across **143** files
+  in `src/Core` (`NullableTypeSymbol`: 949, `PlatformTypeSymbol`: 245,
+  `NullabilityAnnotatedTypeSymbol`: 108). Every site was migrated onto the
+  query API or placed inside one of **31** pinned `[NullabilityRepresentation]`
+  members across six files (`TypeSymbol.NullabilityQueries.gs`,
+  `NullableLifting.gs`, `NullabilityImportRule.gs`, `NullableFlagsBuilder.gs`,
+  `SignatureEncoder.gs`, `SymbolDisplay.gs`), with **zero** GSA0008
+  diagnostics, **zero** suppressions, and **zero** path filters in `src/Core`.
+- **Query API surface.** Kept `internal` (matching Phase 1's
+  `ReferenceNullability` and `GetElementPositions()`), preserving
+  `CorePublicApiSnapshot`. `StripToBareShape()` remains as a one-line alias
+  forwarding to `StripReferenceNullability(deep: false)`, while
+  `StripTopLevelReferenceNullability()` preserves inner
+  `NullabilityAnnotatedTypeSymbol` flags (#4321) and `UnwrapAnyNullability()` /
+  `UnwrapAnyNullabilityAndAnnotation()` provide explicit separately-named
+  helpers where callers genuinely need to peel `Nullable<V>` too.
+- **Byte-identical verification.** Compiling the exact same `src/Core` and
+  `test/Core.Tests` trees with baseline `gsc.dll` (`ffc20e440`) versus the
+  Phase 3 candidate `gsc.dll` produced SHA-256 byte-identical implementation
+  DLL, reference DLL, PDB, XML, and diagnostics on both projects.
+- **Settled decisions preserved.** `CoalesceReferenceNullability` keeps `T! ?? T -> T`
+  and `T ?? T! -> T` (#4364 remains open), and `NullabilityImportRule`'s
+  `Annotated × Unknown` cell remains `Unchanged` (symbolic-projection
+  consumers now peel `PlatformTypeSymbol`, unblocking #4385 and Phase 4).
+
 ### Phase 4 — close the symbolic-return gap
 
 - Make `MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs`

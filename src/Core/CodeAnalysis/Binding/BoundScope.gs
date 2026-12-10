@@ -4228,10 +4228,10 @@ partial class BoundScope {
                 let yi = SigIndexOfTypeParameter(fy, ytp)
                 return xi >= 0 && xi == yi
             }
-            if x is NullableTypeSymbol || y is NullableTypeSymbol {
-                return x is NullableTypeSymbol nx &&
-                    y is NullableTypeSymbol ny &&
-                    SigTypesEquivalent(nx.UnderlyingType, ny.UnderlyingType, fx, fy)
+            let xIsNullable = x.TryGetStatedNullableUnderlying(out var xUnderlying)
+            let yIsNullable = y.TryGetStatedNullableUnderlying(out var yUnderlying)
+            if xIsNullable || yIsNullable {
+                return xIsNullable && yIsNullable && SigTypesEquivalent(xUnderlying!!, yUnderlying!!, fx, fy)
             }
             if x is SliceTypeSymbol || y is SliceTypeSymbol {
                 return x is SliceTypeSymbol sx &&
@@ -4452,13 +4452,13 @@ partial class BoundScope {
             if type == nil || depth > 32 {
                 return
             }
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                CollectTypeParameters(nullableUnderlying, sink, depth + 1)
+                return
+            }
             switch type {
                 case tp is TypeParameterSymbol {
                     sink.Add(tp)
-                    return
-                }
-                case n is NullableTypeSymbol {
-                    CollectTypeParameters(n.UnderlyingType, sink, depth + 1)
                     return
                 }
                 case s is SliceTypeSymbol {

@@ -6,3 +6,4 @@ GSA0004 | GSharp.InternalAnalyzers | Warning | Emit caches keyed on symbols prod
 GSA0005 | GSharp.InternalAnalyzers | Warning | Preserve every member the base rewriter preserves when cloning a bound node
 GSA0006 | GSharp.InternalAnalyzers | Warning | Walk StructSymbol.BaseClass through GetHierarchy() instead of by hand
 GSA0007 | GSharp.InternalAnalyzers | Warning | Route CLR type conversions through the nullability funnel
+GSA0008 | GSharp.InternalAnalyzers | Warning | Query nullability through TypeSymbol instead of testing wrapper types directly

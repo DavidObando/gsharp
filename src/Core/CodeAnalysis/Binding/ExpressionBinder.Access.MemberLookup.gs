@@ -100,7 +100,7 @@ internal partial class ExpressionBinder {
     /// @returns `false` only when no member of that name can apply.
     private func NarrowedTypeMayHaveMember(type TypeSymbol, name string, callSyntax CallExpressionSyntax?) bool {
         for ext in $scope.TryLookupExtensionFunctions(type, name) {
-            if ext.Parameters.Length > 0 && !(ext.Parameters[0].Type is NullableTypeSymbol) {
+            if ext.Parameters.Length > 0 && !ext.Parameters[0].Type.IsStatedNullable {
                 return true
             }
         }
@@ -490,7 +490,7 @@ internal partial class ExpressionBinder {
 
     private func TryGetDeclaredReceiver(path AccessPath, receiver BoundExpression) BoundExpression? {
         if !path.HasMembers {
-            return if path.Root.Type is NullableTypeSymbol {
+            return if path.Root.Type.IsStatedNullable {
                 default(BoundExpression?)
             } else {
                 DeclaredReceiver(path.Root, receiver.Syntax)
@@ -501,7 +501,7 @@ internal partial class ExpressionBinder {
         } else {
             MemberLookup.GetDeclaredAccessPathType(path, receiver.Type)
         }
-        if declaredType is NullableTypeSymbol {
+        if declaredType.IsStatedNullable {
             return nil
         }
         switch receiver {
@@ -680,7 +680,7 @@ internal partial class ExpressionBinder {
                 // the check fires either way, but without this the two
                 // spellings of one assertion give different exception text,
                 // which is failure mode 1's read/call drift in miniature.
-                if assertedOperand.Type is PlatformTypeSymbol {
+                if assertedOperand.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
                     return PlatformCoercion.InsertCheck(
                         assertedOperand,
                         unary.OperatorToken.Location,
@@ -1589,11 +1589,11 @@ internal partial class ExpressionBinder {
         receiverStart int32? = nil
     ) bool {
         member = nil
-        if receiver.Type is not NullableTypeSymbol nullableType {
+        if !receiver.Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             return false
         }
         let memberName = name.IdentifierToken.ValueText
-        let nullableInnerClr = nullableType.UnderlyingType?.ClrType
+        let nullableInnerClr = nullableUnderlying?.ClrType
         if nullableInnerClr?.IsValueType == true && this.memberLookup.TryGetNullableConstructedType(
             nullableInnerClr,
             out var nullableClr
@@ -1620,12 +1620,12 @@ internal partial class ExpressionBinder {
             member = BindExtensionMethodGroupOrError(receiver, name, receiverSyntax, receiverStart)
             return true
         }
-        let openTypeParameter = nullableType.UnderlyingType as TypeParameterSymbol
+        let openTypeParameter = nullableUnderlying as TypeParameterSymbol
         // Issues #4986 / #5030: a symbolic value-type nullable has no ClrType during binding.
         // Admit only its properties here because open method groups do not emit constructed `Nullable<T>` method references.
         if openTypeParameter?.HasValueTypeConstraint != true &&
             (
-            !NullableLifting.RequiresSymbolicNullableGetValue(nullableType) ||
+            !NullableLifting.RequiresSymbolicNullableGetValue(receiver.Type) ||
                 (memberName != "Value" && memberName != "HasValue")
         ) {
             return false
@@ -1638,7 +1638,7 @@ internal partial class ExpressionBinder {
         )
         if openProperty != nil && openProperty.GetIndexParameters().Length == 0 && openProperty.CanRead {
             let propertyType = if openProperty.PropertyType.IsGenericParameter {
-                nullableType.UnderlyingType
+                nullableUnderlying
             } else {
                 ClrNullability.GetPropertyTypeSymbol(openProperty)
             }
@@ -1746,10 +1746,10 @@ internal partial class ExpressionBinder {
         let properties = DiagnosticPayloads.ForMissingMember(memberName, receiverSpan, receiver?.Type)
         if probingNullableUnderlyingMemberDepth == 0 && receiver != nil {
             if (
-                receiver.Type is NullableTypeSymbol nullableRecvType &&
+                receiver.Type.TryGetStatedNullableUnderlying(out var nullableRecvUnderlying) &&
                     IsApplicableNullableUnderlyingMember(
                     receiver,
-                    nullableRecvType.UnderlyingType,
+                    nullableRecvUnderlying,
                     memberNameSyntax,
                     kind,
                     compoundSyntax
@@ -2002,7 +2002,7 @@ internal partial class ExpressionBinder {
         kind NilableMemberAccessKind,
         compoundSyntax EventSubscriptionExpressionSyntax? = nil
     ) bool {
-        if underlyingType is NullableTypeSymbol || underlyingType == TypeSymbol.Error {
+        if underlyingType.IsStatedNullable || underlyingType == TypeSymbol.Error {
             return false
         }
         let memberName = memberNameSyntax.IdentifierToken.ValueText
@@ -2540,7 +2540,7 @@ internal partial class ExpressionBinder {
             }
         )
         if rectangular == nil &&
-            (target.Type is ImportedTypeSymbol or StructSymbol or NullabilityAnnotatedTypeSymbol) &&
+            (target.Type is ImportedTypeSymbol or StructSymbol || target.Type.HasNullabilityAnnotation) &&
             multiClrTarget != nil {
             // Issue #4350: a multi-parameter IMPORTED indexer — the runtime's
             // `Slice<T>.this[int index, bool fromEnd]`, reached through the
@@ -2759,16 +2759,10 @@ internal partial class ExpressionBinder {
         }
         let receiverType = receiver.Type
         var underlying TypeSymbol
-        if receiverType is NullableTypeSymbol nullable {
-            underlying = nullable.UnderlyingType
-        } else if receiverType is PlatformTypeSymbol platform {
-            // ADR-0186 §6: `?[` accepts a `T!` receiver and yields `U?` as
-            // usual; GS0300 does NOT fire. The warning says "the null-check is
-            // dead code", which is true for a `T` receiver and false for a
-            // platform one — it may genuinely be nil. Note this is also the
-            // one receiver position that takes no §4 check: the access is
-            // guarded, so no coercion to non-null happens at all.
-            underlying = platform.UnderlyingType
+        if receiverType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            underlying = nullableUnderlying
+        } else if receiverType.TryGetPlatformUnderlying(out var platformUnderlying) {
+            underlying = platformUnderlying
         } else if receiverType is TypeParameterSymbol tp && !Binder.SatisfiesNotNullConstraint(tp) {
             underlying = tp
         } else if receiverType == TypeSymbol.Null {
@@ -2809,16 +2803,9 @@ internal partial class ExpressionBinder {
                 if resultType == TypeSymbol.Error {
                     return BoundErrorExpression(syntax)
                 }
-                // Issue #1475: allocate the result slot for ANY value-type underlying
-                // recognised by symbol (user enum/struct, value-constrained type
-                // parameter, tuple), not only when `ClrType.IsValueType`. Mirrors the
-                // member-access `?.` path so `?[]` over a user value type also
-                // materialises `default(Nullable<T>)` on the nil branch instead of
-                // `ldnull`.
                 var resultSlot LocalVariableSymbol? = nil
-                if resultType is NullableTypeSymbol nullableResult && ReflectionMetadataEmitter.IsValueTypeSymbol(
-                    nullableResult.UnderlyingType
-                ) {
+                if resultType.TryGetStatedNullableUnderlying(out var nullableResultUnderlying) &&
+                    ReflectionMetadataEmitter.IsValueTypeSymbol(nullableResultUnderlying) {
                     let resultSlotName = "$$nres_" + binderCtx.NullConditionalCaptureCounter.ToString(
                         CultureInfo.InvariantCulture
                     )
@@ -3023,9 +3010,12 @@ internal partial class ExpressionBinder {
                 return constrainedRead
             }
         }
-        let annotIdx NullabilityAnnotatedTypeSymbol? = target.Type as NullabilityAnnotatedTypeSymbol
-        let clrAnnotIdx Type? = annotIdx?.ClrType
-        if annotIdx != nil && clrAnnotIdx != nil {
+        let clrAnnotIdx Type? = if target.Type.HasNullabilityAnnotation {
+            target.Type.ClrType
+        } else {
+            default(Type?)
+        }
+        if clrAnnotIdx != nil {
             let idxArgsAnnot = ImmutableArray.Create(BoundIndexArg())
             let outcome = this.memberLookup.TryResolveClrIndexer(
                 target.Type,
@@ -3108,7 +3098,7 @@ internal partial class ExpressionBinder {
             ) {
                 if binderCtx.TryGetNarrowedAccessPath(target, out var targetPath, out _) &&
                     !targetPath.HasMembers &&
-                    !(targetPath.Root.Type is NullableTypeSymbol) &&
+                    !targetPath.Root.Type.IsStatedNullable &&
                     FindDeclaredIndexer(
                     targetPath.Root.Type,
                     readIndexer,
@@ -3280,8 +3270,8 @@ internal partial class ExpressionBinder {
         selectedSubstitution Dictionary[TypeParameterSymbol, TypeSymbol]?
     ) VisibleUserIndexer? {
         var declaredType = declaredType
-        declaredType = if declaredType is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        declaredType = if declaredType.TryGetStatedNullableUnderlying(out var declaredUnderlying) {
+            declaredUnderlying
         } else {
             declaredType
         }
@@ -3387,8 +3377,8 @@ internal partial class ExpressionBinder {
             ApplySubExpressionNarrowingEffects(leftSyntax, boundLeft)
             let postLeftNarrowing = CaptureNarrowingBindSnapshot()
             var underlying TypeSymbol
-            if boundLeft.Type is NullableTypeSymbol nullable {
-                underlying = nullable.UnderlyingType
+            if boundLeft.Type.TryGetStatedNullableUnderlying(out var leftUnderlying) {
+                underlying = leftUnderlying
             } else if boundLeft.Type == TypeSymbol.Null {
                 // Statically nil receiver: assignment is a no-op. Produce a
                 // bound literal null so the surrounding expression sees a
@@ -3435,9 +3425,8 @@ internal partial class ExpressionBinder {
                         return BoundErrorExpression(outerSyntax)
                     }
                     var resultSlot LocalVariableSymbol? = nil
-                    if resultType is NullableTypeSymbol nullableResult && ReflectionMetadataEmitter.IsValueTypeSymbol(
-                        nullableResult.UnderlyingType
-                    ) {
+                    if resultType.TryGetStatedNullableUnderlying(out var nullableResultUnderlying) &&
+                        ReflectionMetadataEmitter.IsValueTypeSymbol(nullableResultUnderlying) {
                         let resultSlotName = "$$nres_" + binderCtx.NullConditionalCaptureCounter.ToString(
                             CultureInfo.InvariantCulture
                         )
@@ -4490,7 +4479,7 @@ internal partial class ExpressionBinder {
             ) {
                 return constrainedWrite
             }
-        } else if targetType is NullabilityAnnotatedTypeSymbol annotWr && targetType.ClrType is Type clrAnnotWr {
+        } else if targetType.HasNullabilityAnnotation && targetType.ClrType is Type clrAnnotWr {
             let idxArgsAnnotWr = ImmutableArray.Create(BindIndexValue())
             let outcome = this.memberLookup.TryResolveClrIndexer(
                 targetType,
@@ -4640,7 +4629,7 @@ internal partial class ExpressionBinder {
                 }
                 if binderCtx.TryGetNarrowedAccessPath(target, out var targetPath, out _) &&
                     !targetPath.HasMembers &&
-                    !(targetPath.Root.Type is NullableTypeSymbol) &&
+                    !targetPath.Root.Type.IsStatedNullable &&
                     FindDeclaredIndexer(
                     targetPath.Root.Type,
                     writeIndexer,
@@ -4774,7 +4763,7 @@ internal partial class ExpressionBinder {
             }
         )
         if !(targetType is TypeParameterSymbol) &&
-            !(targetType is NullabilityAnnotatedTypeSymbol) &&
+            !targetType.HasNullabilityAnnotation &&
             (targetType is ImportedTypeSymbol || targetType is StructSymbol) &&
             clrWriteTarget is Type clrTarget {
             let idxArgs = ImmutableArray.Create(BindIndexValue())
@@ -6488,9 +6477,12 @@ internal partial class ExpressionBinder {
             result = constrainedFallbackRead
             return true
         }
-        let annotIdx NullabilityAnnotatedTypeSymbol? = target.Type as NullabilityAnnotatedTypeSymbol
-        let clrAnnotIdx Type? = annotIdx?.ClrType
-        if annotIdx != nil && clrAnnotIdx != nil {
+        let clrAnnotIdx Type? = if target.Type.HasNullabilityAnnotation {
+            target.Type.ClrType
+        } else {
+            default(Type?)
+        }
+        if clrAnnotIdx != nil {
             let outcome = this.memberLookup.TryResolveClrIndexer(
                 target.Type,
                 clrAnnotIdx,
@@ -6611,7 +6603,7 @@ internal partial class ExpressionBinder {
                 var effectiveTarget = nativeTarget
                 if binderCtx.TryGetNarrowedAccessPath(effectiveTarget, out var targetPath, out _) &&
                     !targetPath.HasMembers &&
-                    !(targetPath.Root.Type is NullableTypeSymbol) &&
+                    !targetPath.Root.Type.IsStatedNullable &&
                     FindDeclaredIndexer(
                     targetPath.Root.Type,
                     readIndexer,
@@ -7030,11 +7022,7 @@ internal partial class ExpressionBinder {
         )
         if !usedConcreteJointWrite &&
             !(targetType is TypeParameterSymbol) &&
-            (
-            targetType is ImportedTypeSymbol ||
-                targetType is StructSymbol ||
-                targetType is NullabilityAnnotatedTypeSymbol
-        ) &&
+            (targetType is ImportedTypeSymbol || targetType is StructSymbol || targetType.HasNullabilityAnnotation) &&
             clrWriteTarget is Type clrTarget {
             let allowProtectedIndexer = IsFamilyAccessibleClrMember(clrTarget, target)
             let outcome = this.memberLookup.TryResolveClrIndexer(
@@ -7381,11 +7369,7 @@ internal partial class ExpressionBinder {
                 AddClrConstraint(clrIface, clrIfaceType)
             }
             if cur.ClassConstraint is {} rawClass {
-                let unwrappedClass = if rawClass is NullableTypeSymbol nullableClass {
-                    nullableClass.UnderlyingType
-                } else {
-                    rawClass
-                }
+                let unwrappedClass = rawClass.UnwrapAnyNullability()
                 if unwrappedClass is StructSymbol userClass {
                     if seenUser.Add(userClass) {
                         userConstraints.Add(userClass)
@@ -11165,8 +11149,8 @@ internal partial class ExpressionBinder {
         let mayHaveFallbackRangeIndexer = target.Type is StructSymbol or
             InterfaceSymbol or
             ImportedTypeSymbol or
-            NullabilityAnnotatedTypeSymbol or
             TypeParameterSymbol ||
+            target.Type.HasNullabilityAnnotation ||
             this.memberLookup.CollectImportedExtensionIndexers().Count > 0
         if mayHaveFallbackRangeIndexer {
             let diagMark = Diagnostics.Count
@@ -13341,8 +13325,8 @@ internal partial class ExpressionBinder {
         }
 
         private func GetReceiverStruct(receiverType TypeSymbol) StructSymbol? -> (
-            if receiverType is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            if receiverType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                nullableUnderlying
             } else {
                 receiverType
             }
@@ -13405,8 +13389,8 @@ internal partial class ExpressionBinder {
         }
 
         private func DeclaredReceiver(variable VariableSymbol, syntax SyntaxNode?) BoundExpression {
-            return if variable.Type is NullableTypeSymbol nullable {
-                BoundVariableExpression(syntax, variable, nullable.UnderlyingType)
+            return if variable.Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                BoundVariableExpression(syntax, variable, nullableUnderlying)
             } else {
                 BoundVariableExpression(syntax, variable)
             }
@@ -13419,8 +13403,8 @@ internal partial class ExpressionBinder {
             receiverType TypeSymbol
         ) FunctionSymbol? {
             var declaredType = declaredType
-            declaredType = if declaredType is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            declaredType = if declaredType.TryGetStatedNullableUnderlying(out var declaredUnderlying) {
+                declaredUnderlying
             } else {
                 declaredType
             }
@@ -13513,8 +13497,8 @@ internal partial class ExpressionBinder {
             receiverType TypeSymbol
         ) MethodInfo? {
             var declaredType = declaredType
-            declaredType = if declaredType is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            declaredType = if declaredType.TryGetStatedNullableUnderlying(out var declaredUnderlying) {
+                declaredUnderlying
             } else {
                 declaredType
             }
@@ -13568,8 +13552,8 @@ internal partial class ExpressionBinder {
             // the base type for an inherited method. An unresolvable receiver
             // (for example a source type) keeps the concrete call (fail-safe).
             let receiverClrType Type? = (
-                if receiverType is NullableTypeSymbol nullableReceiver {
-                    nullableReceiver.UnderlyingType
+                if receiverType.TryGetStatedNullableUnderlying(out var nullableReceiverUnderlying) {
+                    nullableReceiverUnderlying
                 } else {
                     receiverType
                 }
@@ -14001,7 +13985,7 @@ internal partial class ExpressionBinder {
         /// cs2gs output depended on it; #4356 fixed cs2gs and deleted it, along
         /// with its twin in (cref:TryGetUserInstanceMemberReceiverType).
         private func CanBindClrInstanceMember(receiver BoundExpression?) bool {
-            return receiver?.Type?.ClrType != nil && !(receiver.Type is NullableTypeSymbol)
+            return receiver?.Type?.ClrType != nil && !receiver.Type.IsStatedNullable
         }
 
         /// Returns the G#-declared class or struct whose instance members a
@@ -14061,7 +14045,7 @@ internal partial class ExpressionBinder {
             if type is RectangularArrayTypeSymbol rectangular {
                 return rectangular
             }
-            if type is NullableTypeSymbol {
+            if type.IsStatedNullable {
                 return nil
             }
             return if type.ClrType is {IsArray: true} clr && clr.GetArrayRank() > 1 {
@@ -14353,14 +14337,12 @@ internal partial class ExpressionBinder {
                         )
                     )
                 }
-                case annot is NullabilityAnnotatedTypeSymbol when annot
-                    .ClrType
-                    ?.IsSZArray == true: ByRefStorageMatching
-                    .PreserveReferenceTupleIdentity(
-                    annot.ClrType.GetElementType(),
-                    annot.GetTypeArgumentSymbolForClrType(annot.ClrType!!.GetElementType())
-                )
-                default: default(TypeSymbol?)
+                default: if type.ClrType is {IsSZArray: true} annotSzArray &&
+                    type.TryGetAnnotatedTypeArgumentForClrType(annotSzArray.GetElementType()!!, out var annotatedElem) {
+                    ByRefStorageMatching.PreserveReferenceTupleIdentity(annotSzArray.GetElementType(), annotatedElem)
+                } else {
+                    default(TypeSymbol?)
+                }
             }
         }
 
@@ -14626,12 +14608,12 @@ internal partial class ExpressionBinder {
                         )
                     )
                 }
-                case annot is NullabilityAnnotatedTypeSymbol when annot.ClrType?.IsArray == true &&
-                    annot.ClrType.GetArrayRank() == 1: ByRefStorageMatching.PreserveReferenceTupleIdentity(
-                    annot.ClrType.GetElementType(),
-                    annot.GetTypeArgumentSymbolForClrType(annot.ClrType!!.GetElementType())
-                )
-                default: default(TypeSymbol?)
+                default: if type.ClrType is {IsArray: true} annotArray && annotArray.GetArrayRank() == 1 &&
+                    type.TryGetAnnotatedTypeArgumentForClrType(annotArray.GetElementType()!!, out var annotatedElem) {
+                    ByRefStorageMatching.PreserveReferenceTupleIdentity(annotArray.GetElementType(), annotatedElem)
+                } else {
+                    default(TypeSymbol?)
+                }
             }
         }
 

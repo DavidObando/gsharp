@@ -118,21 +118,21 @@ internal shared class UnionTypeOperations {
         var current = type
         let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         while visited.Add(current) {
-            if current is NullabilityAnnotatedTypeSymbol annotated {
-                current = annotated.BaseType
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
                 continue
             }
-            if current is PlatformTypeSymbol platform {
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
                 isNullableOrPlatform = true
-                current = platform.UnderlyingType
+                current = platformUnderlying
                 continue
             }
-            if current is NullableTypeSymbol nullable {
+            if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
                 isNullableOrPlatform = true
-                if NullableLifting.IsAnyValueTypeNullable(nullable) {
+                if current.IsValueTypeNullable {
                     isNullableValueWrapper = true
                 }
-                current = nullable.UnderlyingType
+                current = nullableUnderlying
                 continue
             }
             break
@@ -182,7 +182,8 @@ internal shared class UnionTypeOperations {
         if isNullableOrPlatform {
             return true
         }
-        if discriminantType is NullableTypeSymbol || discriminantType is PlatformTypeSymbol {
+        if discriminantType.IsStatedNullable ||
+            discriminantType.ReferenceNullability == ReferenceNullabilityKind.Platform {
             return true
         }
         for unionCase in cases {
@@ -881,8 +882,8 @@ internal shared class UnionTypeOperations {
         if type is EnumSymbol || type is TupleTypeSymbol {
             return true
         }
-        if type is NullableTypeSymbol n {
-            return NullableLifting.IsAnyValueTypeNullable(n)
+        if type.IsStatedNullable {
+            return type.IsValueTypeNullable
         }
         return type.ClrType is {IsValueType: true}
     }
@@ -931,41 +932,11 @@ internal shared class UnionTypeOperations {
     }
 
     private func CanCaseTypeBeNull(paramType TypeSymbol) bool {
-        var current = paramType
-        let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-        while visited.Add(current) {
-            if current is NullabilityAnnotatedTypeSymbol annotated {
-                current = annotated.BaseType
-                continue
-            }
-            if current is NullableTypeSymbol || current is PlatformTypeSymbol {
-                return true
-            }
-            break
-        }
-        return false
+        let stripped = paramType.StripNullabilityAnnotation()
+        return stripped.IsStatedNullable || stripped.ReferenceNullability == ReferenceNullabilityKind.Platform
     }
 
-    private func StripNullabilityWrappers(type TypeSymbol) TypeSymbol {
-        var current = type
-        let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
-        while visited.Add(current) {
-            if current is NullabilityAnnotatedTypeSymbol annotated {
-                current = annotated.BaseType
-                continue
-            }
-            if current is PlatformTypeSymbol platform {
-                current = platform.UnderlyingType
-                continue
-            }
-            if current is NullableTypeSymbol nullable {
-                current = nullable.UnderlyingType
-                continue
-            }
-            break
-        }
-        return current
-    }
+    private func StripNullabilityWrappers(type TypeSymbol) TypeSymbol -> type.UnwrapAnyNullabilityAndAnnotation()
 
     private func AreSameUnionCarrier(candidate TypeSymbol, unionType TypeSymbol) bool {
         let strippedCandidate = StripNullabilityWrappers(candidate)

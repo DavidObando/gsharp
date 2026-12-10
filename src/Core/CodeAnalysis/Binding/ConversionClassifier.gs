@@ -985,8 +985,10 @@ internal class ConversionClassifier {
                     trackNarrowing
                 )
             }
-            if expression.Type is TupleTypeSymbol &&
-                type is NullableTypeSymbol{UnderlyingType: TupleTypeSymbol targetTuple} {
+            if expression.Type is TupleTypeSymbol && type != nil && type.TryGetStatedNullableUnderlying(
+                out var typeUnderlying
+            ) &&
+                typeUnderlying is TupleTypeSymbol targetTuple {
                 let convertedTuple = BindConversion(
                     diagnosticLocation,
                     expression,
@@ -1470,9 +1472,9 @@ internal class ConversionClassifier {
         // Issues #3518/#4741: lift a same-compilation value conversion S -> T
         // to S? -> T?, including reference results. The conversion node owns
         // the effective result type and the shared null-bypass decision.
-        if expression.Type is NullableTypeSymbol liftedSource &&
+        if expression.Type.IsStatedNullable &&
             TryResolveLiftedUserDefinedSymbolConversion(
-            liftedSource,
+            expression.Type,
             type!!,
             allowExplicit,
             out var liftedMethod,
@@ -1483,7 +1485,7 @@ internal class ConversionClassifier {
         var conversion = Conversion.Classify(expression.Type, type!!)
         if !conversion.IsImplicit &&
             expression.Type is TypeParameterSymbol tpSource &&
-            !(type is NullableTypeSymbol) &&
+            type?.IsStatedNullable != true &&
             !(type is TypeParameterSymbol) &&
             (
             ExpressionBinder.IsProvenNonNullTypeParameterExpression(expression) ||
@@ -1768,14 +1770,9 @@ internal class ConversionClassifier {
         }
         // Issues #2732/#5400: extract the nullable value before conversion and async hoisting.
         // The shared unwrap throws InvalidOperationException for a missing value.
-        if expression.Type is NullableTypeSymbol sourceNullable && NullableLifting.IsAnyValueTypeNullable(
-            sourceNullable
-        ) &&
-            type is not NullableTypeSymbol &&
-            !Conversion.IsReferenceLikeTarget(type!!) && Conversion.ClassifyNonStructural(
-            sourceNullable.UnderlyingType,
-            type!!
-        )
+        if expression.Type.TryGetValueNullableUnderlying(out var sourceValueUnderlying) &&
+            type?.IsStatedNullable != true &&
+            !Conversion.IsReferenceLikeTarget(type!!) && Conversion.ClassifyNonStructural(sourceValueUnderlying, type!!)
             .Exists {
             let unwrap = Invariant.Required(
                 BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, expression.Type),
@@ -1873,13 +1870,15 @@ internal class ConversionClassifier {
             // ADR-0186: a platform target (`Person!`, routine for a slot
             // declared in an ADR-0186 §9 oblivious scope) is unwrapped the
             // same way — the projected value is never nil.
-            let projectionTargetType = if type is NullableTypeSymbol projectionNullableTarget &&
-                Conversion.IsReferenceLikeTarget(projectionNullableTarget.UnderlyingType) {
-                projectionNullableTarget.UnderlyingType
+            let projectionTargetType = if type != nil && type.TryGetStatedNullableUnderlying(
+                out var projectionNullableUnderlying
+            ) &&
+                Conversion.IsReferenceLikeTarget(projectionNullableUnderlying) {
+                projectionNullableUnderlying
             } else {
                 (
-                    if type is PlatformTypeSymbol projectionPlatformTarget {
-                        projectionPlatformTarget.UnderlyingType
+                    if type != nil && type.TryGetPlatformUnderlying(out var projectionPlatformUnderlying) {
+                        projectionPlatformUnderlying
                     } else {
                         Invariant.Required(
                             type,
@@ -1978,11 +1977,8 @@ internal class ConversionClassifier {
             (
             type is TypeParameterSymbol ||
                 (
-                type is NullableTypeSymbol nilTargetNullable &&
-                    (
-                    NullableLifting.IsAnyValueTypeNullable(nilTargetNullable) ||
-                        nilTargetNullable.UnderlyingType is TypeParameterSymbol
-                )
+                type != nil && type.TryGetStatedNullableUnderlying(out var nilTargetUnderlying) &&
+                    (type.IsValueTypeNullable || nilTargetUnderlying is TypeParameterSymbol)
             )
         ) {
             // A `nil` that an expression with effects produces (`if c { Log()\n nil } else { nil }`)
@@ -2014,8 +2010,8 @@ internal class ConversionClassifier {
             if type is TupleTypeSymbol targetTuple && sourceTuple.Arity == targetTuple.Arity {
                 return BindTupleConversion(diagnosticLocation, expression, sourceTuple, targetTuple, allowExplicit)
             }
-            if type is NullableTypeSymbol nullableTarget &&
-                nullableTarget.UnderlyingType is TupleTypeSymbol innerTargetTuple &&
+            if type != nil && type.TryGetStatedNullableUnderlying(out var nullableTargetUnderlying) &&
+                nullableTargetUnderlying is TupleTypeSymbol innerTargetTuple &&
                 innerTargetTuple.Arity == sourceTuple.Arity &&
                 (
                 !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceTuple, innerTargetTuple) ||
@@ -2035,7 +2031,8 @@ internal class ConversionClassifier {
                     return expression
                 }
             } else if sourceTuple.HasNilElement {
-                let targetTuple = if type is NullableTypeSymbol{UnderlyingType: TupleTypeSymbol innerTarget} &&
+                let targetTuple = if type != nil && type.TryGetStatedNullableUnderlying(out var innerTargetCandidate) &&
+                    innerTargetCandidate is TupleTypeSymbol innerTarget &&
                     innerTarget.Arity == sourceTuple.Arity {
                     innerTarget
                 } else {
@@ -2390,7 +2387,10 @@ internal class ConversionClassifier {
                     if substituted == nil &&
                         (
                         argument.Type is TypeParameterSymbol ||
-                            (argument.Type is NullableTypeSymbol and {UnderlyingType: TypeParameterSymbol})
+                            (
+                            argument.Type.TryGetStatedNullableUnderlying(out var argTpUnderlying) &&
+                                argTpUnderlying is TypeParameterSymbol
+                        )
                     ) {
                         // The erased `object` slot may originate either from the
                         // receiver's generic type arguments (`List[T].Add(!0)`)
@@ -2550,21 +2550,15 @@ internal class ConversionClassifier {
                         .GetParameters()[paramIndex]
                         .ParameterType is {IsGenericParameter: true, DeclaringMethod: not nil} openSlot &&
                         openSlot.GenericParameterPosition < methodTypeArguments.Length &&
-                        methodTypeArguments[openSlot.GenericParameterPosition] is PlatformTypeSymbol platformSlot {
-                        substituted = platformSlot
+                        methodTypeArguments[openSlot.GenericParameterPosition] is {} slotType &&
+                        slotType.ReferenceNullability == ReferenceNullabilityKind.Platform {
+                        substituted = slotType
                     }
-                    // Issue #4440 / #4690: even a fully CLR-backed receiver needs the
-                    // shared receiver/method projection here. Reflection
-                    // exposes List<string>.Add as an oblivious string
-                    // parameter, while the open slot substituted with the
-                    // receiver's T is the declared non-null string argument.
                     if i >= receiverArgCount &&
                         method != nil &&
                         (
                         TypeSymbol.ContainsNullLiteralType(argument.Type) ||
-                            (
-                            argument.Type is NullableTypeSymbol && ExpressionBinder.IsSynthesizedCollectionAddCall(call)
-                        )
+                            (argument.Type.IsStatedNullable && ExpressionBinder.IsSynthesizedCollectionAddCall(call))
                     ) &&
                         MemberLookup.GetClrMethodParameterConversionTargetTypeSymbol(
                         receiverType,
@@ -2924,9 +2918,9 @@ internal class ConversionClassifier {
         if argument == nil || expectedType == nil {
             return false
         }
-        if argument.Type is NullableTypeSymbol sourceNullable &&
+        if argument.Type.IsStatedNullable &&
             TryResolveLiftedUserDefinedSymbolConversion(
-            sourceNullable,
+            argument.Type,
             expectedType,
             allowExplicit: false,
             out _,
@@ -2991,9 +2985,9 @@ internal class ConversionClassifier {
         expectedType TypeSymbol?,
         out converted BoundExpression
     ) bool {
-        if argument.Type is NullableTypeSymbol sourceNullable &&
+        if argument.Type.IsStatedNullable &&
             TryResolveLiftedUserDefinedSymbolConversion(
-            sourceNullable,
+            argument.Type,
             expectedType!!,
             allowExplicit: false,
             out var liftedMethod,
@@ -4514,11 +4508,9 @@ internal class ConversionClassifier {
         storageType TypeSymbol
     ) {
         let IsValueNullableOf = func (nullable TypeSymbol, other TypeSymbol) bool {
-            return nullable is NullableTypeSymbol valueNullable && NullableLifting.IsAnyValueTypeNullable(
-                valueNullable
-            ) &&
-                !(other is NullableTypeSymbol) &&
-                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(valueNullable.UnderlyingType, other)
+            return nullable.TryGetValueNullableUnderlying(out var valueUnderlying) &&
+                !other.IsStatedNullable &&
+                TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(valueUnderlying, other)
         }
         if IsValueNullableOf(storageType, parameterType) || IsValueNullableOf(parameterType, storageType) {
             Diagnostics.ReportWrongValueNullableByRefArgument(location, parameterName, parameterType, storageType)
@@ -4734,12 +4726,12 @@ internal class ConversionClassifier {
                 ) {
                     builder ??= arguments.ToBuilder()
                     builder[i] = rejectedArgument
-                } else if (TypeSymbol.ContainsNullLiteralType(argument.Type) || argument.Type is NullableTypeSymbol) &&
+                } else if (TypeSymbol.ContainsNullLiteralType(argument.Type) || argument.Type.IsStatedNullable) &&
                     !Conversion.Classify(argument.Type, parameterType).IsImplicit {
                     builder ??= arguments.ToBuilder()
                     builder[i] = BindConversion(location, argument, parameterType)
                 } else if !parameters[paramIndex].ParameterType.IsGenericParameter &&
-                    argument.Type is PlatformTypeSymbol &&
+                    argument.Type.ReferenceNullability == ReferenceNullabilityKind.Platform &&
                     Conversion.Classify(argument.Type, parameterType).RequiresPlatformNilCheck {
                     // ADR-0186 §4, #4451: a platform argument at a non-null
                     // parameter of a constrained call is a coercion point like
@@ -5004,17 +4996,17 @@ internal class ConversionClassifier {
             !object.ReferenceEquals(resourceType, variableType) {
             receiver = BoundConversionExpression(nil, resourceType, receiver)
         }
-        if resourceType is NullableTypeSymbol valueNullable && NullableLifting.IsAnyValueTypeNullable(valueNullable) {
-            if !object.ReferenceEquals(receiver.Type, valueNullable) {
-                receiver = BoundConversionExpression(nil, valueNullable, receiver)
+        if resourceType.TryGetValueNullableUnderlying(out var resourceValueUnderlying) {
+            if !object.ReferenceEquals(receiver.Type, resourceType) {
+                receiver = BoundConversionExpression(nil, resourceType, receiver)
             }
             let unwrapOp = Invariant.Required(
-                BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, valueNullable),
+                BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, resourceType),
                 "Nullable<T> supports non-null unwrap",
-                expression: "BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, valueNullable)"
+                expression: "BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, resourceType)"
             )
             receiver = BoundUnaryExpression(nil, unwrapOp, receiver)
-            resourceType = valueNullable.UnderlyingType.StripToBareShape()
+            resourceType = resourceValueUnderlying.StripReferenceNullability(deep: false)
         }
         return (resourceType, receiver)
     }
@@ -5484,14 +5476,16 @@ internal class ConversionClassifier {
         }
         let unwrappedSourceTuple = if sourceReturn is TupleTypeSymbol directSourceTuple {
             directSourceTuple
-        } else if sourceReturn is NullableTypeSymbol{UnderlyingType: TupleTypeSymbol nullableSourceTuple} {
+        } else if sourceReturn.TryGetStatedNullableUnderlying(out var sourceReturnUnderlying) &&
+            sourceReturnUnderlying is TupleTypeSymbol nullableSourceTuple {
             nullableSourceTuple
         } else {
             default(TupleTypeSymbol?)
         }
         let unwrappedTargetTuple = if targetReturn is TupleTypeSymbol directTargetTuple {
             directTargetTuple
-        } else if targetReturn is NullableTypeSymbol{UnderlyingType: TupleTypeSymbol nullableTargetTuple} {
+        } else if targetReturn.TryGetStatedNullableUnderlying(out var targetReturnUnderlying) &&
+            targetReturnUnderlying is TupleTypeSymbol nullableTargetTuple {
             nullableTargetTuple
         } else {
             default(TupleTypeSymbol?)
@@ -5519,7 +5513,7 @@ internal class ConversionClassifier {
             return targetReturn
         }
         let rebuiltTuple = TupleTypeSymbol.Get(builder.MoveToImmutable(), unwrappedTargetTuple.ElementNames)
-        return if targetReturn is NullableTypeSymbol {
+        return if targetReturn.IsStatedNullable {
             NullableTypeSymbol.Get(rebuiltTuple)
         } else {
             rebuiltTuple
@@ -5531,14 +5525,16 @@ internal class ConversionClassifier {
         expression BoundExpression,
         targetType TypeSymbol
     ) BoundExpression {
+        let targetTupleCandidate = if targetType is TupleTypeSymbol directTarget {
+            directTarget
+        } else if targetType.TryGetStatedNullableUnderlying(out var targetUnderlying) {
+            targetUnderlying as TupleTypeSymbol
+        } else {
+            default(TupleTypeSymbol?)
+        }
         if expression is BoundTupleLiteralExpression &&
             expression.Type is TupleTypeSymbol sourceTuple &&
-            (targetType is TupleTypeSymbol || targetType is NullableTypeSymbol{UnderlyingType: TupleTypeSymbol}) {
-            let targetTuple = if targetType is TupleTypeSymbol directTarget {
-                directTarget
-            } else {
-                cast[TupleTypeSymbol](cast[NullableTypeSymbol](targetType).UnderlyingType)
-            }
+            targetTupleCandidate is {} targetTuple {
             if sourceTuple.Arity == targetTuple.Arity {
                 let convertedTuple = BindTupleConversion(
                     diagnosticLocation,
@@ -5950,7 +5946,7 @@ internal class ConversionClassifier {
     ) BoundExpression {
         if StatementBinder.IsNilLiteral(expression) {
             // Issue #4316: only a `T?` target takes the bare `nil`; any other target asks the shared rule.
-            return if targetType is NullableTypeSymbol {
+            return if targetType.IsStatedNullable {
                 cast[BoundExpression](BoundDefaultExpression(expression.Syntax, targetType))
             } else {
                 BindConversion(diagnosticLocation, expression, targetType)
@@ -6582,9 +6578,11 @@ internal class ConversionClassifier {
             }
             if closesExtensionReceiver && argIndex == 0 {
                 if extensionReceiverType != nil {
-                    let effectiveReceiverType = if extensionReceiverType is NullableTypeSymbol nullableReceiver &&
-                        !NullableLifting.IsValueTypeNullable(nullableReceiver) {
-                        nullableReceiver.UnderlyingType
+                    let effectiveReceiverType = if extensionReceiverType.TryGetStatedNullableUnderlying(
+                        out var nullableReceiverUnderlying
+                    ) &&
+                        !NullableLifting.IsValueTypeNullable(extensionReceiverType) {
+                        nullableReceiverUnderlying
                     } else {
                         extensionReceiverType
                     }
@@ -6641,12 +6639,11 @@ internal class ConversionClassifier {
                 return true
             }
             if !BinderContext.NarrowedReadChangesRuntimeType(declaredType, narrowedType) {
-                return !(target is NullableTypeSymbol) && !(target is PlatformTypeSymbol)
+                return !target.IsStatedNullable && target.ReferenceNullability != ReferenceNullabilityKind.Platform
             }
             // An optional value whose read unwraps it: the stored value converts to a target that takes nil.
-            if declaredType is NullableTypeSymbol optional &&
-                (NullableLifting.IsValueTypeNullable(optional) || NullableLifting.IsUserValueTypeNullable(optional)) {
-                return !(target is NullableTypeSymbol) || !Conversion.Classify(declaredType, target).IsImplicit
+            if declaredType.IsValueTypeNullable {
+                return !target.IsStatedNullable || !Conversion.Classify(declaredType, target).IsImplicit
             }
             return !Conversion.IsRepresentationPreservingImplicit(declaredType, target)
         }
@@ -6921,9 +6918,8 @@ internal class ConversionClassifier {
         // The constant tables keep the `T` form, as C# does.
         private func GetOptionalDefaultValueType(
             parameterType TypeSymbol
-        ) TypeSymbol -> if parameterType is NullableTypeSymbol nullable &&
-            NullableLifting.IsAnyValueTypeNullable(nullable) {
-            nullable.UnderlyingType
+        ) TypeSymbol -> if parameterType.TryGetValueNullableUnderlying(out var underlying) {
+            underlying
         } else {
             parameterType
         }
@@ -7005,14 +7001,16 @@ internal class ConversionClassifier {
             }
             let unwrappedSourceTuple = if sourceReturn is TupleTypeSymbol directSourceTuple {
                 directSourceTuple
-            } else if sourceReturn is NullableTypeSymbol{UnderlyingType: TupleTypeSymbol nullableSourceTuple} {
+            } else if sourceReturn.TryGetStatedNullableUnderlying(out var sourceReturnUnderlying) &&
+                sourceReturnUnderlying is TupleTypeSymbol nullableSourceTuple {
                 nullableSourceTuple
             } else {
                 default(TupleTypeSymbol?)
             }
             let unwrappedTargetTuple = if targetReturn is TupleTypeSymbol directTargetTuple {
                 directTargetTuple
-            } else if targetReturn is NullableTypeSymbol{UnderlyingType: TupleTypeSymbol nullableTargetTuple} {
+            } else if targetReturn.TryGetStatedNullableUnderlying(out var targetReturnUnderlying) &&
+                targetReturnUnderlying is TupleTypeSymbol nullableTargetTuple {
                 nullableTargetTuple
             } else {
                 default(TupleTypeSymbol?)
@@ -7036,12 +7034,11 @@ internal class ConversionClassifier {
                 targetReturn == TypeSymbol.Void ||
                 targetReturn == TypeSymbol.Error ||
                 targetReturn.ClrType?.ContainsGenericParameters == true ||
-                object.ReferenceEquals(sourceReturn, targetReturn) || NullableLifting.IsAnyValueTypeNullable(
-                sourceReturn as NullableTypeSymbol
-            ) ||
-                NullableLifting.IsAnyValueTypeNullable(targetReturn as NullableTypeSymbol) ||
-                targetReturn is NullableTypeSymbol ||
-                targetReturn is PlatformTypeSymbol {
+                object.ReferenceEquals(sourceReturn, targetReturn) ||
+                sourceReturn.IsValueTypeNullable ||
+                targetReturn.IsValueTypeNullable ||
+                targetReturn.IsStatedNullable ||
+                targetReturn.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return false
             }
             if Conversion.Classify(sourceReturn, targetReturn).IsImplicit ||
@@ -7054,8 +7051,8 @@ internal class ConversionClassifier {
             if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(sourceReturn, targetReturn) {
                 return true
             }
-            if sourceReturn is NullableTypeSymbol sourceNullable {
-                return Conversion.Classify(sourceNullable.UnderlyingType, targetReturn).IsImplicit
+            if sourceReturn.TryGetStatedNullableUnderlying(out var sourceNullableUnderlying) {
+                return Conversion.Classify(sourceNullableUnderlying, targetReturn).IsImplicit
             }
             return false
         }
@@ -7100,12 +7097,9 @@ internal class ConversionClassifier {
             if HasRejectedUserDefinedSymbolImplicitConversion(sourceType, targetType) {
                 return true
             }
-            if sourceType is NullableTypeSymbol liftedSource && NullableLifting.IsAnyValueTypeNullable(liftedSource) &&
-                targetType is NullableTypeSymbol liftedTarget &&
-                HasRejectedUserDefinedSymbolImplicitConversion(
-                liftedSource.UnderlyingType,
-                liftedTarget.UnderlyingType
-            ) {
+            if sourceType.TryGetValueNullableUnderlying(out var liftedSourceUnderlying) &&
+                targetType.TryGetStatedNullableUnderlying(out var liftedTargetUnderlying) &&
+                HasRejectedUserDefinedSymbolImplicitConversion(liftedSourceUnderlying, liftedTargetUnderlying) {
                 return true
             }
             if TryResolveSymbolicImportedConversion(
@@ -7173,7 +7167,7 @@ internal class ConversionClassifier {
                             resultType!!,
                             targetType
                         ) &&
-                            !NullableLifting.IsAnyValueTypeNullable(resultType as NullableTypeSymbol)
+                            !resultType!!.IsValueTypeNullable
                     ) {
                         foundNullabilityRejection = true
                     }
@@ -7215,9 +7209,9 @@ internal class ConversionClassifier {
             out lifted bool
         ) bool {
             lifted = false
-            if sourceType is NullableTypeSymbol liftedSource &&
+            if sourceType.IsStatedNullable &&
                 TryResolveLiftedUserDefinedSymbolConversion(
-                liftedSource,
+                sourceType,
                 targetType,
                 allowExplicit: false,
                 out method,
@@ -7248,8 +7242,8 @@ internal class ConversionClassifier {
             targetType TypeSymbol,
             allowExplicit bool
         ) bool {
-            if sourceType is NullableTypeSymbol liftedSource &&
-                TryResolveLiftedUserDefinedSymbolConversion(liftedSource, targetType, allowExplicit, out _, out _) {
+            if sourceType.IsStatedNullable &&
+                TryResolveLiftedUserDefinedSymbolConversion(sourceType, targetType, allowExplicit, out _, out _) {
                 return true
             }
             if TryResolveUserDefinedSymbolConversion(sourceType, targetType, allowExplicit, out _) {
@@ -7981,13 +7975,11 @@ internal class ConversionClassifier {
             if !(parameter != nil && parameter.AllowsNullArgument == true) ||
                 targetType == nil ||
                 targetType == TypeSymbol.Error ||
-                sourceType is not NullableTypeSymbol nullableSource ||
-                NullableLifting.IsAnyValueTypeNullable(nullableSource) {
+                sourceType == nil ||
+                !sourceType.TryGetReferenceNullableUnderlying(out var underlying) {
                 return false
             }
-            let underlying TypeSymbol? = nullableSource.UnderlyingType
-            return underlying != nil && underlying != TypeSymbol.Error && Conversion.Classify(underlying, targetType)
-                .IsIdentity
+            return underlying != TypeSymbol.Error && Conversion.Classify(underlying, targetType).IsIdentity
         }
 
         private func IsNaturalStructuralDelegateTarget(
@@ -8039,7 +8031,7 @@ internal class ConversionClassifier {
         ) bool -> TryResolveUserDefinedSymbolConversion(sourceType, targetType, allowExplicit, out method, out _)
 
         private func TryResolveLiftedUserDefinedSymbolConversion(
-            source NullableTypeSymbol,
+            source TypeSymbol,
             target TypeSymbol,
             allowExplicit bool,
             @NotNullWhen(true) out method FunctionSymbol?,
@@ -8047,6 +8039,9 @@ internal class ConversionClassifier {
         ) bool {
             method = nil
             methodOwner = nil
+            if !source.TryGetValueNullableUnderlying(out var sourceUnderlying) {
+                return false
+            }
             if TryResolveUserDefinedSymbolConversion(
                 source,
                 target,
@@ -8061,28 +8056,26 @@ internal class ConversionClassifier {
                 .IsIdentity {
                 return false
             }
-            let targetUnderlying = if target is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            let targetUnderlying = if target.TryGetStatedNullableUnderlying(out var nullable) {
+                nullable
             } else {
                 target
             }
             var resolvedMethod FunctionSymbol? = nil
             var resolvedOwner StructSymbol? = nil
-            let matched = NullableLifting.IsAnyValueTypeNullable(source) && BoundClrConversionCallExpression.CanLiftTo(
-                target
-            ) &&
+            let matched = BoundClrConversionCallExpression.CanLiftTo(target) &&
                 (allowExplicit || BoundClrConversionCallExpression.CanLiftImplicitlyTo(target)) &&
                 !TypeSymbol.IsByRefLike(source) && !TypeSymbol.IsByRefLike(target) &&
                 (
                 TryResolveUserDefinedSymbolConversion(
-                    source.UnderlyingType,
+                    sourceUnderlying,
                     targetUnderlying,
                     allowExplicit,
                     out resolvedMethod,
                     out resolvedOwner
                 ) ||
                     TryResolveUserDefinedSymbolConversion(
-                    source.UnderlyingType,
+                    sourceUnderlying,
                     target,
                     allowExplicit,
                     out resolvedMethod,
@@ -8095,7 +8088,7 @@ internal class ConversionClassifier {
                 resolvedMethod.Parameters[0].RefKind == RefKind.None &&
                 resolvedMethod.ReturnRefKind == RefKind.None &&
                 Conversion.ClassifyNonStructural(
-                source.UnderlyingType,
+                sourceUnderlying,
                 resolvedOwner.SubstituteMemberType(resolvedMethod.Parameters[0].Type)!!
             )
                 .IsIdentity &&
@@ -8191,13 +8184,9 @@ internal class ConversionClassifier {
             return true
         }
 
-        private func GetUserConversionOwner(type TypeSymbol) StructSymbol? {
-            var type = type
-            while type is NullableTypeSymbol nullable {
-                type = nullable.UnderlyingType
-            }
-            return type as StructSymbol
-        }
+        private func GetUserConversionOwner(
+            type TypeSymbol
+        ) StructSymbol? -> type.UnwrapAnyNullability() as StructSymbol
 
         private func GetUserConversionEffectiveInputType(
             parameter ParameterSymbol,
@@ -8362,17 +8351,9 @@ internal class ConversionClassifier {
 
         private func GetClrParameterTargetType(argumentType TypeSymbol, parameter ParameterInfo) TypeSymbol {
             if !ClrTypeUtilities.SafeIsValueType(parameter.ParameterType) &&
-                argumentType is NullableTypeSymbol nullable &&
-                (
-                NullableLifting.IsValueTypeNullable(nullable) || NullableLifting.IsUserValueTypeNullable(nullable) ||
-                    nullable.UnderlyingType is TypeParameterSymbol
-            ) {
-                // The argument is value-optional (or a nullable type parameter)
-                // and the parameter is a reference position: the target is the
-                // bare reference type, so the value is boxed rather than lifted.
-                // Read the position through the funnel and drop its top-level
-                // reference nullability, rather than reading it erased.
-                return ClrNullability.GetParameterTypeSymbol(parameter).StripToBareShape()
+                argumentType.TryGetStatedNullableUnderlying(out var argUnderlying) &&
+                (argumentType.IsValueTypeNullable || argUnderlying is TypeParameterSymbol) {
+                return ClrNullability.GetParameterTypeSymbol(parameter).StripReferenceNullability(deep: false)
             }
             return ClrNullability.GetParameterTypeSymbol(parameter)
         }
@@ -8958,8 +8939,9 @@ internal class ConversionClassifier {
             reason = nil
             let expressionType = bound.Type
             let projected = ProjectValueNullableConversions(bound)
-            if (expressionType is not NullableTypeSymbol || parameterType is NullableTypeSymbol) &&
-                ExpressionBinder.IsIntegerType(projected.Type) &&
+            if (!expressionType.IsStatedNullable || parameterType.IsStatedNullable) && ExpressionBinder.IsIntegerType(
+                projected.Type
+            ) &&
                 (
                 ExpressionBinder.TryGetConstantIntegerValue(projected, out var integerValue) ||
                     (
@@ -9000,7 +8982,7 @@ internal class ConversionClassifier {
             }
             // `nil` is only valid for a reference-compatible or nullable parameter type.
             if value == nil {
-                if parameterType is NullableTypeSymbol ||
+                if parameterType.IsStatedNullable ||
                     (parameterType.ClrType is Type ct && !ClrTypeUtilities.SafeIsValueType(ct)) {
                     if expressionType != TypeSymbol.Null && !Conversion.Classify(expressionType, parameterType)
                         .IsImplicit {
@@ -9024,9 +9006,8 @@ internal class ConversionClassifier {
         private func ProjectValueNullableConversions(expression BoundExpression) BoundExpression {
             if expression is BoundConversionExpression conversion {
                 let inner = ProjectValueNullableConversions(conversion.Expression)
-                let targetType = if conversion.Type is NullableTypeSymbol nullable &&
-                    NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    nullable.UnderlyingType
+                let targetType = if conversion.Type.TryGetValueNullableUnderlying(out var targetValueUnderlying) {
+                    targetValueUnderlying
                 } else {
                     conversion.Type
                 }
@@ -9052,8 +9033,8 @@ internal class ConversionClassifier {
         }
 
         private func TryGetIntegralMetadataTarget(parameterType TypeSymbol, out target TypeSymbol) bool {
-            target = if parameterType is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            target = if parameterType.TryGetStatedNullableUnderlying(out var nullable) {
+                nullable
             } else {
                 parameterType
             }
@@ -9085,8 +9066,8 @@ internal class ConversionClassifier {
         ) bool {
             normalized = nil
             reason = nil
-            let target = if parameterType is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            let target = if parameterType.TryGetStatedNullableUnderlying(out var nullable) {
+                nullable
             } else {
                 parameterType
             }
@@ -9169,18 +9150,18 @@ internal class ConversionClassifier {
         ) bool {
             value = nil
             reason = nil
-            let paramUnderlying = if parameterType is NullableTypeSymbol pn {
-                pn.UnderlyingType
+            let paramUnderlying = if parameterType.TryGetStatedNullableUnderlying(out var pn) {
+                pn
             } else {
                 parameterType
             }
-            let defUnderlying = if def.Type is NullableTypeSymbol dn {
-                dn.UnderlyingType
+            let defUnderlying = if def.Type.TryGetStatedNullableUnderlying(out var dn) {
+                dn
             } else {
                 def.Type
             }
-            let defaultIsNullable = NullableLifting.IsAnyValueTypeNullable(def.Type as NullableTypeSymbol)
-            let parameterIsNullable = NullableLifting.IsAnyValueTypeNullable(parameterType as NullableTypeSymbol)
+            let defaultIsNullable = def.Type.IsValueTypeNullable
+            let parameterIsNullable = parameterType.IsValueTypeNullable
             // The written `default(T)` / `T()` must denote the parameter's own type;
             // no implicit conversion of a value-type default is supported.
             if !DefaultTypeMatchesParameter(defUnderlying, paramUnderlying) ||
@@ -9368,11 +9349,10 @@ internal class ConversionClassifier {
             if mapped.Equals(expected) {
                 return true
             }
-            if mapped is NullableTypeSymbol mappedNullable &&
-                expected is NullableTypeSymbol expectedNullable &&
-                NullableLifting.IsAnyValueTypeNullable(mappedNullable) ==
-            NullableLifting.IsAnyValueTypeNullable(expectedNullable) {
-                return IsSameSymbolicType(mappedNullable.UnderlyingType, expectedNullable.UnderlyingType)
+            if mapped.TryGetStatedNullableUnderlying(out var mappedUnderlying) &&
+                expected.TryGetStatedNullableUnderlying(out var expectedUnderlying) &&
+                mapped.IsValueTypeNullable == expected.IsValueTypeNullable {
+                return IsSameSymbolicType(mappedUnderlying, expectedUnderlying)
             }
             if mapped is not ImportedTypeSymbol mappedImported || expected is not ImportedTypeSymbol expectedImported {
                 return false

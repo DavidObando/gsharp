@@ -443,6 +443,97 @@ struct Buffer : IA, IB {
     }
 
     @Fact
+    func ParameterUnscopedRef_CannotBeAddedOnOverrideOrInterfaceImplementation() {
+        let cases = []string{`package P
+import System.Diagnostics.CodeAnalysis
+open class BaseOutRef {
+    open func PickRef(safe readonly span[byte], out x byte) ref readonly byte {
+        x = 65
+        return ref safe[0]
+    }
+}
+class EvilOutRef : BaseOutRef {
+    override func PickRef(safe readonly span[byte], @UnscopedRef out x byte) ref readonly byte {
+        let _ = safe.Length
+        x = 65
+        return ref x
+    }
+}`, `package P
+import System
+import System.Diagnostics.CodeAnalysis
+open class BaseInStore {
+    open func Store(safe readonly span[byte], in x byte, out dst readonly span[byte]) {
+        let _ = x
+        dst = safe
+    }
+}
+class EvilInStore : BaseInStore {
+    override func Store(safe readonly span[byte], @UnscopedRef in x byte, out dst readonly span[byte]) {
+        let _ = safe.Length
+        dst = ReadOnlySpan[byte](in x)
+    }
+}`, `package P
+import System.Diagnostics.CodeAnalysis
+interface IOutRef {
+    func PickRef(safe readonly span[byte], out x byte) ref readonly byte;
+}
+class EvilIfaceOutRef : IOutRef {
+    public func PickRef(safe readonly span[byte], @UnscopedRef out x byte) ref readonly byte {
+        let _ = safe.Length
+        x = 65
+        return ref x
+    }
+}`, `package P
+import System.Diagnostics.CodeAnalysis
+interface IStaticOutRef {
+    shared {
+        func PickRef(safe readonly span[byte], out x byte) ref readonly byte;
+    }
+}
+class EvilStaticOutRef : IStaticOutRef {
+    shared {
+        public func PickRef(safe readonly span[byte], @UnscopedRef out x byte) ref readonly byte {
+            let _ = safe.Length
+            x = 65
+            return ref x
+        }
+    }
+}`}
+        Assert.NotEmpty(cases)
+        for source in cases {
+            let diagnostics = Bind(source)
+            let diagnostic = Assert.Single(diagnostics)
+            Assert.Equal("GS0590", diagnostic.Id)
+            Assert.Equal(source.IndexOf("@UnscopedRef", StringComparison.Ordinal), diagnostic.Location.Span.Start)
+        }
+
+        // Valid: slot declares @UnscopedRef on parameter, override may keep or drop it.
+        const matchingSource = `package P
+import System.Diagnostics.CodeAnalysis
+open class BaseUnscopedOut {
+    open func PickRef(safe readonly span[byte], @UnscopedRef out x byte) ref readonly byte {
+        let _ = safe.Length
+        x = 65
+        return ref x
+    }
+}
+class KeepUnscoped : BaseUnscopedOut {
+    override func PickRef(safe readonly span[byte], @UnscopedRef out x byte) ref readonly byte {
+        let _ = safe.Length
+        x = 66
+        return ref x
+    }
+}
+class DropUnscoped : BaseUnscopedOut {
+    override func PickRef(safe readonly span[byte], out x byte) ref readonly byte {
+        x = 67
+        return ref safe[0]
+    }
+}`
+        Assert.Empty(Bind(matchingSource))
+    }
+
+    @Fact
     func DistinctIncompatibleImplementations_ReportSeparately() {
         let source = `
 package P

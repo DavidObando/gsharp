@@ -957,17 +957,17 @@ internal partial class MethodBodyEmitter {
         property PropertyInfo,
         receiverType TypeSymbol?
     ) MemberReferenceHandle? {
-        let symbolicNullable = receiverType as NullableTypeSymbol
         let propertyOwner = property.DeclaringType
-        if symbolicNullable != nil && NullableLifting.IsAnyValueTypeNullable(symbolicNullable) &&
+        if receiverType != nil &&
+            receiverType.IsValueTypeNullable &&
             propertyOwner != nil &&
             propertyOwner.IsGenericType &&
             propertyOwner.GetGenericTypeDefinition().FullName == "System.Nullable`1" &&
             (property.Name == "Value" || property.Name == "HasValue") {
             return if property.Name == "Value" {
-                this.GetNullableValueRef(symbolicNullable)
+                this.GetNullableValueRef(receiverType)
             } else {
-                this.GetNullableHasValueRef(symbolicNullable)
+                this.GetNullableHasValueRef(receiverType)
             }
         }
         return nil
@@ -2035,10 +2035,11 @@ internal partial class MethodBodyEmitter {
         this.outer.cache.DeclaredFieldDefs.TryGetValue(field, out handle)
 
     private func IsSzArrayType(type TypeSymbol) bool {
-        let coreType = if type is PlatformTypeSymbol platform {
-            platform.UnderlyingType
-        } else if type is NullableTypeSymbol nullable && nullable.UnderlyingType.ClrType?.IsValueType != true {
-            nullable.UnderlyingType
+        let coreType = if type.TryGetPlatformUnderlying(out var platform) {
+            platform
+        } else if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+            nullableUnderlying.ClrType?.IsValueType != true {
+            nullableUnderlying
         } else {
             type
         }
@@ -2104,23 +2105,8 @@ internal partial class MethodBodyEmitter {
         // primitive arms below would pick the bare-T ldind/stind form and
         // desynchronize the stack from the Nullable<T> slot (ilverify
         // StackUnexpected). Route through ldobj/stobj with the wrapper token.
-        if pointeeType is NullableTypeSymbol loadNullable && NullableLifting.IsAnyValueTypeNullable(loadNullable) {
-            this.il.OpCode(ILOpCode.Ldobj)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(pointeeType))
-            return
-        }
-        // Issue #4236: `T?` over an OPEN, unconstrained type parameter (e.g.
-        // an `out value T?` parameter inside a `class C[T]` with no `struct`
-        // constraint) is neither caught by the `IsAnyValueTypeNullable` arm
-        // above (T's value-type-ness isn't provable) nor by the bare
-        // `TypeParameterSymbol` arm below (pointeeType is the NullableTypeSymbol
-        // wrapper, not the parameter itself) — it fell through to `ldind.ref`,
-        // which is invalid IL once T is JIT-instantiated as a real value type
-        // (InvalidProgramException at runtime, past ILVerify). GetElementTypeToken
-        // already resolves this shape correctly (ADR-0084 §L5 / issue #814):
-        // `Nullable<T>` when T is struct-constrained, bare `T` otherwise. Route
-        // through ldobj with that token exactly like the provable-value-type arm.
-        if pointeeType is NullableTypeSymbol loadOpenTp && loadOpenTp.UnderlyingType is TypeParameterSymbol {
+        if pointeeType.IsValueTypeNullable ||
+            (pointeeType.TryGetStatedNullableUnderlying(out var loadOpenTp) && loadOpenTp is TypeParameterSymbol) {
             this.il.OpCode(ILOpCode.Ldobj)
             this.il.Token(this.outer.memberRefs.GetElementTypeToken(pointeeType))
             return
@@ -2160,21 +2146,8 @@ internal partial class MethodBodyEmitter {
     private func EmitStoreIndirect(pointeeType TypeSymbol) {
         // Issue #3501: see EmitLoadIndirect — a value-type `T?` pointee needs
         // the Nullable<T> stobj, not the underlying primitive's stind.
-        if pointeeType is NullableTypeSymbol storeNullable && NullableLifting.IsAnyValueTypeNullable(storeNullable) {
-            this.il.OpCode(ILOpCode.Stobj)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(pointeeType))
-            return
-        }
-        // Issue #4236: mirror of the EmitLoadIndirect arm above — `T?` over an
-        // OPEN, unconstrained type parameter falls through both the
-        // provable-value-type check and the bare-TypeParameterSymbol check, so
-        // storing through the pointer used `stind.ref` (a reference-slot store)
-        // for what can be an exact value-type instantiation at runtime, which
-        // is invalid IL the JIT rejects (InvalidProgramException) even though
-        // ILVerify's abstract-over-open-T checking does not catch it. Reproduced
-        // via `Gsharp.Concurrency.Chan<T>.ReceiveOrPark`'s `out T? value`
-        // parameter self-hosted with T a non-primitive struct.
-        if pointeeType is NullableTypeSymbol storeOpenTp && storeOpenTp.UnderlyingType is TypeParameterSymbol {
+        if pointeeType.IsValueTypeNullable ||
+            (pointeeType.TryGetStatedNullableUnderlying(out var storeOpenTp) && storeOpenTp is TypeParameterSymbol) {
             this.il.OpCode(ILOpCode.Stobj)
             this.il.Token(this.outer.memberRefs.GetElementTypeToken(pointeeType))
             return

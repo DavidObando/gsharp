@@ -644,8 +644,8 @@ internal partial class DeclarationBinder {
             // owning type, so the operator is a static member of that type
             // rather than of the package's `<Program>` holder.
             let isOperator = syntax.Identifier.ValueText.StartsWith("op_", StringComparison.Ordinal)
-            let ownerType = if receiverType is NullableTypeSymbol nullableReceiver {
-                nullableReceiver.UnderlyingType
+            let ownerType = if receiverType.TryGetStatedNullableUnderlying(out var nullableReceiver) {
+                nullableReceiver
             } else {
                 receiverType
             }
@@ -1482,64 +1482,33 @@ internal partial class DeclarationBinder {
             // bindTypeClause already reported the failure (e.g. undefined type).
             return
         }
-        let unwrappedResolved = if resolved is NullableTypeSymbol nullableResolved {
-            nullableResolved.UnderlyingType
+        let unwrappedResolved = if resolved.TryGetStatedNullableUnderlying(out var nullableResolved) {
+            nullableResolved
         } else {
             resolved
         }
         if unwrappedResolved is InterfaceSymbol iface {
-            // Issue #1052: ANY user-declared interface — sealed or not, generic
-            // or not, including the self-referential `[T IFace[T]]` shape — is a
-            // legal constraint, matching imported CLR interfaces and C#'s
-            // `where T : IFoo`. The former `sealed`-only gate (Phase 4.2b /
-            // ADR-0020) was a stale restriction; instance members still bind on
-            // `T` via the constraint and a GenericParamConstraint metadata row is
-            // emitted pointing at the interface TypeDef so the IL verifies.
             symbol.InterfaceConstraint = iface
-            symbol.HasNullableInterfaceConstraint = resolved is NullableTypeSymbol
+            symbol.HasNullableInterfaceConstraint = resolved.IsStatedNullable
             return
         }
-        // Issue #943: an imported CLR interface (generic or not). Reference-set
-        // interfaces are universally implementable, so no sealedness rule
-        // applies; the GenericParamConstraint metadata row carries the bound.
         if unwrappedResolved.ClrType is {IsInterface: true} {
             symbol.ClrInterfaceConstraint = resolved
             return
         }
-        // Issue #1056: a base-class (non-interface) constraint, mirroring C#'s
-        // `where T : BaseClass`. The single legacy constraint slot structurally
-        // enforces C#'s at-most-one-class rule. Accept a user-declared class
-        // (a `StructSymbol` with `IsClass`, open or sealed, generic or not —
-        // including the self-referential `[T Box]` / `[T Box[T]]` shapes) and an
-        // imported reference-type class. Instance members declared on the base
-        // class bind on values of `T` and a GenericParamConstraint metadata row
-        // is emitted pointing at the class so the IL verifies. A value type
-        // (struct/enum) is still rejected (C# forbids `where T : SomeStruct`).
         if unwrappedResolved is StructSymbol && unwrappedResolved.IsClass == true {
             symbol.ClassConstraint = unwrappedResolved
-            symbol.HasNullableClassBound = resolved is NullableTypeSymbol
+            symbol.HasNullableClassBound = resolved.IsStatedNullable
             return
         }
         if unwrappedResolved.ClrType is {IsClass: true, IsValueType: false} {
             symbol.ClassConstraint = resolved
-            symbol.HasNullableClassBound = resolved is NullableTypeSymbol
+            symbol.HasNullableClassBound = resolved.IsStatedNullable
             return
         }
-        // Issue #4043: a DEPENDENT bound — another type parameter, mirroring
-        // C#'s `where TDerived : TBase`. The constraint clause resolves against
-        // the in-flight type-parameter scope published by
-        // `ResolveTypeParameterConstraints`, which also carries the ENCLOSING
-        // type's parameters, so both `[TBase, TDerived TBase]` (siblings) and
-        // `class Box[T] { func Accept[U T](u U) }` (a method parameter bound to
-        // its class's parameter) land here. The CLR already expresses this: a
-        // `GenericParamConstraint` row may point at a TypeSpec naming another
-        // `GenericParam`, which is exactly what Roslyn emits. Cycles
-        // (`[T T]`, `[A B, B A]`) are rejected by `ReportCircularConstraints`
-        // once the whole list is resolved — a per-parameter check cannot see
-        // them, because a later parameter's bound is still empty here.
         if unwrappedResolved is TypeParameterSymbol boundTypeParameter {
             symbol.TypeParameterBound = boundTypeParameter
-            symbol.HasNullableClassBound = resolved is NullableTypeSymbol
+            symbol.HasNullableClassBound = resolved.IsStatedNullable
             return
         }
         // Resolved to something that is not a legal constraint (a struct, enum,
@@ -3154,25 +3123,9 @@ internal partial class DeclarationBinder {
             }
         }
 
-        private func StripPlatformOrReferenceNullable(type TypeSymbol?) TypeSymbol? {
-            var current = type
-            while true {
-                switch current {
-                    case annotated is NullabilityAnnotatedTypeSymbol {
-                        current = annotated.BaseType
-                    }
-                    case platform is PlatformTypeSymbol {
-                        current = platform.UnderlyingType
-                    }
-                    case nullable is NullableTypeSymbol when Conversion.IsReferenceLikeTarget(nullable.UnderlyingType) {
-                        current = nullable.UnderlyingType
-                    }
-                    default {
-                        return current
-                    }
-                }
-            }
-        }
+        private func StripPlatformOrReferenceNullable(type TypeSymbol?) TypeSymbol? -> type?.StripReferenceNullability(
+            deep: false
+        )
 
         internal func InterfaceEventTypesEquivalent(
             iface InterfaceSymbol?,
@@ -3222,13 +3175,13 @@ internal partial class DeclarationBinder {
             // applies the same reading to nested positions.
             if conformanceMatchingDepth > 0 &&
                 (
-                a is PlatformTypeSymbol ||
-                    b is PlatformTypeSymbol ||
-                    a is NullabilityAnnotatedTypeSymbol ||
-                    b is NullabilityAnnotatedTypeSymbol
+                a?.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                    b?.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                    a?.HasNullabilityAnnotation == true ||
+                    b?.HasNullabilityAnnotation == true
             ) {
-                a = StripPlatformOrReferenceNullable(a)
-                b = StripPlatformOrReferenceNullable(b)
+                a = a?.StripReferenceNullability(deep: false)
+                b = b?.StripReferenceNullability(deep: false)
             }
             if object.ReferenceEquals(a, b) {
                 return true
@@ -3240,23 +3193,14 @@ internal partial class DeclarationBinder {
             // CLR type as `T`, but value `T?` is the distinct Nullable<T> storage
             // shape. Do this before recursive constructed-type comparison and the
             // CLR leaf fallback so the distinction holds at every nesting depth.
-            if (
-                a is NullableTypeSymbol nullableA &&
-                    !(b is NullableTypeSymbol) &&
-                    NullableLifting.IsAnyValueTypeNullable(nullableA)
-            ) ||
-                (
-                b is NullableTypeSymbol nullableB &&
-                    !(a is NullableTypeSymbol) &&
-                    NullableLifting.IsAnyValueTypeNullable(nullableB)
-            ) {
+            if (a.IsValueTypeNullable && !b.IsStatedNullable) || (b.IsValueTypeNullable && !a.IsStatedNullable) {
                 return false
             }
-            if a is NullableTypeSymbol referenceNullableA && !(b is NullableTypeSymbol) {
-                return TypeSignaturesEquivalent(referenceNullableA.UnderlyingType, b, typeParamMap)
+            if a.TryGetStatedNullableUnderlying(out var referenceNullableA) && !b.IsStatedNullable {
+                return TypeSignaturesEquivalent(referenceNullableA, b, typeParamMap)
             }
-            if b is NullableTypeSymbol referenceNullableB && !(a is NullableTypeSymbol) {
-                return TypeSignaturesEquivalent(a, referenceNullableB.UnderlyingType, typeParamMap)
+            if b.TryGetStatedNullableUnderlying(out var referenceNullableB) && !a.IsStatedNullable {
+                return TypeSignaturesEquivalent(a, referenceNullableB, typeParamMap)
             }
             if a is PointerTypeSymbol || b is PointerTypeSymbol {
                 return a is PointerTypeSymbol leftPointer &&
@@ -3437,8 +3381,8 @@ internal partial class DeclarationBinder {
                 }
                 return false
             }
-            if a is NullableTypeSymbol na && b is NullableTypeSymbol nb {
-                return TypeSignaturesEquivalent(na.UnderlyingType, nb.UnderlyingType, typeParamMap)
+            if a.TryGetStatedNullableUnderlying(out var na) && b.TryGetStatedNullableUnderlying(out var nb) {
+                return TypeSignaturesEquivalent(na, nb, typeParamMap)
             }
             // ADR-0186: under a conformance comparison, the structural shapes
             // that can carry a nested platform position over a same-compilation
@@ -3519,13 +3463,11 @@ internal partial class DeclarationBinder {
             type TypeSymbol,
             @NotNullWhen(true) out elementType TypeSymbol?
         ) bool {
-            if type is NullabilityAnnotatedTypeSymbol annotated &&
-                annotated.ClrType is {IsArray: true, IsSZArray: false} annotatedArrayClr &&
-                annotatedArrayClr.GetArrayRank() == 1 && annotatedArrayClr.GetElementType() is {} annotatedClrElement {
-                elementType = ByRefStorageMatching.PreserveReferenceTupleIdentity(
-                    annotatedClrElement,
-                    annotated.GetTypeArgumentSymbolForClrType(annotatedClrElement)
-                )
+            if type.HasNullabilityAnnotation &&
+                type.ClrType is {IsArray: true, IsSZArray: false} annotatedArrayClr &&
+                annotatedArrayClr.GetArrayRank() == 1 && annotatedArrayClr.GetElementType() is {} annotatedClrElement &&
+                type.TryGetAnnotatedTypeArgumentForClrType(annotatedClrElement, out var annotatedArg) {
+                elementType = ByRefStorageMatching.PreserveReferenceTupleIdentity(annotatedClrElement, annotatedArg)
                 return true
             }
             if type is ImportedTypeSymbol imported &&

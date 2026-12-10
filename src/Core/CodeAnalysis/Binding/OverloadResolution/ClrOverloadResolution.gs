@@ -5433,10 +5433,11 @@ internal shared class ClrOverloadResolution {
                 case structSymbol is StructSymbol when structSymbol.IsClass == true {
                     return true
                 }
-                case nullable is NullableTypeSymbol when nullable.UnderlyingType is StructSymbol{IsClass: true} {
-                    return true
-                }
                 default {
+                    if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+                        nullableUnderlying is StructSymbol{IsClass: true} {
+                        return true
+                    }
                     return current.ClrType is {IsClass: true, IsValueType: false}
                 }
             }
@@ -5507,8 +5508,10 @@ internal shared class ClrOverloadResolution {
             if ClassBoundReachesImportedType(parameter.ClassConstraint, constraint) {
                 return true
             }
-            let unwrappedClass = if parameter.ClassConstraint is NullableTypeSymbol nullableClass {
-                nullableClass.UnderlyingType
+            let unwrappedClass = if parameter.ClassConstraint is {} cc && cc.TryGetStatedNullableUnderlying(
+                out var nullableClassUnderlying
+            ) {
+                nullableClassUnderlying
             } else {
                 parameter.ClassConstraint
             }
@@ -5613,8 +5616,10 @@ internal shared class ClrOverloadResolution {
             }
             // A same-compilation class bound: its own interface list and
             // imported base chain answer this.
-            let unwrappedClass = if parameter.ClassConstraint is NullableTypeSymbol nullableClass {
-                nullableClass.UnderlyingType
+            let unwrappedClass = if parameter.ClassConstraint is {} cc && cc.TryGetStatedNullableUnderlying(
+                out var nullableClassUnderlying
+            ) {
+                nullableClassUnderlying
             } else {
                 parameter.ClassConstraint
             }
@@ -9078,9 +9083,10 @@ internal shared class ClrOverloadResolution {
                 return false
             }
             let special = attrs & GenericParameterAttributes.SpecialConstraintMask
-            let unwrappedArgSymbol = if argSymbol is NullableTypeSymbol nullableArg &&
-                !NullableLifting.IsAnyValueTypeNullable(nullableArg) {
-                nullableArg.UnderlyingType
+            let unwrappedArgSymbol = if argSymbol != nil && argSymbol.TryGetReferenceNullableUnderlying(
+                out var refNullableArg
+            ) {
+                refNullableArg
             } else {
                 argSymbol
             }
@@ -9170,9 +9176,10 @@ internal shared class ClrOverloadResolution {
                         }
                     } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
                 } else if !argIsValueType && !argIsUserValueType {
-                    let unwrappedArgSymbol = if argSymbol is NullableTypeSymbol nullableArg &&
-                        !NullableLifting.IsAnyValueTypeNullable(nullableArg) {
-                        nullableArg.UnderlyingType
+                    let unwrappedArgSymbol = if argSymbol != nil && argSymbol.TryGetReferenceNullableUnderlying(
+                        out var refNullableArg
+                    ) {
+                        refNullableArg
                     } else {
                         argSymbol
                     }
@@ -9322,7 +9329,7 @@ internal shared class ClrOverloadResolution {
                             (argSymbol != nil || !arg.IsGenericType) &&
                             !hasMissingMentionedArgSymbol
                     ) ||
-                        annotatedCandidate is NullableTypeSymbol ||
+                        annotatedCandidate.IsStatedNullable ||
                         annotatedCandidate is TypeParameterSymbol
                 ) &&
                     !SatisfiesAnnotatedClrTypeConstraint(
@@ -9772,8 +9779,8 @@ internal shared class ClrOverloadResolution {
         }
         let ownerFullName = param.DeclaringType?.FullName
         if ownerFullName == "System.Collections.Generic.Dictionary`2" {
-            return if argSymbol is NullableTypeSymbol nullable {
-                !NullableLifting.IsAnyValueTypeNullable(nullable)
+            return if argSymbol.IsStatedNullable {
+                !argSymbol.IsValueTypeNullable
             } else if argSymbol is TypeParameterSymbol tp {
                 !tp.HasNullableReferenceTypeConstraint
             } else {
@@ -9929,7 +9936,7 @@ internal shared class ClrOverloadResolution {
                 uint8(0)
             }
             if rawConstraint.IsGenericParameter &&
-                candidate is NullableTypeSymbol &&
+                candidate.IsStatedNullable &&
                 rowRootFlag != NullableFlagsBuilder.Annotated {
                 let boundIndex = IndexOfGenericParameter(typeParams, rawConstraint)
                 let boundSymbol = if boundIndex >= 0 &&
@@ -9961,7 +9968,7 @@ internal shared class ClrOverloadResolution {
             if annotatedConstraint == nil {
                 return true
             }
-            if candidate is NullableTypeSymbol &&
+            if candidate.IsStatedNullable &&
                 annotatedConstraint.ReferenceNullability == ReferenceNullabilityKind.NotNull {
                 return false
             }
@@ -10699,9 +10706,9 @@ internal shared class ClrOverloadResolution {
                         // A nullable slot `U?` matching `T?` does not uniquely determine whether `U` is `T` or `T?` (e.g. `IPair<U?, U>`).
                         if !annSlots.IsDefaultOrEmpty &&
                             k < annSlots.Length &&
-                            annSlots[k] is NullableTypeSymbol &&
-                            boundSym is NullableTypeSymbol refBound &&
-                            !NullableLifting.IsAnyValueTypeNullable(refBound) {
+                            annSlots[k].IsStatedNullable &&
+                            boundSym.IsStatedNullable &&
+                            !NullableLifting.IsAnyValueTypeNullable(boundSym) {
                             continue
                         }
                         let boundClr = NullableLifting.GetEffectiveClrType(boundSym) ??
@@ -10957,8 +10964,8 @@ internal shared class ClrOverloadResolution {
             return true
         }
         if argSymbol != nil {
-            let stripped = PlatformTypeSymbol.StripTopLevel(argSymbol)
-            if stripped is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
+            let stripped = argSymbol.StripTopLevelPlatform()
+            if stripped.TryGetReferenceNullableUnderlying(out _) {
                 let metadataRows = ClrSignatureMetadata.Constraints(param)
                 if uint32(constraintIndex) < uint32(metadataRows.Length) &&
                     !metadataRows[constraintIndex].Flags.IsDefaultOrEmpty &&
@@ -11031,12 +11038,17 @@ internal shared class ClrOverloadResolution {
                 isSzArray = true
                 metaArr.ElementType
             }
-            case annotatedArr is NullabilityAnnotatedTypeSymbol{ClrType: {IsSZArray: true} annotatedSz}: {
-                isSzArray = true
-                annotatedArr.GetTypeArgumentSymbolForClrType(annotatedSz.GetElementType())
-            }
             case seq is SequenceTypeSymbol: seq.ElementType
             case asyncSeq is AsyncSequenceTypeSymbol: asyncSeq.ElementType
+            case _ when unwrapped != nil &&
+                unwrapped.ClrType is {IsSZArray: true} annotatedSz &&
+                unwrapped.TryGetAnnotatedTypeArgumentForClrType(
+                annotatedSz.GetElementType()!!,
+                out var annotatedElem
+            ): {
+                isSzArray = true
+                annotatedElem
+            }
             case _ when unwrapped?.ClrType is {IsSZArray: true} clrSz && clrSz.GetElementType() is {} elemClr: {
                 isSzArray = true
                 TypeSymbol.FromClrTypeWithoutNullability(elemClr, NullabilityFreeReason.TypeStructure)
@@ -11224,8 +11236,8 @@ internal shared class ClrOverloadResolution {
 
     private func IsKnownValueTypeForVariance(sym TypeSymbol) bool {
         let stripped = PlatformTypeSymbol.StripTopLevel(sym)
-        if stripped is NullableTypeSymbol nts {
-            return NullableLifting.IsAnyValueTypeNullable(nts)
+        if stripped.IsStatedNullable {
+            return NullableLifting.IsAnyValueTypeNullable(stripped)
         }
         if stripped is TypeParameterSymbol tp {
             return TypeParameterHasValueTypeConstraint(tp)
@@ -11356,8 +11368,10 @@ internal shared class ClrOverloadResolution {
                     case slice is SliceTypeSymbol: slice.ElementType
                     case arr is ArrayTypeSymbol: arr.ElementType
                     case metaArr is MetadataArrayTypeSymbol{IsVector: true}: metaArr.ElementType
-                    case annotatedArr is NullabilityAnnotatedTypeSymbol{ClrType: {IsSZArray: true} szClr}:
-                    annotatedArr.GetTypeArgumentSymbolForClrType(szClr.GetElementType())
+                    case _ when unwrapped != nil &&
+                        unwrapped.HasNullabilityAnnotation &&
+                        unwrapped.ClrType is {IsSZArray: true} &&
+                        unwrapped.GetElementPositions() is [var annotatedSzElem]: annotatedSzElem
                     case _ when unwrapped?.ClrType is {IsSZArray: true} clrSz && clrSz.GetElementType() is {} eClr:
                     TypeSymbol.FromClrTypeWithoutNullability(eClr, NullabilityFreeReason.TypeStructure)
                     default: default(TypeSymbol?)
@@ -11421,9 +11435,8 @@ internal shared class ClrOverloadResolution {
                     return !GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(tpNull) &&
                         !TypeParameterHasValueTypeConstraint(tpNull)
                 }
-                let actualUnderlying TypeSymbol? = if actualBare is NullableTypeSymbol vNts &&
-                    NullableLifting.IsAnyValueTypeNullable(vNts) {
-                    vNts.UnderlyingType
+                let actualUnderlying TypeSymbol? = if actualBare.TryGetValueNullableUnderlying(out var vUnderlying) {
+                    vUnderlying
                 } else if actualBare.ClrType is {} vClr && NullableLifting.IsValueTypeNullableClr(vClr) {
                     TypeSymbol.FromClrTypeWithoutNullability(
                         vClr.GetGenericArguments()[0],
@@ -11439,11 +11452,9 @@ internal shared class ClrOverloadResolution {
                 if expectedInner.IsGenericParameter {
                     return true
                 }
-                let expectedInnerSym TypeSymbol? = if expectedAnnotatedSym != nil && PlatformTypeSymbol.StripTopLevel(
-                    expectedAnnotatedSym
-                ) is NullableTypeSymbol expNts &&
-                    NullableLifting.IsAnyValueTypeNullable(expNts) {
-                    expNts.UnderlyingType
+                let expectedInnerSym TypeSymbol? = if expectedAnnotatedSym != nil &&
+                    expectedAnnotatedSym.StripTopLevelPlatform().TryGetValueNullableUnderlying(out var expUnderlying) {
+                    expUnderlying
                 } else {
                     default(TypeSymbol?)
                 }
@@ -11834,16 +11845,8 @@ internal shared class ClrOverloadResolution {
         yield unwrapped
     }
 
-    private func UnwrapNullableAndPlatformForProjection(symbol TypeSymbol?) TypeSymbol? {
-        if symbol == nil {
-            return nil
-        }
-        let stripped = PlatformTypeSymbol.StripTopLevel(symbol)
-        if stripped is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-            return PlatformTypeSymbol.StripTopLevel(nullable.UnderlyingType)
-        }
-        return stripped
-    }
+    private func UnwrapNullableAndPlatformForProjection(symbol TypeSymbol?) TypeSymbol? ->
+    symbol?.StripTopLevelReferenceNullability()
 
     private func EnumerateInterfaceClrRoots(userInterface InterfaceSymbol?) sequence[TypeSymbol] {
         if userInterface == nil {

@@ -161,15 +161,15 @@ internal shared class StructLayoutBinder {
     private func IsMisalignedReference(offset int32) bool -> offset % nint.Size != 0
 
     private func IsReferenceFieldType(type TypeSymbol) bool {
-        if type is NullableTypeSymbol nullable {
-            return IsReferenceFieldType(nullable.UnderlyingType)
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return IsReferenceFieldType(nullableUnderlying)
         }
         return type == TypeSymbol.Object || Binder.IsReferenceTypeForConstraint(type)
     }
 
     private func TryGetStorageSize(type TypeSymbol, out size int32) bool {
         size = 0
-        if type is NullableTypeSymbol {
+        if type.IsStatedNullable {
             return TryGetClrStorageSize(NullableTypeSymbol.GetEffectiveClrType(type), out size)
         }
         if type is EnumSymbol enumType {

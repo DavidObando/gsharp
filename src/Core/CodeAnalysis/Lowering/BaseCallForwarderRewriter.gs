@@ -859,12 +859,14 @@ shared class BaseCallForwarderRewriter {
                     // forwarder class does not have.
                     clone.TypeParameterBound = tp.TypeParameterBound
                     if tp.TypeParameterBound is {} bound && substitution.TryGetValue(bound, out var mappedBound) {
-                        let unwrappedMappedBound = if mappedBound is NullableTypeSymbol nullableMapped {
-                            nullableMapped.UnderlyingType
+                        let unwrappedMappedBound = if mappedBound.TryGetStatedNullableUnderlying(
+                            out var nullableMapped
+                        ) {
+                            nullableMapped
                         } else {
                             mappedBound
                         }
-                        let isNullableBound = clone.HasNullableClassBound || mappedBound is NullableTypeSymbol
+                        let isNullableBound = clone.HasNullableClassBound || mappedBound.IsStatedNullable
                         if unwrappedMappedBound is TypeParameterSymbol mappedTp {
                             clone.TypeParameterBound = mappedTp
                             clone.HasNullableClassBound = isNullableBound
@@ -878,8 +880,7 @@ shared class BaseCallForwarderRewriter {
                                 }
                             } else if unwrappedMappedBound.ClrType is {IsInterface: true} {
                                 if clone.ClrInterfaceConstraint == nil {
-                                    clone.ClrInterfaceConstraint = if isNullableBound &&
-                                        !(mappedBound is NullableTypeSymbol) {
+                                    clone.ClrInterfaceConstraint = if isNullableBound && !mappedBound.IsStatedNullable {
                                         NullableTypeSymbol.Get(mappedBound)
                                     } else {
                                         mappedBound
@@ -889,7 +890,7 @@ shared class BaseCallForwarderRewriter {
                             } else if clone.ClassConstraint == nil {
                                 clone.ClassConstraint = if unwrappedMappedBound is StructSymbol {
                                     unwrappedMappedBound
-                                } else if isNullableBound && !(mappedBound is NullableTypeSymbol) {
+                                } else if isNullableBound && !mappedBound.IsStatedNullable {
                                     NullableTypeSymbol.Get(mappedBound)
                                 } else {
                                     mappedBound

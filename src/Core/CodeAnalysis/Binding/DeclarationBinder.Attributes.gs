@@ -49,6 +49,19 @@ internal partial class DeclarationBinder {
     /// Silent when the attribute is absent.
     /// @param function The member to validate.
     private func ValidateUnscopedRefPlacement(function FunctionSymbol) {
+        if function.OverriddenMethod is {} overriddenMethod {
+            ValidateUnscopedRefParameterContracts(
+                function,
+                overriddenMethod,
+                "overridden member '${overriddenMethod.Name}'"
+            )
+        } else if function.ExternalOverriddenMethod is {} externalOverriddenMethod {
+            ValidateUnscopedRefParameterContracts(
+                function,
+                externalOverriddenMethod,
+                "overridden member '${externalOverriddenMethod.DeclaringType?.Name}.${externalOverriddenMethod.Name}'"
+            )
+        }
         let annotation BoundAttribute? = FindUnscopedRefAttribute(function.Attributes)
         if annotation == nil {
             return
@@ -83,6 +96,20 @@ internal partial class DeclarationBinder {
     /// @param property The property or indexer to validate.
     /// @param owner The declaring type.
     private func ValidateUnscopedRefPlacement(property PropertySymbol, owner TypeSymbol?) {
+        if property.OverriddenProperty is {} overriddenProperty {
+            ValidateUnscopedRefParameterContracts(
+                property.Parameters,
+                overriddenProperty.Parameters,
+                "overridden property '${overriddenProperty.Name}'"
+            )
+        } else if property.ExternalOverriddenGetter != nil || property.ExternalOverriddenSetter != nil {
+            ValidateUnscopedRefParameterContracts(
+                property.Parameters,
+                property.ExternalOverriddenGetter ?? property.ExternalOverriddenSetter,
+                "overridden property '${property.ExternalOverrideContainingType?.Name}.${property.Name}'",
+                excludeTrailingValueParameter: property.ExternalOverriddenGetter == nil
+            )
+        }
         let annotation BoundAttribute? = FindUnscopedRefAttribute(property.Attributes)
         if annotation == nil {
             return
@@ -177,6 +204,7 @@ internal partial class DeclarationBinder {
         typeParameterMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil,
         enforceInterfaceContract bool = false
     ) {
+        ValidateUnscopedRefParameterContracts(implementation.Parameters, slot.Parameters, slotDescription)
         let annotation = FindUnscopedRefAttribute(implementation.Attributes)
         ValidateUnscopedRefAccessorContract(
             annotation,
@@ -208,6 +236,12 @@ internal partial class DeclarationBinder {
         slotDescription string,
         enforceInterfaceContract bool = false
     ) {
+        ValidateUnscopedRefParameterContracts(
+            implementation.Parameters,
+            slotGetter ?? slotSetter,
+            slotDescription,
+            excludeTrailingValueParameter: slotGetter == nil
+        )
         let annotation = FindUnscopedRefAttribute(implementation.Attributes)
         ValidateUnscopedRefAccessorContract(
             annotation,
@@ -227,6 +261,119 @@ internal partial class DeclarationBinder {
             slotDescription + " setter",
             enforceInterfaceContract
         )
+    }
+
+    private func ValidateUnscopedRefParameterContracts(
+        implementation FunctionSymbol,
+        slot FunctionSymbol,
+        slotDescription string
+    ) {
+        let implOffset = if implementation.ExplicitReceiverParameter != nil {
+            1
+        } else {
+            0
+        }
+        let slotOffset = if slot.ExplicitReceiverParameter != nil {
+            1
+        } else {
+            0
+        }
+        ValidateUnscopedRefParameterContracts(
+            implementation.Parameters,
+            slot.Parameters,
+            slotDescription,
+            implOffset,
+            slotOffset
+        )
+    }
+
+    private func ValidateUnscopedRefParameterContracts(
+        implementation FunctionSymbol,
+        slot MethodInfo?,
+        slotDescription string
+    ) {
+        let implOffset = if implementation.ExplicitReceiverParameter != nil {
+            1
+        } else {
+            0
+        }
+        ValidateUnscopedRefParameterContracts(
+            implementation.Parameters,
+            slot,
+            slotDescription,
+            implOffset,
+            excludeTrailingValueParameter: false
+        )
+    }
+
+    private func ValidateUnscopedRefParameterContracts(
+        implementationParameters ImmutableArray[ParameterSymbol],
+        slotParameters ImmutableArray[ParameterSymbol],
+        slotDescription string,
+        implementationParamOffset int32 = 0,
+        slotParamOffset int32 = 0
+    ) {
+        if implementationParameters.IsDefaultOrEmpty || slotParameters.IsDefaultOrEmpty {
+            return
+        }
+        let implCount = implementationParameters.Length - implementationParamOffset
+        let slotCount = slotParameters.Length - slotParamOffset
+        let count = if implCount < slotCount {
+            implCount
+        } else {
+            slotCount
+        }
+        for var i = 0; i < count; i++ {
+            let implParam = implementationParameters[i + implementationParamOffset]
+            let slotParam = slotParameters[i + slotParamOffset]
+            if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr &&
+                !slotParam.HasUnscopedRef &&
+                slotParam.UsesUpdatedEscapeRules &&
+                reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
+                Diagnostics.ReportUnscopedRefInvalidTarget(
+                    paramAttr.Syntax.Location,
+                    "cannot be applied because $slotDescription parameter '${slotParam.Name}' does not have @UnscopedRef"
+                )
+            }
+        }
+    }
+
+    private func ValidateUnscopedRefParameterContracts(
+        implementationParameters ImmutableArray[ParameterSymbol],
+        slotMethod MethodInfo?,
+        slotDescription string,
+        implementationParamOffset int32 = 0,
+        excludeTrailingValueParameter bool = false
+    ) {
+        if implementationParameters.IsDefaultOrEmpty || slotMethod == nil {
+            return
+        }
+        let slotParameters = slotMethod.GetParameters()
+        let slotCount = if excludeTrailingValueParameter && slotParameters.Length > 0 {
+            slotParameters.Length - 1
+        } else {
+            slotParameters.Length
+        }
+        let implCount = implementationParameters.Length - implementationParamOffset
+        let count = if implCount < slotCount {
+            implCount
+        } else {
+            slotCount
+        }
+        for var i = 0; i < count; i++ {
+            let implParam = implementationParameters[i + implementationParamOffset]
+            let slotParam = slotParameters[i]
+            if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr && RefCapabilities.UsesUpdatedEscapeRules(
+                slotParam
+            ) &&
+                !RefCapabilities.HasUnscopedRef(slotParam) && reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
+                let slotParamName = slotParam.Name ?? "arg$i"
+                Diagnostics.ReportUnscopedRefInvalidTarget(
+                    paramAttr.Syntax.Location,
+                    "cannot be applied because $slotDescription parameter '$slotParamName' does not have @UnscopedRef"
+                )
+            }
+        }
     }
 
     private func ValidateUnscopedRefAccessorContract(
@@ -1356,7 +1503,7 @@ internal partial class DeclarationBinder {
             for var i = 0; i < positional.Length && i < parameters.Length; i++ {
                 if positional[i].Value == nil && positional[i].Type == TypeSymbol.Null {
                     let paramType TypeSymbol? = parameters[i].Type
-                    if paramType != nil && !(paramType is NullableTypeSymbol) {
+                    if paramType != nil && !paramType.IsStatedNullable {
                         // Get the source location of the nil literal in the argument list.
                         let argLocation = if i < argExpressions.Count {
                             argExpressions[i].Location
@@ -1813,12 +1960,10 @@ internal partial class DeclarationBinder {
         // is accepted as an attribute argument only when its static type is one of
         // those serialisable shapes.
         private func IsSerialisableAttributeConstant(type TypeSymbol) bool {
-            let unwrapped = if type is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(
-                nullable
-            ) {
-                nullable.UnderlyingType
-            } else if type is PlatformTypeSymbol platform {
-                platform.UnderlyingType
+            let unwrapped = if type.TryGetReferenceNullableUnderlying(out var refNullableUnderlying) {
+                refNullableUnderlying
+            } else if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                platformUnderlying
             } else {
                 type
             }
@@ -1859,32 +2004,29 @@ internal partial class DeclarationBinder {
         /// (cref:ArrayTypeSymbol)); `null` for a scalar
         /// type or a multi-dimensional (cref:RectangularArrayTypeSymbol)
         /// (ECMA-335 II.23.3 permits only a 1-D array as an attribute argument).
-        private func GetOneDimensionalArrayElementType(type TypeSymbol?) TypeSymbol? -> switch type {
-            case nullable is NullableTypeSymbol when !NullableLifting.IsAnyValueTypeNullable(nullable):
-            GetOneDimensionalArrayElementType(nullable.UnderlyingType)
-            case platform is PlatformTypeSymbol: GetOneDimensionalArrayElementType(platform.UnderlyingType)
-            case slice is SliceTypeSymbol: slice.ElementType
-            case array is ArrayTypeSymbol: array.ElementType
-            default: default(TypeSymbol?)
+        private func GetOneDimensionalArrayElementType(type TypeSymbol?) TypeSymbol? {
+            if type == nil {
+                return nil
+            }
+            if type.TryGetReferenceNullableUnderlying(out var refNullableUnderlying) {
+                return GetOneDimensionalArrayElementType(refNullableUnderlying)
+            }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                return GetOneDimensionalArrayElementType(platformUnderlying)
+            }
+            return switch type {
+                case slice is SliceTypeSymbol: slice.ElementType
+                case array is ArrayTypeSymbol: array.ElementType
+                default: default(TypeSymbol?)
+            }
         }
 
         private func IsScalarAttributeParameterType(type TypeSymbol?) bool {
-            var current = type
-            while true {
-                if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                    continue
-                }
-                if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    current = nullable.UnderlyingType
-                    continue
-                }
-                break
-            }
+            let current = type?.StripTopLevelReferenceNullability()
             // Issue #5771: a nullable value type `T?` (`NullableTypeSymbol` over a value type)
             // carries its underlying `ClrType` on `TypeSymbol.ClrType`, but its runtime type is
             // `System.Nullable<T>`, which ECMA-335 II.23.3 cannot encode in a custom-attribute blob.
-            if current == nil || current is NullableTypeSymbol {
+            if current == nil || current.IsStatedNullable {
                 return false
             }
             if IsEnumLikeType(current) {
@@ -2046,28 +2188,14 @@ internal partial class DeclarationBinder {
         ) ||
             !TypeSymbol.ContainsTypeParameter(type)
 
-        private func UnwrapAttributeConversionType(type TypeSymbol?) TypeSymbol? {
-            var current = type
-            while true {
-                if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                    continue
-                }
-                if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    current = nullable.UnderlyingType
-                    continue
-                }
-                return current
-            }
-        }
+        private func UnwrapAttributeConversionType(type TypeSymbol?) TypeSymbol? ->
+        type?.StripTopLevelReferenceNullability()
 
         private func ShouldPreserveBoxedAttributeElementType(value object?, type TypeSymbol) bool {
-            let unwrapped = if type is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(
-                nullable
-            ) {
-                nullable.UnderlyingType
-            } else if type is PlatformTypeSymbol platform {
-                platform.UnderlyingType
+            let unwrapped = if type.TryGetReferenceNullableUnderlying(out var refNullableUnderlying) {
+                refNullableUnderlying
+            } else if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                platformUnderlying
             } else {
                 type
             }

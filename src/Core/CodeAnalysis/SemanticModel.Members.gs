@@ -1133,7 +1133,7 @@ partial class SemanticModel {
             return MemberLookup.InferSymbolicMethodTypeArguments(openAccessor, probe.MoveToImmutable())
         }
         var inferred = Probe(receiver)
-        if receiver is NullableTypeSymbol && (inferred.Length == 0 || inferred.Any((t TypeSymbol?) -> t == nil)) {
+        if receiver.IsStatedNullable && (inferred.Length == 0 || inferred.Any((t TypeSymbol?) -> t == nil)) {
             let unwrappedInferred = Probe(UnwrapNullability(receiver))
             if unwrappedInferred.Length > 0 && unwrappedInferred.All((t TypeSymbol?) -> t != nil) {
                 inferred = unwrappedInferred
@@ -1537,33 +1537,9 @@ partial class SemanticModel {
     }
 
     /// Unwraps platform and reference-type nullability while keeping value-type `T?` (`Nullable<T>`) intact (#6335).
-    private func UnwrapReferenceNullability(type TypeSymbol) TypeSymbol {
-        var current = type
-        for var depth = 0; depth < 8; depth++ {
-            if current is PlatformTypeSymbol platform {
-                current = platform.UnderlyingType
-            } else if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                current = nullable.UnderlyingType
-            } else {
-                break
-            }
-        }
-        return current
-    }
+    private func UnwrapReferenceNullability(type TypeSymbol) TypeSymbol -> type.StripTopLevelReferenceNullability()
 
-    private func UnwrapNullability(type TypeSymbol) TypeSymbol {
-        var current = type
-        for var depth = 0; depth < 8; depth++ {
-            if current is NullableTypeSymbol nullable {
-                current = nullable.UnderlyingType
-            } else if current is PlatformTypeSymbol platform {
-                current = platform.UnderlyingType
-            } else {
-                break
-            }
-        }
-        return current
-    }
+    private func UnwrapNullability(type TypeSymbol) TypeSymbol -> type.UnwrapAnyNullability()
 
     private func AddTupleMembers(tuple TupleTypeSymbol, name string?, result ImmutableArray[Symbol].Builder) {
         for var i = 0; i < tuple.Arity; i++ {

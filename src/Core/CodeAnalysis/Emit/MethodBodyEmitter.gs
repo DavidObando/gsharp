@@ -754,10 +754,9 @@ internal partial class MethodBodyEmitter {
     // non-null branch re-reads the original capture/local, not this probe).
     private func EmitConditionalGotoProbe(conditional BoundExpression) {
         this.EmitExpression(conditional)
-        if conditional.Type is NullableTypeSymbol nullable &&
-            (NullableLifting.IsValueTypeNullable(nullable) || NullableLifting.IsUserValueTypeNullable(nullable)) {
+        if conditional.Type.IsValueTypeNullable {
             this.il.OpCode(ILOpCode.Box)
-            this.il.Token(this.outer.memberRefs.GetElementTypeToken(nullable))
+            this.il.Token(this.outer.memberRefs.GetElementTypeToken(conditional.Type))
         }
     }
 
@@ -919,12 +918,8 @@ internal partial class MethodBodyEmitter {
             // imported target (e.g. the `IEqualityComparer<T>?` constructor
             // parameter surfaced through the MetadataLoadContext) matches the
             // same arms its bare shape would.
-            while a is NullabilityAnnotatedTypeSymbol aAnnotated {
-                a = aAnnotated.BaseType
-            }
-            while b is NullabilityAnnotatedTypeSymbol bAnnotated {
-                b = bAnnotated.BaseType
-            }
+            a = a?.StripNullabilityAnnotation()
+            b = b?.StripNullabilityAnnotation()
             if a == b {
                 return true
             }

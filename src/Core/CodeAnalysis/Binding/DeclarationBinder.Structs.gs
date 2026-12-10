@@ -2069,8 +2069,8 @@ internal partial class DeclarationBinder {
                         let methodAttributes = BindFunctionAttributes(methodSyntax, returnType, "a method declaration")
                         methodSymbol.SetAttributes(methodAttributes)
                         ValidateInlineDataNilArguments(methodAttributes, methodSymbol.Parameters)
-                        ValidateUnscopedRefPlacement(methodSymbol)
                     }
+                    ValidateUnscopedRefPlacement(methodSymbol)
                     // Issue #4370: the CLR represents every P/Invoke as a
                     // static method, so `@DllImport` / `@LibraryImport` on an
                     // instance method is rejected with GS0326 (pointing at the
@@ -2781,10 +2781,11 @@ internal partial class DeclarationBinder {
                             AttributeTargets.Property
                         )
                     )
-                    // ADR-0184: runs AFTER the accessor symbols are built above,
-                    // which is what lets it push @UnscopedRef down onto them.
-                    ValidateUnscopedRefPlacement(propertySymbol, structSymbol)
                 }
+                // ADR-0184: runs AFTER the accessor symbols are built above,
+                // which is what lets it push @UnscopedRef down onto them and
+                // validate parameter @UnscopedRef override contracts.
+                ValidateUnscopedRefPlacement(propertySymbol, structSymbol)
                 if replacesPositionalProperty {
                     propertiesBuilder[positionalPropertyIndex] = propertySymbol
                     positionalPropertyIndices.Remove(propName)
@@ -3075,7 +3076,7 @@ internal partial class DeclarationBinder {
     private func IsLiteralInitializerSyntax(initializer ExpressionSyntax, fieldType TypeSymbol) bool ->
     TryInferLiteralInitializerType(initializer) != nil &&
         IsBuiltInLiteralTarget(fieldType) ||
-        (IsParenthesizedNilLiteral(initializer) && (fieldType is NullableTypeSymbol || !fieldType.IsValueType))
+        (IsParenthesizedNilLiteral(initializer) && (fieldType.IsStatedNullable || !fieldType.IsValueType))
 
     private func IsParenthesizedNilLiteral(initializer ExpressionSyntax) bool {
         var current = initializer
@@ -3161,8 +3162,8 @@ internal partial class DeclarationBinder {
 
     /// Issue #5520: a built-in type, or `T?` of one, that a literal initializes without a user-defined conversion.
     private func IsBuiltInLiteralTarget(fieldType TypeSymbol) bool {
-        let target = if fieldType is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let target = if fieldType.TryGetStatedNullableUnderlying(out var underlying) {
+            underlying
         } else {
             fieldType
         }

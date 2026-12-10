@@ -82,6 +82,7 @@ internal class SignatureEncoder {
         }
     }
 
+    @NullabilityRepresentation("Encodes CLR metadata signatures from nullable and platform wrappers")
     internal func EncodeTypeSymbol(encoder SignatureTypeEncoder, type TypeSymbol?) {
         // ADR-0122 / issue #1014: an *unmanaged* pointer type (PointerTypeSymbol
         // → CLR ELEMENT_TYPE_PTR) is encoded by emitting the `*` element-type
@@ -906,14 +907,20 @@ internal class SignatureEncoder {
     }
 
     private func ResolveEffectiveDelegateArgClrType(type TypeSymbol?) Type? {
+        if type == nil {
+            return default(Type?)
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return this.ResolveNullableDelegateArgClrType(type, nullableUnderlying)
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return this.ResolveEffectiveDelegateArgClrType(platformUnderlying)
+        }
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return this.ResolveEffectiveDelegateArgClrType(annotatedBase)
+        }
         return switch type {
-            case nil: default(Type?)
             case imported is ImportedTypeSymbol: this.ResolveImportedDelegateArgClrType(imported)
-            case nullable is NullableTypeSymbol: this.ResolveNullableDelegateArgClrType(nullable)
-            case platform is PlatformTypeSymbol: this.ResolveEffectiveDelegateArgClrType(platform.UnderlyingType)
-            case annotated is NullabilityAnnotatedTypeSymbol: this.ResolveEffectiveDelegateArgClrType(
-                annotated.BaseType
-            )
             case slice is SliceTypeSymbol: this.ResolveEffectiveDelegateArgClrType(slice.ElementType)?.MakeArrayType()
             case array is ArrayTypeSymbol: this.ResolveEffectiveDelegateArgClrType(array.ElementType)?.MakeArrayType()
             case rectangular is RectangularArrayTypeSymbol: this.ResolveEffectiveDelegateArgClrType(
@@ -962,8 +969,7 @@ internal class SignatureEncoder {
         return imported.ReifyClosedClrType()
     }
 
-    private func ResolveNullableDelegateArgClrType(nullable NullableTypeSymbol) Type? {
-        let underlying = nullable.UnderlyingType
+    private func ResolveNullableDelegateArgClrType(nullable TypeSymbol, underlying TypeSymbol) Type? {
         if !underlying.IsValueType {
             return this.ResolveEffectiveDelegateArgClrType(underlying)
         }

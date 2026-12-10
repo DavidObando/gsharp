@@ -19,11 +19,10 @@ class BoundRelationalPattern : BoundPattern {
         Value = value
         // Issue #5681: the emitter reads `HasValue` through an address, so a value-type `T?` operand needs a local.
         // The emitter evaluates a value that is not a literal before the `HasValue` test, as the lifted operator does.
-        if type is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) {
+        if type.TryGetValueNullableUnderlying(out var underlying) {
             InputVariable = LocalVariableSymbol("<relational-pattern-input>", isReadOnly: true, type)
             // A non-returning value (`never`) has nothing to store.
-            if value.Type != TypeSymbol.Never &&
-                (value.Type != nullable.UnderlyingType || value !is BoundLiteralExpression) {
+            if value.Type != TypeSymbol.Never && (value.Type != underlying || value !is BoundLiteralExpression) {
                 ValueVariable = LocalVariableSymbol("<relational-pattern-value>", isReadOnly: true, value.Type)
             }
         }

@@ -57,7 +57,7 @@ internal class NullConditionalAccessCodeFixProvider : GSharpCodeFixProvider {
         let receiverType = model.GetReceiverTypeInfo(accessor.LeftPart, context.CancellationToken).Type ??
             model.GetTypeInfo(accessor.LeftPart, context.CancellationToken).Type
         let nullable = if receiverType != nil {
-            receiverType is NullableTypeSymbol
+            receiverType.IsStatedNullable
         } else {
             NullabilitySyntax.ReceiverLooksNullable(context.Tree, accessor.LeftPart)
         }

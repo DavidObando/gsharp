@@ -3671,22 +3671,6 @@ partial class Binder {
                 uint32(imported.Type.GenericParameterPosition) < uint32(methodTypeParameters.Length) {
                 return methodTypeParameters[imported.Type.GenericParameterPosition]
             }
-            case nullable is NullableTypeSymbol {
-                return NullableTypeSymbol.Get(
-                    RemapImportedMethodTypeParameters(nullable.UnderlyingType, methodTypeParameters)
-                )
-            }
-            case platform is PlatformTypeSymbol {
-                return PlatformTypeSymbol.Get(
-                    RemapImportedMethodTypeParameters(platform.UnderlyingType, methodTypeParameters)
-                )
-            }
-            case annotated is NullabilityAnnotatedTypeSymbol {
-                return NullabilityAnnotatedTypeSymbol(
-                    RemapImportedMethodTypeParameters(annotated.BaseType, methodTypeParameters),
-                    annotated.NullableFlags
-                )
-            }
             case imported is ImportedTypeSymbol when imported.OpenDefinition != nil &&
                 !imported.TypeArguments.IsDefaultOrEmpty {
                 return ImportedTypeSymbol.GetConstructed(
@@ -3701,6 +3685,24 @@ partial class Binder {
                 )
             }
             default {
+                if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    return NullableTypeSymbol.Get(
+                        RemapImportedMethodTypeParameters(nullableUnderlying, methodTypeParameters)
+                    )
+                }
+                if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                    return PlatformTypeSymbol.Get(
+                        RemapImportedMethodTypeParameters(platformUnderlying, methodTypeParameters)
+                    )
+                }
+                if type.TryGetNullabilityAnnotationBase(out var annotatedBase) && type.TryGetAnnotatedNullableFlags(
+                    out var annotatedFlags
+                ) {
+                    return NullabilityAnnotatedTypeSymbol(
+                        RemapImportedMethodTypeParameters(annotatedBase, methodTypeParameters),
+                        annotatedFlags
+                    )
+                }
                 if TypeSymbol.TrySubstituteCompositeType(
                     type,
                     (nested TypeSymbol) -> RemapImportedMethodTypeParameters(nested, methodTypeParameters),
@@ -3795,7 +3797,7 @@ partial class Binder {
             )
             return false
         }
-        if sourceMemberType is NullableTypeSymbol {
+        if sourceMemberType.IsStatedNullable {
             Diagnostics.ReportStructuralAdaptation(
                 syntax.Location,
                 sourceMemberType.Name,
@@ -4172,16 +4174,14 @@ partial class Binder {
                 let asyncRet = ret
                 if asyncRet is SequenceTypeSymbol seq {
                     ret = AsyncSequenceTypeSymbol.Get(seq.ElementType)
-                } else if ret is PlatformTypeSymbol{UnderlyingType: SequenceTypeSymbol platformSeq} {
+                } else if ret.TryGetPlatformUnderlying(out var platformUnderlying) &&
+                    platformUnderlying is SequenceTypeSymbol platformSeq {
                     ret = PlatformTypeSymbol.Get(AsyncSequenceTypeSymbol.Get(platformSeq.ElementType))
-                } else {
-                    let nt = asyncRet as NullableTypeSymbol
-                    let innerSeq SequenceTypeSymbol? = nt?.UnderlyingType as SequenceTypeSymbol
-                    if innerSeq != nil {
-                        ret = NullableTypeSymbol.Get(AsyncSequenceTypeSymbol.Get(innerSeq.ElementType))
-                    } else if !IsAsyncIteratorReturnType(asyncRet) {
-                        ret = lambdas.WrapAsTask(asyncRet)
-                    }
+                } else if asyncRet.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+                    nullableUnderlying is SequenceTypeSymbol innerSeq {
+                    ret = NullableTypeSymbol.Get(AsyncSequenceTypeSymbol.Get(innerSeq.ElementType))
+                } else if !IsAsyncIteratorReturnType(asyncRet) {
+                    ret = lambdas.WrapAsTask(asyncRet)
                 }
             }
             // Issue #3501 A2: a parameter slot may carry the ADR-0060
@@ -5060,7 +5060,7 @@ partial class Binder {
             // `(chan int32)?` is a nullable channel, `([]T)?` equals `[]?T`. The
             // already-nullable guard makes redundant spellings like `(int32?)?`
             // collapse instead of double-wrapping.
-            if syntax.IsParenthesizedNullable && !(bound is NullableTypeSymbol) {
+            if syntax.IsParenthesizedNullable && bound?.IsStatedNullable != true {
                 bound = binderCtx.BindSourceNullable(bound!!, syntax.ParenthesizedQuestionToken!!.Location)
             }
             // ADR-0186 §9: inside an oblivious scope (`--nullability=oblivious`
@@ -6768,7 +6768,9 @@ partial class Binder {
             // caller-selected leaf surrogate as the bare enum. A caller that
             // erases Mode to object must therefore erase Mode? to object too;
             // only callers selecting the Int32 backing may use Nullable<Int32>.
-            if type is NullableTypeSymbol && type.UnderlyingType is EnumSymbol && !erasedArgument.IsValueType {
+            if type.TryGetStatedNullableUnderlying(out var nullableEnumUnderlying) &&
+                nullableEnumUnderlying is EnumSymbol &&
+                !erasedArgument.IsValueType {
                 return $scope.References!!.MapClrTypeToReferences(erasedArgument)!!
             }
             if (
@@ -6781,7 +6783,7 @@ partial class Binder {
                     type is SequenceTypeSymbol ||
                     type is AsyncSequenceTypeSymbol ||
                     type is ChannelTypeSymbol ||
-                    type is NullableTypeSymbol ||
+                    type.IsStatedNullable ||
                     type is ImportedTypeSymbol
             ) &&
                 MemberLookup.TryProjectErasedClrType(type, out var projected) {
@@ -6857,12 +6859,12 @@ partial class Binder {
         if bound is SequenceTypeSymbol seq {
             return AsyncSequenceTypeSymbol.Get(seq.ElementType)
         }
-        if bound is PlatformTypeSymbol{UnderlyingType: SequenceTypeSymbol platformSeq} {
+        if bound.TryGetPlatformUnderlying(out var platformUnderlying) &&
+            platformUnderlying is SequenceTypeSymbol platformSeq {
             return PlatformTypeSymbol.Get(AsyncSequenceTypeSymbol.Get(platformSeq.ElementType))
         }
-        let nt = bound as NullableTypeSymbol
-        let innerSeq SequenceTypeSymbol? = nt?.UnderlyingType as SequenceTypeSymbol
-        if innerSeq != nil {
+        if bound.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+            nullableUnderlying is SequenceTypeSymbol innerSeq {
             return NullableTypeSymbol.Get(AsyncSequenceTypeSymbol.Get(innerSeq.ElementType))
         }
         return bound
@@ -10902,7 +10904,7 @@ partial class Binder {
             if probe == nil {
                 return ImmutableArray[ImportedExtensionIndexer].Empty
             }
-            let liftedProbe = if receiverType is NullableTypeSymbol && NullableLifting.GetEffectiveClrType(
+            let liftedProbe = if receiverType.IsStatedNullable && NullableLifting.GetEffectiveClrType(
                 receiverType
             ) is {} liftedClr &&
                 (probe.ClrType == nil || !ClrTypeUtilities.AreSame(liftedClr, probe.ClrType)) {
@@ -10968,7 +10970,7 @@ partial class Binder {
             if probe == nil {
                 return ImmutableArray[ImportedExtensionProperty].Empty
             }
-            let liftedProbe = if receiverType is NullableTypeSymbol && NullableLifting.GetEffectiveClrType(
+            let liftedProbe = if receiverType.IsStatedNullable && NullableLifting.GetEffectiveClrType(
                 receiverType
             ) is {} liftedClr &&
                 (probe.ClrType == nil || !ClrTypeUtilities.AreSame(liftedClr, probe.ClrType)) {
@@ -11098,7 +11100,7 @@ partial class Binder {
             if probe == nil {
                 return ImmutableArray[MethodInfo].Empty
             }
-            let liftedProbe = if receiverType is NullableTypeSymbol && NullableLifting.GetEffectiveClrType(
+            let liftedProbe = if receiverType.IsStatedNullable && NullableLifting.GetEffectiveClrType(
                 receiverType
             ) is {} liftedClr &&
                 (probe.ClrType == nil || !ClrTypeUtilities.AreSame(liftedClr, probe.ClrType)) {
@@ -11131,21 +11133,7 @@ partial class Binder {
             return imported.ToImmutable()
         }
 
-        private func UnwrapReceiverNullability(type TypeSymbol) TypeSymbol {
-            var current = type
-            while true {
-                if current is NullableTypeSymbol nullable && !object.ReferenceEquals(nullable.UnderlyingType, current) {
-                    current = nullable.UnderlyingType
-                } else if current is PlatformTypeSymbol platform && !object.ReferenceEquals(
-                    platform.UnderlyingType,
-                    current
-                ) {
-                    current = platform.UnderlyingType
-                } else {
-                    return current
-                }
-            }
-        }
+        private func UnwrapReceiverNullability(type TypeSymbol) TypeSymbol -> type.UnwrapAnyNullability()
 
         // A receiver without a CLR shape of its own is probed through the shape a call projects it to (see
         // `ExpressionBinder.TryBindImportedExtensionCall`): its erased CLR type, and for a declared class whose
@@ -12422,7 +12410,7 @@ partial class Binder {
             let mapped = MapAdapterMethodType(rawType, typeParameters)
             let expectedFlags = NullableFlagsBuilder.Build(annotatedType)
             if mapped is TypeParameterSymbol {
-                return if (annotatedType is NullableTypeSymbol) ||
+                return if annotatedType.IsStatedNullable ||
                     (expectedFlags.Length > 0 && expectedFlags[0] == NullableFlagsBuilder.Annotated) {
                     cast[TypeSymbol](NullableTypeSymbol.Get(mapped))
                 } else {
@@ -12435,7 +12423,7 @@ partial class Binder {
             } else {
                 NullabilityAnnotatedTypeSymbol(mapped, expectedFlags)
             }
-            return if annotatedType is NullableTypeSymbol && !(withInnerFlags is NullableTypeSymbol) {
+            return if annotatedType.IsStatedNullable && !withInnerFlags.IsStatedNullable {
                 NullableTypeSymbol.Get(withInnerFlags)
             } else {
                 withInnerFlags
@@ -12861,22 +12849,20 @@ partial class Binder {
                         continue
                     }
                     let mapped = mappedConstraints[c]
+                    let mappedNullable = mapped.TryGetStatedNullableUnderlying(out var mappedNullableUnderlying)
                     if mapped is TypeParameterSymbol dependent {
                         target[i].TypeParameterBound = dependent
-                    } else if mapped is NullableTypeSymbol{UnderlyingType: TypeParameterSymbol nullableDependent} {
+                    } else if mappedNullable && mappedNullableUnderlying is TypeParameterSymbol nullableDependent {
                         target[i].TypeParameterBound = nullableDependent
                         target[i].HasNullableClassBound = true
                     } else if mapped is InterfaceSymbol userInterface {
                         target[i].InterfaceConstraint = userInterface
-                    } else if mapped is NullableTypeSymbol{UnderlyingType: InterfaceSymbol nullableUserInterface} {
+                    } else if mappedNullable && mappedNullableUnderlying is InterfaceSymbol nullableUserInterface {
                         target[i].InterfaceConstraint = nullableUserInterface
                         target[i].HasNullableInterfaceConstraint = true
                     } else if constraint.IsInterface ||
                         mapped.ClrType?.IsInterface == true ||
-                        (
-                        mapped is NullableTypeSymbol nullableClr &&
-                            nullableClr.UnderlyingType.ClrType?.IsInterface == true
-                    ) {
+                        (mappedNullable && mappedNullableUnderlying?.ClrType?.IsInterface == true) {
                         target[i].ClrInterfaceConstraint = mapped
                     } else {
                         target[i].ClassConstraint = mapped
@@ -15351,17 +15337,11 @@ partial class Binder {
                 InferImportedTypeArguments(importedParameterType, argumentType, substitution, boundKind)
                 return
             }
-            if parameterType is NullableTypeSymbol pn {
-                // Issue #1931: a `T?` parameter also accepts a non-nullable argument
-                // (every value is trivially convertible to its own nullable form,
-                // same as a plain `T`-typed parameter would). Without this, a
-                // generic method's only `T?` parameter never contributes to `T`
-                // inference and every call site needs an explicit `[T]` (GS0151),
-                // even though the equivalent non-nullable `T` parameter infers fine.
+            if parameterType.TryGetStatedNullableUnderlying(out var paramUnderlying) {
                 InferTypeArgumentsCore(
-                    pn.UnderlyingType,
-                    if argumentType is NullableTypeSymbol an {
-                        an.UnderlyingType
+                    paramUnderlying,
+                    if argumentType.TryGetStatedNullableUnderlying(out var argUnderlying) {
+                        argUnderlying
                     } else {
                         argumentType
                     },
@@ -15657,7 +15637,7 @@ partial class Binder {
                 var currentProjection = default(ImmutableArray[TypeSymbol])
                 var currentFound = false
                 var currentAgrees = true
-                if (current is ImportedTypeSymbol or NullabilityAnnotatedTypeSymbol) {
+                if current is ImportedTypeSymbol || current.HasNullabilityAnnotation {
                     currentAgrees = MemberLookup.TryMapUniqueConstructedTypeArgumentsThroughHierarchy(
                         current,
                         openDefinition,
@@ -16069,17 +16049,23 @@ partial class Binder {
                         // by T itself even when this call later substitutes a
                         // value type (issue #1471).
                         let originalArg = it.TypeArguments[i]
-                        let preserveErasedNullableTypeParameter = originalArg is NullableTypeSymbol{
-                            UnderlyingType: TypeParameterSymbol originalTypeParameter
-                        } &&
-                            !originalTypeParameter.HasValueTypeConstraint
+                        let originalNullableTp = if originalArg.TryGetStatedNullableUnderlying(
+                            out var originalArgUnderlying
+                        ) &&
+                            originalArgUnderlying is TypeParameterSymbol tp {
+                            tp
+                        } else {
+                            default(TypeParameterSymbol?)
+                        }
+                        let preserveErasedNullableTypeParameter = originalNullableTp != nil &&
+                            !originalNullableTp.HasValueTypeConstraint
                         let clr Type? = if preserveErasedNullableTypeParameter {
                             (
-                                if originalArg is NullableTypeSymbol{
-                                    UnderlyingType: TypeParameterSymbol nullableTypeParameter
-                                } &&
-                                    substitution.TryGetValue(nullableTypeParameter, out var actualType) &&
-                                    actualType is NullableTypeSymbol {
+                                if originalNullableTp != nil && substitution.TryGetValue(
+                                    originalNullableTp,
+                                    out var actualType
+                                ) &&
+                                    actualType.IsStatedNullable {
                                     NullableLifting.GetEffectiveClrType(substitutedArgs[i])
                                 } else {
                                     substitutedArgs[i].ClrType
@@ -16258,9 +16244,8 @@ partial class Binder {
             // `notnull` / `struct` / `new()` flag-style constraints.
             if tp.HasReferenceTypeConstraint {
                 let candidate = if tp.HasNullableReferenceTypeConstraint &&
-                    typeArgument is NullableTypeSymbol nullableArg &&
-                    !NullableLifting.IsAnyValueTypeNullable(nullableArg) {
-                    nullableArg.UnderlyingType
+                    typeArgument.TryGetReferenceNullableUnderlying(out var refNullableArg) {
+                    refNullableArg
                 } else {
                     typeArgument
                 }
@@ -16336,11 +16321,10 @@ partial class Binder {
                 !SatisfiesNotNullConstraint(typeArgument) {
                 return false
             }
-            if tp != nil &&
-                tp.HasNullableClassBound &&
-                typeArgument is NullableTypeSymbol nullableArg &&
-                !NullableLifting.IsAnyValueTypeNullable(nullableArg) {
-                typeArgument = nullableArg.UnderlyingType
+            if tp != nil && tp.HasNullableClassBound && typeArgument.TryGetReferenceNullableUnderlying(
+                out var refNullableArg
+            ) {
+                typeArgument = refNullableArg
             }
             if typeArgument == nil {
                 return true
@@ -16579,19 +16563,19 @@ partial class Binder {
                 return false
             }
             let strippedArgument = PlatformTypeSymbol.StripTopLevel(typeArgument)
-            if strippedArgument is NullableTypeSymbol &&
+            if strippedArgument.IsStatedNullable &&
                 classConstraint.ReferenceNullability == ReferenceNullabilityKind.NotNull {
                 return false
             }
-            let effectiveClassConstraint = if classConstraint is NullableTypeSymbol nullableClassConstraint {
-                nullableClassConstraint.UnderlyingType
+            let effectiveClassConstraint = if classConstraint.TryGetStatedNullableUnderlying(
+                out var classConstraintUnderlying
+            ) {
+                classConstraintUnderlying
             } else {
                 classConstraint
             }
-            if strippedArgument is NullableTypeSymbol nullableTypeArg && !NullableLifting.IsAnyValueTypeNullable(
-                nullableTypeArg
-            ) {
-                typeArgument = nullableTypeArg.UnderlyingType
+            if strippedArgument.TryGetReferenceNullableUnderlying(out var refTypeArg) {
+                typeArgument = refTypeArg
             }
             // Constraint propagation: follow both ordinary class constraints and
             // #4043's separate dependent-bound slot. Reference-identity tracking
@@ -16618,15 +16602,13 @@ partial class Binder {
                     }
                     typeArgument = next
                 }
-                if (typeArgument is NullableTypeSymbol || crossedNullable) &&
+                if (typeArgument?.IsStatedNullable == true || crossedNullable) &&
                     !argProvesNotNull &&
                     classConstraint.ReferenceNullability == ReferenceNullabilityKind.NotNull {
                     return false
                 }
-                if typeArgument is NullableTypeSymbol nullableBound && !NullableLifting.IsAnyValueTypeNullable(
-                    nullableBound
-                ) {
-                    typeArgument = nullableBound.UnderlyingType
+                if typeArgument?.TryGetReferenceNullableUnderlying(out var refBound) == true {
+                    typeArgument = refBound
                 }
             }
             if effectiveClassConstraint is StructSymbol classDef {
@@ -16792,15 +16774,15 @@ partial class Binder {
             if type == nil {
                 return false
             }
-            if type is NullableTypeSymbol {
+            if type.IsStatedNullable {
                 // T? is the nullable-annotated form of an underlying reference
                 // type; the constraint check fires on the *unannotated* T.
                 return false
             }
             // ADR-0186: `T!` is a reference type exactly when `T` is.
-            type = PlatformTypeSymbol.StripTopLevel(type)
-            if type is NullabilityAnnotatedTypeSymbol annotated {
-                return IsReferenceTypeForConstraint(annotated.BaseType)
+            type = type.StripTopLevelPlatform()
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                return IsReferenceTypeForConstraint(annotatedBase)
             }
             if type is TypeParameterSymbol tp {
                 // Direct `class` on `tp` itself, or a non-universal reference class
@@ -16843,8 +16825,8 @@ partial class Binder {
             if type == nil || object.ReferenceEquals(type, TypeSymbol.Null) {
                 return false
             }
-            let stripped = PlatformTypeSymbol.StripTopLevel(type)
-            if stripped is NullableTypeSymbol {
+            let stripped = type.StripTopLevelPlatform()
+            if stripped.IsStatedNullable {
                 return false
             }
             if stripped is TypeParameterSymbol tp {
@@ -16863,7 +16845,7 @@ partial class Binder {
         /// @param type The candidate type argument.
         /// @returns `true` when the type satisfies `struct`.
         internal func IsNonNullableValueTypeForConstraint(type TypeSymbol?) bool {
-            if type == nil || type is NullableTypeSymbol {
+            if type == nil || type.IsStatedNullable {
                 return false
             }
             if type is TypeParameterSymbol tp {
@@ -16903,7 +16885,7 @@ partial class Binder {
         /// @param type The candidate type argument.
         /// @returns `true` when the type is unmanaged.
         internal func IsUnmanagedTypeForConstraint(type TypeSymbol?) bool {
-            if type == nil || type is NullableTypeSymbol {
+            if type == nil || type.IsStatedNullable {
                 return false
             }
             if type is TypeParameterSymbol tp {
@@ -16925,11 +16907,11 @@ partial class Binder {
             if type == nil {
                 return false
             }
-            if type is NullableTypeSymbol nullable {
-                if NullableLifting.IsAnyValueTypeNullable(nullable) {
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                if type.IsValueTypeNullable {
                     return false
                 }
-                return HasDefaultConstructorForConstraint(nullable.UnderlyingType)
+                return HasDefaultConstructorForConstraint(nullableUnderlying)
             }
             if type is ImportedTypeSymbol importedCandidate && importedCandidate.ClrType is {} importedClr {
                 try {
@@ -16989,12 +16971,12 @@ partial class Binder {
             iface InterfaceSymbol,
             allowNullableBound bool = false
         ) bool {
-            var typeArgument = PlatformTypeSymbol.StripTopLevel(typeArgument)
-            if typeArgument is NullableTypeSymbol nullableArg {
-                if !allowNullableBound || NullableLifting.IsAnyValueTypeNullable(nullableArg) {
+            var typeArgument = typeArgument.StripTopLevelPlatform()
+            if typeArgument.TryGetStatedNullableUnderlying(out var nullableArgUnderlying) {
+                if !allowNullableBound || typeArgument.IsValueTypeNullable {
                     return false
                 }
-                typeArgument = nullableArg.UnderlyingType
+                typeArgument = nullableArgUnderlying
             }
             // Issue #1113: an interface constraint is satisfied when the type
             // argument implements the interface ANYWHERE in its hierarchy — directly,
@@ -17134,15 +17116,15 @@ partial class Binder {
             if left == nil || right == nil {
                 return false
             }
-            if left is PlatformTypeSymbol || right is PlatformTypeSymbol {
-                return left is PlatformTypeSymbol leftPlatform &&
-                    right is PlatformTypeSymbol rightPlatform &&
-                    SameConstraintType(leftPlatform.UnderlyingType, rightPlatform.UnderlyingType)
+            let leftIsPlatform = left.TryGetPlatformUnderlying(out var leftPlatform)
+            let rightIsPlatform = right.TryGetPlatformUnderlying(out var rightPlatform)
+            if leftIsPlatform || rightIsPlatform {
+                return leftIsPlatform && rightIsPlatform && SameConstraintType(leftPlatform, rightPlatform)
             }
-            if left is NullableTypeSymbol || right is NullableTypeSymbol {
-                return left is NullableTypeSymbol leftNullable &&
-                    right is NullableTypeSymbol rightNullable &&
-                    SameConstraintType(leftNullable.UnderlyingType, rightNullable.UnderlyingType)
+            let leftIsNullable = left.TryGetStatedNullableUnderlying(out var leftNullable)
+            let rightIsNullable = right.TryGetStatedNullableUnderlying(out var rightNullable)
+            if leftIsNullable || rightIsNullable {
+                return leftIsNullable && rightIsNullable && SameConstraintType(leftNullable, rightNullable)
             }
             if left is InterfaceSymbol leftIface && right is InterfaceSymbol rightIface {
                 return SameConstructedInterface(leftIface, rightIface)
@@ -17403,8 +17385,8 @@ partial class Binder {
             tp TypeParameterSymbol?
         ) bool {
             var typeArgument = typeArgument
-            let strippedArgument = PlatformTypeSymbol.StripTopLevel(typeArgument)
-            if strippedArgument is NullableTypeSymbol &&
+            let strippedArgument = typeArgument.StripTopLevelPlatform()
+            if strippedArgument.IsStatedNullable &&
                 constraint.ReferenceNullability == ReferenceNullabilityKind.NotNull {
                 return false
             }
@@ -17454,15 +17436,13 @@ partial class Binder {
                 }
                 return false
             }
-            let effectiveConstraint = if constraint is NullableTypeSymbol nullableConstraint {
-                nullableConstraint.UnderlyingType
+            let effectiveConstraint = if constraint.TryGetStatedNullableUnderlying(out var constraintUnderlying) {
+                constraintUnderlying
             } else {
                 constraint
             }
-            if strippedArgument is NullableTypeSymbol nullableTypeArg && !NullableLifting.IsAnyValueTypeNullable(
-                nullableTypeArg
-            ) {
-                typeArgument = nullableTypeArg.UnderlyingType
+            if strippedArgument.TryGetReferenceNullableUnderlying(out var refTypeArg) {
+                typeArgument = refTypeArg
             }
             if SatisfiesClrInterfaceConstraintReflectively(typeArgument, effectiveConstraint, tp) {
                 return true
@@ -17480,10 +17460,8 @@ partial class Binder {
         }
 
         private func UnwrapTopLevelBoundForNotNullParameter(bound TypeSymbol, argProvesNotNull bool) TypeSymbol {
-            return if argProvesNotNull &&
-                bound is NullableTypeSymbol nullableBound &&
-                !NullableLifting.IsAnyValueTypeNullable(nullableBound) {
-                nullableBound.UnderlyingType
+            return if argProvesNotNull && bound.TryGetReferenceNullableUnderlying(out var refBound) {
+                refBound
             } else {
                 bound
             }
@@ -17798,8 +17776,8 @@ partial class Binder {
             if type == TypeSymbol.Int32 || type == TypeSymbol.String || type == TypeSymbol.Bool {
                 return true
             }
-            if type is NullableTypeSymbol n {
-                return IsComparable(n.UnderlyingType)
+            if type.TryGetStatedNullableUnderlying(out var underlying) {
+                return IsComparable(underlying)
             }
             if type is StructSymbol s && s.IsData {
                 return true

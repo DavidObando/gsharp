@@ -171,10 +171,12 @@ class ImportedTypeSymbol : TypeSymbol {
         let args = [TypeArguments.Length]Type
         for var i = 0; i < args.Length; i++ {
             let arg = TypeArguments[i]
-            let argClr Type? = switch arg {
-                case nestedImported is ImportedTypeSymbol: nestedImported.ReifyClosedClrType()
-                case _ is NullableTypeSymbol: NullableLifting.GetEffectiveClrType(arg)
-                default: arg?.ClrType
+            let argClr Type? = if arg is ImportedTypeSymbol nestedImported {
+                nestedImported.ReifyClosedClrType()
+            } else if arg?.IsStatedNullable == true {
+                NullableLifting.GetEffectiveClrType(arg)
+            } else {
+                arg?.ClrType
             }
             if argClr == nil {
                 // Some argument still lacks a concrete CLR type (e.g. its own
@@ -497,14 +499,18 @@ class ImportedTypeSymbol : TypeSymbol {
             hasExplicitConsumerAssemblyName bool = false
         ) TypeSymbol {
             let type = ByRefStorageMatching.PreserveReferenceTupleIdentity(clrType, type)
-            let nullable = type is NullableTypeSymbol
+            let nullable = type.TryGetStatedNullableUnderlying(out var nullableUnderlying)
             let unwrapped = if nullable {
-                (cast[NullableTypeSymbol](type)).UnderlyingType
+                nullableUnderlying!!
             } else {
                 type
             }
-            let annotated NullabilityAnnotatedTypeSymbol? = unwrapped as NullabilityAnnotatedTypeSymbol
-            let baseType = annotated?.BaseType ?? unwrapped
+            let hasAnnotation = unwrapped.TryGetNullabilityAnnotationBase(out var annotatedBase)
+            let baseType = if hasAnnotation {
+                annotatedBase!!
+            } else {
+                unwrapped
+            }
             // The CLR-keyed aggregate cannot retain unreified generic arguments.
             if baseType is not ImportedTypeSymbol imported ||
                 !imported.TypeArguments.IsDefaultOrEmpty ||
@@ -517,10 +523,10 @@ class ImportedTypeSymbol : TypeSymbol {
             ) {
                 return type
             }
-            let normalized TypeSymbol = if annotated == nil {
+            let normalized TypeSymbol = if !hasAnnotation || !unwrapped.TryGetAnnotatedNullableFlags(out var flags) {
                 cast[TypeSymbol](aggregate)
             } else {
-                cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(aggregate, annotated.NullableFlags))
+                cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(aggregate, flags))
             }
             return if nullable {
                 cast[TypeSymbol](NullableTypeSymbol.Get(normalized))

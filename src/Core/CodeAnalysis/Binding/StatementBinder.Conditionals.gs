@@ -1332,14 +1332,17 @@ internal partial class StatementBinder {
         default: false
     }
 
-    private func IsNullabilityOnlyFact(declared TypeSymbol, fact TypeSymbol) bool -> switch declared {
-        case nullable is NullableTypeSymbol: nullable.UnderlyingType == fact && !NullableLifting.IsValueTypeNullable(
-            nullable
-        ) &&
-            !NullableLifting.IsUserValueTypeNullable(nullable)
-        case platform is PlatformTypeSymbol: platform.UnderlyingType == fact
-        case tp is TypeParameterSymbol when !Binder.SatisfiesNotNullConstraint(tp): tp == fact
-        default: false
+    private func IsNullabilityOnlyFact(declared TypeSymbol, fact TypeSymbol) bool {
+        if declared.TryGetReferenceNullableUnderlying(out var nullableUnderlying) {
+            return nullableUnderlying == fact
+        }
+        if declared.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return platformUnderlying == fact
+        }
+        if declared is TypeParameterSymbol tp && !Binder.SatisfiesNotNullConstraint(tp) {
+            return tp == fact
+        }
+        return false
     }
 
     private func TryClassifyNilGuard(condition BoundExpression, forShortCircuitOperand bool = false)(
@@ -2162,8 +2165,8 @@ internal partial class StatementBinder {
         targetSyntax ExpressionSyntax,
         captures ImmutableArray[BoundStatement].Builder
     ) BoundExpression {
-        let receiverType = if receiver.Type is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let receiverType = if receiver.Type.TryGetStatedNullableUnderlying(out var nullable) {
+            nullable
         } else {
             receiver.Type
         }
@@ -2194,8 +2197,8 @@ internal partial class StatementBinder {
             object.ReferenceEquals(variableReceiver.Variable, thisParameter) {
             return receiver
         }
-        let receiverType = if receiver.Type is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let receiverType = if receiver.Type.TryGetStatedNullableUnderlying(out var nullable) {
+            nullable
         } else {
             receiver.Type
         }
@@ -2417,8 +2420,8 @@ internal partial class StatementBinder {
         }
 
         internal func IsNullableWidening(path AccessPath, type TypeSymbol) bool -> !path.HasMembers &&
-            !(path.Root.Type is NullableTypeSymbol) &&
-            type is NullableTypeSymbol
+            !path.Root.Type.IsStatedNullable &&
+            type.IsStatedNullable
 
         internal func CombineLogicalAndNarrowings(
             leftThenRaw Dictionary[AccessPath, TypeSymbol]?,
@@ -2552,12 +2555,12 @@ internal partial class StatementBinder {
             }
         }
 
-        private func StripNullable(type TypeSymbol) TypeSymbol {
-            return if type is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
-            } else {
-                type
-            }
+        private func StripNullable(type TypeSymbol) TypeSymbol -> if type.TryGetStatedNullableUnderlying(
+            out var underlying
+        ) {
+            underlying
+        } else {
+            type
         }
 
         private func IsStrictlyNarrower(declared TypeSymbol, candidate TypeSymbol) bool {
@@ -2813,7 +2816,7 @@ internal partial class StatementBinder {
                 }
                 if !restrictBareVariableToLocalsAndParams || variable.Variable is LocalVariableSymbol {
                     path = AccessPath.ForVariable(variable.Variable)
-                    declared = if variable.NarrowedType is NullableTypeSymbol {
+                    declared = if variable.NarrowedType?.IsStatedNullable == true {
                         variable.NarrowedType
                     } else {
                         variable.Variable.Type
@@ -2823,11 +2826,16 @@ internal partial class StatementBinder {
                 path = memberPath
                 declared = MemberLookup.GetDeclaredAccessPathType(memberPath, unwrapped.Type)
             }
-            let narrowed TypeSymbol? = switch declared {
-                case nullableTarget is NullableTypeSymbol: nullableTarget.UnderlyingType
-                case platformTarget is PlatformTypeSymbol: platformTarget.UnderlyingType
-                case tpTarget is TypeParameterSymbol when !Binder.SatisfiesNotNullConstraint(tpTarget): tpTarget
-                default: default(TypeSymbol?)
+            let narrowed TypeSymbol? = if declared != nil && declared.TryGetStatedNullableUnderlying(
+                out var nullableUnderlying
+            ) {
+                nullableUnderlying
+            } else if declared != nil && declared.TryGetPlatformUnderlying(out var platformUnderlying) {
+                platformUnderlying
+            } else if declared is TypeParameterSymbol tpTarget && !Binder.SatisfiesNotNullConstraint(tpTarget) {
+                cast[TypeSymbol](tpTarget)
+            } else {
+                default(TypeSymbol?)
             }
             if path == nil || narrowed == nil {
                 path = nil
@@ -3191,7 +3199,7 @@ internal partial class StatementBinder {
                 resolvedOwner.Definition ?? resolvedOwner,
                 fieldVar.StructType.Definition ?? fieldVar.StructType
             ) &&
-                fieldVar.Type is NullableTypeSymbol nullable &&
+                fieldVar.Type.TryGetStatedNullableUnderlying(out var fieldVarUnderlying) &&
                 PreservesReceiverPath(
                 call,
                 call.Arguments,
@@ -3201,7 +3209,7 @@ internal partial class StatementBinder {
                 clearAssignedRoots,
                 evolveAliases
             ) {
-                frame[fieldVar] = nullable.UnderlyingType
+                frame[fieldVar] = fieldVarUnderlying
             }
             if SmartCastStability.TryGetStablePath(receiver) is {} receiverPath &&
                 PreservesReceiverPath(
@@ -3214,11 +3222,11 @@ internal partial class StatementBinder {
                 evolveAliases
             ) {
                 if resolvedField != nil && SmartCastStability.IsStableField(resolvedField) &&
-                    resolvedField.Type is NullableTypeSymbol fldNullable {
-                    frame[receiverPath.Append(resolvedField)] = fldNullable.UnderlyingType
+                    resolvedField.Type.TryGetStatedNullableUnderlying(out var fldUnderlying) {
+                    frame[receiverPath.Append(resolvedField)] = fldUnderlying
                 } else if resolvedProperty != nil && SmartCastStability.IsStableProperty(resolvedProperty) &&
-                    resolvedProperty.Type is NullableTypeSymbol propNullable {
-                    frame[receiverPath.Append(resolvedProperty)] = propNullable.UnderlyingType
+                    resolvedProperty.Type.TryGetStatedNullableUnderlying(out var propUnderlying) {
+                    frame[receiverPath.Append(resolvedProperty)] = propUnderlying
                 }
             }
         }
@@ -3239,13 +3247,7 @@ internal partial class StatementBinder {
             declaringStruct StructSymbol,
             memberName string
         )(Field FieldSymbol?, Property PropertySymbol?, Owner StructSymbol?) {
-            let unwrappedType = if receiverType is NullableTypeSymbol nullableReceiver {
-                nullableReceiver.UnderlyingType
-            } else if receiverType is PlatformTypeSymbol platformReceiver {
-                platformReceiver.UnderlyingType
-            } else {
-                receiverType
-            }
+            let unwrappedType = receiverType.UnwrapAnyNullability()
             var startStruct = declaringStruct
             if unwrappedType is StructSymbol receiverStruct {
                 for owner in receiverStruct.GetHierarchy() {
@@ -3287,13 +3289,7 @@ internal partial class StatementBinder {
             if declaringClrType == nil {
                 return
             }
-            let unwrappedType = if receiverType is NullableTypeSymbol nullableReceiver {
-                nullableReceiver.UnderlyingType
-            } else if receiverType is PlatformTypeSymbol platformReceiver {
-                platformReceiver.UnderlyingType
-            } else {
-                receiverType
-            }
+            let unwrappedType = receiverType.UnwrapAnyNullability()
             let flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic
             if declaringClrType.IsInterface {
                 if ClrTypeUtilities.SafeGetPropertyIncludingInterfaces(
@@ -3304,8 +3300,9 @@ internal partial class StatementBinder {
                     if SmartCastStability.IsStableClrMember(ifaceProp) && MemberLookup.GetClrPropertyTypeSymbol(
                         unwrappedType,
                         ifaceProp
-                    ) is NullableTypeSymbol ifacePropNullable {
-                        frame[receiverPath.Append(ifaceProp)] = ifacePropNullable.UnderlyingType
+                    )
+                        .TryGetStatedNullableUnderlying(out var ifacePropUnderlying) {
+                        frame[receiverPath.Append(ifaceProp)] = ifacePropUnderlying
                     }
                     return
                 }
@@ -3317,8 +3314,9 @@ internal partial class StatementBinder {
                     if SmartCastStability.IsStableClrMember(ifaceField) && MemberLookup.GetClrFieldTypeSymbol(
                         unwrappedType,
                         ifaceField
-                    ) is NullableTypeSymbol ifaceFieldNullable {
-                        frame[receiverPath.Append(ifaceField)] = ifaceFieldNullable.UnderlyingType
+                    )
+                        .TryGetStatedNullableUnderlying(out var ifaceFieldUnderlying) {
+                        frame[receiverPath.Append(ifaceField)] = ifaceFieldUnderlying
                     }
                 }
                 return
@@ -3329,8 +3327,9 @@ internal partial class StatementBinder {
                     if SmartCastStability.IsStableClrMember(clrField) && MemberLookup.GetClrFieldTypeSymbol(
                         unwrappedType,
                         clrField
-                    ) is NullableTypeSymbol clrFieldNullable {
-                        frame[receiverPath.Append(clrField)] = clrFieldNullable.UnderlyingType
+                    )
+                        .TryGetStatedNullableUnderlying(out var clrFieldUnderlying) {
+                        frame[receiverPath.Append(clrField)] = clrFieldUnderlying
                     }
                     return
                 }
@@ -3338,8 +3337,9 @@ internal partial class StatementBinder {
                     if SmartCastStability.IsStableClrMember(clrProp) && MemberLookup.GetClrPropertyTypeSymbol(
                         unwrappedType,
                         clrProp
-                    ) is NullableTypeSymbol clrPropNullable {
-                        frame[receiverPath.Append(clrProp)] = clrPropNullable.UnderlyingType
+                    )
+                        .TryGetStatedNullableUnderlying(out var clrPropUnderlying) {
+                        frame[receiverPath.Append(clrProp)] = clrPropUnderlying
                     }
                     return
                 }
@@ -3422,7 +3422,7 @@ internal partial class StatementBinder {
                     }
                     if widenArg is BoundVariableExpression widenVarExpr &&
                         (!restrictBareVariableToLocalsAndParams || widenVarExpr.Variable is LocalVariableSymbol) &&
-                        !(widenVarExpr.Variable.Type is NullableTypeSymbol) &&
+                        !widenVarExpr.Variable.Type.IsStatedNullable &&
                         !widenVarExpr.Variable.Type.IsValueType &&
                         NullabilityImportRule.ClassifyArgument(widenVarExpr.Variable.Type) != TypeArgumentKind.Value &&
                         widenVarExpr.Variable.Type != TypeSymbol.Null {
@@ -3636,7 +3636,7 @@ internal partial class StatementBinder {
                 if (maybeNullWhenReturnValue != nil) &&
                     widenVarExpr != nil &&
                     (!restrictBareVariableToLocalsAndParams || widenVarExpr.Variable is LocalVariableSymbol) &&
-                    !(widenVarExpr.Variable.Type is NullableTypeSymbol) &&
+                    !widenVarExpr.Variable.Type.IsStatedNullable &&
                     !widenVarExpr.Variable.Type.IsValueType &&
                     NullabilityImportRule.ClassifyArgument(widenVarExpr.Variable.Type) != TypeArgumentKind.Value &&
                     widenVarExpr.Variable.Type != TypeSymbol.Null {
@@ -4037,8 +4037,8 @@ internal partial class StatementBinder {
         private func IsBuiltInNullableParameter(parameters ImmutableArray[ParameterSymbol], name string) bool {
             for parameter in parameters {
                 if parameter.Name == name {
-                    let underlying = if parameter.Type is NullableTypeSymbol nullable {
-                        nullable.UnderlyingType
+                    let underlying = if parameter.Type.TryGetStatedNullableUnderlying(out var nullable) {
+                        nullable
                     } else {
                         parameter.Type
                     }
@@ -4153,15 +4153,15 @@ internal partial class StatementBinder {
             parameters ImmutableArray[ParameterSymbol],
             arguments ImmutableArray[BoundExpression]
         ) bool -> IsNullOrEmptyCompatibilityShape(name, parameters.Length, arguments.Length) &&
-            parameters[0].Type is NullableTypeSymbol nullable &&
-            IsNullOrEmptyReceiverType(nullable.UnderlyingType)
+            parameters[0].Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+            IsNullOrEmptyReceiverType(nullableUnderlying)
 
         private func IsNullOrEmptyCompatibilityCandidate(
             name string,
             parameters[]ParameterInfo,
             arguments ImmutableArray[BoundExpression]
         ) bool -> IsNullOrEmptyCompatibilityShape(name, parameters.Length, arguments.Length) &&
-            ClrNullability.GetParameterTypeSymbol(parameters[0]) is NullableTypeSymbol &&
+            ClrNullability.GetParameterTypeSymbol(parameters[0]).IsStatedNullable &&
             IsNullOrEmptyReceiverType(parameters[0].ParameterType)
 
         private func IsNullOrEmptyCompatibilityShape(
@@ -4280,7 +4280,7 @@ internal partial class StatementBinder {
             if expression is BoundAddressOfExpression address {
                 expression = address.Operand
             }
-            if expression.Type is not NullableTypeSymbol nullable {
+            if !expression.Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
                 target = nil
                 underlying = nil
                 return false
@@ -4298,7 +4298,7 @@ internal partial class StatementBinder {
                 underlying = nil
                 return false
             }
-            underlying = nullable.UnderlyingType
+            underlying = nullableUnderlying
             return true
         }
 
@@ -4306,7 +4306,8 @@ internal partial class StatementBinder {
             if object.ReferenceEquals(conversion.Type, conversion.Expression.Type) {
                 return true
             }
-            if conversion.Type is NullableTypeSymbol widened && widened.UnderlyingType == conversion.Expression.Type {
+            if conversion.Type.TryGetStatedNullableUnderlying(out var widened) &&
+                widened == conversion.Expression.Type {
                 return true
             }
             return conversion.Type?.ClrType != nil &&
@@ -4364,8 +4365,8 @@ internal partial class StatementBinder {
             switch pattern {
                 case typePattern is BoundTypePattern {
                     if typePattern.UnionUnwrap != nil {
-                        if discriminantType is NullableTypeSymbol nullableUnion {
-                            narrowedType = nullableUnion.UnderlyingType
+                        if discriminantType.TryGetStatedNullableUnderlying(out var nullableUnion) {
+                            narrowedType = nullableUnion
                         }
                     } else {
                         let targetType = StripNullable(typePattern.TargetType)
@@ -4374,9 +4375,11 @@ internal partial class StatementBinder {
                         }
                     }
                 }
-                case constantPattern is BoundConstantPattern when discriminantType is NullableTypeSymbol nullable &&
+                case constantPattern is BoundConstantPattern when discriminantType.TryGetStatedNullableUnderlying(
+                    out var constantUnderlying
+                ) &&
                     !IsNilLiteral(constantPattern.Value) {
-                    narrowedType = nullable.UnderlyingType
+                    narrowedType = constantUnderlying
                 }
                 case constantPattern is BoundConstantPattern when discriminantType is TypeParameterSymbol constTp &&
                     !Binder.SatisfiesNotNullConstraint(constTp) && !IsNilLiteral(constantPattern.Value) {
@@ -4425,11 +4428,15 @@ internal partial class StatementBinder {
                 case BoundNotPattern { }
                 // ADR-0208 R18 (#5534): a property pattern does not match nil. It restores only a fact that the
                 // condition's own effects removed; `operandType` is then a nullable reference or platform type.
-                case BoundPropertyPattern when operandType is NullableTypeSymbol restoredNullable {
-                    narrowedType = restoredNullable.UnderlyingType
+                case BoundPropertyPattern when operandType != nil && operandType.TryGetStatedNullableUnderlying(
+                    out var restoredNullable
+                ) {
+                    narrowedType = restoredNullable
                 }
-                case BoundPropertyPattern when operandType is PlatformTypeSymbol restoredPlatform {
-                    narrowedType = restoredPlatform.UnderlyingType
+                case BoundPropertyPattern when operandType != nil && operandType.TryGetPlatformUnderlying(
+                    out var restoredPlatform
+                ) {
+                    narrowedType = restoredPlatform
                 }
                 case BoundPropertyPattern when discriminantType is TypeParameterSymbol propTp &&
                     !Binder.SatisfiesNotNullConstraint(propTp) {

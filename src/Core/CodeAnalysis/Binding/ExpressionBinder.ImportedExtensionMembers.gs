@@ -4418,21 +4418,15 @@ internal partial class ExpressionBinder {
     /// (`U[]` / `U[,]`) in normal form so an invalid normal `params U[]` form cannot mask a competing
     /// overload or short-circuit expanded `params` probing (#6388).
     private func ArgMatchesOpenArrayParameterShape(argType TypeSymbol, openParamClr Type) bool {
-        var stripped = PlatformTypeSymbol.StripTopLevel(argType)
+        var stripped = argType.StripTopLevelReferenceNullability()
         if stripped is ByRefTypeSymbol byRefArg {
-            stripped = PlatformTypeSymbol.StripTopLevel(byRefArg.PointeeType)
+            stripped = byRefArg.PointeeType.StripTopLevelReferenceNullability()
         }
         if stripped == TypeSymbol.Null || stripped == TypeSymbol.Error || stripped is TypeParameterSymbol {
             return true
         }
-        if stripped is NullableTypeSymbol nts && Binder.IsReferenceTypeForConstraint(nts.UnderlyingType) {
-            stripped = nts.UnderlyingType
-        }
         let MatchesTargetArray = func (candidate TypeSymbol) bool {
-            var bare = PlatformTypeSymbol.StripTopLevel(candidate)
-            if bare is NullableTypeSymbol nts2 && Binder.IsReferenceTypeForConstraint(nts2.UnderlyingType) {
-                bare = nts2.UnderlyingType
-            }
+            let bare = candidate.StripTopLevelReferenceNullability()
             if openParamClr.IsSZArray {
                 return bare is SliceTypeSymbol or ArrayTypeSymbol || bare.ClrType is {IsSZArray: true}
             }
@@ -4497,8 +4491,7 @@ internal partial class ExpressionBinder {
             if primaryAccessor == nil {
                 continue
             }
-            if receiverType is NullableTypeSymbol nullableReceiver &&
-                !ExtensionReceiverAcceptsNullable(primaryAccessor, nullableReceiver) {
+            if receiverType.IsStatedNullable && !ExtensionReceiverAcceptsNullable(primaryAccessor, receiverType) {
                 continue
             }
             candidates.Add(candidate)
@@ -4603,8 +4596,7 @@ internal partial class ExpressionBinder {
             if primaryAccessor == nil {
                 continue
             }
-            if receiverType is NullableTypeSymbol nullableReceiver &&
-                !ExtensionReceiverAcceptsNullable(primaryAccessor, nullableReceiver) {
+            if receiverType.IsStatedNullable && !ExtensionReceiverAcceptsNullable(primaryAccessor, receiverType) {
                 continue
             }
             let primaryParams = primaryAccessor.GetParameters()
@@ -4708,7 +4700,7 @@ internal partial class ExpressionBinder {
         }
         var resolution = ResolvePool()
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.NoneApplicable &&
-            receiverType is NullableTypeSymbol &&
+            receiverType.IsStatedNullable &&
             NullableLifting.GetEffectiveClrType(receiverType) is {} liftedReceiverClr && !ClrTypeUtilities.AreSame(
             liftedReceiverClr,
             receiverClrType
@@ -4830,7 +4822,7 @@ internal partial class ExpressionBinder {
         }
         var resolution = ResolveOnce()
         if resolution.Outcome == ClrOverloadResolution.ResolutionOutcome.NoneApplicable &&
-            receiverType is NullableTypeSymbol &&
+            receiverType.IsStatedNullable &&
             NullableLifting.GetEffectiveClrType(receiverType) is {} liftedReceiverClr && !ClrTypeUtilities.AreSame(
             liftedReceiverClr,
             receiverClrType
@@ -5087,7 +5079,7 @@ internal partial class ExpressionBinder {
 
     /// ADR-0186 / ADR-0193: a stated-nullable receiver (`T?`) matches only an extension whose receiver parameter
     /// explicitly accepts `nil` (`Nullable<V>` or `[Nullable(2)]` reference type).
-    private func ExtensionReceiverAcceptsNullable(method MethodInfo, receiverType NullableTypeSymbol) bool {
+    private func ExtensionReceiverAcceptsNullable(method MethodInfo, receiverType TypeSymbol) bool {
         let openMethod = if method.IsGenericMethod && !method.IsGenericMethodDefinition {
             method.GetGenericMethodDefinition()
         } else {
@@ -5102,7 +5094,8 @@ internal partial class ExpressionBinder {
         if NullableLifting.IsValueTypeNullableClr(unwrappedClr) {
             return true
         }
-        if receiverType.UnderlyingType.ClrType?.IsValueType == true {
+        if receiverType.TryGetStatedNullableUnderlying(out var receiverUnderlying) &&
+            receiverUnderlying.ClrType?.IsValueType == true {
             return false
         }
         return ClrNullability.GetParameterDeclaredState(param0) == ClrNullabilityState.Annotated
@@ -5122,31 +5115,23 @@ internal partial class ExpressionBinder {
         closedOrOpenMethod = nil
         symbolicTypeArgs = default(ImmutableArray[TypeSymbol?])
         // Issue #6388: unwrap platform and reference-type nullability while keeping value-type `Nullable<T>` intact.
-        var unwrapped = receiverType
-        for var depth = 0; depth < 8; depth++ {
-            if unwrapped is PlatformTypeSymbol platform {
-                unwrapped = platform.UnderlyingType
-            } else if unwrapped is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                unwrapped = nullable.UnderlyingType
-            } else {
-                break
-            }
-        }
+        let unwrapped = receiverType.StripTopLevelReferenceNullability()
         var targetClrType Type? = nil
-        if unwrapped is NullableTypeSymbol valueNullable && NullableLifting.IsAnyValueTypeNullable(valueNullable) {
+        if NullableLifting.IsAnyValueTypeNullable(unwrapped) {
+            let valueUnderlying = unwrapped.UnwrapAnyNullability()
             if $scope.References != nil && NullableLifting.TryConstructNullable(
                 $scope.References!!,
-                valueNullable.UnderlyingType?.ClrType,
+                valueUnderlying.ClrType,
                 out var constructedNullable
             ) {
                 targetClrType = constructedNullable
             } else {
-                targetClrType = NullableLifting.GetEffectiveClrType(valueNullable)
+                targetClrType = NullableLifting.GetEffectiveClrType(unwrapped)
             }
             // Source-defined structs, source-defined enums, and `T : struct` type parameters have no
             // CLR `Type` yet; use a structural `Nullable<int32>` carrier for pattern unification while
             // `UnifyStaticExtensionSymbolicPattern` binds the real symbolic underlying type (#6388).
-            if targetClrType == nil && valueNullable.UnderlyingType != nil {
+            if targetClrType == nil {
                 if $scope.References != nil && NullableLifting.TryConstructNullable(
                     $scope.References!!,
                     typeof(int32),
@@ -5247,8 +5232,8 @@ internal partial class ExpressionBinder {
         if arity == 0 {
             // Erased nullable value types (source struct/enum/`T : struct`) use a placeholder
             // `Nullable<int32>` carrier and must never match concrete `Nullable<ConcreteClr>` blocks (#6388).
-            if targetType is NullableTypeSymbol targetNull && NullableLifting.IsAnyValueTypeNullable(targetNull) &&
-                targetNull.UnderlyingType?.ClrType == nil &&
+            if targetType.TryGetValueNullableUnderlying(out var targetNullUnderlying) &&
+                targetNullUnderlying.ClrType == nil &&
                 NullableLifting.IsValueTypeNullableClr(pattern) {
                 return false
             }
@@ -5492,9 +5477,9 @@ internal partial class ExpressionBinder {
             }
             return true
         }
-        if actual is NullableTypeSymbol nullableActual && NullableLifting.IsAnyValueTypeNullable(nullableActual) &&
+        if actual.TryGetValueNullableUnderlying(out var actualUnderlying) &&
             NullableLifting.GetValueTypeNullableUnderlyingClr(pattern) is {} patternUnderlying {
-            return UnifyStaticExtensionSymbolicPattern(patternUnderlying, nullableActual.UnderlyingType, bindings)
+            return UnifyStaticExtensionSymbolicPattern(patternUnderlying, actualUnderlying, bindings)
         }
         if pattern.IsGenericType && actual is ImportedTypeSymbol imported && !imported.TypeArguments.IsDefaultOrEmpty {
             let pDef = if pattern.IsGenericTypeDefinition {
@@ -6088,13 +6073,7 @@ internal partial class ExpressionBinder {
                 paramsPos,
                 mergedTypeArgs
             )
-            var unwrapped = carrierType
-            while unwrapped is NullableTypeSymbol nullable {
-                unwrapped = nullable.UnderlyingType
-            }
-            while unwrapped is PlatformTypeSymbol platform {
-                unwrapped = platform.UnderlyingType
-            }
+            let unwrapped = carrierType.UnwrapAnyNullability()
             var elemType TypeSymbol = if unwrapped is SliceTypeSymbol slice {
                 slice.ElementType
             } else if unwrapped.GetElementPositions() is {Length: 1} positions {

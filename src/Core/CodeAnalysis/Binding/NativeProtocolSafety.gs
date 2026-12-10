@@ -195,11 +195,11 @@ internal shared class NativeProtocolSafety {
             if NativeProtocolOperations.GetProtocol(type) != nil {
                 return true
             }
-            if type is NullableTypeSymbol nullable {
-                return ContainsDependency(nullable.UnderlyingType, includeStorage, seen, importedDelegates)
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                return ContainsDependency(nullableUnderlying, includeStorage, seen, importedDelegates)
             }
-            if type is PlatformTypeSymbol platform {
-                return ContainsDependency(platform.UnderlyingType, includeStorage, seen, importedDelegates)
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                return ContainsDependency(platformUnderlying, includeStorage, seen, importedDelegates)
             }
             if type is ByRefTypeSymbol byRef {
                 return ContainsDependency(byRef.PointeeType, includeStorage, seen, importedDelegates)
@@ -211,13 +211,7 @@ internal shared class NativeProtocolSafety {
                 ) {
                     return true
                 }
-            } else if !seen.Add(
-                if type is NullabilityAnnotatedTypeSymbol annotated {
-                    annotated.BaseType
-                } else {
-                    type
-                }
-            ) {
+            } else if !seen.Add(type.StripNullabilityAnnotation()) {
                 return false
             }
             if type is StructSymbol aggregate {
@@ -411,7 +405,9 @@ internal shared class NativeProtocolSafety {
         if !seen.Add(type) || visited != nil && !ContainsSavedProtocol(type) {
             return
         }
-        if type is PlatformTypeSymbol && NativeProtocolOperations.GetProtocol(type) != nil {
+        if type.ReferenceNullability == ReferenceNullabilityKind.Platform && NativeProtocolOperations.GetProtocol(
+            type
+        ) != nil {
             diagnostics.ReportNativeProtocol(
                 location,
                 "native protocol boundaries require explicit P/P? presence, not an oblivious platform contract"
@@ -457,12 +453,7 @@ internal shared class NativeProtocolSafety {
         }
     }
 
-    private func StorageShape(type TypeSymbol) TypeSymbol -> switch type {
-        case nullable is NullableTypeSymbol: StorageShape(nullable.UnderlyingType)
-        case platform is PlatformTypeSymbol: StorageShape(platform.UnderlyingType)
-        case annotated is NullabilityAnnotatedTypeSymbol: StorageShape(annotated.BaseType)
-        default: type
-    }
+    private func StorageShape(type TypeSymbol) TypeSymbol -> type.UnwrapAnyNullabilityAndAnnotation()
 
     internal func ValidateStorageErasure(
         source TypeSymbol,
@@ -790,7 +781,7 @@ internal shared class NativeProtocolSafety {
         case conversion is BoundConversionExpression: IsNil(conversion.Expression)
         case literal is BoundLiteralExpression: literal.Value == nil
         case defaultValue is BoundDefaultExpression:
-        defaultValue.Type is NullableTypeSymbol && NativeProtocolOperations.GetProtocol(defaultValue.Type) != nil
+        defaultValue.Type.IsStatedNullable && NativeProtocolOperations.GetProtocol(defaultValue.Type) != nil
         default: value.Type == TypeSymbol.Null
     }
 }

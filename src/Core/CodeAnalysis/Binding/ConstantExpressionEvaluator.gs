@@ -493,7 +493,8 @@ internal shared class ConstantExpressionEvaluator {
             converted = Expression.Constant(nil, typeof(object))
             return true
         }
-        if targetType is NullableTypeSymbol nullable && nullable.UnderlyingType.ClrType is {IsValueType: true} {
+        if targetType.TryGetStatedNullableUnderlying(out var targetUnderlying) &&
+            targetUnderlying.ClrType is {IsValueType: true} {
             return false
         }
         return TryGetRuntimeType(targetType, out var runtimeType) &&
@@ -514,13 +515,12 @@ internal shared class ConstantExpressionEvaluator {
     }
 
     private func UsesObjectNullCarrier(type TypeSymbol) bool {
-        let bare = type.StripToBareShape()
+        let bare = type.StripReferenceNullability(deep: false)
         return bare is not TypeParameterSymbol &&
             bare != TypeSymbol.String &&
             (
-            Conversion.IsReferenceLikeTarget(bare) || NullableLifting.IsAnyValueTypeNullable(
-                type as NullableTypeSymbol
-            ) ||
+            Conversion.IsReferenceLikeTarget(bare) ||
+                type.IsValueTypeNullable ||
                 NullableLifting.IsValueTypeNullableClr(type.ClrType)
         )
     }
@@ -717,8 +717,9 @@ internal shared class ConstantExpressionEvaluator {
         GetNonNullableTarget(type)
     )
 
-    private func GetNonNullableTarget(type TypeSymbol) TypeSymbol -> if type is NullableTypeSymbol nullable {
-        nullable.UnderlyingType
+    private func GetNonNullableTarget(type TypeSymbol) TypeSymbol ->
+    if type.TryGetStatedNullableUnderlying(out var underlying) {
+        underlying
     } else {
         type
     }
@@ -843,7 +844,7 @@ internal shared class ConstantExpressionEvaluator {
     }
 
     private func IsStringLike(type TypeSymbol) bool -> type == TypeSymbol.String ||
-        (type is NullableTypeSymbol nullable && nullable.UnderlyingType == TypeSymbol.String) ||
+        (type.TryGetStatedNullableUnderlying(out var underlying) && underlying == TypeSymbol.String) ||
         type == TypeSymbol.Null
 
     private func IsShift(kind BoundBinaryOperatorKind) bool -> kind == BoundBinaryOperatorKind.ShiftLeft ||

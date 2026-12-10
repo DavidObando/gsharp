@@ -290,11 +290,11 @@ internal partial class MethodBodyEmitter {
         // cope; a G#-declared class, interface or delegate under one
         // (`Derived! -> Base!`, `Dog -> Animal!`, a lambda to `Predicate!`)
         // fell through to the unsupported-conversion throw.
-        if from == TypeSymbol.Null && to is PlatformTypeSymbol {
+        if from == TypeSymbol.Null && to.ReferenceNullability == ReferenceNullabilityKind.Platform {
             return
         }
-        from = PlatformTypeSymbol.StripTopLevel(from)
-        to = PlatformTypeSymbol.StripTopLevel(to)
+        from = from.StripTopLevelPlatform()
+        to = to.StripTopLevelPlatform()
         if from == to {
             return
         }
@@ -336,74 +336,42 @@ internal partial class MethodBodyEmitter {
         // (issue #504).
         // (ADR-0186 §3's `nil -> T!` row is answered above, before the
         // platform wrapper is stripped.)
-        if from == TypeSymbol.Null &&
-            to is NullableTypeSymbol toNullForNil &&
-            !ReflectionMetadataEmitter.IsValueTypeNullable(toNullForNil) {
+        if from == TypeSymbol.Null && to.IsStatedNullable && !NullableLifting.IsValueTypeNullable(to) {
             return
         }
-        if from == TypeSymbol.Null &&
-            to is NullableTypeSymbol toValueNullForNil &&
-            ReflectionMetadataEmitter.IsValueTypeNullable(toValueNullForNil) {
+        if from == TypeSymbol.Null && NullableLifting.IsValueTypeNullable(to) {
             throw InvalidOperationException(
                 "Conversion 'nil' -> '${to.Name}' (a value-type Nullable) must be lowered to a " +
                     "BoundDefaultExpression by the binder so emit can allocate a temp slot for " +
                     "ldloca/initobj/ldloc. Reaching EmitConversion indicates a missing lowering path."
             )
         }
-        // Issue #1298 / #1572: value-type `T → T?` lift where T is a
-        // user-declared value type (enum or value-kind struct). The type has no
-        // runtime CLR type, so the BCL-backed ctor path below (which closes
-        // `Nullable<>` over a real `Type`) cannot fire; instead emit
-        // `newobj Nullable<T>::.ctor(!0)` against a TypeSpec parent that closes
-        // `Nullable<>` over the type's emitted TypeDef/TypeSpec. Mirrors the
-        // open-type-parameter branch in the value-type lift below.
-        if to is NullableTypeSymbol toUserVtNullableLift && NullableLifting.RequiresSymbolicNullableGetValue(
-            toUserVtNullableLift
-        ) &&
-            HasNullableLiftStorageIdentity(from, toUserVtNullableLift.UnderlyingType) {
+        if to.TryGetStatedNullableUnderlying(out var toUserVtUnderlying) &&
+            NullableLifting.RequiresSymbolicNullableGetValue(to) &&
+            HasNullableLiftStorageIdentity(from, toUserVtUnderlying) {
             this.il.OpCode(ILOpCode.Newobj)
             this.il.Token(
-                if toUserVtNullableLift.UnderlyingType is TypeParameterSymbol {
-                    this.outer.memberRefs.GetNullableCtorMemberRefForOpenTypeParameter(toUserVtNullableLift)
+                if toUserVtUnderlying is TypeParameterSymbol {
+                    this.outer.memberRefs.GetNullableCtorMemberRefForOpenTypeParameter(to)
                 } else {
-                    this.outer.memberRefs.GetNullableCtorMemberRefForUserValueType(toUserVtNullableLift)
+                    this.outer.memberRefs.GetNullableCtorMemberRefForUserValueType(to)
                 }
             )
             return
         }
-        // Issue #504: value-type `T → Nullable<T>` is a true CLR widening;
-        // emit `newobj Nullable<T>::.ctor(T)`. This must run before the
-        // reference-compatibility shortcut below, which would otherwise
-        // misclassify the lift as a no-op (the underlying primitive `T`
-        // is trivially "compatible with" itself).
-        // Imported symbols and nullable reference arguments can differ while retaining the same runtime value storage.
-        // Keep semantic identity for equivalent tuple spellings, and runtime identity for annotation-only widening (issue #5413).
-        if to is NullableTypeSymbol toValueNullableLift && ReflectionMetadataEmitter.IsValueTypeNullable(
-            toValueNullableLift
+        if to.TryGetStatedNullableUnderlying(out var toValueLiftUnderlying) && NullableLifting.IsValueTypeNullable(
+            to
         ) &&
-            HasNullableLiftStorageIdentity(from, toValueNullableLift.UnderlyingType) {
-            // Issue #814 / ADR-0084 §L5: open `T → Nullable<T>` where T is an
-            // open type parameter constrained to `struct`. The closed ctor
-            // is unavailable (T has no CLR type), so we emit a MemberRef
-            // parented at the TypeSpec `Nullable<!!T>` with signature
-            // `instance void .ctor(!0)`. The CLR resolves `!0` against the
-            // parent's first generic argument at call time.
-            if toValueNullableLift.UnderlyingType is TypeParameterSymbol {
+            HasNullableLiftStorageIdentity(from, toValueLiftUnderlying) {
+            if toValueLiftUnderlying is TypeParameterSymbol {
                 this.il.OpCode(ILOpCode.Newobj)
-                this.il.Token(this.outer.memberRefs.GetNullableCtorMemberRefForOpenTypeParameter(toValueNullableLift))
+                this.il.Token(this.outer.memberRefs.GetNullableCtorMemberRefForOpenTypeParameter(to))
                 return
             }
-            let innerClr = toValueNullableLift.UnderlyingType.ClrType ??
+            let innerClr = toValueLiftUnderlying.ClrType ??
                 throw InvalidOperationException(
-                "Nullable<${toValueNullableLift.UnderlyingType.Name}> lift has no CLR underlying type."
+                "Nullable<${toValueLiftUnderlying.Name}> lift has no CLR underlying type."
             )
-            // Issue #571: route the Nullable<T> construction through the
-            // ReferenceResolver so the open `System.Nullable`1` definition and
-            // the MLC-backed inner value type come from the same load context.
-            // Building it from host `typeof(System.Nullable<>)` mixes the host
-            // open generic with an MLC-backed `T`, which then fails inside
-            // TypeBuilder/MetadataBuilder ctor-reference encoding as GS9998
-            // with a bogus `(1,1,1,1)` cross-file location.
             if !NullableLifting.TryConstructNullable(this.outer.emitCtx.References, innerClr, out var nullableClr) {
                 throw InvalidOperationException(
                     "Cannot construct Nullable<${innerClr.FullName}>: System.Nullable`1 is not resolvable in the reference set."
@@ -416,37 +384,27 @@ internal partial class MethodBodyEmitter {
             this.il.Token(this.outer.memberRefs.GetCtorReference(ctor))
             return
         }
-        // Issue #1255: lifted nullable reference upcast `T? -> U?` where U is a
-        // base class or implemented interface of T. Both sides are reference-
-        // type Nullable<T>, which share the underlying reference's CLR
-        // representation, so the upcast (and null propagation) is metadata-only —
-        // the reference already on the stack is a valid U?. This mirrors the
-        // `T -> U?` (#1121) and `T -> U` reference upcasts as a no-op.
-        if from is NullableTypeSymbol fromRefNullable &&
-            to is NullableTypeSymbol toRefNullable &&
-            !ReflectionMetadataEmitter.IsValueTypeNullable(fromRefNullable) &&
-            !ReflectionMetadataEmitter.IsValueTypeNullable(toRefNullable) &&
-            IsReferenceCompatible(fromRefNullable.UnderlyingType, toRefNullable.UnderlyingType) {
+        if from.TryGetStatedNullableUnderlying(out var fromRefUnderlying) && to.TryGetStatedNullableUnderlying(
+            out var toRefUnderlying
+        ) &&
+            !NullableLifting.IsValueTypeNullable(from) && !NullableLifting.IsValueTypeNullable(to) &&
+            IsReferenceCompatible(fromRefUnderlying, toRefUnderlying) {
             return
         }
-        // Phase 3 exit: widening to a nullable reference type (`T` -> `T?`)
-        // is metadata-only because reference nullability shares the CLR
-        // representation. The same applies to narrowing back via `!!`.
-        // Restrict to reference-type Nullable<T> — value-type Nullable<T>
-        // is a distinct CLR struct and was handled by the dedicated branch
-        // above (issue #504).
-        // Issue #2717: mirror the binder's imported-type identity rule before
-        // checking reference compatibility; nullable widening remains a no-op.
-        if to is NullableTypeSymbol toNullable && !ReflectionMetadataEmitter.IsValueTypeNullable(toNullable) &&
+        if to.TryGetStatedNullableUnderlying(out var toNullableUnderlying) && !NullableLifting.IsValueTypeNullable(
+            to
+        ) &&
             !ReflectionMetadataEmitter.IsValueTypeSymbol(from) &&
             (
-            Conversion.ClassifyNonStructural(from, toNullable.UnderlyingType).IsIdentity ||
-                IsReferenceCompatible(from, toNullable.UnderlyingType)
+            Conversion.ClassifyNonStructural(from, toNullableUnderlying).IsIdentity ||
+                IsReferenceCompatible(from, toNullableUnderlying)
         ) {
             return
         }
-        if from is NullableTypeSymbol fromNullable && !ReflectionMetadataEmitter.IsValueTypeNullable(fromNullable) &&
-            IsReferenceCompatible(fromNullable.UnderlyingType, to) {
+        if from.TryGetStatedNullableUnderlying(out var fromNullableUnderlying) && !NullableLifting.IsValueTypeNullable(
+            from
+        ) &&
+            IsReferenceCompatible(fromNullableUnderlying, to) {
             return
         }
         // Minimal numeric / to-string conversions sufficient for current language coverage.
@@ -461,24 +419,13 @@ internal partial class MethodBodyEmitter {
             this.il.OpCode(ILOpCode.Ceq)
             return
         }
-        // Issue #638: numeric-widening + nullable wrapping: T1 → Nullable<T2>
-        // where T1 is numerically convertible to T2 (e.g., int32 → int64?).
-        // The exact-match case (T → Nullable<T>) was handled above; this
-        // covers cross-width conversions that would otherwise be mishandled
-        // by TryEmitNumericConversion below (which sees NullableTypeSymbol.ClrType
-        // as the raw underlying type and emits only the conv.* without wrapping).
-        // Restricted to a non-nullable source — a Nullable<T1> source is a lifted
-        // conversion handled by the dedicated #1236 arm below (TryEmitNumericConversion
-        // would otherwise read the source's ClrType as its bare underlying and
-        // emit a conv.* against the Nullable<T1> struct value on the stack).
-        if !(from is NullableTypeSymbol) &&
-            to is NullableTypeSymbol toValueNullableWiden &&
-            ReflectionMetadataEmitter.IsValueTypeNullable(toValueNullableWiden) &&
-            from != toValueNullableWiden.UnderlyingType &&
-            TryEmitNumericConversion(from, toValueNullableWiden.UnderlyingType, conv.IsChecked) {
-            let widenInnerClr = toValueNullableWiden.UnderlyingType.ClrType ??
+        if !from.IsStatedNullable && to.TryGetStatedNullableUnderlying(out var toValueWidenUnderlying) &&
+            NullableLifting.IsValueTypeNullable(to) &&
+            from != toValueWidenUnderlying &&
+            TryEmitNumericConversion(from, toValueWidenUnderlying, conv.IsChecked) {
+            let widenInnerClr = toValueWidenUnderlying.ClrType ??
                 throw InvalidOperationException(
-                "Nullable<${toValueNullableWiden.UnderlyingType.Name}> lift has no CLR underlying type."
+                "Nullable<${toValueWidenUnderlying.Name}> lift has no CLR underlying type."
             )
             if !NullableLifting.TryConstructNullable(
                 this.outer.emitCtx.References,
@@ -498,22 +445,14 @@ internal partial class MethodBodyEmitter {
             this.il.Token(this.outer.memberRefs.GetCtorReference(widenCtor))
             return
         }
-        // Issues #1236/#3518: lifted conversion between two distinct value-type
-        // `Nullable<T>` operands (numeric or underlying CLR user-defined).
-        // The source struct is already on the stack; spill it, branch on
-        // HasValue, and either re-wrap the converted underlying value as a fresh
-        // `Nullable<T2>` (HasValue == true) or materialise default(Nullable<T2>)
-        // (HasValue == false). Two consecutive scratch slots — the source
-        // `Nullable<T1>` and the result `Nullable<T2>` — are pre-allocated by
-        // the planner (CollectNullableValueTypeConversions) and keyed in
-        // receiverSpillSlots by this conversion node (dest = source + 1).
-        if from is NullableTypeSymbol fromValueNullableLift && ReflectionMetadataEmitter.IsValueTypeNullable(
-            fromValueNullableLift
+        if from.TryGetStatedNullableUnderlying(out var fromValueLiftUnderlying) && NullableLifting.IsValueTypeNullable(
+            from
         ) &&
-            to is NullableTypeSymbol toValueNullableLift2 &&
-            ReflectionMetadataEmitter.IsValueTypeNullable(toValueNullableLift2) &&
-            fromValueNullableLift.UnderlyingType != toValueNullableLift2.UnderlyingType {
-            this.EmitLiftedNullableConversion(conv, fromValueNullableLift, toValueNullableLift2)
+            to.TryGetStatedNullableUnderlying(out var toValueLift2Underlying) && NullableLifting.IsValueTypeNullable(
+            to
+        ) &&
+            fromValueLiftUnderlying != toValueLift2Underlying {
+            this.EmitLiftedNullableConversion(conv, from, fromValueLiftUnderlying, to, toValueLift2Underlying)
             return
         }
         // ADR-0044 numeric conversion lattice. Any pair of numeric CLR
@@ -568,16 +507,18 @@ internal partial class MethodBodyEmitter {
         // already selects the right token for the nullable wrapper in either
         // constraint case, so we box the wrapper symbol directly.
         let genericBoxSource TypeParameterSymbol? = from as TypeParameterSymbol ??
-            (from as NullableTypeSymbol)?.UnderlyingType as TypeParameterSymbol
+            (
+            if from.TryGetStatedNullableUnderlying(out var fromBoxUnderlying) {
+                fromBoxUnderlying as TypeParameterSymbol
+            } else {
+                default(TypeParameterSymbol?)
+            }
+        )
         if genericBoxSource != nil && (to.ClrType?.IsSameAs(typeof(object)) == true || IsInterfaceTargetType(to)) {
             this.il.OpCode(ILOpCode.Box)
             this.il.Token(this.outer.memberRefs.GetElementTypeToken(from))
-            // Issue #3421 review follow-up: an unconstrained `T -> I`
-            // explicit cast is `box !!T; castclass I`. The castclass is what
-            // rejects incompatible reference and value instantiations.
-            // Constraint-proven implicit `T -> I` conversions remain box-only.
-            let interfaceTarget = if to is NullableTypeSymbol nullableInterfaceTarget {
-                nullableInterfaceTarget.UnderlyingType
+            let interfaceTarget = if to.TryGetStatedNullableUnderlying(out var toInterfaceUnderlying) {
+                toInterfaceUnderlying
             } else {
                 to
             }
@@ -588,40 +529,16 @@ internal partial class MethodBodyEmitter {
             }
             return
         }
-        // ADR-0045 explicit unbox: `(T)objectValue` for a value type T.
-        // Issue #421 P2-5: also fire when the source is an interface
-        // reference (user-declared `InterfaceSymbol` or any CLR
-        // interface), since a boxed value type held in an interface
-        // slot needs `unbox.any` to surface as its native value type.
-        // Issue #2492: nullable object/interface annotations are still
-        // reference slots, and a nullable value-type target must retain its
-        // wrapper token so `unbox.any Nullable<T>` propagates null while
-        // preserving checked unboxing semantics for non-null values.
         if IsExplicitUnboxingSourceType(from) &&
-            (
-            (
-                to is NullableTypeSymbol nullableUnboxTarget && NullableLifting.IsAnyValueTypeNullable(
-                    nullableUnboxTarget
-                )
-            ) ||
-                (!(to is NullableTypeSymbol) && ReflectionMetadataEmitter.IsValueTypeSymbol(to))
-        ) {
+            (to.IsValueTypeNullable || (!to.IsStatedNullable && ReflectionMetadataEmitter.IsValueTypeSymbol(to))) {
             this.il.OpCode(ILOpCode.Unbox_any)
             this.il.Token(this.outer.memberRefs.GetElementTypeToken(to))
             return
         }
-        // Issue #1455 (symmetric direction): `object`/interface → type
-        // parameter, including a nullable wrapper over one (`T?`). The boxed
-        // reference held in the `object`/interface slot is surfaced with
-        // `unbox.any T` (or `unbox.any Nullable<!!T>`). The JIT picks the
-        // value-vs-reference shape from the instantiated `T` at call time, so
-        // this verifies for any closing instantiation. `GetElementTypeToken`
-        // resolves the correct token for both the bare and nullable-wrapped
-        // type parameter.
         if IsExplicitUnboxingSourceType(from) &&
             (
             to is TypeParameterSymbol ||
-                (to is NullableTypeSymbol toNullableTp && toNullableTp.UnderlyingType is TypeParameterSymbol)
+                (to.TryGetStatedNullableUnderlying(out var toTpUnderlying) && toTpUnderlying is TypeParameterSymbol)
         ) {
             this.il.OpCode(ILOpCode.Unbox_any)
             this.il.Token(this.outer.memberRefs.GetElementTypeToken(to))
@@ -675,15 +592,15 @@ internal partial class MethodBodyEmitter {
         // The lifted conversion therefore degenerates to the identical
         // `box !!T`: a null reference boxes to null, so nil flows through
         // unchanged, and a live reference is a runtime no-op box.
-        let classConstrainedBoxSource = if from is NullableTypeSymbol fromRefLiftBox &&
-            !ReflectionMetadataEmitter.IsValueTypeNullable(fromRefLiftBox) {
-            fromRefLiftBox.UnderlyingType
+        let classConstrainedBoxSource = if from.TryGetStatedNullableUnderlying(out var fromRefLiftBox) &&
+            !NullableLifting.IsValueTypeNullable(from) {
+            fromRefLiftBox
         } else {
             from
         }
-        let classConstrainedBoxTarget = if to is NullableTypeSymbol toRefLiftBox &&
-            !ReflectionMetadataEmitter.IsValueTypeNullable(toRefLiftBox) {
-            toRefLiftBox.UnderlyingType
+        let classConstrainedBoxTarget = if to.TryGetStatedNullableUnderlying(out var toRefLiftBox) &&
+            !NullableLifting.IsValueTypeNullable(to) {
+            toRefLiftBox
         } else {
             to
         }
@@ -718,10 +635,9 @@ internal partial class MethodBodyEmitter {
         // matching C#'s generic cast lowering for both reference and value
         // instantiations.
         if Conversion.HasCheckedReferenceConversion(from, to) {
-            let checkedTarget = if to is NullableTypeSymbol nullableCheckedTarget && Conversion.IsReferenceLikeTarget(
-                nullableCheckedTarget.UnderlyingType
-            ) {
-                nullableCheckedTarget.UnderlyingType
+            let checkedTarget = if to.TryGetStatedNullableUnderlying(out var nullableCheckedTarget) &&
+                Conversion.IsReferenceLikeTarget(nullableCheckedTarget) {
+                nullableCheckedTarget
             } else {
                 to
             }
@@ -840,15 +756,15 @@ internal partial class MethodBodyEmitter {
     // nullable operands. On entry the source value is already on the stack.
     private func EmitLiftedNullableConversion(
         conv BoundConversionExpression,
-        fromNullable NullableTypeSymbol,
-        toNullable NullableTypeSymbol
+        fromNullable TypeSymbol,
+        fromUnderlying TypeSymbol,
+        toNullable TypeSymbol,
+        toUnderlying TypeSymbol
     ) {
         if !this.receiverSpillSlots.TryGetValue(conv, out var srcSlot) {
             throw InvalidOperationException("No scratch slots allocated for a lifted nullable conversion.")
         }
         let dstSlot = srcSlot + 1
-        let fromUnderlying = fromNullable.UnderlyingType
-        let toUnderlying = toNullable.UnderlyingType
         let fromUnderlyingClr = fromUnderlying.ClrType ??
             throw InvalidOperationException(
             "Lifted Nullable<${fromUnderlying.Name}> widening: source underlying has no CLR type."
@@ -1267,7 +1183,7 @@ internal partial class MethodBodyEmitter {
         // `initobj` to materialise the missing-value sentinel.
         let typeParamLike = type is TypeParameterSymbol ||
             (type is ImportedTypeSymbol erasedGen && erasedGen.HasTypeParameterArgument) ||
-            (type is NullableTypeSymbol nullableTp && nullableTp.UnderlyingType is TypeParameterSymbol)
+            (type.TryGetStatedNullableUnderlying(out var nullableTp) && nullableTp is TypeParameterSymbol)
         // Reference types: ldnull
         if !typeParamLike && !ReflectionMetadataEmitter.IsValueTypeSymbol(type) {
             this.il.OpCode(ILOpCode.Ldnull)
@@ -1359,10 +1275,10 @@ internal partial class MethodBodyEmitter {
     }
 
     private func EmitClrConversionCall(conv BoundClrConversionCallExpression) {
-        if conv.IsLifted &&
-            conv.Source.Type is NullableTypeSymbol sourceNullable &&
-            conv.Type is NullableTypeSymbol liftedTargetNullable {
-            this.EmitLiftedNullableClrConversion(conv, sourceNullable, liftedTargetNullable)
+        if conv.IsLifted && conv.Source.Type.IsStatedNullable && conv.Type.TryGetStatedNullableUnderlying(
+            out var liftedTargetUnderlying
+        ) {
+            this.EmitLiftedNullableClrConversion(conv, conv.Source.Type, conv.Type, liftedTargetUnderlying)
             return
         }
         // Stream E emit parity: user-defined op_Implicit / op_Explicit is a
@@ -1380,17 +1296,17 @@ internal partial class MethodBodyEmitter {
         // Issue #663: when the operator returns a non-nullable value type T but the
         // target type is Nullable<T> (e.g. op_Explicit(JsonNode) → int, target int32?),
         // lift the result into Nullable<T> via newobj.
-        if conv.Type is NullableTypeSymbol targetNullable && NullableLifting.IsAnyValueTypeNullable(targetNullable) &&
-            !ReturnsValueTypeNullable(conv) {
+        if conv.Type.IsValueTypeNullable && !ReturnsValueTypeNullable(conv) {
             this.il.OpCode(ILOpCode.Newobj)
-            this.il.Token(this.GetNullableResultConstructor(targetNullable))
+            this.il.Token(this.GetNullableResultConstructor(conv.Type))
         }
     }
 
     private func EmitLiftedNullableClrConversion(
         conv BoundClrConversionCallExpression,
-        sourceNullable NullableTypeSymbol,
-        targetNullable NullableTypeSymbol
+        sourceNullable TypeSymbol,
+        targetNullable TypeSymbol,
+        targetUnderlying TypeSymbol
     ) {
         if !this.receiverSpillSlots.TryGetValue(conv, out var sourceSlot) {
             throw InvalidOperationException("No scratch slots allocated for a lifted nullable CLR conversion.")
@@ -1406,14 +1322,13 @@ internal partial class MethodBodyEmitter {
         this.il.Branch(ILOpCode.Brfalse, nullBranch)
         this.EmitUnwrappedNullableValue(sourceSlot, sourceNullable)
         this.EmitCallResolvedConversion(conv)
-        if NullableLifting.IsAnyValueTypeNullable(targetNullable) && !ReturnsValueTypeNullable(conv) {
+        if targetNullable.IsValueTypeNullable && !ReturnsValueTypeNullable(conv) {
             this.il.OpCode(ILOpCode.Newobj)
             this.il.Token(this.GetNullableResultConstructor(targetNullable))
         }
         this.il.Branch(ILOpCode.Br, end)
         this.il.MarkLabel(nullBranch)
-        if NullableLifting.IsAnyValueTypeNullable(targetNullable) ||
-            targetNullable.UnderlyingType is TypeParameterSymbol {
+        if targetNullable.IsValueTypeNullable || targetUnderlying is TypeParameterSymbol {
             // A class-constrained type parameter still needs a typed default
             // at the join, just as in EmitDefault (#814).
             this.il.LoadLocalAddress(resultSlot)
@@ -1440,8 +1355,8 @@ internal partial class MethodBodyEmitter {
         // operator arrives as the OPEN method and must be parented at the
         // constructed TypeSpec rather than at the open definition.
         this.il.OpCode(ILOpCode.Call)
-        let nativeOwner = if conversion.Type is NullableTypeSymbol nullableNativeOwner {
-            nullableNativeOwner.UnderlyingType
+        let nativeOwner = if conversion.Type.TryGetStatedNullableUnderlying(out var nullableNativeOwner) {
+            nullableNativeOwner
         } else {
             conversion.Type
         }
@@ -1501,17 +1416,10 @@ internal partial class MethodBodyEmitter {
             from.ReferenceNullability == ReferenceNullabilityKind.Platform &&
                 to.ReferenceNullability == ReferenceNullabilityKind.NotNull
         ) &&
-            ReflectionMetadataEmitter.IsValueTypeSymbol(from.StripToBareShape()) ==
-        ReflectionMetadataEmitter.IsValueTypeSymbol(to.StripToBareShape()) && NullableLifting.IsAnyValueTypeNullable(
-            from as NullableTypeSymbol
-        ) ==
-        NullableLifting.IsAnyValueTypeNullable(to as NullableTypeSymbol) && Conversion.TryRelatePlatformContainer(
-            from,
-            to,
-            out var isImplicit,
-            out _
-        ) &&
-            isImplicit
+            ReflectionMetadataEmitter.IsValueTypeSymbol(from.StripReferenceNullability(deep: false)) ==
+        ReflectionMetadataEmitter.IsValueTypeSymbol(to.StripReferenceNullability(deep: false)) &&
+            from.IsValueTypeNullable == to.IsValueTypeNullable &&
+            Conversion.TryRelatePlatformContainer(from, to, out var isImplicit, out _) && isImplicit
 
         /// ADR-0174 D2: `chan[T]` to `in`/`out chan[T]` is a real
         /// conversion — `get_Reader` / `get_Writer` — even when the two
@@ -1541,23 +1449,7 @@ internal partial class MethodBodyEmitter {
         /// reaching the value-type arms.
         /// @param type The declared source or target type of the conversion.
         /// @returns The unwrapped type, or [`type`](paramref) when no reference-nullable wrapper applies.
-        private func UnwrapReferenceNullable(type TypeSymbol) TypeSymbol {
-            var type = type
-            while true {
-                if type is NullableTypeSymbol nullable && !ReflectionMetadataEmitter.IsValueTypeNullable(nullable) &&
-                    nullable.UnderlyingType != nil {
-                    type = nullable.UnderlyingType
-                    continue
-                }
-                // ADR-0186 §1: `T!` is a reference-nullability annotation over an
-                // identical CLR representation, exactly as a reference `T?` is.
-                if type is PlatformTypeSymbol platform {
-                    type = platform.UnderlyingType
-                    continue
-                }
-                return type
-            }
-        }
+        private func UnwrapReferenceNullable(type TypeSymbol) TypeSymbol -> type.StripTopLevelReferenceNullability()
 
         // Issue #4350: an open imported conversion operator is parented at the
         // symbolic TypeSpec of whichever side declares it — the target for
@@ -1633,14 +1525,8 @@ internal partial class MethodBodyEmitter {
                 ConversionClassifier.IsSameSymbolicType(mappedReturn, target)
         }
 
-        private func UnwrapNullable(type TypeSymbol) TypeSymbol {
-            let bare = type.StripToBareShape()
-            return if bare is NullableTypeSymbol nullable {
-                nullable.UnderlyingType.StripToBareShape()
-            } else {
-                bare
-            }
-        }
+        private func UnwrapNullable(type TypeSymbol) TypeSymbol -> type.UnwrapAnyNullabilityAndAnnotation()
+            .StripReferenceNullability(deep: false)
 
         internal func HasMatchingSymbolicConversionOwner(method MethodInfo, source TypeSymbol, target TypeSymbol) bool {
             if method.DeclaringType is not{IsGenericType: true} genericDeclaring {
@@ -1715,11 +1601,10 @@ internal partial class MethodBodyEmitter {
             if conversion.Function is {} conversionFunction {
                 let resultType = conversion.FunctionOwnerType?.SubstituteMemberType(conversionFunction.Type) ??
                     conversionFunction.Type
-                return resultType is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable)
+                return resultType.IsValueTypeNullable
             }
             if TryGetSymbolicConversionReturnType(conversion, out var symbolicReturn) {
-                return symbolicReturn.StripToBareShape() is NullableTypeSymbol nullable &&
-                    NullableLifting.IsAnyValueTypeNullable(nullable)
+                return symbolicReturn.StripReferenceNullability(deep: false).IsValueTypeNullable
             }
             return conversion.Method != nil && NullableLifting.IsValueTypeNullableClr(conversion.Method.ReturnType)
         }

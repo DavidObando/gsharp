@@ -261,8 +261,8 @@ shared class AsyncStateMachineTypeBuilder {
         // machine's builder type (`Task<Nullable<int>>`) matches the kickoff's
         // return type produced by WrapAsTask.
         var inner Type?
-        if kickoff.Type is NullableTypeSymbol nullable &&
-            nullable.UnderlyingType?.ClrType is {IsValueType: true} innerVt {
+        if kickoff.Type.TryGetStatedNullableUnderlying(out var kickoffUnderlying) &&
+            kickoffUnderlying.ClrType is {IsValueType: true} innerVt {
             if !references.TryResolveType(
                 "System.Nullable`1",
                 requireExternalVisibility: false,
