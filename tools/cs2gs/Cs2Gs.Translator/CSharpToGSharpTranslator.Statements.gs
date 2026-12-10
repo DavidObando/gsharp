@@ -138,6 +138,18 @@ partial class CSharpToGSharpTranslator {
             let results = List[GStatement]()
             let hasExplicitType = !declaration!!.Type.IsVar
             for declarator in declaration!!.Variables {
+                let declaredCellLocal = this.context.GetDeclaredSymbol(declarator) as ILocalSymbol
+                let isSharedCaptureCell = declaredCellLocal != nil &&
+                    this.state.SharedCaptureCells.TryGetValue(declaredCellLocal, out var captureCell)
+                let selfReferencingCell = isSharedCaptureCell &&
+                    declaredCellLocal != nil &&
+                    declarator.Initializer != nil &&
+                    this.InitializerReferencesSymbol(declarator.Initializer!!.Value, declaredCellLocal)
+                let selfRefInitPrologue List[GStatement]? = if selfReferencingCell {
+                    List[GStatement]()
+                } else {
+                    nil
+                }
                 var localAcceptsNil = false
                 var bridgeTarget ILocalSymbol? = nil
                 var bridgeTargetType ITypeSymbol? = nil
@@ -147,11 +159,18 @@ partial class CSharpToGSharpTranslator {
                 } else {
                     // Value-position deconstruction assignments still need a
                     // statement seam; ordinary assignments remain inline.
+                    let savedSpillPrologue = this.state.PendingSpillPrologue
+                    let savedOutDeclarations = this.state.FunctionArgumentOutDeclarations
+                    let hoistTarget = selfRefInitPrologue ?? results
+                    if selfRefInitPrologue != nil {
+                        this.state.PendingSpillPrologue = selfRefInitPrologue
+                        this.state.FunctionArgumentOutDeclarations = selfRefInitPrologue
+                    }
                     let replacements = List[ExpressionSyntax]()
                     let initializerEmbedded = this.HoistAssignmentsInOrder(
                         declarator.Initializer!!.Value,
                         includeSelf: true,
-                        results,
+                        hoistTarget,
                         replacements
                     )
                     try {
@@ -176,6 +195,10 @@ partial class CSharpToGSharpTranslator {
                         )
                     } finally {
                         this.ReleaseHoistedAssignments(initializerEmbedded, replacements)
+                        if selfRefInitPrologue != nil {
+                            this.state.PendingSpillPrologue = savedSpillPrologue
+                            this.state.FunctionArgumentOutDeclarations = savedOutDeclarations
+                        }
                     }
                 }
                 if initializer != nil &&
@@ -589,9 +612,6 @@ partial class CSharpToGSharpTranslator {
                         type = promoted
                     }
                 }
-                let declaredCellLocal = this.context.GetDeclaredSymbol(declarator) as ILocalSymbol
-                let isSharedCaptureCell = declaredCellLocal != nil &&
-                    this.state.SharedCaptureCells.TryGetValue(declaredCellLocal, out var captureCell)
                 // Issue #5602: the initializer is a store into the storage that the
                 // declaration emits. A type clause fixes that storage, so a promoted
                 // value gets the bridge that an assignment to the local gets. Without
@@ -671,20 +691,43 @@ partial class CSharpToGSharpTranslator {
                         declarator.Initializer?.Value,
                         initializer
                     )
-                    let cellArguments = if initializer != nil {
-                        []GExpression{initializer}
-                    } else {
-                        []GExpression{}
-                    }
-                    results.Add(
-                        LocalDeclarationStatement(
-                            BindingKind.Let,
-                            captureCell.CellName,
-                            type: nil,
-                            BuildConstruction(cellType, cellArguments)
+                    if selfReferencingCell && initializer != nil {
+                        results.Add(
+                            LocalDeclarationStatement(
+                                BindingKind.Let,
+                                captureCell.CellName,
+                                type: nil,
+                                BuildConstruction(cellType, []GExpression{})
+                            )
                         )
-                    )
+                        if selfRefInitPrologue != nil && selfRefInitPrologue.Count > 0 {
+                            results.AddRange(selfRefInitPrologue)
+                        }
+                        results.Add(
+                            AssignmentStatement(
+                                MemberAccessExpression(IdentifierExpression(captureCell.CellName), "Value"),
+                                initializer
+                            )
+                        )
+                    } else {
+                        let cellArguments = if initializer != nil {
+                            []GExpression{initializer}
+                        } else {
+                            []GExpression{}
+                        }
+                        results.Add(
+                            LocalDeclarationStatement(
+                                BindingKind.Let,
+                                captureCell.CellName,
+                                type: nil,
+                                BuildConstruction(cellType, cellArguments)
+                            )
+                        )
+                    }
                     continue
+                }
+                if selfRefInitPrologue != nil && selfRefInitPrologue.Count > 0 {
+                    results.AddRange(selfRefInitPrologue)
                 }
                 this.RecordEmittedLocalNullability(
                     this.context.GetDeclaredSymbol(declarator) as ILocalSymbol,

@@ -5116,6 +5116,11 @@ partial class CSharpToGSharpTranslator {
             this.state.CurrentBodyScope = localFunction
             var lambda LambdaExpression
             try {
+                if previousBodyScope == nil && !this.isPreallocatingLiftedHelpers && this.ContainerHasLocalFunction(
+                    localFunction
+                ) {
+                    this.PreRegisterLiftedLocalFunctionsInBody(localFunction)
+                }
                 if localFunction.Body != nil {
                     let innerBody = this.WithParameterShadows(localFunction, this.TranslateBlock(localFunction.Body))
                     lambda = LambdaExpression(
@@ -5133,7 +5138,7 @@ partial class CSharpToGSharpTranslator {
                     // <see cref="WithSpillSeam"/> — evaluated per call, inside this
                     // very body, rather than being silently dropped by the
                     // enclosing null seam above.
-                    let innerBody = if localSymbol?.ReturnsVoid == false {
+                    let rawBody = if localSymbol?.ReturnsVoid == false {
                         BlockStatement(
                             this.WithSpillSeam(
                                 func () IReadOnlyList[GStatement] {
@@ -5161,6 +5166,7 @@ partial class CSharpToGSharpTranslator {
                                 .ToList()
                         )
                     }
+                    let innerBody = this.WithParameterShadows(localFunction, rawBody)
                     lambda = LambdaExpression(
                         parameters,
                         blockBody: innerBody,

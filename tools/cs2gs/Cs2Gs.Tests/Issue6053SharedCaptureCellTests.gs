@@ -375,6 +375,210 @@ public class C {
     }
 
     @Fact
+    func FieldInitializerLambda_WithNestedBlockLiftedPair_PreRegistersSharedCell() {
+        let source = `using System;
+using System.Threading.Tasks;
+
+public class C {
+    public Func<Task<int>> RunField = async () => {
+        int x = 1;
+        x += 4;
+        if (x > 0) {
+            return await First(1);
+            async Task<int> First(int n) {
+                await Task.Yield();
+                x += 2;
+                return n == 0 ? x : await Second<int>(n - 1);
+            }
+            async Task<int> Second<T>(int n) {
+                await Task.Yield();
+                x += 3;
+                return n == 0 ? x : await First(n - 1);
+            }
+        }
+        return x;
+    };
+
+    public Func<int> RunProp { get; } = () => {
+        int y = 2;
+        y += 3;
+        if (y > 0) {
+            return FirstP(1);
+            int FirstP(int n) {
+                Func<int> read = () => y;
+                return n == 0 ? read() : SecondP<int>(n - 1);
+            }
+            int SecondP<T>(int n) {
+                y += 10;
+                return n == 0 ? y : FirstP(n - 1);
+            }
+        }
+        return y;
+    };
+
+    public static void Main() {
+        var c = new C();
+        Console.Write($"{c.RunField().GetAwaiter().GetResult()}|{c.RunProp()}");
+    }
+}`
+        AssertParity(
+            source,
+            "10|15",
+            (translated string) -> {
+                Assert.Contains("let __cell_x = StrongBox[int32](1)", translated, StringComparison.Ordinal)
+                Assert.Contains("let __cell_y = StrongBox[int32](2)", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("// unsupported:", translated, StringComparison.Ordinal)
+            }
+        )
+    }
+
+    @Fact
+    func ExpressionBodiedLambdaAndLocalFunction_WithCellParameter_AllocateSharedCell() {
+        let source = `using System;
+using System.Threading.Tasks;
+
+public class C {
+    public static Func<int, Func<Task<int>>> MakeFromLambda = p => async () => {
+        p += 5;
+        return await First(1);
+        async Task<int> First(int n) {
+            await Task.Yield();
+            p += 1;
+            return n == 0 ? p : await Second<int>(n - 1);
+        }
+        async Task<int> Second<T>(int n) {
+            await Task.Yield();
+            p += 2;
+            return n == 0 ? p : await First(n - 1);
+        }
+    };
+
+    public static int Run() {
+        int a = MakeFromLambda(10)().GetAwaiter().GetResult();
+        Func<int> MakeFromLocal(int q) => () => {
+            q += 7;
+            return FirstL(1);
+            int FirstL(int n) {
+                Func<int> read = () => q;
+                return n == 0 ? read() : SecondL<int>(n - 1);
+            }
+            int SecondL<T>(int n) {
+                q += 3;
+                return n == 0 ? q : FirstL(n - 1);
+            }
+        };
+        int b = MakeFromLocal(20)();
+        return a * 100 + b;
+    }
+
+    public static void Main() => Console.Write(Run());
+}`
+        AssertParity(
+            source,
+            "1830",
+            (translated string) -> {
+                Assert.Contains("let __cell_p = StrongBox[int32](p)", translated, StringComparison.Ordinal)
+                Assert.Contains("let __cell_q = StrongBox[int32](q)", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("// unsupported:", translated, StringComparison.Ordinal)
+            }
+        )
+    }
+
+    @Fact
+    func SelfReferencingLocalInitializer_OutSelfAndEmbeddedWrite_AllocatesCellBeforeInit() {
+        let source = `using System;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+
+#nullable enable
+public class C {
+    static int anchor;
+    static IntPtr saved;
+
+    static int Init(out int target) {
+        target = 10;
+        saved = Unsafe.ByteOffset(ref anchor, ref target);
+        return 20;
+    }
+
+    static bool Same(in int value) =>
+        saved == Unsafe.ByteOffset(ref anchor, ref Unsafe.AsRef(in value));
+
+    static string InitString(out string target) {
+        target = "temp";
+        return target + ":done";
+    }
+
+    public async Task<string> Run() {
+        int x = Init(out x);
+        int y = (y = 5) + 1;
+        string s = InitString(out s);
+        s += "!";
+        return await First(1);
+
+        async Task<string> First(int n) {
+            await Task.Yield();
+            x += 1;
+            y += 2;
+            return n == 0 ? $"{x}:{Same(in x)}:{y}:{s}" : await Second<int>(n - 1);
+        }
+
+        async Task<string> Second<T>(int n) {
+            await Task.Yield();
+            x += 3;
+            y += 4;
+            return n == 0 ? $"{x}:{Same(in x)}:{y}:{s}" : await First(n - 1);
+        }
+    }
+
+    public static void Main() => Console.Write(new C().Run().GetAwaiter().GetResult());
+}`
+        AssertParity(
+            source,
+            "24:True:12:temp:done!",
+            (translated string) -> {
+                Assert.Contains("let __cell_x = StrongBox[int32]()", translated, StringComparison.Ordinal)
+                Assert.Contains("__cell_x.Value = Init(&__cell_x.Value)", translated, StringComparison.Ordinal)
+                Assert.Contains("let __cell_y = StrongBox[int32]()", translated, StringComparison.Ordinal)
+                Assert.Contains("let __cell_s = StrongBox[string]()", translated, StringComparison.Ordinal)
+                Assert.DoesNotContain("// unsupported:", translated, StringComparison.Ordinal)
+            },
+            nullableEnable: true
+        )
+    }
+
+    @Fact
+    func FailClosed_ConstructorParameterCapturedInBaseInitializer_ReportsGap() {
+        let source = `using System;
+
+public class Base {
+    public readonly Func<int> Read;
+    public Base(Func<int> read) { Read = read; }
+}
+
+public class Derived : Base {
+    public readonly int Result;
+
+    public Derived(int p) : base(() => p) {
+        p += 10;
+        int fromHelper = First(1);
+        Result = Read() * 100 + fromHelper;
+        int First(int n) {
+            Func<int> read = () => p;
+            return n == 0 ? read() : Second<int>(n - 1);
+        }
+        int Second<T>(int n) {
+            p += 2;
+            return n == 0 ? p : First(n - 1);
+        }
+    }
+
+    public static void Main() => Console.Write(new Derived(1).Result);
+}`
+        AssertRejectedGap(source, "1313", 15, 9, "First")
+    }
+
+    @Fact
     func FailClosed_PatternVariable_InNestedClosureLiftedHelper_ReportsGap() {
         let source = `using System;
 

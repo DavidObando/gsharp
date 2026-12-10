@@ -3265,33 +3265,52 @@ partial class CSharpToGSharpTranslator {
 
         // G# function parameters are read-only (Kotlin-style); a C# method that
         // reassigns a value parameter must shadow it with a mutable local at the top
+        private func GetParameterShadowList(bodyOwner Microsoft.CodeAnalysis.SyntaxNode) IReadOnlyList[
+            Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax
+        ]? -> switch bodyOwner {
+            case method is MethodDeclarationSyntax: method.ParameterList.Parameters
+            case op is OperatorDeclarationSyntax: op.ParameterList.Parameters
+            case conversion is ConversionOperatorDeclarationSyntax: conversion.ParameterList.Parameters
+            case ctor is Microsoft
+                .CodeAnalysis
+                .CSharp
+                .Syntax
+                .ConstructorDeclarationSyntax: ctor
+                .ParameterList
+                .Parameters
+            case localFunction is LocalFunctionStatementSyntax: localFunction.ParameterList.Parameters
+            case lambda is ParenthesizedLambdaExpressionSyntax: lambda.ParameterList.Parameters
+            case AnonymousMethodExpressionSyntax{ParameterList: not nil} anonymous: anonymous.ParameterList!!.Parameters
+            case simple is SimpleLambdaExpressionSyntax: cast[
+                IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]
+            ]([]Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax{simple.Parameter})
+            default: nil
+        }
+
+        private func HasSharedCaptureCellParameter(bodyOwner Microsoft.CodeAnalysis.SyntaxNode) bool {
+            if this.state.SharedCaptureCells.Count == 0 {
+                return false
+            }
+            let parameters = GetParameterShadowList(bodyOwner)
+            if parameters == nil || parameters.Count == 0 {
+                return false
+            }
+            for parameter in parameters {
+                if this.context.GetDeclaredSymbol(parameter) is IParameterSymbol symbol &&
+                    this.state.SharedCaptureCells.ContainsKey(symbol) {
+                    return true
+                }
+            }
+            return false
+        }
+
         // of the body (`var p = p`) so the later writes are legal. Parameters that
         // are never reassigned, or that are already `ref`/`out`/`in`, are left alone.
         private func WithParameterShadows(
             bodyOwner Microsoft.CodeAnalysis.SyntaxNode,
             body BlockStatement
         ) BlockStatement {
-            let parameters IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]? = switch bodyOwner {
-                case method is MethodDeclarationSyntax: method.ParameterList.Parameters
-                case op is OperatorDeclarationSyntax: op.ParameterList.Parameters
-                case conversion is ConversionOperatorDeclarationSyntax: conversion.ParameterList.Parameters
-                case ctor is Microsoft
-                    .CodeAnalysis
-                    .CSharp
-                    .Syntax
-                    .ConstructorDeclarationSyntax: ctor
-                    .ParameterList
-                    .Parameters
-                case localFunction is LocalFunctionStatementSyntax: localFunction.ParameterList.Parameters
-                case lambda is ParenthesizedLambdaExpressionSyntax: lambda.ParameterList.Parameters
-                case AnonymousMethodExpressionSyntax{
-                    ParameterList: not nil
-                } anonymous: anonymous.ParameterList!!.Parameters
-                case simple is SimpleLambdaExpressionSyntax: cast[
-                    IReadOnlyList[Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax]
-                ]([]Microsoft.CodeAnalysis.CSharp.Syntax.ParameterSyntax{simple.Parameter})
-                default: nil
-            }
+            let parameters = GetParameterShadowList(bodyOwner)
             if parameters == nil || parameters.Count == 0 {
                 return body
             }
@@ -4240,16 +4259,23 @@ partial class CSharpToGSharpTranslator {
                     .ThenBy((symbol ISymbol) -> symbol.Name, StringComparer.Ordinal)
                     .Select((symbol ISymbol) -> LiftedLocalFunctionCapture(symbol, this.GetCaptureRefKind(symbol)))
                     .ToList()
-                var containingMethod IMethodSymbol? = pair.Symbol.ContainingSymbol as IMethodSymbol
-                while containingMethod?.MethodKind == MethodKind.LocalFunction {
-                    containingMethod = containingMethod!!.ContainingSymbol as IMethodSymbol
+                var containingSymbol ISymbol? = pair.Symbol.ContainingSymbol
+                while containingSymbol is IMethodSymbol{
+                    MethodKind: MethodKind.LocalFunction or MethodKind.AnonymousFunction
+                } nestedCallable {
+                    containingSymbol = nestedCallable.ContainingSymbol
+                }
+                let isStaticLift = if containingSymbol is IMethodSymbol enclosingMethod {
+                    enclosingMethod.IsStatic
+                } else {
+                    true
                 }
                 let localName string? = this.EmittedName(pair.Symbol, pair.Syntax.Identifier.ValueText)
                 this
                     .state
                     .LiftedRecursiveLocalFunctions[pair.Symbol] = LiftedRecursiveLocalFunction(
                     this.AllocateLiftedLocalFunctionName(pair.Symbol, localName),
-                    containingMethod?.IsStatic != false,
+                    isStaticLift,
                     captures
                 )
             }
@@ -4274,10 +4300,15 @@ partial class CSharpToGSharpTranslator {
                     return false
                 }
                 let owner = paramSyntax.Parent?.Parent
+                if owner is Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax ctor {
+                    return ctor.Initializer is not{} ctorInitializer || !this.ConstructorInitializerSharesParameterSlot(
+                        ctorInitializer,
+                        parameter
+                    )
+                }
                 return owner is MethodDeclarationSyntax ||
                     owner is OperatorDeclarationSyntax ||
                     owner is ConversionOperatorDeclarationSyntax ||
-                    owner is Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax ||
                     owner is LocalFunctionStatementSyntax ||
                     owner is ParenthesizedLambdaExpressionSyntax ||
                     owner is AnonymousMethodExpressionSyntax ||
@@ -4300,6 +4331,63 @@ partial class CSharpToGSharpTranslator {
                         !localDecl.AwaitKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.AwaitKeyword)
                 }
                 return declaration.Parent is ForStatementSyntax
+            }
+            return false
+        }
+
+        // Constructor `base(...)`/`this(...)` initializers run before the body
+        // allocates shared cells, so reject parameters captured by initializer
+        // closures or exposed by address/write in the initializer (#6053).
+        private func ConstructorInitializerSharesParameterSlot(
+            initializer ConstructorInitializerSyntax,
+            parameter IParameterSymbol
+        ) bool {
+            using let modelScope = this.context.UseSemanticModelFor(initializer.SyntaxTree)
+            for node in initializer.DescendantNodes(
+                (child Microsoft.CodeAnalysis.SyntaxNode) -> !(
+                    child is InvocationExpressionSyntax &&
+                        this.context.SemanticModel.GetOperation(child) is INameOfOperation
+                )
+            ) {
+                if node is not IdentifierNameSyntax identifier || !SymbolEqualityComparer.Default.Equals(
+                    this.context.GetSymbolInfo(identifier).Symbol,
+                    parameter
+                ) {
+                    continue
+                }
+                for var ancestor Microsoft.CodeAnalysis.SyntaxNode? = identifier.Parent; ancestor != nil &&
+                    !object.ReferenceEquals(ancestor, initializer); ancestor = ancestor!!.Parent {
+                    if this.IsClosureBoundary(ancestor) {
+                        return true
+                    }
+                }
+                if IsWriteTarget(identifier, includeAddress: true) {
+                    return true
+                }
+                if identifier.Parent is ArgumentSyntax argument &&
+                    (argument.RefKindKeyword.RawKind != 0 || this.TargetsSourceDeclaredInParameter(argument)) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private func InitializerReferencesSymbol(
+            initializer Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax,
+            symbol ISymbol
+        ) bool {
+            for node in initializer.DescendantNodesAndSelf(
+                (child Microsoft.CodeAnalysis.SyntaxNode) -> !(
+                    child is InvocationExpressionSyntax &&
+                        this.context.SemanticModel.GetOperation(child) is INameOfOperation
+                )
+            ) {
+                if node is IdentifierNameSyntax identifier && SymbolEqualityComparer.Default.Equals(
+                    this.context.GetSymbolInfo(identifier).Symbol,
+                    symbol
+                ) {
+                    return true
+                }
             }
             return false
         }
