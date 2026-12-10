@@ -334,11 +334,6 @@ class CSharpTypeMapper {
             let underlying GTypeReference? = this.Map(nullableValue.TypeArguments[0], context, location)
             return WithNullable(underlying, true)
         }
-        // ADR-0224: source `T?` over an open type parameter requires a proven
-        // reference or non-nullable value kind; unknown-kind `T?` lowers to
-        // bare `T` in G#, matching C#'s runtime representation.
-        let nullableReference = type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-            CanAnnotateNullableReferenceInGSharp(type)
         // ADR-0169 analyzer mode: a declared INamespaceSymbol renders as G#'s
         // namespace display string, whose honest type is `string?` —
         // `Symbol.ContainingNamespace` is nil for symbols without a containing
@@ -354,7 +349,10 @@ class CSharpTypeMapper {
         if type is INamedTypeSymbol{IsGenericType: true} constructed && !constructed.IsTupleType {
             mapped = this.PromoteTupleTypeArguments(mapped, type, constructed, context, List[int32]())
         }
-        return if nullableReference || analyzerNamespaceString {
+        if mapped != nil {
+            mapped = NullabilityImportAdapter.ApplyToDeclaration(mapped, type)
+        }
+        return if analyzerNamespaceString {
             WithNullable(mapped, true)
         } else {
             mapped
@@ -456,8 +454,8 @@ class CSharpTypeMapper {
             named.ContainingNamespace?.ToDisplayString() != "System" || (named.Name != "Func" && named.Name != "Action")
         ) {
             let mapped GTypeReference? = this.MapEventType(type, context, location)
-            return if type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
-                WithNullable(mapped, true)
+            return if mapped != nil {
+                NullabilityImportAdapter.ApplyToDeclaration(mapped, type)
             } else {
                 mapped
             }
@@ -510,7 +508,7 @@ class CSharpTypeMapper {
                 explicitElement,
                 context,
                 location,
-                type.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated,
+                NullabilityImportAdapter.IsDeclaredNullable(type),
                 this.preserveProjectedNestedArrays
             )
         }
@@ -2907,7 +2905,7 @@ class CSharpTypeMapper {
         return if tainted &&
             !mapped!!.IsNullable &&
             CanAnnotateNullableReferenceInGSharp(returnType) &&
-            returnType.NullableAnnotation != Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+            !NullabilityImportAdapter.IsDeclaredNullable(returnType) {
             WithNullable(mapped, true)
         } else {
             mapped
@@ -4351,8 +4349,7 @@ class CSharpTypeMapper {
         }
 
         private func ShouldWidenObliviousAnonymousStoragePosition(type ITypeSymbol?) bool ->
-        CanAnnotateNullableReferenceInGSharp(type) &&
-            type!!.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.None
+        CanAnnotateNullableReferenceInGSharp(type) && NullabilityImportAdapter.IsDeclaredOblivious(type)
 
         private func NormalizeAnonymousProjectedStorage(symbol ITypeSymbol?, mapped GTypeReference) GTypeReference {
             var symbol = symbol
@@ -4450,10 +4447,7 @@ class CSharpTypeMapper {
                 return true
             }
             if parameter.HasReferenceTypeConstraint &&
-                parameter.ReferenceTypeConstraintNullableAnnotation != Microsoft
-                .CodeAnalysis
-                .NullableAnnotation
-                .Annotated {
+                !NullabilityImportAdapter.IsReferenceTypeConstraintDeclaredNullable(parameter) {
                 return true
             }
             var seen = visited
@@ -4481,12 +4475,7 @@ class CSharpTypeMapper {
                         }
                         continue
                     }
-                    if isSourceDeclared ||
-                        i >= parameter.ConstraintNullableAnnotations.Length ||
-                        parameter.ConstraintNullableAnnotations[i] != Microsoft
-                        .CodeAnalysis
-                        .NullableAnnotation
-                        .Annotated {
+                    if isSourceDeclared || !NullabilityImportAdapter.IsConstraintTypeDeclaredNullable(parameter, i) {
                         return true
                     }
                 }
@@ -4616,8 +4605,7 @@ class CSharpTypeMapper {
             if symbol == nil {
                 return
             }
-            if symbol.IsReferenceType &&
-                symbol.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated {
+            if symbol.IsReferenceType && NullabilityImportAdapter.IsDeclaredNullable(symbol) {
                 positions.Add(prefix)
             }
             if symbol is IArrayTypeSymbol array {
@@ -4663,8 +4651,7 @@ class CSharpTypeMapper {
                     for var c = 0; c < tp.ConstraintTypes.Length; c++ {
                         let constraintType = tp.ConstraintTypes[c]
                         let forceTopLevelNullable = !isSourceDeclared &&
-                            c < tp.ConstraintNullableAnnotations.Length &&
-                            tp.ConstraintNullableAnnotations[c] == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                            NullabilityImportAdapter.IsConstraintTypeDeclaredNullable(tp, c)
                         let boundShape = SubstituteConstraintShape(constraintType, candidateEnv, forceTopLevelNullable)
                         let activePairs = HashSet[
                             (Actual ConstraintTypeShape, Bound ConstraintTypeShape, Variance VarianceKind)
@@ -5229,8 +5216,7 @@ class CSharpTypeMapper {
                 for var c = 0; c < nestedTp.ConstraintTypes.Length; c++ {
                     let constraintType = nestedTp.ConstraintTypes[c]
                     let forceTopLevelNullable = !isSourceDeclared &&
-                        c < nestedTp.ConstraintNullableAnnotations.Length &&
-                        nestedTp.ConstraintNullableAnnotations[c] == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+                        NullabilityImportAdapter.IsConstraintTypeDeclaredNullable(nestedTp, c)
                     let boundShape = SubstituteConstraintShape(constraintType, nestedEnv, forceTopLevelNullable)
                     let activePairs = HashSet[
                         (Actual ConstraintTypeShape, Bound ConstraintTypeShape, Variance VarianceKind)
@@ -5324,8 +5310,9 @@ class CSharpTypeMapper {
                         array.ElementType,
                         -1,
                         "",
-                        array.ElementType.IsReferenceType &&
-                            array.ElementType.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated,
+                        array.ElementType.IsReferenceType && NullabilityImportAdapter.IsDeclaredNullable(
+                            array.ElementType
+                        ),
                         nil
                     )
                 }
@@ -5355,8 +5342,7 @@ class CSharpTypeMapper {
                                 arg,
                                 -1,
                                 "",
-                                arg.IsReferenceType &&
-                                    arg.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated,
+                                arg.IsReferenceType && NullabilityImportAdapter.IsDeclaredNullable(arg),
                                 nil
                             )
                         )
@@ -5372,8 +5358,7 @@ class CSharpTypeMapper {
             env Dictionary[ITypeParameterSymbol, ConstraintTypeShape],
             forceTopLevelNullable bool
         ) ConstraintTypeShape {
-            let annotated = forceTopLevelNullable ||
-                symbol.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated
+            let annotated = forceTopLevelNullable || NullabilityImportAdapter.IsDeclaredNullable(symbol)
             if symbol is ITypeParameterSymbol tp && env.TryGetValue(tp.OriginalDefinition, out var replacement) {
                 if annotated && replacement.Symbol.IsReferenceType {
                     return ConstraintTypeShape(
@@ -5441,11 +5426,9 @@ class CSharpTypeMapper {
                                 constraintType,
                                 -1,
                                 "",
-                                constraintType.IsReferenceType &&
-                                    constraintType.NullableAnnotation == Microsoft
-                                    .CodeAnalysis
-                                    .NullableAnnotation
-                                    .Annotated,
+                                constraintType.IsReferenceType && NullabilityImportAdapter.IsDeclaredNullable(
+                                    constraintType
+                                ),
                                 nil
                             )
                         )
@@ -6268,8 +6251,7 @@ class CSharpTypeMapper {
             let nullable = mapped.IsNullable ||
                 nullableValueWrapper ||
                 (
-                symbol!!.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.Annotated &&
-                    CanAnnotateTypeParameterNullableInGSharp(symbol)
+                NullabilityImportAdapter.IsDeclaredNullable(symbol) && CanAnnotateTypeParameterNullableInGSharp(symbol)
             )
             var merged GTypeReference
             if symbol is IArrayTypeSymbol arraySymbol && mapped is ArrayTypeReference array {
