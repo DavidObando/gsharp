@@ -315,7 +315,7 @@ internal shared class ExternalClrOverrideResolver {
                 if method.IsStatic || !method.IsVirtual {
                     continue
                 }
-                var replacedViaMethodImpl = false
+                var replacedSlot = false
                 if hasMethodImpls && !methodImplRows.IsDefaultOrEmpty {
                     let methodToken = method.MetadataToken
                     let methodModule = method.Module
@@ -328,17 +328,17 @@ internal shared class ExternalClrOverrideResolver {
                             if SlotCoversTarget(slots[i].Covered, row.Target) {
                                 slots[i].Covered.Add(method)
                                 slots[i] = (method, slots[i].Covered)
-                                replacedViaMethodImpl = true
+                                replacedSlot = true
                                 break
                             }
                         }
                     }
                 }
-                if replacedViaMethodImpl {
-                    continue
-                }
+                // A reuse-slot method can also carry explicit MethodImpl rows targeting a
+                // different inherited slot; process both the explicit targets and the
+                // ordinary reuse-slot override (#5174).
                 if ClrTypeUtilities.SafeIsOverride(method) {
-                    let baseSlot = ClrSignatureMetadata.GetBaseSlotDefinition(method)
+                    let baseSlot = ClrSignatureMetadata.GetBaseSlotDefinition(method, followFirstMethodImpl: false)
                     let canCompareTokens = !ClrTypeUtilities.IsUnfinishedEmitType(current) &&
                         !ClrTypeUtilities.IsTypeBuilderInstantiation(current) && !ClrTypeUtilities.IsUnfinishedEmitType(
                         baseSlot.DeclaringType
@@ -353,6 +353,9 @@ internal shared class ExternalClrOverrideResolver {
                     )
                     var overriddenSlot = -1
                     for var i = slots.Count - 1; i >= 0; i-- {
+                        if object.ReferenceEquals(slots[i].Current, method) {
+                            continue
+                        }
                         if (resolvedBaseSlot && SlotCoversTarget(slots[i].Covered, baseSlot)) ||
                             SlotSignaturesMatch(method, slots[i].Current, typeSubstitutions) {
                             overriddenSlot = i
@@ -362,8 +365,11 @@ internal shared class ExternalClrOverrideResolver {
                     if overriddenSlot >= 0 {
                         slots[overriddenSlot].Covered.Add(method)
                         slots[overriddenSlot] = (method, slots[overriddenSlot].Covered)
-                        continue
+                        replacedSlot = true
                     }
+                }
+                if replacedSlot {
+                    continue
                 }
                 slots.Add((method, List[MethodInfo]{method}))
             }

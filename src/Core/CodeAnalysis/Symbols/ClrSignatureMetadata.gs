@@ -21,8 +21,6 @@ internal shared class ClrSignatureMetadata {
         ResolvedMethodImplRow
     ] { }
 
-    private const MaxSlotWalkDepth int32 = 64
-
     // Rows are immutable metadata of the declaration, so hierarchy walks read each image once.
     private var interfaceRows ConditionalWeakTable[
         Type,
@@ -36,6 +34,11 @@ internal shared class ClrSignatureMetadata {
         Type,
         StrongBox[ImmutableArray[ResolvedMethodImplRow]?]
     ] = ConditionalWeakTable[Type, StrongBox[ImmutableArray[ResolvedMethodImplRow]?]]()
+
+    private var declaredInterfaces ConditionalWeakTable[Type, StrongBox[ImmutableArray[Type]?]] = ConditionalWeakTable[
+        Type,
+        StrongBox[ImmutableArray[Type]?]
+    ]()
 
     private var externalMlcMetadata ConditionalWeakTable[
         Assembly,
@@ -54,6 +57,7 @@ internal shared class ClrSignatureMetadata {
             ]()
         )
         Volatile.Write(&methodImplRows, ConditionalWeakTable[Type, StrongBox[ImmutableArray[ResolvedMethodImplRow]?]]())
+        Volatile.Write(&declaredInterfaces, ConditionalWeakTable[Type, StrongBox[ImmutableArray[Type]?]]())
         Volatile.Write(
             &externalMlcMetadata,
             ConditionalWeakTable[Assembly, StrongBox[ReferenceResolver.AssemblyMetadataImage?]]()
@@ -136,18 +140,97 @@ internal shared class ClrSignatureMetadata {
         return false
     }
 
+    /// Checks whether [`declaringType`](paramref) directly declares an `InterfaceImpl` row for
+    /// [`targetInterface`](paramref) or a sub-interface extending it (#5174).
+    /// Returns `false` when PE metadata is unavailable.
+    internal func TryDeclaresInterfaceOrDerived(declaringType Type, targetInterface Type, out declares bool) bool {
+        declares = false
+        if declaringType.IsGenericParameter || declaringType.HasElementType || ClrTypeUtilities.IsUnfinishedEmitType(
+            declaringType
+        ) ||
+            ClrTypeUtilities.IsTypeBuilderInstantiation(declaringType) {
+            return false
+        }
+        let cache = Volatile.Read(&declaredInterfaces)
+        var resolved ImmutableArray[Type]? = nil
+        if cache.TryGetValue(declaringType, out var cached) {
+            resolved = cached.Value
+        } else {
+            resolved = ReadDeclaredInterfaces(declaringType)
+            cache.AddOrUpdate(declaringType, StrongBox[ImmutableArray[Type]?](resolved))
+        }
+        if resolved is not{} declared {
+            return false
+        }
+        for iface in declared {
+            if ClrTypeUtilities.AreSame(iface, targetInterface) || ClrTypeUtilities.ImplementsInterfaceByName(
+                iface,
+                targetInterface
+            ) {
+                declares = true
+                return true
+            }
+        }
+        return true
+    }
+
+    private func ReadDeclaredInterfaces(declaringType Type) ImmutableArray[Type]? {
+        if !TryOpenSignatureMetadata(declaringType.Assembly, out var metadata) {
+            return nil
+        }
+        try {
+            let typeToken = declaringType.MetadataToken
+            if (typeToken & 0xFF000000) != 0x02000000 {
+                return nil
+            }
+            return metadata.Read(
+                (reader MetadataReader) -> {
+                    let rowNumber = typeToken & 0xffffff
+                    if rowNumber <= 0 || rowNumber > reader.GetTableRowCount(TableIndex.TypeDef) {
+                        return default(ImmutableArray[Type]?)
+                    }
+                    let definition = reader.GetTypeDefinition(MetadataTokens.TypeDefinitionHandle(rowNumber))
+                    let ifaceImpls = definition.GetInterfaceImplementations()
+                    if ifaceImpls.Count == 0 {
+                        return ImmutableArray[Type].Empty
+                    }
+                    let candidates = ClrTypeUtilities.SafeGetInterfaces(declaringType)
+                    let matcher = SignatureMatcher(declaringType, nil)
+                    let result = ImmutableArray.CreateBuilder[Type](ifaceImpls.Count)
+                    for handle in ifaceImpls {
+                        let row = reader.GetInterfaceImplementation(handle)
+                        if TryMatch(reader, row.Interface, matcher, candidates) is {} matched {
+                            result.Add(matched)
+                        }
+                    }
+                    return result.ToImmutable()
+                }
+            )
+        } catch (ex Exception) when ex is BadImageFormatException ||
+            ex is InvalidDataException ||
+            ex is InvalidOperationException ||
+            ex is NotSupportedException ||
+            ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            return nil
+        }
+    }
+
     /// Resolves [`method`](paramref) to the base virtual method that introduced its CLR slot (#5174).
     /// Follows PE `MethodImpl` base overrides (covariant returns and explicit overrides) and
-    /// reuse-slot virtual chains without calling `GetBaseDefinition` on `MetadataLoadContext` members.
-    internal func GetBaseSlotDefinition(method MethodInfo) MethodInfo {
-        var current = NormalizeGenericMethodDefinition(method)
+    /// reuse-slot virtual chains on open declarations with inheritance substitutions preserved,
+    /// without calling `GetBaseDefinition` on `MetadataLoadContext` members.
+    internal func GetBaseSlotDefinition(method MethodInfo, followFirstMethodImpl bool = true) MethodInfo {
+        var current = NormalizeToOpenDeclaringMethod(method)
         if ClrTypeUtilities.IsUnfinishedEmitType(current.DeclaringType) || ClrTypeUtilities.IsTypeBuilderInstantiation(
             current.DeclaringType
         ) {
             return current
         }
         var visited HashSet[(Module, int32)]? = nil
-        for var depth = 0; depth < MaxSlotWalkDepth; depth++ {
+        var firstKey = default((Module, int32))
+        var hasFirstKey = false
+        var hop = 0
+        while true {
             if current.IsStatic ||
                 !current.IsVirtual ||
                 current.DeclaringType is not{} declaringType ||
@@ -159,30 +242,39 @@ internal shared class ClrSignatureMetadata {
             }
             let currentToken = current.MetadataToken
             let currentModule = current.Module
-            if depth > 0 {
-                visited ??= HashSet[(Module, int32)]()
+            if !hasFirstKey {
+                firstKey = (currentModule, currentToken)
+                hasFirstKey = true
+            } else {
+                if visited == nil {
+                    visited = HashSet[(Module, int32)](){firstKey}
+                }
                 if !visited.Add((currentModule, currentToken)) {
                     break
                 }
             }
             var foundBase MethodInfo? = nil
-            if TryGetMethodImplRows(declaringType, out var rows) {
-                for row in rows {
-                    if row.BodyToken == currentToken && object.ReferenceEquals(row.BodyModule, currentModule) &&
-                        row.Target.DeclaringType is {IsInterface: false} {
-                        foundBase = row.Target
+            if followFirstMethodImpl || hop > 0 {
+                if TryGetMethodImplRows(declaringType, out var rows) {
+                    for row in rows {
+                        if row.BodyToken == currentToken && object.ReferenceEquals(row.BodyModule, currentModule) &&
+                            row.Target.DeclaringType is {IsInterface: false} {
+                            foundBase = row.Target
+                            break
+                        }
+                    }
+                } else if !ClrTypeUtilities.IsMetadataLoadContextMember(current) {
+                    try {
+                        return NormalizeToOpenDeclaringMethod(current.GetBaseDefinition())
+                    } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) ||
+                        ex is NotSupportedException {
                         break
                     }
                 }
-            } else if !ClrTypeUtilities.IsMetadataLoadContextMember(current) {
-                try {
-                    return NormalizeGenericMethodDefinition(current.GetBaseDefinition())
-                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) || ex is NotSupportedException {
-                    break
-                }
             }
+            hop++
             if foundBase != nil {
-                current = NormalizeGenericMethodDefinition(foundBase)
+                current = NormalizeToOpenDeclaringMethod(foundBase)
                 continue
             }
             if (current.Attributes & MethodAttributes.NewSlot) != 0 {
@@ -192,9 +284,29 @@ internal shared class ClrSignatureMetadata {
             if reuseBase == nil {
                 break
             }
-            current = NormalizeGenericMethodDefinition(reuseBase)
+            current = NormalizeToOpenDeclaringMethod(reuseBase)
         }
         return current
+    }
+
+    private func NormalizeToOpenDeclaringMethod(method MethodInfo) MethodInfo {
+        let normalized = NormalizeGenericMethodDefinition(method)
+        if normalized.DeclaringType is not{IsGenericType: true, IsGenericTypeDefinition: false} declaringType ||
+            ClrTypeUtilities.IsUnfinishedEmitType(declaringType) || ClrTypeUtilities.IsTypeBuilderInstantiation(
+            declaringType
+        ) {
+            return normalized
+        }
+        const flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic |
+        BindingFlags.DeclaredOnly
+        let openDeclaringType = declaringType.GetGenericTypeDefinition()
+        return ClrTypeUtilities.FindMetadataDefinition(
+            openDeclaringType,
+            normalized,
+            flags,
+            safeEnumeration: true
+        ) as MethodInfo ??
+            normalized
     }
 
     private func NormalizeGenericMethodDefinition(method MethodInfo) MethodInfo ->
@@ -286,8 +398,20 @@ internal shared class ClrSignatureMetadata {
             candidates.Add(type)
         }
         AddUnique(declaringType)
+        let visitedBases = HashSet[(Module, int32)]()
+        if !ClrTypeUtilities.IsUnfinishedEmitType(declaringType) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
+            declaringType
+        ) {
+            visitedBases.Add((declaringType.Module, declaringType.MetadataToken))
+        }
         var current = SafeBaseType(declaringType)
-        for var depth = 0; current != nil && depth < MaxSlotWalkDepth; depth++ {
+        while current != nil {
+            if !ClrTypeUtilities.IsUnfinishedEmitType(current) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
+                current
+            ) &&
+                !visitedBases.Add((current.Module, current.MetadataToken)) {
+                break
+            }
             AddUnique(current)
             current = SafeBaseType(current)
         }
@@ -397,8 +521,20 @@ internal shared class ClrSignatureMetadata {
         }
         let methodParams = method.GetParameters()
         let methodReturn = ClrNullability.GetSignatureType(method.ReturnParameter)
+        let visitedBases = HashSet[(Module, int32)]()
+        if !ClrTypeUtilities.IsUnfinishedEmitType(declaringType) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
+            declaringType
+        ) {
+            visitedBases.Add((declaringType.Module, declaringType.MetadataToken))
+        }
         var baseType = SafeBaseType(declaringType)
-        for var depth = 0; baseType != nil && depth < MaxSlotWalkDepth; depth++ {
+        while baseType != nil {
+            if !ClrTypeUtilities.IsUnfinishedEmitType(baseType) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
+                baseType
+            ) &&
+                !visitedBases.Add((baseType.Module, baseType.MetadataToken)) {
+                break
+            }
             for candidate in ClrTypeUtilities.SafeGetMethods(baseType, flags) {
                 if candidate.IsStatic || !candidate.IsVirtual || candidate.IsPrivate || !string.Equals(
                     candidate.Name,
@@ -419,14 +555,21 @@ internal shared class ClrSignatureMetadata {
                 if candidateParams.Length != methodParams.Length {
                     continue
                 }
-                if !SameSlotSignatureType(methodReturn, ClrNullability.GetSignatureType(candidate.ReturnParameter)) {
+                if !ClrTypeUtilities.IsSameAsCore(
+                    methodReturn,
+                    ClrNullability.GetSignatureType(candidate.ReturnParameter),
+                    method,
+                    candidate
+                ) {
                     continue
                 }
                 var allMatch = true
                 for var i = 0; i < methodParams.Length; i++ {
-                    if !SameSlotSignatureType(
+                    if !ClrTypeUtilities.IsSameAsCore(
                         ClrNullability.GetSignatureType(methodParams[i]),
-                        ClrNullability.GetSignatureType(candidateParams[i])
+                        ClrNullability.GetSignatureType(candidateParams[i]),
+                        method,
+                        candidate
                     ) {
                         allMatch = false
                         break
@@ -439,55 +582,6 @@ internal shared class ClrSignatureMetadata {
             baseType = SafeBaseType(baseType)
         }
         return nil
-    }
-
-    private func SameSlotSignatureType(left Type, right Type) bool {
-        if object.ReferenceEquals(left, right) || left == right {
-            return true
-        }
-        if left.IsGenericParameter || right.IsGenericParameter {
-            if !left.IsGenericParameter || !right.IsGenericParameter {
-                return false
-            }
-            if left.DeclaringMethod != nil && right.DeclaringMethod != nil {
-                return left.GenericParameterPosition == right.GenericParameterPosition
-            }
-            if left.DeclaringMethod == nil && right.DeclaringMethod == nil {
-                return ClrTypeUtilities.AreSame(left, right)
-            }
-            return false
-        }
-        if left.HasElementType || right.HasElementType {
-            return left.HasElementType &&
-                right.HasElementType &&
-                left.IsArray == right.IsArray &&
-                left.IsSZArray == right.IsSZArray &&
-                left.IsByRef == right.IsByRef &&
-                left.IsPointer == right.IsPointer &&
-                (!left.IsArray || left.GetArrayRank() == right.GetArrayRank()) &&
-                left.GetElementType() is {} leftElem && right.GetElementType() is {} rightElem &&
-                SameSlotSignatureType(leftElem, rightElem)
-        }
-        if left.IsGenericType || right.IsGenericType {
-            if !left.IsGenericType || !right.IsGenericType {
-                return false
-            }
-            if !ClrTypeUtilities.AreSame(left.GetGenericTypeDefinition(), right.GetGenericTypeDefinition()) {
-                return false
-            }
-            let leftArgs = left.GetGenericArguments()
-            let rightArgs = right.GetGenericArguments()
-            if leftArgs.Length != rightArgs.Length {
-                return false
-            }
-            for var i = 0; i < leftArgs.Length; i++ {
-                if !SameSlotSignatureType(leftArgs[i], rightArgs[i]) {
-                    return false
-                }
-            }
-            return true
-        }
-        return ClrTypeUtilities.AreSame(left, right)
     }
 
     private func SafeBaseType(type Type) Type? {

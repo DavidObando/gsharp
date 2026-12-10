@@ -7592,16 +7592,37 @@ internal partial class ExpressionBinder {
             }
             let selectedToken = selected.MetadataToken
             let selectedModule = selected.Module
+            let supersededTargets = HashSet[(Module, int32)]()
             try {
                 for var current Type? = receiverClrType; current != nil; current = current!!.BaseType {
                     if !ClrSignatureMetadata.TryGetMethodImplRows(current, out var rows) {
-                        continue
+                        // Without PE metadata on a more-derived type we cannot rule out
+                        // an intervening interface reimplementation; retain concrete dispatch.
+                        return nil
                     }
                     for row in rows {
-                        if row.BodyToken == selectedToken && object.ReferenceEquals(row.BodyModule, selectedModule) &&
-                            ClrTypeUtilities.AreSame(row.Target.DeclaringType, declaredInterfaceType) {
-                            return row.Target
+                        if !ClrTypeUtilities.AreSame(row.Target.DeclaringType, declaredInterfaceType) {
+                            continue
                         }
+                        let targetKey = (row.Target.Module, row.Target.MetadataToken)
+                        if row.BodyToken == selectedToken && object.ReferenceEquals(row.BodyModule, selectedModule) {
+                            if !supersededTargets.Contains(targetKey) {
+                                return row.Target
+                            }
+                        } else {
+                            supersededTargets.Add(targetKey)
+                        }
+                    }
+                    // If this type directly declares the interface (or a sub-interface of it),
+                    // any ancestor MethodImpl mapping for that interface is superseded by this
+                    // reimplementation, so do not recover an ancestor target (#5174).
+                    if !ClrSignatureMetadata.TryDeclaresInterfaceOrDerived(
+                        current,
+                        declaredInterfaceType,
+                        out var declaresInterface
+                    ) ||
+                        declaresInterface {
+                        return nil
                     }
                 }
             } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) { }

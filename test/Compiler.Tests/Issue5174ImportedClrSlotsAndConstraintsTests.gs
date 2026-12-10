@@ -209,6 +209,178 @@ public class IfaceRunner {
     }
 
     @Fact
+    func Issue5174_Driver_AncestorExplicitMethodImplSupersededByDerivedReimplementation_RetainsConcreteCall() {
+        let fixturePath = BuildReimplementedInterfaceFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        let source = `import Reimpl5174
+
+public class ReimplRunner {
+    shared {
+        public func CallExplicitDerived(x IReimpl) string {
+            if x is ReimplExplicitDerived {
+                return x.Call()
+            }
+            return x.M()
+        }
+
+        public func CallImplicitDerived(x IReimpl) string {
+            if x is ReimplImplicitDerived {
+                return x.Call()
+            }
+            return x.M()
+        }
+
+        public func Run() string {
+            let explicitDerived = ReimplExplicitDerived()
+            let implicitDerived = ReimplImplicitDerived()
+            let explicitIface IReimpl = explicitDerived
+            let implicitIface IReimpl = implicitDerived
+            return "${CallExplicitDerived(explicitDerived)}|${explicitIface.M()}|${CallImplicitDerived(implicitDerived)}|${implicitIface.M()}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "ReimplConsumer.gs", source, references)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, references)
+        let output = InvokeStaticString(result.AssemblyPath, "Default.ReimplRunner", "Run", []string{fixturePath})
+        Assert.Equal("base-call|derived-reimpl|base-call|implicit-reimpl", output)
+    }
+
+    @Fact
+    func Issue5174_Driver_ReuseSlotMethodWithAdditionalMethodImplTarget_SatisfiesBothAbstractSlots() {
+        let fixturePath = BuildReuseSlotWithMethodImplFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        let source = `import DualSlot5174
+
+public class DualComplete : DualMid {
+    public override func Pending() int32 -> 5
+}
+
+public class DualRunner {
+    shared {
+        public func Run() string {
+            let complete = DualComplete()
+            let root DualRoot = complete
+            return "${root.A()}|${root.B()}|${complete.Pending()}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "DualSlotConsumer.gs", source, references)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, references)
+        let output = InvokeStaticString(result.AssemblyPath, "Default.DualRunner", "Run", []string{fixturePath})
+        Assert.Equal("mid-a|mid-a|5", output)
+    }
+
+    @Fact
+    func Issue5174_Driver_ClosedGenericOverloadCollision_PreservesVirtualSlotIdentity() {
+        using let fixture = CSharpFixture(CollisionFixtureSource, assemblyName: "Collision5174")
+        let paths = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
+        using let mlc = MetadataLoadContext(PathAssemblyResolver(paths), coreAssemblyName: "System.Private.CoreLib")
+        let core = mlc.CoreAssembly!!
+        let asm = mlc.LoadFromAssemblyPath(fixture.AssemblyPath)
+        let intType = core.GetType("System.Int32", true)!!
+        let closedBase = asm.GetType("Collision5174.GenericCollisionBase`1", true)!!.MakeGenericType(intType)
+        let closedDerived = asm.GetType("Collision5174.GenericCollisionDerived`1", true)!!.MakeGenericType(intType)
+        let baseMethods = closedBase.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+        let openBase = asm.GetType("Collision5174.GenericCollisionBase`1", true)!!
+        let openBaseInt = openBase.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Single((m MethodInfo) -> m.Name == "M" && !m.GetParameters()[0].ParameterType.IsGenericParameter)
+        let openBaseT = openBase.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Single((m MethodInfo) -> m.Name == "M" && m.GetParameters()[0].ParameterType.IsGenericParameter)
+        let closedBaseInt = baseMethods.Single((m MethodInfo) -> m.MetadataToken == openBaseInt.MetadataToken)
+        let closedBaseT = baseMethods.Single((m MethodInfo) -> m.MetadataToken == openBaseT.MetadataToken)
+        let closedDerivedOverride = closedDerived.GetMethods(
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )
+            .Single((m MethodInfo) -> m.Name == "M")
+
+        Assert.False(ExpressionBinder.SameClrMethodSlot(closedDerivedOverride, closedBaseInt))
+        Assert.True(ExpressionBinder.SameClrMethodSlot(closedDerivedOverride, closedBaseT))
+
+        let source = `import Collision5174
+
+public class CollisionRunner {
+    shared {
+        public func Dispatch(b GenericCollisionBase[int32]) string {
+            if b is GenericCollisionDerived[int32] {
+                return b.M(42)
+            }
+            return b.M(42)
+        }
+
+        public func Run() string {
+            return "${Dispatch(GenericCollisionDerived[int32]())}|${Dispatch(GenericCollisionBase[int32]())}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "CollisionConsumer.gs", source, paths)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, paths)
+        let output = InvokeStaticString(
+            result.AssemblyPath,
+            "Default.CollisionRunner",
+            "Run",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Equal("derived-T|base-int", output)
+    }
+
+    @Fact
+    func Issue5174_SameClrMethodSlot_DeepInheritanceChainOver64Overrides_ResolvesToRoot() {
+        let fixturePath = BuildDeepOverrideChainFixture(scratchDir, overrideCount: 65)
+        let paths = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        using let mlc = MetadataLoadContext(PathAssemblyResolver(paths), coreAssemblyName: "System.Private.CoreLib")
+        let asm = mlc.LoadFromAssemblyPath(fixturePath)
+        let rootM = asm.GetType("DeepSlots5174.C0", true)!!.GetMethod("M", Type.EmptyTypes)!!
+        let leafM = asm.GetType("DeepSlots5174.C65", true)!!.GetMethod("M", Type.EmptyTypes)!!
+
+        var same = false
+        let thrown = CountFirstChanceExceptions(
+            func () {
+                same = ExpressionBinder.SameClrMethodSlot(rootM, leafM)
+            }
+        )
+        Assert.Empty(thrown)
+        Assert.True(same)
+    }
+
+    @Fact
+    func Issue5174_SameClrMethodSlot_GenericFunctionPointerOverride_ResolvesUnderMetadataLoadContext() {
+        using let fixture = CSharpFixture(
+            FunctionPointerOverrideFixtureSource,
+            assemblyName: "FnPtr5174",
+            allowUnsafe: true
+        )
+        let paths = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
+        using let mlc = MetadataLoadContext(PathAssemblyResolver(paths), coreAssemblyName: "System.Private.CoreLib")
+        let asm = mlc.LoadFromAssemblyPath(fixture.AssemblyPath)
+        let baseM = asm.GetType("FnPtr5174.FnPtrBase", true)!!.GetMethod(
+            "M",
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )!!
+        let derivedM = asm.GetType("FnPtr5174.FnPtrDerived", true)!!.GetMethod(
+            "M",
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )!!
+
+        var same = false
+        let thrown = CountFirstChanceExceptions(
+            func () {
+                same = ExpressionBinder.SameClrMethodSlot(baseM, derivedM)
+            }
+        )
+        Assert.True(same)
+        Assert.Empty(thrown)
+    }
+
+    @Fact
     func Issue5176_Driver_UnreadableTypeBoundConstraint_FailsClosedWithoutInvalidIL() {
         using let dependency = CSharpFixture(Constraint5176DependencySource, assemblyName: "Constraint5176.B")
         using let library = CSharpFixture(
@@ -581,6 +753,237 @@ namespace Identity5175
 
             impl.CreateType()
             let path = Path.Combine(directory, "Renamed5174.dll")
+            ab.Save(path)
+            return path
+        }
+
+        private const CollisionFixtureSource string = `namespace Collision5174
+{
+    public class GenericCollisionBase<T>
+    {
+        public virtual string M(int x) => "base-int";
+        public virtual string M(T x) => "base-T";
+    }
+
+    public class GenericCollisionDerived<T> : GenericCollisionBase<T>
+    {
+        public override string M(T x) => "derived-T";
+    }
+}`
+
+        private const FunctionPointerOverrideFixtureSource string = `namespace FnPtr5174
+{
+    public unsafe class FnPtrBase
+    {
+        public virtual void M<T>(delegate*<T, void> f) { }
+    }
+
+    public unsafe class FnPtrDerived : FnPtrBase
+    {
+        public override void M<U>(delegate*<U, void> f) { }
+    }
+}`
+
+        private func BuildReimplementedInterfaceFixture(directory string) string {
+            let coreAssembly = typeof(object).Assembly
+            let asmName = AssemblyName("Reimpl5174"){Version = Version(1, 0, 0, 0)}
+            let ab = PersistedAssemblyBuilder(asmName, coreAssembly)
+            let mb = ab.DefineDynamicModule("Reimpl5174")
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+
+            let iface = mb.DefineType(
+                "Reimpl5174.IReimpl",
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract
+            )
+            let ifaceM = iface.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let createdIface = iface.CreateType()
+
+            let baseType = mb.DefineType("Reimpl5174.ReimplBase", TypeAttributes.Public | TypeAttributes.Class)
+            baseType.AddInterfaceImplementation(createdIface)
+            let baseCtor = baseType.DefineConstructor(
+                MethodAttributes.Public,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let baseCtorIl = baseCtor.GetILGenerator()
+            baseCtorIl.Emit(OpCodes.Ldarg_0)
+            baseCtorIl.Emit(OpCodes.Call, objectCtor)
+            baseCtorIl.Emit(OpCodes.Ret)
+
+            // Public virtual Call() explicitly mapped to IReimpl.M via MethodImpl.
+            let baseCall = baseType.DefineMethod(
+                "Call",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let baseCallIl = baseCall.GetILGenerator()
+            baseCallIl.Emit(OpCodes.Ldstr, "base-call")
+            baseCallIl.Emit(OpCodes.Ret)
+            baseType.DefineMethodOverride(baseCall, ifaceM)
+            let createdBase = baseType.CreateType()
+
+            // Derived 1: reimplements IReimpl.M explicitly with a different MethodImpl body.
+            let explicitDerived = mb.DefineType(
+                "Reimpl5174.ReimplExplicitDerived",
+                TypeAttributes.Public | TypeAttributes.Class,
+                createdBase
+            )
+            explicitDerived.AddInterfaceImplementation(createdIface)
+            let edCtor = explicitDerived.DefineConstructor(
+                MethodAttributes.Public,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let edCtorIl = edCtor.GetILGenerator()
+            edCtorIl.Emit(OpCodes.Ldarg_0)
+            edCtorIl.Emit(OpCodes.Call, baseCtor)
+            edCtorIl.Emit(OpCodes.Ret)
+            let derivedBody = explicitDerived.DefineMethod(
+                "DerivedBody",
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let derivedBodyIl = derivedBody.GetILGenerator()
+            derivedBodyIl.Emit(OpCodes.Ldstr, "derived-reimpl")
+            derivedBodyIl.Emit(OpCodes.Ret)
+            explicitDerived.DefineMethodOverride(derivedBody, ifaceM)
+            explicitDerived.CreateType()
+
+            // Derived 2: reimplements IReimpl.M implicitly by re-declaring IReimpl and defining public virtual M().
+            let implicitDerived = mb.DefineType(
+                "Reimpl5174.ReimplImplicitDerived",
+                TypeAttributes.Public | TypeAttributes.Class,
+                createdBase
+            )
+            implicitDerived.AddInterfaceImplementation(createdIface)
+            let idCtor = implicitDerived.DefineConstructor(
+                MethodAttributes.Public,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let idCtorIl = idCtor.GetILGenerator()
+            idCtorIl.Emit(OpCodes.Ldarg_0)
+            idCtorIl.Emit(OpCodes.Call, baseCtor)
+            idCtorIl.Emit(OpCodes.Ret)
+            let implicitM = implicitDerived.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let implicitMIl = implicitM.GetILGenerator()
+            implicitMIl.Emit(OpCodes.Ldstr, "implicit-reimpl")
+            implicitMIl.Emit(OpCodes.Ret)
+            implicitDerived.CreateType()
+
+            let path = Path.Combine(directory, "Reimpl5174.dll")
+            ab.Save(path)
+            return path
+        }
+
+        private func BuildReuseSlotWithMethodImplFixture(directory string) string {
+            let coreAssembly = typeof(object).Assembly
+            let asmName = AssemblyName("DualSlot5174"){Version = Version(1, 0, 0, 0)}
+            let ab = PersistedAssemblyBuilder(asmName, coreAssembly)
+            let mb = ab.DefineDynamicModule("DualSlot5174")
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+
+            let root = mb.DefineType(
+                "DualSlot5174.DualRoot",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class
+            )
+            let rootCtor = root.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let rootCtorIl = rootCtor.GetILGenerator()
+            rootCtorIl.Emit(OpCodes.Ldarg_0)
+            rootCtorIl.Emit(OpCodes.Call, objectCtor)
+            rootCtorIl.Emit(OpCodes.Ret)
+            let rootA = root.DefineMethod(
+                "A",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let rootB = root.DefineMethod(
+                "B",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let createdRoot = root.CreateType()
+
+            let mid = mb.DefineType(
+                "DualSlot5174.DualMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdRoot
+            )
+            let midCtor = mid.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let midCtorIl = midCtor.GetILGenerator()
+            midCtorIl.Emit(OpCodes.Ldarg_0)
+            midCtorIl.Emit(OpCodes.Call, rootCtor)
+            midCtorIl.Emit(OpCodes.Ret)
+
+            // Concrete reuse-slot override of A() (no NewSlot) that also maps to B() via MethodImpl.
+            let midA = mid.DefineMethod(
+                "A",
+                MethodAttributes.Public | MethodAttributes.Virtual,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let midAIl = midA.GetILGenerator()
+            midAIl.Emit(OpCodes.Ldstr, "mid-a")
+            midAIl.Emit(OpCodes.Ret)
+            mid.DefineMethodOverride(midA, rootB)
+
+            mid.DefineMethod(
+                "Pending",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(int32),
+                Type.EmptyTypes
+            )
+            mid.CreateType()
+
+            let path = Path.Combine(directory, "DualSlot5174.dll")
+            ab.Save(path)
+            return path
+        }
+
+        private func BuildDeepOverrideChainFixture(directory string, overrideCount int32) string {
+            let coreAssembly = typeof(object).Assembly
+            let asmName = AssemblyName("DeepSlots5174"){Version = Version(1, 0, 0, 0)}
+            let ab = PersistedAssemblyBuilder(asmName, coreAssembly)
+            let mb = ab.DefineDynamicModule("DeepSlots5174")
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+
+            var parentType Type = typeof(object)
+            var parentCtor ConstructorInfo = objectCtor
+            for var i = 0; i <= overrideCount; i++ {
+                let tb = mb.DefineType("DeepSlots5174.C$i", TypeAttributes.Public | TypeAttributes.Class, parentType)
+                let ctor = tb.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, Type.EmptyTypes)
+                let ctorIl = ctor.GetILGenerator()
+                ctorIl.Emit(OpCodes.Ldarg_0)
+                ctorIl.Emit(OpCodes.Call, parentCtor)
+                ctorIl.Emit(OpCodes.Ret)
+                let attrs = if i == 0 {
+                    MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot
+                } else {
+                    MethodAttributes.Public | MethodAttributes.Virtual
+                }
+                let method = tb.DefineMethod("M", attrs, typeof(string), Type.EmptyTypes)
+                let il = method.GetILGenerator()
+                il.Emit(OpCodes.Ldstr, "c$i")
+                il.Emit(OpCodes.Ret)
+                parentType = tb.CreateType()
+                parentCtor = ctor
+            }
+
+            let path = Path.Combine(directory, "DeepSlots5174.dll")
             ab.Save(path)
             return path
         }
