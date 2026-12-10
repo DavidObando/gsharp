@@ -3189,6 +3189,113 @@ func Main() {
         }
     }
 
+    @Fact
+    func StaticExtension_ExpandedParams_OrdinaryInferenceAndMismatchRecovery() {
+        const csSource = `#nullable enable
+using System;
+
+namespace R32StaticExtParams6405 {
+    public sealed class Box<T> { }
+
+    public static class BoxExtensions {
+        extension<T>(Box<T>) {
+            public static int Pick<R>(Func<T, R> f, params object[] extras) => extras.Length;
+            public static int PickMany<R>(Func<T, R> f, params Func<T, int>[] more) => more.Length;
+            public static int PickInts<R>(Func<T, R> f, params int[] values) => values.Length;
+        }
+    }
+}
+`
+        let dir = Path.Combine(
+            AppContext.BaseDirectory,
+            "csharp-fixtures",
+            "issue6405-r32-params-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Issue6335ExtensionBlockMetadataTests.CompileCSharp15(
+                dir,
+                "R32StaticExtParams6405",
+                csSource
+            )
+            const validGs = `import System
+import R32StaticExtParams6405
+
+class Item {
+    public var V int32 = 1
+}
+
+func Main() {
+    let a = Box[Item].Pick(x -> x.V, (n int32) -> true)
+    let b = Box[Item].Pick(x -> x.V, "a", (n int32) -> true)
+    let c = Box[Item].Pick(x -> x.V, []object{"a", "b"})
+    let d = Box[Item].PickMany(x -> x.V, y -> y.V, z -> z.V)
+}
+`
+            let (validErrors, _, _) = BindWithModel(
+                validGs,
+                "issue6405_r32_static_ext_params_valid.gs",
+                []string{assemblyPath}
+            )
+            Assert.Empty(validErrors)
+
+            const recoveryGs = `import System
+import R32StaticExtParams6405
+
+class Item {
+    public var V int32 = 1
+}
+
+func Main() {
+    let a = Box[Item].Pick((n int32) -> n, "a", "b")
+}
+`
+            let (recoveryErrors, _, _) = BindWithModel(
+                recoveryGs,
+                "issue6405_r32_static_ext_params_recovery.gs",
+                []string{assemblyPath}
+            )
+            Assert.Contains(recoveryErrors, (d Diagnostic) -> d.Id == "GS0155")
+            Assert.DoesNotContain(recoveryErrors, (d Diagnostic) -> d.Id == "GS0159")
+
+            const invalidSiblingGs = `import System
+import R32StaticExtParams6405
+
+class Item {
+    public var V int32 = 1
+}
+
+func Main() {
+    let a = Box[Item].PickInts((n string) -> n, 1, "bad")
+}
+`
+            let (invalidSiblingErrors, _, _) = BindWithModel(
+                invalidSiblingGs,
+                "issue6405_r32_static_ext_params_invalid_sibling.gs",
+                []string{assemblyPath}
+            )
+            Assert.Contains(invalidSiblingErrors, (d Diagnostic) -> d.Id == "GS0159")
+            Assert.DoesNotContain(invalidSiblingErrors, (d Diagnostic) -> d.Id == "GS0155")
+        } finally {
+            try {
+                Directory.Delete(dir, true)
+            } catch (Exception) { }
+        }
+    }
+
+    @Fact
+    func FailedCallsWithoutLambdas_PreserveUnableToFindFunctionAcrossManyErrors() {
+        let sb = System.Text.StringBuilder()
+        sb.AppendLine("func Main() {")
+        for var i = 0; i < 200; i++ {
+            sb.AppendLine("    let _ = \"\".Missing(${i})")
+        }
+        sb.AppendLine("}")
+        let (errors, _, _) = BindWithModel(sb.ToString(), "issue6405_r32_many_missing_calls.gs")
+        Assert.Equal(200, errors.Count((d Diagnostic) -> d.Id == "GS0159"))
+        Assert.DoesNotContain(errors, (d Diagnostic) -> d.Id == "GS0155")
+    }
+
     shared {
         private func BindWithModel(source string, fileName string, extraReferences IEnumerable[string]? = nil)(
             ImmutableArray[Diagnostic],

@@ -433,9 +433,12 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         for var i = start; i < diagnostics.Count; i++ {
             if diagnostics[i].Severity == DiagnosticSeverity.Error {
                 LambdaParameterMismatches.AddOrUpdate(diagnostics[i], call)
+                hasMarkedLambdaMismatch = true
             }
         }
     }
+
+    private var hasMarkedLambdaMismatch bool = false
 
     /// Issue #6405: whether an unsuppressed GS0159 at [`callLocation`](paramref)
     /// was added since [`startCount`](paramref) and is not already hidden by a
@@ -457,16 +460,26 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         if found == nil {
             return false
         }
-        var mismatches List[Diagnostic]? = nil
+        if !hasMarkedLambdaMismatch {
+            return true
+        }
+        let call = found.Location
         for diagnostic in diagnostics {
             if !cascadeSuppressed.Contains(diagnostic) && !reboundSuppressed.Contains(diagnostic) &&
                 diagnostic.Severity == DiagnosticSeverity.Error &&
-                LambdaParameterMismatches.TryGetValue(diagnostic, out _) {
-                mismatches ??= List[Diagnostic]()
-                mismatches.Add(diagnostic)
+                LambdaParameterMismatches.TryGetValue(diagnostic, out var marked) &&
+                marked is TextLocation owner &&
+                object.ReferenceEquals(owner.Text, call.Text) &&
+                owner.Span.Start >= call.Span.Start &&
+                owner.Span.End <= call.Span.End &&
+                object.ReferenceEquals(diagnostic.Location.Text, call.Text) &&
+                diagnostic.Location.Span.Start >= call.Span.Start &&
+                diagnostic.Location.Span.End <= call.Span.End &&
+                !(diagnostic.Location.Span.Start == call.Span.Start && diagnostic.Location.Span.End == call.Span.End) {
+                return false
             }
         }
-        return mismatches == nil || !IsArgumentCascade(found, mismatches)
+        return true
     }
 
     /// Issue #6405: whether [`diagnostic`](paramref) was marked as a lambda
@@ -570,6 +583,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             }
         }
         diagnostics.Add(diagnostic)
+        if diagnostic.Severity == DiagnosticSeverity.Error && LambdaParameterMismatches.TryGetValue(diagnostic, out _) {
+            hasMarkedLambdaMismatch = true
+        }
         nextDiagnosticSerial++
         diagnosticSerials.Add(nextDiagnosticSerial)
         if siblingRebindDepth > 0 {

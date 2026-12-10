@@ -3450,18 +3450,8 @@ internal partial class ExpressionBinder {
         arguments ImmutableArray[BoundExpression],
         overloadDiagMark int32
     ) {
-        if ce.Arguments.Count == 0 || !Diagnostics.HasUnexplainedUnableToFindFunctionSince(
-            overloadDiagMark,
-            ce.Location
-        ) {
+        if ce.Arguments.Count == 0 {
             return
-        }
-        for batch in literalTargetDiagnostics {
-            for held in batch {
-                if Diagnostics.IsLambdaParameterMismatchForCall(held, ce.Location) {
-                    return
-                }
-            }
         }
         var lambdaSlots List[
             (Index int32, Syntax LambdaExpressionSyntax, Literal BoundFunctionLiteralExpression)
@@ -3485,8 +3475,15 @@ internal partial class ExpressionBinder {
             lambdaSlots ??= List[(Index int32, Syntax LambdaExpressionSyntax, Literal BoundFunctionLiteralExpression)]()
             lambdaSlots.Add((idx, lambdaSyntax, boundLiteral))
         }
-        if lambdaSlots == nil {
+        if lambdaSlots == nil || !Diagnostics.HasUnexplainedUnableToFindFunctionSince(overloadDiagMark, ce.Location) {
             return
+        }
+        for batch in literalTargetDiagnostics {
+            for held in batch {
+                if Diagnostics.IsLambdaParameterMismatchForCall(held, ce.Location) {
+                    return
+                }
+            }
         }
         let probeArgs = arguments.ToArray()
         let probeIndices = List[int32](lambdaSlots.Count)
