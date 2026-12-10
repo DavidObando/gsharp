@@ -703,7 +703,10 @@ internal class StateMachineEmitter {
             // strongly typed as `IEnumerator<Shape>`.
             let elementNeedsSymbolicEnumerator = TypeSymbol.RequiresSymbolicProjection(plan.ElementType) ||
                 plan.ElementType.ClrType == nil ||
-                (plan.ElementType is NullableTypeSymbol and {UnderlyingType: {ClrType: {IsValueType: true}}})
+                (
+                plan.ElementType.TryGetStatedNullableUnderlying(out var planElemUnderlying) &&
+                    planElemUnderlying.ClrType?.IsValueType == true
+            )
             let getEnumeratorType = if elementNeedsSymbolicEnumerator {
                 cast[TypeSymbol](
                     ImportedTypeSymbol.GetConstructed(
@@ -1302,7 +1305,10 @@ internal class StateMachineEmitter {
                 // referencing the user TypeDef.
                 let enumeratorType = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
                     elementType.ClrType == nil ||
-                    (elementType is NullableTypeSymbol and {UnderlyingType: {ClrType: {IsValueType: true}}}) {
+                    (
+                    elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
+                        elemUnderlying.ClrType?.IsValueType == true
+                ) {
                     cast[TypeSymbol](
                         ImportedTypeSymbol.GetConstructed(
                             typeof(System.Collections.Generic.IAsyncEnumerator[_]).MakeGenericType(typeof(object)),

@@ -92,10 +92,13 @@ internal shared class DelegateRefKindUtilities {
         branch.Type == TypeSymbol.Null ||
         branch.Type.StripToBareShape() is FunctionTypeSymbol
 
-    private func ReplaceBareShape(original TypeSymbol, bare TypeSymbol) TypeSymbol -> switch original {
-        case NullableTypeSymbol: NullableTypeSymbol.Get(bare)
-        case PlatformTypeSymbol: PlatformTypeSymbol.Get(bare)
-        default: bare
+    private func ReplaceBareShape(original TypeSymbol, bare TypeSymbol) TypeSymbol ->
+    if original.IsStatedNullable {
+        NullableTypeSymbol.Get(bare)
+    } else if original.ReferenceNullability == ReferenceNullabilityKind.Platform {
+        PlatformTypeSymbol.Get(bare)
+    } else {
+        bare
     }
 
     private func GetObservableParameterOffset(
@@ -117,8 +120,8 @@ internal shared class DelegateRefKindUtilities {
             return nil
         }
         let materialized = TypeSymbol.MaterializeNeverFunctionReturns(resultType)
-        let isNullable = materialized is NullableTypeSymbol
-        let isPlatform = materialized is PlatformTypeSymbol
+        let isNullable = materialized.IsStatedNullable
+        let isPlatform = materialized.ReferenceNullability == ReferenceNullabilityKind.Platform
         if materialized.StripToBareShape() is not FunctionTypeSymbol resultFnType {
             return resultType
         }

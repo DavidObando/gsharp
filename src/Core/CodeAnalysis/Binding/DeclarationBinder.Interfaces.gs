@@ -1158,8 +1158,8 @@ internal partial class DeclarationBinder {
             CheckVariancePosition(rectangular.ElementType, isOutput, location)
             return
         }
-        if type is NullableTypeSymbol n {
-            CheckVariancePosition(n.UnderlyingType, isOutput, location)
+        if type.TryGetStatedNullableUnderlying(out var underlying) {
+            CheckVariancePosition(underlying, isOutput, location)
             return
         }
     }

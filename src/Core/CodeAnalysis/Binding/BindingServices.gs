@@ -220,16 +220,7 @@ internal sealed class CallEffectSummary {
         if WritesAnyStorage || type == nil {
             return
         }
-        var stripped = type
-        while true {
-            if stripped is NullableTypeSymbol nullable {
-                stripped = nullable.UnderlyingType
-            } else if stripped is PlatformTypeSymbol platform {
-                stripped = platform.UnderlyingType
-            } else {
-                break
-            }
-        }
+        let stripped = type.UnwrapAnyNullability()
         if stripped == TypeSymbol.Error || stripped == TypeSymbol.Void {
             WritesAnyStorage = true
             return
@@ -246,16 +237,7 @@ internal sealed class CallEffectSummary {
         if WritesAnyStorage || type == nil {
             return
         }
-        var stripped = type
-        while true {
-            if stripped is NullableTypeSymbol nullable {
-                stripped = nullable.UnderlyingType
-            } else if stripped is PlatformTypeSymbol platform {
-                stripped = platform.UnderlyingType
-            } else {
-                break
-            }
-        }
+        let stripped = type.UnwrapAnyNullability()
         if stripped == TypeSymbol.Error || stripped == TypeSymbol.Void {
             WritesAnyStorage = true
             return

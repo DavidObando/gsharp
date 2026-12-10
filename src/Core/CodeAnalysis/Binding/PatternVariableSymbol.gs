@@ -31,7 +31,7 @@ internal class PatternVariableSymbol : LocalVariableSymbol {
         // `nullable = patternVariable` therefore keeps the target's
         // smart-cast narrowing across a loop back-edge, exactly like assigning
         // a `let` local proven non-null by its initializer.
-        HasDefinitelyNonNullValue = !(type is NullableTypeSymbol)
+        HasDefinitelyNonNullValue = !type.IsStatedNullable
     }
 
     /// Gets the syntax regions in which the binder declared this pattern variable in scope.

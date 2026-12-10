@@ -4457,7 +4457,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                     if (
                         leftIsNull &&
                             (
-                            binary.Right.Type is NullableTypeSymbol ||
+                            binary.Right.Type.IsStatedNullable ||
                                 binary.Right.Type is PointerTypeSymbol ||
                                 IsReferenceOwnerType(binary.Right.Type)
                         )
@@ -4465,7 +4465,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
                         (
                         rightIsNull &&
                             (
-                            binary.Left.Type is NullableTypeSymbol ||
+                            binary.Left.Type.IsStatedNullable ||
                                 binary.Left.Type is PointerTypeSymbol ||
                                 IsReferenceOwnerType(binary.Left.Type)
                         )
@@ -4483,10 +4483,7 @@ internal shared class RefStructAsyncLivenessAnalyzer {
     }
 
     private func IsNonThrowingComparisonOperand(type TypeSymbol) bool {
-        var current = PlatformTypeSymbol.StripTopLevel(type)
-        if current is NullableTypeSymbol nullable {
-            current = PlatformTypeSymbol.StripTopLevel(nullable.UnderlyingType)
-        }
+        let current = type.UnwrapAnyNullability()
         if current == TypeSymbol.Bool ||
             current == TypeSymbol.Null ||
             current is EnumSymbol ||
@@ -4534,12 +4531,12 @@ internal shared class RefStructAsyncLivenessAnalyzer {
     }
 
     private func IsReferenceOwnerType(type TypeSymbol) bool {
-        var current = PlatformTypeSymbol.StripTopLevel(type)
+        var current = type.StripTopLevelPlatform()
         if current is ByRefTypeSymbol byRef {
             current = byRef.PointeeType
         }
-        if current is NullableTypeSymbol nullable {
-            current = nullable.UnderlyingType
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            current = nullableUnderlying
         }
         return Binder.IsReferenceTypeForConstraint(current)
     }

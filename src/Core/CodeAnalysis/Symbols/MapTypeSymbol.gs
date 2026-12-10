@@ -98,21 +98,21 @@ class MapTypeSymbol : TypeSymbol {
         ) bool {
             keyType = nil
             valueType = nil
-            switch type {
-                case nil {
+            if type == nil {
+                return false
+            }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                if !TryGetMapShape(annotatedBase, out keyType, out valueType) {
                     return false
                 }
-                case annotated is NullabilityAnnotatedTypeSymbol {
-                    if !TryGetMapShape(annotated.BaseType, out keyType, out valueType) {
-                        return false
-                    }
-                    let positions = annotated.GetElementPositions()
-                    if positions.Length == 2 {
-                        keyType = positions[0]
-                        valueType = positions[1]
-                    }
-                    return true
+                let positions = type.GetElementPositions()
+                if positions.Length == 2 {
+                    keyType = positions[0]
+                    valueType = positions[1]
                 }
+                return true
+            }
+            switch type {
                 case map_ is MapTypeSymbol {
                     keyType = map_.KeyType
                     valueType = map_.ValueType
@@ -377,9 +377,10 @@ class MapTypeSymbol : TypeSymbol {
         /// backed by `Dictionary<string, string>`.
         /// @param type The key or value type symbol.
         /// @returns `true` for a nullable value type.
-        private func IsNullableValueType(type TypeSymbol) bool -> (
-            type is NullableTypeSymbol and {UnderlyingType: {ClrType: {IsValueType: true}}}
-        )
+        private func IsNullableValueType(type TypeSymbol) bool -> type.TryGetStatedNullableUnderlying(
+            out var underlying
+        ) &&
+            underlying.ClrType?.IsValueType == true
 
         /// Issue #4023: builds the backing `Dictionary<K, V>` inside the
         /// reflection context that [`keyClrType`](paramref) /

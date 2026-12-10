@@ -207,15 +207,7 @@ internal partial class StatementBinder {
                 keyType = TypeSymbol.Int32
                 valueType = rectangular.ElementType
             }
-            case annotated is NullabilityAnnotatedTypeSymbol when annotated.ClrType != nil {
-                // Issue #520: CLR SZ arrays (`T[]`) implement IEnumerable<T> via
-                // runtime magic but `Array.GetEnumerator()` returns the non-generic
-                // IEnumerator whose Current is System.Object. Routing them through
-                // the Enumerable path would assign a boxed reference into the
-                // value-typed loop variable (the pointer's low 32 bits surface as
-                // garbage). Use the Indexed path instead so we emit `ldelem <T>`
-                // with the array's actual element type — same lowering C#'s
-                // `foreach (T x in arr)` produces.
+            case var annotated when annotated.HasNullabilityAnnotation && annotated.ClrType != nil {
                 if annotated.ClrType.IsArray && annotated.ClrType!!.GetArrayRank() == 1 {
                     iterationKind = if annotated.ClrType!!.IsSZArray {
                         ForRangeKind.Indexed
@@ -223,13 +215,18 @@ internal partial class StatementBinder {
                         ForRangeKind.PatternEnumerator
                     }
                     keyType = TypeSymbol.Int32
+                    let arrayElemClr = Invariant.Required(
+                        annotated.ClrType!!.GetElementType(),
+                        "a single-dimensional CLR array has an element type",
+                        expression: "annotated.ClrType.GetElementType()"
+                    )
                     valueType = ExpressionBinder.GetIndexElementType(annotated) ??
-                        annotated.GetTypeArgumentSymbolForClrType(
-                        Invariant.Required(
-                            annotated.ClrType!!.GetElementType(),
-                            "a single-dimensional CLR array has an element type",
-                            expression: "annotated.ClrType.GetElementType()"
-                        )
+                        (
+                        if annotated.TryGetAnnotatedTypeArgumentForClrType(arrayElemClr, out var annotatedElem) {
+                            annotatedElem
+                        } else {
+                            TypeSymbol.FromClrTypeWithoutNullability(arrayElemClr, NullabilityFreeReason.TypeStructure)
+                        }
                     )
                 } else if MemberLookup.GetProjectionReceiverImportedType(annotated) is ImportedTypeSymbol projected &&
                     MemberLookup.TryGetClrDictionaryTypes(
@@ -1104,8 +1101,8 @@ internal partial class StatementBinder {
             Diagnostics.ReportLockTargetMustBeReferenceType(syntax.Expression.Location, target.Type ?? TypeSymbol.Error)
             return BindErrorStatement()
         }
-        if target.Type is NullableTypeSymbol nullableLockTarget {
-            Diagnostics.ReportCannotConvert(syntax.Expression.Location, target.Type, nullableLockTarget.UnderlyingType)
+        if target.Type.TryGetStatedNullableUnderlying(out var nullableLockTargetUnderlying) {
+            Diagnostics.ReportCannotConvert(syntax.Expression.Location, target.Type, nullableLockTargetUnderlying)
             return BoundExpressionStatement(nil, BoundErrorExpression.WithFailedOperands(target))
         }
         let tempVar = LocalVariableSymbol(
@@ -1411,8 +1408,8 @@ internal partial class StatementBinder {
             if type == nil || type == TypeSymbol.Error {
                 return true
             }
-            if type is NullableTypeSymbol nullable {
-                type = nullable.UnderlyingType
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                type = nullableUnderlying
             }
             switch type {
                 case structType is StructSymbol {

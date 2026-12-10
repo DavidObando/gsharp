@@ -112,6 +112,7 @@ internal shared class NullableFlagsBuilder {
     /// @param declarationFlags Declaration nullable flags.
     /// @returns Combined nullability-aware type.
     @NullabilityFunnel
+    @NullabilityRepresentation("Merges declaration nullable flags over wrapper representations")
     internal func MergeDeclarationNullability(
         projectedType TypeSymbol,
         layoutType Type,
@@ -452,6 +453,7 @@ internal shared class NullableFlagsBuilder {
         return Merge(projectedType, layoutType)
     }
 
+    @NullabilityRepresentation("Encodes [NullableAttribute] flags from wrapper representations")
     private func Append(type TypeSymbol?, builder ImmutableArray[uint8].Builder, isRoot bool = false) {
         if type == nil {
             return

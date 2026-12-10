@@ -16,12 +16,8 @@ class BoundPropertyPattern : BoundPattern {
     /// @param fields The field patterns.
     init(syntax SyntaxNode?, type TypeSymbol, fields ImmutableArray[BoundPropertyPatternField]) : base(syntax, type) {
         Fields = fields
-        if type is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) {
-            UnwrappedVariable = LocalVariableSymbol(
-                "<property-pattern-value>",
-                isReadOnly: true,
-                nullable.UnderlyingType
-            )
+        if type.TryGetValueNullableUnderlying(out var underlying) {
+            UnwrappedVariable = LocalVariableSymbol("<property-pattern-value>", isReadOnly: true, underlying)
         }
         // Field reads are side-effect free and keep the existing direct emit path.
         // Capture only when a getter must run once or Nullable<T> needs an address.

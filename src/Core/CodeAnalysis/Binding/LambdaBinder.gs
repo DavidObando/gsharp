@@ -3673,9 +3673,19 @@ internal class LambdaBinder {
         let trailingConverted = if trailing.Type == returnType {
             trailing
         } else if (
-            trailing.Type is TupleTypeSymbol || trailing.Type is NullableTypeSymbol{UnderlyingType: TupleTypeSymbol}
+            trailing.Type is TupleTypeSymbol ||
+                (
+                trailing.Type.TryGetStatedNullableUnderlying(out var trailingUnderlying) &&
+                    trailingUnderlying is TupleTypeSymbol
+            )
         ) &&
-            (returnType is TupleTypeSymbol || returnType is NullableTypeSymbol{UnderlyingType: TupleTypeSymbol}) &&
+            (
+            returnType is TupleTypeSymbol ||
+                (
+                returnType.TryGetStatedNullableUnderlying(out var returnUnderlying) &&
+                    returnUnderlying is TupleTypeSymbol
+            )
+        ) &&
             ConversionClassifier.HasReferenceNullabilityReturnMismatch(trailing.Type, returnType) {
             conversions.BindLambdaReturnTupleConversion(trailingLocation, trailing, returnType)
         } else {
@@ -4880,9 +4890,9 @@ internal class LambdaBinder {
                 TypeSymbol.ContainsNeverType(unpackedLocal.Type) {
                 let targetLocalType = if this.adapterReturnType == TypeSymbol.Void {
                     TypeSymbol.MaterializeNeverFunctionReturns(unpackedLocal.Type)
-                } else if this.adapterReturnType is NullableTypeSymbol nullableAdapterReturn &&
-                    !(unpackedLocal.Type is NullableTypeSymbol) {
-                    nullableAdapterReturn.UnderlyingType
+                } else if this.adapterReturnType.TryGetStatedNullableUnderlying(out var adapterReturnUnderlying) &&
+                    !unpackedLocal.Type.IsStatedNullable {
+                    adapterReturnUnderlying
                 } else {
                     this.adapterReturnType
                 }
@@ -5707,16 +5717,16 @@ internal class LambdaBinder {
             if type == nil {
                 return false
             }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                return TypeSymbolRequiresLexicalOwner(platformUnderlying, visitedDelegates, visitedTypeParams)
+            }
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                return TypeSymbolRequiresLexicalOwner(nullableUnderlying, visitedDelegates, visitedTypeParams)
+            }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                return TypeSymbolRequiresLexicalOwner(annotatedBase, visitedDelegates, visitedTypeParams)
+            }
             switch type {
-                case platform is PlatformTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(platform.UnderlyingType, visitedDelegates, visitedTypeParams)
-                }
-                case nullable is NullableTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(nullable.UnderlyingType, visitedDelegates, visitedTypeParams)
-                }
-                case annotated is NullabilityAnnotatedTypeSymbol {
-                    return TypeSymbolRequiresLexicalOwner(annotated.BaseType, visitedDelegates, visitedTypeParams)
-                }
                 case byRef is ByRefTypeSymbol {
                     return TypeSymbolRequiresLexicalOwner(byRef.PointeeType, visitedDelegates, visitedTypeParams)
                 }
@@ -6022,17 +6032,19 @@ internal class LambdaBinder {
             let FormatNested = func (nested TypeSymbol) string {
                 return FormatCanonicalTypeKey(nested, methodTpSlots)
             }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                return "P(${FormatNested(platformUnderlying)})"
+            }
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                return "N(${FormatNested(nullableUnderlying)})"
+            }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) && type.TryGetAnnotatedNullableFlags(
+                out var annotatedFlags
+            ) {
+                let flags = string.Join(",", annotatedFlags)
+                return "A(${FormatNested(annotatedBase)};$flags)"
+            }
             switch type {
-                case platform is PlatformTypeSymbol {
-                    return "P(${FormatNested(platform.UnderlyingType)})"
-                }
-                case nullable is NullableTypeSymbol {
-                    return "N(${FormatNested(nullable.UnderlyingType)})"
-                }
-                case annotated is NullabilityAnnotatedTypeSymbol {
-                    let flags = string.Join(",", annotated.NullableFlags)
-                    return "A(${FormatNested(annotated.BaseType)};$flags)"
-                }
                 case byRef is ByRefTypeSymbol {
                     return "R(${FormatNested(byRef.PointeeType)})"
                 }
@@ -6409,7 +6421,10 @@ internal class LambdaBinder {
                 }
             }
             var result TypeSymbol? = ExpressionBinder.JoinTupleArmsWithNilElements(significant)
-            if result != nil && hasNullCandidate && !(result is NullableTypeSymbol || result is PlatformTypeSymbol) {
+            if result != nil &&
+                hasNullCandidate &&
+                !result.IsStatedNullable &&
+                result.ReferenceNullability != ReferenceNullabilityKind.Platform {
                 result = NullableTypeSymbol.Get(result)
             }
             if result == nil {
@@ -6433,7 +6448,8 @@ internal class LambdaBinder {
             } else {
                 resolvedResult
             }
-            if targetReturn is NullableTypeSymbol{UnderlyingType: TupleTypeSymbol} &&
+            if targetReturn != nil && targetReturn.TryGetStatedNullableUnderlying(out var targetTupleUnderlying) &&
+                targetTupleUnderlying is TupleTypeSymbol &&
                 finalResult is TupleTypeSymbol &&
                 Conversion.Classify(finalResult, targetReturn).IsImplicit {
                 finalResult = NullableTypeSymbol.Get(finalResult)
@@ -6481,14 +6497,14 @@ internal class LambdaBinder {
                 return left
             }
             if left == TypeSymbol.Null {
-                return if right is NullableTypeSymbol {
+                return if right.IsStatedNullable {
                     right
                 } else {
                     cast[TypeSymbol](NullableTypeSymbol.Get(right))
                 }
             }
             if right == TypeSymbol.Null {
-                return if left is NullableTypeSymbol {
+                return if left.IsStatedNullable {
                     left
                 } else {
                     cast[TypeSymbol](NullableTypeSymbol.Get(left))
@@ -6497,10 +6513,10 @@ internal class LambdaBinder {
             let leftToRight = Conversion.Classify(left, right)
             let rightToLeft = Conversion.Classify(right, left)
             if leftToRight.IsImplicit && !rightToLeft.IsImplicit {
-                return right
+                return TypeSymbol.JoinReferenceNullability(right, left, right)
             }
             if rightToLeft.IsImplicit && !leftToRight.IsImplicit {
-                return left
+                return TypeSymbol.JoinReferenceNullability(left, left, right)
             }
             if leftToRight.IsImplicit && rightToLeft.IsImplicit {
                 // Issue #2498: mutually convertible nullable/non-nullable

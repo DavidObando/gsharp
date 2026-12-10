@@ -35,7 +35,7 @@ internal partial class ExpressionBinder {
         Read BoundExpression?,
         Rhs BoundExpression?,
         RhsTargetType TypeSymbol?,
-        NullableType NullableTypeSymbol?,
+        NullableType TypeSymbol?,
         NonNullableReferenceTarget bool,
         IncomingTargetNarrowedType TypeSymbol?
     ) {
@@ -44,35 +44,39 @@ internal partial class ExpressionBinder {
         // on the write side, and surfaces the type to validate nullability.
         var boundRead = BindExpression(syntax.Target)
         var incomingTargetNarrowedType TypeSymbol? = nil
-        if boundRead is BoundVariableExpression{
-            NarrowedType: not nil,
-            Variable: {Type: NullableTypeSymbol or PlatformTypeSymbol}
-        } narrowedVar {
+        if boundRead is BoundVariableExpression{NarrowedType: not nil} narrowedVar &&
+            (
+            narrowedVar.Variable.Type.IsStatedNullable ||
+                narrowedVar.Variable.Type.ReferenceNullability == ReferenceNullabilityKind.Platform
+        ) {
             incomingTargetNarrowedType = narrowedVar.NarrowedType
             boundRead = BoundVariableExpression(narrowedVar.Syntax, narrowedVar.Variable)
-        } else if boundRead is BoundFieldAccessExpression{NarrowedType: not nil} narrowedField &&
-            (narrowedField.SubstitutedType ?? narrowedField.Field.Type) is NullableTypeSymbol or
-            PlatformTypeSymbol {
-            boundRead = if narrowedField.InterfaceType != nil {
-                BoundFieldAccessExpression(
-                    narrowedField.Syntax,
-                    narrowedField.Field,
-                    narrowedField.InterfaceType,
-                    narrowedField.SubstitutedType
-                )
-            } else {
-                BoundFieldAccessExpression(
-                    narrowedField.Syntax,
-                    narrowedField.Receiver,
-                    narrowedField.StructType,
-                    narrowedField.Field,
-                    narrowedField.SubstitutedType
-                )
+        } else if boundRead is BoundFieldAccessExpression{NarrowedType: not nil} narrowedField {
+            let fieldDeclaredType = narrowedField.SubstitutedType ?? narrowedField.Field.Type
+            if fieldDeclaredType.IsStatedNullable ||
+                fieldDeclaredType.ReferenceNullability == ReferenceNullabilityKind.Platform {
+                boundRead = if narrowedField.InterfaceType != nil {
+                    BoundFieldAccessExpression(
+                        narrowedField.Syntax,
+                        narrowedField.Field,
+                        narrowedField.InterfaceType,
+                        narrowedField.SubstitutedType
+                    )
+                } else {
+                    BoundFieldAccessExpression(
+                        narrowedField.Syntax,
+                        narrowedField.Receiver,
+                        narrowedField.StructType,
+                        narrowedField.Field,
+                        narrowedField.SubstitutedType
+                    )
+                }
             }
-        } else if boundRead is BoundClrPropertyAccessExpression{
-            NarrowedType: not nil,
-            EffectiveDeclaredType: NullableTypeSymbol or PlatformTypeSymbol
-        } narrowedClr {
+        } else if boundRead is BoundClrPropertyAccessExpression{NarrowedType: not nil} narrowedClr &&
+            (
+            narrowedClr.EffectiveDeclaredType.IsStatedNullable ||
+                narrowedClr.EffectiveDeclaredType.ReferenceNullability == ReferenceNullabilityKind.Platform
+        ) {
             boundRead = BoundClrPropertyAccessExpression(
                 narrowedClr.Syntax,
                 narrowedClr.Receiver,
@@ -90,15 +94,13 @@ internal partial class ExpressionBinder {
             let _ = BindExpression(syntax.Value)
             return (nil, nil, nil, nil, false, nil)
         }
-        var nullableType NullableTypeSymbol? = boundRead.Type as NullableTypeSymbol
-        // ADR-0186 §6: `??=` accepts a `T!` left operand and GS0298 does not
-        // fire. GS0298 exists to reject a target that can never be nil, and a
-        // platform target genuinely can be — that is what oblivious means.
-        // The target's `T?` view drives the rest of this method unchanged:
-        // the two wrappers share one CLR representation (§1), so the
-        // synthesized nil test and the write-back are identical.
-        if nullableType == nil && boundRead.Type is PlatformTypeSymbol platformTarget {
-            nullableType = NullableTypeSymbol.Get(platformTarget.UnderlyingType)
+        var nullableType TypeSymbol? = if boundRead.Type.IsStatedNullable {
+            boundRead.Type
+        } else {
+            default(TypeSymbol?)
+        }
+        if nullableType == nil && boundRead.Type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            nullableType = NullableTypeSymbol.Get(platformUnderlying)
         }
         let isNonNullableReferenceTarget = nullableType == nil && Conversion.IsReferenceLikeTarget(boundRead.Type) &&
             (
@@ -174,7 +176,13 @@ internal partial class ExpressionBinder {
         } else {
             boundRhs
         }
-        let underlying TypeSymbol? = nullableType?.UnderlyingType
+        let underlying TypeSymbol? = if nullableType != nil && nullableType.TryGetStatedNullableUnderlying(
+            out var nullableUnderlying
+        ) {
+            nullableUnderlying
+        } else {
+            default(TypeSymbol?)
+        }
         let assignedValueType = if underlying != nil &&
             (
             ProvesNestedNonNil(preConversion, underlying) ||
@@ -185,7 +193,7 @@ internal partial class ExpressionBinder {
             underlying != nil &&
             StatementBinder.AssignmentTypePreservesNarrowing(incomingTargetNarrowedType, underlying) {
             incomingTargetNarrowedType
-        } else if preConversion.Type is PlatformTypeSymbol {
+        } else if preConversion.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
             boundRhs.Type
         } else {
             preConversion.Type
@@ -333,7 +341,13 @@ internal partial class ExpressionBinder {
         } else {
             boundRhs
         }
-        let underlying TypeSymbol? = nullableType?.UnderlyingType
+        let underlying TypeSymbol? = if nullableType != nil && nullableType.TryGetStatedNullableUnderlying(
+            out var nullableUnderlying
+        ) {
+            nullableUnderlying
+        } else {
+            default(TypeSymbol?)
+        }
         if underlying != nil &&
             !ProvesNonNil(preConversion.Type, underlying) &&
             TryRewriteNonNilRhsToUnderlying(preConversion, rhsTargetType, underlying, out var rewrittenPreConversion) {
@@ -374,7 +388,7 @@ internal partial class ExpressionBinder {
             underlying != nil &&
             StatementBinder.AssignmentTypePreservesNarrowing(incomingTargetNarrowedType, underlying) {
             incomingTargetNarrowedType
-        } else if preConversion.Type is PlatformTypeSymbol {
+        } else if preConversion.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
             boundRhs.Type
         } else {
             preConversion.Type
@@ -1475,7 +1489,7 @@ internal partial class ExpressionBinder {
         /// @param underlying The target's underlying non-nullable type.
         /// @returns `true` when the value is statically non-nil.
         private func ProvesNonNil(valueType TypeSymbol?, underlying TypeSymbol) bool -> valueType != nil &&
-            valueType is not PlatformTypeSymbol &&
+            valueType.ReferenceNullability != ReferenceNullabilityKind.Platform &&
             StatementBinder.AssignmentTypePreservesNarrowing(valueType, underlying)
 
         private func ProvesNestedNonNil(
@@ -1608,8 +1622,8 @@ internal partial class ExpressionBinder {
             if getter == nil {
                 return nil
             }
-            let rawType = if receiverType is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            let rawType = if receiverType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                nullableUnderlying
             } else {
                 receiverType
             }

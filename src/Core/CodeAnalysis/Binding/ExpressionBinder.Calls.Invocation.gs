@@ -2994,7 +2994,13 @@ internal partial class ExpressionBinder {
                 effectiveReceiverSyntax.SyntaxTree.Text.ToString(effectiveReceiverSyntax.Span)
             }
             if receiver != nil &&
-                (receiver.Type is FunctionTypeSymbol or NullableTypeSymbol and {UnderlyingType: FunctionTypeSymbol}) &&
+                (
+                receiver.Type is FunctionTypeSymbol ||
+                    (
+                    receiver.Type.TryGetStatedNullableUnderlying(out var receiverFnUnderlying) &&
+                        receiverFnUnderlying is FunctionTypeSymbol
+                )
+            ) &&
                 ce.TypeArgumentList == nil {
                 return if ce.NullableQuestionToken != nil {
                     overloads.BindNullConditionalIndirectCallExpression(ce, receiver, receiverName, receiverLocation)
@@ -4907,12 +4913,12 @@ internal partial class ExpressionBinder {
             // user-type receivers (struct/class/interface). Issue #1188:
             // extension functions overload, so select the best matching
             // overload across all (receiver, name) candidates.
-            if receiver != nil &&
-                receiver.Type is NullableTypeSymbol symbolicNullableReceiver &&
-                NullableLifting.RequiresSymbolicNullableGetValue(symbolicNullableReceiver) &&
+            if receiver != nil && receiver.Type.IsStatedNullable && NullableLifting.RequiresSymbolicNullableGetValue(
+                receiver.Type
+            ) &&
                 TryBindSymbolicNullableInstanceCall(
                 receiver,
-                symbolicNullableReceiver,
+                receiver.Type,
                 methodName,
                 arguments,
                 ce,
@@ -5151,10 +5157,10 @@ internal partial class ExpressionBinder {
                 receiver?.Type ?? effectiveReceiverType
             )
             if (
-                receiver?.Type is NullableTypeSymbol nullableRecvType &&
+                receiver != nil && receiver.Type.TryGetStatedNullableUnderlying(out var nullableRecvUnderlying) &&
                     IsApplicableNullableUnderlyingCall(
                     receiver,
-                    nullableRecvType.UnderlyingType,
+                    nullableRecvUnderlying,
                     methodName,
                     arguments,
                     ce,
@@ -5285,8 +5291,8 @@ internal partial class ExpressionBinder {
             return BoundErrorExpression(nil)
         }
         var clrType Type? = lookupType
-        if receiver.Type is NullableTypeSymbol nullableRecv {
-            let nullableInnerVt = nullableRecv.UnderlyingType?.ClrType
+        if receiver.Type.TryGetStatedNullableUnderlying(out var nullableRecvUnderlying) {
+            let nullableInnerVt = nullableRecvUnderlying?.ClrType
             if ClrTypeUtilities.SafeIsValueType(nullableInnerVt) && this.memberLookup.TryGetNullableConstructedType(
                 nullableInnerVt!!,
                 out var nullableConstructed
@@ -6640,10 +6646,7 @@ internal partial class ExpressionBinder {
         // CLR type while binding (a same-compilation class, a normalized
         // `sequence[...]`) is still a nilable reference and must not slip
         // through as "not known".
-        if receiver.Type is not NullableTypeSymbol nullableReceiver || NullableLifting.IsValueTypeNullable(
-            nullableReceiver
-        ) ||
-            NullableLifting.IsUserValueTypeNullable(nullableReceiver) {
+        if !receiver.Type.IsStatedNullable || receiver.Type.IsValueTypeNullable {
             return false
         }
         if rollbackDiagnosticMark >= 0 {
@@ -7493,7 +7496,7 @@ internal partial class ExpressionBinder {
 
     private func TryBindSymbolicNullableInstanceCall(
         receiver BoundExpression,
-        nullableReceiver NullableTypeSymbol,
+        nullableReceiver TypeSymbol,
         methodName string,
         arguments ImmutableArray[BoundExpression],
         ce CallExpressionSyntax,
@@ -7501,9 +7504,11 @@ internal partial class ExpressionBinder {
         @NotNullWhen(true) out result BoundExpression?
     ) bool {
         result = nil
+        if !nullableReceiver.TryGetStatedNullableUnderlying(out var underlying) {
+            return false
+        }
         // Symbolic storage does not grant source value types the CLR Nullable member surface (#3034).
-        if ce.TypeArgumentList != nil ||
-            (methodName != "GetValueOrDefault" && nullableReceiver.UnderlyingType is not TupleTypeSymbol) {
+        if ce.TypeArgumentList != nil || (methodName != "GetValueOrDefault" && underlying is not TupleTypeSymbol) {
             return false
         }
         if !$scope.References!!.TryGetMemberLookupType(typeof(System.Nullable[_]), out var openNullable) ||
@@ -7533,7 +7538,6 @@ internal partial class ExpressionBinder {
         if openMethod == nil {
             return false
         }
-        let underlying = nullableReceiver.UnderlyingType
         if arguments.Length == 0 {
             result = BoundImportedInstanceCallExpression(
                 ce,
@@ -7590,7 +7594,11 @@ internal partial class ExpressionBinder {
                 TupleTypeSymbol.Get(elements.MoveToImmutable())
             }
         }
-        if !(source is NullableTypeSymbol && !(target is NullableTypeSymbol) && !(target is PlatformTypeSymbol)) &&
+        if !(
+            source.IsStatedNullable &&
+                !target.IsStatedNullable &&
+                target.ReferenceNullability != ReferenceNullabilityKind.Platform
+        ) &&
             Conversion.TryRelatePlatformContainer(
             source,
             target,
@@ -7927,24 +7935,7 @@ internal partial class ExpressionBinder {
             type
         }
 
-        private func StripTopLevelNullability(type TypeSymbol) TypeSymbol {
-            var current = type
-            while true {
-                switch current {
-                    case platform is PlatformTypeSymbol {
-                        current = platform.UnderlyingType
-                        continue
-                    }
-                    case nullable is NullableTypeSymbol when !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                        current = nullable.UnderlyingType
-                        continue
-                    }
-                    default {
-                        return current
-                    }
-                }
-            }
-        }
+        private func StripTopLevelNullability(type TypeSymbol) TypeSymbol -> type.StripTopLevelReferenceNullability()
 
         private func UnwrapExpressionTreeDelegate(
             type TypeSymbol
@@ -8561,7 +8552,7 @@ internal partial class ExpressionBinder {
                 let sourceElement = sourceTuple.ElementTypes[i]
                 let targetElement = targetTuple.ElementTypes[i]
                 if sourceElement == TypeSymbol.Null {
-                    if targetElement is NullableTypeSymbol || targetElement.ClrType is {IsValueType: false} {
+                    if targetElement.IsStatedNullable || targetElement.ClrType is {IsValueType: false} {
                         continue
                     }
                     return false

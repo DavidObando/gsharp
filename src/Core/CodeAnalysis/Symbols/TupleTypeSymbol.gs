@@ -224,9 +224,13 @@ class TupleTypeSymbol : TypeSymbol {
                     cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.Object))
                 }
             }
-            if type is NullableTypeSymbol{UnderlyingType: TupleTypeSymbol innerTuple} && innerTuple.HasNilElement {
-                let innerTarget = if targetType is NullableTypeSymbol targetNullable {
-                    targetNullable.UnderlyingType
+            if type.TryGetStatedNullableUnderlying(out var innerType) &&
+                innerType is TupleTypeSymbol innerTuple &&
+                innerTuple.HasNilElement {
+                let innerTarget = if targetType != nil && targetType.TryGetStatedNullableUnderlying(
+                    out var targetUnderlying
+                ) {
+                    targetUnderlying
                 } else {
                     targetType
                 }
@@ -268,11 +272,7 @@ class TupleTypeSymbol : TypeSymbol {
         /// @returns True when [`type`](paramref) is tuple-shaped.
         func TryGetTupleShape(type TypeSymbol?, out elementTypes ImmutableArray[TypeSymbol]) bool {
             elementTypes = default(ImmutableArray[TypeSymbol])
-            let unwrapped TypeSymbol? = if type is NullabilityAnnotatedTypeSymbol annotated {
-                annotated.BaseType
-            } else {
-                type
-            }
+            let unwrapped TypeSymbol? = type?.StripNullabilityAnnotation()
             if !((unwrapped is TupleTypeSymbol || unwrapped is ImportedTypeSymbol)) {
                 return false
             }
@@ -406,12 +406,14 @@ class TupleTypeSymbol : TypeSymbol {
             }
         }
 
-        private func StripNames(type TypeSymbol) TypeSymbol -> switch type {
-            case tuple is TupleTypeSymbol: cast[TypeSymbol](tuple.WithoutNames())
-            case NullableTypeSymbol{UnderlyingType: TupleTypeSymbol nested}: cast[TypeSymbol](
-                NullableTypeSymbol.Get(nested.WithoutNames())
-            )
-            default: type
+        private func StripNames(type TypeSymbol) TypeSymbol {
+            if type is TupleTypeSymbol tuple {
+                return tuple.WithoutNames()
+            }
+            if type.TryGetStatedNullableUnderlying(out var underlying) && underlying is TupleTypeSymbol nested {
+                return NullableTypeSymbol.Get(nested.WithoutNames())
+            }
+            return type
         }
 
         private func BuildName(elementTypes ImmutableArray[TypeSymbol], elementNames ImmutableArray[string?]) string {
@@ -443,7 +445,8 @@ class TupleTypeSymbol : TypeSymbol {
             let clrTypes = [elementTypes.Length]Type
             let liftToNullable = [elementTypes.Length]bool
             for var i = 0; i < elementTypes.Length; i++ {
-                if elementTypes[i] is NullableTypeSymbol{UnderlyingType: {ClrType: {IsValueType: true} underlying}} {
+                if elementTypes[i].TryGetStatedNullableUnderlying(out var elemUnderlying) &&
+                    elemUnderlying.ClrType is {IsValueType: true} underlying {
                     clrTypes[i] = underlying
                     liftToNullable[i] = true
                 } else {
@@ -570,11 +573,12 @@ class TupleTypeSymbol : TypeSymbol {
         private func TryFlattenTupleShape(type TypeSymbol?, elements ImmutableArray[TypeSymbol].Builder) bool {
             var annotatedArguments = ImmutableArray[TypeSymbol].Empty
             var current TypeSymbol? = type
-            if current is NullabilityAnnotatedTypeSymbol annotated {
-                if annotated.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} {
-                    annotatedArguments = annotated.GetAnnotatedElementPositions()
+            if current != nil && current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                if current.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} &&
+                    current.TryGetAnnotatedElementPositions(out var rawPositions) {
+                    annotatedArguments = rawPositions
                 }
-                current = annotated.BaseType
+                current = annotatedBase
             }
             if current is TupleTypeSymbol tuple {
                 if !annotatedArguments.IsDefaultOrEmpty {

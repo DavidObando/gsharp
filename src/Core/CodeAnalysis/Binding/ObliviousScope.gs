@@ -334,8 +334,8 @@ internal shared class ObliviousScope {
     /// @param type The type to read obliviously.
     /// @returns The oblivious reading.
     internal func Wrap(type TypeSymbol) TypeSymbol {
-        if type is NullableTypeSymbol ||
-            type is PlatformTypeSymbol ||
+        if type.IsStatedNullable ||
+            type.ReferenceNullability == ReferenceNullabilityKind.Platform ||
             type is TypeParameterSymbol ||
             !Binder.IsReferenceTypeForConstraint(type) {
             return type

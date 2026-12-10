@@ -393,8 +393,8 @@ internal partial class OverloadResolver {
         receiverName string,
         nullSafeInvocation string?
     ) bool {
-        if receiverType is not NullableTypeSymbol nullableReceiver ||
-            !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(nullableReceiver.UnderlyingType, out _) {
+        if receiverType == nil || !receiverType.TryGetStatedNullableUnderlying(out var nullableReceiverUnderlying) ||
+            !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(nullableReceiverUnderlying, out _) {
             return false
         }
         Diagnostics.ReportNullableDelegateReceiverInvocation(location, receiverName, nullSafeInvocation)

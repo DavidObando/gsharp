@@ -38,22 +38,20 @@ internal shared class ManagedReferenceTypes {
     internal func TryGetElement(type TypeSymbol, @NotNullWhen(true) out element TypeSymbol?, out readOnly bool) bool {
         element = nil
         readOnly = false
-        if type is NullableTypeSymbol || !IsDefinition(type.ClrType, out readOnly) {
+        if type.IsStatedNullable || !IsDefinition(type.ClrType, out readOnly) {
             return false
         }
-        element = if type is NullabilityAnnotatedTypeSymbol annotated {
-            annotated.GetTypeArgumentSymbol(0)
+        if type.TryGetAnnotatedTypeArgument(0, out var annotatedElement) {
+            element = annotatedElement
         } else {
-            (
-                if type.ConstructedTypeArguments is {Length: 1} arguments {
-                    arguments[0]
-                } else {
-                    TypeSymbol.FromClrTypeWithoutNullability(
-                        type.ClrType!!.GetGenericArguments()[0],
-                        NullabilityFreeReason.TypeStructure
-                    )
-                }
-            )
+            element = if type.ConstructedTypeArguments is {Length: 1} arguments {
+                arguments[0]
+            } else {
+                TypeSymbol.FromClrTypeWithoutNullability(
+                    type.ClrType!!.GetGenericArguments()[0],
+                    NullabilityFreeReason.TypeStructure
+                )
+            }
         }
         return true
     }
@@ -116,20 +114,18 @@ internal shared class ManagedReferenceTypes {
     }
 
     internal func HaveIncompatibleElements(from TypeSymbol, to TypeSymbol) bool {
-        var from = from
-        var to = to
-        from = if from is NullableTypeSymbol nf {
-            nf.UnderlyingType
+        let unwrappedFrom = if from.TryGetStatedNullableUnderlying(out var nf) {
+            nf
         } else {
             from
         }
-        to = if to is NullableTypeSymbol nt {
-            nt.UnderlyingType
+        let unwrappedTo = if to.TryGetStatedNullableUnderlying(out var nt) {
+            nt
         } else {
             to
         }
-        return TryGetElement(from, out var left, out _) &&
-            TryGetElement(to, out var right, out _) &&
+        return TryGetElement(unwrappedFrom, out var left, out _) &&
+            TryGetElement(unwrappedTo, out var right, out _) &&
             (
             !Conversion.ClassifyNonStructural(left, right).IsIdentity || !NullableFlagsBuilder.Build(left)
                 .SequenceEqual(NullableFlagsBuilder.Build(right))

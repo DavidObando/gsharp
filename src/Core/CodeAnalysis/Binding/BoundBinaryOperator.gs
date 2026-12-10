@@ -137,9 +137,10 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                 IsStringOrNullableString(leftType) &&
                 IsStringOrNullableString(rightType) &&
                 (
-                leftType is NullableTypeSymbol ||
-                    leftType is PlatformTypeSymbol ||
-                    (rightType is NullableTypeSymbol || rightType is PlatformTypeSymbol)
+                leftType.IsStatedNullable ||
+                    leftType.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                    rightType.IsStatedNullable ||
+                    rightType.ReferenceNullability == ReferenceNullabilityKind.Platform
             ) {
                 // ADR-0186 §6 / issue #4324: `string!` joins `string?` on this
                 // arm. The guard is "at least one operand is wrapped", because
@@ -185,7 +186,10 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             if (syntaxKind == SyntaxKind.EqualsEqualsToken || syntaxKind == SyntaxKind.BangEqualsToken) &&
                 IsStringOrNullableString(leftType) &&
                 IsStringOrNullableString(rightType) &&
-                (leftType is PlatformTypeSymbol || rightType is PlatformTypeSymbol) {
+                (
+                leftType.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                    rightType.ReferenceNullability == ReferenceNullabilityKind.Platform
+            ) {
                 let stringEqualityKind = if syntaxKind == SyntaxKind.EqualsEqualsToken {
                     BoundBinaryOperatorKind.Equals
                 } else {
@@ -239,17 +243,17 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             // the EnumOperatorTable arm above; `E? == nil` by the IsNullCompare arm
             // below.
             if syntaxKind == SyntaxKind.EqualsEqualsToken || syntaxKind == SyntaxKind.BangEqualsToken {
-                let leftEnum EnumSymbol? = if leftType is NullableTypeSymbol leftNullableEnum {
-                    leftNullableEnum.UnderlyingType as EnumSymbol
+                let leftEnum EnumSymbol? = if leftType.TryGetStatedNullableUnderlying(out var leftNullableEnum) {
+                    leftNullableEnum as EnumSymbol
                 } else {
                     leftType as EnumSymbol
                 }
-                let rightEnum EnumSymbol? = if rightType is NullableTypeSymbol rightNullableEnum {
-                    rightNullableEnum.UnderlyingType as EnumSymbol
+                let rightEnum EnumSymbol? = if rightType.TryGetStatedNullableUnderlying(out var rightNullableEnum) {
+                    rightNullableEnum as EnumSymbol
                 } else {
                     rightType as EnumSymbol
                 }
-                let eitherNullable = leftType is NullableTypeSymbol || rightType is NullableTypeSymbol
+                let eitherNullable = leftType.IsStatedNullable || rightType.IsStatedNullable
                 if leftEnum != nil && rightEnum != nil && leftEnum == rightEnum && eitherNullable {
                     let enumCmpKind = if syntaxKind == SyntaxKind.EqualsEqualsToken {
                         BoundBinaryOperatorKind.Equals
@@ -289,12 +293,12 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
             // CLR-backed lift below. Bind the homogeneous symbolic wrapper here;
             // emit boxes each nullable and delegates to Object.Equals.
             if (syntaxKind == SyntaxKind.EqualsEqualsToken || syntaxKind == SyntaxKind.BangEqualsToken) &&
-                leftType is NullableTypeSymbol leftStructural &&
-                rightType is NullableTypeSymbol rightStructural &&
-                leftStructural.UnderlyingType is StructSymbol structural &&
+                leftType.TryGetStatedNullableUnderlying(out var leftStructural) &&
+                rightType.TryGetStatedNullableUnderlying(out var rightStructural) &&
+                leftStructural is StructSymbol structural &&
                 !structural.IsClass &&
                 (structural.IsData || structural.IsInline) &&
-                structural == rightStructural.UnderlyingType {
+                structural == rightStructural {
                 let kind = if syntaxKind == SyntaxKind.EqualsEqualsToken {
                     BoundBinaryOperatorKind.Equals
                 } else {
@@ -331,16 +335,8 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                 // know whether the value can be nil when the expression has just
                 // guaranteed it cannot, and it drags a spurious `T! -> T` check
                 // (and §3's overload tie-break) into everything downstream.
-                let leftUnderlying TypeSymbol? = switch leftType {
-                    case leftNullable is NullableTypeSymbol: leftNullable.UnderlyingType
-                    case leftPlatform is PlatformTypeSymbol: leftPlatform.UnderlyingType
-                    default: leftType
-                }
-                let rightUnderlying TypeSymbol? = switch rightType {
-                    case rightNullable is NullableTypeSymbol: rightNullable.UnderlyingType
-                    case rightPlatform is PlatformTypeSymbol: rightPlatform.UnderlyingType
-                    default: rightType
-                }
+                let leftUnderlying TypeSymbol = leftType.UnwrapAnyNullability()
+                let rightUnderlying TypeSymbol = rightType.UnwrapAnyNullability()
                 // Issue #1018: `x ?? throw e`. The RHS is a throw-expression whose
                 // bottom (`never`) type is convertible to anything, so the result is
                 // the left operand stripped of its nullability (the non-null value).
@@ -350,7 +346,7 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                         BoundBinaryOperatorKind.NullCoalesce,
                         leftType,
                         rightType,
-                        leftUnderlying!!
+                        leftUnderlying
                     )
                 }
                 // A literal nil fallback preserves a nullable or platform reference's exact type (#4316, #5565).
@@ -359,7 +355,7 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                     leftType.ReferenceNullability is ReferenceNullabilityKind.Nullable or
                         ReferenceNullabilityKind.Platform
                 ) &&
-                    Conversion.IsReferenceLikeTarget(leftUnderlying!!) {
+                    Conversion.IsReferenceLikeTarget(leftUnderlying) {
                     return BoundBinaryOperator(
                         syntaxKind,
                         BoundBinaryOperatorKind.NullCoalesce,
@@ -378,11 +374,7 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                     )
                 }
                 if leftUnderlying == rightUnderlying {
-                    let result = if rightType is NullableTypeSymbol {
-                        cast[TypeSymbol](NullableTypeSymbol.Get(leftUnderlying!!))
-                    } else {
-                        leftUnderlying!!
-                    }
+                    let result = TypeSymbol.CoalesceReferenceNullability(leftUnderlying, rightType)
                     return BoundBinaryOperator(
                         syntaxKind,
                         BoundBinaryOperatorKind.NullCoalesce,
@@ -421,41 +413,22 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                         }
                     }
                     if common != nil {
-                        if rightType is NullableTypeSymbol {
-                            common = NullableTypeSymbol.Get(common)
-                        }
                         return BoundBinaryOperator(
                             syntaxKind,
                             BoundBinaryOperatorKind.NullCoalesce,
                             leftType,
                             rightType,
-                            common
+                            TypeSymbol.CoalesceReferenceNullability(common, rightType)
                         )
                     }
                 }
             }
-            // PR N-4 / §6.1 / C# §7.3.7: lifted binary operators over a
-            // value-type Nullable<T>. Triggered when both operands are
-            // NullableTypeSymbol wrapping the SAME value-type underlying.
-            // (Mixed `T? op T` is handled in BindBinaryExpression by lifting
-            // the non-nullable side to T? via an implicit conversion before
-            // re-binding.) Arithmetic / bitwise lift to T?; equality and
-            // ordering lift to bool. Shift operands are normalized to nullable
-            // int32 counts by the binder before reaching this generic lift.
-            //
-            // Issue #614 audit: intentionally a single arm — this is a generic
-            // lifting meta-algorithm that already handles ALL liftable operator
-            // kinds uniformly via IsLiftableKind(). It delegates to the main Bind
-            // for the underlying form, so it has no per-operator duplication to
-            // tabulate.
-            if leftType is NullableTypeSymbol lN &&
-                rightType is NullableTypeSymbol rN &&
-                lN == rN &&
-                lN.UnderlyingType?.ClrType is {IsValueType: true} {
-                // Look up the underlying-form operator. If it does not exist
-                // (e.g. the user wrote `+` on `bool?`, which has no underlying
-                // form), there is no lifted form either.
-                let underlyingOp BoundBinaryOperator? = Bind(syntaxKind, lN.UnderlyingType, rN.UnderlyingType)
+            if leftType.TryGetStatedNullableUnderlying(out var lN) && rightType.TryGetStatedNullableUnderlying(
+                out var rN
+            ) &&
+                leftType == rightType &&
+                lN.ClrType is {IsValueType: true} {
+                let underlyingOp BoundBinaryOperator? = Bind(syntaxKind, lN, rN)
                 if underlyingOp != nil && IsLiftableKind(underlyingOp.Kind) {
                     let liftedResult = if IsLiftedToBoolKind(underlyingOp.Kind) {
                         cast[TypeSymbol](TypeSymbol.Bool)
@@ -465,20 +438,13 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
                     return BoundBinaryOperator(syntaxKind, underlyingOp.Kind, leftType, rightType, liftedResult)
                 }
             }
-            // 6.6 / §6.1: lifted binary for heterogeneous nullable operands
-            // (enum? + underlying?, underlying? + enum?, enum? - enum?→underlying?).
-            // The same-type arm above handles enum? == enum? and enum? | enum?;
-            // this arm handles the §11.10 arithmetic rules where both sides
-            // are nullable but wrap DIFFERENT underlying types.
-            //
-            // Issue #614 audit: same rationale as the homogeneous nullable arm
-            // above — a generic lifting meta-algorithm, not per-operator duplication.
-            if leftType is NullableTypeSymbol lHet &&
-                rightType is NullableTypeSymbol rHet &&
-                lHet != rHet &&
-                lHet.UnderlyingType?.ClrType is {IsValueType: true} &&
-                rHet.UnderlyingType?.ClrType is {IsValueType: true} {
-                let underlyingOp BoundBinaryOperator? = Bind(syntaxKind, lHet.UnderlyingType, rHet.UnderlyingType)
+            if leftType.TryGetStatedNullableUnderlying(out var lHet) && rightType.TryGetStatedNullableUnderlying(
+                out var rHet
+            ) &&
+                leftType != rightType &&
+                lHet.ClrType is {IsValueType: true} &&
+                rHet.ClrType is {IsValueType: true} {
+                let underlyingOp BoundBinaryOperator? = Bind(syntaxKind, lHet, rHet)
                 if underlyingOp != nil && IsLiftableKind(underlyingOp.Kind) {
                     let liftedResult = if IsLiftedToBoolKind(underlyingOp.Kind) {
                         cast[TypeSymbol](TypeSymbol.Bool)
@@ -577,8 +543,8 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
         /// @param type The operand type to classify.
         /// @returns `true` when the type participates in reference equality.
         internal func IsReferenceEqualityOperand(type TypeSymbol) bool {
-            let underlying TypeSymbol? = if type is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            let underlying TypeSymbol = if type.TryGetStatedNullableUnderlying(out var nullable) {
+                nullable
             } else {
                 type
             }
@@ -669,31 +635,16 @@ data class BoundBinaryOperator : IEquatable[BoundBinaryOperator] {
         /// @returns Whether the operand is a string in any of the three states.
         private func IsStringOrNullableString(type TypeSymbol) bool {
             return type == TypeSymbol.String ||
-                (type is NullableTypeSymbol nullable && nullable.UnderlyingType == TypeSymbol.String) ||
-                (type is PlatformTypeSymbol platform && platform.UnderlyingType == TypeSymbol.String)
+                (type.TryGetStatedNullableUnderlying(out var nullable) && nullable == TypeSymbol.String) ||
+                (type.TryGetPlatformUnderlying(out var platform) && platform == TypeSymbol.String)
         }
 
         private func IsNullCompare(nullableOrUnderlying TypeSymbol, nullCandidate TypeSymbol) bool {
-            var nullableOrUnderlying = nullableOrUnderlying
             if nullCandidate != TypeSymbol.Null {
                 return false
             }
-            while nullableOrUnderlying is NullabilityAnnotatedTypeSymbol annotated {
-                nullableOrUnderlying = annotated.BaseType
-            }
-            // ADR-0186 §6: `x == nil` / `x != nil` is legal on a `T!`, and GS0129
-            // does not fire. Being able to SAY the value might be nil is the whole
-            // difference between `T!` and `T` — erasing the platform type to its
-            // underlying instead would re-create ADR-0136's original hole verbatim
-            // (alternative 3, rejected). This arm also covers ADR-0159's magic
-            // collections without a second rule: a platform-typed `map[K, V]!` or
-            // `[]T!` can genuinely be nil, so GS0523's "a bare collection can never
-            // be nil" premise simply does not apply, and the comparison is
-            // accepted here rather than reaching the reference-backed-builtin arms
-            // below that GS0523 polices.
-            if nullableOrUnderlying == TypeSymbol.Null ||
-                nullableOrUnderlying is NullableTypeSymbol ||
-                nullableOrUnderlying is PlatformTypeSymbol {
+            let nullableOrUnderlying = nullableOrUnderlying.StripNullabilityAnnotation()
+            if nullableOrUnderlying.AdmitsNil {
                 return true
             }
             // Issue #796: extend `== nil` / `!= nil` to reference-shaped types

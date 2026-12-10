@@ -362,8 +362,8 @@ internal class PatternBinder {
         // would be rejected with GS0171 even though it clearly fits. A nullable
         // discriminant targets its underlying type; out-of-range labels are left
         // untouched so the existing GS0171 path still fires.
-        let adaptTarget = if discriminantType is NullableTypeSymbol nullableTarget {
-            nullableTarget.UnderlyingType
+        let adaptTarget = if discriminantType.TryGetStatedNullableUnderlying(out var nullableTargetUnderlying) {
+            nullableTargetUnderlying
         } else {
             discriminantType
         }
@@ -459,22 +459,22 @@ internal class PatternBinder {
             discriminantType,
             discriminantType
         )
-        if op == nil && discriminantType is NullableTypeSymbol nullable {
+        if op == nil && discriminantType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             let comparisonType = if isNilLiteral(expression) {
                 TypeSymbol.Null
             } else {
-                nullable.UnderlyingType
+                nullableUnderlying
             }
             op = BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, discriminantType, comparisonType) ??
-                BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, nullable.UnderlyingType, nullable.UnderlyingType)
-        } else if op == nil && discriminantType is PlatformTypeSymbol platform {
+                BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, nullableUnderlying, nullableUnderlying)
+        } else if op == nil && discriminantType.TryGetPlatformUnderlying(out var platformUnderlying) {
             let comparisonType = if isNilLiteral(expression) {
                 TypeSymbol.Null
             } else {
-                platform.UnderlyingType
+                platformUnderlying
             }
             op = BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, discriminantType, comparisonType) ??
-                BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, platform.UnderlyingType, platform.UnderlyingType)
+                BoundBinaryOperator.Bind(SyntaxKind.EqualsEqualsToken, platformUnderlying, platformUnderlying)
         }
         if op == nil && expression.Type != TypeSymbol.Error {
             Diagnostics.ReportSwitchCaseTypeMismatch(syntax.Expression.Location, expression.Type, discriminantType)
@@ -607,8 +607,8 @@ internal class PatternBinder {
             bindingContext == PatternBindingContext.IsExpression ||
                 bindingContext == PatternBindingContext.NegatedIsExpression
         ) &&
-            targetType is NullableTypeSymbol nullableTarget {
-            targetType = nullableTarget.UnderlyingType
+            targetType.TryGetStatedNullableUnderlying(out var nullableTargetUnderlying) {
+            targetType = nullableTargetUnderlying
         }
         let nameToken SyntaxToken? = identifier ?? designation
         let bindingIdentifier SyntaxToken? = if nameToken != nil && nameToken.ValueText != "_" {
@@ -680,8 +680,8 @@ internal class PatternBinder {
         bindingContext PatternBindingContext,
         preferTypeNames bool
     ) BoundPattern {
-        let targetType = if discriminantType is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let targetType = if discriminantType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            nullableUnderlying
         } else {
             discriminantType
         }
@@ -707,8 +707,8 @@ internal class PatternBinder {
         // Recursive property patterns never match null. Member lookup therefore
         // runs against the non-null underlying type for both nullable references
         // and Nullable<T>; emitter/evaluator perform the corresponding guard.
-        let lookupType = if discriminantType is NullableTypeSymbol nullableDiscriminant {
-            nullableDiscriminant.UnderlyingType
+        let lookupType = if discriminantType.TryGetStatedNullableUnderlying(out var nullableDiscriminantUnderlying) {
+            nullableDiscriminantUnderlying
         } else {
             discriminantType
         }
@@ -1058,10 +1058,9 @@ internal class PatternBinder {
         var operandType = discriminantType
         // Issue #5681: a value-type `T?` input with a non-nullable value compares the underlying `T` values.
         // The emitter tests `HasValue` first, so the pattern has the lifted operator result.
-        if discriminantType is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) &&
+        if discriminantType.TryGetValueNullableUnderlying(out var underlying) &&
             value is BoundConversionExpression lift &&
             lift.Type == discriminantType {
-            let underlying = nullable.UnderlyingType
             let source = lift.Expression
             let toUnderlying = Conversion.Classify(source.Type, underlying)
             if source.Type != TypeSymbol.Null && toUnderlying.Exists && toUnderlying.IsImplicit {
@@ -1188,11 +1187,7 @@ internal class PatternBinder {
         // The discriminant may reach here wrapped in a nullability
         // annotation (NRT-annotated member reads); the indexable probe cares
         // only about the underlying imported construction.
-        let indexableSource = if discriminantType is NullabilityAnnotatedTypeSymbol annotatedIndexable {
-            annotatedIndexable.BaseType
-        } else {
-            discriminantType
-        }
+        let indexableSource = discriminantType.StripNullabilityAnnotation()
         if elementType == TypeSymbol.Error &&
             indexableSource is ImportedTypeSymbol importedIndexable &&
             importedIndexable.ClrType is Type indexableClr {
@@ -1327,7 +1322,7 @@ internal class PatternBinder {
     private func SyntaxPatternReadsInput(syntax PatternSyntax, inputType TypeSymbol) bool -> switch syntax {
         case DiscardPatternSyntax: false
         case property is PropertyPatternSyntax: property.Fields.Count > 0 ||
-            inputType is NullableTypeSymbol ||
+            inputType.IsStatedNullable ||
             !GSharp.Core.CodeAnalysis.Emit.ReflectionMetadataEmitter.IsValueTypeSymbol(inputType)
         case binary is BinaryPatternSyntax: SyntaxPatternReadsInput(binary.Left, inputType) ||
             SyntaxPatternReadsInput(binary.Right, inputType)
@@ -1468,7 +1463,7 @@ internal class PatternBinder {
         }
 
         private func IsNonNullableReferencePatternInput(type TypeSymbol) bool {
-            if type is NullableTypeSymbol {
+            if type.IsStatedNullable {
                 return false
             }
             if type is StructSymbol structType {

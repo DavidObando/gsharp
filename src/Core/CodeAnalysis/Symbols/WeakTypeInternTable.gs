@@ -166,18 +166,18 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
         if !NeedsStructuralSuffix(type) {
             return StepKey(current, type)
         }
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return StepType(current, annotatedBase)
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return StepType(current, nullableUnderlying)
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return StepType(current, platformUnderlying)
+        }
         switch type {
-            case annotated is NullabilityAnnotatedTypeSymbol {
-                return StepType(current, annotated.BaseType)
-            }
             case pinned is PinnedTypeSymbol {
                 return StepType(current, pinned.UnderlyingType)
-            }
-            case nullable is NullableTypeSymbol {
-                return StepType(current, nullable.UnderlyingType)
-            }
-            case platform is PlatformTypeSymbol {
-                return StepType(current, platform.UnderlyingType)
             }
             case byRef is ByRefTypeSymbol {
                 return StepType(current, byRef.PointeeType)
@@ -327,15 +327,18 @@ internal sealed class WeakTypeInternTable[TValue TypeSymbol] {
             if type == nil {
                 return false
             }
+            if type.HasNullabilityAnnotation {
+                return true
+            }
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                return NeedsStructuralSuffix(nullableUnderlying)
+            }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                return NeedsStructuralSuffix(platformUnderlying)
+            }
             switch type {
-                case NullabilityAnnotatedTypeSymbol, PinnedTypeSymbol {
+                case PinnedTypeSymbol {
                     return true
-                }
-                case nullable is NullableTypeSymbol {
-                    return NeedsStructuralSuffix(nullable.UnderlyingType)
-                }
-                case platform is PlatformTypeSymbol {
-                    return NeedsStructuralSuffix(platform.UnderlyingType)
                 }
                 case byRef is ByRefTypeSymbol {
                     return NeedsStructuralSuffix(byRef.PointeeType)

@@ -542,11 +542,11 @@ shared class ExhaustivenessAnalyzer {
         var current = type
         let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         while visited.Add(current) {
-            if current is PlatformTypeSymbol {
+            if current.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return true
             }
-            if current is NullabilityAnnotatedTypeSymbol annotated {
-                current = annotated.BaseType
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
                 continue
             }
             if current is TypeParameterSymbol tp {
@@ -586,12 +586,12 @@ shared class ExhaustivenessAnalyzer {
         var current = type
         let visited = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         while visited.Add(current) {
-            if current is NullabilityAnnotatedTypeSymbol annotated {
-                current = annotated.BaseType
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
                 continue
             }
-            if current is PlatformTypeSymbol platform {
-                current = platform.UnderlyingType
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
                 continue
             }
             if current is TypeParameterSymbol tp {
@@ -600,7 +600,7 @@ shared class ExhaustivenessAnalyzer {
                     if crossedNullable {
                         continue
                     }
-                    if param.EffectiveClassConstraint is {} classBound && !(classBound is NullableTypeSymbol) {
+                    if param.EffectiveClassConstraint is {} classBound && !classBound.IsStatedNullable {
                         resolvedBound = classBound
                         break
                     }
@@ -622,7 +622,7 @@ shared class ExhaustivenessAnalyzer {
 
     private func TryGetImportedClosedBase(type TypeSymbol, out instance ClosedTypeInstance) bool {
         instance = default(ClosedTypeInstance)
-        if type is NullableTypeSymbol || type is InterfaceSymbol || type is EnumSymbol {
+        if type.IsStatedNullable || type is InterfaceSymbol || type is EnumSymbol {
             return false
         }
         // Imported G# data classes and C# records are represented as CLR-backed StructSymbols with no Declaration.
@@ -706,12 +706,12 @@ shared class ExhaustivenessAnalyzer {
     private func UnwrapClosedPatternType(type TypeSymbol) TypeSymbol {
         var current = type
         while true {
-            if current is NullabilityAnnotatedTypeSymbol annotated {
-                current = annotated.BaseType
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
                 continue
             }
-            if current is PlatformTypeSymbol platform {
-                current = platform.UnderlyingType
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
                 continue
             }
             break
@@ -931,7 +931,7 @@ shared class ExhaustivenessAnalyzer {
                     return true
                 }
                 if param.EffectiveClassConstraint is {} classBound &&
-                    !(classBound is NullableTypeSymbol) &&
+                    !classBound.IsStatedNullable &&
                     IsClosedArgAssignableTo(BuildClosedTypeArgFromSymbol(classBound), target, depth + 1) {
                     return true
                 }
@@ -1244,17 +1244,17 @@ shared class ExhaustivenessAnalyzer {
     private func BuildClosedTypeArgFromSymbol(symbol TypeSymbol) ClosedTypeArg {
         var current = symbol
         while true {
-            if current is NullabilityAnnotatedTypeSymbol annotated {
-                current = annotated.BaseType
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
                 continue
             }
-            if current is PlatformTypeSymbol platform {
-                current = platform.UnderlyingType
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
                 continue
             }
-            if current is NullableTypeSymbol nullable {
-                if NullabilityImportRule.ClassifyArgument(nullable.UnderlyingType) != TypeArgumentKind.Value {
-                    current = nullable.UnderlyingType
+            if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                if NullabilityImportRule.ClassifyArgument(nullableUnderlying) != TypeArgumentKind.Value {
+                    current = nullableUnderlying
                     continue
                 }
                 return ClosedTypeArg(
@@ -1265,7 +1265,7 @@ shared class ExhaustivenessAnalyzer {
                     -1,
                     0,
                     nil,
-                    ImmutableArray.Create(BuildClosedTypeArgFromSymbol(nullable.UnderlyingType))
+                    ImmutableArray.Create(BuildClosedTypeArgFromSymbol(nullableUnderlying))
                 )
             }
             break
@@ -1414,21 +1414,21 @@ shared class ExhaustivenessAnalyzer {
         }
         var current = symbol
         while true {
-            if current is NullabilityAnnotatedTypeSymbol annotated {
-                current = annotated.BaseType
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                current = annotatedBase
                 continue
             }
-            if current is PlatformTypeSymbol platform {
-                current = platform.UnderlyingType
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
                 continue
             }
             break
         }
-        if current is NullableTypeSymbol nullable {
-            return if NullabilityImportRule.ClassifyArgument(nullable.UnderlyingType) == TypeArgumentKind.Value {
-                NullableTypeSymbol.GetEffectiveClrType(nullable) != nil && IsExactClrProjection(nullable.UnderlyingType)
+        if current.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return if NullabilityImportRule.ClassifyArgument(nullableUnderlying) == TypeArgumentKind.Value {
+                NullableTypeSymbol.GetEffectiveClrType(current) != nil && IsExactClrProjection(nullableUnderlying)
             } else {
-                IsExactClrProjection(nullable.UnderlyingType)
+                IsExactClrProjection(nullableUnderlying)
             }
         }
         if current is FunctionTypeSymbol fn {

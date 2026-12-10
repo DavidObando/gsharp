@@ -3295,7 +3295,7 @@ internal class MemberLookup {
                 }
                 return mapped
             }
-            return if mapped is PlatformTypeSymbol {
+            return if mapped.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 mapped
             } else {
                 default(TypeSymbol?)
@@ -4153,14 +4153,14 @@ internal class MemberLookup {
                 if symbolicArgumentType is EnumSymbol {
                     return string.Equals(openParameterType.FullName, typeof(int32).FullName, StringComparison.Ordinal)
                 }
-                if symbolicArgumentType is NullableTypeSymbol nullable {
+                if symbolicArgumentType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
                     if TryGetNullableTypeArgument(openParameterType, out var nullableParameter) {
-                        return IsErasureOnlyEnumMatch(nullableParameter, nullable.UnderlyingType)
+                        return IsErasureOnlyEnumMatch(nullableParameter, nullableUnderlying)
                     }
                     // Reference-type nullability is an annotation, not a distinct
                     // CLR generic wrapper. Continue matching the underlying symbolic
                     // shape against the same formal parameter.
-                    return IsErasureOnlyEnumMatch(openParameterType, nullable.UnderlyingType)
+                    return IsErasureOnlyEnumMatch(openParameterType, nullableUnderlying)
                 }
                 if symbolicArgumentType is FunctionTypeSymbol functionType {
                     var invoke MethodInfo?
@@ -4359,8 +4359,8 @@ internal class MemberLookup {
             // null, and no arm below matched it, so the projection failed and the
             // imported call it gated (`Enumerable.Repeat(n, 2)` with `n Node!`)
             // reported GS0159.
-            if t is PlatformTypeSymbol platform {
-                return TryProjectErasedClrType(platform.UnderlyingType, out erased)
+            if t.TryGetPlatformUnderlying(out var platformUnderlying) {
+                return TryProjectErasedClrType(platformUnderlying, out erased)
             }
             if t is ImportedTypeSymbol imported {
                 let openDefinition Type? = imported.OpenDefinition
@@ -4377,8 +4377,7 @@ internal class MemberLookup {
                     }
                 }
             }
-            if t.ClrType != nil &&
-                !(t is NullableTypeSymbol nullableWithClr && NullableLifting.IsValueTypeNullable(nullableWithClr)) {
+            if t.ClrType != nil && !NullableLifting.IsValueTypeNullable(t) {
                 erased = t.ClrType
                 return true
             }
@@ -4572,8 +4571,8 @@ internal class MemberLookup {
                     }
                     return false
                 }
-                case nullable is NullableTypeSymbol when nullable.UnderlyingType != nil {
-                    if !TryProjectErasedClrType(nullable.UnderlyingType, out var erasedUnderlying) {
+                case _ when t.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    if !TryProjectErasedClrType(nullableUnderlying, out var erasedUnderlying) {
                         return false
                     }
                     if erasedUnderlying == nil {
@@ -4655,9 +4654,9 @@ internal class MemberLookup {
                         let erasedElements = [elementTypes.Length]Type
                         let liftToNullable = [elementTypes.Length]bool
                         for var i = 0; i < elementTypes.Length; i++ {
-                            if elementTypes[i] is NullableTypeSymbol nullableElement &&
-                                NullableLifting.IsValueTypeNullable(nullableElement) {
-                                if !TryProjectErasedClrType(nullableElement.UnderlyingType, out var erasedUnderlying) ||
+                            if elementTypes[i].TryGetStatedNullableUnderlying(out var nullableElemUnderlying) &&
+                                NullableLifting.IsValueTypeNullable(elementTypes[i]) {
+                                if !TryProjectErasedClrType(nullableElemUnderlying, out var erasedUnderlying) ||
                                     erasedUnderlying == nil {
                                     return false
                                 }
@@ -4866,26 +4865,34 @@ internal class MemberLookup {
                     functionType = del.EquivalentFunctionType
                     return functionType != nil
                 }
-                case nullable is NullableTypeSymbol {
-                    return TryGetDelegateFunctionTypeFromSymbol(nullable.UnderlyingType, out functionType)
+                case _ when type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    return TryGetDelegateFunctionTypeFromSymbol(nullableUnderlying, out functionType)
                 }
-                case platform is PlatformTypeSymbol {
-                    return TryGetDelegateFunctionTypeFromSymbol(platform.UnderlyingType, out functionType)
+                case _ when type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                    return TryGetDelegateFunctionTypeFromSymbol(platformUnderlying, out functionType)
                 }
-                case annotated is NullabilityAnnotatedTypeSymbol {
-                    let annotatedClr = annotated.ClrType
+                case _ when type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                    let annotatedClr = type.ClrType
                     if annotatedClr != nil && annotatedClr.IsGenericType && !annotatedClr.IsGenericTypeDefinition {
                         let annotatedArguments = annotatedClr
                             .GetGenericArguments()
-                            .Select((_ Type, index int32) -> annotated.GetTypeArgumentSymbol(index))
+                            .Select(
+                            (_ Type, index int32) -> {
+                                return if type.TryGetAnnotatedTypeArgument(index, out var arg) {
+                                    arg
+                                } else {
+                                    TypeSymbol.Error
+                                }
+                            }
+                        )
                             .ToImmutableArray()
-                        let openDef = (annotated.BaseType as ImportedTypeSymbol)?.OpenDefinition ??
+                        let openDef = (annotatedBase as ImportedTypeSymbol)?.OpenDefinition ??
                             annotatedClr.GetGenericTypeDefinition()
                         if TryGetDelegateFunctionTypeFromOpenDefinition(openDef, annotatedArguments, out functionType) {
                             return true
                         }
                     }
-                    return TryGetDelegateFunctionTypeFromSymbol(annotated.BaseType, out functionType)
+                    return TryGetDelegateFunctionTypeFromSymbol(annotatedBase, out functionType)
                 }
                 case imported is ImportedTypeSymbol when imported.OpenDefinition != nil &&
                     !imported.TypeArguments.IsDefaultOrEmpty &&
@@ -4985,10 +4992,14 @@ internal class MemberLookup {
                 !FunctionTypeSymbol.IsVoidReturn(function.ReturnType) {
                 return handlerType
             }
-            let senderType TypeSymbol? = switch function.ParameterTypes[0] {
-                case nullable is NullableTypeSymbol: nullable.UnderlyingType
-                case annotated is NullabilityAnnotatedTypeSymbol: annotated.BaseType
-                default: default(TypeSymbol?)
+            let senderType TypeSymbol? = if function.ParameterTypes[0].TryGetStatedNullableUnderlying(
+                out var senderNullable
+            ) {
+                senderNullable
+            } else if function.ParameterTypes[0].TryGetNullabilityAnnotationBase(out var senderAnnotated) {
+                senderAnnotated
+            } else {
+                default(TypeSymbol?)
             }
             if senderType == nil || !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
                 senderType,
@@ -5071,30 +5082,22 @@ internal class MemberLookup {
             if type == nil {
                 return false
             }
-            var current = type
-            while true {
-                if current is NullableTypeSymbol nullable {
-                    current = nullable.UnderlyingType
-                    continue
-                }
-                if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                    continue
-                }
-                break
-            }
-            if current is NullabilityAnnotatedTypeSymbol annotated {
-                let annotatedClr = annotated.ClrType
+            let current = type.UnwrapAnyNullability()
+            if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                let annotatedClr = current.ClrType
                 if annotatedClr != nil && annotatedClr.IsGenericType && !annotatedClr.IsGenericTypeDefinition {
-                    let openDef = (annotated.BaseType as ImportedTypeSymbol)?.OpenDefinition ??
+                    let openDef = (annotatedBase as ImportedTypeSymbol)?.OpenDefinition ??
                         annotatedClr.GetGenericTypeDefinition()
                     if string.Equals(
                         openDef.FullName,
                         "System.Linq.Expressions.Expression`1",
                         StringComparison.Ordinal
                     ) &&
-                        annotatedClr.GetGenericArguments().Length == 1 {
-                        delegateType = annotated.GetTypeArgumentSymbol(0)
+                        annotatedClr.GetGenericArguments().Length == 1 && current.TryGetAnnotatedTypeArgument(
+                        0,
+                        out var annotatedDelegate
+                    ) {
+                        delegateType = annotatedDelegate
                         return true
                     }
                 }
@@ -5859,23 +5862,18 @@ internal class MemberLookup {
         /// @param target The expected delegate.
         /// @returns Whether both spellings denote the same natural delegate.
         internal func IsNaturalStructuralDelegateTarget(source TypeSymbol, target TypeSymbol) bool {
-            var source = source
-            var target = target
-            source = if source is NullableTypeSymbol sourceNullable {
-                sourceNullable.UnderlyingType
+            let source = if source.TryGetStatedNullableUnderlying(out var sourceNullable) {
+                sourceNullable
             } else {
                 source
             }
-            target = if target is NullableTypeSymbol targetNullable {
-                targetNullable.UnderlyingType
-            } else {
-                target
-            }
-            target = if target is NullabilityAnnotatedTypeSymbol annotated {
-                annotated.BaseType
-            } else {
-                target
-            }
+            let target = (
+                if target.TryGetStatedNullableUnderlying(out var targetNullable) {
+                    targetNullable
+                } else {
+                    target
+                }
+            ).StripNullabilityAnnotation()
             if source is not FunctionTypeSymbol sourceFunction ||
                 !TryCanonicalizeStructuralFunctionType(sourceFunction, target, out _) ||
                 target.ClrType == nil ||
@@ -6225,13 +6223,7 @@ internal class MemberLookup {
             }
             var receiverType = path.Root.Type
             for member in path.Members {
-                receiverType = if receiverType is NullableTypeSymbol nullable {
-                    nullable.UnderlyingType
-                } else if receiverType is PlatformTypeSymbol platform {
-                    platform.UnderlyingType
-                } else {
-                    receiverType
-                }
+                receiverType = receiverType.UnwrapAnyNullability()
                 receiverType = switch member.SourceSymbol {
                     case field is FieldSymbol: FindSourceFieldType(receiverType, field) ?? field.Type
                     case property is PropertySymbol: FindSourcePropertyType(receiverType, property) ?? property.Type
@@ -6432,8 +6424,8 @@ internal class MemberLookup {
                 openEvent,
                 ClrNullability.GetSignatureType(openEvent)
             )
-            return if projected is NullableTypeSymbol nullableHandler {
-                nullableHandler.UnderlyingType
+            return if projected.TryGetStatedNullableUnderlying(out var nullableHandler) {
+                nullableHandler
             } else {
                 projected
             }
@@ -7551,52 +7543,49 @@ internal class MemberLookup {
         /// Unwraps an imported type from an optional CLR nullability annotation.
         /// @param type The type symbol to unwrap.
         /// @returns The imported type symbol, or `null` for another symbol kind.
-        internal func GetImportedTypeSymbol(type TypeSymbol) ImportedTypeSymbol? -> switch type {
-            case imported is ImportedTypeSymbol: imported
-            case NullabilityAnnotatedTypeSymbol{BaseType: ImportedTypeSymbol imported}: imported
-            default: default(ImportedTypeSymbol?)
+        internal func GetImportedTypeSymbol(
+            type TypeSymbol
+        ) ImportedTypeSymbol? -> if type is ImportedTypeSymbol imported {
+            imported
+        } else if type.TryGetNullabilityAnnotationBase(out var annotatedBase) &&
+            annotatedBase is ImportedTypeSymbol baseImported {
+            baseImported
+        } else {
+            default(ImportedTypeSymbol?)
         }
 
-        /// Issue #3815: the imported type whose generic arguments a member read
-        /// through [`type`](paramref) must be projected with.
-        ///
-        /// For an imported receiver that is just (cref:GetImportedTypeSymbol).
-        /// A USER class deriving from an imported generic base
-        /// (`class Wrap[T] : Channel[T]`) inherits that base's members, and the
-        /// base's own type arguments are carried SYMBOLICALLY on
-        /// (cref:StructSymbol.ImportedBaseType) — the base's
-        /// reflected `ClrType` is the erased
-        /// `Channel<object>`. Reflecting the inherited member off that
-        /// erased type and reading its type straight from metadata therefore bound
-        /// `Reader` as `ChannelReader[object]` instead of
-        /// `ChannelReader[T]`. Walking to the nearest imported base lets the
-        /// existing symbolic-projection machinery substitute the real arguments,
-        /// exactly as it already does when the receiver IS the imported type.
-        ///
-        /// Issue #4066: a (cref:NullabilityAnnotatedTypeSymbol) receiver
-        /// carries the per-argument nullable flags that its imported base cannot
-        /// represent. Rebuild the same symbolic construction the field path used
-        /// to build locally, so every member kind projects through one faithful
-        /// receiver instead of the erased closed CLR type.
-        /// @param type The receiver type a member was reflected through.
-        /// @returns The imported type carrying the symbolic arguments, or `null`.
         internal func GetProjectionReceiverImportedType(type TypeSymbol) ImportedTypeSymbol? {
-            if type is PlatformTypeSymbol platform {
-                return GetProjectionReceiverImportedType(platform.UnderlyingType)
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                return GetProjectionReceiverImportedType(platformUnderlying)
             }
-            if type is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                return GetProjectionReceiverImportedType(nullable.UnderlyingType)
+            if type.TryGetReferenceNullableUnderlying(out var referenceUnderlying) {
+                return GetProjectionReceiverImportedType(referenceUnderlying)
             }
             let imported ImportedTypeSymbol? = GetImportedTypeSymbol(type)
             // Semantic aggregates retain their CLR shape under the same annotation wrapper.
-            let receiverClr Type? = imported?.ClrType ?? (type as NullabilityAnnotatedTypeSymbol)?.ClrType
-            if type is NullabilityAnnotatedTypeSymbol annotated &&
+            let receiverClr Type? = imported?.ClrType ??
+                (
+                if type.HasNullabilityAnnotation {
+                    type.ClrType
+                } else {
+                    default(Type?)
+                }
+            )
+            if type.HasNullabilityAnnotation &&
                 receiverClr != nil &&
                 receiverClr.IsGenericType &&
                 !receiverClr.IsGenericTypeDefinition {
                 let receiverArguments = receiverClr
                     .GetGenericArguments()
-                    .Select((_ Type, index int32) -> annotated.GetTypeArgumentSymbol(index))
+                    .Select(
+                    (_ Type, index int32) -> {
+                        return if type.TryGetAnnotatedTypeArgument(index, out var arg) {
+                            arg
+                        } else {
+                            TypeSymbol.Error
+                        }
+                    }
+                )
                     .ToImmutableArray()
                 return ImportedTypeSymbol.GetConstructed(
                     receiverClr,
@@ -8574,8 +8563,9 @@ internal class MemberLookup {
             // classifier, which already answer it correctly. Value-type nullables
             // are excluded exactly as they are in `SameTypeSymbol` — `int?` is a
             // different type, not a nullability annotation on `int`.
-            let outerNilabilityDiffers = source is NullableTypeSymbol sourceNilable &&
-                !NullableLifting.IsAnyValueTypeNullable(sourceNilable) && !(target is NullableTypeSymbol)
+            let outerNilabilityDiffers = source.IsStatedNullable &&
+                !source.IsValueTypeNullable &&
+                !target.IsStatedNullable
             if !outerNilabilityDiffers && SameTypeSymbol(source, target) {
                 return (true, true)
             }
@@ -8905,23 +8895,9 @@ internal class MemberLookup {
                         contextObject
                     )
                 }
-                case NullableTypeSymbol{UnderlyingType: {ClrType: {IsValueType: true}}} nullableValue {
-                    // Issue #4035: a `NullableTypeSymbol` answers its UNDERLYING
-                    // type's `ClrType`, so the `default` arm below would erase
-                    // `int32?` to a bare `System.Int32` and close
-                    // `Dictionary<,>.ValueCollection` over `int32` while the map's
-                    // own backing dictionary is `Dictionary<string,
-                    // Nullable<int32>>`. `for v in m.Values` then loaded a
-                    // `ValueCollection<string, Nullable<int32>>.Enumerator` where
-                    // the IL claimed `ValueCollection<string, int32>.Enumerator`
-                    // and ilverify rejected it with `StackUnexpected` — the same
-                    // dropped-`Nullable<>` defect as the map's construction, one
-                    // erasure further out. Build the wrapper in `contextObject`'s
-                    // own load context for the reason `BuildErasedTupleInContext`
-                    // and `ResolveErasedObjectInContext` exist: a host
-                    // `typeof(Nullable<>)` cannot close over an MLC-loaded
-                    // underlying.
-                    return BuildErasedNullableInContext(nullableValue, contextObject)
+                case _ when symbolicArg.TryGetStatedNullableUnderlying(out var nullableValueUnderlying) &&
+                    nullableValueUnderlying.ClrType?.IsValueType == true {
+                    return BuildErasedNullableInContext(nullableValueUnderlying, contextObject)
                 }
                 case tuple is TupleTypeSymbol {
                     // Issue #1902: a positional tuple carrying a same-compilation
@@ -8983,11 +8959,11 @@ internal class MemberLookup {
         /// erased underlying so a nullable VALUE type keeps its wrapper through
         /// erasure instead of collapsing to the bare underlying that
         /// (cref:TypeSymbol.ClrType) answers.
-        /// @param nullable The nullable value type symbol.
+        /// @param nullableUnderlying The underlying type symbol of the nullable value type.
         /// @param contextObject The `object` placeholder resolved in the target context.
         /// @returns The erased `Nullable<T>`, or the bare underlying when the context cannot name it.
-        private func BuildErasedNullableInContext(nullable NullableTypeSymbol, contextObject Type) Type? {
-            let underlying Type? = ProjectSymbolicArgToErasedClr(nullable.UnderlyingType, contextObject)
+        private func BuildErasedNullableInContext(nullableUnderlying TypeSymbol, contextObject Type) Type? {
+            let underlying Type? = ProjectSymbolicArgToErasedClr(nullableUnderlying, contextObject)
             if underlying == nil || !underlying.IsValueType {
                 // The underlying erased to the `object` placeholder (or to a
                 // reference type); `Nullable<>` cannot close over it, and the bare
@@ -9229,63 +9205,25 @@ internal class MemberLookup {
                 }
                 return true
             }
-            if a is NullableTypeSymbol nullableA && b is NullableTypeSymbol nullableB {
-                return SameTypeSymbol(nullableA.UnderlyingType, nullableB.UnderlyingType)
-            }
-            if a is NullableTypeSymbol nullableReferenceA && !NullableLifting.IsAnyValueTypeNullable(
-                nullableReferenceA
+            if a.TryGetStatedNullableUnderlying(out var nullableA) && b.TryGetStatedNullableUnderlying(
+                out var nullableB
             ) {
-                return SameTypeSymbol(nullableReferenceA.UnderlyingType, b)
+                return SameTypeSymbol(nullableA, nullableB)
             }
-            if b is NullableTypeSymbol nullableReferenceB && !NullableLifting.IsAnyValueTypeNullable(
-                nullableReferenceB
-            ) {
-                return SameTypeSymbol(a, nullableReferenceB.UnderlyingType)
+            if a.TryGetReferenceNullableUnderlying(out var nullableReferenceA) {
+                return SameTypeSymbol(nullableReferenceA, b)
             }
-            // ADR-0186 §1: `T!` and `T` are ONE runtime type, so this helper —
-            // which answers "is this the same TYPE?" — sees through the platform
-            // wrapper exactly as the reference-`T?` arms above do. §2 excludes
-            // value types, so there is no `IsAnyValueTypeNullable`-style guard to
-            // mirror.
-            //
-            // <b>This helper answers a runtime-signature question, and that is
-            // why it unwraps.</b> It is also consulted for member HIDING, where a
-            // `new string this[string key]` in a derived interface must be
-            // recognised as covering the base slot whether the base's parameter
-            // was read as `string` or `string!` — they are one CLR signature.
-            // Making a mixed pair simply "not the same type" broke exactly that:
-            // `Issue2525ImportedIndexerHidingEmitTests`' diamond stopped
-            // collapsing and every access reported GS0266 "ambiguous between
-            // multiple overloads".
-            //
-            // The conversion side needs the OPPOSITE answer — §3 rule 3 rejects
-            // `C[T!] -> C[T]`, so an invariant type-argument position must NOT
-            // treat them as interchangeable. That is a different question and it
-            // is asked separately, at the one caller that needs it:
-            // `TryClassifyConstructedGenericConversion` pairs this test with
-            // `Conversion.IsPlatformArgumentIllegal` /
-            // `IsPlatformArgumentWidening`. Overloading this helper with both
-            // meanings is what produced two review rounds of finding-and-
-            // counter-finding; splitting them is the fix.
-            //
-            // Measured for the case the arm was added for: without any platform
-            // arm at all, `SameTypeSymbol(Payload2471, object!)` fell through to
-            // the `ClrType` probe at the bottom — where a same-compilation
-            // `Payload2471` erases to `System.Object`, which is the platform
-            // wrapper's own relayed `ClrType` — and answered YES, so
-            // `NestedKeyBox[T]`'s `this[List[object]]` beat `this[IEnumerable[T]]`
-            // (`Issue2471DictionaryIndexerSameCompilationTypeTests`). With the
-            // unwrap it answers `SameTypeSymbol(Payload2471, object)`, which is
-            // `false` — the same answer `--nullability=enabled` gives through its
-            // own `T?` unwrap one arm up.
-            if a is PlatformTypeSymbol platformA && b is PlatformTypeSymbol platformB {
-                return SameTypeSymbol(platformA.UnderlyingType, platformB.UnderlyingType)
+            if b.TryGetReferenceNullableUnderlying(out var nullableReferenceB) {
+                return SameTypeSymbol(a, nullableReferenceB)
             }
-            if a is PlatformTypeSymbol platformReferenceA {
-                return SameTypeSymbol(platformReferenceA.UnderlyingType, b)
+            if a.TryGetPlatformUnderlying(out var platformA) && b.TryGetPlatformUnderlying(out var platformB) {
+                return SameTypeSymbol(platformA, platformB)
             }
-            if b is PlatformTypeSymbol platformReferenceB {
-                return SameTypeSymbol(a, platformReferenceB.UnderlyingType)
+            if a.TryGetPlatformUnderlying(out var platformReferenceA) {
+                return SameTypeSymbol(platformReferenceA, b)
+            }
+            if b.TryGetPlatformUnderlying(out var platformReferenceB) {
+                return SameTypeSymbol(a, platformReferenceB)
             }
             // Constructed user generics are interned (StructSymbol.Construct uses a
             // cache), so reference identity usually holds; fall back to a
@@ -9514,15 +9452,14 @@ internal class MemberLookup {
             //   would then reach a `List[string]` unchecked. Keeping `T!` there
             //   keeps the result `List[string!]`, as before.
             let ArgumentForInference = func (parameter ParameterInfo, paramsElement bool, i int32) TypeSymbol? {
-                if symbolicArgTypes[i] is not PlatformTypeSymbol platform || parameter.ParameterType.IsByRef {
+                if symbolicArgTypes[i] is not{} argSym || !argSym.TryGetPlatformUnderlying(
+                    out var platformUnderlying
+                ) ||
+                    parameter.ParameterType.IsByRef {
                     return symbolicArgTypes[i]
                 }
                 var slot = ClrNullability.GetParameterTypeSymbol(parameter)
                 if paramsElement {
-                    // The carrier's element through the shared position reader:
-                    // an oblivious `params T[]` reads as a platform wrapper over a
-                    // flags-annotated array, whose element a symbolic
-                    // array/slice test does not reach.
                     let elements = slot.GetElementPositions()
                     slot = if elements.Length == 1 {
                         elements[0]
@@ -9530,10 +9467,10 @@ internal class MemberLookup {
                         slot
                     }
                 }
-                return if slot is PlatformTypeSymbol {
-                    cast[TypeSymbol](platform)
+                return if slot.ReferenceNullability == ReferenceNullabilityKind.Platform {
+                    argSym
                 } else {
-                    platform.UnderlyingType
+                    platformUnderlying
                 }
             }
             if isExpanded && openParams.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(openParams[^1]) &&
@@ -9622,19 +9559,7 @@ internal class MemberLookup {
                 if symbolicArgTypes[i] is not{} initialActual {
                     continue
                 }
-                var actual TypeSymbol = initialActual
-                while (
-                    actual is NullableTypeSymbol nullableActual && !NullableLifting.IsAnyValueTypeNullable(
-                        nullableActual
-                    )
-                ) ||
-                    actual is PlatformTypeSymbol {
-                    actual = if actual is PlatformTypeSymbol platformActual {
-                        platformActual.UnderlyingType
-                    } else {
-                        (cast[NullableTypeSymbol](actual)).UnderlyingType
-                    }
-                }
+                let actual TypeSymbol = initialActual.StripTopLevelReferenceNullability()
                 let paramType = openParams[i].ParameterType
                 let openClr = if paramType.IsByRef {
                     paramType.GetElementType()
@@ -9982,7 +9907,7 @@ internal class MemberLookup {
                 for bound in lower {
                     anyNullable |= bound.ReferenceNullability == ReferenceNullabilityKind.Nullable
                     let core = bound.StripTopLevelReferenceNullability()
-                    if Conversion.IsReferenceLikeTarget(core) && !(bound is NullableTypeSymbol) {
+                    if Conversion.IsReferenceLikeTarget(core) && !bound.IsStatedNullable {
                         lifted.Add(NullableTypeSymbol.Get(core))
                         changed = true
                     } else {
@@ -9993,23 +9918,21 @@ internal class MemberLookup {
                     return FindSymbolicInferenceCandidate(lifted, upper, openTypeParameter)
                 }
             }
-            if best is NullableTypeSymbol nullableUpperOnly && !NullableLifting.IsAnyValueTypeNullable(
-                nullableUpperOnly
-            ) &&
+            if best != nil && best.TryGetReferenceNullableUnderlying(out var nullableUpperUnderlying) &&
                 lowerCount == 0 &&
                 openTypeParameter != nil &&
                 ClrNullability.HasNotNullConstraint(openTypeParameter) &&
-                SatisfiesSymbolicInferenceBounds(nullableUpperOnly.UnderlyingType, lower, upper) {
-                best = nullableUpperOnly.UnderlyingType
+                SatisfiesSymbolicInferenceBounds(nullableUpperUnderlying, lower, upper) {
+                best = nullableUpperUnderlying
             }
             if best != nil &&
-                !(best is NullableTypeSymbol) &&
-                !(best is PlatformTypeSymbol) &&
+                !best.IsStatedNullable &&
+                best.ReferenceNullability != ReferenceNullabilityKind.Platform &&
                 lower != nil &&
                 Conversion.IsReferenceLikeTarget(best) {
                 var anyLowerPlatform = false
                 for bound in lower {
-                    if bound is PlatformTypeSymbol {
+                    if bound.ReferenceNullability == ReferenceNullabilityKind.Platform {
                         anyLowerPlatform = true
                         break
                     }
@@ -10024,37 +9947,9 @@ internal class MemberLookup {
             return best
         }
 
-        /// Recursively strips reference-nullable annotations — a top-level
-        /// (cref:NullableTypeSymbol) wrapping a non-nullable-VALUE-type
-        /// underlying type (a real `Nullable<T>` wrapper is left
-        /// alone, matching `MergeRecoveredTypeArgument`'s own
-        /// `existingNullable`/`incomingNullable` check), and the same
-        /// check applied to each element of a (cref:TupleTypeSymbol) —
-        /// so two candidates that differ only by nullable annotation, however
-        /// deeply nested, compare equal once stripped. Returns the original
-        /// instance, unchanged, when nothing needed stripping, so a caller can
-        /// tell "no annotation difference here" from a reference comparison
-        /// alone.
-        private func StripReferenceNullableAnnotations(type TypeSymbol) TypeSymbol {
-            if type is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                return StripReferenceNullableAnnotations(nullable.UnderlyingType)
-            }
-            if type is TupleTypeSymbol tuple {
-                var changed = false
-                let stripped = ImmutableArray.CreateBuilder[TypeSymbol](tuple.ElementTypes.Length)
-                for element in tuple.ElementTypes {
-                    let strippedElement = StripReferenceNullableAnnotations(element)
-                    changed |= !object.ReferenceEquals(strippedElement, element)
-                    stripped.Add(strippedElement)
-                }
-                return if changed {
-                    cast[TypeSymbol](TupleTypeSymbol.Get(stripped.MoveToImmutable(), tuple.ElementNames))
-                } else {
-                    type
-                }
-            }
-            return type
-        }
+        private func StripReferenceNullableAnnotations(type TypeSymbol) TypeSymbol -> type.StripReferenceNullability(
+            deep: true
+        )
 
         private func SatisfiesSymbolicInferenceBounds(
             candidate TypeSymbol,
@@ -10290,34 +10185,18 @@ internal class MemberLookup {
                 )
                 return
             }
-            var actualForHierarchyProjection = actual
-            while (
-                actualForHierarchyProjection is NullableTypeSymbol nullableProjectionActual &&
-                    !NullableLifting.IsAnyValueTypeNullable(nullableProjectionActual)
-            ) ||
-                actualForHierarchyProjection is PlatformTypeSymbol {
-                actualForHierarchyProjection = if actualForHierarchyProjection is PlatformTypeSymbol platformProjection {
-                    platformProjection.UnderlyingType
-                } else {
-                    (cast[NullableTypeSymbol](actualForHierarchyProjection)).UnderlyingType
-                }
+            let actualForHierarchyProjection = actual.StripTopLevelReferenceNullability()
+            let annotatedActualForProjection TypeSymbol? = if actualForHierarchyProjection.HasNullabilityAnnotation {
+                actualForHierarchyProjection
+            } else {
+                nil
             }
-            let annotatedActualForProjection NullabilityAnnotatedTypeSymbol? = actualForHierarchyProjection as NullabilityAnnotatedTypeSymbol
-            // A direct MVar match must observe the complete symbolic actual before
-            // nullable-reference wrappers are removed for outer structural
-            // matching. Multiple inference sources join compatible nullable
-            // evidence instead of depending on argument order.
-            //
-            // Issues #4425 / #4429: when an imported parameter position (top-level
-            // or nested inside an array, by-ref, tuple, or generic parameter) is
-            // explicitly annotated `T?` (`[Nullable(2)]`), a reference-typed `X?`
-            // argument infers `T := X`, as in C#, via `InferOpenSlotArgument`.
             if openClr.IsGenericParameter && openClr.DeclaringMethod != nil {
                 if actual == TypeSymbol.Void || TypeSymbol.ContainsNeverType(actual) ||
                     TypeSymbol.ContainsNullLiteralType(actual) {
                     return
                 }
-                let inferredActual = if openParameter != nil && flagPosition >= 0 && actual is NullableTypeSymbol {
+                let inferredActual = if openParameter != nil && flagPosition >= 0 && actual.IsStatedNullable {
                     NullabilityImportRule.InferOpenSlotArgument(
                         actual,
                         ClrNullability.GetParameterDeclaredState(openParameter, flagPosition)
@@ -10334,34 +10213,7 @@ internal class MemberLookup {
                 }
                 return
             }
-            // Reference-type nullability is a source annotation and does not add a
-            // CLR wrapper. Unify through it so a nullable reference receiver such as
-            // IEnumerable<Choice>? still recovers TSource = Choice. Preserve real
-            // Nullable<T> value shapes (including same-compilation enums/structs).
-            while actual is PlatformTypeSymbol ||
-                (
-                actual is NullableTypeSymbol nullableActual && !NullableLifting.IsAnyValueTypeNullable(nullableActual)
-            ) {
-                actual = if actual is PlatformTypeSymbol platformActual {
-                    platformActual.UnderlyingType
-                } else {
-                    (cast[NullableTypeSymbol](actual)).UnderlyingType
-                }
-            }
-            // Issue #2839: the very same annotation arrives as a
-            // NullabilityAnnotatedTypeSymbol — not a NullableTypeSymbol — when its
-            // provenance is metadata ([NullableAttribute] on an imported member)
-            // rather than a source `?`. It is a pure annotation wrapper carrying the
-            // imported type's nullable-flag bytes, so structurally it must unify
-            // exactly like the source-annotated case above. Without this unwrap an
-            // imported nullable collection navigation property (for example
-            // `ICollection<Child>?` declared in a referenced assembly) matched none
-            // of the structural patterns below, so the element type was never
-            // recovered and EF Core's collection `ThenInclude` overload was
-            // silently dropped in favour of the scalar one.
-            while actual is NullabilityAnnotatedTypeSymbol annotatedActual {
-                actual = annotatedActual.BaseType
-            }
+            actual = actual.StripReferenceNullability(deep: false)
             if openClr.IsArray && openClr.GetArrayRank() > 1 {
                 if actual is RectangularArrayTypeSymbol actualRectangular &&
                     actualRectangular.Rank == openClr.GetArrayRank() {
@@ -10413,7 +10265,7 @@ internal class MemberLookup {
                     },
                     delegateArgLayouts
                 )
-                let actualElement TypeSymbol? = TryGetElementType(actual!!) ??
+                let actualElement TypeSymbol? = TryGetElementType(actual) ??
                     (
                     if (annotatedActualForProjection ?? actual) is {} arrayCarrier &&
                         arrayCarrier.ClrType is {IsSZArray: true} &&
@@ -10516,7 +10368,7 @@ internal class MemberLookup {
                         actual is InterfaceSymbol
                 ) &&
                     TryMapUniqueConstructedTypeArgumentsThroughHierarchy(
-                    (annotatedActualForProjection ?? actual)!!,
+                    annotatedActualForProjection ?? actual,
                     openDef,
                     out var hierarchyProjection,
                     out foundHierarchyProjection
@@ -10543,15 +10395,13 @@ internal class MemberLookup {
                     }
                     return
                 }
-                if actual is NullableTypeSymbol nullableValue && NullableLifting.IsAnyValueTypeNullable(
-                    nullableValue
-                ) &&
+                if actual.TryGetValueNullableUnderlying(out var nullableValueUnderlying) &&
                     openDef.FullName == "System.Nullable`1" &&
                     openArgs.Length == 1 {
                     let (argLayout, argFlagPosition, argDelegateLayouts) = StepGenericArg(0)
                     UnifyForMethodTypeArgs(
                         openArgs[0],
-                        nullableValue.UnderlyingType,
+                        nullableValueUnderlying,
                         openMethod,
                         bounds,
                         SymbolicInferenceBoundKind.Exact,
@@ -10827,7 +10677,7 @@ internal class MemberLookup {
                 // actual is a slice/array/sequence — the element type lifts as the
                 // single substitution.
                 if openArgs.Length == 1 {
-                    let actualElement TypeSymbol? = TryGetElementType(actual!!)
+                    let actualElement TypeSymbol? = TryGetElementType(actual)
                     if actualElement != nil {
                         let (argLayout, argFlagPosition, argDelegateLayouts) = StepGenericArg(0)
                         UnifyForMethodTypeArgs(
@@ -10938,8 +10788,10 @@ internal class MemberLookup {
         /// still stripped to its underlying type, preserving the pre-existing CLR
         /// encoding expectations for value-type projections.
         private func NormalizeRecoveredNullability(t TypeSymbol) TypeSymbol {
-            if t is NullableTypeSymbol nn && NullableLifting.IsValueTypeNullableClr(nn.UnderlyingType?.ClrType) {
-                return nn.UnderlyingType
+            if t.TryGetStatedNullableUnderlying(out var underlying) && NullableLifting.IsValueTypeNullableClr(
+                underlying.ClrType
+            ) {
+                return underlying
             }
             return t
         }
@@ -10958,16 +10810,16 @@ internal class MemberLookup {
             if existing.ClrType?.IsSameAs(typeof(object)) == true && TypeSymbol.RequiresSymbolicProjection(incoming) {
                 return incoming
             }
-            let existingNullable = existing is NullableTypeSymbol en && !NullableLifting.IsAnyValueTypeNullable(en)
-            let incomingNullable = incoming is NullableTypeSymbol inn && !NullableLifting.IsAnyValueTypeNullable(inn)
+            let existingNullable = existing.TryGetReferenceNullableUnderlying(out var existingRefUnderlying)
+            let incomingNullable = incoming.TryGetReferenceNullableUnderlying(out var incomingRefUnderlying)
             if existingNullable || incomingNullable {
                 let existingUnderlying = if existingNullable {
-                    (cast[NullableTypeSymbol](existing)).UnderlyingType
+                    existingRefUnderlying!!
                 } else {
                     existing
                 }
                 let incomingUnderlying = if incomingNullable {
-                    (cast[NullableTypeSymbol](incoming)).UnderlyingType
+                    incomingRefUnderlying!!
                 } else {
                     incoming
                 }
@@ -11145,10 +10997,11 @@ internal class MemberLookup {
                     } else {
                         existing
                     }
-                    if Conversion.IsReferenceLikeTarget(other.StripToBareShape()) {
+                    if Conversion.IsReferenceLikeTarget(other.StripReferenceNullability(deep: false)) {
                         return if existingNullable || incomingNullable {
                             NullableTypeSymbol.Get(widenedBase.StripTopLevelReferenceNullability())
-                        } else if existing is PlatformTypeSymbol || incoming is PlatformTypeSymbol {
+                        } else if existing.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                            incoming.ReferenceNullability == ReferenceNullabilityKind.Platform {
                             PlatformTypeSymbol.Get(widenedBase.StripTopLevelReferenceNullability())
                         } else {
                             widenedBase
@@ -11159,19 +11012,27 @@ internal class MemberLookup {
             if allowBaseWidening && existing.ClrType?.IsSameAs(typeof(object)) != true && incoming.ClrType?.IsSameAs(
                 typeof(object)
             ) != true {
-                if IsBaseTypeOf(existing.StripToBareShape(), incoming.StripToBareShape()) {
+                if IsBaseTypeOf(
+                    existing.StripReferenceNullability(deep: false),
+                    incoming.StripReferenceNullability(deep: false)
+                ) {
                     return if existingNullable || incomingNullable {
                         NullableTypeSymbol.Get(existing.StripTopLevelReferenceNullability())
-                    } else if existing is PlatformTypeSymbol || incoming is PlatformTypeSymbol {
+                    } else if existing.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                        incoming.ReferenceNullability == ReferenceNullabilityKind.Platform {
                         PlatformTypeSymbol.Get(existing.StripTopLevelReferenceNullability())
                     } else {
                         existing
                     }
                 }
-                if IsBaseTypeOf(incoming.StripToBareShape(), existing.StripToBareShape()) {
+                if IsBaseTypeOf(
+                    incoming.StripReferenceNullability(deep: false),
+                    existing.StripReferenceNullability(deep: false)
+                ) {
                     return if existingNullable || incomingNullable {
                         NullableTypeSymbol.Get(incoming.StripTopLevelReferenceNullability())
-                    } else if existing is PlatformTypeSymbol || incoming is PlatformTypeSymbol {
+                    } else if existing.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                        incoming.ReferenceNullability == ReferenceNullabilityKind.Platform {
                         PlatformTypeSymbol.Get(incoming.StripTopLevelReferenceNullability())
                     } else {
                         incoming
@@ -11458,8 +11319,8 @@ internal class MemberLookup {
                 openEvent,
                 handlerLayout
             )
-            return if merged is NullableTypeSymbol nullableHandler {
-                nullableHandler.UnderlyingType
+            return if merged.TryGetStatedNullableUnderlying(out var nullableHandler) {
+                nullableHandler
             } else {
                 merged
             }

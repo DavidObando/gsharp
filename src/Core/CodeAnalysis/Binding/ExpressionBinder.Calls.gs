@@ -284,17 +284,13 @@ internal partial class ExpressionBinder {
     }
 
     private func GetDataCopyType(type TypeSymbol) StructSymbol? {
-        let receiverType = PlatformTypeSymbol.StripTopLevel(type)
+        let receiverType = type.StripTopLevelPlatform()
         if receiverType.ReferenceNullability == ReferenceNullabilityKind.Nullable ||
-            NullableLifting.IsAnyValueTypeNullable(receiverType.StripToBareShape() as NullableTypeSymbol) {
+            receiverType.StripReferenceNullability(deep: false).IsValueTypeNullable {
             return nil
         }
         let normalized = $scope.NormalizeSemanticAggregate(receiverType, receiverType.ClrType)
-        var aggregate StructSymbol? = switch normalized {
-            case structType is StructSymbol: structType
-            case NullabilityAnnotatedTypeSymbol{BaseType: StructSymbol structType}: structType
-            default: default(StructSymbol?)
-        }
+        var aggregate StructSymbol? = normalized.StripNullabilityAnnotation() as StructSymbol
         // Admission needs a data shape; lowering retains the exact receiver type.
         if aggregate == nil && receiverType.ClrType is {} clrType && $scope.TryCreateSemanticAggregate(
             clrType,
@@ -902,10 +898,9 @@ internal partial class ExpressionBinder {
         // Reference nullability is metadata-only here. Keep the runtime value
         // unchecked so assignment/Add arguments run before callvirt observes a
         // null receiver, matching C# evaluation order.
-        let memberLocalType = if propRead.Type is NullableTypeSymbol nullableMember && Conversion.IsReferenceLikeTarget(
-            nullableMember.UnderlyingType
-        ) {
-            nullableMember.UnderlyingType
+        let memberLocalType = if propRead.Type.TryGetStatedNullableUnderlying(out var nullableMemberUnderlying) &&
+            Conversion.IsReferenceLikeTarget(nullableMemberUnderlying) {
+            nullableMemberUnderlying
         } else {
             propRead.Type
         }
@@ -1642,7 +1637,10 @@ internal partial class ExpressionBinder {
                 // List[(...)].Add and LINQ receiver inference see List<object>
                 // instead of List<ValueTuple<...>>.
                 hasSymbolicArg = true
-                if ((ta is TupleTypeSymbol or NullableTypeSymbol and {UnderlyingType: TupleTypeSymbol})) &&
+                if (
+                    ta is TupleTypeSymbol ||
+                        (ta.TryGetStatedNullableUnderlying(out var taUnderlying) && taUnderlying is TupleTypeSymbol)
+                ) &&
                     MemberLookup.TryProjectErasedClrType(ta, out var projected) {
                     clrArgs[i] = $scope.References!!.MapClrTypeToReferences(projected)!!
                 } else {
@@ -2636,14 +2634,14 @@ internal partial class ExpressionBinder {
     ) bool {
         let IsValueNullablePair = func (first TypeSymbol, second TypeSymbol) bool {
             return (
-                first is NullableTypeSymbol firstNullable && NullableLifting.IsAnyValueTypeNullable(firstNullable) &&
-                    !(second is NullableTypeSymbol) &&
-                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(firstNullable.UnderlyingType, second)
+                first.TryGetValueNullableUnderlying(out var firstUnderlying) &&
+                    !second.IsStatedNullable &&
+                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(firstUnderlying, second)
             ) ||
                 (
-                second is NullableTypeSymbol secondNullable && NullableLifting.IsAnyValueTypeNullable(secondNullable) &&
-                    !(first is NullableTypeSymbol) &&
-                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(secondNullable.UnderlyingType, first)
+                second.TryGetValueNullableUnderlying(out var secondUnderlying) &&
+                    !first.IsStatedNullable &&
+                    TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(secondUnderlying, first)
             )
         }
         for var pass = 0; pass < 2; pass++ {
@@ -3551,7 +3549,10 @@ internal partial class ExpressionBinder {
             let arg = enclosingSymbolicArgs[i]
             if arg.ClrType == nil {
                 enclosingHasSymbolic = true
-                if ((arg is TupleTypeSymbol or NullableTypeSymbol and {UnderlyingType: TupleTypeSymbol})) &&
+                if (
+                    arg is TupleTypeSymbol ||
+                        (arg.TryGetStatedNullableUnderlying(out var argUnderlying) && argUnderlying is TupleTypeSymbol)
+                ) &&
                     MemberLookup.TryProjectErasedClrType(arg, out var projectedTuple) {
                     projectedClr[i] = $scope.References!!.MapClrTypeToReferences(projectedTuple)!!
                 } else {
@@ -3845,11 +3846,6 @@ internal partial class ExpressionBinder {
                     )
                     return true
                 }
-                case annotated is NullabilityAnnotatedTypeSymbol when annotated.ClrType != nil &&
-                    MemberLookup.TryGetClrEnumerableElementType(annotated.ClrType, out var annotatedElement) {
-                    elementType = annotated.GetTypeArgumentSymbolForClrType(annotatedElement)
-                    return true
-                }
                 case imported is ImportedTypeSymbol when imported.ClrType != nil &&
                     MemberLookup.TryGetClrEnumerableElementType(imported.ClrType, out var importedElement) {
                     elementType = TypeSymbol.FromClrTypeWithoutNullability(
@@ -3857,6 +3853,18 @@ internal partial class ExpressionBinder {
                         NullabilityFreeReason.TypeStructure
                     )
                     return true
+                }
+                default {
+                    if collectionType.HasNullabilityAnnotation &&
+                        collectionType.ClrType != nil &&
+                        MemberLookup.TryGetClrEnumerableElementType(collectionType.ClrType, out var annotatedElement) &&
+                        collectionType.TryGetAnnotatedTypeArgumentForClrType(
+                        annotatedElement,
+                        out var annotatedElemType
+                    ) {
+                        elementType = annotatedElemType
+                        return true
+                    }
                 }
             }
             let singleArityAddMethods = TypeMemberModel

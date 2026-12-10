@@ -442,23 +442,23 @@ internal class SymbolMemberOverlay {
     }
 
     private func UnwrapCompositeType_Locked(type TypeSymbol) TypeSymbol {
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            let unwrapped = UnwrapType_Locked(nullableUnderlying)
+            return if object.ReferenceEquals(unwrapped, nullableUnderlying) {
+                type
+            } else {
+                NullableTypeSymbol.Get(unwrapped)
+            }
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            let unwrapped = UnwrapType_Locked(platformUnderlying)
+            return if object.ReferenceEquals(unwrapped, platformUnderlying) {
+                type
+            } else {
+                PlatformTypeSymbol.Get(unwrapped)
+            }
+        }
         switch type {
-            case n is NullableTypeSymbol {
-                let unwrapped = UnwrapType_Locked(n.UnderlyingType)
-                return if object.ReferenceEquals(unwrapped, n.UnderlyingType) {
-                    type
-                } else {
-                    NullableTypeSymbol.Get(unwrapped)
-                }
-            }
-            case p is PlatformTypeSymbol {
-                let unwrapped = UnwrapType_Locked(p.UnderlyingType)
-                return if object.ReferenceEquals(unwrapped, p.UnderlyingType) {
-                    type
-                } else {
-                    PlatformTypeSymbol.Get(unwrapped)
-                }
-            }
             case s is SliceTypeSymbol {
                 let unwrapped = UnwrapType_Locked(s.ElementType)
                 return if object.ReferenceEquals(unwrapped, s.ElementType) {
@@ -994,23 +994,23 @@ internal class SymbolMemberOverlay {
     }
 
     private func MaterializeCompositeType_Locked(type TypeSymbol) TypeSymbol {
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            let inner = MaterializeType_Locked(nullableUnderlying) ?? nullableUnderlying
+            return if object.ReferenceEquals(inner, nullableUnderlying) {
+                type
+            } else {
+                NullableTypeSymbol.Get(inner)
+            }
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            let inner = MaterializeType_Locked(platformUnderlying) ?? platformUnderlying
+            return if object.ReferenceEquals(inner, platformUnderlying) {
+                type
+            } else {
+                PlatformTypeSymbol.Get(inner)
+            }
+        }
         switch type {
-            case n is NullableTypeSymbol {
-                let inner = MaterializeType_Locked(n.UnderlyingType) ?? n.UnderlyingType
-                return if object.ReferenceEquals(inner, n.UnderlyingType) {
-                    type
-                } else {
-                    NullableTypeSymbol.Get(inner)
-                }
-            }
-            case p is PlatformTypeSymbol {
-                let inner = MaterializeType_Locked(p.UnderlyingType) ?? p.UnderlyingType
-                return if object.ReferenceEquals(inner, p.UnderlyingType) {
-                    type
-                } else {
-                    PlatformTypeSymbol.Get(inner)
-                }
-            }
             case s is SliceTypeSymbol {
                 let inner = MaterializeType_Locked(s.ElementType) ?? s.ElementType
                 return if object.ReferenceEquals(inner, s.ElementType) {
@@ -1163,6 +1163,12 @@ internal class SymbolMemberOverlay {
         }
         if !seen.Add(type) {
             return false
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return NeedsTypeMaterialization(nullableUnderlying, seen)
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return NeedsTypeMaterialization(platformUnderlying, seen)
         }
         switch type {
             case s is StructSymbol {
@@ -1403,12 +1409,6 @@ internal class SymbolMemberOverlay {
                     }
                 }
                 return del.RawAnchoredContainingType is {} owner && NeedsTypeMaterialization(owner, seen)
-            }
-            case n is NullableTypeSymbol {
-                return NeedsTypeMaterialization(n.UnderlyingType, seen)
-            }
-            case p is PlatformTypeSymbol {
-                return NeedsTypeMaterialization(p.UnderlyingType, seen)
             }
             case s is SliceTypeSymbol {
                 return NeedsTypeMaterialization(s.ElementType, seen)

@@ -135,8 +135,8 @@ internal shared class MetadataNullability {
         if type is MetadataModifiedTypeSymbol modified {
             return IsSinglePosition(modified.Unmodified)
         }
-        if type is NullableTypeSymbol nullable {
-            return IsSinglePosition(nullable.UnderlyingType)
+        if type.TryGetStatedNullableUnderlying(out var underlying) {
+            return IsSinglePosition(underlying)
         }
         if type is TypeParameterSymbol {
             return true
@@ -172,10 +172,10 @@ internal shared class MetadataNullability {
         if core is ByRefTypeSymbol byRef {
             return Mark(byRef.PointeeType, false)
         }
-        if core is NullableTypeSymbol {
+        if core.IsStatedNullable {
             return Mark(ImportedReferenceNullability.Nullable)
         }
-        return if core is PlatformTypeSymbol {
+        return if core.ReferenceNullability == ReferenceNullabilityKind.Platform {
             Mark(ImportedReferenceNullability.Platform)
         } else {
             Mark(ImportedReferenceNullability.Unchanged)

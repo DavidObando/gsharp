@@ -164,16 +164,16 @@ internal shared class ExplicitInterfaceMetadataNaming {
     }
 
     private func FormatTypeArgument(type TypeSymbol) string {
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return FormatTypeArgument(annotatedBase)
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return FormatTypeArgument(platformUnderlying)
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return "${FormatTypeArgument(nullableUnderlying)}?"
+        }
         switch type {
-            case annotated is NullabilityAnnotatedTypeSymbol {
-                return FormatTypeArgument(annotated.BaseType)
-            }
-            case platform is PlatformTypeSymbol {
-                return FormatTypeArgument(platform.UnderlyingType)
-            }
-            case nullable is NullableTypeSymbol {
-                return "${FormatTypeArgument(nullable.UnderlyingType)}?"
-            }
             case slice is SliceTypeSymbol {
                 return "[]${FormatTypeArgument(slice.ElementType)}"
             }

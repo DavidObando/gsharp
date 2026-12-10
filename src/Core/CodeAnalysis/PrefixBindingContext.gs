@@ -740,18 +740,7 @@ internal shared class PrefixBindingContext {
 
     private func IsSourceType(type TypeSymbol) bool {
         // The nullability carriers wrap the type that a conversion is declared for.
-        var underlying = type
-        for var depth = 0; depth < 8; depth++ {
-            if underlying is NullableTypeSymbol nullable {
-                underlying = nullable.UnderlyingType
-            } else if underlying is PlatformTypeSymbol platform {
-                underlying = platform.UnderlyingType
-            } else if underlying is NullabilityAnnotatedTypeSymbol annotated {
-                underlying = annotated.BaseType
-            } else {
-                break
-            }
-        }
+        let underlying = type.UnwrapAnyNullabilityAndAnnotation()
         return (underlying is StructSymbol structSymbol && structSymbol.Declaration != nil) ||
             underlying is ImportedTypeSymbol
     }
@@ -835,13 +824,7 @@ internal shared class PrefixBindingContext {
     /// @param stop Optional ancestor type at which to stop walking.
     /// @returns `true` when a later partial declaration or open type can add a member.
     internal func CanHierarchyGrow(type TypeSymbol?, stop TypeSymbol? = nil) bool {
-        var currentType = type
-        while currentType is NullableTypeSymbol nullable {
-            currentType = nullable.UnderlyingType
-        }
-        if currentType is PlatformTypeSymbol platform {
-            currentType = platform.UnderlyingType
-        }
+        let currentType = type?.UnwrapAnyNullability()
         // Member lookup on a type parameter follows its constraints.
         if currentType is TypeParameterSymbol parameter {
             return CanHierarchyGrow(parameter.EffectiveClassConstraint, stop) ||

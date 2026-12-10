@@ -274,10 +274,7 @@ internal class MethodBodyPlanner {
             // mirroring the `!!`/`??` value-type spill slots) so the emitter
             // can store the real wrapper, probe `HasValue` off its address,
             // and only then unwrap into `nc.Capture` on the non-nil path.
-            if nc.Receiver.Type is NullableTypeSymbol receiverNullable && NullableLifting.IsAnyValueTypeNullable(
-                receiverNullable
-            ) &&
-                !receiverSpillSlots.ContainsKey(nc.Receiver) {
+            if nc.Receiver.Type.IsValueTypeNullable && !receiverSpillSlots.ContainsKey(nc.Receiver) {
                 let wrapperSlot = localTypes.Count
                 localTypes.Add(nc.Receiver.Type)
                 receiverSpillSlots[nc.Receiver] = wrapperSlot
@@ -321,7 +318,7 @@ internal class MethodBodyPlanner {
             let needsSlot = ReflectionMetadataEmitter.IsValueTypeSymbol(def.Type) ||
                 def.Type is TypeParameterSymbol ||
                 (def.Type is ImportedTypeSymbol erasedGen && erasedGen.HasTypeParameterArgument) ||
-                (def.Type is NullableTypeSymbol nullableDef && nullableDef.UnderlyingType is TypeParameterSymbol)
+                (def.Type.TryGetStatedNullableUnderlying(out var nullableDef) && nullableDef is TypeParameterSymbol)
             if !needsSlot {
                 continue
             }
@@ -499,7 +496,7 @@ internal class MethodBodyPlanner {
             if liftedRight.Type != TypeSymbol.Null {
                 rhsSlot = localTypes.Count
                 localTypes.Add(liftedRight.Type)
-                if liftedType is NullableTypeSymbol {
+                if liftedType.IsStatedNullable {
                     resultSlot = localTypes.Count
                     localTypes.Add(liftedType)
                 }
@@ -694,7 +691,10 @@ internal class MethodBodyPlanner {
         // `needs symbolic` flag: the reified branch below needs the value, and
         // a separate bool cannot carry the fact that it is present.
         let elementClr Type? = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
-            (elementType is NullableTypeSymbol and {UnderlyingType: {ClrType: {IsValueType: true}}}) {
+            (
+            elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
+                elemUnderlying.ClrType?.IsValueType == true
+        ) {
             default(Type?)
         } else {
             elementType.ClrType
@@ -759,7 +759,10 @@ internal class MethodBodyPlanner {
         // See AddIteratorInterfaceImplementations: hold the reified CLR element
         // type rather than a `needs symbolic` flag.
         let elementClr Type? = if TypeSymbol.RequiresSymbolicProjection(elementType) ||
-            (elementType is NullableTypeSymbol and {UnderlyingType: {ClrType: {IsValueType: true}}}) {
+            (
+            elementType.TryGetStatedNullableUnderlying(out var elemUnderlying) &&
+                elemUnderlying.ClrType?.IsValueType == true
+        ) {
             default(Type?)
         } else {
             elementType.ClrType

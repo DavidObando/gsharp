@@ -1679,14 +1679,14 @@ internal partial class ExpressionBinder {
         /// @param targetDelegateType The event's declared delegate type.
         /// @returns The conversion target for the handler.
         private func NilTolerantHandlerTarget(handler BoundExpression, targetDelegateType TypeSymbol) TypeSymbol {
-            if targetDelegateType is NullableTypeSymbol || NullableTypeSymbol.GetEffectiveClrType(
-                targetDelegateType
-            ) is {IsValueType: true} {
+            if targetDelegateType.IsStatedNullable || NullableTypeSymbol.GetEffectiveClrType(targetDelegateType) is {
+                IsValueType: true
+            } {
                 // Already nilable, or not a managed reference at all: leave the
                 // target exactly as the caller computed it.
                 return targetDelegateType
             }
-            let isNilableHandler = handler.Type is NullableTypeSymbol ||
+            let isNilableHandler = handler.Type.IsStatedNullable ||
                 handler.Type == TypeSymbol.Null ||
                 handler is BoundLiteralExpression &&
                 handler.Value == nil

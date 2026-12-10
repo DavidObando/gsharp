@@ -517,7 +517,8 @@ class ImportedClassSymbol : Symbol {
                 } else if arguments[i].Type is EnumSymbol {
                     // Issue #661: user-defined G# enum — backed by int32 at CLR level.
                     t = typeof(int32)
-                } else if (arguments[i].Type is NullableTypeSymbol and {UnderlyingType: EnumSymbol}) {
+                } else if arguments[i].Type.TryGetValueNullableUnderlying(out var enumUnderlying) &&
+                    enumUnderlying is EnumSymbol {
                     // Issue #661: Nullable<UserEnum> — map to Nullable<int>.
                     t = typeof(int32?)
                 } else if MemberLookup.TryProjectErasedClrType(arguments[i].Type, out var erased) {
@@ -1074,17 +1075,13 @@ class ImportedClassSymbol : Symbol {
         /// @param pointee The by-ref argument's pointee type.
         /// @returns `true` when the sentinel applies.
         private func IsSameCompilationUserReferencePointee(pointee TypeSymbol) bool {
-            var pointee = pointee
-            while pointee is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) &&
-                nullable.UnderlyingType != nil {
-                pointee = nullable.UnderlyingType
-            }
-            return pointee.ClrType == nil &&
+            let unwrapped = pointee.StripTopLevelReferenceNullability()
+            return unwrapped.ClrType == nil &&
                 (
-                pointee is StructSymbol &&
-                    pointee.IsClass == true ||
-                    pointee is InterfaceSymbol ||
-                    pointee is DelegateTypeSymbol
+                unwrapped is StructSymbol &&
+                    unwrapped.IsClass == true ||
+                    unwrapped is InterfaceSymbol ||
+                    unwrapped is DelegateTypeSymbol
             )
         }
 

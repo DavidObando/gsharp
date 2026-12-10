@@ -39,9 +39,7 @@ internal shared class ConditionalReturnNarrowing {
     /// @returns The call-site return type.
     func Apply(method MethodInfo?, arguments ImmutableArray[BoundExpression], declaredReturn TypeSymbol) TypeSymbol {
         // Only a declared-nullable reference return has anything to narrow.
-        if method == nil ||
-            declaredReturn is not NullableTypeSymbol nullableReturn ||
-            NullableLifting.IsAnyValueTypeNullable(nullableReturn) {
+        if method == nil || !declaredReturn.TryGetReferenceNullableUnderlying(out var returnUnderlying) {
             return declaredReturn
         }
         if arguments.IsDefaultOrEmpty {
@@ -58,7 +56,7 @@ internal shared class ConditionalReturnNarrowing {
                     continue
                 }
                 if IsKnownNonNull(arguments[i]) {
-                    return nullableReturn.UnderlyingType
+                    return returnUnderlying
                 }
                 break
             }
@@ -77,9 +75,7 @@ internal shared class ConditionalReturnNarrowing {
         operandType TypeSymbol,
         declaredReturn TypeSymbol
     ) TypeSymbol {
-        if method == nil ||
-            declaredReturn is not NullableTypeSymbol nullableReturn ||
-            NullableLifting.IsAnyValueTypeNullable(nullableReturn) {
+        if method == nil || !declaredReturn.TryGetReferenceNullableUnderlying(out var returnUnderlying) {
             return declaredReturn
         }
         if !IsKnownNonNullType(operandType) {
@@ -95,7 +91,7 @@ internal shared class ConditionalReturnNarrowing {
         }
         for name in names {
             if string.Equals(parameters[0].Name, name, StringComparison.Ordinal) {
-                return nullableReturn.UnderlyingType
+                return returnUnderlying
             }
         }
         return declaredReturn
@@ -147,9 +143,7 @@ internal shared class ConditionalReturnNarrowing {
         inputParameterTypes ImmutableArray[TypeSymbol],
         declaredReturn TypeSymbol
     ) TypeSymbol {
-        if method == nil ||
-            declaredReturn is not NullableTypeSymbol nullableReturn ||
-            NullableLifting.IsAnyValueTypeNullable(nullableReturn) {
+        if method == nil || !declaredReturn.TryGetReferenceNullableUnderlying(out var returnUnderlying) {
             return declaredReturn
         }
         if inputParameterTypes.IsDefaultOrEmpty {
@@ -166,7 +160,7 @@ internal shared class ConditionalReturnNarrowing {
                     continue
                 }
                 if !(parameters[i].IsOut && !parameters[i].IsIn) && IsStrictlyNonNullInputType(inputParameterTypes[i]) {
-                    return nullableReturn.UnderlyingType
+                    return returnUnderlying
                 }
                 break
             }
@@ -179,7 +173,9 @@ internal shared class ConditionalReturnNarrowing {
         while current is ByRefTypeSymbol byRef {
             current = byRef.PointeeType
         }
-        if current == nil || current == TypeSymbol.Error || current is PlatformTypeSymbol {
+        if current == nil ||
+            current == TypeSymbol.Error ||
+            current.ReferenceNullability == ReferenceNullabilityKind.Platform {
             return false
         }
         return Binder.SatisfiesNotNullConstraint(current)
@@ -190,18 +186,11 @@ internal shared class ConditionalReturnNarrowing {
         if StatementBinder.IsNilLiteral(argument) {
             return false
         }
-        // Peel a pure ANNOTATION widening (`T` converted to `T?`, which is how a
-        // non-nil argument reaches a `T?`-typed parameter — including a generic
-        // parameter whose type argument inference already closed over `T?`, as
-        // in `Interlocked.Exchange(&slot, v)` where `slot` is `T?`). Such a
-        // conversion changes the annotation, never the value, so a non-nullable
-        // operand underneath it is still known non-nil. Only this exact shape is
-        // peeled: a user-defined or representation-changing conversion could
-        // legitimately produce nil from a non-nil operand.
-        while argument is BoundConversionExpression conversion &&
-            conversion.Type is NullableTypeSymbol widened &&
+        while argument is BoundConversionExpression conversion && conversion.Type.TryGetStatedNullableUnderlying(
+            out var widenedUnderlying
+        ) &&
             conversion.Expression.Type != nil &&
-            widened.UnderlyingType == conversion.Expression.Type {
+            widenedUnderlying == conversion.Expression.Type {
             argument = conversion.Expression
         }
         return IsKnownNonNullType(argument.Type)
