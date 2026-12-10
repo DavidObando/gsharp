@@ -135,8 +135,8 @@ internal shared class ManagedReferenceOrigins {
         local.HoldsScopedManagedReference ||
             (
             HasFunctionLocalValueScope(local) && ManagedReferenceTypes.TryGetElement(
-                if local.Type is NullableTypeSymbol nullable {
-                    nullable.UnderlyingType
+                if local.Type.TryGetStatedNullableUnderlying(out var localUnderlying) {
+                    localUnderlying
                 } else {
                     local.Type
                 },

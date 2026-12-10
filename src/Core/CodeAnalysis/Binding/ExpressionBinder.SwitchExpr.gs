@@ -595,18 +595,12 @@ internal partial class ExpressionBinder {
                 if t == TypeSymbol.Null {
                     hasNullArm = true
                 } else if t != TypeSymbol.Never {
-                    if t is NullableTypeSymbol nullableArm {
+                    if t.TryGetStatedNullableUnderlying(out var nullableArm) {
                         hasNullableArm = true
-                        significant.Add(nullableArm.UnderlyingType)
-                    } else if t is PlatformTypeSymbol platformArm {
-                        // ADR-0186 §3: lub(`T!`, `T`) is `T!`. The arm's wrapper
-                        // is stripped here for the same reason the `T?` arm's is
-                        // — the common-type search runs over underlyings — and
-                        // re-applied below, where `T?` deliberately wins over
-                        // `T!` because an explicit statement beats the absence of
-                        // one.
+                        significant.Add(nullableArm)
+                    } else if t.TryGetPlatformUnderlying(out var platformArm) {
                         hasPlatformArm = true
-                        significant.Add(platformArm.UnderlyingType)
+                        significant.Add(platformArm)
                     } else {
                         significant.Add(t)
                     }
@@ -657,26 +651,8 @@ internal partial class ExpressionBinder {
             if common != nil && hasNullArm && (!hasPlatformArm || hasNullableArm) {
                 common = LiftForNilArm(common)
             }
-            // Issue #2202: when at least one arm was itself a nullable `T?`, the
-            // unified result must stay nullable too, mirroring the two-arm
-            // `UnionArmNullability` conditional-expression behavior.
-            if common != nil && hasNullableArm && !(common is NullableTypeSymbol) {
-                common = NullableTypeSymbol.Get(common)
-            }
-            // ADR-0186 §3, the same unification rule the two-arm conditional
-            // applies in `UnionArmNullability`, and in the same order: an
-            // explicit `T?` arm wins outright (handled just above), and a `T!`
-            // arm only reaches this point when no arm was explicitly nullable.
-            // It must NOT be symmetric absorption — a plain `T` arm asserts
-            // non-nullness for itself alone and says nothing about the platform
-            // arm, so the union stays `T!` rather than silently promoting an
-            // unknown to a guarantee that §4 would then never check.
-            if common != nil &&
-                hasPlatformArm &&
-                !((common is NullableTypeSymbol || common is PlatformTypeSymbol)) &&
-                common != TypeSymbol.Error &&
-                common != TypeSymbol.Never {
-                common = PlatformTypeSymbol.Get(common)
+            if common != nil {
+                common = TypeSymbol.JoinReferenceNullability(common, armTypes)
             }
             return common
         }

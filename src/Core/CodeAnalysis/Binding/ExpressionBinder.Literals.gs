@@ -4619,11 +4619,18 @@ internal partial class ExpressionBinder {
         // their static types, and produce a BoundTupleLiteralExpression.
         // ADR-0172: a `name: expr` element contributes the label to the
         // literal's tuple type; names are metadata over the positional shape.
-        let targetTuple = switch targetType {
-            case directTuple is TupleTypeSymbol: directTuple
-            case NullableTypeSymbol{UnderlyingType: TupleTypeSymbol nullableTuple}: nullableTuple
-            case PlatformTypeSymbol{UnderlyingType: TupleTypeSymbol platformTuple}: platformTuple
-            default: default(TupleTypeSymbol?)
+        let targetTuple = if targetType == nil {
+            default(TupleTypeSymbol?)
+        } else if targetType is TupleTypeSymbol directTuple {
+            directTuple
+        } else if targetType.TryGetStatedNullableUnderlying(out var nullableUnderlying) &&
+            nullableUnderlying is TupleTypeSymbol nullableTuple {
+            nullableTuple
+        } else if targetType.TryGetPlatformUnderlying(out var platformUnderlying) &&
+            platformUnderlying is TupleTypeSymbol platformTuple {
+            platformTuple
+        } else {
+            default(TupleTypeSymbol?)
         }
         let bound = ImmutableArray.CreateBuilder[BoundExpression](syntax.Elements.Count)
         let elementTypes = ImmutableArray.CreateBuilder[TypeSymbol](syntax.Elements.Count)
@@ -4658,15 +4665,22 @@ internal partial class ExpressionBinder {
                     out _
                 )
             )
+            let elementTargetIsTuple = elementTargetType != nil &&
+                (
+                elementTargetType is TupleTypeSymbol ||
+                    (
+                    elementTargetType.TryGetStatedNullableUnderlying(out var elemNullableUnderlying) &&
+                        elemNullableUnderlying is TupleTypeSymbol
+                ) ||
+                    (
+                    elementTargetType.TryGetPlatformUnderlying(out var elemPlatformUnderlying) &&
+                        elemPlatformUnderlying is TupleTypeSymbol
+                )
+            )
             var be = if elementTargetType != nil &&
                 (
                 unwrappedElementSyntax is TupleLiteralExpressionSyntax ||
-                    (
-                    unwrappedElementSyntax is BlockExpressionSyntax &&
-                        elementTargetType is TupleTypeSymbol or
-                        NullableTypeSymbol{UnderlyingType: TupleTypeSymbol} or
-                        PlatformTypeSymbol{UnderlyingType: TupleTypeSymbol}
-                ) ||
+                    (unwrappedElementSyntax is BlockExpressionSyntax && elementTargetIsTuple) ||
                     targetElementLambda
             ) {
                 BindExpression(e, elementTargetType)

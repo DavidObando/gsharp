@@ -119,10 +119,9 @@ class BoundClrConversionCallExpression : BoundExpression {
     }
 
     shared {
-        internal func CanLiftTo(target TypeSymbol) bool -> if target is NullableTypeSymbol nullable {
-            NullableLifting.IsAnyValueTypeNullable(nullable) || Conversion.IsReferenceLikeTarget(
-                nullable.UnderlyingType
-            )
+        internal func CanLiftTo(target TypeSymbol) bool ->
+        if target.TryGetStatedNullableUnderlying(out var targetUnderlying) {
+            target.IsValueTypeNullable || Conversion.IsReferenceLikeTarget(targetUnderlying)
         } else {
             Conversion.IsReferenceLikeTarget(target)
         }
@@ -133,9 +132,9 @@ class BoundClrConversionCallExpression : BoundExpression {
         internal func CanApplyImplicitClrConversion(source TypeSymbol, target TypeSymbol, method MethodInfo) bool {
             let effectiveSource = GetEffectiveOperandType(source, method)
             let isLifted = ComputeIsLifted(effectiveSource, target, method, nil, nil)
-            if effectiveSource is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) &&
+            if effectiveSource.IsValueTypeNullable &&
                 !isLifted &&
-                !AcceptsNullableValueSource(nullable, target, method, out _) {
+                !AcceptsNullableValueSource(effectiveSource, target, method, out _) {
                 return false
             }
             if TryGetDeclaredSignatureTypes(
@@ -145,13 +144,17 @@ class BoundClrConversionCallExpression : BoundExpression {
                 out var declaredParameter,
                 out var declaredResult
             ) {
-                let operandType = if isLifted && effectiveSource is NullableTypeSymbol liftedOperand {
-                    liftedOperand.UnderlyingType
+                let operandType = if isLifted && effectiveSource.TryGetStatedNullableUnderlying(
+                    out var liftedOperandUnderlying
+                ) {
+                    liftedOperandUnderlying
                 } else {
                     effectiveSource
                 }
-                let narrowingOperandType = if isLifted && effectiveSource is NullableTypeSymbol liftedOriginal {
-                    liftedOriginal.UnderlyingType
+                let narrowingOperandType = if isLifted && effectiveSource.TryGetStatedNullableUnderlying(
+                    out var liftedOriginalUnderlying
+                ) {
+                    liftedOriginalUnderlying
                 } else {
                     source
                 }
@@ -239,8 +242,8 @@ class BoundClrConversionCallExpression : BoundExpression {
 
         private func UnwrapOperatorOwnerCandidate(type TypeSymbol) TypeSymbol {
             var current = type.StripTopLevelReferenceNullability()
-            if current is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) {
-                current = nullable.UnderlyingType.StripTopLevelReferenceNullability()
+            if current.TryGetValueNullableUnderlying(out var valueUnderlying) {
+                current = valueUnderlying.StripTopLevelReferenceNullability()
             }
             return current
         }
@@ -290,11 +293,11 @@ class BoundClrConversionCallExpression : BoundExpression {
         }
 
         private func GetEffectiveOperandType(source TypeSymbol, method MethodInfo?) TypeSymbol ->
-        if source is not NullableTypeSymbol && !TypeSymbol.IsByRefLike(source) && method?.GetParameters() is {
+        if !source.IsStatedNullable && !TypeSymbol.IsByRefLike(source) && method?.GetParameters() is {
             Length: 1
         } parameters &&
             NullableLifting.IsValueTypeNullableClr(parameters[0].ParameterType) {
-            NullableTypeSymbol.Get(source.StripToBareShape())
+            NullableTypeSymbol.Get(source.StripReferenceNullability(deep: false))
         } else {
             source
         }
@@ -309,9 +312,9 @@ class BoundClrConversionCallExpression : BoundExpression {
             if isLifted {
                 return NullableTypeSymbol.Get(target)
             }
-            if effectiveSource is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) &&
+            if effectiveSource.IsValueTypeNullable &&
                 method != nil &&
-                AcceptsNullableValueSource(nullable, target, method, out var declaredResult) {
+                AcceptsNullableValueSource(effectiveSource, target, method, out var declaredResult) {
                 let effectiveDeclaredResult = ResolveEffectiveDeclaredResult(
                     method,
                     originalSource,
@@ -327,21 +330,24 @@ class BoundClrConversionCallExpression : BoundExpression {
         }
 
         private func AcceptsNullableValueSource(
-            source NullableTypeSymbol,
+            source TypeSymbol,
             target TypeSymbol,
             method MethodInfo,
             out declaredResult TypeSymbol
         ) bool {
             declaredResult = target
-            if method.GetParameters() is not{Length: 1} parameters {
+            if !source.TryGetStatedNullableUnderlying(out var sourceUnderlyingRaw) || method.GetParameters() is not{
+                Length: 1
+            } parameters {
                 return false
             }
             if method.DeclaringType is {IsGenericTypeDefinition: true} openDeclaring {
-                let sourceUnderlying = source.UnderlyingType.StripToBareShape()
-                let targetUnderlying = if target.StripToBareShape() is NullableTypeSymbol nullableTarget {
-                    nullableTarget.UnderlyingType.StripToBareShape()
+                let sourceUnderlying = sourceUnderlyingRaw.StripReferenceNullability(deep: false)
+                let bareTarget = target.StripReferenceNullability(deep: false)
+                let targetUnderlying = if bareTarget.TryGetStatedNullableUnderlying(out var nullableTargetUnderlying) {
+                    nullableTargetUnderlying.StripReferenceNullability(deep: false)
                 } else {
-                    target.StripToBareShape()
+                    bareTarget
                 }
                 let symbolicOwner ImportedTypeSymbol? = if sourceUnderlying is ImportedTypeSymbol{
                     OpenDefinition: {} sourceOpen
@@ -389,12 +395,11 @@ class BoundClrConversionCallExpression : BoundExpression {
             function FunctionSymbol?,
             functionOwnerType StructSymbol?
         ) bool {
-            if sourceType is not NullableTypeSymbol source || !NullableLifting.IsAnyValueTypeNullable(source) ||
-                !CanLiftTo(conversionType) {
+            if !sourceType.TryGetValueNullableUnderlying(out var sourceUnderlying) || !CanLiftTo(conversionType) {
                 return false
             }
-            let target = if conversionType is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            let target = if conversionType.TryGetStatedNullableUnderlying(out var targetUnderlying) {
+                targetUnderlying
             } else {
                 conversionType
             }
@@ -407,7 +412,7 @@ class BoundClrConversionCallExpression : BoundExpression {
                 let parameterType = functionOwnerType?.SubstituteMemberType(function.Parameters[0].Type) ??
                     function.Parameters[0].Type
                 let resultType = functionOwnerType?.SubstituteMemberType(function.Type) ?? function.Type
-                return Conversion.ClassifyNonStructural(source.UnderlyingType, parameterType).IsIdentity &&
+                return Conversion.ClassifyNonStructural(sourceUnderlying, parameterType).IsIdentity &&
                     (
                     TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resultType, target) ||
                         TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(resultType, conversionType)
@@ -419,7 +424,7 @@ class BoundClrConversionCallExpression : BoundExpression {
                 !parameters[0].ParameterType.IsByRef &&
                 method != nil &&
                 method.ReturnType.IsByRef == false &&
-                ClrTypeUtilities.AreSame(parameters[0].ParameterType, source.UnderlyingType.ClrType) &&
+                ClrTypeUtilities.AreSame(parameters[0].ParameterType, sourceUnderlying.ClrType) &&
                 (
                 ClrTypeUtilities.AreSame(method.ReturnType, target.ClrType) || ClrTypeUtilities.AreSame(
                     method.ReturnType,

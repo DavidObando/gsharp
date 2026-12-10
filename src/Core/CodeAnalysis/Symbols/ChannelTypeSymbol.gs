@@ -109,36 +109,29 @@ class ChannelTypeSymbol : TypeSymbol {
             elementType = nil
             direction = ChannelDirection.Both
             isConstructed = false
-            switch type {
-                case nil {
+            if type == nil {
+                return false
+            }
+            if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                return TryGetChannelShape(nullableUnderlying, out elementType, out direction, out isConstructed)
+            }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                return TryGetChannelShape(platformUnderlying, out elementType, out direction, out isConstructed)
+            }
+            if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                if !TryGetChannelShape(annotatedBase, out elementType, out direction, out isConstructed) {
                     return false
                 }
-                case nullable is NullableTypeSymbol {
-                    return TryGetChannelShape(
-                        nullable.UnderlyingType,
-                        out elementType,
-                        out direction,
-                        out isConstructed
-                    )
+                if type.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} annotatedClr &&
+                    annotatedClr.GetGenericArguments().Length == 1 && type.TryGetAnnotatedTypeArgument(
+                    0,
+                    out var annotatedArg
+                ) {
+                    elementType = annotatedArg
                 }
-                case platform is PlatformTypeSymbol {
-                    return TryGetChannelShape(
-                        platform.UnderlyingType,
-                        out elementType,
-                        out direction,
-                        out isConstructed
-                    )
-                }
-                case annotated is NullabilityAnnotatedTypeSymbol {
-                    if !TryGetChannelShape(annotated.BaseType, out elementType, out direction, out isConstructed) {
-                        return false
-                    }
-                    if annotated.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} annotatedClr &&
-                        annotatedClr.GetGenericArguments().Length == 1 {
-                        elementType = annotated.GetTypeArgumentSymbol(0)
-                    }
-                    return true
-                }
+                return true
+            }
+            switch type {
                 case channel is ChannelTypeSymbol {
                     elementType = channel.ElementType
                     direction = channel.Direction

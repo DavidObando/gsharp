@@ -3076,7 +3076,7 @@ internal partial class DeclarationBinder {
     private func IsLiteralInitializerSyntax(initializer ExpressionSyntax, fieldType TypeSymbol) bool ->
     TryInferLiteralInitializerType(initializer) != nil &&
         IsBuiltInLiteralTarget(fieldType) ||
-        (IsParenthesizedNilLiteral(initializer) && (fieldType is NullableTypeSymbol || !fieldType.IsValueType))
+        (IsParenthesizedNilLiteral(initializer) && (fieldType.IsStatedNullable || !fieldType.IsValueType))
 
     private func IsParenthesizedNilLiteral(initializer ExpressionSyntax) bool {
         var current = initializer
@@ -3162,8 +3162,8 @@ internal partial class DeclarationBinder {
 
     /// Issue #5520: a built-in type, or `T?` of one, that a literal initializes without a user-defined conversion.
     private func IsBuiltInLiteralTarget(fieldType TypeSymbol) bool {
-        let target = if fieldType is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let target = if fieldType.TryGetStatedNullableUnderlying(out var underlying) {
+            underlying
         } else {
             fieldType
         }

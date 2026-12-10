@@ -2508,13 +2508,13 @@ internal class UserTokenResolver {
             // (`shower.Show("x")`) still infers `T = string` at emit time — the
             // binder already accepts this per the InferTypeArguments fix; this
             // mirrors that unwrap for MethodSpec inference.
-            if formal is NullableTypeSymbol fn {
-                let actualUnwrapped = if actual is NullableTypeSymbol an {
-                    an.UnderlyingType
+            if formal.TryGetStatedNullableUnderlying(out var fnUnderlying) {
+                let actualUnwrapped = if actual.TryGetStatedNullableUnderlying(out var anUnderlying) {
+                    anUnderlying
                 } else {
                     actual
                 }
-                return TryUnify(fn.UnderlyingType, actualUnwrapped, tp, out inferred)
+                return TryUnify(fnUnderlying, actualUnwrapped, tp, out inferred)
             }
             if formal is SliceTypeSymbol fs && actual is SliceTypeSymbol asl {
                 return TryUnify(fs.ElementType, asl.ElementType, tp, out inferred)
@@ -2611,8 +2611,10 @@ internal class UserTokenResolver {
                     }
                 }
             }
-            if formal is NullableTypeSymbol fnu && actual is NullableTypeSymbol anu {
-                return TryUnify(fnu.UnderlyingType, anu.UnderlyingType, tp, out inferred)
+            if formal.TryGetStatedNullableUnderlying(out var fnu) && actual.TryGetStatedNullableUnderlying(
+                out var anu
+            ) {
+                return TryUnify(fnu, anu, tp, out inferred)
             }
             // Issue #813: unify value-tuple element types so the MethodSpec
             // for an iterator-returning call like
@@ -2907,17 +2909,17 @@ internal class UserTokenResolver {
             // Match the wrapper structurally: `Nullable<X>` against the underlying
             // type, and a nullable reference type or unconstrained `T?` (which
             // reflect as the bare type) against the underlying type directly.
-            if parameterType is NullableTypeSymbol nullable {
+            if parameterType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
                 if !clrParameterType.IsGenericParameter &&
                     clrParameterType.IsGenericType &&
                     clrParameterType.GetGenericTypeDefinition().FullName == "System.Nullable`1" {
                     return IndexParameterTypeMatches(
                         clrParameterType.GetGenericArguments()[0],
-                        nullable.UnderlyingType,
+                        nullableUnderlying,
                         declaringTypeParameters
                     )
                 }
-                return IndexParameterTypeMatches(clrParameterType, nullable.UnderlyingType, declaringTypeParameters)
+                return IndexParameterTypeMatches(clrParameterType, nullableUnderlying, declaringTypeParameters)
             }
             if parameterType.ClrType is {} parameterClrType {
                 return ClrTypeUtilities.AreSame(clrParameterType, parameterClrType)

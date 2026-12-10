@@ -178,7 +178,9 @@ internal shared class MagicCollectionZeroValue {
                 default(ConstructorInfo?)
             }
         )
-        if primaryCtor != nil && owner.ClrType is {} importedForDefault && type is NullableTypeSymbol liftedNullable {
+        if primaryCtor != nil && owner.ClrType is {} importedForDefault && type.TryGetStatedNullableUnderlying(
+            out var liftedNullableUnderlying
+        ) {
             let indexForDefault = owner.PrimaryConstructorParameters.IndexOf(parameter)
             let ctorParameters = primaryCtor.GetParameters()
             if uint32(indexForDefault) < uint32(ctorParameters.Length) {
@@ -200,18 +202,16 @@ internal shared class MagicCollectionZeroValue {
                     openParameterType.DeclaringMethod == nil &&
                     !declaringTypeArguments.IsDefault &&
                     uint32(openParameterType.GenericParameterPosition) < uint32(declaringTypeArguments.Length) &&
-                    declaringTypeArguments[openParameterType.GenericParameterPosition] is NullableTypeSymbol
+                    declaringTypeArguments[openParameterType.GenericParameterPosition].IsStatedNullable
                 // Brace/spread literals synthesize legal collection zero values rather than
                 // using optional `= null!` / `= default!` defaults on non-nullable slots (#5419).
                 if !substitutedArgIsNullable && ClrNullability.HasOptionalNullDefault(openParameter) &&
                     ClrNullability.GetParameterDeclaredState(openParameter, 0) == ClrNullabilityState.NotAnnotated {
-                    type = liftedNullable.UnderlyingType
+                    type = liftedNullableUnderlying
                 }
             }
         }
-        if type.ReferenceNullability == ReferenceNullabilityKind.Nullable || NullableLifting.IsAnyValueTypeNullable(
-            type as NullableTypeSymbol
-        ) {
+        if type.ReferenceNullability == ReferenceNullabilityKind.Nullable || type.IsValueTypeNullable {
             return nil
         }
         if owner.ClrType is {} imported {
@@ -360,7 +360,7 @@ internal shared class MagicCollectionZeroValue {
         }
         let signatureType = fieldType ?? ClrNullability.GetFieldTypeSymbol(fieldInfo)
         if signatureType.ReferenceNullability == ReferenceNullabilityKind.Nullable ||
-            NullableLifting.IsAnyValueTypeNullable(signatureType as NullableTypeSymbol) {
+            signatureType.IsValueTypeNullable {
             missingDeclarationShape = false
             return nil
         }

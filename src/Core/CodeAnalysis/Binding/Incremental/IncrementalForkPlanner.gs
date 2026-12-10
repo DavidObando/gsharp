@@ -1910,13 +1910,13 @@ internal shared class IncrementalForkPlanner {
         if type is DelegateTypeSymbol del && synth.Contains(del.Definition ?? del) {
             return true
         }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return ContainsSynthesizedDelegate(nullableUnderlying, synth)
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return ContainsSynthesizedDelegate(platformUnderlying, synth)
+        }
         switch type {
-            case n is NullableTypeSymbol {
-                return ContainsSynthesizedDelegate(n.UnderlyingType, synth)
-            }
-            case p is PlatformTypeSymbol {
-                return ContainsSynthesizedDelegate(p.UnderlyingType, synth)
-            }
             case s is SliceTypeSymbol {
                 return ContainsSynthesizedDelegate(s.ElementType, synth)
             }

@@ -1407,7 +1407,7 @@ internal partial class MethodBodyEmitter {
         }
 
         private func IsKnownLegitimateNullDelegateSource(source BoundExpression) bool {
-            if source.Type is NullableTypeSymbol || source.Type is PlatformTypeSymbol {
+            if source.Type.IsStatedNullable || source.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return true
             }
             return switch source {

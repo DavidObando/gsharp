@@ -74,33 +74,25 @@ internal shared class AsyncReturnTypeNormalizer {
         // so read through reference-nullability and platform wrappers — and read
         // the symbolic argument below, not the erased `ClrType`, or the awaited
         // `Shape` / `string!` silently becomes `object` / `string`.
-        var current TypeSymbol = type
-        while true {
-            if current is PlatformTypeSymbol platform {
-                current = platform.UnderlyingType
-                continue
-            }
-            if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                current = nullable.UnderlyingType
-                continue
-            }
-            break
-        }
-        if current is NullableTypeSymbol valueNullable && NullableLifting.IsAnyValueTypeNullable(valueNullable) {
+        let current TypeSymbol = type.StripTopLevelReferenceNullability()
+        if current.IsValueTypeNullable {
             return false
         }
-        if current is NullabilityAnnotatedTypeSymbol annotated {
-            let annotatedOpen = if annotated.BaseType is ImportedTypeSymbol{OpenDefinition: {} baseOpen} {
+        if current.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            let annotatedOpen = if annotatedBase is ImportedTypeSymbol{OpenDefinition: {} baseOpen} {
                 baseOpen
-            } else if annotated.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} closedTask {
+            } else if current.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} closedTask {
                 closedTask.GetGenericTypeDefinition()
             } else {
                 default(Type?)
             }
             let annotatedOpenName = annotatedOpen?.FullName
-            if annotatedOpenName == "System.Threading.Tasks.Task`1" ||
-                annotatedOpenName == "System.Threading.Tasks.ValueTask`1" {
-                awaited = PlatformTypeSymbol.StripTopLevel(annotated.GetTypeArgumentSymbol(0))
+            if (
+                annotatedOpenName == "System.Threading.Tasks.Task`1" ||
+                    annotatedOpenName == "System.Threading.Tasks.ValueTask`1"
+            ) &&
+                current.TryGetAnnotatedTypeArgument(0, out var annotatedArg) {
+                awaited = annotatedArg.StripTopLevelPlatform()
                 isValueTask = annotatedOpenName == "System.Threading.Tasks.ValueTask`1"
                 return true
             }

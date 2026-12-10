@@ -1320,8 +1320,10 @@ class Lowerer : BoundTreeRewriter {
                 // GetEnumerator may legally return nil, and the loop dereferences
                 // the enumerator at once, so this is an ADR-0186 §4 coercion:
                 // checked and unwrapped in one step.
-                if enumeratorType is PlatformTypeSymbol platformEnumerator {
-                    enumeratorType = platformEnumerator.UnderlyingType
+                if enumeratorType is {} nonNullEnumerator && nonNullEnumerator.TryGetPlatformUnderlying(
+                    out var platformEnumerator
+                ) {
+                    enumeratorType = platformEnumerator
                     getEnumeratorCall = PlatformCoercion.InsertCheck(
                         getEnumeratorCall!!,
                         collection.Syntax?.Location,

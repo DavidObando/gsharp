@@ -729,18 +729,7 @@ internal class SlotPlanner {
             this.targetDelegateTypes[lambda] = targetType
         }
 
-        private func UnwrapDelegateTarget(type TypeSymbol) TypeSymbol {
-            var current = type
-            while true {
-                if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                } else if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    current = nullable.UnderlyingType
-                } else {
-                    return current
-                }
-            }
-        }
+        private func UnwrapDelegateTarget(type TypeSymbol) TypeSymbol -> type.StripTopLevelReferenceNullability()
 
         private func IsSystemFuncOrAction(clrType Type) bool {
             let def = if clrType.IsGenericType {
@@ -1340,17 +1329,17 @@ internal class SlotPlanner {
             // HasValue and unwrap the present value exactly once.
             if node.Op.Kind != BoundUnaryOperatorKind.NullAssertion &&
                 node.Op.Kind != BoundUnaryOperatorKind.Identity &&
-                node.Operand.Type is NullableTypeSymbol liftedOperand &&
-                node.Type is NullableTypeSymbol &&
-                NullableLifting.IsValueTypeNullable(liftedOperand) {
+                node.Operand.Type.IsStatedNullable &&
+                node.Type.IsStatedNullable &&
+                NullableLifting.IsValueTypeNullable(node.Operand.Type) {
                 this.sink.Add(node)
             }
             if node.Op.Kind == BoundUnaryOperatorKind.NullAssertion {
                 var needsSlot = false
-                if node.Operand.Type is NullableTypeSymbol n {
-                    needsSlot = n.UnderlyingType?.ClrType is {IsValueType: true} ||
-                        (n.UnderlyingType is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
-                        NullableLifting.RequiresSymbolicNullableGetValue(n)
+                if node.Operand.Type.TryGetStatedNullableUnderlying(out var nUnderlying) {
+                    needsSlot = nUnderlying.ClrType is {IsValueType: true} ||
+                        (nUnderlying is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
+                        NullableLifting.RequiresSymbolicNullableGetValue(node.Operand.Type)
                 } else if node.Operand.Type is TypeParameterSymbol bare && !bare.HasValueTypeConstraint {
                     // Issue #831: smart-cast may narrow `self T?` to bare
                     // `T` after a preceding `if self == nil { return }`
@@ -1404,10 +1393,10 @@ internal class SlotPlanner {
         protected override func VisitBinaryExpression(node BoundBinaryExpression) {
             if node.Op.Kind == BoundBinaryOperatorKind.NullCoalesce {
                 var needsSlot = false
-                if node.Left.Type is NullableTypeSymbol n {
-                    needsSlot = n.UnderlyingType?.ClrType is {IsValueType: true} ||
-                        (n.UnderlyingType is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
-                        NullableLifting.RequiresSymbolicNullableGetValue(n)
+                if node.Left.Type.TryGetStatedNullableUnderlying(out var nUnderlying) {
+                    needsSlot = nUnderlying.ClrType is {IsValueType: true} ||
+                        (nUnderlying is TypeParameterSymbol tp && !tp.HasValueTypeConstraint) ||
+                        NullableLifting.RequiresSymbolicNullableGetValue(node.Left.Type)
                 } else if SlotPlanner.IsReferenceTypeParameterCoalesceProbe(node, out _) {
                     // Issue #1516: bare reference-typed type-parameter LHS
                     // (e.g. `x as T ?? fallback` where `T : SomeClass`,
@@ -1481,42 +1470,18 @@ internal class SlotPlanner {
                 // Issue #2399: mirror the binder's canonical effective-storage
                 // test. A nullable reference annotation over a same-compilation
                 // class must not allocate Nullable<T> spill/result slots.
-                return node.Left.Type is NullableTypeSymbol left && NullableLifting.IsAnyValueTypeNullable(left) &&
-                    node.Right.Type is NullableTypeSymbol right &&
-                    NullableLifting.IsAnyValueTypeNullable(right)
+                return node.Left.Type.IsValueTypeNullable && node.Right.Type.IsValueTypeNullable
             }
 
             private func IsLiftedValueTypeBinary(node BoundBinaryExpression) bool {
-                // Form 1: classic lifted form — both LHS and RHS are
-                // value-type Nullable<T> wrapping the same underlying. The
-                // lifted binder arm enforces this; the mixed-mode binder
-                // lift inserts an implicit `T -> T?` conversion for the
-                // non-nullable side before binding the operator.
-                //
-                // Form 2: `value-type Nullable<T> == nil` / `!= nil` — bound
-                // by the IsNullCompare arm with left=Nullable<T>, right=Null.
-                // Without slot allocation the bottom of EmitBinary would
-                // load the LHS as a struct value and the RHS as `ldnull`
-                // and then emit `ceq` — an `InvalidProgramException` at
-                // runtime. Treating this as a lifted form lets the emitter
-                // spill the LHS once and consult `HasValue`.
-                //
-                // Issue #3626: a bare `ClrType.IsValueType` probe misses a
-                // `Nullable<TupleTypeSymbol>` whose ClrType is symbolic-null
-                // (e.g. a tuple element carries a nullable-reference-type
-                // annotation like `string?`, or was decoded from an imported
-                // signature) — `NullableLifting.IsValueTypeNullable` is the
-                // canonical predicate that already special-cases tuples for
-                // exactly this reason.
-                let leftIsValueNullable = node.Left.Type is NullableTypeSymbol left &&
-                    NullableLifting.IsValueTypeNullable(left)
+                let leftIsValueNullable = NullableLifting.IsValueTypeNullable(node.Left.Type)
                 if !leftIsValueNullable {
                     return false
                 }
                 if node.Right.Type == TypeSymbol.Null {
                     return (node.Op.Kind is BoundBinaryOperatorKind.Equals or BoundBinaryOperatorKind.NotEquals)
                 }
-                if node.Right.Type is not NullableTypeSymbol rightNullable {
+                if !node.Right.Type.IsStatedNullable {
                     return false
                 }
                 // Same-type nullable (e.g. int32? + int32?, enum? | enum?) or
@@ -1524,8 +1489,7 @@ internal class SlotPlanner {
                 // enum? + int32?, enum? - enum? → int32?). Both sides must be
                 // value-type nullable; heterogeneous pairs are allowed because
                 // the EnumOperatorTable permits different-typed operands.
-                let leftNullable = cast[NullableTypeSymbol](node.Left.Type)
-                if leftNullable != rightNullable && !NullableLifting.IsValueTypeNullable(rightNullable) {
+                if node.Left.Type != node.Right.Type && !NullableLifting.IsValueTypeNullable(node.Right.Type) {
                     return false
                 }
                 // Exclude operators whose value-type Nullable<T> emit is already
@@ -1586,11 +1550,11 @@ internal class SlotPlanner {
             private func IsLiftedNullableConversion(
                 source TypeSymbol,
                 target TypeSymbol
-            ) bool -> source is NullableTypeSymbol from &&
-                target is NullableTypeSymbol to &&
-                from.UnderlyingType?.ClrType is {IsValueType: true} &&
-                to.UnderlyingType?.ClrType is {IsValueType: true} &&
-                from.UnderlyingType != to.UnderlyingType
+            ) bool -> source.TryGetStatedNullableUnderlying(out var fromUnderlying) &&
+                target.TryGetStatedNullableUnderlying(out var toUnderlying) &&
+                fromUnderlying.ClrType is {IsValueType: true} &&
+                toUnderlying.ClrType is {IsValueType: true} &&
+                fromUnderlying != toUnderlying
         }
     }
 

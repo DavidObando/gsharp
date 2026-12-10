@@ -228,26 +228,26 @@ internal shared class ClrOperatorResolution {
         ) ||
             TryResolveConversion(effectiveSource, targetType?.ClrType, allowExplicit, out method, out isExplicit) {
             true
-        } else if sourceType is not NullableTypeSymbol && !TypeSymbol.IsByRefLike(sourceType) &&
+        } else if sourceType?.IsStatedNullable != true && !TypeSymbol.IsByRefLike(sourceType) &&
             NullableLifting.TryMakeNullableClrType(sourceType?.ClrType) is {} nullableSource {
             TryResolveConversion(nullableSource, effectiveTarget, allowExplicit, out method, out isExplicit) ||
                 TryResolveConversion(nullableSource, targetType?.ClrType, allowExplicit, out method, out isExplicit)
         } else {
-            sourceType is NullableTypeSymbol source && NullableLifting.IsAnyValueTypeNullable(source) &&
+            sourceType != nil && sourceType.TryGetValueNullableUnderlying(out var sourceUnderlying) &&
                 targetType != nil &&
                 BoundClrConversionCallExpression.CanLiftTo(targetType) &&
                 (allowExplicit || BoundClrConversionCallExpression.CanLiftImplicitlyTo(targetType)) &&
                 !TypeSymbol.IsByRefLike(sourceType) && !TypeSymbol.IsByRefLike(targetType) &&
                 (
                 TryResolveConversion(
-                    source.UnderlyingType.ClrType,
+                    sourceUnderlying.ClrType,
                     effectiveTarget,
                     allowExplicit,
                     out method,
                     out isExplicit
                 ) ||
                     TryResolveConversion(
-                    source.UnderlyingType.ClrType,
+                    sourceUnderlying.ClrType,
                     targetType.ClrType,
                     allowExplicit,
                     out method,

@@ -440,31 +440,26 @@ internal shared class CompilerFeatureRequiredMetadata {
         if !visited.Add(type) {
             return false
         }
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return TryGetUnsupportedTypeSymbolFeatureCore(annotatedBase, includeTypeArguments, visited, out unsupported)
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return TryGetUnsupportedTypeSymbolFeatureCore(
+                nullableUnderlying,
+                includeTypeArguments,
+                visited,
+                out unsupported
+            )
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return TryGetUnsupportedTypeSymbolFeatureCore(
+                platformUnderlying,
+                includeTypeArguments,
+                visited,
+                out unsupported
+            )
+        }
         switch type {
-            case annotated is NullabilityAnnotatedTypeSymbol {
-                return TryGetUnsupportedTypeSymbolFeatureCore(
-                    annotated.BaseType,
-                    includeTypeArguments,
-                    visited,
-                    out unsupported
-                )
-            }
-            case nullable is NullableTypeSymbol {
-                return TryGetUnsupportedTypeSymbolFeatureCore(
-                    nullable.UnderlyingType,
-                    includeTypeArguments,
-                    visited,
-                    out unsupported
-                )
-            }
-            case platform is PlatformTypeSymbol {
-                return TryGetUnsupportedTypeSymbolFeatureCore(
-                    platform.UnderlyingType,
-                    includeTypeArguments,
-                    visited,
-                    out unsupported
-                )
-            }
             case byRef is ByRefTypeSymbol {
                 return TryGetUnsupportedTypeSymbolFeatureCore(
                     byRef.PointeeType,

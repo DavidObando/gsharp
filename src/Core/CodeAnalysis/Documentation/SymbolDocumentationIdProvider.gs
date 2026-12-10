@@ -215,6 +215,16 @@ internal shared class SymbolDocumentationIdProvider {
         ownerType TypeSymbol?,
         function FunctionSymbol?
     ) {
+        if type.TryGetValueNullableUnderlying(out var valueUnderlying) {
+            builder.Append("System.Nullable{")
+            AppendTypeReference(builder, valueUnderlying, ownerType, function)
+            builder.Append('}')
+            return
+        }
+        if type.TryGetReferenceNullableUnderlying(out var referenceUnderlying) {
+            AppendTypeReference(builder, referenceUnderlying, ownerType, function)
+            return
+        }
         switch type {
             case nil {
                 builder.Append("System.Void")
@@ -255,16 +265,6 @@ internal shared class SymbolDocumentationIdProvider {
             case byRefType is ByRefTypeSymbol {
                 AppendTypeReference(builder, byRefType.PointeeType, ownerType, function)
                 builder.Append('@')
-                return
-            }
-            case nullableType is NullableTypeSymbol {
-                if NullableLifting.IsAnyValueTypeNullable(nullableType) {
-                    builder.Append("System.Nullable{")
-                    AppendTypeReference(builder, nullableType.UnderlyingType, ownerType, function)
-                    builder.Append('}')
-                } else {
-                    AppendTypeReference(builder, nullableType.UnderlyingType, ownerType, function)
-                }
                 return
             }
             case pointerType is PointerTypeSymbol {

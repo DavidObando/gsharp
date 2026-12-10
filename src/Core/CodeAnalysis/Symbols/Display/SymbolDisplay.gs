@@ -705,6 +705,7 @@ shared class SymbolDisplay {
 
     private func FormatType(type TypeSymbol?) string -> FormatType(type, qualifyNames: true)
 
+    @NullabilityRepresentation("Renders nullable, platform, and annotated type syntax")
     private func FormatType(type TypeSymbol?, qualifyNames bool, includeAnnotatedNullability bool = false) string {
         if type == nil || IsVoid(type) {
             return "void"
@@ -991,7 +992,7 @@ shared class SymbolDisplay {
                 (argument TypeSymbol) -> if ContainsPlatformType(argument) {
                     argument
                 } else {
-                    StripReferenceNullable(argument)
+                    argument.StripTopLevelReferenceNullability()
                 }
             )
                 .ToImmutableArray()
@@ -1003,21 +1004,6 @@ shared class SymbolDisplay {
             includeAnnotatedNullability
         )
         return true
-    }
-
-    /// Removes a top-level reference-type `?` (a nullable VALUE type is a
-    /// distinct CLR type and keeps its `?`), which is how a nested
-    /// argument rendered before issue #4361's display change.
-    /// @param type The argument type.
-    /// @returns The argument without a reference-nullability wrapper.
-    private func StripReferenceNullable(type TypeSymbol) TypeSymbol -> if type is NullableTypeSymbol{
-        UnderlyingType: {} underlying
-    } &&
-        underlying.ClrType?.IsValueType != true &&
-        !((underlying is StructSymbol && underlying.IsClass == false || underlying is EnumSymbol)) {
-        underlying
-    } else {
-        type
     }
 
     /// The element and array prefix of an imported CLR array, with the
@@ -1036,15 +1022,18 @@ shared class SymbolDisplay {
         if type.ClrType is not{IsArray: true} arrayClr || arrayClr.GetElementType() is not{} elementClr {
             return false
         }
-        element = switch type {
-            case annotated is NullabilityAnnotatedTypeSymbol: annotated.GetTypeArgumentSymbolForClrType(elementClr)
-            case imported is ImportedTypeSymbol when !imported.TypeArguments.IsDefault &&
-                imported.TypeArguments.Length == 1: imported.TypeArguments[0]
-            case _ is ImportedTypeSymbol: TypeSymbol.FromClrTypeWithoutNullability(
-                elementClr,
-                NullabilityFreeReason.TypeStructure
-            )
-            default: default(TypeSymbol?)
+        if type.TryGetAnnotatedTypeArgumentForClrType(elementClr, out var annotatedElement) {
+            element = annotatedElement
+        } else {
+            element = switch type {
+                case imported is ImportedTypeSymbol when !imported.TypeArguments.IsDefault &&
+                    imported.TypeArguments.Length == 1: imported.TypeArguments[0]
+                case _ is ImportedTypeSymbol: TypeSymbol.FromClrTypeWithoutNullability(
+                    elementClr,
+                    NullabilityFreeReason.TypeStructure
+                )
+                default: default(TypeSymbol?)
+            }
         }
         if element == nil {
             return false
@@ -1066,30 +1055,30 @@ shared class SymbolDisplay {
     /// @param type The type to scan.
     /// @returns `true` when a (cref:PlatformTypeSymbol) is present.
     private func ContainsPlatformType(type TypeSymbol?) bool {
-        switch type {
-            case nil {
-                return false
+        if type == nil {
+            return false
+        }
+        if type.ReferenceNullability == ReferenceNullabilityKind.Platform {
+            return true
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return ContainsPlatformType(nullableUnderlying)
+        }
+        if type.HasNullabilityAnnotation {
+            if TryGetImportedArrayElement(type, out var element, out _) {
+                return ContainsPlatformType(element)
             }
-            case PlatformTypeSymbol {
-                return true
-            }
-            case nullable is NullableTypeSymbol {
-                return ContainsPlatformType(nullable.UnderlyingType)
-            }
-            case annotated is NullabilityAnnotatedTypeSymbol {
-                if TryGetImportedArrayElement(annotated, out var element, out _) {
-                    return ContainsPlatformType(element)
-                }
-                if annotated.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} clr {
-                    let count = clr.GetGenericArguments().Length
-                    for var i = 0; i < count; i++ {
-                        if ContainsPlatformType(annotated.GetTypeArgumentSymbol(i)) {
-                            return true
-                        }
+            if type.ClrType is {IsGenericType: true, IsGenericTypeDefinition: false} clr {
+                let count = clr.GetGenericArguments().Length
+                for var i = 0; i < count; i++ {
+                    if type.TryGetAnnotatedTypeArgument(i, out var annotatedArg) && ContainsPlatformType(annotatedArg) {
+                        return true
                     }
                 }
-                return false
             }
+            return false
+        }
+        switch type {
             case slice is SliceTypeSymbol {
                 return ContainsPlatformType(slice.ElementType)
             }

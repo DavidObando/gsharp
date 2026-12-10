@@ -142,9 +142,8 @@ internal partial class OverloadResolver {
             return BoundErrorExpression(syntax)
         }
         var resultSlot LocalVariableSymbol? = nil
-        if resultType is NullableTypeSymbol nullableResult && ReflectionMetadataEmitter.IsValueTypeSymbol(
-            nullableResult.UnderlyingType
-        ) {
+        if resultType.TryGetStatedNullableUnderlying(out var nullableResultUnderlying) &&
+            ReflectionMetadataEmitter.IsValueTypeSymbol(nullableResultUnderlying) {
             let resultSlotName = "$$nres_" + binderCtx.NullConditionalCaptureCounter.ToString(
                 CultureInfo.InvariantCulture
             )
@@ -161,9 +160,10 @@ internal partial class OverloadResolver {
         out result BoundExpression
     ) bool {
         result = BoundErrorExpression(nil)
-        if syntax.NullableQuestionToken == nil ||
-            variable.Type is not NullableTypeSymbol nullable ||
-            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(nullable.UnderlyingType, out var functionType) {
+        if syntax.NullableQuestionToken == nil || !variable.Type.TryGetStatedNullableUnderlying(
+            out var nullableUnderlying
+        ) ||
+            !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(nullableUnderlying, out var functionType) {
             return false
         }
         let delegateLoad = BuildCalleeLoad(variable, syntax.Identifier, narrowedType: nil)
@@ -174,12 +174,12 @@ internal partial class OverloadResolver {
         let captureName = "$$ncap_" + (binderCtx.NullConditionalCaptureCounter += 1).ToString(
             CultureInfo.InvariantCulture
         )
-        let capture = LocalVariableSymbol(captureName, isReadOnly: true, type: nullable.UnderlyingType)
+        let capture = LocalVariableSymbol(captureName, isReadOnly: true, type: nullableUnderlying)
         let captureRef = BoundVariableExpression(nil, capture)
         var whenNotNull BoundExpression?
-        if !(nullable.UnderlyingType is FunctionTypeSymbol) &&
-            !(nullable.UnderlyingType is DelegateTypeSymbol) &&
-            nullable.UnderlyingType.ClrType is Type delegateClr &&
+        if !(nullableUnderlying is FunctionTypeSymbol) &&
+            !(nullableUnderlying is DelegateTypeSymbol) &&
+            nullableUnderlying.ClrType is Type delegateClr &&
             ClrTypeUtilities.IsDelegateType(delegateClr) {
             // The callback uses null to mean that no explicit type arguments were supplied.
             if !tryBindInheritedClrInstanceCall(
@@ -198,7 +198,7 @@ internal partial class OverloadResolver {
                 return true
             }
         } else {
-            if nullable.UnderlyingType is DelegateTypeSymbol namedDelegate {
+            if nullableUnderlying is DelegateTypeSymbol namedDelegate {
                 if !TryBindNamedDelegateArguments(
                     variable.Name,
                     namedDelegate,
@@ -247,9 +247,8 @@ internal partial class OverloadResolver {
             return true
         }
         var resultSlot LocalVariableSymbol? = nil
-        if resultType is NullableTypeSymbol nullableResult && ReflectionMetadataEmitter.IsValueTypeSymbol(
-            nullableResult.UnderlyingType
-        ) {
+        if resultType.TryGetStatedNullableUnderlying(out var nullableResultUnderlying) &&
+            ReflectionMetadataEmitter.IsValueTypeSymbol(nullableResultUnderlying) {
             let resultSlotName = "$$nres_" + binderCtx.NullConditionalCaptureCounter.ToString(
                 CultureInfo.InvariantCulture
             )
@@ -923,7 +922,7 @@ internal partial class OverloadResolver {
         var load = BuildCalleeLoad(
             variable,
             syntax.Identifier,
-            if nullSafe && variable.Type is NullableTypeSymbol {
+            if nullSafe && variable.Type.IsStatedNullable {
                 default(TypeSymbol?)
             } else {
                 narrowedType
@@ -1118,7 +1117,7 @@ internal partial class OverloadResolver {
         // nullable-typed implicit members can carry such a narrowing, and the
         // guard avoids invoking the diagnostic-emitting member-load path for any
         // other symbol shape.
-        let isNarrowableImplicitMember = variable.Type is NullableTypeSymbol &&
+        let isNarrowableImplicitMember = variable.Type.IsStatedNullable &&
             (
             variable is ImplicitFieldVariableSymbol ||
                 (variable is ImplicitPropertyVariableSymbol prop && prop.Property.HasGetter)
@@ -1202,8 +1201,8 @@ internal partial class OverloadResolver {
             Diagnostics.ReportExpressionMustHaveValue(calleeLocation)
             return BoundErrorExpression(nil)
         }
-        let callableType = if callee.Type is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let callableType = if callee.Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            nullableUnderlying
         } else {
             callee.Type
         }

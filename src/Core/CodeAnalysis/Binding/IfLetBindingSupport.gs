@@ -70,8 +70,10 @@ internal shared class IfLetBindingSupport {
             // underlying (non-null) type. A nullable spelling would be
             // self-defeating — reject it through the standard
             // initializer-type diagnostic by widening to the nullable.
-            if declaredUnderlying is NullableTypeSymbol declaredNullable {
-                declaredUnderlying = declaredNullable.UnderlyingType
+            if declaredUnderlying != nil && declaredUnderlying.TryGetStatedNullableUnderlying(
+                out var declaredNullableUnderlying
+            ) {
+                declaredUnderlying = declaredNullableUnderlying
             }
         }
         var initializerExpr = bindExpression(binding.Initializer)
@@ -99,10 +101,10 @@ internal shared class IfLetBindingSupport {
         // binding has something to strip. A non-nullable RHS is GS0296.
         var underlying TypeSymbol
         var nullableStorageType TypeSymbol
-        if initializerType is NullableTypeSymbol nullable {
-            underlying = nullable.UnderlyingType
-            nullableStorageType = nullable
-        } else if initializerType is PlatformTypeSymbol platform {
+        if initializerType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            underlying = nullableUnderlying
+            nullableStorageType = initializerType
+        } else if initializerType.TryGetPlatformUnderlying(out var platformUnderlying) {
             // ADR-0186 §6: `if let` / `guard let` / `while let` accept a `T!`
             // initializer and bind `T`. GS0296 asks "is there a nullability
             // strip to do here?", and for a platform value the answer is yes —
@@ -117,8 +119,8 @@ internal shared class IfLetBindingSupport {
             // choice with no representation consequence — and after the bind
             // the value IS known non-nil, which is the one fact `T!` cannot
             // state and `T?`-plus-narrowing can.
-            underlying = platform.UnderlyingType
-            nullableStorageType = NullableTypeSymbol.Get(platform.UnderlyingType)
+            underlying = platformUnderlying
+            nullableStorageType = NullableTypeSymbol.Get(platformUnderlying)
         } else if initializerType == TypeSymbol.Null {
             // A bare `nil` literal — there's no narrowing to do; bind to
             // the declared underlying type if available, otherwise error.

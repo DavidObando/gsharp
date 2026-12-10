@@ -2356,7 +2356,7 @@ internal shared class DefiniteAssignmentAnalyzer {
                 var matchedAliases = Dictionary[VariableSymbol, VariableSymbol](pointerAliases)
                 let failedAssigned = List[HashSet[VariableSymbol]](propertyPattern.Fields.Length + 1)
                 let failedAliases = List[Dictionary[VariableSymbol, VariableSymbol]](propertyPattern.Fields.Length + 1)
-                if propertyPattern.Type is NullableTypeSymbol || !ReflectionMetadataEmitter.IsValueTypeSymbol(
+                if propertyPattern.Type.IsStatedNullable || !ReflectionMetadataEmitter.IsValueTypeSymbol(
                     propertyPattern.Type
                 ) {
                     failedAssigned.Add(HashSet[VariableSymbol](assigned))

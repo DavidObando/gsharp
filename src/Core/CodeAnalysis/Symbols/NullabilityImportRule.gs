@@ -143,9 +143,9 @@ internal shared class NullabilityImportRule {
     internal func InferOpenSlotArgument(
         argument TypeSymbol,
         declaredState ClrNullabilityState
-    ) TypeSymbol -> if argument is NullableTypeSymbol nullable &&
-        DecideOpenSlot(declaredState, ClassifyArgument(nullable)) == ImportedReferenceNullability.Nullable {
-        nullable.UnderlyingType
+    ) TypeSymbol -> if argument.TryGetStatedNullableUnderlying(out var underlying) &&
+        DecideOpenSlot(declaredState, ClassifyArgument(argument)) == ImportedReferenceNullability.Nullable {
+        underlying
     } else {
         argument
     }
@@ -169,8 +169,8 @@ internal shared class NullabilityImportRule {
         argument TypeSymbol,
         declaredState ClrNullabilityState
     ) TypeSymbol -> if declaredState == ClrNullabilityState.Oblivious &&
-        !(argument is NullableTypeSymbol) &&
-        !(argument is PlatformTypeSymbol) &&
+        !argument.IsStatedNullable &&
+        argument.ReferenceNullability != ReferenceNullabilityKind.Platform &&
         ClassifyArgument(argument) == TypeArgumentKind.Reference {
         Apply(argument, ImportedReferenceNullability.Platform)
     } else {
@@ -194,7 +194,7 @@ internal shared class NullabilityImportRule {
                 cast[TypeSymbol](ByRefTypeSymbol.Get(liftedPointee))
             }
         }
-        if parameterType is NullableTypeSymbol {
+        if parameterType.IsStatedNullable {
             return parameterType
         }
         let kind = ClassifyArgument(parameterType)
@@ -311,6 +311,7 @@ internal shared class NullabilityImportRule {
     /// value type is.
     /// @param type The type to classify.
     /// @returns What is known about its kind.
+    @NullabilityRepresentation("Classifies TypeSymbol argument kind through wrapper representations")
     internal func ClassifyArgument(type TypeSymbol) TypeArgumentKind {
         switch type {
             case nullable is NullableTypeSymbol {

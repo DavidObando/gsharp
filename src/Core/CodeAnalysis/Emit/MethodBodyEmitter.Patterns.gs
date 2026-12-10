@@ -288,9 +288,7 @@ internal partial class MethodBodyEmitter {
             this.il.Branch(ILOpCode.Brfalse, failLabel)
             return
         }
-        let isValueNullable = valueType is NullableTypeSymbol nullable && ReflectionMetadataEmitter.IsValueTypeNullable(
-            nullable
-        )
+        let isValueNullable = NullableLifting.IsValueTypeNullable(valueType)
         if test == ConstantPatternTestKind.BoxedFloatEquals || test == ConstantPatternTestKind.ObjectEquals {
             // PatternBinder adds at most one conversion to the discriminant type.
             // Strip only that carrier; inner conversions determine the runtime value type.
@@ -445,8 +443,8 @@ internal partial class MethodBodyEmitter {
         // change that lifts that restriction is forced to revisit the
         // emit strategy before this branch is entered with malformed
         // assumptions.
-        if tp.TargetType is NullableTypeSymbol nullableTarget &&
-            nullableTarget.UnderlyingType?.ClrType is {IsValueType: true} {
+        if tp.TargetType.TryGetStatedNullableUnderlying(out var nullableTargetUnderlying) &&
+            nullableTargetUnderlying.ClrType is {IsValueType: true} {
             throw InvalidOperationException(
                 "Type-pattern emit does not support a Nullable<T> target type ('${tp.TargetType.Name}') over a value type. " +
                     "Per ECMA-335 the CLR boxes Nullable<T> as a boxed T (or null), so 'isinst Nullable<T>' " +
@@ -467,7 +465,8 @@ internal partial class MethodBodyEmitter {
         if !boxNeeded {
             if sourceType is TypeParameterSymbol {
                 boxNeeded = true
-            } else if sourceType is NullableTypeSymbol{UnderlyingType: TypeParameterSymbol underlyingTypeParameter} {
+            } else if sourceType.TryGetStatedNullableUnderlying(out var sourceUnderlying) &&
+                sourceUnderlying is TypeParameterSymbol underlyingTypeParameter {
                 boxNeeded = true
                 boxType = underlyingTypeParameter
             }
@@ -532,13 +531,13 @@ internal partial class MethodBodyEmitter {
             this.il.StoreLocal(receiverSlot!!)
         }
         var receiverType = valueType
-        if valueType is NullableTypeSymbol nullableValueType {
-            if NullableLifting.IsAnyValueTypeNullable(nullableValueType) {
+        if valueType.TryGetStatedNullableUnderlying(out var valueUnderlying) {
+            if valueType.IsValueTypeNullable {
                 let inputSlot = receiverSlot ??
                     throw InvalidOperationException("Nullable value property pattern requires an input slot.")
                 this.il.LoadLocal(inputSlot)
                 this.il.OpCode(ILOpCode.Box)
-                this.il.Token(this.outer.memberRefs.GetElementTypeToken(nullableValueType))
+                this.il.Token(this.outer.memberRefs.GetElementTypeToken(valueType))
                 this.il.Branch(ILOpCode.Brfalse, failLabel)
                 // The pattern allocates UnwrappedVariable under exactly the
                 // condition tested above, but against its own Type rather than
@@ -550,13 +549,13 @@ internal partial class MethodBodyEmitter {
                 )
                 receiverSlot = this.locals[unwrapped]
                 this.il.LoadLocalAddress(inputSlot)
-                if NullableLifting.RequiresSymbolicNullableGetValue(nullableValueType) {
+                if NullableLifting.RequiresSymbolicNullableGetValue(valueType) {
                     this.il.OpCode(ILOpCode.Call)
-                    this.il.Token(this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(nullableValueType))
+                    this.il.Token(this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(valueType))
                 } else {
-                    let underlyingClr = nullableValueType.UnderlyingType.ClrType ??
+                    let underlyingClr = valueUnderlying.ClrType ??
                         throw InvalidOperationException(
-                        "Nullable property-pattern input '$nullableValueType' has no CLR underlying type."
+                        "Nullable property-pattern input '$valueType' has no CLR underlying type."
                     )
                     this.il.OpCode(ILOpCode.Call)
                     this.il.Token(this.outer.wellKnown.GetNullableGetValueOrDefaultReference(underlyingClr))
@@ -570,7 +569,7 @@ internal partial class MethodBodyEmitter {
                 }
                 this.il.Branch(ILOpCode.Brfalse, failLabel)
             }
-            receiverType = nullableValueType.UnderlyingType
+            receiverType = valueUnderlying
         } else if !ReflectionMetadataEmitter.IsValueTypeSymbol(valueType) {
             // Recursive patterns reject null even when the source annotation is
             // non-nullable; runtime values can still arrive from oblivious code.
@@ -841,19 +840,7 @@ internal partial class MethodBodyEmitter {
         loadValue()
         this.il.StoreLocal(inputSlot)
         if unwrap.IsNullableValueWrapper {
-            var unwrappedInputType = valueType
-            while true {
-                if unwrappedInputType is NullabilityAnnotatedTypeSymbol annotated {
-                    unwrappedInputType = annotated.BaseType
-                    continue
-                }
-                if unwrappedInputType is PlatformTypeSymbol platform {
-                    unwrappedInputType = platform.UnderlyingType
-                    continue
-                }
-                break
-            }
-            let nullableInput = cast[NullableTypeSymbol](unwrappedInputType)
+            let nullableInput = valueType.StripNullabilityAnnotation().StripTopLevelPlatform()
             let unwrappedSlot = this.locals[unwrap.UnwrappedLocal!!]
             this.il.LoadLocalAddress(inputSlot)
             this.il.OpCode(ILOpCode.Call)
@@ -939,12 +926,17 @@ internal partial class MethodBodyEmitter {
             this.EmitExpression(rp.Value)
             return
         }
-        let nullableInput = cast[NullableTypeSymbol](rp.Type)
+        let nullableInput = rp.Type
+        let nullableInputUnderlying = if nullableInput.TryGetStatedNullableUnderlying(out var underlying) {
+            underlying
+        } else {
+            nullableInput
+        }
         let getHasValue = this.GetNullableHasValueRef(nullableInput)
         let getValue = this.GetNullableValueRef(nullableInput)
         let kind = rp.Op.Kind
         // The binder gives the value the type `T` when only the input can be nil.
-        let valueIsNullable = rp.Value.Type != nullableInput.UnderlyingType
+        let valueIsNullable = rp.Value.Type != nullableInputUnderlying
         let inputSlot = this.locals[inputVariable]
         loadValue()
         this.il.StoreLocal(inputSlot)
@@ -976,7 +968,7 @@ internal partial class MethodBodyEmitter {
         } else {
             this.EmitExpression(rp.Value)
         }
-        this.EmitRelationalComparison(kind, nullableInput.UnderlyingType)
+        this.EmitRelationalComparison(kind, nullableInputUnderlying)
         this.il.Branch(ILOpCode.Brfalse, failLabel)
     }
 

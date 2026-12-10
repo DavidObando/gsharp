@@ -1569,15 +1569,10 @@ internal partial class ExpressionBinder {
         }
         let receiverType = receiver.Type
         var underlying TypeSymbol
-        if receiverType is NullableTypeSymbol nullable {
-            underlying = nullable.UnderlyingType
-        } else if receiverType is PlatformTypeSymbol platform {
-            // ADR-0186 §6: `?.` accepts a `T!` receiver and yields `U?` as
-            // usual. This is also §4's "no check" case: the access is guarded
-            // by the `?.` itself, so no coercion to a non-null destination
-            // ever occurs — the capture is bound at the underlying `T` only
-            // on the branch where the value is already known non-nil.
-            underlying = platform.UnderlyingType
+        if receiverType.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            underlying = nullableUnderlying
+        } else if receiverType.TryGetPlatformUnderlying(out var platformUnderlying) {
+            underlying = platformUnderlying
         } else if receiverType == TypeSymbol.Null {
             // `nil?.x` is statically nil.
             return BoundLiteralExpression(nil, nil)
@@ -1688,9 +1683,8 @@ internal partial class ExpressionBinder {
         // canonical symbol-level value-type predicate keeps BCL behaviour
         // identical while covering user value types.
         var resultSlot LocalVariableSymbol? = nil
-        if resultType is NullableTypeSymbol nullableResult && ReflectionMetadataEmitter.IsValueTypeSymbol(
-            nullableResult.UnderlyingType
-        ) {
+        if resultType.TryGetStatedNullableUnderlying(out var nullableResultUnderlying) &&
+            ReflectionMetadataEmitter.IsValueTypeSymbol(nullableResultUnderlying) {
             let resultSlotName = "$$nres_" + binderCtx.NullConditionalCaptureCounter.ToString(
                 CultureInfo.InvariantCulture
             )

@@ -1202,9 +1202,9 @@ internal shared class ExternalClrOverrideResolver {
     }
 
     private func GetReturnValueShape(type TypeSymbol) TypeSymbol {
-        var shape = type.StripToBareShape()
-        while shape is ByRefTypeSymbol || NullableLifting.IsAnyValueTypeNullable(shape as NullableTypeSymbol) {
-            shape = TypeSymbol.GetWrappedTypes(shape).Single().StripToBareShape()
+        var shape = type.StripReferenceNullability(deep: false)
+        while shape is ByRefTypeSymbol || shape.IsValueTypeNullable {
+            shape = TypeSymbol.GetWrappedTypes(shape).Single().StripReferenceNullability(deep: false)
         }
         return shape
     }
@@ -1249,11 +1249,7 @@ internal shared class ExternalClrOverrideResolver {
         openMethodDefinition MethodInfo? = nil,
         methodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?])
     ) bool {
-        var type = type
-        type = switch type {
-            case annotated is NullabilityAnnotatedTypeSymbol: annotated.BaseType
-            default: type
-        }
+        var type = type.StripNullabilityAnnotation()
         for substitution in typeSubstitutions {
             // ADR-0193 Phase 2: [NullabilityFunnel] on purpose, for the same
             // reason as SlotSignaturesMatch: slot identity is nullability-free.

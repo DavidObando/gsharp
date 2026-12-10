@@ -466,8 +466,8 @@ internal shared class PInvokeBinder {
         if type == nil {
             return false
         }
-        let unwrapped = if type is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let unwrapped = if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            nullableUnderlying
         } else {
             type
         }

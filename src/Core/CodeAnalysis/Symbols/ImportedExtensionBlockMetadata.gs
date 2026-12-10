@@ -1674,10 +1674,9 @@ internal shared class ImportedExtensionBlockMetadata {
             }
             return true
         }
-        if s is NullableTypeSymbol || i is NullableTypeSymbol {
-            return s is NullableTypeSymbol sn &&
-                i is NullableTypeSymbol in_ &&
-                MetadataSignatureTypesMatch(sn.UnderlyingType, in_.UnderlyingType, groupingArity, compareModifiers)
+        if s.IsStatedNullable || i.IsStatedNullable {
+            return s.TryGetStatedNullableUnderlying(out var sn) && i.TryGetStatedNullableUnderlying(out var in_) &&
+                MetadataSignatureTypesMatch(sn, in_, groupingArity, compareModifiers)
         }
         return object.ReferenceEquals(s, i)
     }

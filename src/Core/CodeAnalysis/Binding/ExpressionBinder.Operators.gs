@@ -85,7 +85,8 @@ internal partial class ExpressionBinder {
         // `--platform-nil-checks=off` does NOT reach here: the switch governs
         // checks the compiler *inserts*, never one the author wrote — hence
         // `suppressible: false`.
-        if syntax.OperatorToken.Kind == SyntaxKind.BangBangToken && boundOperand.Type is PlatformTypeSymbol {
+        if syntax.OperatorToken.Kind == SyntaxKind.BangBangToken &&
+            boundOperand.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
             return binderCtx.InsertPlatformCheck(
                 boundOperand,
                 syntax.OperatorToken.Location,
@@ -186,8 +187,8 @@ internal partial class ExpressionBinder {
         if operatorToken.Kind == SyntaxKind.BangBangToken &&
             operand.Type != nil &&
             operand.Type != TypeSymbol.Error &&
-            !(operand.Type is NullableTypeSymbol) &&
-            !(operand.Type is PlatformTypeSymbol) &&
+            !operand.Type.IsStatedNullable &&
+            operand.Type.ReferenceNullability != ReferenceNullabilityKind.Platform &&
             !(operand.Type is TypeParameterSymbol tpOperand && !Binder.SatisfiesNotNullConstraint(tpOperand)) {
             Diagnostics.ReportRedundantNullAssertion(operatorToken.Location)
         }
@@ -2081,13 +2082,13 @@ internal partial class ExpressionBinder {
             let _ = ReportUnresolvedTargetlessValues(boundRight)
             return BoundErrorExpression.WithFailedOperands(boundLeft, boundRight)
         }
-        let nativeEqualityLeftType = if boundLeft.Type is NullableTypeSymbol nullableNativeLeft {
-            nullableNativeLeft.UnderlyingType
+        let nativeEqualityLeftType = if boundLeft.Type.TryGetStatedNullableUnderlying(out var nullableNativeLeft) {
+            nullableNativeLeft
         } else {
             boundLeft.Type
         }
-        let nativeEqualityRightType = if boundRight.Type is NullableTypeSymbol nullableNativeRight {
-            nullableNativeRight.UnderlyingType
+        let nativeEqualityRightType = if boundRight.Type.TryGetStatedNullableUnderlying(out var nullableNativeRight) {
+            nullableNativeRight
         } else {
             boundRight.Type
         }
@@ -2261,7 +2262,7 @@ internal partial class ExpressionBinder {
                 boundLeft,
                 coalesceTargetType
             ) {
-                let leftTarget = if coalesceTargetType is NullableTypeSymbol {
+                let leftTarget = if coalesceTargetType.IsStatedNullable {
                     coalesceTargetType
                 } else {
                     cast[TypeSymbol](NullableTypeSymbol.Get(coalesceTargetType))
@@ -2271,45 +2272,35 @@ internal partial class ExpressionBinder {
             }
         }
         if boundOperator == nil && operatorKind == SyntaxKind.QuestionQuestionToken {
-            let leftUnderlying TypeSymbol? = if boundLeft.Type is NullableTypeSymbol leftNullable {
-                leftNullable.UnderlyingType
+            let leftUnderlying TypeSymbol = if boundLeft.Type.TryGetStatedNullableUnderlying(out var leftNullable) {
+                leftNullable
             } else {
                 boundLeft.Type
             }
-            let rightUnderlying TypeSymbol? = if boundRight.Type is NullableTypeSymbol rightNullable {
-                rightNullable.UnderlyingType
+            let rightUnderlying TypeSymbol = if boundRight.Type.TryGetStatedNullableUnderlying(out var rightNullable) {
+                rightNullable
             } else {
                 boundRight.Type
             }
-            if leftUnderlying != nil &&
-                leftUnderlying != TypeSymbol.Null &&
+            if leftUnderlying != TypeSymbol.Null &&
                 ConversionClassifier.CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
                 boundRight,
                 leftUnderlying
             ) {
-                let common = if boundRight.Type is NullableTypeSymbol {
-                    cast[TypeSymbol](NullableTypeSymbol.Get(leftUnderlying))
-                } else {
-                    leftUnderlying
-                }
+                let common = TypeSymbol.CoalesceReferenceNullability(leftUnderlying, boundRight.Type)
                 boundOperator = BoundBinaryOperator.MakeNullCoalesce(boundLeft.Type, boundRight.Type, common)
-            } else if rightUnderlying != nil &&
-                rightUnderlying != TypeSymbol.Null &&
+            } else if rightUnderlying != TypeSymbol.Null &&
                 ConversionClassifier.CanConvertFunctionLiteralReturnWithUserDefinedImplicitConversion(
                 boundLeft,
                 rightUnderlying
             ) {
-                let leftTarget = if boundLeft.Type is NullableTypeSymbol {
+                let leftTarget = if boundLeft.Type.IsStatedNullable {
                     cast[TypeSymbol](NullableTypeSymbol.Get(rightUnderlying))
                 } else {
                     rightUnderlying
                 }
                 boundLeft = conversions.BindConversion(leftLocation, boundLeft, leftTarget)
-                let common = if boundRight.Type is NullableTypeSymbol {
-                    cast[TypeSymbol](NullableTypeSymbol.Get(rightUnderlying))
-                } else {
-                    rightUnderlying
-                }
+                let common = TypeSymbol.CoalesceReferenceNullability(rightUnderlying, boundRight.Type)
                 boundOperator = BoundBinaryOperator.MakeNullCoalesce(boundLeft.Type, boundRight.Type, common)
             }
         }
@@ -2460,7 +2451,7 @@ internal partial class ExpressionBinder {
             boundLeft,
             boundOperator.Type
         ) {
-            let leftTarget = if boundLeft.Type is NullableTypeSymbol && boundOperator.Type is not NullableTypeSymbol {
+            let leftTarget = if boundLeft.Type.IsStatedNullable && !boundOperator.Type.IsStatedNullable {
                 cast[TypeSymbol](NullableTypeSymbol.Get(boundOperator.Type))
             } else {
                 boundOperator.Type
@@ -2595,10 +2586,8 @@ internal partial class ExpressionBinder {
         // spill/HasValue pipeline produces invalid metadata/IL. The canonical
         // predicate includes CLR value types, same-compilation value structs,
         // and struct-constrained type parameters while excluding classes.
-        let leftIsNullableValueType = left.Type is NullableTypeSymbol leftNullable &&
-            NullableLifting.IsAnyValueTypeNullable(leftNullable)
-        let rightIsNullableValueType = right.Type is NullableTypeSymbol rightNullable &&
-            NullableLifting.IsAnyValueTypeNullable(rightNullable)
+        let leftIsNullableValueType = left.Type.IsValueTypeNullable
+        let rightIsNullableValueType = right.Type.IsValueTypeNullable
         if !leftIsNullableValueType && !rightIsNullableValueType {
             return false
         }
@@ -2730,13 +2719,17 @@ internal partial class ExpressionBinder {
         // through to an "operator undefined" diagnostic (GS0129).
         let userOpName string? = OperatorNames.TryGetBinaryName(opKind)
         if userOpName != nil {
-            let leftStructType StructSymbol? = if left.Type is NullableTypeSymbol leftNullableForStruct {
-                leftNullableForStruct.UnderlyingType as StructSymbol
+            let leftStructType StructSymbol? = if left.Type.TryGetStatedNullableUnderlying(
+                out var leftNullableForStruct
+            ) {
+                leftNullableForStruct as StructSymbol
             } else {
                 left.Type as StructSymbol
             }
-            let rightStructType StructSymbol? = if right.Type is NullableTypeSymbol rightNullableForStruct {
-                rightNullableForStruct.UnderlyingType as StructSymbol
+            let rightStructType StructSymbol? = if right.Type.TryGetStatedNullableUnderlying(
+                out var rightNullableForStruct
+            ) {
+                rightNullableForStruct as StructSymbol
             } else {
                 right.Type as StructSymbol
             }
@@ -2925,10 +2918,8 @@ internal partial class ExpressionBinder {
             converted = conversions.BindConversion(location, operand, parameterType)
             return !(converted is BoundErrorExpression)
         }
-        let sourceIsValueNullable = operand.Type is NullableTypeSymbol sourceNullable &&
-            NullableLifting.IsAnyValueTypeNullable(sourceNullable)
-        let targetIsValueNullable = parameterType is NullableTypeSymbol targetNullable &&
-            NullableLifting.IsAnyValueTypeNullable(targetNullable)
+        let sourceIsValueNullable = operand.Type.IsValueTypeNullable
+        let targetIsValueNullable = parameterType.IsValueTypeNullable
         if (!sourceIsValueNullable || targetIsValueNullable) &&
             ConversionClassifier.HasUserDefinedImplicitConversionForTypes(operand.Type, parameterType) {
             converted = conversions.BindConversion(location, operand, parameterType)
@@ -2966,12 +2957,12 @@ internal partial class ExpressionBinder {
             boundRight.Type == TypeSymbol.Never {
             return false
         }
-        let leftUnderlying TypeSymbol? = if boundLeft.Type is NullableTypeSymbol leftNullable {
-            leftNullable.UnderlyingType
+        let leftUnderlying TypeSymbol = if boundLeft.Type.TryGetStatedNullableUnderlying(out var leftNullable) {
+            leftNullable
         } else {
             boundLeft.Type
         }
-        if leftUnderlying == nil || leftUnderlying == TypeSymbol.Null {
+        if leftUnderlying == TypeSymbol.Null {
             return false
         }
         let leftConv = Conversion.Classify(leftUnderlying, target)
@@ -3050,7 +3041,7 @@ internal partial class ExpressionBinder {
                 GetNullableUnderlying(boundRight.Type) == TypeSymbol.Char
         ) {
             if GetNullableUnderlying(boundLeft.Type) == TypeSymbol.Char {
-                let promotedLeftType = if boundLeft.Type is NullableTypeSymbol {
+                let promotedLeftType = if boundLeft.Type.IsStatedNullable {
                     cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.Int32))
                 } else {
                     TypeSymbol.Int32
@@ -3058,7 +3049,7 @@ internal partial class ExpressionBinder {
                 boundLeft = conversions.BindConversion(leftLocation, boundLeft, promotedLeftType)
             }
             if GetNullableUnderlying(boundRight.Type) == TypeSymbol.Char {
-                let promotedRightType = if boundRight.Type is NullableTypeSymbol {
+                let promotedRightType = if boundRight.Type.IsStatedNullable {
                     cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.Int32))
                 } else {
                     TypeSymbol.Int32
@@ -3239,31 +3230,31 @@ internal partial class ExpressionBinder {
         // value-type Nullable<T> and the other is its underlying T, lift T to T?
         // and re-bind the homogeneous lifted operator.
         if boundOperator == nil {
-            if boundLeft.Type is NullableTypeSymbol leftNullable && NullableLifting.IsAnyValueTypeNullable(
-                leftNullable
-            ) &&
-                boundRight.Type == leftNullable.UnderlyingType {
-                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, leftNullable, leftNullable)
+            if boundLeft.Type.TryGetValueNullableUnderlying(out var leftValueUnderlying) &&
+                boundRight.Type == leftValueUnderlying {
+                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, boundLeft.Type)
                 if lifted != nil {
                     boundRight = if boundRight is BoundUnaryExpression{IsNarrowingUnwrap: true} rightUnwrap &&
-                        rightUnwrap.Operand.Type == leftNullable {
+                        rightUnwrap.Operand.Type == boundLeft.Type {
                         rightUnwrap.Operand
                     } else {
-                        conversions.BindConversion(rightLocation, boundRight, leftNullable)
+                        conversions.BindConversion(rightLocation, boundRight, boundLeft.Type)
                     }
                     boundOperator = lifted
                 }
-            } else if boundRight.Type is NullableTypeSymbol rightNullable && NullableLifting.IsAnyValueTypeNullable(
-                rightNullable
-            ) &&
-                boundLeft.Type == rightNullable.UnderlyingType {
-                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, rightNullable, rightNullable)
+            } else if boundRight.Type.TryGetValueNullableUnderlying(out var rightValueUnderlying) &&
+                boundLeft.Type == rightValueUnderlying {
+                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(
+                    operatorKind,
+                    boundRight.Type,
+                    boundRight.Type
+                )
                 if lifted != nil {
                     boundLeft = if boundLeft is BoundUnaryExpression{IsNarrowingUnwrap: true} leftUnwrap &&
-                        leftUnwrap.Operand.Type == rightNullable {
+                        leftUnwrap.Operand.Type == boundRight.Type {
                         leftUnwrap.Operand
                     } else {
-                        conversions.BindConversion(leftLocation, boundLeft, rightNullable)
+                        conversions.BindConversion(leftLocation, boundLeft, boundRight.Type)
                     }
                     boundOperator = lifted
                 }
@@ -3271,20 +3262,20 @@ internal partial class ExpressionBinder {
         }
         // 6.6 / §6.1: mixed-mode lift for heterogeneous nullable operands.
         if boundOperator == nil {
-            if boundLeft.Type is NullableTypeSymbol leftN2 &&
-                !(boundRight.Type is NullableTypeSymbol) &&
+            if boundLeft.Type.IsStatedNullable &&
+                !boundRight.Type.IsStatedNullable &&
                 boundRight.Type?.ClrType is {IsValueType: true} {
                 let rightLifted = NullableTypeSymbol.Get(boundRight.Type)
-                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, leftN2, rightLifted)
+                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, boundLeft.Type, rightLifted)
                 if lifted != nil {
                     boundRight = conversions.BindConversion(rightLocation, boundRight, rightLifted)
                     boundOperator = lifted
                 }
-            } else if boundRight.Type is NullableTypeSymbol rightN2 &&
-                !(boundLeft.Type is NullableTypeSymbol) &&
+            } else if boundRight.Type.IsStatedNullable &&
+                !boundLeft.Type.IsStatedNullable &&
                 boundLeft.Type?.ClrType is {IsValueType: true} {
                 let leftLifted = NullableTypeSymbol.Get(boundLeft.Type)
-                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, leftLifted, rightN2)
+                let lifted BoundBinaryOperator? = BoundBinaryOperator.Bind(operatorKind, leftLifted, boundRight.Type)
                 if lifted != nil {
                     boundLeft = conversions.BindConversion(leftLocation, boundLeft, leftLifted)
                     boundOperator = lifted
@@ -3294,14 +3285,14 @@ internal partial class ExpressionBinder {
         // Issue #1236: lifted (nullable) numeric widening + constant-integer-
         // literal adaptation on the UNDERLYING numeric types when at least one
         // operand is a value-type Nullable<T>.
-        if boundOperator == nil && (boundLeft.Type is NullableTypeSymbol || boundRight.Type is NullableTypeSymbol) {
-            let leftUnderlying TypeSymbol? = if boundLeft.Type is NullableTypeSymbol leftNum {
-                leftNum.UnderlyingType
+        if boundOperator == nil && (boundLeft.Type.IsStatedNullable || boundRight.Type.IsStatedNullable) {
+            let leftUnderlying TypeSymbol = if boundLeft.Type.TryGetStatedNullableUnderlying(out var leftNum) {
+                leftNum
             } else {
                 boundLeft.Type
             }
-            let rightUnderlying TypeSymbol? = if boundRight.Type is NullableTypeSymbol rightNum {
-                rightNum.UnderlyingType
+            let rightUnderlying TypeSymbol = if boundRight.Type.TryGetStatedNullableUnderlying(out var rightNum) {
+                rightNum
             } else {
                 boundRight.Type
             }
@@ -3651,31 +3642,10 @@ internal partial class ExpressionBinder {
         /// @param right The false-arm type.
         /// @returns The result lifted to nullable when either arm is nullable; otherwise [`result`](paramref).
         private func UnionArmNullability(result TypeSymbol?, left TypeSymbol?, right TypeSymbol?) TypeSymbol? {
-            if result == nil ||
-                result == TypeSymbol.Error ||
-                result == TypeSymbol.Never ||
-                result is NullableTypeSymbol {
-                return result
+            if result == nil {
+                return nil
             }
-            if left is NullableTypeSymbol || right is NullableTypeSymbol {
-                return NullableTypeSymbol.Get(result)
-            }
-            // ADR-0186 §3, type unification: lub(`T!`, `T`) is `T!`, lub(`T!`,
-            // `T!`) is `T!`, and lub(`T!`, `T?`) is `T?` — which the arm above
-            // already produced, because it runs first.
-            //
-            // The governing principle is that AN EXPLICIT STATEMENT ALWAYS BEATS
-            // THE ABSENCE OF ONE, and the ADR is emphatic that this is
-            // deliberately NOT symmetric absorption: `T?` wins, `T` does not. A
-            // `T` arm asserts non-nullness for *that* branch only and says nothing
-            // whatever about the platform branch, so promoting the union to `T`
-            // would silently convert an unknown into a guarantee — at a point
-            // where §4 would then insert no check, because no `T! -> T` coercion
-            // would appear anywhere.
-            if !(result is PlatformTypeSymbol) && (left is PlatformTypeSymbol || right is PlatformTypeSymbol) {
-                return PlatformTypeSymbol.Get(result)
-            }
-            return result
+            return TypeSymbol.JoinReferenceNullability(result, left ?? result, right ?? result)
         }
 
         /// ADR-0062: chooses a common result type for two conditional branches
@@ -3763,7 +3733,7 @@ internal partial class ExpressionBinder {
         /// @param type The non-nil arm's type.
         /// @returns The nullable form of [`type`](paramref) when `nil` can join it; otherwise [`type`](paramref).
         private func LiftForNilArm(type TypeSymbol?) TypeSymbol? {
-            if type == nil || type is NullableTypeSymbol || type is PlatformTypeSymbol {
+            if type == nil || type.IsStatedNullable || type.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return type
             }
             if type is TupleTypeSymbol tuple {
@@ -3856,33 +3826,8 @@ internal partial class ExpressionBinder {
         }
 
         private func IsExplicitlyNonNullImportedResult(expression BoundExpression) bool {
-            // Issue #3727: the metadata answer describes the DECLARED return type,
-            // which for a generic method is the open type parameter — `T Read<T>(ref
-            // T location)` carries no nullable annotation there, because its
-            // nullability is supplied by the type argument at each call site. The
-            // binder has already substituted it: `Volatile.Read(&x)` over an `x C?`
-            // really does produce a `C?`, and comparing that against `nil` is the
-            // whole point of the call. So an operand the binder itself typed
-            // nullable is never an "explicitly non-null" result, whatever the open
-            // declaration says.
-            if expression.Type is NullableTypeSymbol {
-                return false
-            }
-            // ADR-0186 §6/§7: a platform result is the exact opposite of an
-            // "explicitly non-null" one — nobody stated anything about it, which
-            // is why `x == nil` on a `T!` must be legal and GS0129 must not fire.
-            // This predicate is the reason it otherwise does: it asks "is this a
-            // nullable result?" by testing `is not NullableTypeSymbol`, and a
-            // platform wrapper is not one, so an oblivious result read as `T!`
-            // was classified as explicitly non-null and the comparison rejected
-            // outright — before `BoundBinaryOperator.Bind`'s nil-compare arm was
-            // ever consulted.
-            //
-            // This is the shape ADR-0186's cost estimate warns about: 636
-            // `NullableTypeSymbol` sites, each one a decision about whether
-            // `PlatformTypeSymbol` belongs beside it. Most do not. A site that
-            // asks "does this admit nil?" does.
-            if expression.Type is PlatformTypeSymbol {
+            if expression.Type.IsStatedNullable ||
+                expression.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return false
             }
             let method MethodInfo? = switch expression {
@@ -3890,9 +3835,11 @@ internal partial class ExpressionBinder {
                 case staticCall is BoundImportedCallExpression: staticCall.Function.Method
                 default: default(MethodInfo?)
             }
-            return method?.ReturnType is {IsValueType: false} && ClrNullability.GetReturnTypeSymbol(method) is not(
-                NullableTypeSymbol or PlatformTypeSymbol
-            )
+            if method?.ReturnType is not{IsValueType: false} {
+                return false
+            }
+            let returnType = ClrNullability.GetReturnTypeSymbol(method)
+            return !returnType.IsStatedNullable && returnType.ReferenceNullability != ReferenceNullabilityKind.Platform
         }
 
         /// Issue #2388: true for the six comparison operators whose C# lifted
@@ -3912,7 +3859,7 @@ internal partial class ExpressionBinder {
         }
 
         private func IsNonNullableValueTypeOperatorSlot(type TypeSymbol) bool {
-            return !(type is NullableTypeSymbol) &&
+            return !type.IsStatedNullable &&
                 !(type is ByRefTypeSymbol) &&
                 type != TypeSymbol.Void &&
                 !TypeSymbol.IsByRefLike(type) &&
@@ -3929,15 +3876,13 @@ internal partial class ExpressionBinder {
 
         private func CanApplyLiftedUserOperator(operandType TypeSymbol?, parameterType TypeSymbol) bool {
             let underlyingOperand = Invariant.Required(
-                if operandType is NullableTypeSymbol nullable {
-                    nullable.UnderlyingType
+                if operandType != nil && operandType.TryGetStatedNullableUnderlying(out var nullable) {
+                    nullable
                 } else {
                     operandType
                 },
                 "an operator operand has a type",
-                expression: `operandType is NullableTypeSymbol nullable
-                ? nullable.UnderlyingType
-                : operandType`
+                expression: "operandType"
             )
             let conversion = Conversion.Classify(underlyingOperand, parameterType)
             return (conversion.Exists && conversion.IsImplicit) ||
@@ -3952,8 +3897,8 @@ internal partial class ExpressionBinder {
             type == TypeSymbol.Decimal
 
         private func GetConcreteDelegateType(type TypeSymbol) TypeSymbol? {
-            let candidate = if type is NullableTypeSymbol nullable {
-                nullable.UnderlyingType
+            let candidate = if type.TryGetStatedNullableUnderlying(out var nullable) {
+                nullable
             } else {
                 type
             }
@@ -3971,8 +3916,7 @@ internal partial class ExpressionBinder {
             }
         }
 
-        private func MayBeNilDelegateOperand(type TypeSymbol) bool -> type == TypeSymbol.Null ||
-            type is NullableTypeSymbol
+        private func MayBeNilDelegateOperand(type TypeSymbol) bool -> type == TypeSymbol.Null || type.IsStatedNullable
 
         private func IsUnresolvedMethodGroup(
             expression BoundExpression
@@ -4055,14 +3999,20 @@ internal partial class ExpressionBinder {
             operandType TypeSymbol,
             out promotedType TypeSymbol?
         ) bool {
-            let nullable NullableTypeSymbol? = operandType as NullableTypeSymbol
-            if (nullable?.UnderlyingType ?? operandType) == TypeSymbol.Char &&
+            let isNullable = operandType.TryGetStatedNullableUnderlying(out var nullableUnderlying)
+            if (
+                if isNullable {
+                    nullableUnderlying!!
+                } else {
+                    operandType
+                }
+            ) == TypeSymbol.Char &&
                 (
                 operatorKind == SyntaxKind.PlusToken ||
                     operatorKind == SyntaxKind.MinusToken ||
                     operatorKind == SyntaxKind.TildeToken
             ) {
-                promotedType = if nullable == nil {
+                promotedType = if !isNullable {
                     TypeSymbol.Int32
                 } else {
                     cast[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.Int32))
@@ -4083,10 +4033,18 @@ internal partial class ExpressionBinder {
             if !IsPromotedCharOperator(operatorKind) {
                 return false
             }
-            let leftNullable NullableTypeSymbol? = leftType as NullableTypeSymbol
-            let rightNullable NullableTypeSymbol? = rightType as NullableTypeSymbol
-            let left = leftNullable?.UnderlyingType ?? leftType
-            let right = rightNullable?.UnderlyingType ?? rightType
+            let leftIsNullable = leftType.TryGetStatedNullableUnderlying(out var leftNullableUnderlying)
+            let rightIsNullable = rightType.TryGetStatedNullableUnderlying(out var rightNullableUnderlying)
+            let left = if leftIsNullable {
+                leftNullableUnderlying!!
+            } else {
+                leftType
+            }
+            let right = if rightIsNullable {
+                rightNullableUnderlying!!
+            } else {
+                rightType
+            }
             if left != TypeSymbol.Char && right != TypeSymbol.Char {
                 return false
             }
@@ -4117,7 +4075,7 @@ internal partial class ExpressionBinder {
             } else {
                 return false
             }
-            promotedType = if leftNullable != nil || rightNullable != nil {
+            promotedType = if leftIsNullable || rightIsNullable {
                 cast[TypeSymbol](NullableTypeSymbol.Get(target))
             } else {
                 target
@@ -4141,20 +4099,15 @@ internal partial class ExpressionBinder {
             operatorKind == SyntaxKind.GreaterToken ||
             operatorKind == SyntaxKind.GreaterOrEqualsToken
 
-        private func GetNullableUnderlying(type TypeSymbol) TypeSymbol? -> if type is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        private func GetNullableUnderlying(type TypeSymbol) TypeSymbol? -> if type.TryGetStatedNullableUnderlying(
+            out var underlying
+        ) {
+            underlying
         } else {
             type
         }
 
-        // Issue #4324: strips either reference-nullability wrapper — `T?` or
-        // ADR-0186's platform `T!` — for operand tests that are about the
-        // underlying type rather than about whether the value may be nil.
-        private func GetReferenceNullabilityUnderlying(type TypeSymbol) TypeSymbol? -> switch type {
-            case nullable is NullableTypeSymbol: nullable.UnderlyingType
-            case platform is PlatformTypeSymbol: platform.UnderlyingType
-            default: type
-        }
+        private func GetReferenceNullabilityUnderlying(type TypeSymbol) TypeSymbol? -> type.UnwrapAnyNullability()
 
         // issue #1144: the ten G# integer primitive types (signed + unsigned,
         // including the native-int pair). Membership mirrors the integral sets in
@@ -4370,8 +4323,8 @@ internal partial class ExpressionBinder {
             out integerType TypeSymbol
         ) bool {
             converted = nil
-            integerType = if target is NullableTypeSymbol nullable && NullableLifting.IsAnyValueTypeNullable(nullable) {
-                nullable.UnderlyingType
+            integerType = if target != nil && target.TryGetValueNullableUnderlying(out var targetValueUnderlying) {
+                targetValueUnderlying
             } else {
                 target ?? TypeSymbol.Error
             }
@@ -4443,11 +4396,8 @@ internal partial class ExpressionBinder {
             explicitMethodTypeArguments ImmutableArray[TypeSymbol] = default(ImmutableArray[TypeSymbol])
         )((int32, Type, ParameterInfo, ImmutableArray[TypeSymbol?]) -> ClrOverloadResolution.ImplicitConversionKind?)? {
             let DeclaresImplicitOperator = func (type TypeSymbol) bool {
-                var type = type
-                while type is NullableTypeSymbol nullable {
-                    type = nullable.UnderlyingType
-                }
-                return type is StructSymbol owner && owner.StaticMethods.Any(
+                let unwrapped = type.UnwrapAnyNullability()
+                return unwrapped is StructSymbol owner && owner.StaticMethods.Any(
                     (method FunctionSymbol) -> string.Equals(method.Name, "op_Implicit", StringComparison.Ordinal) &&
                         method.Parameters.Length == 1
                 )
@@ -4628,9 +4578,10 @@ internal partial class ExpressionBinder {
                         return ClrOverloadResolution.ImplicitConversionKind.Identity
                     }
                     if fpStandard.IsImplicit {
-                        return if (
-                            sourceType is StructSymbol and {IsClass: false} or EnumSymbol or NullableTypeSymbol
-                        ) {
+                        return if sourceType is StructSymbol and
+                            {IsClass: false} or
+                            EnumSymbol ||
+                            sourceType.IsStatedNullable {
                             ClrOverloadResolution.ImplicitConversionKind.Boxing
                         } else {
                             ClrOverloadResolution.ImplicitConversionKind.Reference
@@ -4747,7 +4698,10 @@ internal partial class ExpressionBinder {
                     return ClrOverloadResolution.ImplicitConversionKind.Identity
                 }
                 if standard.IsImplicit {
-                    return if (sourceType is StructSymbol and {IsClass: false} or EnumSymbol or NullableTypeSymbol) {
+                    return if sourceType is StructSymbol and
+                        {IsClass: false} or
+                        EnumSymbol ||
+                        sourceType.IsStatedNullable {
                         ClrOverloadResolution.ImplicitConversionKind.Boxing
                     } else {
                         ClrOverloadResolution.ImplicitConversionKind.Reference
@@ -4759,12 +4713,7 @@ internal partial class ExpressionBinder {
                 )
                 // Lifted symbolic operators are not yet materialized by CLR
                 // argument lowering, so they must remain inapplicable here.
-                return if sourceType is NullableTypeSymbol sourceNullable &&
-                    bareTarget is NullableTypeSymbol targetNullable &&
-                    NullableLifting.IsAnyValueTypeNullable(sourceNullable) && NullableLifting.IsAnyValueTypeNullable(
-                    targetNullable
-                ) &&
-                    hasUserDefined {
+                return if sourceType.IsValueTypeNullable && bareTarget.IsValueTypeNullable && hasUserDefined {
                     ClrOverloadResolution.ImplicitConversionKind.None
                 } else {
                     (
@@ -5403,11 +5352,12 @@ internal partial class ExpressionBinder {
         internal func IsApplicableIgnoringReferenceNullability(
             sourceType TypeSymbol?,
             targetType TypeSymbol?
-        ) bool -> sourceType is NullableTypeSymbol referenceNullable &&
+        ) bool -> sourceType != nil &&
+            sourceType.TryGetStatedNullableUnderlying(out var referenceNullableUnderlying) &&
             targetType != nil &&
-            !(targetType is NullableTypeSymbol) &&
-            Conversion.IsReferenceLikeTarget(referenceNullable.UnderlyingType) && Conversion.ClassifyNonStructural(
-            referenceNullable.UnderlyingType,
+            !targetType.IsStatedNullable &&
+            Conversion.IsReferenceLikeTarget(referenceNullableUnderlying) && Conversion.ClassifyNonStructural(
+            referenceNullableUnderlying,
             targetType
         )
             .IsImplicit

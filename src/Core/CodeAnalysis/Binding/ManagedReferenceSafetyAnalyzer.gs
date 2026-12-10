@@ -695,7 +695,7 @@ internal class ManagedReferenceSafetyAnalyzer : BoundTreeWalker {
             fields = tuple.ElementTypes
         } else if type is ArrayTypeSymbol{Length: > 0} array {
             fields = []TypeSymbol{array.ElementType}
-        } else if !(type is NullableTypeSymbol) &&
+        } else if !type.IsStatedNullable &&
             !(type is TypeParameterSymbol) &&
             type.ClrType is {IsValueType: true, IsPrimitive: false, IsEnum: false, IsGenericParameter: false} clr {
             fields = clr.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Select(

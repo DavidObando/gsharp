@@ -164,7 +164,7 @@ internal shared class ExpressionTreeRestrictionValidator {
     private func ValidateReceiver(receiver BoundExpression?, diagnostics DiagnosticBag) {
         if receiver is BoundUnaryExpression check &&
             check.Op.Kind == BoundUnaryOperatorKind.NullAssertion &&
-            check.Operand.Type is PlatformTypeSymbol {
+            check.Operand.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
             ValidateExpression(check.Operand, diagnostics)
             return
         }
@@ -214,7 +214,7 @@ internal shared class ExpressionTreeRestrictionValidator {
                 if (unary.Op.Kind is BoundUnaryOperatorKind.ReferenceOf or BoundUnaryOperatorKind.DereferenceOf) {
                     diagnostics.ReportExpressionTreeUnsupported(LocationOf(unary.Syntax), "an unsafe pointer operation")
                 } else if unary.Op.Kind == BoundUnaryOperatorKind.NullAssertion &&
-                    unary.Operand.Type is PlatformTypeSymbol {
+                    unary.Operand.Type.ReferenceNullability == ReferenceNullabilityKind.Platform {
                     // ADR-0186 §4: a null assertion over a PLATFORM operand is
                     // the one reference-typed `!!` that is not pure static
                     // annotation. It lowers to a real
@@ -708,8 +708,8 @@ internal shared class ExpressionTreeRestrictionValidator {
     // permitted (see the GS0473 site above). An unconstrained type parameter is
     // treated conservatively as a value type: it may be instantiated with one.
     private func IsNullableValueTypeAssertion(unary BoundUnaryExpression) bool {
-        let underlying = if unary.Operand.Type is NullableTypeSymbol nullable {
-            nullable.UnderlyingType
+        let underlying = if unary.Operand.Type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            nullableUnderlying
         } else {
             unary.Operand.Type
         }

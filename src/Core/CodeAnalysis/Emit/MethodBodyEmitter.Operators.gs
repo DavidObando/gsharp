@@ -43,9 +43,7 @@ internal partial class MethodBodyEmitter {
             // closes `Nullable<>` over the emitted TypeDef/TypeSpec or the
             // generic-parameter slot. Mirrors the primitive value-type arm
             // below (issue #504).
-            if u.Operand.Type is NullableTypeSymbol userVtNullable && NullableLifting.RequiresSymbolicNullableGetValue(
-                userVtNullable
-            ) {
+            if u.Operand.Type.IsStatedNullable && NullableLifting.RequiresSymbolicNullableGetValue(u.Operand.Type) {
                 if !this.receiverSpillSlots.TryGetValue(u.Operand, out var userVtSlot) {
                     throw InvalidOperationException(
                         "No scratch slot pre-allocated for user value-type Nullable<T> '!!' operand — check NullableValueTypeUnwrapCollector and the prepass in CollectLocalsAndLabels."
@@ -55,19 +53,11 @@ internal partial class MethodBodyEmitter {
                 this.il.StoreLocal(userVtSlot)
                 this.il.LoadLocalAddress(userVtSlot)
                 this.il.OpCode(ILOpCode.Call)
-                this.il.Token(this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(userVtNullable))
+                this.il.Token(this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(u.Operand.Type))
                 return
             }
-            // Issue #504: a value-type `Nullable<T>` operand cannot use
-            // `dup; brtrue` (the `Nullable<T>` struct on the stack has no
-            // valid `brtrue` interpretation — it produces invalid IL).
-            // Instead, spill the struct to a pre-allocated `Nullable<T>`
-            // slot, take its address, and call `Nullable<T>::get_Value()`,
-            // which returns the underlying T or throws
-            // `InvalidOperationException` when `HasValue == false`. This
-            // matches the BCL `Nullable<T>.Value` property's semantics.
-            if u.Operand.Type is NullableTypeSymbol operandNullable &&
-                operandNullable.UnderlyingType?.ClrType is {IsValueType: true} innerClr {
+            if u.Operand.Type.TryGetStatedNullableUnderlying(out var operandUnderlying) &&
+                operandUnderlying.ClrType is {IsValueType: true} innerClr {
                 if !this.receiverSpillSlots.TryGetValue(u.Operand, out var unwrapSlot) {
                     throw InvalidOperationException(
                         "No scratch slot pre-allocated for value-type Nullable<T> '!!' operand — check NullableValueTypeUnwrapCollector and the prepass in CollectLocalsAndLabels."
@@ -156,14 +146,14 @@ internal partial class MethodBodyEmitter {
         }
         // Issue #2544: predefined unary operators over Nullable<T> are lifted.
         // Identity preserves the wrapper; other operators branch on HasValue.
-        if u.Operand.Type is NullableTypeSymbol liftedOperand &&
-            u.Type is NullableTypeSymbol liftedResult &&
-            NullableLifting.IsValueTypeNullable(liftedOperand) {
+        if u.Operand.Type.IsStatedNullable && u.Type.IsStatedNullable && NullableLifting.IsValueTypeNullable(
+            u.Operand.Type
+        ) {
             if u.Op.Kind == BoundUnaryOperatorKind.Identity {
                 this.EmitExpression(u.Operand)
                 return
             }
-            this.EmitLiftedNullableUnary(u, liftedOperand, liftedResult)
+            this.EmitLiftedNullableUnary(u, u.Operand.Type, u.Type)
             return
         }
         // Issue #2023: checked integral negation (`-x` where x could be the
@@ -208,8 +198,8 @@ internal partial class MethodBodyEmitter {
 
     private func EmitLiftedNullableUnary(
         u BoundUnaryExpression,
-        operandNullable NullableTypeSymbol,
-        resultNullable NullableTypeSymbol
+        operandNullable TypeSymbol,
+        resultNullable TypeSymbol
     ) {
         if operandNullable != resultNullable {
             throw NotSupportedException(
@@ -227,7 +217,11 @@ internal partial class MethodBodyEmitter {
         this.il.OpCode(ILOpCode.Call)
         this.il.Token(this.GetNullableHasValueRef(operandNullable))
         this.il.Branch(ILOpCode.Brfalse, nullResult)
-        let underlying = operandNullable.UnderlyingType
+        let underlying = if operandNullable.TryGetStatedNullableUnderlying(out var opUnderlying) {
+            opUnderlying
+        } else {
+            operandNullable
+        }
         if u.Op.Kind == BoundUnaryOperatorKind.Negation && u.IsChecked && IsIntegralNegationOperand(underlying) {
             if underlying == TypeSymbol.Int64 {
                 this.il.LoadConstantI8(0)
@@ -323,9 +317,9 @@ internal partial class MethodBodyEmitter {
             // `Nullable<T>::get_Value()` (when the result type is the
             // underlying `T`); both shapes leave a verifiable stack
             // matching the operator's declared result type.
-            let leftNullable NullableTypeSymbol? = b.Left.Type as NullableTypeSymbol
-            if leftNullable != nil && !NullableLifting.RequiresSymbolicNullableGetValue(leftNullable) &&
-                leftNullable.UnderlyingType?.ClrType is {IsValueType: true} innerClr {
+            if b.Left.Type.TryGetStatedNullableUnderlying(out var leftNullableUnderlying) &&
+                !NullableLifting.RequiresSymbolicNullableGetValue(b.Left.Type) &&
+                leftNullableUnderlying.ClrType is {IsValueType: true} innerClr {
                 if !this.nullableCoalesceSpillSlots.TryGetValue(b, out var slot) {
                     throw InvalidOperationException(
                         "No scratch slot pre-allocated for value-type Nullable<T> '??' LHS — check NullableValueTypeCoalesceCollector and the prepass in CollectLocalsAndLabels."
@@ -340,39 +334,17 @@ internal partial class MethodBodyEmitter {
                 let end = this.il.DefineLabel()
                 this.il.Branch(ILOpCode.Brfalse, fallback)
                 // Non-null branch: reproduce the operator's result type.
-                if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(b.Type, leftNullable) {
-                    // Result is `Nullable<T>` — push the spilled wrapper as
-                    // a value. Reloading the slot preserves the present
-                    // wrapper (`HasValue == true`) so the consumer sees
-                    // the same boxed/wrapped shape it would have observed
-                    // had the coalesce been absent.
+                if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(b.Type, b.Left.Type) {
                     this.il.LoadLocal(slot)
                 } else {
-                    // Result is the underlying `T` — call `GetValueOrDefault()`
-                    // off the slot's address. `HasValue == true` was just
-                    // observed, so the value is present; routing through
-                    // `GetValueOrDefault` (Issue #752 / ADR-0084 L3) avoids
-                    // the BCL `get_Value` property's redundant HasValue check
-                    // and throw path, producing a strictly cheaper IL shape
-                    // with no boxing and no callvirt while still leaving the
-                    // verifier-clean `T` on the stack.
                     this.il.LoadLocalAddress(slot)
                     this.il.OpCode(ILOpCode.Call)
                     this.il.Token(this.outer.wellKnown.GetNullableGetValueOrDefaultReference(innerClr))
-                    // Issue #1239: when the best common type widened the left's
-                    // underlying numeric type (e.g. `int32? ?? int64` → `int64`),
-                    // convert the unwrapped underlying value to the result type so
-                    // the non-null branch leaves a value of `b.Type` on the stack,
-                    // matching the (already-converted) right branch.
-                    if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                        b.Type,
-                        leftNullable.UnderlyingType
-                    ) {
-                        if b.Type is NullableTypeSymbol resultNullable && ReflectionMetadataEmitter.IsValueTypeNullable(
-                            resultNullable
-                        ) &&
-                            resultNullable.UnderlyingType?.ClrType is {IsValueType: true} resultInnerClr {
-                            this.TryEmitNumericConversion(leftNullable.UnderlyingType, resultNullable.UnderlyingType)
+                    if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(b.Type, leftNullableUnderlying) {
+                        if b.Type.TryGetStatedNullableUnderlying(out var resultUnderlying) &&
+                            NullableLifting.IsValueTypeNullable(b.Type) &&
+                            resultUnderlying.ClrType is {IsValueType: true} resultInnerClr {
+                            this.TryEmitNumericConversion(leftNullableUnderlying, resultUnderlying)
                             if !NullableLifting.TryConstructNullable(
                                 this.outer.emitCtx.References,
                                 resultInnerClr,
@@ -396,39 +368,22 @@ internal partial class MethodBodyEmitter {
                                 (valueBoxTarget.IsSameAs(typeof(ValueType)) || valueBoxTarget.IsSameAs(typeof(Enum)))
                         ) {
                             this.il.OpCode(ILOpCode.Box)
-                            this.il.Token(this.outer.memberRefs.GetElementTypeToken(leftNullable.UnderlyingType))
+                            this.il.Token(this.outer.memberRefs.GetElementTypeToken(leftNullableUnderlying))
                             this.EmitInterfaceMergeCastIfNeeded(b.Left, b.Type)
                         } else {
-                            this.TryEmitNumericConversion(leftNullable.UnderlyingType, b.Type)
+                            this.TryEmitNumericConversion(leftNullableUnderlying, b.Type)
                         }
                     }
                 }
                 this.il.Branch(ILOpCode.Br, end)
-                // Null branch: evaluate RHS, which the binder typed to
-                // match the operator's result (either `T` or `Nullable<T>`).
                 this.il.MarkLabel(fallback)
                 this.EmitExpression(b.Right)
                 this.EmitInterfaceMergeCastIfNeeded(b.Right, b.Type)
                 this.il.MarkLabel(end)
                 return
             }
-            // Issue #831: NullCoalesce over a class-constrained (or
-            // unconstrained) `T?` whose underlying is an open type
-            // parameter. The underlying T has no static ClrType, so
-            // neither the value-type Nullable<T> spill branch above nor
-            // the bottom `dup; brtrue` shape is verifiable IL: the
-            // verifier rejects `dup` / `brtrue` on an opaque `!!T`
-            // stack value because it cannot prove T is a reference type
-            // at the signature layer (ECMA-335 III.1.8). Mirror the
-            // value-type spill: store the LHS to a `T`-typed slot, probe
-            // its non-nullness via `box !!T; brtrue/brfalse` (which the
-            // verifier accepts because `box` always produces an object
-            // reference), and either reload the slot or evaluate RHS.
-            // The JIT elides the box at runtime when T resolves to a
-            // reference type (ECMA-335 III.4.1), so the optimized native
-            // code is no worse than the original `dup; brtrue` shape.
-            if b.Left.Type is NullableTypeSymbol tpNullable &&
-                tpNullable.UnderlyingType is TypeParameterSymbol tpUnderlying &&
+            if b.Left.Type.TryGetStatedNullableUnderlying(out var tpLeftUnderlying) &&
+                tpLeftUnderlying is TypeParameterSymbol tpUnderlying &&
                 !tpUnderlying.HasValueTypeConstraint {
                 if !this.nullableCoalesceSpillSlots.TryGetValue(b, out var tpSlot) {
                     throw InvalidOperationException(
@@ -507,15 +462,14 @@ internal partial class MethodBodyEmitter {
             // `GetNullableGetValueMemberRefForUserValueType` helper that the
             // `!!` and `?.` emit paths use, rather than a separate special
             // case for the type-parameter shape.
-            if b.Left.Type is NullableTypeSymbol userVtNullable && NullableLifting.RequiresSymbolicNullableGetValue(
-                userVtNullable
-            ) {
+            if b.Left.Type.TryGetStatedNullableUnderlying(out var userVtUnderlying) &&
+                NullableLifting.RequiresSymbolicNullableGetValue(b.Left.Type) {
                 if !this.nullableCoalesceSpillSlots.TryGetValue(b, out var userVtSlot) {
                     throw InvalidOperationException(
                         "No scratch slot pre-allocated for user value-type Nullable<T> '??' LHS — check NullableValueTypeCoalesceCollector and the prepass in CollectLocalsAndLabels."
                     )
                 }
-                let userVtBoxToken = this.outer.memberRefs.GetElementTypeToken(userVtNullable)
+                let userVtBoxToken = this.outer.memberRefs.GetElementTypeToken(b.Left.Type)
                 let fallback = this.il.DefineLabel()
                 let end = this.il.DefineLabel()
                 this.EmitExpression(b.Left)
@@ -524,18 +478,15 @@ internal partial class MethodBodyEmitter {
                 this.il.OpCode(ILOpCode.Box)
                 this.il.Token(userVtBoxToken)
                 this.il.Branch(ILOpCode.Brfalse, fallback)
-                if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(b.Type, userVtNullable) {
+                if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(b.Type, b.Left.Type) {
                     // Result is `Nullable<UserT>` — reload the present wrapper.
                     this.il.LoadLocal(userVtSlot)
                 } else {
                     // Result is the underlying `UserT` — unwrap via get_Value.
                     this.il.LoadLocalAddress(userVtSlot)
                     this.il.OpCode(ILOpCode.Call)
-                    this.il.Token(this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(userVtNullable))
-                    if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(
-                        b.Type,
-                        userVtNullable.UnderlyingType
-                    ) &&
+                    this.il.Token(this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(b.Left.Type))
+                    if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(b.Type, userVtUnderlying) &&
                         (
                         b.Type.ClrType?.IsSameAs(typeof(object)) == true ||
                             IsInterfaceTargetType(b.Type) ||
@@ -545,7 +496,7 @@ internal partial class MethodBodyEmitter {
                         )
                     ) {
                         this.il.OpCode(ILOpCode.Box)
-                        this.il.Token(this.outer.memberRefs.GetElementTypeToken(userVtNullable.UnderlyingType))
+                        this.il.Token(this.outer.memberRefs.GetElementTypeToken(userVtUnderlying))
                         this.EmitInterfaceMergeCastIfNeeded(b.Left, b.Type)
                     }
                 }
@@ -614,8 +565,8 @@ internal partial class MethodBodyEmitter {
                 }
             )
             this.il.OpCode(ILOpCode.Castclass)
-            let resultType = if b.Type is NullableTypeSymbol nullableResult {
-                nullableResult.UnderlyingType
+            let resultType = if b.Type.TryGetStatedNullableUnderlying(out var nullableResult) {
+                nullableResult
             } else {
                 b.Type
             }
@@ -1073,12 +1024,12 @@ internal partial class MethodBodyEmitter {
     }
 
     private func TryEmitNullableUserStructEquality(b BoundBinaryExpression) bool {
-        if b.Left.Type is not NullableTypeSymbol leftNullable ||
-            b.Right.Type is not NullableTypeSymbol rightNullable ||
-            leftNullable.UnderlyingType is not StructSymbol structural ||
+        if !b.Left.Type.TryGetStatedNullableUnderlying(out var leftUnderlying) ||
+            !b.Right.Type.TryGetStatedNullableUnderlying(out var rightUnderlying) ||
+            leftUnderlying is not StructSymbol structural ||
             structural.IsClass ||
             (!structural.IsData && !structural.IsInline) ||
-            structural != rightNullable.UnderlyingType {
+            structural != rightUnderlying {
             return false
         }
         this.EmitBoxedNullableValueOperand(b.Left)
@@ -1250,25 +1201,14 @@ internal partial class MethodBodyEmitter {
     //       spill x and y; if either lacks value → default(Nullable<R>);
     //         otherwise → newobj Nullable<R>::.ctor(x.Value op y.Value).
     private func EmitLiftedNullableBinary(b BoundBinaryExpression, slots LiftedBinarySlots) {
-        let leftNullable = cast[NullableTypeSymbol](b.Left.Type)
-        let rightNullable = if b.Right.Type == TypeSymbol.Null {
-            default(NullableTypeSymbol?)
+        let leftNullable = b.Left.Type
+        let leftUnderlying = if leftNullable.TryGetStatedNullableUnderlying(out var lu) {
+            lu
         } else {
-            cast[NullableTypeSymbol](b.Right.Type)
+            throw InvalidOperationException("Lifted binary operator '${b.Op.Kind}' requires a nullable left operand.")
         }
-        let leftUnderlying = leftNullable.UnderlyingType
         let lhsSlot = slots.LhsSlot
         let rhsSlot = slots.RhsSlot
-        // Form 2: `x? == nil` / `x? != nil`. The IsNullCompare arm binds
-        // this with right-operand type Null; the slot bundle has no RHS
-        // and no result slot. Spill the LHS once and consult HasValue.
-        // For `== nil` the result is `!HasValue`; for `!= nil` it is
-        // `HasValue`. Issue #3626: route through GetNullableHasValueRef
-        // rather than the ClrType-only well-known lookup — a tuple
-        // underlying can have a symbolic-null ClrType (e.g. an element
-        // carries a nullable-reference-type annotation), and this is the
-        // only form reachable for `Nullable<TupleTypeSymbol>` since tuples
-        // have no other lifted binary operators.
         if b.Right.Type == TypeSymbol.Null {
             let getHasValue = this.GetNullableHasValueRef(leftNullable)
             this.EmitExpression(b.Left)
@@ -1287,14 +1227,13 @@ internal partial class MethodBodyEmitter {
             throw InvalidOperationException(
             "Lifted binary operator '${b.Op.Kind}' on Nullable<${leftUnderlying.Name}>: underlying has no CLR type."
         )
-        // Resolved only past the `x? == nil` arm above, which is the one form
-        // that has no nullable right operand at all.
-        let rightUnderlying = Invariant.Required(
-            rightNullable,
-            "lifted binary operator '${b.Op.Kind}': every form but the nil-compare handled above has a nullable right operand",
-            expression: "rightNullable"
-        )
-            .UnderlyingType
+        let rightUnderlying = if b.Right.Type.TryGetStatedNullableUnderlying(out var ru) {
+            ru
+        } else {
+            throw InvalidOperationException(
+                "lifted binary operator '${b.Op.Kind}': every form but the nil-compare handled above has a nullable right operand"
+            )
+        }
         let rightUnderlyingClr = rightUnderlying.ClrType ??
             throw InvalidOperationException(
             "Lifted binary operator '${b.Op.Kind}' on Nullable<${rightUnderlying.Name}>: underlying has no CLR type."
@@ -1317,20 +1256,17 @@ internal partial class MethodBodyEmitter {
             this.EmitLiftedOrdering(b.Op.Kind, lhsSlot, rhsSlot, leftUnderlying, leftUnderlyingClr, rightUnderlyingClr)
             return
         }
-        // Arithmetic / bitwise: produces Nullable<R>. Result slot is
-        // populated by the planner so the null branch can `initobj` a
-        // default Nullable<R> and `ldloc` it as a value.
         if slots.ResultSlot < 0 {
             throw InvalidOperationException(
                 "Lifted binary operator '${b.Op.Kind}' produces Nullable<R> but no result slot was pre-allocated; " +
                     "check LiftedBinaryOperatorCollector and the prepass in CollectLocalsAndLabels."
             )
         }
-        // For heterogeneous enum arithmetic (enum? + int32? → enum?), the
-        // result type may differ from the left underlying. Use the
-        // operator's result type to determine the Nullable<R> wrapper.
-        let resultNullable = cast[NullableTypeSymbol](b.Type)
-        let resultUnderlying = resultNullable.UnderlyingType
+        let resultUnderlying = if b.Type.TryGetStatedNullableUnderlying(out var resU) {
+            resU
+        } else {
+            throw InvalidOperationException("Lifted binary operator '${b.Op.Kind}' requires a nullable result type.")
+        }
         let resultUnderlyingClr = resultUnderlying.ClrType ??
             throw InvalidOperationException(
             "Lifted binary result Nullable<${resultUnderlying.Name}>: underlying has no CLR type."
@@ -1751,8 +1687,8 @@ internal partial class MethodBodyEmitter {
     // resolved method/function; only the "not both present" fallback value
     // differs (per C# §12.4.8's lifted-equality vs lifted-ordering rules).
     private func EmitLiftedNullableClrBinary(op BoundClrBinaryOperatorExpression, slots LiftedBinarySlots) {
-        let leftNullable = cast[NullableTypeSymbol](op.Left.Type)
-        let rightNullable = cast[NullableTypeSymbol](op.Right.Type)
+        let leftNullable = op.Left.Type
+        let rightNullable = op.Right.Type
         let lhsSlot = slots.LhsSlot
         let rhsSlot = slots.RhsSlot
         if rhsSlot < 0 {
@@ -1815,8 +1751,8 @@ internal partial class MethodBodyEmitter {
         op BoundClrBinaryOperatorExpression,
         lhsSlot int32,
         rhsSlot int32,
-        leftNullable NullableTypeSymbol,
-        rightNullable NullableTypeSymbol,
+        leftNullable TypeSymbol,
+        rightNullable TypeSymbol,
         mismatchResult bool,
         bothAbsentResult bool
     ) {
@@ -1869,8 +1805,8 @@ internal partial class MethodBodyEmitter {
         lhsSlot int32,
         rhsSlot int32,
         resultSlot int32,
-        leftNullable NullableTypeSymbol,
-        rightNullable NullableTypeSymbol
+        leftNullable TypeSymbol,
+        rightNullable TypeSymbol
     ) {
         if resultSlot < 0 {
             throw InvalidOperationException(
@@ -1880,11 +1816,12 @@ internal partial class MethodBodyEmitter {
         }
         let getHasValueLhs = this.GetNullableHasValueRef(leftNullable)
         let getHasValueRhs = this.GetNullableHasValueRef(rightNullable)
-        if op.Type is not NullableTypeSymbol resultNullable {
+        if !op.Type.IsStatedNullable {
             throw InvalidOperationException(
                 "Lifted CLR/user binary operator '${op.OperatorKind}' must produce a nullable result."
             )
         }
+        let resultNullable = op.Type
         let nullableToken = this.outer.memberRefs.GetElementTypeToken(resultNullable)
         let nullableCtor = this.GetNullableResultConstructor(resultNullable)
         let nullBranch = this.il.DefineLabel()
@@ -1911,17 +1848,21 @@ internal partial class MethodBodyEmitter {
         this.il.MarkLabel(end)
     }
 
-    private func GetNullableResultConstructor(nullable NullableTypeSymbol) EntityHandle {
-        if NullableLifting.RequiresSymbolicNullableGetValue(nullable) &&
-            !(nullable.UnderlyingType is TypeParameterSymbol) {
+    private func GetNullableResultConstructor(nullable TypeSymbol) EntityHandle {
+        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
+            u
+        } else {
+            nullable
+        }
+        if NullableLifting.RequiresSymbolicNullableGetValue(nullable) && !(underlying is TypeParameterSymbol) {
             return this.outer.memberRefs.GetNullableCtorMemberRefForUserValueType(nullable)
         }
-        if nullable.UnderlyingType is TypeParameterSymbol typeParameter && typeParameter.HasValueTypeConstraint {
+        if underlying is TypeParameterSymbol typeParameter && typeParameter.HasValueTypeConstraint {
             return this.outer.memberRefs.GetNullableCtorMemberRefForOpenTypeParameter(nullable)
         }
-        let resultUnderlyingClr = nullable.UnderlyingType?.ClrType ??
+        let resultUnderlyingClr = underlying.ClrType ??
             throw InvalidOperationException(
-            "Lifted operator result '${nullable.UnderlyingType?.Name}' has no runtime or symbolic value-type representation."
+            "Lifted operator result '${underlying.Name}' has no runtime or symbolic value-type representation."
         )
         if !NullableLifting.TryConstructNullable(
             this.outer.emitCtx.References,
@@ -1938,17 +1879,12 @@ internal partial class MethodBodyEmitter {
         return this.outer.memberRefs.GetCtorReference(ctor)
     }
 
-    // Issue #2388: HasValue/Value accessors on Nullable<T> need different
-    // MemberRef construction depending on whether T has a real runtime CLR
-    // Type (imported CLR value type, e.g. DateTime) or is still
-    // TypeBuilder-backed (same-compilation struct/enum) — mirrors the
-    // existing get_Value split already used by the `(v!!)` unwrap operator
-    // and the null-conditional receiver probe. Issue #3626: gated on the
-    // broader RequiresSymbolicNullableGetValue (not IsUserValueTypeNullable)
-    // so a tuple with a symbolic-null ClrType (e.g. an element carries a
-    // nullable-reference-type annotation) also routes through the symbolic
-    // MemberRef instead of dereferencing a null ClrType.
-    private func GetNullableHasValueRef(nullable NullableTypeSymbol) MemberReferenceHandle {
+    private func GetNullableHasValueRef(nullable TypeSymbol) MemberReferenceHandle {
+        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
+            u
+        } else {
+            nullable
+        }
         return if NullableLifting.RequiresSymbolicNullableGetValue(nullable) {
             this.outer.memberRefs.GetNullableGetHasValueMemberRefForUserValueType(nullable)
         } else {
@@ -1957,15 +1893,20 @@ internal partial class MethodBodyEmitter {
                 .wellKnown
                 .GetNullableGetHasValueReference(
                 Invariant.Required(
-                    nullable.UnderlyingType.ClrType,
+                    underlying.ClrType,
                     "a runtime nullable type has a CLR underlying type",
-                    expression: "nullable.UnderlyingType.ClrType"
+                    expression: "underlying.ClrType"
                 )
             )
         }
     }
 
-    private func GetNullableValueRef(nullable NullableTypeSymbol) MemberReferenceHandle {
+    private func GetNullableValueRef(nullable TypeSymbol) MemberReferenceHandle {
+        let underlying = if nullable.TryGetStatedNullableUnderlying(out var u) {
+            u
+        } else {
+            nullable
+        }
         return if NullableLifting.RequiresSymbolicNullableGetValue(nullable) {
             this.outer.memberRefs.GetNullableGetValueMemberRefForUserValueType(nullable)
         } else {
@@ -1974,15 +1915,15 @@ internal partial class MethodBodyEmitter {
                 .wellKnown
                 .GetNullableGetValueReference(
                 Invariant.Required(
-                    nullable.UnderlyingType.ClrType,
+                    underlying.ClrType,
                     "a runtime nullable type has a CLR underlying type",
-                    expression: "nullable.UnderlyingType.ClrType"
+                    expression: "underlying.ClrType"
                 )
             )
         }
     }
 
-    private func EmitUnwrappedNullableValue(slot int32, nullable NullableTypeSymbol) {
+    private func EmitUnwrappedNullableValue(slot int32, nullable TypeSymbol) {
         this.il.LoadLocalAddress(slot)
         this.il.OpCode(ILOpCode.Call)
         this.il.Token(this.GetNullableValueRef(nullable))
@@ -2007,13 +1948,13 @@ internal partial class MethodBodyEmitter {
             "this is the imported-CLR-operator branch; the same-compilation form (issue #2388) carries Function instead and is handled above",
             expression: "op.Method"
         )
-        var owner = if op.Left.Type is NullableTypeSymbol nullableOwner {
-            nullableOwner.UnderlyingType
+        var owner = if op.Left.Type.TryGetStatedNullableUnderlying(out var nullableOwner) {
+            nullableOwner
         } else {
             op.Left.Type
         }
-        let rightOwner = if op.Right.Type is NullableTypeSymbol nullableRight {
-            nullableRight.UnderlyingType
+        let rightOwner = if op.Right.Type.TryGetStatedNullableUnderlying(out var nullableRight) {
+            nullableRight
         } else {
             op.Right.Type
         }
@@ -2093,24 +2034,15 @@ internal partial class MethodBodyEmitter {
         // reference operands (`object`, `object?`, interfaces, user classes) leave
         // a reference on the stack and need no box.
         private func RefEqOperandNeedsBox(type TypeSymbol) bool -> type is TypeParameterSymbol ||
-            (type is NullableTypeSymbol nullable && nullable.UnderlyingType is TypeParameterSymbol)
+            (type.TryGetStatedNullableUnderlying(out var underlying) && underlying is TypeParameterSymbol)
 
-        private func IsNullableUserEnum(type TypeSymbol) bool -> type is NullableTypeSymbol nullable &&
-            (nullable.UnderlyingType is EnumSymbol || (nullable.UnderlyingType is StructSymbol s && !s.IsClass))
+        private func IsNullableUserEnum(type TypeSymbol) bool -> NullableLifting.IsUserValueTypeNullable(type)
 
-        /// Issue #1927: true when [`type`](paramref) is `string`,
-        /// `string?` or (ADR-0186 §6 / issue #4324) `string!`. All three
-        /// are a possibly-null `string` reference at runtime, so the existing
-        /// `String.Concat`/`String.Equals` IL handles them without extra
-        /// null-checks. This must stay in step with the binder's
-        /// `BoundBinaryOperator.IsStringOrNullableString`: the binder deciding
-        /// the operator exists while the emitter declines to emit it is a
-        /// crash, not a diagnostic.
-        /// @param type The operand type.
-        /// @returns Whether the operand is a string in any of the three states.
         private func IsStringOrNullableStringEmit(type TypeSymbol) bool -> type == TypeSymbol.String ||
-            (type is NullableTypeSymbol nullable && nullable.UnderlyingType == TypeSymbol.String) ||
-            (type is PlatformTypeSymbol platform && platform.UnderlyingType == TypeSymbol.String)
+            (
+            type.TryGetStatedNullableUnderlying(out var nullableUnderlying) && nullableUnderlying == TypeSymbol.String
+        ) ||
+            (type.TryGetPlatformUnderlying(out var platformUnderlying) && platformUnderlying == TypeSymbol.String)
 
         /// Issue #831 / #2300: matches `T? == nil` / `T? != nil` AND bare
         /// `T == nil` / `T != nil` (and their symmetric `nil == ...` forms)
@@ -2154,18 +2086,9 @@ internal partial class MethodBodyEmitter {
         /// to be verifier-clean: boxing a reference is a JIT-elided no-op,
         /// while boxing `Nullable<T>` per ECMA-335 III.4.1 yields a
         /// managed-null reference when HasValue is false.
-        private func IsOpenTypeParameterOrNullable(t TypeSymbol) bool {
-            return t is TypeParameterSymbol ||
-                (t is NullableTypeSymbol nullable && nullable.UnderlyingType is TypeParameterSymbol)
-        }
+        private func IsOpenTypeParameterOrNullable(t TypeSymbol) bool -> t is TypeParameterSymbol ||
+            (t.TryGetStatedNullableUnderlying(out var underlying) && underlying is TypeParameterSymbol)
 
-        /// Issue #831: returns true when [`t`](paramref) resolves to an
-        /// open type parameter that is NOT struct-constrained, either
-        /// directly (e.g. after a smart-cast narrowing) or via a
-        /// (cref:NullableTypeSymbol) wrapper. Used by the `!!`
-        /// (NullAssertion) emit path to recognise both `self T?` and the
-        /// narrowed bare-`T` operand shape produced after a preceding
-        /// nil-check guard.
         private func TryGetOpenTypeParameter(
             t TypeSymbol,
             @NotNullWhen(true) out typeParameter TypeParameterSymbol?
@@ -2174,8 +2097,8 @@ internal partial class MethodBodyEmitter {
                 typeParameter = bare
                 return true
             }
-            if t is NullableTypeSymbol nullable &&
-                nullable.UnderlyingType is TypeParameterSymbol wrapped &&
+            if t.TryGetStatedNullableUnderlying(out var underlying) &&
+                underlying is TypeParameterSymbol wrapped &&
                 !wrapped.HasValueTypeConstraint {
                 typeParameter = wrapped
                 return true
@@ -2184,27 +2107,8 @@ internal partial class MethodBodyEmitter {
             return false
         }
 
-        /// Issue #2333: returns `true` when [`type`](paramref)
-        /// is a bare (non-(cref:NullableTypeSymbol)) value type — a
-        /// primitive, enum, struct, tuple, or a type parameter constrained to
-        /// `struct`. Such a type's runtime representation on the evaluation
-        /// stack is never a CLR `null`, so a null-assertion (`!!`) over
-        /// it needs no runtime check at all. Used by `EmitUnary`'s
-        /// (cref:BoundUnaryOperatorKind.NullAssertion) arm to recognise an
-        /// operand that is either a direct non-nullable value or the result of a
-        /// smart-cast-narrowed nullable value-type read (which
-        /// (cref:ExpressionBinder)'s `BuildNarrowedRead` already
-        /// unwrapped via a synthesized inner `!!`).
-        /// @param type The operand's static type.
-        /// @returns `true` when no runtime null check applies.
         private func IsNonNullableValueOperand(type TypeSymbol) bool {
-            // ADR-0186: a platform wrapper is a REFERENCE-nullability annotation
-            // (§2 excludes value types outright), so it can never make an operand
-            // structurally non-nil. Listed explicitly beside its `T?` sibling so
-            // the reference check below is reached by construction rather than by
-            // `ClrType.IsValueType` happening to answer correctly through the
-            // wrapper's relay.
-            if type is NullableTypeSymbol || type is PlatformTypeSymbol {
+            if type.IsStatedNullable || type.ReferenceNullability == ReferenceNullabilityKind.Platform {
                 return false
             }
             if type is TypeParameterSymbol typeParameter {

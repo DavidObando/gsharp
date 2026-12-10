@@ -1608,7 +1608,7 @@ internal partial class ExpressionBinder {
             targetFunctionType,
             isExpressionTreeTarget: isExpressionTreeTarget
         )
-        if targetType is NullableTypeSymbol &&
+        if targetType.IsStatedNullable &&
             (candidate is BoundErrorExpression || lambda.Parameters.Count != targetFunctionType.Arity) {
             Diagnostics.TruncateTo(mark)
             return false
@@ -3235,8 +3235,8 @@ internal partial class ExpressionBinder {
         // A platform type over a G#-declared class, interface or delegate
         // (value types are never wrapped) has a null ClrType, and no arm
         // below matched the wrapper, so overload resolution never ran for it.
-        if typeSymbol is PlatformTypeSymbol platform {
-            return GetEffectiveArgumentClrTypeForOverloadResolution(platform.UnderlyingType)
+        if typeSymbol.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return GetEffectiveArgumentClrTypeForOverloadResolution(platformUnderlying)
         }
         if typeSymbol == TypeSymbol.Never {
             return ClrOverloadResolution.NeverArgumentType
@@ -3245,19 +3245,11 @@ internal partial class ExpressionBinder {
         if clrType != nil {
             return clrType
         }
-        // Issue #794: a generic type parameter referenced inside a generic
-        // shared method (or generic top-level func / extension) has no
-        // ClrType — it is type-erased to `System.Object` at the IL layer
-        // (ADR-0004 / #313). Surface that erasure so overload resolution
-        // against an imported instance call like `List[T]().Add(v)` picks
-        // the `Add(object)` overload instead of bailing out. The bound call
-        // re-projects the symbolic argument type back through the
-        // receiver's `TypeArguments` for emit. `T?` (nullable wrapper of a
-        // type parameter) rides through the same erasure.
         if typeSymbol is TypeParameterSymbol {
             return typeof(object)
         }
-        if typeSymbol is NullableTypeSymbol && typeSymbol.UnderlyingType is TypeParameterSymbol {
+        let isStatedNullable = typeSymbol.TryGetStatedNullableUnderlying(out var statedNullableUnderlying)
+        if isStatedNullable && statedNullableUnderlying is TypeParameterSymbol {
             return typeof(object)
         }
         // Issue #2614: a by-ref source type with no CLR identity still rides
@@ -3322,11 +3314,7 @@ internal partial class ExpressionBinder {
         // Direction is carried through, so each spelling stays applicable to
         // its own BCL type and to nothing else: the lattice's decisions are
         // made downstream by `Conversion`, not widened here.
-        if (
-            typeSymbol is ChannelTypeSymbol ||
-                typeSymbol is NullableTypeSymbol &&
-                typeSymbol.UnderlyingType is ChannelTypeSymbol
-        ) &&
+        if (typeSymbol is ChannelTypeSymbol || isStatedNullable && statedNullableUnderlying is ChannelTypeSymbol) &&
             MemberLookup.TryProjectErasedClrType(typeSymbol, out var erasedChannel) {
             return erasedChannel
         }
@@ -3397,17 +3385,17 @@ internal partial class ExpressionBinder {
         // whole call failed overload resolution with GS0159 (e.g. EF Core's
         // `EntityTypeBuilder<Book>.HasOne((e) -> e.Conversion)` where the
         // navigation property is nullable).
-        if typeSymbol is NullableTypeSymbol{UnderlyingType: StructSymbol{IsClass: true} nullableUserClass} {
+        if isStatedNullable && statedNullableUnderlying is StructSymbol{IsClass: true} nullableUserClass {
             return TypeMemberModel.GetNearestImportedBase(nullableUserClass)?.ClrType ?? typeof(object)
         }
         // A nullable user value struct / interface / named delegate rides
         // through the same `object` boundary as its non-nullable form.
-        if typeSymbol is NullableTypeSymbol &&
-            typeSymbol.UnderlyingType is StructSymbol ||
-            typeSymbol is NullableTypeSymbol &&
-            typeSymbol.UnderlyingType is InterfaceSymbol ||
-            typeSymbol is NullableTypeSymbol &&
-            typeSymbol.UnderlyingType is DelegateTypeSymbol {
+        if isStatedNullable &&
+            (
+            statedNullableUnderlying is StructSymbol ||
+                statedNullableUnderlying is InterfaceSymbol ||
+                statedNullableUnderlying is DelegateTypeSymbol
+        ) {
             return typeof(object)
         }
         // User-defined G# class: provide the imported base type's CLR type
@@ -3443,35 +3431,22 @@ internal partial class ExpressionBinder {
         }
         // Issue #661: Nullable<UserEnum> — the underlying enum has no ClrType,
         // so GetEffectiveClrType returns null. Map to Nullable<int>.
-        if typeSymbol is NullableTypeSymbol && typeSymbol.UnderlyingType is EnumSymbol {
+        if isStatedNullable && statedNullableUnderlying is EnumSymbol {
             return typeof(int32?)
         }
-        if (
-            typeSymbol is TupleTypeSymbol ||
-                typeSymbol is NullableTypeSymbol &&
-                typeSymbol.UnderlyingType is TupleTypeSymbol
-        ) &&
+        if (typeSymbol is TupleTypeSymbol || isStatedNullable && statedNullableUnderlying is TupleTypeSymbol) &&
             MemberLookup.TryProjectErasedClrType(typeSymbol, out var erasedTuple) {
             // Issue #3087: imported instance-method applicability still needs
             // the full erased ValueTuple shape when an element is symbolic.
             return erasedTuple
         }
-        // Issue #903: a delegate-typed argument (an untyped/typed arrow lambda,
-        // a func literal, or a named delegate value) whose parameter or return
-        // type is a same-compilation user type has no CLR backing —
-        // FunctionTypeSymbol.ClrType is null because the user type is still
-        // being compiled, so GetEffectiveArgumentClrType returned null above.
-        // Without an effective CLR type the whole call (e.g.
-        // `List[Check].Single((c Check) -> c.Id == "x")`) fails overload
-        // resolution and reports GS0159. Erase the inner same-compilation types
-        // to their CLR ride-through (struct/class/interface/delegate → object,
-        // enum → int, type parameter → object) and rebuild a closed
-        // System.Func<>/System.Action<> shape so overload resolution can match
-        // a generic delegate parameter such as Func<TSource,bool>. The real
-        // element type is recovered downstream via the symbolic return-type and
-        // deferred-lambda machinery (MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs).
-        let functionType FunctionTypeSymbol? = typeSymbol as FunctionTypeSymbol ??
-            (typeSymbol as NullableTypeSymbol)?.UnderlyingType as FunctionTypeSymbol
+        let functionType FunctionTypeSymbol? = (
+            if typeSymbol.TryGetStatedNullableUnderlying(out var nullableFnUnderlying) {
+                nullableFnUnderlying
+            } else {
+                typeSymbol
+            }
+        ) as FunctionTypeSymbol
         if functionType != nil && TryBuildErasedDelegateClrType(functionType, out var erasedDelegate) {
             return erasedDelegate
         }
@@ -3983,7 +3958,13 @@ internal partial class ExpressionBinder {
     private func EraseDelegateInnerClrTypeForOverloadResolution(typeSymbol TypeSymbol) Type? {
         if eraseDelegateInnerEnumToObject &&
             typeSymbol.ClrType == nil &&
-            (typeSymbol is EnumSymbol || typeSymbol is NullableTypeSymbol && typeSymbol.UnderlyingType is EnumSymbol) {
+            (
+            typeSymbol is EnumSymbol ||
+                (
+                typeSymbol.TryGetStatedNullableUnderlying(out var nullableEnumUnderlying) &&
+                    nullableEnumUnderlying is EnumSymbol
+            )
+        ) {
             return typeof(object)
         }
         return GetEffectiveArgumentClrTypeForOverloadResolution(typeSymbol)
@@ -4189,7 +4170,7 @@ internal partial class ExpressionBinder {
         // Per C# §11.11.10: the `as` operator requires that the target type be
         // either a reference type or a nullable value type. A non-nullable value
         // type target is illegal because `as` must be able to yield null on failure.
-        if !(targetType is NullableTypeSymbol) && IsNonNullableValueType(targetType) {
+        if !targetType.IsStatedNullable && IsNonNullableValueType(targetType) {
             Diagnostics.ReportAsRequiresReferenceOrNullableType(syntax.Location, targetType.Name)
             return BoundErrorExpression(nil)
         }
@@ -4197,8 +4178,8 @@ internal partial class ExpressionBinder {
             targetType
         ) == nil &&
             !CanConvertViaAs(expression.Type, targetType) {
-            let toCore = if targetType is NullableTypeSymbol tn {
-                PeelPlatformType(tn.UnderlyingType)
+            let toCore = if targetType.TryGetStatedNullableUnderlying(out var targetUnderlying) {
+                PeelPlatformType(targetUnderlying)
             } else {
                 PeelPlatformType(targetType)
             }
@@ -4247,7 +4228,7 @@ internal partial class ExpressionBinder {
         // `if let s = x as T` with GS0296 (the RHS looked non-nullable, so the
         // binding had "nothing to strip"). An explicitly nullable target (`as T?`)
         // is already nullable and is left alone rather than double-wrapped.
-        let resultType = if targetType is NullableTypeSymbol {
+        let resultType = if targetType.IsStatedNullable {
             targetType
         } else {
             binderCtx.BindSourceNullable(targetType, syntax.AsKeyword.Location, isOperator: true)
@@ -4255,11 +4236,7 @@ internal partial class ExpressionBinder {
         return BoundAsExpression(syntax, expression, resultType)
     }
 
-    private func PeelPlatformType(type TypeSymbol) TypeSymbol -> if type is PlatformTypeSymbol platform {
-        platform.UnderlyingType
-    } else {
-        type
-    }
+    private func PeelPlatformType(type TypeSymbol) TypeSymbol -> type.StripTopLevelPlatform()
 
     private func CanConvertViaAs(fromType TypeSymbol?, targetType TypeSymbol?) bool {
         let substitutions = Dictionary[TypeParameterSymbol, TypeSymbol](ReferenceEqualityComparer.Instance)
@@ -4279,13 +4256,13 @@ internal partial class ExpressionBinder {
         }
         let from = PeelPlatformType(fromType)
         let to = PeelPlatformType(targetType)
-        let fromCore = if from is NullableTypeSymbol fn {
-            PeelPlatformType(fn.UnderlyingType)
+        let fromCore = if from.TryGetStatedNullableUnderlying(out var fromUnderlying) {
+            PeelPlatformType(fromUnderlying)
         } else {
             from
         }
-        let toCore = if to is NullableTypeSymbol tn {
-            PeelPlatformType(tn.UnderlyingType)
+        let toCore = if to.TryGetStatedNullableUnderlying(out var toUnderlying) {
+            PeelPlatformType(toUnderlying)
         } else {
             to
         }
@@ -4567,7 +4544,7 @@ internal partial class ExpressionBinder {
             }
             return true
         }
-        let targetIsNonNullValue = (target.IsValueType || target is TupleTypeSymbol) && !(target is NullableTypeSymbol)
+        let targetIsNonNullValue = (target.IsValueType || target is TupleTypeSymbol) && !target.IsStatedNullable
         if IsTypeParameterConstrainedToValueType(tp) {
             if !targetIsNonNullValue {
                 return false
@@ -4637,8 +4614,8 @@ internal partial class ExpressionBinder {
         if resolved is TypeParameterSymbol tp {
             return tp == targetTp
         }
-        if resolved is NullableTypeSymbol nullable {
-            return TypeContainsTypeParameterWithSubstitutions(nullable.UnderlyingType, targetTp, substitutions)
+        if resolved.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return TypeContainsTypeParameterWithSubstitutions(nullableUnderlying, targetTp, substitutions)
         }
         if OneDimensionalElement(resolved) is {} elem {
             return TypeContainsTypeParameterWithSubstitutions(elem, targetTp, substitutions)
@@ -5468,11 +5445,11 @@ internal partial class ExpressionBinder {
     private func PeelReferenceNullableAndPlatform(type TypeSymbol?) TypeSymbol? {
         var current = type
         while current != nil {
-            if current is PlatformTypeSymbol platform {
-                current = platform.UnderlyingType
-            } else if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) &&
-                !(nullable.UnderlyingType is TypeParameterSymbol tp && IsTypeParameterConstrainedToValueType(tp)) {
-                current = nullable.UnderlyingType
+            if current.TryGetPlatformUnderlying(out var platformUnderlying) {
+                current = platformUnderlying
+            } else if current.TryGetReferenceNullableUnderlying(out var refNullableUnderlying) &&
+                !(refNullableUnderlying is TypeParameterSymbol tp && IsTypeParameterConstrainedToValueType(tp)) {
+                current = refNullableUnderlying
             } else {
                 return current
             }
@@ -5524,7 +5501,7 @@ internal partial class ExpressionBinder {
                 b.IsValueType ||
                 b is TupleTypeSymbol ||
                 b is FunctionPointerTypeSymbol ||
-                b is NullableTypeSymbol {
+                b.IsStatedNullable {
                 if TypeContainsTypeParameterWithSubstitutions(b, paramA, substitutions) ||
                     !CanTypeParameterSatisfyExactSubstitution(paramA, b, substitutions) {
                     return false
@@ -5539,7 +5516,7 @@ internal partial class ExpressionBinder {
                 a.IsValueType ||
                 a is TupleTypeSymbol ||
                 a is FunctionPointerTypeSymbol ||
-                a is NullableTypeSymbol {
+                a.IsStatedNullable {
                 if TypeContainsTypeParameterWithSubstitutions(a, paramB, substitutions) ||
                     !CanTypeParameterSatisfyExactSubstitution(paramB, a, substitutions) {
                     return false
@@ -5548,15 +5525,12 @@ internal partial class ExpressionBinder {
             }
             return CanTypeParameterConvertViaAs(paramB, a, substitutions)
         }
-        if a is NullableTypeSymbol aNull && b is NullableTypeSymbol bNull {
-            return CanSingleTypePositionMatchForAs(
-                aNull.UnderlyingType,
-                bNull.UnderlyingType,
-                varianceMode: 0,
-                substitutions
-            )
+        let aIsNullable = a.TryGetStatedNullableUnderlying(out var aNullUnderlying)
+        let bIsNullable = b.TryGetStatedNullableUnderlying(out var bNullUnderlying)
+        if aIsNullable && bIsNullable {
+            return CanSingleTypePositionMatchForAs(aNullUnderlying, bNullUnderlying, varianceMode: 0, substitutions)
         }
-        if a is NullableTypeSymbol || b is NullableTypeSymbol {
+        if aIsNullable || bIsNullable {
             return false
         }
         if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a, b) ||
@@ -5633,25 +5607,8 @@ internal partial class ExpressionBinder {
     }
 
     shared {
-        internal func GetTargetTupleType(type TypeSymbol?) TupleTypeSymbol? {
-            var current = type
-            while true {
-                if current is NullableTypeSymbol nullable {
-                    current = nullable.UnderlyingType
-                    continue
-                }
-                if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                    continue
-                }
-                if current is NullabilityAnnotatedTypeSymbol annotated {
-                    current = annotated.BaseType
-                    continue
-                }
-                break
-            }
-            return current as TupleTypeSymbol
-        }
+        internal func GetTargetTupleType(type TypeSymbol?) TupleTypeSymbol? ->
+        type?.UnwrapAnyNullabilityAndAnnotation() as TupleTypeSymbol
 
         /// Issue #1547: builds a smart-cast-narrowed read from a bare (declared-type)
         /// read and its narrowed static type.
@@ -5705,9 +5662,7 @@ internal partial class ExpressionBinder {
             // primitive value-type nullable, but has a null ClrType so
             // `IsValueTypeNullable` misses it — include the symbol-aware predicate so
             // the narrowed read is wrapped in the `!!` unwrap.
-            if declaredType is NullableTypeSymbol nullable &&
-                (NullableLifting.IsValueTypeNullable(nullable) || NullableLifting.IsUserValueTypeNullable(nullable)) &&
-                !(narrowedType is NullableTypeSymbol) {
+            if declaredType.IsValueTypeNullable && !narrowedType.IsStatedNullable {
                 // Bind's first arm unconditionally returns non-null for
                 // BangBangToken (BoundUnaryOperator.cs), regardless of operandType.
                 let op = BoundUnaryOperator.Bind(SyntaxKind.BangBangToken, declaredType)!!
@@ -5957,12 +5912,13 @@ internal partial class ExpressionBinder {
                 case bve is BoundVariableExpression {
                     let declaredType = bve.Variable.Type
                     var effectiveType = bve.Type
-                    if useEffectiveNullability &&
-                        effectiveType is NullableTypeSymbol nullableRef &&
-                        !nullableRef.IsValueType &&
+                    if useEffectiveNullability && effectiveType.TryGetStatedNullableUnderlying(
+                        out var nullableRefUnderlying
+                    ) &&
+                        !effectiveType.IsValueType &&
                         binderCtx != nil &&
                         binderCtx.HasNonNullByRefValue(bve.Variable) {
-                        effectiveType = nullableRef.UnderlyingType
+                        effectiveType = nullableRefUnderlying
                     }
                     let unboxesToValueType = bve.NarrowedType != nil && !ReflectionMetadataEmitter.IsValueTypeSymbol(
                         declaredType
@@ -6018,13 +5974,7 @@ internal partial class ExpressionBinder {
                 effectiveNullability == declaredStorageType.ReferenceNullability {
                 return declaredStorageType
             }
-            var stripped = declaredStorageType
-            if stripped is PlatformTypeSymbol platform {
-                stripped = platform.UnderlyingType
-            } else if stripped is NullableTypeSymbol nullable &&
-                stripped.ReferenceNullability == ReferenceNullabilityKind.Nullable {
-                stripped = nullable.UnderlyingType
-            }
+            let stripped = declaredStorageType.StripTopLevelReferenceNullability()
             return switch effectiveNullability {
                 case ReferenceNullabilityKind.Nullable: NullableTypeSymbol.Get(stripped)
                 case ReferenceNullabilityKind.Platform: PlatformTypeSymbol.Get(stripped)
@@ -6278,45 +6228,7 @@ internal partial class ExpressionBinder {
             // every reference-typed awaited element that needed the wrapper at
             // all (a named tuple element being only the case that surfaced it in
             // practice) — this is the actual fix for #4159, not a tuple-only fix.
-            let annotatedAwaitable NullabilityAnnotatedTypeSymbol? = type as NullabilityAnnotatedTypeSymbol
-            let symbolicAwaitableCandidate = annotatedAwaitable?.BaseType ?? type
-            // Issue #2195: for an imported generic awaitable (e.g. `Task[T]`,
-            // `ValueTask[T]`) recover the awaited ELEMENT type from the SYMBOLIC
-            // type argument rather than the awaiter's CLR `GetResult()` return
-            // type. A same-compilation user type or an open type parameter is
-            // erased to `object` in the awaitable's CLR type, so the CLR fallback
-            // below would surface `object` — collapsing e.g. `Task.Run`'s inferred
-            // `TResult` to `object` when inferred from an async-lambda body. Locate
-            // which of the awaitable's own type parameters its `GetResult()`
-            // surfaces (a `!n` declared on the open awaitable), then project that
-            // position out of the symbolic `TypeArguments`. This generalizes the
-            // former `Task`1`-only fast path to every generic awaitable whose
-            // `GetResult()` returns its own type parameter (covers `Task[T]` and
-            // `ValueTask[T]` without special-casing either).
-            //
-            // Issue #4159 correction (measured, not assumed — a prior version of
-            // this comment claimed this branch "never fires for Task[T]/ValueTask[T]
-            // because GetResult() is declared on the awaiter type", reasoning
-            // that the awaiter's substituted return type's `DeclaringType` would
-            // never equal `openDef`; traced directly and that reasoning is
-            // WRONG — `DeclaringType` DOES equal `openDef` for a real `Task[T]`
-            // once this branch's OWN guard below is satisfied. The actual gate
-            // is `TypeArguments.IsDefaultOrEmpty: false` on the line directly
-            // below: `symbolicAwaitableCandidate`'s `TypeArguments` stay EMPTY
-            // for a PLAIN (non-tuple-containing) awaitable — nothing eagerly
-            // rebuilds them — so this whole block is skipped for e.g. plain
-            // `Task[string]`/`Task[string?]`, which fall through to the
-            // CLR-fallback branch below instead. A TUPLE-containing awaitable
-            // (e.g. `Task[IReadOnlyList[(Key string, Value string?)]]`) DOES
-            // have non-empty `TypeArguments` (eagerly rebuilt to carry tuple
-            // element names — see `ImportedTypeSymbol.GetConstructed`), so THIS
-            // branch fires for it instead, via `GetTypeArgumentSymbol` below —
-            // not the CLR-fallback branch's `GetTypeArgumentSymbolForClrType`.
-            // Both routes call into the same `NullabilityAnnotatedTypeSymbol.TransferTupleNames`
-            // fix, so either path preserves nullability and tuple names
-            // correctly; which one actually runs for a given awaitable depends
-            // on whether ANYTHING in its type-argument tree needed eager
-            // reconstruction for tuple names, not on Task-vs-custom-awaitable.
+            let symbolicAwaitableCandidate = type.StripNullabilityAnnotation()
             if symbolicAwaitableCandidate is ImportedTypeSymbol{
                 TypeArguments: {IsDefaultOrEmpty: false}
             } symbolicAwaitable &&
@@ -6330,8 +6242,11 @@ internal partial class ExpressionBinder {
                     openResult.DeclaringType.IsSameAs(openDef) &&
                     openResult.GenericParameterPosition >= 0 &&
                     openResult.GenericParameterPosition < symbolicAwaitable.TypeArguments.Length {
-                    element = if annotatedAwaitable != nil {
-                        annotatedAwaitable.GetTypeArgumentSymbol(openResult.GenericParameterPosition)
+                    element = if type.TryGetAnnotatedTypeArgument(
+                        openResult.GenericParameterPosition,
+                        out var annotatedElement
+                    ) {
+                        annotatedElement
                     } else {
                         symbolicAwaitable.TypeArguments[openResult.GenericParameterPosition]
                     }
@@ -6351,35 +6266,8 @@ internal partial class ExpressionBinder {
             let resultClrType = shape.ResultType
             if resultClrType.IsSameAs(typeof(Void)) {
                 element = TypeSymbol.Void
-            } else if annotatedAwaitable != nil {
-                // Issue #4159: this is the branch a PLAIN (non-tuple-containing)
-                // BCL `Task[T]`/`ValueTask[T]` await takes — measured, not
-                // assumed: the `openDef` branch above requires
-                // `symbolicAwaitableCandidate`'s `TypeArguments` to be
-                // non-empty, and nothing eagerly rebuilds them for a plain
-                // awaitable (e.g. `Task[string]`, `Task[string?]`), so that
-                // branch is skipped and execution falls through to here. A
-                // TUPLE-containing awaitable (e.g. the original #4159 repro,
-                // `Task[IReadOnlyList[(Key string, Value string?)]]`) instead
-                // takes the `openDef` branch above via `GetTypeArgumentSymbol`
-                // — its `TypeArguments` ARE eagerly rebuilt to carry tuple
-                // element names, which also happens to satisfy that branch's
-                // `DeclaringType == openDef` check for a real `Task[T]` (that
-                // check is NOT awaiter-type-specific the way an earlier version
-                // of this comment claimed). `resultClrType` here is a CLOSED
-                // reflected type (e.g. `System.String`) with no nullability
-                // metadata of its own — nullability lives only on
-                // NullabilityAnnotatedTypeSymbol's flags array, keyed by the
-                // OUTER awaitable's generic argument position.
-                // GetTypeArgumentSymbolForClrType finds which of the outer
-                // awaitable's own generic arguments this result type
-                // structurally corresponds to and derives the correctly-nullable
-                // symbol from there — falling back to the prior naive behavior
-                // when no argument matches, or when more than one argument
-                // could match (an ambiguous custom awaitable with a repeated
-                // CLR type among its own arguments — Copilot review finding on
-                // this PR — rather than ever guess which one is right).
-                element = annotatedAwaitable.GetTypeArgumentSymbolForClrType(resultClrType)
+            } else if type.TryGetAnnotatedTypeArgumentForClrType(resultClrType, out var annotatedResult) {
+                element = annotatedResult
             } else {
                 // ADR-0193 Phase 2: the awaiter's GetResult declaration, read
                 // through the funnel. This read `resultClrType` erased, so an
@@ -6467,7 +6355,7 @@ internal partial class ExpressionBinder {
 
         private func OpenLiteralShapeConverts(source TypeSymbol, target TypeSymbol) bool {
             if source == TypeSymbol.Null {
-                return target is NullableTypeSymbol || Conversion.IsReferenceLikeTarget(target)
+                return target.IsStatedNullable || Conversion.IsReferenceLikeTarget(target)
             }
             if source is TupleTypeSymbol sourceTuple &&
                 target is TupleTypeSymbol targetTuple &&
@@ -7096,7 +6984,7 @@ internal partial class ExpressionBinder {
         }
 
         private func IsNonNullableValueType(type TypeSymbol) bool {
-            if type is NullableTypeSymbol {
+            if type.IsStatedNullable {
                 return false
             }
             // G# built-in value types.

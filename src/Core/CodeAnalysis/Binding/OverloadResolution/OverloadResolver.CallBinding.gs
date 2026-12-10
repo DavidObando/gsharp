@@ -2148,8 +2148,10 @@ internal partial class OverloadResolver {
         let fpVar VariableSymbol? = symbol as VariableSymbol
         let fpSym FunctionPointerTypeSymbol? = ((narrowedCallTargetType ?? fpVar?.Type) as FunctionPointerTypeSymbol) ??
             (
-            if syntax.NullableQuestionToken != nil &&
-                fpVar?.Type is NullableTypeSymbol{UnderlyingType: FunctionPointerTypeSymbol nullableFp} {
+            if syntax.NullableQuestionToken != nil && fpVar?.Type?.TryGetStatedNullableUnderlying(
+                out var fpUnderlying
+            ) == true &&
+                fpUnderlying is FunctionPointerTypeSymbol nullableFp {
                 nullableFp
             } else {
                 default(FunctionPointerTypeSymbol?)
@@ -2161,7 +2163,7 @@ internal partial class OverloadResolver {
             let pointer = BuildCalleeLoad(
                 fpVar,
                 syntax.Identifier,
-                if syntax.NullableQuestionToken != nil && fpVar.Type is NullableTypeSymbol {
+                if syntax.NullableQuestionToken != nil && fpVar.Type.IsStatedNullable {
                     default(TypeSymbol?)
                 } else {
                     narrowedCallTargetType
@@ -3278,13 +3280,15 @@ internal partial class OverloadResolver {
             // or remains open during generic forwarding. A direct generic
             // free-function call must materialize the structural value as the
             // nominal delegate just like the instance/static method paths do.
-            let nominalDelegateCallTarget = if expectedType is NullableTypeSymbol nullableDelegateTarget {
-                nullableDelegateTarget.UnderlyingType
+            let nominalDelegateCallTarget = if expectedType != nil && expectedType.TryGetStatedNullableUnderlying(
+                out var expectedUnderlying
+            ) {
+                expectedUnderlying
             } else {
                 expectedType
             }
-            let structuralArgumentType = if argument.Type is NullableTypeSymbol nullableFunctionArgument {
-                nullableFunctionArgument.UnderlyingType
+            let structuralArgumentType = if argument.Type.TryGetStatedNullableUnderlying(out var argUnderlying) {
+                argUnderlying
             } else {
                 argument.Type
             }
@@ -3459,11 +3463,7 @@ internal partial class OverloadResolver {
                     )
                 }
                 hasErrors = true
-            } else if argument.Type != expectedType &&
-                expectedType is NullableTypeSymbol ntConv &&
-                (
-                ntConv.UnderlyingType?.ClrType is {IsValueType: true} || NullableLifting.IsUserValueTypeNullable(ntConv)
-            ) {
+            } else if argument.Type != expectedType && expectedType != nil && expectedType.IsValueTypeNullable {
                 // Issue #533: conversions to a value-type Nullable<T> parameter
                 // need explicit lowering:
                 // - nil → Nullable<T> becomes BoundDefaultExpression (initobj)
@@ -4250,10 +4250,7 @@ internal partial class OverloadResolver {
             if type == nil {
                 return false
             }
-            var callable = PlatformTypeSymbol.StripTopLevel(type)
-            if callable is NullableTypeSymbol nullable {
-                callable = nullable.UnderlyingType
-            }
+            let callable = type.UnwrapAnyNullability()
             return callable is FunctionTypeSymbol or
                 FunctionPointerTypeSymbol or
                 DelegateTypeSymbol ||

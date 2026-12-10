@@ -1700,11 +1700,7 @@ internal shared class RefCapabilities {
     /// @returns The type to unify against the parameter's type.
     internal func GetValueArgumentInferenceType(
         argumentType TypeSymbol
-    ) TypeSymbol -> if argumentType is PlatformTypeSymbol platform {
-        platform.UnderlyingType
-    } else {
-        argumentType
-    }
+    ) TypeSymbol -> argumentType.StripTopLevelPlatform()
 
     internal func GetReturnRefKind(method MethodInfo?) RefKind {
         if method?.ReturnType.IsByRef != true {

@@ -222,8 +222,8 @@ internal partial class ExpressionBinder {
             if name == "TryFromMemory" &&
                 argument.Type.ClrType is {IsGenericType: true} clr &&
                 (clr.GetGenericTypeDefinition().FullName is "System.Memory`1" or "System.ReadOnlyMemory`1") {
-                sourceElement = if argument.Type is NullabilityAnnotatedTypeSymbol annotated {
-                    annotated.GetTypeArgumentSymbol(0)
+                sourceElement = if argument.Type.TryGetAnnotatedTypeArgument(0, out var annotatedElem) {
+                    annotatedElem
                 } else {
                     argument.Type.ConstructedTypeArguments[0]
                 }

@@ -43,13 +43,7 @@ internal class NativeProtocolOperations {
 
     shared {
         internal func GetProtocol(type TypeSymbol) TypeSymbol? {
-            let underlying = PlatformTypeSymbol.StripTopLevel(
-                if type is NullableTypeSymbol nullable {
-                    nullable.UnderlyingType
-                } else {
-                    type
-                }
-            )
+            let underlying = type.UnwrapAnyNullability()
             return if NativeProtocolSafety.IsProtocol(underlying) {
                 underlying
             } else {

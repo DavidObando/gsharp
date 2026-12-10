@@ -1503,7 +1503,7 @@ internal partial class DeclarationBinder {
             for var i = 0; i < positional.Length && i < parameters.Length; i++ {
                 if positional[i].Value == nil && positional[i].Type == TypeSymbol.Null {
                     let paramType TypeSymbol? = parameters[i].Type
-                    if paramType != nil && !(paramType is NullableTypeSymbol) {
+                    if paramType != nil && !paramType.IsStatedNullable {
                         // Get the source location of the nil literal in the argument list.
                         let argLocation = if i < argExpressions.Count {
                             argExpressions[i].Location
@@ -1960,12 +1960,10 @@ internal partial class DeclarationBinder {
         // is accepted as an attribute argument only when its static type is one of
         // those serialisable shapes.
         private func IsSerialisableAttributeConstant(type TypeSymbol) bool {
-            let unwrapped = if type is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(
-                nullable
-            ) {
-                nullable.UnderlyingType
-            } else if type is PlatformTypeSymbol platform {
-                platform.UnderlyingType
+            let unwrapped = if type.TryGetReferenceNullableUnderlying(out var refNullableUnderlying) {
+                refNullableUnderlying
+            } else if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                platformUnderlying
             } else {
                 type
             }
@@ -2006,32 +2004,29 @@ internal partial class DeclarationBinder {
         /// (cref:ArrayTypeSymbol)); `null` for a scalar
         /// type or a multi-dimensional (cref:RectangularArrayTypeSymbol)
         /// (ECMA-335 II.23.3 permits only a 1-D array as an attribute argument).
-        private func GetOneDimensionalArrayElementType(type TypeSymbol?) TypeSymbol? -> switch type {
-            case nullable is NullableTypeSymbol when !NullableLifting.IsAnyValueTypeNullable(nullable):
-            GetOneDimensionalArrayElementType(nullable.UnderlyingType)
-            case platform is PlatformTypeSymbol: GetOneDimensionalArrayElementType(platform.UnderlyingType)
-            case slice is SliceTypeSymbol: slice.ElementType
-            case array is ArrayTypeSymbol: array.ElementType
-            default: default(TypeSymbol?)
+        private func GetOneDimensionalArrayElementType(type TypeSymbol?) TypeSymbol? {
+            if type == nil {
+                return nil
+            }
+            if type.TryGetReferenceNullableUnderlying(out var refNullableUnderlying) {
+                return GetOneDimensionalArrayElementType(refNullableUnderlying)
+            }
+            if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                return GetOneDimensionalArrayElementType(platformUnderlying)
+            }
+            return switch type {
+                case slice is SliceTypeSymbol: slice.ElementType
+                case array is ArrayTypeSymbol: array.ElementType
+                default: default(TypeSymbol?)
+            }
         }
 
         private func IsScalarAttributeParameterType(type TypeSymbol?) bool {
-            var current = type
-            while true {
-                if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                    continue
-                }
-                if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    current = nullable.UnderlyingType
-                    continue
-                }
-                break
-            }
+            let current = type?.StripTopLevelReferenceNullability()
             // Issue #5771: a nullable value type `T?` (`NullableTypeSymbol` over a value type)
             // carries its underlying `ClrType` on `TypeSymbol.ClrType`, but its runtime type is
             // `System.Nullable<T>`, which ECMA-335 II.23.3 cannot encode in a custom-attribute blob.
-            if current == nil || current is NullableTypeSymbol {
+            if current == nil || current.IsStatedNullable {
                 return false
             }
             if IsEnumLikeType(current) {
@@ -2193,28 +2188,14 @@ internal partial class DeclarationBinder {
         ) ||
             !TypeSymbol.ContainsTypeParameter(type)
 
-        private func UnwrapAttributeConversionType(type TypeSymbol?) TypeSymbol? {
-            var current = type
-            while true {
-                if current is PlatformTypeSymbol platform {
-                    current = platform.UnderlyingType
-                    continue
-                }
-                if current is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
-                    current = nullable.UnderlyingType
-                    continue
-                }
-                return current
-            }
-        }
+        private func UnwrapAttributeConversionType(type TypeSymbol?) TypeSymbol? ->
+        type?.StripTopLevelReferenceNullability()
 
         private func ShouldPreserveBoxedAttributeElementType(value object?, type TypeSymbol) bool {
-            let unwrapped = if type is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(
-                nullable
-            ) {
-                nullable.UnderlyingType
-            } else if type is PlatformTypeSymbol platform {
-                platform.UnderlyingType
+            let unwrapped = if type.TryGetReferenceNullableUnderlying(out var refNullableUnderlying) {
+                refNullableUnderlying
+            } else if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+                platformUnderlying
             } else {
                 type
             }

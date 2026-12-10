@@ -597,12 +597,13 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         parameterType TypeSymbol,
         storageType TypeSymbol
     ) {
-        let nullableSide = if storageType is NullableTypeSymbol storageNullable {
-            storageNullable
+        let underlying = if storageType.TryGetStatedNullableUnderlying(out var storageUnderlying) {
+            storageUnderlying
+        } else if parameterType.TryGetStatedNullableUnderlying(out var parameterUnderlying) {
+            parameterUnderlying
         } else {
-            parameterType as NullableTypeSymbol
+            storageType
         }
-        let underlying = nullableSide?.UnderlyingType ?? storageType
         let storageDisplay = SymbolDisplay.FormatTypeWithInnerNullability(storageType)
         let underlyingDisplay = SymbolDisplay.FormatTypeWithInnerNullability(underlying)
         let reason = "$storageDisplay' — '$underlyingDisplay?' is a Nullable<$underlyingDisplay>, a different runtime type from '$underlyingDisplay"

@@ -416,11 +416,11 @@ internal class SynthesizedRefDelegateCache {
                 sb.Append(')')
                 return
             }
-            let isRecursiveComposite = switch type {
-                case NullableTypeSymbol,
-                PlatformTypeSymbol,
-                NullabilityAnnotatedTypeSymbol,
-                ByRefTypeSymbol,
+            let isRecursiveComposite = type.IsStatedNullable ||
+                type.ReferenceNullability == ReferenceNullabilityKind.Platform ||
+                type.HasNullabilityAnnotation ||
+                switch type {
+                case ByRefTypeSymbol,
                 PointerTypeSymbol,
                 PinnedTypeSymbol,
                 SliceTypeSymbol,
