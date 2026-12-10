@@ -433,8 +433,55 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         for var i = start; i < diagnostics.Count; i++ {
             if diagnostics[i].Severity == DiagnosticSeverity.Error {
                 LambdaParameterMismatches.AddOrUpdate(diagnostics[i], call)
+                hasMarkedLambdaMismatch = true
             }
         }
+    }
+
+    private var hasMarkedLambdaMismatch bool = false
+
+    /// Issue #6405: whether an unsuppressed GS0159 at [`callLocation`](paramref)
+    /// was added since [`startCount`](paramref) and is not already hidden by a
+    /// marked lambda parameter mismatch in the bag.
+    internal func HasUnexplainedUnableToFindFunctionSince(startCount int32, callLocation TextLocation) bool {
+        let start = Math.Clamp(startCount, 0, diagnostics.Count)
+        var found Diagnostic? = nil
+        for var i = start; i < diagnostics.Count; i++ {
+            let diagnostic = diagnostics[i]
+            if !cascadeSuppressed.Contains(diagnostic) && !reboundSuppressed.Contains(diagnostic) &&
+                diagnostic.Id == DiagnosticDescriptors.UnableToFindFunction.Id &&
+                object.ReferenceEquals(diagnostic.Location.Text, callLocation.Text) &&
+                diagnostic.Location.Span.Start == callLocation.Span.Start &&
+                diagnostic.Location.Span.Length == callLocation.Span.Length {
+                found = diagnostic
+                break
+            }
+        }
+        if found == nil {
+            return false
+        }
+        if !hasMarkedLambdaMismatch {
+            return true
+        }
+        for diagnostic in diagnostics {
+            if !cascadeSuppressed.Contains(diagnostic) && !reboundSuppressed.Contains(diagnostic) &&
+                diagnostic.Severity == DiagnosticSeverity.Error &&
+                IsArgumentCascadeOf(found, diagnostic) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Issue #6405: whether [`diagnostic`](paramref) was marked as a lambda
+    /// parameter mismatch owned by [`callLocation`](paramref).
+    internal func IsLambdaParameterMismatchForCall(diagnostic Diagnostic, callLocation TextLocation) bool {
+        if !LambdaParameterMismatches.TryGetValue(diagnostic, out var marked) {
+            return false
+        }
+        return marked is TextLocation call && object.ReferenceEquals(call.Text, callLocation.Text) &&
+            call.Span.Start == callLocation.Span.Start &&
+            call.Span.Length == callLocation.Span.Length
     }
 
     /// Issue #6396: whether [`candidate`](paramref) is a GS0159 that only
@@ -458,22 +505,26 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
         if candidate.Id != DiagnosticDescriptors.UnableToFindFunction.Id {
             return false
         }
-        let owner = candidate.Location
         for other in mismatches {
-            if !LambdaParameterMismatches.TryGetValue(other, out var marked) {
-                continue
-            }
-            if marked is TextLocation call && object.ReferenceEquals(other.Location.Text, owner.Text) &&
-                object.ReferenceEquals(call.Text, owner.Text) &&
-                other.Location.Span.Start >= owner.Span.Start &&
-                other.Location.Span.End <= owner.Span.End &&
-                other.Location.Span.Length < owner.Span.Length &&
-                owner.Span.Start >= call.Span.Start &&
-                owner.Span.End <= call.Span.End {
+            if IsArgumentCascadeOf(candidate, other) {
                 return true
             }
         }
         return false
+    }
+
+    private func IsArgumentCascadeOf(candidate Diagnostic, other Diagnostic) bool {
+        if !LambdaParameterMismatches.TryGetValue(other, out var marked) {
+            return false
+        }
+        let owner = candidate.Location
+        return marked is TextLocation call && object.ReferenceEquals(other.Location.Text, owner.Text) &&
+            object.ReferenceEquals(call.Text, owner.Text) &&
+            other.Location.Span.Start >= owner.Span.Start &&
+            other.Location.Span.End <= owner.Span.End &&
+            other.Location.Span.Length < owner.Span.Length &&
+            owner.Span.Start >= call.Span.Start &&
+            owner.Span.End <= call.Span.End
     }
 
     private func Add(diagnostic Diagnostic) {
@@ -527,6 +578,9 @@ partial class DiagnosticBag : IEnumerable[Diagnostic] {
             }
         }
         diagnostics.Add(diagnostic)
+        if diagnostic.Severity == DiagnosticSeverity.Error && LambdaParameterMismatches.TryGetValue(diagnostic, out _) {
+            hasMarkedLambdaMismatch = true
+        }
         nextDiagnosticSerial++
         diagnosticSerials.Add(nextDiagnosticSerial)
         if siblingRebindDepth > 0 {

@@ -315,6 +315,17 @@ partial class Binder {
                     () -> Lambdas.BindLambdaExpression(syntax, targetType)
                 )
             },
+            reportExplicitLambdaParameterMismatches: (
+                syntax LambdaExpressionSyntax,
+                boundLiteral BoundFunctionLiteralExpression,
+                targetType FunctionTypeSymbol,
+                targetRefKinds ImmutableArray[RefKind]
+            ) -> Lambdas.TryReportExplicitParameterMismatchesAgainstTarget(
+                syntax,
+                boundLiteral,
+                targetType,
+                targetRefKinds
+            ),
             bindUserTypeStaticCall: (
                 structSym StructSymbol,
                 ce CallExpressionSyntax,
@@ -17484,9 +17495,9 @@ partial class Binder {
             }
             let openDefName = constraintClr.GetGenericTypeDefinition().FullName
             let constraintPositions = GetClrSlotAlignedArguments(constraint)
-            if !constraintPositions.IsDefaultOrEmpty && MemberLookup.GetProjectionReceiverImportedType(
-                typeArgument
-            ) != nil {
+            if !constraintPositions.IsDefaultOrEmpty &&
+                !typeArgClr.IsSZArray &&
+                MemberLookup.GetProjectionReceiverImportedType(typeArgument) != nil {
                 return TryFindMatchingClrRelationship(
                     typeArgument,
                     openDefName,

@@ -4443,8 +4443,346 @@ internal shared class ClrOverloadResolution {
         lambdaParameterIndices IReadOnlyList[int32]?,
         expectedArities IReadOnlyList[int32]?,
         @NotNullWhen(true) out closedLambdaParameterTypes Dictionary[int32, []Type]?
+    ) bool -> TryInferDeferredLambdaParameterTypes(
+        method,
+        argTypes,
+        lambdaParameterIndices,
+        expectedArities,
+        out closedLambdaParameterTypes,
+        out _
+    )
+
+    private func IsFuncOrActionDelegateSymbol(type TypeSymbol) bool {
+        if type is FunctionTypeSymbol {
+            return true
+        }
+        if type.ClrType is not{} clr {
+            return false
+        }
+        let def = if clr.IsGenericType && !clr.IsGenericTypeDefinition {
+            clr.GetGenericTypeDefinition()
+        } else {
+            clr
+        }
+        return def.Namespace == "System" &&
+            (
+            def.Name == "Action" || def.Name.StartsWith("Action`", StringComparison.Ordinal) || def.Name.StartsWith(
+                "Func`",
+                StringComparison.Ordinal
+            )
+        )
+    }
+
+    private func IsRuntimeReferenceVarianceCompatible(source TypeSymbol, target TypeSymbol) bool {
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target) {
+            return true
+        }
+        return Conversion.IsVarianceArgumentCompatible(
+            source.StripToBareShape(),
+            target.StripToBareShape(),
+            allowPlatformNilCheck: true
+        )
+    }
+
+    private func GetSymbolicGenericTypeArguments(sym TypeSymbol, clr Type) ImmutableArray[TypeSymbol] {
+        if sym is ImportedTypeSymbol imp && !imp.TypeArguments.IsDefaultOrEmpty {
+            return imp.TypeArguments
+        }
+        let clrArgs = clr.GetGenericArguments()
+        let builder = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)
+        for arg in clrArgs {
+            builder.Add(TypeSymbol.FromClrTypeWithoutNullability(arg, NullabilityFreeReason.IdentityComparison))
+        }
+        return builder.MoveToImmutable()
+    }
+
+    private func AreSameOpenDelegateVarianceCompatible(source TypeSymbol, target TypeSymbol) bool {
+        if TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(source, target) {
+            return true
+        }
+        if source is DelegateTypeSymbol || target is DelegateTypeSymbol {
+            return Conversion.IsVarianceArgumentCompatible(source, target, allowPlatformNilCheck: true)
+        }
+        if source.ClrType is not{} srcClr ||
+            target.ClrType is not{} dstClr ||
+            !srcClr.IsGenericType ||
+            !dstClr.IsGenericType {
+            return false
+        }
+        let srcOpen = srcClr.GetGenericTypeDefinition()
+        let dstOpen = dstClr.GetGenericTypeDefinition()
+        if !ClrTypeUtilities.AreSame(srcOpen, dstOpen) {
+            return false
+        }
+        let openParams = dstOpen.GetGenericArguments()
+        let srcArgs = GetSymbolicGenericTypeArguments(source, srcClr)
+        let dstArgs = GetSymbolicGenericTypeArguments(target, dstClr)
+        if srcArgs.Length != openParams.Length || dstArgs.Length != openParams.Length {
+            return false
+        }
+        for var k = 0; k < openParams.Length; k++ {
+            let variance = openParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+            let slotOk = switch variance {
+                case GenericParameterAttributes.Covariant: IsRuntimeReferenceVarianceCompatible(srcArgs[k], dstArgs[k])
+                case GenericParameterAttributes.Contravariant: IsRuntimeReferenceVarianceCompatible(
+                    dstArgs[k],
+                    srcArgs[k]
+                )
+                default: TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(srcArgs[k], dstArgs[k])
+            }
+            if !slotOk {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func DoesDelegateSatisfyConcreteDelegateConstraint(
+        boundSym TypeSymbol,
+        knownDelegateType TypeSymbol?,
+        deferredLambdaParameterCount int32,
+        deferredLambdaExplicitParameterTypes ImmutableArray[TypeSymbol?],
+        resolveDeferredNaturalDelegateType(() -> TypeSymbol?)?,
+        hasNonNoneLambdaParameterRefKinds bool = false
+    ) bool {
+        if boundSym.ClrType is {} boundClr &&
+            (
+            ClrTypeUtilities.AreSame(boundClr, typeof(Delegate)) || ClrTypeUtilities.AreSame(
+                boundClr,
+                typeof(MulticastDelegate)
+            )
+        ) {
+            return true
+        }
+        if knownDelegateType != nil {
+            let strippedKnown = knownDelegateType.StripToBareShape()
+            if strippedKnown is not FunctionTypeSymbol knownFn {
+                return AreSameOpenDelegateVarianceCompatible(strippedKnown, boundSym)
+            }
+            if hasNonNoneLambdaParameterRefKinds {
+                return false
+            }
+            if !IsFuncOrActionDelegateSymbol(boundSym) || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
+                boundSym,
+                out var boundFn
+            ) ||
+                boundFn == nil {
+                return false
+            }
+            if knownFn.ParameterTypes.Length != boundFn.ParameterTypes.Length {
+                return false
+            }
+            for var k = 0; k < boundFn.ParameterTypes.Length; k++ {
+                if !IsRuntimeReferenceVarianceCompatible(boundFn.ParameterTypes[k], knownFn.ParameterTypes[k]) {
+                    return false
+                }
+            }
+            let boundIsVoid = FunctionTypeSymbol.IsVoidReturn(boundFn.ReturnType)
+            let knownIsVoid = FunctionTypeSymbol.IsVoidReturn(knownFn.ReturnType)
+            if boundIsVoid || knownIsVoid {
+                return boundIsVoid == knownIsVoid
+            }
+            return IsRuntimeReferenceVarianceCompatible(knownFn.ReturnType, boundFn.ReturnType)
+        }
+        if deferredLambdaParameterCount >= 0 {
+            if hasNonNoneLambdaParameterRefKinds {
+                return false
+            }
+            if !IsFuncOrActionDelegateSymbol(boundSym) || !MemberLookup.TryGetDelegateFunctionTypeFromSymbol(
+                boundSym,
+                out var boundFn
+            ) ||
+                boundFn == nil {
+                return false
+            }
+            if boundFn.ParameterTypes.Length != deferredLambdaParameterCount {
+                return false
+            }
+            var allExplicit = deferredLambdaParameterCount == 0 ||
+                (
+                !deferredLambdaExplicitParameterTypes.IsDefault &&
+                    deferredLambdaExplicitParameterTypes.Length == deferredLambdaParameterCount
+            )
+            if !deferredLambdaExplicitParameterTypes.IsDefault {
+                for var k = 0; k < deferredLambdaExplicitParameterTypes.Length &&
+                    k < boundFn.ParameterTypes.Length; k++ {
+                    if deferredLambdaExplicitParameterTypes[k] is {} explicitParam {
+                        if explicitParam == TypeSymbol.Error {
+                            allExplicit = false
+                            continue
+                        }
+                        if !IsRuntimeReferenceVarianceCompatible(boundFn.ParameterTypes[k], explicitParam) {
+                            return false
+                        }
+                    } else {
+                        allExplicit = false
+                    }
+                }
+            }
+            if allExplicit && resolveDeferredNaturalDelegateType != nil {
+                if resolveDeferredNaturalDelegateType()?.StripToBareShape() is FunctionTypeSymbol naturalFn {
+                    let boundIsVoid = FunctionTypeSymbol.IsVoidReturn(boundFn.ReturnType)
+                    let naturalIsVoid = FunctionTypeSymbol.IsVoidReturn(naturalFn.ReturnType)
+                    if boundIsVoid || naturalIsVoid {
+                        return boundIsVoid == naturalIsVoid
+                    }
+                    return IsRuntimeReferenceVarianceCompatible(naturalFn.ReturnType, boundFn.ReturnType)
+                }
+            }
+        }
+        return true
+    }
+
+    internal func CanDelegateSatisfyGenericParameterConstraints(
+        tp Type,
+        methodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
+        knownDelegateType TypeSymbol? = nil,
+        deferredLambdaParameterCount int32 = -1,
+        deferredLambdaExplicitParameterTypes ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
+        resolveDeferredNaturalDelegateType(() -> TypeSymbol?)? = nil,
+        hasNonNoneLambdaParameterRefKinds bool = false
+    ) bool {
+        if !tp.IsGenericParameter {
+            return false
+        }
+        try {
+            if (
+                tp.GenericParameterAttributes &
+                (
+                    GenericParameterAttributes.NotNullableValueTypeConstraint |
+                    GenericParameterAttributes.DefaultConstructorConstraint
+                )
+            ) != GenericParameterAttributes.None {
+                return false
+            }
+            for constraint in tp.GetGenericParameterConstraints() {
+                if constraint.IsGenericParameter {
+                    if constraint.DeclaringMethod != nil && !methodTypeArguments.IsDefault {
+                        let pos = constraint.GenericParameterPosition
+                        if pos >= 0 && pos < methodTypeArguments.Length && methodTypeArguments[pos] is {} boundSym {
+                            let stripped = boundSym.StripToBareShape()
+                            if stripped == TypeSymbol.Object {
+                                continue
+                            }
+                            if stripped is FunctionTypeSymbol ||
+                                stripped is DelegateTypeSymbol ||
+                                ClrTypeUtilities.IsDelegateType(stripped.ClrType) {
+                                if !DoesDelegateSatisfyConcreteDelegateConstraint(
+                                    stripped,
+                                    knownDelegateType,
+                                    deferredLambdaParameterCount,
+                                    deferredLambdaExplicitParameterTypes,
+                                    resolveDeferredNaturalDelegateType,
+                                    hasNonNoneLambdaParameterRefKinds
+                                ) {
+                                    return false
+                                }
+                                continue
+                            }
+                            if TypeSymbol.ContainsSameCompilationUserType(stripped) {
+                                return false
+                            }
+                            if stripped.ClrType is not{} boundClr {
+                                return false
+                            }
+                            let conv = ClassifyImplicit(boundClr, typeof(MulticastDelegate))
+                            if !(conv is ImplicitConversionKind.Identity or ImplicitConversionKind.Reference) {
+                                return false
+                            }
+                        }
+                    }
+                    continue
+                }
+                if constraint.ContainsGenericParameters {
+                    return false
+                }
+                let conv = ClassifyImplicit(constraint, typeof(MulticastDelegate))
+                if !(conv is ImplicitConversionKind.Identity or ImplicitConversionKind.Reference) {
+                    return false
+                }
+            }
+            return true
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return false
+        }
+    }
+
+    internal func CanBindSingleParamsNormalForm(
+        openMethod MethodInfo,
+        paramsParameter ParameterInfo,
+        argClr Type?,
+        explicitMethodTypeArguments[]?Type = nil
+    ) bool {
+        if argClr == nil {
+            return true
+        }
+        var effectiveParamsType = paramsParameter.ParameterType
+        if explicitMethodTypeArguments is {} explicitArgs &&
+            explicitArgs.Length > 0 &&
+            openMethod.IsGenericMethodDefinition {
+            try {
+                let genericParams = openMethod.GetGenericArguments()
+                if genericParams.Length == explicitArgs.Length {
+                    let bounds = Dictionary[string, Type](StringComparer.Ordinal)
+                    for var g = 0; g < genericParams.Length; g++ {
+                        bounds[genericParams[g].Name] = explicitArgs[g]
+                    }
+                    if TryCloseInferredType(effectiveParamsType, bounds, out var closedParams) && closedParams != nil {
+                        effectiveParamsType = closedParams
+                    }
+                }
+            } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
+        }
+        if !effectiveParamsType.ContainsGenericParameters {
+            return ClassifyImplicit(effectiveParamsType, argClr) != ImplicitConversionKind.None
+        }
+        if !argClr.IsArray || !argClr.IsSZArray {
+            return false
+        }
+        var p = effectiveParamsType
+        var a = argClr
+        while p.IsArray {
+            if !a.IsArray || p.GetArrayRank() != a.GetArrayRank() || p.IsSZArray != a.IsSZArray {
+                return false
+            }
+            p = p.GetElementType()!!
+            a = a.GetElementType()!!
+        }
+        if p.IsGenericParameter {
+            return true
+        }
+        if ClrTypeUtilities.SafeIsValueType(a) && p.IsInterface {
+            return false
+        }
+        if p.IsGenericType {
+            try {
+                let openDef = p.GetGenericTypeDefinition()
+                return MatchesPartialOpenClrConstraint(
+                    a,
+                    openDef,
+                    openDef.GetGenericArguments(),
+                    p.GetGenericArguments()
+                )
+            } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                return false
+            }
+        }
+        return ClassifyImplicit(p, a) != ImplicitConversionKind.None
+    }
+
+    func TryInferDeferredLambdaParameterTypes(
+        method MethodInfo?,
+        argTypes IReadOnlyList[Type?]?,
+        lambdaParameterIndices IReadOnlyList[int32]?,
+        expectedArities IReadOnlyList[int32]?,
+        @NotNullWhen(true) out closedLambdaParameterTypes Dictionary[int32, []Type]?,
+        out inferredBounds Dictionary[string, Type]?,
+        symbolicMethodTypeArguments ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
+        explicitMethodTypeArguments[]?Type = nil,
+        expandedParamsArgTypes IReadOnlyList[Type]? = nil
     ) bool {
         closedLambdaParameterTypes = nil
+        inferredBounds = nil
         if method == nil || argTypes == nil || lambdaParameterIndices == nil || expectedArities == nil {
             return false
         }
@@ -4474,24 +4812,144 @@ internal shared class ClrOverloadResolution {
         }
         let bounds = Dictionary[string, Type](StringComparer.Ordinal)
         let collectedBounds = ClrInferenceBounds()
-        for var i = 0; i < argTypes.Count; i++ {
-            let arg Type? = argTypes[i]
-            if arg == nil {
-                continue
-            }
+        var hasExplicitTypeArgs = false
+        if explicitMethodTypeArguments is {} explicitArgs && explicitArgs.Length > 0 {
+            hasExplicitTypeArgs = true
             try {
-                if !UnifyForInference(
-                    parameters[i].ParameterType,
-                    arg,
-                    bounds,
-                    ClrInferenceBoundKind.Lower,
-                    collectedBounds
-                ) {
+                let genericParams = openMethod.GetGenericArguments()
+                if genericParams.Length != explicitArgs.Length {
                     return false
+                }
+                for var g = 0; g < genericParams.Length; g++ {
+                    bounds[genericParams[g].Name] = explicitArgs[g]
                 }
             } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                 return false
             }
+        } else {
+            let paramsIndex = parameters.Length - 1
+            let hasParamsElem = expandedParamsArgTypes != nil &&
+                paramsIndex >= 0 &&
+                IsParamsArrayParameter(parameters[paramsIndex]) &&
+                parameters[paramsIndex].ParameterType.IsArray &&
+                parameters[paramsIndex].ParameterType.GetElementType() != nil
+            for var i = 0; i < argTypes.Count; i++ {
+                if hasParamsElem && i == paramsIndex {
+                    continue
+                }
+                let arg Type? = argTypes[i]
+                if arg == nil {
+                    continue
+                }
+                try {
+                    let initialBoundKind = if parameters[i].ParameterType.IsByRef &&
+                        RefCapabilities.GetParameterRefKind(parameters[i]) != RefKind.In {
+                        ClrInferenceBoundKind.Exact
+                    } else {
+                        ClrInferenceBoundKind.Lower
+                    }
+                    let targetParamType = if i == paramsIndex &&
+                        IsParamsArrayParameter(parameters[i]) &&
+                        parameters[i].ParameterType.IsArray &&
+                        !CanBindSingleParamsNormalForm(openMethod, parameters[i], arg) &&
+                        parameters[i].ParameterType.GetElementType() is {} singleParamsElem {
+                        singleParamsElem
+                    } else {
+                        parameters[i].ParameterType
+                    }
+                    if !UnifyForInference(targetParamType, arg, bounds, initialBoundKind, collectedBounds) {
+                        return false
+                    }
+                } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                    return false
+                }
+            }
+            if hasParamsElem && expandedParamsArgTypes != nil {
+                let paramsElemType = parameters[paramsIndex].ParameterType.GetElementType()!!
+                for elemArg in expandedParamsArgTypes {
+                    try {
+                        if !UnifyForInference(
+                            paramsElemType,
+                            elemArg,
+                            bounds,
+                            ClrInferenceBoundKind.Lower,
+                            collectedBounds
+                        ) {
+                            return false
+                        }
+                    } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                        return false
+                    }
+                }
+            }
+        }
+        try {
+            let genericParams = openMethod.GetGenericArguments()
+            var refinableReturnParams HashSet[int32]? = nil
+            if !hasExplicitTypeArgs {
+                for var k = 0; k < lambdaParameterIndices.Count; k++ {
+                    let paramIndex = lambdaParameterIndices[k]
+                    if paramIndex < 0 || paramIndex >= parameters.Length {
+                        continue
+                    }
+                    var delegateType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
+                    if IsParamsArrayParameter(parameters[paramIndex]) &&
+                        delegateType.IsArray &&
+                        delegateType.GetElementType() is {} paramsDelegateElem {
+                        delegateType = paramsDelegateElem
+                    }
+                    if delegateType.IsGenericType && !delegateType.IsGenericTypeDefinition && string.Equals(
+                        delegateType.GetGenericTypeDefinition().FullName,
+                        "System.Linq.Expressions.Expression`1",
+                        StringComparison.Ordinal
+                    ) {
+                        let expressionArgs = delegateType.GetGenericArguments()
+                        if expressionArgs.Length == 1 {
+                            delegateType = expressionArgs[0]
+                        }
+                    }
+                    if delegateType.GetMethodSafe("Invoke") is {} invoke &&
+                        invoke.ReturnType is {} returnType &&
+                        !returnType.IsSameAs(typeof(Void)) {
+                        refinableReturnParams ??= HashSet[int32]()
+                        CollectMethodGenericParameterPositions(returnType, refinableReturnParams)
+                    }
+                }
+            }
+            let clrTypeArgs = [genericParams.Length]Type
+            var constraintSymbolicArgs = symbolicMethodTypeArguments
+            var symbolicBuilder[]?TypeSymbol? = nil
+            for var g = 0; g < genericParams.Length; g++ {
+                if refinableReturnParams != nil && refinableReturnParams.Contains(
+                    genericParams[g].GenericParameterPosition
+                ) &&
+                    !collectedBounds.Exact.ContainsKey(genericParams[g].Name) {
+                    clrTypeArgs[g] = genericParams[g]
+                    if !symbolicMethodTypeArguments.IsDefaultOrEmpty && g < symbolicMethodTypeArguments.Length {
+                        symbolicBuilder ??= symbolicMethodTypeArguments.ToArray()
+                        symbolicBuilder[g] = nil
+                    }
+                } else {
+                    clrTypeArgs[g] = if bounds.TryGetValue(genericParams[g].Name, out var boundType) {
+                        boundType
+                    } else {
+                        genericParams[g]
+                    }
+                }
+            }
+            if symbolicBuilder != nil {
+                constraintSymbolicArgs = ImmutableArray.Create(symbolicBuilder)
+            }
+            if !SatisfiesGenericConstraints(
+                openMethod,
+                clrTypeArgs,
+                constraintSymbolicArgs,
+                allowPartialUnresolvedTypeArgs: !hasExplicitTypeArgs
+            ) {
+                return false
+            }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return false
         }
         let result = Dictionary[int32, []Type]()
         for var k = 0; k < lambdaParameterIndices.Count; k++ {
@@ -4503,6 +4961,11 @@ internal shared class ClrOverloadResolution {
             var invokeParams[]ParameterInfo
             try {
                 var delegateType = ConversionClassifier.GetPlainValueClrParameterType(parameters[paramIndex])
+                if IsParamsArrayParameter(parameters[paramIndex]) &&
+                    delegateType.IsArray &&
+                    delegateType.GetElementType() is {} paramsDelegateElem {
+                    delegateType = paramsDelegateElem
+                }
                 // Issue #2375: mirror UnifyForInference's #2142 unwrap — a
                 // deferred lambda slot whose delegate parameter is
                 // `Expression<TDelegate>` (e.g. `HasOne<TRelated>(Expression<Func<TEntity, TRelated>>)`)
@@ -4543,7 +5006,31 @@ internal shared class ClrOverloadResolution {
             result[paramIndex] = closedParams
         }
         closedLambdaParameterTypes = result
+        inferredBounds = bounds
         return true
+    }
+
+    private func CollectMethodGenericParameterPositions(type Type?, positions HashSet[int32]) {
+        if type == nil {
+            return
+        }
+        try {
+            if type.IsGenericParameter {
+                if type.DeclaringMethod != nil {
+                    positions.Add(type.GenericParameterPosition)
+                }
+                return
+            }
+            if type.HasElementType {
+                CollectMethodGenericParameterPositions(type.GetElementType(), positions)
+                return
+            }
+            if type.IsGenericType {
+                for arg in type.GetGenericArguments() {
+                    CollectMethodGenericParameterPositions(arg, positions)
+                }
+            }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
     }
 
     /// Issue #4026: the per-position genuineness flags for a call site's
@@ -8351,7 +8838,8 @@ internal shared class ClrOverloadResolution {
         openMethod MethodInfo?,
         typeArgs[]?Type,
         typeArgSymbols ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
-        missingArgHierarchy MissingArgHierarchyBox? = nil
+        missingArgHierarchy MissingArgHierarchyBox? = nil,
+        allowPartialUnresolvedTypeArgs bool = false
     ) bool {
         if openMethod == nil || typeArgs == nil {
             return true
@@ -8369,7 +8857,8 @@ internal shared class ClrOverloadResolution {
             out _,
             out _,
             missingArgHierarchy: missingArgHierarchy,
-            constraintOwnerMethod: openMethod
+            constraintOwnerMethod: openMethod,
+            allowPartialUnresolvedTypeArgs: allowPartialUnresolvedTypeArgs
         )
     }
 
@@ -8530,7 +9019,8 @@ internal shared class ClrOverloadResolution {
         out failedConstraint Type?,
         startIndex int32 = 0,
         missingArgHierarchy MissingArgHierarchyBox? = nil,
-        constraintOwnerMethod MethodInfo? = nil
+        constraintOwnerMethod MethodInfo? = nil,
+        allowPartialUnresolvedTypeArgs bool = false
     ) bool {
         failedIndex = -1
         failedConstraint = nil
@@ -8755,6 +9245,25 @@ internal shared class ClrOverloadResolution {
                     // the MakeGenericMethod failure is classified below.
 
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                    continue
+                }
+                if allowPartialUnresolvedTypeArgs &&
+                    constraint is {} openConstraint &&
+                    (openConstraint.IsGenericParameter || openConstraint.ContainsGenericParameters) {
+                    if !SatisfiesPartialOpenGenericConstraint(
+                        param,
+                        c,
+                        rawConstraint,
+                        openConstraint,
+                        typeParams,
+                        typeArgs,
+                        typeArgSymbols,
+                        arg,
+                        argSymbol
+                    ) {
+                        failedConstraint = openConstraint
+                        return false
+                    }
                     continue
                 }
                 let annotatedCandidate = argSymbol ?? TypeSymbol.FromClrTypeWithoutNullability(
@@ -10130,6 +10639,333 @@ internal shared class ClrOverloadResolution {
         }
         if sawAny && !hasIncomplete {
             satisfied = false
+            return true
+        }
+        return false
+    }
+
+    private func SatisfiesPartialOpenGenericConstraint(
+        param Type,
+        constraintIndex int32,
+        rawConstraint Type,
+        constraint Type,
+        typeParams[]Type,
+        typeArgs[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?],
+        arg Type,
+        argSymbol TypeSymbol?
+    ) bool {
+        if constraint.IsGenericParameter || !constraint.IsGenericType {
+            return true
+        }
+        if argSymbol != nil {
+            let stripped = PlatformTypeSymbol.StripTopLevel(argSymbol)
+            if stripped is NullableTypeSymbol nullable && !NullableLifting.IsAnyValueTypeNullable(nullable) {
+                let metadataRows = ClrSignatureMetadata.Constraints(param)
+                if uint32(constraintIndex) < uint32(metadataRows.Length) &&
+                    !metadataRows[constraintIndex].Flags.IsDefaultOrEmpty &&
+                    metadataRows[constraintIndex].Flags[0] == NullableFlagsBuilder.NotAnnotated {
+                    return false
+                }
+            }
+        }
+        var openTargetDef Type
+        var openTargetParams[]Type
+        var substitutedArgs[]Type
+        try {
+            openTargetDef = constraint.GetGenericTypeDefinition()
+            openTargetParams = openTargetDef.GetGenericArguments()
+            substitutedArgs = constraint.GetGenericArguments()
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
+        if argSymbol == nil {
+            return MatchesPartialOpenClrConstraint(arg, openTargetDef, openTargetParams, substitutedArgs)
+        }
+        let targetConstraintSymbol = TryGetSubstitutedConstraintSymbol(
+            param,
+            constraintIndex,
+            rawConstraint,
+            typeParams,
+            typeArgs,
+            typeArgSymbols
+        )
+        let expectedArgs = if targetConstraintSymbol != nil {
+            GSharp
+                .Core
+                .CodeAnalysis
+                .Binding
+                .Binder
+                .GetClrSlotAlignedArguments(PlatformTypeSymbol.StripTopLevel(targetConstraintSymbol))
+        } else {
+            default(ImmutableArray[TypeSymbol])
+        }
+        return MatchesPartialOpenSymbolicConstraint(
+            argSymbol,
+            openTargetDef,
+            openTargetParams,
+            substitutedArgs,
+            expectedArgs
+        )
+    }
+
+    private func MatchesPartialOpenSymbolicConstraint(
+        candidateSymbol TypeSymbol,
+        openTargetDef Type,
+        openTargetParams[]Type,
+        substitutedArgs[]Type,
+        expectedArgs ImmutableArray[TypeSymbol]
+    ) bool {
+        let unwrapped = UnwrapNullableAndPlatformForProjection(candidateSymbol)
+        let openFullName = openTargetDef.FullName
+        var isSzArray = false
+        let singleElement TypeSymbol? = switch unwrapped {
+            case slice is SliceTypeSymbol: {
+                isSzArray = true
+                slice.ElementType
+            }
+            case arr is ArrayTypeSymbol: {
+                isSzArray = true
+                arr.ElementType
+            }
+            case metaArr is MetadataArrayTypeSymbol{IsVector: true}: {
+                isSzArray = true
+                metaArr.ElementType
+            }
+            case annotatedArr is NullabilityAnnotatedTypeSymbol{ClrType: {IsSZArray: true} annotatedSz}: {
+                isSzArray = true
+                annotatedArr.GetTypeArgumentSymbolForClrType(annotatedSz.GetElementType())
+            }
+            case seq is SequenceTypeSymbol: seq.ElementType
+            case asyncSeq is AsyncSequenceTypeSymbol: asyncSeq.ElementType
+            case _ when unwrapped?.ClrType is {IsSZArray: true} clrSz && clrSz.GetElementType() is {} elemClr: {
+                isSzArray = true
+                TypeSymbol.FromClrTypeWithoutNullability(elemClr, NullabilityFreeReason.TypeStructure)
+            }
+            default: default(TypeSymbol?)
+        }
+        if singleElement != nil {
+            let matchesInterface = if isSzArray {
+                IsSzArrayGenericInterfaceName(openFullName)
+            } else if unwrapped is SequenceTypeSymbol {
+                openFullName == "System.Collections.Generic.IEnumerable`1"
+            } else if unwrapped is AsyncSequenceTypeSymbol {
+                openFullName == "System.Collections.Generic.IAsyncEnumerable`1"
+            } else {
+                false
+            }
+            if substitutedArgs.Length == 1 && matchesInterface {
+                // Defer open element slots to exact final constraint validation.
+                if substitutedArgs[0].IsGenericParameter || substitutedArgs[0].ContainsGenericParameters {
+                    return true
+                }
+                if !expectedArgs.IsDefaultOrEmpty && expectedArgs.Length == 1 {
+                    let variance = if openTargetParams.Length > 0 {
+                        openTargetParams[0].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                    } else {
+                        GenericParameterAttributes.None
+                    }
+                    return IsProjectedConstraintArgumentCompatible(singleElement, expectedArgs[0], variance)
+                }
+                return true
+            }
+            return false
+        }
+        let noAncestors = ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)
+        let completed = List[TypeSymbol]()
+        let stack = Stack[
+            (Current TypeSymbol, Ancestors ImmutableHashSet[Type], Children[]TypeSymbol, NextIndex int32)
+        ]()
+        var hasIncomplete = false
+        let PushIfNeeded = func (candidate TypeSymbol?, ancestors ImmutableHashSet[Type]) {
+            if candidate == nil {
+                return
+            }
+            let candidateDef = TryGetGenericOpenDefinition(candidate) ?? UnwrapNullableAndPlatformForProjection(
+                candidate
+            )?.ClrType
+            if candidateDef != nil && ancestors.Contains(candidateDef) {
+                hasIncomplete = true
+                return
+            }
+            for done in completed {
+                if GSharp.Core.CodeAnalysis.Binding.Binder.SameConstraintType(done, candidate) {
+                    return
+                }
+            }
+            stack.Push((candidate, ancestors, Array.Empty[TypeSymbol](), -1))
+        }
+        let rootSource = if unwrapped is {} nonNullUnwrapped &&
+            (nonNullUnwrapped is MapTypeSymbol or ChannelTypeSymbol) {
+            MemberLookup.GetProjectionReceiverImportedType(nonNullUnwrapped) ?? candidateSymbol
+        } else {
+            candidateSymbol
+        }
+        let roots = EnumerateProjectedRoots(rootSource).ToArray()
+        for var r = roots.Length - 1; r >= 0; r-- {
+            PushIfNeeded(roots[r], noAncestors)
+        }
+        while stack.Count > 0 {
+            let frame = stack.Pop()
+            let current = frame.Current
+            let ancestors = frame.Ancestors
+            let currentOpen = TryGetGenericOpenDefinition(current)
+            let currentDef = currentOpen ?? UnwrapNullableAndPlatformForProjection(current)?.ClrType
+            if frame.NextIndex < 0 {
+                let matchedCurrentOpen = currentOpen != nil && SameOpenDefinitionName(currentOpen, openTargetDef)
+                if matchedCurrentOpen {
+                    let actualArgs = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(current)
+                    if actualArgs.IsDefaultOrEmpty || actualArgs.Length != substitutedArgs.Length {
+                        hasIncomplete = true
+                    } else {
+                        var allMatch = true
+                        for var k = 0; k < substitutedArgs.Length; k++ {
+                            // Defer open argument slots to exact final constraint validation.
+                            if substitutedArgs[k].IsGenericParameter || substitutedArgs[k].ContainsGenericParameters {
+                                continue
+                            }
+                            let variance = if k < openTargetParams.Length {
+                                openTargetParams[k].GenericParameterAttributes &
+                                GenericParameterAttributes.VarianceMask
+                            } else {
+                                GenericParameterAttributes.None
+                            }
+                            if !expectedArgs.IsDefaultOrEmpty && k < expectedArgs.Length {
+                                if !IsProjectedConstraintArgumentCompatible(actualArgs[k], expectedArgs[k], variance) {
+                                    allMatch = false
+                                    break
+                                }
+                            } else if !IsErasedForDependentCheck(actualArgs[k]) &&
+                                actualArgs[k].ClrType is {} actualClr &&
+                                !MatchesClosedClrConstraintArgument(actualClr, substitutedArgs[k], variance) {
+                                allMatch = false
+                                break
+                            }
+                        }
+                        if allMatch {
+                            return true
+                        }
+                    }
+                }
+                var children = Array.Empty[TypeSymbol]()
+                try {
+                    children = MemberLookup.GetClrRelationshipTypeSymbols(current).ToArray()
+                } catch (ex Exception) when IsMetadataLoadFailure(ex) ||
+                    ex is System.IO.InvalidDataException ||
+                    ex is System.IO.IOException ||
+                    ex is BadImageFormatException ||
+                    ex is NotSupportedException {
+                    hasIncomplete = true
+                }
+                if !matchedCurrentOpen && children.Length == 0 && MemberLookup.GetProjectionReceiverImportedType(
+                    current
+                ) == nil &&
+                    !IsErasedForDependentCheck(current) &&
+                    current.ClrType is {} concreteClr &&
+                    !ClrTypeUtilities.AreSame(concreteClr, typeof(object)) &&
+                    MatchesPartialOpenClrConstraint(concreteClr, openTargetDef, openTargetParams, substitutedArgs) {
+                    return true
+                }
+                stack.Push((current, ancestors, children, 0))
+            } else if frame.NextIndex < frame.Children.Length {
+                let child = frame.Children[frame.NextIndex]
+                stack.Push((current, ancestors, frame.Children, frame.NextIndex + 1))
+                let childAncestors = if currentDef != nil {
+                    ancestors.Add(currentDef)
+                } else {
+                    ancestors
+                }
+                PushIfNeeded(child, childAncestors)
+            } else if !hasIncomplete {
+                completed.Add(current)
+            }
+        }
+        return hasIncomplete
+    }
+
+    private func IsSzArrayGenericInterfaceName(openFullName string?) bool -> openFullName ==
+    "System.Collections.Generic.IEnumerable`1" ||
+        openFullName == "System.Collections.Generic.ICollection`1" ||
+        openFullName == "System.Collections.Generic.IList`1" ||
+        openFullName == "System.Collections.Generic.IReadOnlyCollection`1" ||
+        openFullName == "System.Collections.Generic.IReadOnlyList`1"
+
+    private func MatchesClosedClrConstraintArgument(
+        actual Type,
+        expected Type,
+        variance GenericParameterAttributes
+    ) bool {
+        if variance == GenericParameterAttributes.Covariant && !actual.IsValueType && !expected.IsValueType {
+            return ClrTypeUtilities.IsAssignableByName(expected, actual)
+        }
+        if variance == GenericParameterAttributes.Contravariant && !actual.IsValueType && !expected.IsValueType {
+            return ClrTypeUtilities.IsAssignableByName(actual, expected)
+        }
+        return ClrTypeUtilities.AreSame(expected, actual)
+    }
+
+    private func MatchesPartialOpenClrConstraint(
+        candidate Type,
+        openTargetDef Type,
+        openTargetParams[]Type,
+        substitutedArgs[]Type
+    ) bool {
+        let openDefName = openTargetDef.FullName
+        let MatchesCandidate = func (cand Type) bool {
+            if !cand.IsGenericType ||
+                !MatchesOpenDefinition(cand.GetGenericTypeDefinition(), openTargetDef, openDefName) {
+                return false
+            }
+            let candArgs = cand.GetGenericArguments()
+            if candArgs.Length != substitutedArgs.Length {
+                return false
+            }
+            for var k = 0; k < substitutedArgs.Length; k++ {
+                // Defer open argument slots to exact final constraint validation.
+                if substitutedArgs[k].IsGenericParameter || substitutedArgs[k].ContainsGenericParameters {
+                    continue
+                }
+                let variance = if k < openTargetParams.Length {
+                    openTargetParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                } else {
+                    GenericParameterAttributes.None
+                }
+                if !MatchesClosedClrConstraintArgument(candArgs[k], substitutedArgs[k], variance) {
+                    return false
+                }
+            }
+            return true
+        }
+        try {
+            if candidate.IsSZArray &&
+                substitutedArgs.Length == 1 &&
+                IsSzArrayGenericInterfaceName(openDefName) &&
+                candidate.GetElementType() is {} elemType {
+                if substitutedArgs[0].IsGenericParameter || substitutedArgs[0].ContainsGenericParameters {
+                    return true
+                }
+                let elemVariance = if elemType.IsValueType {
+                    GenericParameterAttributes.None
+                } else {
+                    GenericParameterAttributes.Covariant
+                }
+                if MatchesClosedClrConstraintArgument(elemType, substitutedArgs[0], elemVariance) {
+                    return true
+                }
+            }
+            var current Type? = candidate
+            while current != nil {
+                if MatchesCandidate(current) {
+                    return true
+                }
+                current = ClrTypeUtilities.SafeGetBaseType(current)
+            }
+            for iface in ClrTypeUtilities.SafeGetInterfaces(candidate) {
+                if MatchesCandidate(iface) {
+                    return true
+                }
+            }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return true
         }
         return false
