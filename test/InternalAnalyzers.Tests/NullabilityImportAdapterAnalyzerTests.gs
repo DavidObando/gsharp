@@ -175,15 +175,19 @@ internal interface IAnnotationReader {
     [|func Read() NullableAnnotation;|]
     [|func Write(a NullableAnnotation);|]
     [|prop Current NullableAnnotation { get; }|]
+    [|prop this[state NullableAnnotation] bool { get; }|]
 }
 
 internal abstract class AbstractAnnotationReader {
     [|open func ReadAbstract() NullableAnnotation;|]
+    [|abstract prop this[state ClrNullabilityState] bool { get; }|]
 }
 `
         return AnalyzerTestHelper.AssertDiagnosticsAsync(
             NullabilityImportAdapterAnalyzer(),
             source,
+            "GSA0009",
+            "GSA0009",
             "GSA0009",
             "GSA0009",
             "GSA0009",
@@ -212,13 +216,15 @@ internal class Creations {
         let slice = [|[]NullableAnnotation{}|]
         let fixedArr = [|[1]NullableAnnotation|]
         let entries = [|map[string, ClrNullabilityState]{}|]
-        return annotations.Count + if box != nil && slice != nil && fixedArr != nil && entries != nil { 1 } else { 0 }
+        [|let values List[NullableAnnotation]? = nil|]
+        return annotations.Count + if box != nil && slice != nil && fixedArr != nil && entries != nil && values == nil { 1 } else { 0 }
     }
 }
 `
         return AnalyzerTestHelper.AssertDiagnosticsAsync(
             NullabilityImportAdapterAnalyzer(),
             source,
+            "GSA0009",
             "GSA0009",
             "GSA0009",
             "GSA0009",

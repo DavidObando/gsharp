@@ -11,6 +11,7 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System
+import System.Collections.Generic
 import System.Collections.Immutable
 
 /// GSA0009 (ADR-0193 Phase 5): enforces that `Cs2Gs.Translator` routes every
@@ -56,55 +57,98 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 return
             }
             for block in context.Bodies {
+                let reportedNodes = HashSet[BoundNode](ReferenceEqualityComparer.Instance)
+                let deferredVarDecls = List[BoundVariableDeclaration]()
                 for node in block.DescendantsAndSelf() {
                     if node is BoundPropertyReferenceOperationExpression propRef {
-                        CheckExpressionType(context, propRef, propRef.Type, "property read")
+                        CheckExpressionType(context, propRef, propRef.Type, "property read", reportedNodes)
                     } else if node is BoundFieldAccessExpression fieldRef {
-                        CheckExpressionType(context, fieldRef, fieldRef.Type, "field read")
+                        CheckExpressionType(context, fieldRef, fieldRef.Type, "field read", reportedNodes)
                     } else if node is BoundPropertyPatternField patternField {
-                        CheckExpressionType(context, patternField, patternField.Type, "property pattern")
+                        CheckExpressionType(context, patternField, patternField.Type, "property pattern", reportedNodes)
                     } else if node is BoundLiteralExpression literal {
-                        CheckExpressionType(context, literal, literal.Type, "enum reference")
+                        CheckExpressionType(context, literal, literal.Type, "enum reference", reportedNodes)
                     } else if node is BoundDefaultExpression defaultExpr &&
                         defaultExpr.Syntax is DefaultExpressionSyntax {
-                        CheckExpressionType(context, defaultExpr, defaultExpr.Type, "default expression")
+                        CheckExpressionType(context, defaultExpr, defaultExpr.Type, "default expression", reportedNodes)
                     } else if node is BoundIsExpression isExpr {
                         if isExpr.TypeOperand is {} operand {
-                            CheckExpressionType(context, isExpr, operand, "is")
+                            CheckExpressionType(context, isExpr, operand, "is", reportedNodes)
                         }
                     } else if node is BoundAsExpression asExpr {
-                        CheckExpressionType(context, asExpr, asExpr.TargetType, "as")
+                        CheckExpressionType(context, asExpr, asExpr.TargetType, "as", reportedNodes)
                     } else if node is BoundTypePattern typePattern {
-                        CheckExpressionType(context, typePattern, typePattern.TargetType, "pattern")
+                        CheckExpressionType(context, typePattern, typePattern.TargetType, "pattern", reportedNodes)
                     } else if node is BoundConversionExpression conversion && IsExplicitCast(conversion) {
-                        CheckExpressionType(context, conversion, conversion.Type, "cast")
+                        CheckExpressionType(context, conversion, conversion.Type, "cast", reportedNodes)
                     } else if node is BoundTypeOfExpression typeOfExpr {
-                        CheckExpressionType(context, typeOfExpr, typeOfExpr.OperandType, "typeof")
+                        CheckExpressionType(context, typeOfExpr, typeOfExpr.OperandType, "typeof", reportedNodes)
                     } else if node is BoundConstructorCallExpression ctorCall {
-                        CheckExpressionType(context, ctorCall, ctorCall.Type, "constructor call")
+                        CheckExpressionType(context, ctorCall, ctorCall.Type, "constructor call", reportedNodes)
                     } else if node is BoundClrConstructorCallExpression clrCtorCall {
-                        CheckExpressionType(context, clrCtorCall, clrCtorCall.Type, "constructor call")
+                        CheckExpressionType(context, clrCtorCall, clrCtorCall.Type, "constructor call", reportedNodes)
                     } else if node is BoundStructLiteralExpression structLiteral {
-                        CheckExpressionType(context, structLiteral, structLiteral.Type, "object creation")
+                        CheckExpressionType(
+                            context,
+                            structLiteral,
+                            structLiteral.Type,
+                            "object creation",
+                            reportedNodes
+                        )
                     } else if node is BoundArrayCreationExpression arrayCreation {
-                        CheckExpressionType(context, arrayCreation, arrayCreation.ElementType, "array creation")
+                        CheckExpressionType(
+                            context,
+                            arrayCreation,
+                            arrayCreation.ElementType,
+                            "array creation",
+                            reportedNodes
+                        )
                     } else if node is BoundMapLiteralExpression mapLiteral {
-                        CheckExpressionType(context, mapLiteral, mapLiteral.MapType, "map creation")
+                        CheckExpressionType(context, mapLiteral, mapLiteral.MapType, "map creation", reportedNodes)
                     } else if node is BoundCallOperationExpression call {
                         if IsWithNullableAnnotationCall(call) {
-                            ReportBody(context, call, NullableAnnotationTypeName, "WithNullableAnnotation call")
+                            ReportBody(
+                                context,
+                                call,
+                                NullableAnnotationTypeName,
+                                "WithNullableAnnotation call",
+                                reportedNodes
+                            )
                         } else {
-                            CheckTypeArguments(context, call)
+                            CheckTypeArguments(context, call, reportedNodes)
                         }
                     } else if node is BoundVariableDeclaration varDecl {
-                        // Only flag uninitialized declarations; initialized locals are checked via
-                        // their initializer expression (including constructors and array/map creations).
                         if varDecl.Initializer == nil {
-                            CheckExpressionType(context, varDecl, varDecl.Variable.Type, "local declaration")
+                            CheckExpressionType(
+                                context,
+                                varDecl,
+                                varDecl.Variable.Type,
+                                "local declaration",
+                                reportedNodes
+                            )
+                        } else {
+                            deferredVarDecls.Add(varDecl)
                         }
                     }
                 }
+                for varDecl in deferredVarDecls {
+                    if !HasReportedDescendant(varDecl.Initializer!!, reportedNodes) {
+                        CheckExpressionType(context, varDecl, varDecl.Variable.Type, "local declaration", reportedNodes)
+                    }
+                }
             }
+        }
+
+        private func HasReportedDescendant(root BoundNode, reportedNodes HashSet[BoundNode]) bool {
+            if reportedNodes.Count == 0 {
+                return false
+            }
+            for descendant in root.DescendantsAndSelf() {
+                if reportedNodes.Contains(descendant) {
+                    return true
+                }
+            }
+            return false
         }
 
         private func AnalyzeSymbol(context SymbolAnalysisContext) {
@@ -142,6 +186,9 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                     for propSym in ifaceSym.Properties {
                         let location = propSym.Declaration?.Location ?? ifaceSym.Declaration.Location
                         CheckSymbolType(context, location, propSym.Type, "interface property type")
+                        for param in propSym.Parameters {
+                            CheckSymbolType(context, location, param.Type, "interface indexer parameter")
+                        }
                     }
                     for eventSym in ifaceSym.Events {
                         let location = eventSym.Declaration?.Location ?? ifaceSym.Declaration.Location
@@ -149,6 +196,9 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                     }
                 }
                 case funcSym is FunctionSymbol {
+                    if funcSym.AssociatedSymbol is PropertySymbol {
+                        return
+                    }
                     let location = funcSym.Declaration?.Location ?? default(TextLocation)
                     CheckSymbolType(context, location, funcSym.Type, "return type")
                     for param in funcSym.Parameters {
@@ -158,6 +208,9 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 case propSym is PropertySymbol {
                     let location = propSym.Declaration?.Location ?? default(TextLocation)
                     CheckSymbolType(context, location, propSym.Type, "property type")
+                    for param in propSym.Parameters {
+                        CheckSymbolType(context, location, param.Type, "indexer parameter")
+                    }
                 }
                 case fieldSym is FieldSymbol {
                     let location = fieldSym.Declaration?.Location ?? default(TextLocation)
@@ -178,24 +231,28 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
             }
         }
 
-        private func CheckTypeArguments(context BoundBodyAnalysisContext, call BoundCallOperationExpression) {
+        private func CheckTypeArguments(
+            context BoundBodyAnalysisContext,
+            call BoundCallOperationExpression,
+            reportedNodes HashSet[BoundNode]
+        ) {
             if call is BoundCallExpression userCall {
                 if !userCall.MethodTypeArguments.IsDefaultOrEmpty {
                     for arg in userCall.MethodTypeArguments {
-                        CheckExpressionType(context, call, arg, "type argument")
+                        CheckExpressionType(context, call, arg, "type argument", reportedNodes)
                     }
                 }
             } else if call is BoundUserInstanceCallExpression instCall {
                 if !instCall.MethodTypeArguments.IsDefaultOrEmpty {
                     for arg in instCall.MethodTypeArguments {
-                        CheckExpressionType(context, call, arg, "type argument")
+                        CheckExpressionType(context, call, arg, "type argument", reportedNodes)
                     }
                 }
             } else if call is BoundImportedCallExpression importedCall {
                 if !importedCall.TypeArgumentSymbols.IsDefaultOrEmpty {
                     for arg in importedCall.TypeArgumentSymbols {
                         if arg != nil {
-                            CheckExpressionType(context, call, arg, "type argument")
+                            CheckExpressionType(context, call, arg, "type argument", reportedNodes)
                         }
                     }
                 }
@@ -203,7 +260,7 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 if !importedInstCall.TypeArgumentSymbols.IsDefaultOrEmpty {
                     for arg in importedInstCall.TypeArgumentSymbols {
                         if arg != nil {
-                            CheckExpressionType(context, call, arg, "type argument")
+                            CheckExpressionType(context, call, arg, "type argument", reportedNodes)
                         }
                     }
                 }
@@ -211,7 +268,7 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                 if !constrainedCall.TypeArgumentSymbols.IsDefaultOrEmpty {
                     for arg in constrainedCall.TypeArgumentSymbols {
                         if arg != nil {
-                            CheckExpressionType(context, call, arg, "type argument")
+                            CheckExpressionType(context, call, arg, "type argument", reportedNodes)
                         }
                     }
                 }
@@ -235,14 +292,22 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
             context BoundBodyAnalysisContext,
             node BoundNode,
             type TypeSymbol?,
-            form string
+            form string,
+            reportedNodes HashSet[BoundNode]
         ) {
             if TryGetForbiddenTypeName(type) is {} forbiddenName {
-                ReportBody(context, node, forbiddenName, form)
+                ReportBody(context, node, forbiddenName, form, reportedNodes)
             }
         }
 
-        private func ReportBody(context BoundBodyAnalysisContext, node BoundNode, forbiddenName string, form string) {
+        private func ReportBody(
+            context BoundBodyAnalysisContext,
+            node BoundNode,
+            forbiddenName string,
+            form string,
+            reportedNodes HashSet[BoundNode]
+        ) {
+            reportedNodes.Add(node)
             let location = node.Syntax?.Location ?? default(TextLocation)
             context.ReportDiagnostic(
                 Diagnostic.Create(
@@ -394,38 +459,30 @@ class NullabilityImportAdapterAnalyzer : GSharpDiagnosticAnalyzer {
                         return found
                     }
                 }
-            }
-            if current is InterfaceSymbol i && !i.TypeArguments.IsDefaultOrEmpty {
+            } else if current is InterfaceSymbol i && !i.TypeArguments.IsDefaultOrEmpty {
                 for arg in i.TypeArguments {
                     if TryGetForbiddenTypeName(arg) is {} found {
                         return found
                     }
                 }
-            }
-            if current is DelegateTypeSymbol d && !d.TypeArguments.IsDefaultOrEmpty {
+            } else if current is DelegateTypeSymbol d && !d.TypeArguments.IsDefaultOrEmpty {
                 for arg in d.TypeArguments {
                     if TryGetForbiddenTypeName(arg) is {} found {
                         return found
                     }
                 }
-            }
-            if current is ImportedTypeSymbol imp && !imp.TypeArguments.IsDefaultOrEmpty {
-                for arg in imp.TypeArguments {
-                    if TryGetForbiddenTypeName(arg) is {} found {
+            } else {
+                let typeArgs = current.ConstructedTypeArguments
+                if !typeArgs.IsDefaultOrEmpty {
+                    for arg in typeArgs {
+                        if TryGetForbiddenTypeName(arg) is {} found {
+                            return found
+                        }
+                    }
+                } else if current.ClrType is {} clr {
+                    if TryGetForbiddenClrTypeName(clr) is {} found {
                         return found
                     }
-                }
-            }
-            let typeArgs = current.ConstructedTypeArguments
-            if !typeArgs.IsDefaultOrEmpty {
-                for arg in typeArgs {
-                    if TryGetForbiddenTypeName(arg) is {} found {
-                        return found
-                    }
-                }
-            } else if current.ClrType is {} clr {
-                if TryGetForbiddenClrTypeName(clr) is {} found {
-                    return found
                 }
             }
             return nil
