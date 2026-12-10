@@ -10576,7 +10576,8 @@ internal shared class ClrOverloadResolution {
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) {
                     continue
                 }
-                for rawConstraint in constraints {
+                for var c = 0; c < constraints.Length; c++ {
+                    let rawConstraint = constraints[c]
                     if rawConstraint == nil ||
                         !rawConstraint.IsGenericType ||
                         !rawConstraint.ContainsGenericParameters {
@@ -10637,6 +10638,32 @@ internal shared class ClrOverloadResolution {
                     if projCount != 1 {
                         continue
                     }
+                    let annConstraint = TryGetSubstitutedConstraintSymbol(
+                        typeParams[i],
+                        c,
+                        rawConstraint,
+                        typeParams,
+                        if clonedClr != nil {
+                            clonedClr
+                        } else {
+                            typeArgs
+                        },
+                        if clonedSyms != nil {
+                            ImmutableArray.CreateRange(clonedSyms)
+                        } else {
+                            typeArgSymbols
+                        }
+                    )
+                    let annSlots = if annConstraint != nil {
+                        GSharp
+                            .Core
+                            .CodeAnalysis
+                            .Binding
+                            .Binder
+                            .GetClrSlotAlignedArguments(PlatformTypeSymbol.StripTopLevel(annConstraint))
+                    } else {
+                        default(ImmutableArray[TypeSymbol])
+                    }
                     for var k = 0; k < rawArgs.Length; k++ {
                         if (defParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask) !=
                         GenericParameterAttributes.None || !rawArgs[k].IsGenericParameter {
@@ -10656,6 +10683,14 @@ internal shared class ClrOverloadResolution {
                         }
                         let boundSym = soleProj[k]
                         if boundSym == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(boundSym) {
+                            continue
+                        }
+                        // A nullable slot `U?` matching `T?` does not uniquely determine whether `U` is `T` or `T?` (e.g. `IPair<U?, U>`).
+                        if !annSlots.IsDefaultOrEmpty &&
+                            k < annSlots.Length &&
+                            annSlots[k] is NullableTypeSymbol &&
+                            boundSym is NullableTypeSymbol refBound &&
+                            !NullableLifting.IsAnyValueTypeNullable(refBound) {
                             continue
                         }
                         let boundClr = NullableLifting.GetEffectiveClrType(boundSym) ??
