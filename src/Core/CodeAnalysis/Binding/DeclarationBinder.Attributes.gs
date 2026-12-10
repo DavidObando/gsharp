@@ -49,6 +49,19 @@ internal partial class DeclarationBinder {
     /// Silent when the attribute is absent.
     /// @param function The member to validate.
     private func ValidateUnscopedRefPlacement(function FunctionSymbol) {
+        if function.OverriddenMethod is {} overriddenMethod {
+            ValidateUnscopedRefParameterContracts(
+                function,
+                overriddenMethod,
+                "overridden member '${overriddenMethod.Name}'"
+            )
+        } else if function.ExternalOverriddenMethod is {} externalOverriddenMethod {
+            ValidateUnscopedRefParameterContracts(
+                function,
+                externalOverriddenMethod,
+                "overridden member '${externalOverriddenMethod.DeclaringType?.Name}.${externalOverriddenMethod.Name}'"
+            )
+        }
         let annotation BoundAttribute? = FindUnscopedRefAttribute(function.Attributes)
         if annotation == nil {
             return
@@ -83,6 +96,20 @@ internal partial class DeclarationBinder {
     /// @param property The property or indexer to validate.
     /// @param owner The declaring type.
     private func ValidateUnscopedRefPlacement(property PropertySymbol, owner TypeSymbol?) {
+        if property.OverriddenProperty is {} overriddenProperty {
+            ValidateUnscopedRefParameterContracts(
+                property.Parameters,
+                overriddenProperty.Parameters,
+                "overridden property '${overriddenProperty.Name}'"
+            )
+        } else if property.ExternalOverriddenGetter != nil || property.ExternalOverriddenSetter != nil {
+            ValidateUnscopedRefParameterContracts(
+                property.Parameters,
+                property.ExternalOverriddenGetter ?? property.ExternalOverriddenSetter,
+                "overridden property '${property.ExternalOverrideContainingType?.Name}.${property.Name}'",
+                excludeTrailingValueParameter: property.ExternalOverriddenGetter == nil
+            )
+        }
         let annotation BoundAttribute? = FindUnscopedRefAttribute(property.Attributes)
         if annotation == nil {
             return
@@ -177,6 +204,7 @@ internal partial class DeclarationBinder {
         typeParameterMap Dictionary[TypeParameterSymbol, TypeSymbol]? = nil,
         enforceInterfaceContract bool = false
     ) {
+        ValidateUnscopedRefParameterContracts(implementation.Parameters, slot.Parameters, slotDescription)
         let annotation = FindUnscopedRefAttribute(implementation.Attributes)
         ValidateUnscopedRefAccessorContract(
             annotation,
@@ -208,6 +236,12 @@ internal partial class DeclarationBinder {
         slotDescription string,
         enforceInterfaceContract bool = false
     ) {
+        ValidateUnscopedRefParameterContracts(
+            implementation.Parameters,
+            slotGetter ?? slotSetter,
+            slotDescription,
+            excludeTrailingValueParameter: slotGetter == nil
+        )
         let annotation = FindUnscopedRefAttribute(implementation.Attributes)
         ValidateUnscopedRefAccessorContract(
             annotation,
@@ -227,6 +261,119 @@ internal partial class DeclarationBinder {
             slotDescription + " setter",
             enforceInterfaceContract
         )
+    }
+
+    private func ValidateUnscopedRefParameterContracts(
+        implementation FunctionSymbol,
+        slot FunctionSymbol,
+        slotDescription string
+    ) {
+        let implOffset = if implementation.ExplicitReceiverParameter != nil {
+            1
+        } else {
+            0
+        }
+        let slotOffset = if slot.ExplicitReceiverParameter != nil {
+            1
+        } else {
+            0
+        }
+        ValidateUnscopedRefParameterContracts(
+            implementation.Parameters,
+            slot.Parameters,
+            slotDescription,
+            implOffset,
+            slotOffset
+        )
+    }
+
+    private func ValidateUnscopedRefParameterContracts(
+        implementation FunctionSymbol,
+        slot MethodInfo?,
+        slotDescription string
+    ) {
+        let implOffset = if implementation.ExplicitReceiverParameter != nil {
+            1
+        } else {
+            0
+        }
+        ValidateUnscopedRefParameterContracts(
+            implementation.Parameters,
+            slot,
+            slotDescription,
+            implOffset,
+            excludeTrailingValueParameter: false
+        )
+    }
+
+    private func ValidateUnscopedRefParameterContracts(
+        implementationParameters ImmutableArray[ParameterSymbol],
+        slotParameters ImmutableArray[ParameterSymbol],
+        slotDescription string,
+        implementationParamOffset int32 = 0,
+        slotParamOffset int32 = 0
+    ) {
+        if implementationParameters.IsDefaultOrEmpty || slotParameters.IsDefaultOrEmpty {
+            return
+        }
+        let implCount = implementationParameters.Length - implementationParamOffset
+        let slotCount = slotParameters.Length - slotParamOffset
+        let count = if implCount < slotCount {
+            implCount
+        } else {
+            slotCount
+        }
+        for var i = 0; i < count; i++ {
+            let implParam = implementationParameters[i + implementationParamOffset]
+            let slotParam = slotParameters[i + slotParamOffset]
+            if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr &&
+                !slotParam.HasUnscopedRef &&
+                slotParam.UsesUpdatedEscapeRules &&
+                reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
+                Diagnostics.ReportUnscopedRefInvalidTarget(
+                    paramAttr.Syntax.Location,
+                    "cannot be applied because $slotDescription parameter '${slotParam.Name}' does not have @UnscopedRef"
+                )
+            }
+        }
+    }
+
+    private func ValidateUnscopedRefParameterContracts(
+        implementationParameters ImmutableArray[ParameterSymbol],
+        slotMethod MethodInfo?,
+        slotDescription string,
+        implementationParamOffset int32 = 0,
+        excludeTrailingValueParameter bool = false
+    ) {
+        if implementationParameters.IsDefaultOrEmpty || slotMethod == nil {
+            return
+        }
+        let slotParameters = slotMethod.GetParameters()
+        let slotCount = if excludeTrailingValueParameter && slotParameters.Length > 0 {
+            slotParameters.Length - 1
+        } else {
+            slotParameters.Length
+        }
+        let implCount = implementationParameters.Length - implementationParamOffset
+        let count = if implCount < slotCount {
+            implCount
+        } else {
+            slotCount
+        }
+        for var i = 0; i < count; i++ {
+            let implParam = implementationParameters[i + implementationParamOffset]
+            let slotParam = slotParameters[i]
+            if FindUnscopedRefAttribute(implParam.Attributes) is {} paramAttr && RefCapabilities.UsesUpdatedEscapeRules(
+                slotParam
+            ) &&
+                !RefCapabilities.HasUnscopedRef(slotParam) && reportedUnscopedRefDiagnostics.Add(paramAttr.Syntax) {
+                let slotParamName = slotParam.Name ?? "arg$i"
+                Diagnostics.ReportUnscopedRefInvalidTarget(
+                    paramAttr.Syntax.Location,
+                    "cannot be applied because $slotDescription parameter '$slotParamName' does not have @UnscopedRef"
+                )
+            }
+        }
     }
 
     private func ValidateUnscopedRefAccessorContract(

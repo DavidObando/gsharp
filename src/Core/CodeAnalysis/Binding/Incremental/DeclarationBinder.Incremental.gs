@@ -434,8 +434,8 @@ partial class DeclarationBinder {
                     let methodAttributes = BindFunctionAttributes(methodSyntax, returnType, "a method declaration")
                     methodSymbol.SetAttributes(methodAttributes)
                     ValidateInlineDataNilArguments(methodAttributes, methodSymbol.Parameters)
-                    ValidateUnscopedRefPlacement(methodSymbol)
                 }
+                ValidateUnscopedRefPlacement(methodSymbol)
                 if methodSyntax.HasSemicolonBody {
                     if isStatic {
                         Diagnostics.ReportSemicolonBodyRequiresDllImport(

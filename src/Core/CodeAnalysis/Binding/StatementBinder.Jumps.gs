@@ -3405,7 +3405,8 @@ internal partial class StatementBinder {
                         out _,
                         out var byRefArgs,
                         out var byValByRefLikeArgs,
-                        out _
+                        out _,
+                        widenUnverifiedOut: true
                     ) {
                         captured.IsPartialTarget = true
                         var foundAny = false
@@ -5237,7 +5238,8 @@ internal partial class StatementBinder {
                         out _,
                         out var byRefArgs,
                         out var byValByRefLikeArgs,
-                        out _
+                        out _,
+                        widenUnverifiedOut: true
                     ) {
                         if callReceiver != nil && TypeSymbol.IsByRefLike(UnwrapByRefType(callReceiver.Type)) &&
                             ReadPostArgumentRefTargetEscapeScope(callReceiver, state, visited) {
@@ -6154,12 +6156,26 @@ internal partial class StatementBinder {
                     )
                 }
                 case baseIface is BoundBaseInterfaceCallExpression {
+                    let isRefReturn = baseIface.Method.ReturnRefKind != RefKind.None
+                    let receiver = if !isRefReturn && !Binder.IsReferenceTypeForConstraint(baseIface.Receiver.Type) &&
+                        !TypeSymbol.IsByRefLike(baseIface.Receiver.Type) {
+                        default(BoundExpression?)
+                    } else {
+                        baseIface.Receiver
+                    }
+                    let offset = if baseIface.Method.ExplicitReceiverParameter != nil &&
+                        baseIface.Method.Parameters.Length == baseIface.Arguments.Length +
+                        1 {
+                        1
+                    } else {
+                        0
+                    }
                     return EvaluateCallLike(
                         baseIface,
-                        baseIface.Receiver,
+                        receiver,
                         isReadOnlyMember: false,
                         baseIface.Method.Parameters,
-                        paramOffset: 0,
+                        offset,
                         baseIface.Arguments,
                         baseIface.Type,
                         state,
@@ -6583,6 +6599,7 @@ internal partial class StatementBinder {
                     )
                 )
             }
+            let trustParameterScopedContract = RefCapabilities.HasVerifiedParameterScopedContract(callExpression)
             var refReturnTarget CapturedAddress? = nil
             if isRefReturning {
                 let target = CapturedAddress(){IsPartialTarget = true}
@@ -6599,7 +6616,11 @@ internal partial class StatementBinder {
                 }
                 for entry in evaluatedArgs {
                     if entry.IsByRef && entry.RefReturnCapture is {} argCap {
-                        let refScope = entry.Parameter?.GetEffectiveRefScope() ?? ParameterRefScope.ReturnOnly
+                        let refScope = if entry.Parameter is {} p {
+                            RefCapabilities.GetEffectiveParameterRefScope(p, trustParameterScopedContract)
+                        } else {
+                            ParameterRefScope.ReturnOnly
+                        }
                         if refScope != ParameterRefScope.FunctionLocal && (!resultIsByRefLike || entry.IsByRefLike) {
                             MergeCapturedAddress(target, argCap)
                         }
@@ -6658,27 +6679,38 @@ internal partial class StatementBinder {
                 } else {
                     entry.PreValScoped
                 }
-                let canEscapeValue = param == nil || param.CanEscapeIncomingValueToCaller()
+                let canEscapeValue = param == nil || RefCapabilities.CanParameterEscapeIncomingValueToCaller(
+                    param,
+                    trustParameterScopedContract
+                )
                 let argLoc = entry.Arg.Syntax?.Location ??
                     entry.Operand.Syntax?.Location ??
                     callExpression.Syntax?.Location ??
                     default(TextLocation)
+                let effectiveRefScope = if param != nil {
+                    RefCapabilities.GetEffectiveParameterRefScope(param, trustParameterScopedContract)
+                } else {
+                    ParameterRefScope.ReturnOnly
+                }
                 if entry.IsByRefLike && canEscapeValue && argValScoped {
                     returnFromArgsScoped = true
                     escapeInputs.Add((entry.ArgIndex, false, argLoc, entry.PointeeType))
-                    if !entry.IsByRef || (param?.GetEffectiveRefScope() ?? ParameterRefScope.ReturnOnly) ==
-                    ParameterRefScope.FunctionLocal {
+                    if !entry.IsByRef || effectiveRefScope == ParameterRefScope.FunctionLocal {
                         nonTrackedRefReturnScoped = true
                     }
                 }
                 if entry.IsByRef {
-                    let refScope = if param != nil {
-                        param.GetEffectiveRefScope()
-                    } else {
-                        ParameterRefScope.ReturnOnly
-                    }
+                    let refScope = effectiveRefScope
                     if refScope != ParameterRefScope.FunctionLocal &&
-                        HasFunctionLocalRefScope(entry.Operand, function, nil, nil, nil, visited) {
+                        HasFunctionLocalRefScope(
+                        entry.Operand,
+                        function,
+                        nil,
+                        nil,
+                        nil,
+                        visited,
+                        widenUnverifiedOut: true
+                    ) {
                         if !isRefReturning || !RefCapabilities.IsDescriptorForwardingRefReturn(
                             requireRefReturn: true,
                             resultType,
@@ -7774,7 +7806,8 @@ internal partial class StatementBinder {
             callerSafeLocals HashSet[LocalVariableSymbol]?,
             poisonedLocals HashSet[LocalVariableSymbol]?,
             definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState?,
-            visited HashSet[LocalVariableSymbol]?
+            visited HashSet[LocalVariableSymbol]?,
+            widenUnverifiedOut bool = false
         ) bool {
             switch expr {
                 case v is BoundVariableExpression {
@@ -7810,7 +7843,8 @@ internal partial class StatementBinder {
                                     callerSafeLocals,
                                     poisonedLocals,
                                     definiteReads,
-                                    seen
+                                    seen,
+                                    widenUnverifiedOut
                                 )
                             } finally {
                                 seen.Remove(local)
@@ -7827,7 +7861,8 @@ internal partial class StatementBinder {
                         callerSafeLocals,
                         poisonedLocals,
                         definiteReads,
-                        visited
+                        visited,
+                        widenUnverifiedOut
                     )
                 }
                 case fa is BoundFieldAccessExpression {
@@ -7843,7 +7878,8 @@ internal partial class StatementBinder {
                         callerSafeLocals,
                         poisonedLocals,
                         definiteReads,
-                        visited
+                        visited,
+                        widenUnverifiedOut
                     )
                 }
                 case idx is BoundIndexExpression {
@@ -7857,7 +7893,8 @@ internal partial class StatementBinder {
                         callerSafeLocals,
                         poisonedLocals,
                         definiteReads,
-                        visited
+                        visited,
+                        widenUnverifiedOut
                     )
                 }
                 case clrIndex is BoundClrIndexExpression when NativeSliceTypes.TryGetElement(
@@ -7880,7 +7917,8 @@ internal partial class StatementBinder {
                             callerSafeLocals,
                             poisonedLocals,
                             definiteReads,
-                            visited
+                            visited,
+                            widenUnverifiedOut
                         )
                     }
                 }
@@ -7891,7 +7929,8 @@ internal partial class StatementBinder {
                         callerSafeLocals,
                         poisonedLocals,
                         definiteReads,
-                        visited
+                        visited,
+                        widenUnverifiedOut
                     )
                 }
                 case condAddr is BoundConditionalAddressExpression {
@@ -7901,7 +7940,8 @@ internal partial class StatementBinder {
                         callerSafeLocals,
                         poisonedLocals,
                         definiteReads,
-                        visited
+                        visited,
+                        widenUnverifiedOut
                     ) ||
                         HasFunctionLocalRefScope(
                         condAddr.WhenFalseOperand,
@@ -7909,7 +7949,8 @@ internal partial class StatementBinder {
                         callerSafeLocals,
                         poisonedLocals,
                         definiteReads,
-                        visited
+                        visited,
+                        widenUnverifiedOut
                     )
                 }
                 case conditional is BoundConditionalExpression {
@@ -7919,7 +7960,8 @@ internal partial class StatementBinder {
                         callerSafeLocals,
                         poisonedLocals,
                         definiteReads,
-                        visited
+                        visited,
+                        widenUnverifiedOut
                     ) ||
                         HasFunctionLocalRefScope(
                         conditional.WhenFalse,
@@ -7927,7 +7969,8 @@ internal partial class StatementBinder {
                         callerSafeLocals,
                         poisonedLocals,
                         definiteReads,
-                        visited
+                        visited,
+                        widenUnverifiedOut
                     )
                 }
                 default {
@@ -7937,7 +7980,8 @@ internal partial class StatementBinder {
                         out _,
                         out var byRefArguments,
                         out var byValueByRefLikeArguments,
-                        out var hasUnsafePointerArgument
+                        out var hasUnsafePointerArgument,
+                        widenUnverifiedOut
                     ) {
                         if hasUnsafePointerArgument || IsDefensivelyCopiedReceiverForwarding(expr) {
                             return true
@@ -7954,7 +7998,8 @@ internal partial class StatementBinder {
                                 callerSafeLocals,
                                 poisonedLocals,
                                 definiteReads,
-                                visited
+                                visited,
+                                widenUnverifiedOut
                             ) {
                                 return true
                             }
@@ -7987,7 +8032,8 @@ internal partial class StatementBinder {
                                 callerSafeLocals,
                                 poisonedLocals,
                                 definiteReads,
-                                visited
+                                visited,
+                                widenUnverifiedOut
                             ) {
                                 return true
                             }
@@ -8163,9 +8209,25 @@ internal partial class StatementBinder {
                             callerSafeLocals,
                             poisonedLocals,
                             definiteReads,
+                            visited,
+                            widenUnverifiedOut: true
+                        )
+                    }
+                }
+                case prop is BoundPropertyAccessExpression when RefCapabilities.IsVerifiedNativeAutoPropertyAccess(
+                    prop
+                ) {
+                    if prop.Receiver is {} receiver && TypeSymbol.IsByRefLike(receiver.Type) {
+                        return HasFunctionLocalReferentScope(
+                            receiver,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
                             visited
                         )
                     }
+                    return true
                 }
                 case BoundClrPropertyAccessExpression{Member: FieldInfo} field {
                     if field.Receiver is not{} receiver || Binder.IsReferenceTypeForConstraint(receiver.Type) {
@@ -8187,7 +8249,8 @@ internal partial class StatementBinder {
                             callerSafeLocals,
                             poisonedLocals,
                             definiteReads,
-                            visited
+                            visited,
+                            widenUnverifiedOut: true
                         )
                     }
                 }
@@ -8244,7 +8307,8 @@ internal partial class StatementBinder {
                                     callerSafeLocals,
                                     poisonedLocals,
                                     definiteReads,
-                                    visited
+                                    visited,
+                                    widenUnverifiedOut: true
                                 ) {
                                     return true
                                 }
@@ -8271,7 +8335,8 @@ internal partial class StatementBinder {
                                 callerSafeLocals,
                                 poisonedLocals,
                                 definiteReads,
-                                visited
+                                visited,
+                                widenUnverifiedOut: true
                             ) {
                                 return true
                             }
@@ -8309,13 +8374,14 @@ internal partial class StatementBinder {
             definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState?,
             visited HashSet[LocalVariableSymbol]?
         ) bool {
-            // Imported struct literals can hide private fields or call unverified constructors/setters;
-            // native literals that invoke constructors, declared field initializers, or type initializers
-            // run unverified user code (#6393).
-            if lit.StructType.ClrType != nil ||
-                lit.CallsDataConstructor ||
-                lit.CallsPrimaryConstructor ||
-                (lit.CopySource == nil && StatementBinder.ConstructionRunsUserCode(lit.StructType)) {
+            // Imported struct literals can hide private fields or call unverified
+            // constructors or setters. Verify native construction and non-`@UnscopedRef`
+            // setters (#5242, #6393).
+            if lit.CopySource == nil {
+                if !RefCapabilities.HasVerifiedNativeStructLiteralConstruction(lit) {
+                    return true
+                }
+            } else if lit.StructType.ClrType != nil || (lit.StructType.Definition ?? lit.StructType).ClrType != nil {
                 return true
             }
             var hasProvenSource = false
@@ -8332,33 +8398,55 @@ internal partial class StatementBinder {
                 }
                 hasProvenSource = true
             }
+            let primaryParams = if lit.CallsPrimaryConstructor {
+                lit.StructType.PrimaryConstructorParameters
+            } else {
+                ImmutableArray[ParameterSymbol].Empty
+            }
             let initializedMembers = HashSet[string](StringComparer.Ordinal)
             for init in lit.Initializers {
-                // Any initializer invoking a custom setter/init accessor (including scalar properties)
-                // runs unverified user code that can retarget byref-like fields of `this`.
+                if init.Value.Type is PointerTypeSymbol {
+                    return true
+                }
+                var setterValueParam ParameterSymbol? = nil
                 if init.Property is {} prop {
-                    if StatementBinder.SourcePropertyRunsUserCode(prop, receiverType: nil, isWrite: true) {
+                    if !RefCapabilities.IsVerifiedNativeStructLiteralPropertyWrite(
+                        prop,
+                        lit.StructType,
+                        out setterValueParam
+                    ) {
                         return true
                     }
                 } else if init.Field == nil {
                     return true
                 }
-                if TypeSymbol.IsByRefLike(init.MemberType) {
-                    if HasFunctionLocalReferentScope(
-                        init.Value,
-                        function,
-                        callerSafeLocals,
-                        poisonedLocals,
-                        definiteReads,
-                        visited
-                    ) {
-                        return true
+                var canEscapeValue = setterValueParam == nil || setterValueParam.CanEscapeIncomingValueToCaller()
+                if canEscapeValue && !primaryParams.IsDefaultOrEmpty {
+                    for p in primaryParams {
+                        if p.Name == init.MemberName {
+                            canEscapeValue = p.CanEscapeIncomingValueToCaller()
+                            break
+                        }
                     }
-                    initializedMembers.Add(init.MemberName)
-                    if init.Property?.BackingField is {} backingField {
-                        initializedMembers.Add(backingField.Name)
+                }
+                if TypeSymbol.IsByRefLike(init.MemberType) || TypeSymbol.IsByRefLike(init.Value.Type) {
+                    if canEscapeValue {
+                        if HasFunctionLocalReferentScope(
+                            init.Value,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        ) {
+                            return true
+                        }
+                        hasProvenSource = true
+                        initializedMembers.Add(init.MemberName)
+                        if init.Property?.BackingField is {} backingField {
+                            initializedMembers.Add(backingField.Name)
+                        }
                     }
-                    hasProvenSource = true
                 }
             }
             if lit.CopySource == nil {
@@ -8462,7 +8550,7 @@ internal partial class StatementBinder {
             if Binder.IsReferenceTypeForConstraint(receiver.Type) {
                 return false
             }
-            if HasFunctionLocalRefScope(receiver, function, nil, nil, nil, visited) ||
+            if HasFunctionLocalRefScope(receiver, function, nil, nil, nil, visited, widenUnverifiedOut: true) ||
                 RefCapabilities.RequiresReadOnlyReceiverDefensiveCopy(
                 receiver,
                 isReadOnlyMember && bareReceiverType is not TypeParameterSymbol
