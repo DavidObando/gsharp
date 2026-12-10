@@ -7705,6 +7705,7 @@ internal partial class ExpressionBinder {
             let interfaceParameters = interfaceMethod.GetParameters()
             const flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly
             let visitedBases = HashSet[(Module, int32)]()
+            var effectiveMatch MethodInfo? = nil
             var walk Type? = implementingOwner
             while walk != nil {
                 if !ClrTypeUtilities.IsUnfinishedEmitType(walk) && !ClrTypeUtilities.IsTypeBuilderInstantiation(walk) &&
@@ -7729,12 +7730,19 @@ internal partial class ExpressionBinder {
                             pair.Second.ParameterType
                         )
                     ) {
-                        return candidate
+                        if effectiveMatch == nil {
+                            effectiveMatch = candidate
+                        } else if !SameClrMethodSlot(candidate, effectiveMatch) {
+                            // Closed signatures collided across distinct virtual slots
+                            // (for example Base<T>.M(T) and Base<T>.M(int) at T = int);
+                            // retain concrete dispatch fail-safely (#5174).
+                            return nil
+                        }
                     }
                 }
                 walk = ClrTypeUtilities.SafeGetBaseType(walk)
             }
-            return nil
+            return effectiveMatch
         }
 
         internal func HasExplicitClrInterfaceImplementation(

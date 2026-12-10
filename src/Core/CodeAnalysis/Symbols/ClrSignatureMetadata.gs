@@ -1444,6 +1444,9 @@ internal shared class ClrSignatureMetadata {
                     Optional: ImmutableArray[Func[Type, bool]].Empty
                 )
             }
+            // SignatureDecoder invokes GetModifiedType inner-to-outer (reverse blob order), which matches
+            // the reverse-blob order returned by reflection's GetRequiredCustomModifiers()/GetOptionalCustomModifiers()
+            // (see MetadataModifiedTypeSymbol.gs). Append so ModifiersMatch aligns element-for-element.
             let required = if isRequired {
                 baseInfo.Required.Add(modifier)
             } else {

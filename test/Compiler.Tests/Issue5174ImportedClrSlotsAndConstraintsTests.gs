@@ -18,6 +18,9 @@ import System.IO
 import System.Linq
 import System.Reflection
 import System.Reflection.Emit
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
 import System.Runtime.ExceptionServices
 import System.Runtime.Loader
 import Xunit
@@ -800,6 +803,104 @@ public class HomonymIfaceRunner {
         Assert.True(incomplete.ExitCode != 0, incomplete.Output)
         Assert.Contains("GS0387", incomplete.Output, StringComparison.Ordinal)
         Assert.False(File.Exists(incomplete.AssemblyPath), incomplete.Output)
+    }
+
+    @Fact
+    func Issue5174_Driver_ClosedGenericInterfaceImplicitCollision_RetainsConcreteCall() {
+        using let fixture = CSharpFixture(IfaceCollisionFixtureSource, assemblyName: "IfaceCollision5174")
+        let references = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
+        let source = `import IfaceCollision5174
+
+public class IfaceCollisionRunner {
+    shared {
+        public func Dispatch(x ICollide) string {
+            if x is IfaceCollideDerived[int32] {
+                return x.M(42)
+            }
+            return x.M(42)
+        }
+
+        public func Run() string {
+            let d = IfaceCollideDerived[int32]()
+            let i ICollide = d
+            return "${Dispatch(d)}|${i.M(42)}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "IfaceCollisionConsumer.gs", source, references)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, references)
+        let output = InvokeStaticString(
+            result.AssemblyPath,
+            "Default.IfaceCollisionRunner",
+            "Run",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Equal("derived-T|base-int", output)
+    }
+
+    @Fact
+    func Issue5174_Driver_TwoCustomModifiersOnMethodImplMemberRef_ResolvesInReflectionOrder() {
+        let fixturePath = BuildTwoCustomModifiersFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        using let mlc = MetadataLoadContext(
+            PathAssemblyResolver(references),
+            coreAssemblyName: "System.Private.CoreLib"
+        )
+        let asm = mlc.LoadFromAssemblyPath(fixturePath)
+        let openBase = asm.GetType("TwoModOpt5174.TwoModBase`1", true)!!
+        let baseMethods = openBase.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+        let baseOrderA = baseMethods.Single(
+            (m MethodInfo) -> m.Name == "M" &&
+                m.GetParameters()[0].GetOptionalCustomModifiers()[0].Name == "IsConst" &&
+                m.GetParameters()[0].GetOptionalCustomModifiers()[1].Name == "IsVolatile"
+        )
+        let baseOrderB = baseMethods.Single(
+            (m MethodInfo) -> m.Name == "M" &&
+                m.GetParameters()[0].GetOptionalCustomModifiers()[0].Name == "IsVolatile" &&
+                m.GetParameters()[0].GetOptionalCustomModifiers()[1].Name == "IsConst"
+        )
+        let mid = asm.GetType("TwoModOpt5174.TwoModMid", true)!!
+
+        let implOrderA = mid.GetMethod(
+            "ImplOrderA",
+            BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )!!
+        let implOrderB = mid.GetMethod(
+            "ImplOrderB",
+            BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )!!
+
+        // Both two-modifier MemberRef MethodImpl rows must resolve to their exact modifier-order
+        // overloads (reflection reports custom modifiers in reverse blob order, matching
+        // SignatureDecoder's inner-to-outer GetModifiedType calls).
+        Assert.True(ClrSignatureMetadata.TryGetMethodImplRows(mid, out var rows, out var hasUnresolved))
+        Assert.False(hasUnresolved)
+        Assert.Equal(2, rows.Length)
+        var targetA MethodInfo? = nil
+        var targetB MethodInfo? = nil
+        for row in rows {
+            if row.BodyToken == implOrderA.MetadataToken {
+                targetA = row.Target
+            } else if row.BodyToken == implOrderB.MetadataToken {
+                targetB = row.Target
+            }
+        }
+        Assert.NotNull(targetA)
+        Assert.NotNull(targetB)
+        Assert.Equal(baseOrderA.MetadataToken, targetA!!.MetadataToken)
+        Assert.Equal(baseOrderB.MetadataToken, targetB!!.MetadataToken)
+
+        let completeSource = `import TwoModOpt5174
+
+public class Complete : TwoModMid { }
+`
+        let completeResult = CompileSource(scratchDir, "TwoModComplete.gs", completeSource, references)
+        Assert.True(completeResult.ExitCode == 0, completeResult.Output)
+        Assert.True(File.Exists(completeResult.AssemblyPath), completeResult.Output)
+        IlVerifier.Verify(completeResult.AssemblyPath, references)
     }
 
     @Fact
@@ -2344,6 +2445,236 @@ namespace HomonymIfaceImpl5174
             let libPath = Path.Combine(directory, "Unreadable5174.dll")
             libAsm.Save(libPath)
             return (depPath, libPath)
+        }
+
+        private const IfaceCollisionFixtureSource string = `namespace IfaceCollision5174
+{
+    public interface ICollide
+    {
+        string M(int x);
+    }
+
+    public class IfaceCollideBase<T> : ICollide
+    {
+        public virtual string M(T x) => "base-T";
+        public virtual string M(int x) => "base-int";
+    }
+
+    public class IfaceCollideDerived<T> : IfaceCollideBase<T>
+    {
+        public override string M(T x) => "derived-T";
+    }
+}`
+
+        private func BuildTwoCustomModifiersFixture(directory string) string {
+            let metadata = MetadataBuilder()
+            let ilBuilder = BlobBuilder()
+            let methodBodies = MethodBodyStreamEncoder(ilBuilder)
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("TwoModOpt5174.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("TwoModOpt5174"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let isVolatileRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System.Runtime.CompilerServices"),
+                metadata.GetOrAddString("IsVolatile")
+            )
+            let isConstRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System.Runtime.CompilerServices"),
+                metadata.GetOrAddString("IsConst")
+            )
+
+            let voidNoArgsSig = BlobBuilder()
+            BlobEncoder(voidNoArgsSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (_ ParametersEncoder) -> { }
+            )
+            let voidNoArgsBlob = metadata.GetOrAddBlob(voidNoArgsSig)
+            let objectCtorRef = metadata.AddMemberReference(objectRef, metadata.GetOrAddString(".ctor"), voidNoArgsBlob)
+
+            // Signature A: instance void M(int32 modopt(IsVolatile) modopt(IsConst))
+            // Blob order: outer IsVolatile, inner IsConst -> reflection order: [IsConst, IsVolatile].
+            let orderASig = BlobBuilder()
+            BlobEncoder(orderASig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                func (p ParametersEncoder) {
+                    let paramType = p.AddParameter().Type()
+                    paramType
+                        .CustomModifiers()
+                        .AddModifier(isVolatileRef, isOptional: true)
+                        .AddModifier(isConstRef, isOptional: true)
+                    paramType.Int32()
+                }
+            )
+            let orderABlob = metadata.GetOrAddBlob(orderASig)
+
+            // Signature B: instance void M(int32 modopt(IsConst) modopt(IsVolatile))
+            // Blob order: outer IsConst, inner IsVolatile -> reflection order: [IsVolatile, IsConst].
+            let orderBSig = BlobBuilder()
+            BlobEncoder(orderBSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                func (p ParametersEncoder) {
+                    let paramType = p.AddParameter().Type()
+                    paramType
+                        .CustomModifiers()
+                        .AddModifier(isConstRef, isOptional: true)
+                        .AddModifier(isVolatileRef, isOptional: true)
+                    paramType.Int32()
+                }
+            )
+            let orderBBlob = metadata.GetOrAddBlob(orderBSig)
+
+            // TypeDefinitions: <Module> (1), TwoModBase`1 (2), TwoModMid (3)
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let baseTypeDef = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                metadata.GetOrAddString("TwoModOpt5174"),
+                metadata.GetOrAddString("TwoModBase`1"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddGenericParameter(baseTypeDef, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+
+            // Closed base TypeSpec: TwoModBase`1<int32>
+            let closedBaseSpecSig = BlobBuilder()
+            let instEncoder = BlobEncoder(closedBaseSpecSig).TypeSpecificationSignature().GenericInstantiation(
+                baseTypeDef,
+                1,
+                isValueType: false
+            )
+            instEncoder.AddArgument().Int32()
+            let closedBaseSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(closedBaseSpecSig))
+
+            let baseCtorRef = metadata.AddMemberReference(
+                closedBaseSpec,
+                metadata.GetOrAddString(".ctor"),
+                voidNoArgsBlob
+            )
+            let baseOrderARef = metadata.AddMemberReference(closedBaseSpec, metadata.GetOrAddString("M"), orderABlob)
+            let baseOrderBRef = metadata.AddMemberReference(closedBaseSpec, metadata.GetOrAddString("M"), orderBBlob)
+
+            // Methods on TwoModBase`1 (tokens 1..3)
+            let baseCtorIl = InstructionEncoder(BlobBuilder())
+            baseCtorIl.LoadArgument(0)
+            baseCtorIl.Call(objectCtorRef)
+            baseCtorIl.OpCode(ILOpCode.Ret)
+            let baseCtorRva = methodBodies.AddMethodBody(baseCtorIl)
+            metadata.AddMethodDefinition(
+                MethodAttributes.Family | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString(".ctor"),
+                voidNoArgsBlob,
+                baseCtorRva,
+                MetadataTokens.ParameterHandle(1)
+            )
+            metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("M"),
+                orderABlob,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("M"),
+                orderBBlob,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            // TwoModMid : TwoModBase`1<int32> (methods 4..6)
+            let midTypeDef = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                metadata.GetOrAddString("TwoModOpt5174"),
+                metadata.GetOrAddString("TwoModMid"),
+                closedBaseSpec,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(4)
+            )
+            let midCtorIl = InstructionEncoder(BlobBuilder())
+            midCtorIl.LoadArgument(0)
+            midCtorIl.Call(baseCtorRef)
+            midCtorIl.OpCode(ILOpCode.Ret)
+            let midCtorRva = methodBodies.AddMethodBody(midCtorIl)
+            metadata.AddMethodDefinition(
+                MethodAttributes.Family | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString(".ctor"),
+                voidNoArgsBlob,
+                midCtorRva,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let retIl = InstructionEncoder(BlobBuilder())
+            retIl.OpCode(ILOpCode.Ret)
+            let implOrderARva = methodBodies.AddMethodBody(retIl)
+            let implOrderADef = metadata.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("ImplOrderA"),
+                orderABlob,
+                implOrderARva,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let implOrderBRva = methodBodies.AddMethodBody(retIl)
+            let implOrderBDef = metadata.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("ImplOrderB"),
+                orderBBlob,
+                implOrderBRva,
+                MetadataTokens.ParameterHandle(1)
+            )
+            metadata.AddMethodImplementation(midTypeDef, implOrderADef, baseOrderARef)
+            metadata.AddMethodImplementation(midTypeDef, implOrderBDef, baseOrderBRef)
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                ilBuilder
+            )
+            let peBlob = BlobBuilder()
+            peBuilder.Serialize(peBlob)
+            let path = Path.Combine(directory, "TwoModOpt5174.dll")
+            File.WriteAllBytes(path, peBlob.ToArray())
+            return path
         }
 
         private func BuildDeepOverrideChainFixture(directory string, overrideCount int32) string {
