@@ -3217,11 +3217,12 @@ internal class MemberLookup {
             if openReturn == nil || openReturn.IsSameAs(typeof(Void)) {
                 return nil
             }
+            let effectiveMethodTypeArgs = MergeSymbolicAndClosedMethodTypeArgs(closed, symbolicMethodTypeArgs)
             let mapped = GetClrOpenMethodReturnTypeSymbol(
                 openMethod,
                 receiverOpenDef,
                 receiverTypeArgs,
-                symbolicMethodTypeArgs
+                effectiveMethodTypeArgs
             )
             if openReturn.IsByRef {
                 return mapped
@@ -3292,12 +3293,13 @@ internal class MemberLookup {
             if !openType.ContainsGenericParameters {
                 return nil
             }
+            let effectiveMethodTypeArgs = MergeSymbolicAndClosedMethodTypeArgs(closed, symbolicMethodTypeArgs)
             let mapped = GetClrOpenParameterPointeeTypeSymbol(
                 parameters[parameterIndex],
                 receiverOpenDef,
                 receiverTypeArgs,
                 openMethod,
-                symbolicMethodTypeArgs
+                effectiveMethodTypeArgs
             )
             return if TypeSymbol.RequiresSymbolicProjection(mapped) || TypeSymbol.ContainsTupleType(mapped) ||
                 TypeSymbol.ContainsSourceArrayShape(mapped) ||

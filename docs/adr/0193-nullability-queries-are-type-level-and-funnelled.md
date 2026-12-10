@@ -1373,9 +1373,16 @@ something the plan left open:
   - `OverloadResolver.ExpandParamsArguments` routes its generic fallback
     through `GetClrOpenParameterConversionTargetTypeSymbol` +
     `PeelParamsSliceElement`.
-- **Guard updated.** `Adr0193SymbolicProjectionGapCallersTests` now pins that
-  `MemberLookup.MapOpenSignatureWithoutDeclarationMerge` is absent and that
-  `src/Core/CodeAnalysis` contains zero `GSA0007`/`GSA0008` suppressions.
+- **Guard and reader-agreement updated.** `Adr0193SymbolicProjectionGapCallersTests`
+  now pins that `MemberLookup.MapOpenSignatureWithoutDeclarationMerge` is absent
+  and parses `src/Core/CodeAnalysis` through `DiagnosticSuppressionMap` to confirm
+  zero `GSA0007`/`GSA0008` suppressions in any supported annotation form.
+  `ReaderAgreementAllowlist.Entries` is now empty (the final `symbolic-call`
+  exemption is removed), and all four differential corpora (BCL,
+  `netstandard2.0`, `FsCheck`, and `csc-fixture`) agree with zero excused
+  disagreements. Partial symbolic method-type-argument vectors merge unresolved
+  slots from the selected closed method via
+  `MergeSymbolicAndClosedMethodTypeArgs`.
 - **Settled decisions preserved.** `NullabilityImportRule`'s
   `Annotated × Unknown` cell remains `Unchanged` (`Min()`/`Max()` and `T?`
   returns/out-vars over unconstrained `T` stay `T`), while `ValueTask<T>`

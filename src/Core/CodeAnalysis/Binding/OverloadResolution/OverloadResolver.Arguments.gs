@@ -116,12 +116,16 @@ internal partial class OverloadResolver {
             if paramsIndex >= 0 &&
                 paramsIndex < openParameters.Length &&
                 openParameters[paramsIndex].ParameterType.IsArray {
+                let effectiveMethodTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(
+                    paramsMethod,
+                    symbolicMethodTypeArgs
+                )
                 let openParamsType = MemberLookup.GetClrOpenParameterConversionTargetTypeSymbol(
                     openParameters[paramsIndex],
                     openDefinition: nil,
                     typeArguments: default(ImmutableArray[TypeSymbol]),
                     openMethod: openMethod,
-                    methodTypeArguments: symbolicMethodTypeArgs
+                    methodTypeArguments: effectiveMethodTypeArgs
                 )
                 if PeelParamsSliceElement(openParamsType) is {} symbolicElementType &&
                     (

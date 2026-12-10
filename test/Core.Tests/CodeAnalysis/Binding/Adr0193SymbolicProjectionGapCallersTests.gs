@@ -4,7 +4,10 @@
 
 package GSharp.Core.Tests.CodeAnalysis.Binding
 
+import GSharp.Core.CodeAnalysis.Analyzers
 import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
 import GSharp.Core.Tests
 import System
 import System.Collections.Generic
@@ -27,25 +30,68 @@ class Adr0193SymbolicProjectionGapCallersTests {
         let sourceFiles = TestSource.SourceFiles(SearchOption.AllDirectories, "src/Core/CodeAnalysis").ToArray()
         Assert.NotEmpty(sourceFiles)
 
-        let suppressions = List[string]()
+        let violations = List[string]()
         for path in sourceFiles {
-            let text = File.ReadAllText(path)
-            if text.Contains("SuppressDiagnostic(\"GSA0007\"", StringComparison.Ordinal) || text.Contains(
-                "pragma warning disable GSA0007",
-                StringComparison.Ordinal
-            ) {
-                suppressions.Add("${TestSource.RelativeStem(path)}: GSA0007")
+            let relative = TestSource.RelativeStem(path)
+            let tree = GSharpSourceSyntax.Parse(path)
+            for id in FindProhibitedNullabilitySuppressions(tree.Root) {
+                violations.Add("$relative: $id")
             }
-            if text.Contains("SuppressDiagnostic(\"GSA0008\"", StringComparison.Ordinal) || text.Contains(
-                "pragma warning disable GSA0008",
-                StringComparison.Ordinal
-            ) {
-                suppressions.Add("${TestSource.RelativeStem(path)}: GSA0008")
-            }
-            if text.Contains("MapOpenSignatureWithoutDeclarationMerge", StringComparison.Ordinal) {
-                suppressions.Add("${TestSource.RelativeStem(path)}: MapOpenSignatureWithoutDeclarationMerge")
+            for reference in GSharpSourceSyntax.NameReferences(tree.Root) {
+                if string.Equals(reference.Name, "MapOpenSignatureWithoutDeclarationMerge", StringComparison.Ordinal) {
+                    violations.Add("$relative: ${reference.Name}")
+                }
             }
         }
-        Assert.Empty(suppressions)
+        Assert.Empty(violations)
+    }
+
+    @Fact
+    func NullabilitySuppressionScannerDetectsMultiArgAttributeSuffixedAndMultilineForms() {
+        const sample = `class Sample {
+    @SuppressDiagnostic("GSA0005", "GSA0007")
+    func MultiArg() { }
+
+    @SuppressDiagnosticAttribute("GSA0008")
+    func Suffixed() { }
+
+    @SuppressDiagnostic(
+        "GSA0005",
+        "GSA0007"
+    )
+    func Multiline() { }
+
+    @SuppressDiagnostic("GSA0005")
+    func Allowed() { }
+}`
+        let tree = SyntaxTree.Parse(SourceText.From(sample, "Sample.gs"))
+        Assert.Empty(tree.Diagnostics.Where((d GSharp.Core.CodeAnalysis.Diagnostic) -> d.IsError))
+        let found = FindProhibitedNullabilitySuppressions(tree.Root).ToArray()
+        Assert.Equal([]string{"GSA0007", "GSA0008", "GSA0007"}, found)
+    }
+
+    shared {
+        private func FindProhibitedNullabilitySuppressions(root SyntaxNode) sequence[string] {
+            for node in root.DescendantNodesAndSelf() {
+                let annotations = DiagnosticSuppressionMap.GetAnnotations(node)
+                if annotations.IsDefaultOrEmpty {
+                    continue
+                }
+                for annotation in annotations {
+                    if !DiagnosticSuppressionMap.IsSuppressDiagnostic(annotation) {
+                        continue
+                    }
+                    for id in DiagnosticSuppressionMap.GetSuppressedIds(annotation) {
+                        if string.Equals(id, "GSA0007", StringComparison.OrdinalIgnoreCase) || string.Equals(
+                            id,
+                            "GSA0008",
+                            StringComparison.OrdinalIgnoreCase
+                        ) {
+                            yield id.ToUpperInvariant()
+                        }
+                    }
+                }
+            }
+        }
     }
 }

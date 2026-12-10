@@ -32,17 +32,11 @@ internal shared class ReaderAgreementAllowlist {
     /// standing against `symbolic-call`.
     private const MinimumRemainingVoters int32 = 1
 
-    /// The entries. Each one links an issue.
-    internal let Entries ImmutableArray[ReaderAgreementAllowlist.Entry] = ImmutableArray.Create(
-        ReaderAgreementAllowlist.Entry(
-            Readers: ImmutableArray.Create("symbolic-call"),
-            Tag: nil,
-            Issue: "https://github.com/DavidObando/gsharp/issues/4363",
-            Reason: "MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs maps the open return with " +
-                "MapOpenClrTypeToSymbolic and applies no declaration-nullability merge (PR #4362 round 3, " +
-                "b0c76053d, deferred it). ADR-0193 Phase 4 closes it."
-        )
-    )
+    /// The entries. ADR-0193 Phase 4 closed the last remaining allowlisted
+    /// gap (`symbolic-call` / #4363), so the allowlist is empty.
+    internal let Entries ImmutableArray[ReaderAgreementAllowlist.Entry] = ImmutableArray[
+        ReaderAgreementAllowlist.Entry
+    ].Empty
 
     /// Whether [`disagreement`](paramref) is excused: with some applicable
     /// entries' readers removed, at least one reader remains and all that

@@ -473,13 +473,87 @@ func Main() {
     let _ = ObliviousSymbolicContracts.TryTakeBox(Src(), out var box)
     try {
         let nonNull SymbolicBox[Src] = box
-        Console.WriteLine(nonNull.Value)
+        Console.WriteLine("unchecked")
     } catch (e NullReferenceException) {
         Console.WriteLine("checked")
     }
 }`}, EmittedOracleOptions{References: []string{fixture.AssemblyPath}})
         Assert.Empty(obliviousRun.Diagnostics)
         Assert.Equal("checked", obliviousRun.Output.Trim())
+    }
+
+    @Fact
+    func PartialSymbolicMethodTypeArgs_CloseUnresolvedSlotsFromSelectedMethod() {
+        using let fixture = CSharpFixture(Contract)
+        let contracts = fixture.Load().GetType("Adr0193Contracts.SymbolicContracts")!!
+        let partial = System
+            .Collections
+            .Immutable
+            .ImmutableArray
+            .Create[TypeSymbol?](NullableTypeSymbol.Get(TypeSymbol.String), nil)
+
+        let closedReturn = contracts.GetMethod("ProjectOrDefault")!!.MakeGenericMethod(typeof(object), typeof(string))
+        let resolvedReturn = MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs(closedReturn, partial, nil)
+        Assert.NotNull(resolvedReturn)
+        if resolvedReturn is {} nonNullReturn {
+            Assert.Equal(TypeSymbol.String, nonNullReturn.StripToBareShape())
+            Assert.Equal(ReferenceNullabilityKind.Nullable, nonNullReturn.ReferenceNullability)
+        }
+
+        let closedOut = contracts.GetMethod("TryProjectOrDefault")!!.MakeGenericMethod(typeof(object), typeof(string))
+        let resolvedOut = MemberLookup.ResolveByRefParameterPointeeFromSymbolicTypeArgs(closedOut, 2, partial, nil)
+        Assert.NotNull(resolvedOut)
+        if resolvedOut is {} nonNullOut {
+            Assert.Equal(TypeSymbol.String, nonNullOut.StripToBareShape())
+            Assert.Equal(ReferenceNullabilityKind.Nullable, nonNullOut.ReferenceNullability)
+        }
+
+        let accepted = EmittedOracle.Evaluate([]string{`import System
+import Adr0193Contracts
+
+class Src { }
+
+func Main() {
+    let ret string? = SymbolicContracts.ProjectOrDefault(Src(), "ok")
+    let _ = SymbolicContracts.TryProjectOrDefault(Src(), "ok", out var outVal)
+    let outStr string? = outVal
+    let maybe string? = nil
+    SymbolicContracts.CheckPartialDelegate(Src(), "ok", (x Src) -> maybe)
+    Console.WriteLine("${ret == nil}:${outStr == nil}")
+}`}, EmittedOracleOptions{References: []string{fixture.AssemblyPath}})
+        Assert.Empty(accepted.Diagnostics)
+        Assert.Equal("True:True", accepted.Output.Trim())
+
+        let rejectedReturn = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
+
+class Src { }
+
+func Take() {
+    let s string = SymbolicContracts.ProjectOrDefault(Src(), "ok")
+}`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
+        Assert.Contains(
+            rejectedReturn.Diagnostics,
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
+                "string?",
+                StringComparison.Ordinal
+            )
+        )
+
+        let rejectedOutVar = EmittedOracle.Evaluate([]string{`import Adr0193Contracts
+
+class Src { }
+
+func Take() {
+    let _ = SymbolicContracts.TryProjectOrDefault(Src(), "ok", out var outVal)
+    let s string = outVal
+}`}, EmittedOracleOptions{IsLibrary: true, References: []string{fixture.AssemblyPath}})
+        Assert.Contains(
+            rejectedOutVar.Diagnostics,
+            (diagnostic Diagnostic) -> diagnostic.Id == "GS0155" && diagnostic.Message.Contains(
+                "string?",
+                StringComparison.Ordinal
+            )
+        )
     }
 
     @Fact
@@ -628,6 +702,22 @@ namespace Adr0193Contracts
     public static class SymbolicContracts
     {
         public static T? PickOrDefault<T>(T value) => default;
+
+        public static TResult? ProjectOrDefault<TSource, TResult>(TSource source, TResult seed) => default;
+
+        public static bool TryProjectOrDefault<TSource, TResult>(TSource source, TResult seed, out TResult? result)
+        {
+            result = default;
+            return false;
+        }
+
+        public static void CheckPartialDelegate<TSource, TResult>(
+            TSource seed,
+            TResult fallback,
+            System.Func<TSource, TResult?> selector)
+        {
+            _ = selector(seed);
+        }
 
         public static bool TryTakeBox<T>(T seed, out SymbolicBox<T>? box)
         {

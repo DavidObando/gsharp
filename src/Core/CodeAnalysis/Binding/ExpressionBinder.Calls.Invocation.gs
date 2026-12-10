@@ -8075,12 +8075,16 @@ internal partial class ExpressionBinder {
             // ADR-0193 Phase 4: project the open delegate (or `Expression<TDelegate>`)
             // parameter through the canonical merged funnel so declaration nullability
             // on the parameter flows into the recovered lambda target signature.
+            let effectiveMethodTypeArgs = MemberLookup.MergeSymbolicAndClosedMethodTypeArgs(
+                closedMethod,
+                symbolicMethodTypeArgs
+            )
             let mappedParameter = MemberLookup.GetClrOpenParameterPointeeTypeSymbol(
                 openParams[paramIndex],
                 receiverOpenDef,
                 receiverTypeArgs,
                 openMethod,
-                symbolicMethodTypeArgs
+                effectiveMethodTypeArgs
             )
             if mappedParameter == TypeSymbol.Error || !MemberLookup.TryGetLambdaTargetFunctionTypeFromSymbol(
                 mappedParameter,
