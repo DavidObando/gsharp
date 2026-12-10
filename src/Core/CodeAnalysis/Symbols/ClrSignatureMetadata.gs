@@ -448,7 +448,7 @@ internal shared class ClrSignatureMetadata {
                             candidate
                     }
                     let sig = memberRef.DecodeMethodSignature(
-                        SignatureMatcher(openOwner, openCandidate),
+                        SignatureMatcher(openOwner, openCandidate, requireExactModifiers: true),
                         default(object)
                     )
                     if sig.Header.IsInstance != !openCandidate.IsStatic {
@@ -463,13 +463,13 @@ internal shared class ClrSignatureMetadata {
                     let returnMatcher = sig.ReturnType
                     if sig.GenericParameterCount != openArity ||
                         sig.ParameterTypes.Length != openParams.Length ||
-                        !returnMatcher(ClrNullability.GetSignatureType(openCandidate.ReturnParameter)) {
+                        !returnMatcher(GetModifiedSignatureType(openCandidate.ReturnParameter)) {
                         continue
                     }
                     var allParamsMatch = true
                     for var i = 0; i < openParams.Length; i++ {
                         let paramMatcher = sig.ParameterTypes[i]
-                        if !paramMatcher(ClrNullability.GetSignatureType(openParams[i])) {
+                        if !paramMatcher(GetModifiedSignatureType(openParams[i])) {
                             allParamsMatch = false
                             break
                         }
@@ -494,7 +494,7 @@ internal shared class ClrSignatureMetadata {
             0
         }
         let methodParams = method.GetParameters()
-        let methodReturn = ClrNullability.GetSignatureType(method.ReturnParameter)
+        let methodReturn = GetModifiedSignatureType(method.ReturnParameter)
         let visitedBases = HashSet[(Module, int32)]()
         if !ClrTypeUtilities.IsUnfinishedEmitType(declaringType) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
             declaringType
@@ -529,9 +529,9 @@ internal shared class ClrSignatureMetadata {
                 if candidateParams.Length != methodParams.Length {
                     continue
                 }
-                if !ClrTypeUtilities.IsSameAsCore(
+                if !SameSlotSignatureType(
                     methodReturn,
-                    ClrNullability.GetSignatureType(candidate.ReturnParameter),
+                    GetModifiedSignatureType(candidate.ReturnParameter),
                     method,
                     candidate
                 ) {
@@ -539,9 +539,9 @@ internal shared class ClrSignatureMetadata {
                 }
                 var allMatch = true
                 for var i = 0; i < methodParams.Length; i++ {
-                    if !ClrTypeUtilities.IsSameAsCore(
-                        ClrNullability.GetSignatureType(methodParams[i]),
-                        ClrNullability.GetSignatureType(candidateParams[i]),
+                    if !SameSlotSignatureType(
+                        GetModifiedSignatureType(methodParams[i]),
+                        GetModifiedSignatureType(candidateParams[i]),
                         method,
                         candidate
                     ) {
@@ -556,6 +556,177 @@ internal shared class ClrSignatureMetadata {
             baseType = SafeBaseType(baseType)
         }
         return nil
+    }
+
+    private func GetModifiedSignatureType(parameter ParameterInfo) Type {
+        try {
+            return parameter.GetModifiedParameterType()
+        } catch (ex Exception) when ex is NotSupportedException || ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+            return ClrNullability.GetSignatureType(parameter)
+        }
+    }
+
+    /// Compares two modified signature types with custom modifiers, assembly identity,
+    /// and method-generic ordinal equivalence preserved (#5174).
+    private func SameSlotSignatureType(left Type?, right Type?, leftMethod MethodBase, rightMethod MethodBase) bool {
+        if left == nil || right == nil {
+            return left == right
+        }
+        if !SameCustomModifiers(left, right, leftMethod, rightMethod) {
+            return false
+        }
+        let leftBase = left.UnderlyingSystemType
+        let rightBase = right.UnderlyingSystemType
+        if left.IsArray || right.IsArray {
+            return left.IsArray &&
+                right.IsArray &&
+                left.IsSZArray == right.IsSZArray &&
+                left.GetArrayRank() == right.GetArrayRank() &&
+                SameSlotSignatureType(left.GetElementType(), right.GetElementType(), leftMethod, rightMethod)
+        }
+        if left.IsByRef || right.IsByRef {
+            return left.IsByRef &&
+                right.IsByRef &&
+                SameSlotSignatureType(left.GetElementType(), right.GetElementType(), leftMethod, rightMethod)
+        }
+        if left.IsPointer || right.IsPointer {
+            return left.IsPointer &&
+                right.IsPointer &&
+                SameSlotSignatureType(left.GetElementType(), right.GetElementType(), leftMethod, rightMethod)
+        }
+        if left.IsFunctionPointer || right.IsFunctionPointer {
+            return left.IsFunctionPointer &&
+                right.IsFunctionPointer &&
+                SameSlotFunctionPointer(left, right, leftMethod, rightMethod)
+        }
+        if leftBase.IsGenericParameter || rightBase.IsGenericParameter {
+            return leftBase.IsGenericParameter && rightBase.IsGenericParameter && ClrTypeUtilities.IsSameAsCore(
+                leftBase,
+                rightBase,
+                leftMethod,
+                rightMethod
+            )
+        }
+        if leftBase.IsGenericType || rightBase.IsGenericType {
+            if !leftBase.IsGenericType ||
+                !rightBase.IsGenericType ||
+                leftBase.IsGenericTypeDefinition != rightBase.IsGenericTypeDefinition {
+                return false
+            }
+            if !leftBase.IsGenericTypeDefinition {
+                if !SameNominalTypeDefinition(
+                    leftBase.GetGenericTypeDefinition(),
+                    rightBase.GetGenericTypeDefinition()
+                ) {
+                    return false
+                }
+                let leftArgs = left.GetGenericArguments()
+                let rightArgs = right.GetGenericArguments()
+                if leftArgs.Length != rightArgs.Length {
+                    return false
+                }
+                for var i = 0; i < leftArgs.Length; i++ {
+                    if !SameSlotSignatureType(leftArgs[i], rightArgs[i], leftMethod, rightMethod) {
+                        return false
+                    }
+                }
+                return true
+            }
+        }
+        return SameNominalTypeDefinition(leftBase, rightBase)
+    }
+
+    private func SameCustomModifiers(left Type, right Type, leftMethod MethodBase, rightMethod MethodBase) bool {
+        let leftModified = !object.ReferenceEquals(left, left.UnderlyingSystemType)
+        let rightModified = !object.ReferenceEquals(right, right.UnderlyingSystemType)
+        if !leftModified && !rightModified {
+            return true
+        }
+        let leftReq = if leftModified {
+            left.GetRequiredCustomModifiers()
+        } else {
+            Array.Empty[Type]()
+        }
+        let rightReq = if rightModified {
+            right.GetRequiredCustomModifiers()
+        } else {
+            Array.Empty[Type]()
+        }
+        if leftReq.Length != rightReq.Length {
+            return false
+        }
+        for var i = 0; i < leftReq.Length; i++ {
+            if !SameSlotSignatureType(leftReq[i], rightReq[i], leftMethod, rightMethod) {
+                return false
+            }
+        }
+        let leftOpt = if leftModified {
+            left.GetOptionalCustomModifiers()
+        } else {
+            Array.Empty[Type]()
+        }
+        let rightOpt = if rightModified {
+            right.GetOptionalCustomModifiers()
+        } else {
+            Array.Empty[Type]()
+        }
+        if leftOpt.Length != rightOpt.Length {
+            return false
+        }
+        for var i = 0; i < leftOpt.Length; i++ {
+            if !SameSlotSignatureType(leftOpt[i], rightOpt[i], leftMethod, rightMethod) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func SameSlotFunctionPointer(left Type, right Type, leftMethod MethodBase, rightMethod MethodBase) bool {
+        try {
+            if left.IsUnmanagedFunctionPointer != right.IsUnmanagedFunctionPointer {
+                return false
+            }
+            if !SameSlotSignatureType(
+                left.GetFunctionPointerReturnType(),
+                right.GetFunctionPointerReturnType(),
+                leftMethod,
+                rightMethod
+            ) {
+                return false
+            }
+            let leftParams = left.GetFunctionPointerParameterTypes()
+            let rightParams = right.GetFunctionPointerParameterTypes()
+            if leftParams.Length != rightParams.Length {
+                return false
+            }
+            for var i = 0; i < leftParams.Length; i++ {
+                if !SameSlotSignatureType(leftParams[i], rightParams[i], leftMethod, rightMethod) {
+                    return false
+                }
+            }
+            return true
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) || ex is InvalidOperationException {
+            return false
+        }
+    }
+
+    private func SameNominalTypeDefinition(left Type, right Type) bool {
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        if !ClrTypeUtilities.IsUnfinishedEmitType(left) && !ClrTypeUtilities.IsUnfinishedEmitType(right) &&
+            !ClrTypeUtilities.IsTypeBuilderInstantiation(left) && !ClrTypeUtilities.IsTypeBuilderInstantiation(right) {
+            if ClrTypeUtilities.IsMetadataLoadContextMember(left) == ClrTypeUtilities.IsMetadataLoadContextMember(
+                right
+            ) {
+                return left.MetadataToken == right.MetadataToken && object.ReferenceEquals(left.Module, right.Module)
+            }
+        }
+        return string.Equals(left.FullName, right.FullName, StringComparison.Ordinal) && string.Equals(
+            left.Assembly.FullName,
+            right.Assembly.FullName,
+            StringComparison.Ordinal
+        )
     }
 
     private func SafeBaseType(type Type) Type? {
@@ -977,6 +1148,7 @@ internal shared class ClrSignatureMetadata {
         private let origin Assembly
         private let typeArguments[]Type
         private let methodArguments[]Type
+        private let requireExactModifiers bool
         private let modified System
             .Collections
             .Generic
@@ -990,10 +1162,11 @@ internal shared class ClrSignatureMetadata {
         ]
         private var depth int32
 
-        internal init(declaration Type, method MethodBase?) {
+        internal init(declaration Type, method MethodBase?, requireExactModifiers bool = false) {
             origin = declaration.Assembly
             typeArguments = declaration.GetGenericArguments()
             methodArguments = method?.GetGenericArguments() ?? []Type{}
+            this.requireExactModifiers = requireExactModifiers
             modified = System
                 .Collections
                 .Generic
@@ -1038,7 +1211,8 @@ internal shared class ClrSignatureMetadata {
             let name = TypeName(reader, handle)
             let assemblyScope = ScopeName(reader, handle, origin)
             return Plain(
-                (actual Type) -> actual.FullName == name && HasForwardedIdentity(origin, assemblyScope, actual)
+                (actual Type) -> actual.UnderlyingSystemType.FullName == name &&
+                    HasForwardedIdentity(origin, assemblyScope, actual.UnderlyingSystemType)
             )
         }
 
@@ -1095,7 +1269,7 @@ internal shared class ClrSignatureMetadata {
         }
 
         func GetPrimitiveType(code PrimitiveTypeCode) Func[Type, bool] ->
-        Plain((actual Type) -> actual.FullName == "System." + code.ToString())
+        Plain((actual Type) -> actual.UnderlyingSystemType.FullName == "System." + code.ToString())
 
         func GetSZArrayType(element Func[Type, bool]) Func[Type, bool] ->
         Plain((actual Type) -> actual.IsSZArray && element(actual.GetElementType()!!))
@@ -1141,7 +1315,7 @@ internal shared class ClrSignatureMetadata {
                     return false
                 }
                 if object.ReferenceEquals(actual, actual.UnderlyingSystemType) {
-                    return true
+                    return !requireExactModifiers || (required.Length == 0 && optional.Length == 0)
                 }
                 return ModifiersMatch(required, actual.GetRequiredCustomModifiers()) &&
                     ModifiersMatch(optional, actual.GetOptionalCustomModifiers())

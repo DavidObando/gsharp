@@ -442,6 +442,189 @@ public class AbsSplitRunner {
     }
 
     @Fact
+    func Issue5174_Driver_ExplicitMethodImplPrecedenceOverReuseSlot_IndependentOfDeclarationOrder() {
+        let fixturePath = BuildMethodImplOrderFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        let source = `import Order5174
+
+public class Complete1 : OrderFirstMid { }
+public class Complete2 : OrderSecondMid { }
+
+public class OrderRunner {
+    shared {
+        public func Run() string {
+            let r1 OrderRoot = Complete1()
+            let r2 OrderRoot = Complete2()
+            return "${r1.A()}|${r2.A()}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "OrderConsumer.gs", source, references)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, references)
+        let output = InvokeStaticString(result.AssemblyPath, "Default.OrderRunner", "Run", []string{fixturePath})
+        Assert.Equal("x1|x2", output)
+    }
+
+    @Fact
+    func Issue5174_Driver_PreserveBaseOverrides_PropagatesThroughCovariantReabstractionChain() {
+        using let fixture = CSharpFixture(PreserveBaseOverridesFixtureSource, assemblyName: "Preserve5174")
+        let references = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
+        let source = `import Preserve5174
+
+public class PreserveComplete : PreserveLater {
+    public override func Pending() int32 -> 13
+}
+
+public class PreserveRunner {
+    shared {
+        public func Run() string {
+            let complete = PreserveComplete()
+            let root PreserveRoot = complete
+            let mid PreserveMid = complete
+            return "${root.Build()}|${mid.Build()}|${complete.Pending()}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "PreserveConsumer.gs", source, references)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, references)
+        let output = InvokeStaticString(
+            result.AssemblyPath,
+            "Default.PreserveRunner",
+            "Run",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Equal("later|later|13", output)
+    }
+
+    @Fact
+    func Issue5174_Driver_CustomModifierOverloads_DistinguishedInReuseSlotAndMethodImpl() {
+        let fixturePath = BuildCustomModifierOverloadsFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        using let mlc = MetadataLoadContext(
+            PathAssemblyResolver(references),
+            coreAssemblyName: "System.Private.CoreLib"
+        )
+        let asm = mlc.LoadFromAssemblyPath(fixturePath)
+
+        // Reuse-slot check: ModOptReuseBase declares M(int32 modopt(IsVolatile)) before M(int32).
+        let reuseBase = asm.GetType("ModOpt5174.ModOptReuseBase", true)!!
+        let baseMethods = reuseBase
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where((m MethodInfo) -> m.Name == "M")
+            .ToArray()
+        Assert.Equal(2, baseMethods.Length)
+        let baseModOpt = baseMethods.Single(
+            (m MethodInfo) -> m.GetParameters()[0].GetOptionalCustomModifiers().Length > 0
+        )
+        let basePlain = baseMethods.Single(
+            (m MethodInfo) -> m.GetParameters()[0].GetOptionalCustomModifiers().Length == 0
+        )
+        let midPlain = asm.GetType("ModOpt5174.ModOptReuseMid", true)!!.GetMethod(
+            "M",
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )!!
+        Assert.False(ExpressionBinder.SameClrMethodSlot(midPlain, baseModOpt))
+        Assert.True(ExpressionBinder.SameClrMethodSlot(midPlain, basePlain))
+
+        // MemberRef MethodImpl check: ModOptGenericMid : ModOptGenericBase<int> maps ImplPlain -> plain M(int32).
+        let genMid = asm.GetType("ModOpt5174.ModOptGenericMid", true)!!
+        let genBaseOpen = asm.GetType("ModOpt5174.ModOptGenericBase`1", true)!!
+        let genBasePlain = genBaseOpen.GetMethods(
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )
+            .Single((m MethodInfo) -> m.Name == "M" && m.GetParameters()[0].GetOptionalCustomModifiers().Length == 0)
+        Assert.True(ClrSignatureMetadata.TryGetMethodImplRows(genMid, out var genRows))
+        let resolvedRow = Assert.Single(genRows)
+        Assert.Equal(genBasePlain.MetadataToken, resolvedRow.Target.MetadataToken)
+
+        // Driver check 1: abstract M(int32 modopt) remains unimplemented on ModOptReuseMid -> must fail with GS0387.
+        let incompleteReuse = CompileSource(
+            scratchDir,
+            "ModOptReuseIncomplete.gs",
+            "import ModOpt5174\n\npublic class Incomplete : ModOptReuseMid { }\n",
+            references
+        )
+        Assert.True(incompleteReuse.ExitCode != 0, incompleteReuse.Output)
+        Assert.Contains("GS0387", incompleteReuse.Output, StringComparison.Ordinal)
+        Assert.False(File.Exists(incompleteReuse.AssemblyPath), incompleteReuse.Output)
+
+        // Driver check 2: abstract M(int32 modopt) remains unimplemented on ModOptGenericMid -> must fail with GS0387.
+        let incompleteGen = CompileSource(
+            scratchDir,
+            "ModOptGenIncomplete.gs",
+            "import ModOpt5174\n\npublic class IncompleteGen : ModOptGenericMid { }\n",
+            references
+        )
+        Assert.True(incompleteGen.ExitCode != 0, incompleteGen.Output)
+        Assert.Contains("GS0387", incompleteGen.Output, StringComparison.Ordinal)
+        Assert.False(File.Exists(incompleteGen.AssemblyPath), incompleteGen.Output)
+    }
+
+    @Fact
+    func Issue5174_Driver_SameFullNameTypesFromDistinctAssemblies_PreserveVirtualSlotIdentity() {
+        using let asmA = CSharpFixture(HomonymArgFixtureSource, assemblyName: "HomonymA5174")
+        using let asmB = CSharpFixture(HomonymArgFixtureSource, assemblyName: "HomonymB5174")
+        let refA = MetadataReference.CreateFromFile(
+            asmA.AssemblyPath,
+            MetadataReferenceProperties(aliases: System.Collections.Immutable.ImmutableArray.Create("A"))
+        )
+        let refB = MetadataReference.CreateFromFile(
+            asmB.AssemblyPath,
+            MetadataReferenceProperties(aliases: System.Collections.Immutable.ImmutableArray.Create("B"))
+        )
+        using let baseLib = CSharpFixture(
+            HomonymBaseFixtureSource,
+            []MetadataReference{refA, refB},
+            assemblyName: "HomonymBase5174"
+        )
+        let references = RuntimeReferences().Concat(
+            []string{asmA.AssemblyPath, asmB.AssemblyPath, baseLib.AssemblyPath}
+        )
+            .ToArray()
+
+        using let mlc = MetadataLoadContext(
+            PathAssemblyResolver(references),
+            coreAssemblyName: "System.Private.CoreLib"
+        )
+        let loadedBase = mlc.LoadFromAssemblyPath(baseLib.AssemblyPath)
+        let rootType = loadedBase.GetType("Homonym5174.HomonymRoot", true)!!
+        let rootMethods = rootType
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where((m MethodInfo) -> m.Name == "M")
+            .ToArray()
+        Assert.Equal(2, rootMethods.Length)
+        let rootA = rootMethods.Single(
+            (m MethodInfo) -> m.GetParameters()[0].ParameterType.Assembly.GetName().Name == "HomonymA5174"
+        )
+        let rootB = rootMethods.Single(
+            (m MethodInfo) -> m.GetParameters()[0].ParameterType.Assembly.GetName().Name == "HomonymB5174"
+        )
+        let midB = loadedBase.GetType("Homonym5174.HomonymMid", true)!!.GetMethod(
+            "M",
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )!!
+        Assert.False(ExpressionBinder.SameClrMethodSlot(midB, rootA))
+        Assert.True(ExpressionBinder.SameClrMethodSlot(midB, rootB))
+
+        // HomonymRoot.M(HomonymA5174::SharedNs.Arg) remains abstract on HomonymMid -> must fail with GS0387.
+        let incomplete = CompileSource(
+            scratchDir,
+            "HomonymIncomplete.gs",
+            "import Homonym5174\n\npublic class Incomplete : HomonymMid { }\n",
+            references
+        )
+        Assert.True(incomplete.ExitCode != 0, incomplete.Output)
+        Assert.Contains("GS0387", incomplete.Output, StringComparison.Ordinal)
+        Assert.False(File.Exists(incomplete.AssemblyPath), incomplete.Output)
+    }
+
+    @Fact
     func Issue5174_Driver_ClosedGenericOverloadCollision_PreservesVirtualSlotIdentity() {
         using let fixture = CSharpFixture(CollisionFixtureSource, assemblyName: "Collision5174")
         let paths = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
@@ -1542,6 +1725,274 @@ namespace Identity5175
             absMid2.CreateType()
 
             let path = Path.Combine(directory, "SplitSlot5174.dll")
+            ab.Save(path)
+            return path
+        }
+
+        private const PreserveBaseOverridesFixtureSource string = `namespace Preserve5174
+{
+    public class PreserveRoot
+    {
+        public virtual object Build() => "root";
+    }
+
+    public abstract class PreserveMid : PreserveRoot
+    {
+        public abstract override string Build();
+    }
+
+    public abstract class PreserveLater : PreserveMid
+    {
+        public override string Build() => "later";
+        public abstract int Pending();
+    }
+}`
+
+        private const HomonymArgFixtureSource string = `namespace SharedNs
+{
+    public sealed class Arg { }
+}`
+
+        private const HomonymBaseFixtureSource string = `extern alias A;
+extern alias B;
+namespace Homonym5174
+{
+    public abstract class HomonymRoot
+    {
+        public abstract string M(A::SharedNs.Arg x);
+        public virtual string M(B::SharedNs.Arg x) => "base-B";
+    }
+
+    public abstract class HomonymMid : HomonymRoot
+    {
+        public override string M(B::SharedNs.Arg x) => "mid-B";
+    }
+}`
+
+        private func BuildMethodImplOrderFixture(directory string) string {
+            let coreAssembly = typeof(object).Assembly
+            let asmName = AssemblyName("Order5174"){Version = Version(1, 0, 0, 0)}
+            let ab = PersistedAssemblyBuilder(asmName, coreAssembly)
+            let mb = ab.DefineDynamicModule("Order5174")
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+
+            let root = mb.DefineType(
+                "Order5174.OrderRoot",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class
+            )
+            let rootCtor = root.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let rootCtorIl = rootCtor.GetILGenerator()
+            rootCtorIl.Emit(OpCodes.Ldarg_0)
+            rootCtorIl.Emit(OpCodes.Call, objectCtor)
+            rootCtorIl.Emit(OpCodes.Ret)
+            let rootA = root.DefineMethod(
+                "A",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let createdRoot = root.CreateType()
+
+            // Declaration order 1: concrete newslot X (MethodImpl -> Root.A) declared BEFORE abstract reuse-slot A.
+            let firstMid = mb.DefineType(
+                "Order5174.OrderFirstMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdRoot
+            )
+            let fCtor = firstMid.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let fCtorIl = fCtor.GetILGenerator()
+            fCtorIl.Emit(OpCodes.Ldarg_0)
+            fCtorIl.Emit(OpCodes.Call, rootCtor)
+            fCtorIl.Emit(OpCodes.Ret)
+            let firstX = firstMid.DefineMethod(
+                "X",
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let firstXIl = firstX.GetILGenerator()
+            firstXIl.Emit(OpCodes.Ldstr, "x1")
+            firstXIl.Emit(OpCodes.Ret)
+            firstMid.DefineMethodOverride(firstX, rootA)
+            firstMid.DefineMethod(
+                "A",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            firstMid.CreateType()
+
+            // Declaration order 2: abstract reuse-slot A declared BEFORE concrete newslot X (MethodImpl -> Root.A).
+            let secondMid = mb.DefineType(
+                "Order5174.OrderSecondMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdRoot
+            )
+            let sCtor = secondMid.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let sCtorIl = sCtor.GetILGenerator()
+            sCtorIl.Emit(OpCodes.Ldarg_0)
+            sCtorIl.Emit(OpCodes.Call, rootCtor)
+            sCtorIl.Emit(OpCodes.Ret)
+            secondMid.DefineMethod(
+                "A",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let secondX = secondMid.DefineMethod(
+                "X",
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let secondXIl = secondX.GetILGenerator()
+            secondXIl.Emit(OpCodes.Ldstr, "x2")
+            secondXIl.Emit(OpCodes.Ret)
+            secondMid.DefineMethodOverride(secondX, rootA)
+            secondMid.CreateType()
+
+            let path = Path.Combine(directory, "Order5174.dll")
+            ab.Save(path)
+            return path
+        }
+
+        private func BuildCustomModifierOverloadsFixture(directory string) string {
+            let coreAssembly = typeof(object).Assembly
+            let asmName = AssemblyName("ModOpt5174"){Version = Version(1, 0, 0, 0)}
+            let ab = PersistedAssemblyBuilder(asmName, coreAssembly)
+            let mb = ab.DefineDynamicModule("ModOpt5174")
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+            let volatileMod = typeof(System.Runtime.CompilerServices.IsVolatile)
+
+            // Part 1: Reuse-slot override against M(int32 modopt(IsVolatile)) declared before M(int32).
+            let reuseBase = mb.DefineType(
+                "ModOpt5174.ModOptReuseBase",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class
+            )
+            let rbCtor = reuseBase.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let rbCtorIl = rbCtor.GetILGenerator()
+            rbCtorIl.Emit(OpCodes.Ldarg_0)
+            rbCtorIl.Emit(OpCodes.Call, objectCtor)
+            rbCtorIl.Emit(OpCodes.Ret)
+            reuseBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                CallingConventions.Standard | CallingConventions.HasThis,
+                typeof(string),
+                nil,
+                nil,
+                []Type{typeof(int32)},
+                nil,
+                [][]Type{[]Type{volatileMod}}
+            )
+            let rbPlain = reuseBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let rbPlainIl = rbPlain.GetILGenerator()
+            rbPlainIl.Emit(OpCodes.Ldstr, "plain-base")
+            rbPlainIl.Emit(OpCodes.Ret)
+            let createdReuseBase = reuseBase.CreateType()
+
+            let reuseMid = mb.DefineType(
+                "ModOpt5174.ModOptReuseMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdReuseBase
+            )
+            let rmCtor = reuseMid.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let rmCtorIl = rmCtor.GetILGenerator()
+            rmCtorIl.Emit(OpCodes.Ldarg_0)
+            rmCtorIl.Emit(OpCodes.Call, rbCtor)
+            rmCtorIl.Emit(OpCodes.Ret)
+            let rmPlain = reuseMid.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let rmPlainIl = rmPlain.GetILGenerator()
+            rmPlainIl.Emit(OpCodes.Ldstr, "plain-mid")
+            rmPlainIl.Emit(OpCodes.Ret)
+            reuseMid.CreateType()
+
+            // Part 2: MemberRef MethodImpl against generic base declaring M(int32 modopt(IsVolatile)) before M(int32).
+            let genBase = mb.DefineType(
+                "ModOpt5174.ModOptGenericBase`1",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class
+            )
+            genBase.DefineGenericParameters("T")
+            let gbCtor = genBase.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let gbCtorIl = gbCtor.GetILGenerator()
+            gbCtorIl.Emit(OpCodes.Ldarg_0)
+            gbCtorIl.Emit(OpCodes.Call, objectCtor)
+            gbCtorIl.Emit(OpCodes.Ret)
+            genBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                CallingConventions.Standard | CallingConventions.HasThis,
+                typeof(string),
+                nil,
+                nil,
+                []Type{typeof(int32)},
+                nil,
+                [][]Type{[]Type{volatileMod}}
+            )
+            let gbPlain = genBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let createdGenBase = genBase.CreateType()
+            let closedGenBase = createdGenBase.MakeGenericType(typeof(int32))
+            let closedGbCtor = TypeBuilder.GetConstructor(closedGenBase, gbCtor)
+            let closedGbPlain = TypeBuilder.GetMethod(closedGenBase, gbPlain)
+
+            let genMid = mb.DefineType(
+                "ModOpt5174.ModOptGenericMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                closedGenBase
+            )
+            let gmCtor = genMid.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let gmCtorIl = gmCtor.GetILGenerator()
+            gmCtorIl.Emit(OpCodes.Ldarg_0)
+            gmCtorIl.Emit(OpCodes.Call, closedGbCtor)
+            gmCtorIl.Emit(OpCodes.Ret)
+            let gmImpl = genMid.DefineMethod(
+                "ImplPlain",
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let gmImplIl = gmImpl.GetILGenerator()
+            gmImplIl.Emit(OpCodes.Ldstr, "plain-impl")
+            gmImplIl.Emit(OpCodes.Ret)
+            genMid.DefineMethodOverride(gmImpl, closedGbPlain)
+            genMid.CreateType()
+
+            let path = Path.Combine(directory, "ModOpt5174.dll")
             ab.Save(path)
             return path
         }

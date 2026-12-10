@@ -302,35 +302,21 @@ internal shared class ExternalClrOverrideResolver {
         hierarchy.Reverse()
         // Reconstruct effective CLR virtual slots base-first, keyed strictly by each
         // slot's primary introducing method (`PrimarySlot`), never by historical body
-        // tokens. Every `newslot` method introduces its own independent primary slot
-        // even when it also fills base slot(s) via PE `MethodImpl` (#5174).
-        let slots = List[(PrimarySlot MethodInfo, Current MethodInfo)]()
+        // tokens. Every `newslot` method introduces its own independent primary slot.
+        // For each type, apply ordinary slot updates first and explicit `MethodImpl`
+        // rows second so explicit mappings take precedence regardless of declaration
+        // order, propagating through `[PreserveBaseOverrides]` links (#5174).
+        let slots = List[(PrimarySlot MethodInfo, Current MethodInfo, PreservedFromSlot MethodInfo?)]()
         for current in hierarchy {
             let hasMethodImpls = ClrSignatureMetadata.TryGetMethodImplRows(current, out var methodImplRows)
             let declaredMethods = ClrTypeUtilities.SafeGetMethods(
                 current,
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
             )
+            // Pass 1: ordinary newslot introductions and reuse-slot overrides.
             for method in declaredMethods {
                 if method.IsStatic || !method.IsVirtual {
                     continue
-                }
-                if hasMethodImpls && !methodImplRows.IsDefaultOrEmpty {
-                    let methodToken = method.MetadataToken
-                    let methodModule = method.Module
-                    for row in methodImplRows {
-                        if row.BodyToken != methodToken || !object.ReferenceEquals(row.BodyModule, methodModule) ||
-                            row.Target.DeclaringType is not{IsInterface: false} {
-                            continue
-                        }
-                        let targetPrimary = ClrSignatureMetadata.GetBaseSlotDefinition(row.Target)
-                        for var i = slots.Count - 1; i >= 0; i-- {
-                            if SamePrimarySlot(slots[i].PrimarySlot, targetPrimary) {
-                                slots[i] = (slots[i].PrimarySlot, method)
-                                break
-                            }
-                        }
-                    }
                 }
                 if ClrTypeUtilities.SafeIsOverride(method) {
                     let baseSlot = ClrSignatureMetadata.GetBaseSlotDefinition(method)
@@ -360,12 +346,50 @@ internal shared class ExternalClrOverrideResolver {
                         }
                     }
                     if overriddenSlot >= 0 {
-                        slots[overriddenSlot] = (slots[overriddenSlot].PrimarySlot, method)
+                        UpdateSlotAndPropagate(
+                            slots,
+                            overriddenSlot,
+                            method,
+                            newPreservedFrom: nil,
+                            preserveExistingLink: false
+                        )
                         continue
                     }
-                    slots.Add((baseSlot, method))
+                    slots.Add((baseSlot, method, nil))
                 } else {
-                    slots.Add((ClrSignatureMetadata.GetBaseSlotDefinition(method), method))
+                    slots.Add((ClrSignatureMetadata.GetBaseSlotDefinition(method), method, nil))
+                }
+            }
+            // Pass 2: explicit PE MethodImpl mappings declared on `current`.
+            if hasMethodImpls && !methodImplRows.IsDefaultOrEmpty {
+                for row in methodImplRows {
+                    if row.Target.DeclaringType is not{IsInterface: false} {
+                        continue
+                    }
+                    let bodyMethod = FindMethodImplBodyMethod(declaredMethods, slots, row.BodyModule, row.BodyToken)
+                    if bodyMethod == nil {
+                        continue
+                    }
+                    let targetPrimary = ClrSignatureMetadata.GetBaseSlotDefinition(row.Target)
+                    let bodyPrimary = ClrSignatureMetadata.GetBaseSlotDefinition(bodyMethod)
+                    let preservedLink MethodInfo? = if HasPreserveBaseOverridesAttribute(bodyMethod) &&
+                        !SamePrimarySlot(bodyPrimary, targetPrimary) {
+                        bodyPrimary
+                    } else {
+                        default(MethodInfo?)
+                    }
+                    for var i = slots.Count - 1; i >= 0; i-- {
+                        if SamePrimarySlot(slots[i].PrimarySlot, targetPrimary) {
+                            UpdateSlotAndPropagate(
+                                slots,
+                                i,
+                                bodyMethod,
+                                newPreservedFrom: preservedLink,
+                                preserveExistingLink: false
+                            )
+                            break
+                        }
+                    }
                 }
             }
         }
@@ -384,6 +408,85 @@ internal shared class ExternalClrOverrideResolver {
             abstractSlots.Add(slot.Current)
         }
         return abstractSlots.ToImmutable()
+    }
+
+    private func UpdateSlotAndPropagate(
+        slots List[(PrimarySlot MethodInfo, Current MethodInfo, PreservedFromSlot MethodInfo?)],
+        slotIndex int32,
+        newBody MethodInfo,
+        newPreservedFrom MethodInfo?,
+        preserveExistingLink bool
+    ) {
+        let rootPrimary = slots[slotIndex].PrimarySlot
+        let directLink = if preserveExistingLink {
+            slots[slotIndex].PreservedFromSlot
+        } else {
+            newPreservedFrom
+        }
+        slots[slotIndex] = (rootPrimary, newBody, directLink)
+        let queue = Queue[MethodInfo]()
+        let seen = HashSet[(Module, int32)]()
+        queue.Enqueue(rootPrimary)
+        if !ClrTypeUtilities.IsUnfinishedEmitType(rootPrimary.DeclaringType) &&
+            !ClrTypeUtilities.IsTypeBuilderInstantiation(rootPrimary.DeclaringType) {
+            seen.Add((rootPrimary.Module, rootPrimary.MetadataToken))
+        }
+        while queue.Count > 0 {
+            let updatedPrimary = queue.Dequeue()
+            for var i = 0; i < slots.Count; i++ {
+                if slots[i].PreservedFromSlot is not{} linkedFrom || !SamePrimarySlot(linkedFrom, updatedPrimary) {
+                    continue
+                }
+                let nextLink = newPreservedFrom ?? linkedFrom
+                slots[i] = (slots[i].PrimarySlot, newBody, nextLink)
+                let propagatedPrimary = slots[i].PrimarySlot
+                if !ClrTypeUtilities.IsUnfinishedEmitType(propagatedPrimary.DeclaringType) &&
+                    !ClrTypeUtilities.IsTypeBuilderInstantiation(propagatedPrimary.DeclaringType) && seen.Add(
+                    (propagatedPrimary.Module, propagatedPrimary.MetadataToken)
+                ) {
+                    queue.Enqueue(propagatedPrimary)
+                }
+            }
+        }
+    }
+
+    private func FindMethodImplBodyMethod(
+        declaredMethods[]MethodInfo,
+        slots List[(PrimarySlot MethodInfo, Current MethodInfo, PreservedFromSlot MethodInfo?)],
+        bodyModule Module,
+        bodyToken int32
+    ) MethodInfo? {
+        for candidate in declaredMethods {
+            if !ClrTypeUtilities.IsUnfinishedEmitType(candidate.DeclaringType) &&
+                candidate.MetadataToken == bodyToken &&
+                object.ReferenceEquals(candidate.Module, bodyModule) {
+                return candidate
+            }
+        }
+        for slot in slots {
+            let candidate = slot.Current
+            if !ClrTypeUtilities.IsUnfinishedEmitType(candidate.DeclaringType) &&
+                candidate.MetadataToken == bodyToken &&
+                object.ReferenceEquals(candidate.Module, bodyModule) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private func HasPreserveBaseOverridesAttribute(method MethodInfo) bool {
+        try {
+            for attr in method.GetCustomAttributesData() {
+                if string.Equals(
+                    attr.AttributeType.FullName,
+                    "System.Runtime.CompilerServices.PreserveBaseOverridesAttribute",
+                    StringComparison.Ordinal
+                ) {
+                    return true
+                }
+            }
+        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) { }
+        return false
     }
 
     private func SamePrimarySlot(left MethodInfo, right MethodInfo) bool {
