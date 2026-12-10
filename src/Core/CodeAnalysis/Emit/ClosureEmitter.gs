@@ -935,7 +935,7 @@ internal class ClosureEmitter {
     /// `RegisterConstructedTypeAliases` drives this collector to
     /// alias every constructed type into the same TypeDef / ctor / field
     /// rows as its definition.
-    class ConstructedTypeCollector : BoundTreeRewriter {
+    class ConstructedTypeCollector : BoundTreeWalker {
         init() {
             Constructed = HashSet[StructSymbol]()
         }
@@ -944,7 +944,10 @@ internal class ClosureEmitter {
             get;
         }
 
-        protected override func RewriteExpression(node BoundExpression) BoundExpression {
+        public override func VisitExpression(node BoundExpression?) {
+            if node == nil {
+                return
+            }
             this.TryAdd(node.Type)
             switch node {
                 case sl is BoundStructLiteralExpression {
@@ -976,8 +979,10 @@ internal class ClosureEmitter {
                     this.TryAdd(ve.Variable.Type)
                 }
             }
-            return base.RewriteExpression(node)
+            base.VisitExpression(node)
         }
+
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) { }
 
         private func TryAdd(type TypeSymbol?) {
             if type is StructSymbol s &&

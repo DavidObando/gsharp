@@ -69,80 +69,46 @@ shared class AsyncCaptureWalker {
         }
     }
 
-    private class ReferenceCollector : BoundTreeRewriter {
+    private class ReferenceCollector : BoundTreeWalker {
         private let seen HashSet[LocalVariableSymbol] = HashSet[LocalVariableSymbol]()
         private let fixedLocals HashSet[VariableSymbol] = HashSet[VariableSymbol]()
         private let orderedLocals List[LocalVariableSymbol] = List[LocalVariableSymbol]()
         prop Locals IReadOnlyList[LocalVariableSymbol] -> orderedLocals
 
-        func Visit(node BoundStatement?) {
-            if node != nil {
-                RewriteStatement(node)
+        public override func VisitExpression(node BoundExpression?) {
+            if node is BoundVariableExpression varExpr {
+                Record(varExpr.Variable)
+                return
             }
+            // Issue #2331: hoist outer variables referenced only inside nested lambdas.
+            if node is BoundFunctionLiteralExpression literal {
+                if literal.ClosedFirstArgument is {} closedArg {
+                    VisitExpression(closedArg)
+                }
+                for captured in LambdaCaptureCollector.Collect(literal) {
+                    Record(captured)
+                }
+                return
+            }
+            base.VisitExpression(node)
         }
 
-        protected override func RewriteVariableExpression(node BoundVariableExpression) BoundExpression {
+        protected override func VisitAssignmentExpression(node BoundAssignmentExpression) {
             Record(node.Variable)
-            return node
+            base.VisitAssignmentExpression(node)
         }
 
-        protected override func RewriteAssignmentExpression(node BoundAssignmentExpression) BoundExpression {
+        protected override func VisitVariableDeclaration(node BoundVariableDeclaration) {
             Record(node.Variable)
-            return base.RewriteAssignmentExpression(node)
+            base.VisitVariableDeclaration(node)
         }
 
-        protected override func RewriteVariableDeclaration(node BoundVariableDeclaration) BoundStatement {
-            Record(node.Variable)
-            return base.RewriteVariableDeclaration(node)
-        }
-
-        protected override func RewriteFixedStatement(node BoundFixedStatement) BoundStatement {
+        protected override func VisitFixedStatement(node BoundFixedStatement) {
             fixedLocals.Add(node.PointerVariable)
-            return base.RewriteFixedStatement(node)
+            base.VisitFixedStatement(node)
         }
 
-        /// Issue #2331 (deferred half): a parameter or local whose only
-        /// reference anywhere in this async body is inside a nested lambda —
-        /// including a lambda nested inside that lambda — must still
-        /// contribute to the hoist set. Otherwise its value does not survive
-        /// suspension across an intervening `await`: a resumed
-        /// `MoveNext` call is a fresh invocation of the same method, so
-        /// any variable that was not hoisted into a state-machine field is
-        /// re-initialized to the CLR default instead of retaining the value
-        /// it held before suspension.
-        /// @remarks (cref:BoundTreeRewriter) intentionally treats a function
-        /// literal as an opaque leaf (its body is a separate lexical scope),
-        /// so without this override the walk above never reaches a variable
-        /// read/written only inside a nested lambda body. Blindly descending
-        /// into `node.Body` with <em>this</em> walker would be wrong: it
-        /// would also invoke (cref:RewriteVariableDeclaration) for
-        /// locals the lambda itself declares, incorrectly hoisting
-        /// lambda-owned state into the outer async method's state machine
-        /// and breaking the lambda's own lexical scope.
-        ///
-        /// Instead, this reuses the capture metadata the binder already
-        /// computed: (cref:BoundFunctionLiteralExpression.CapturedVariables)
-        /// lists every outer-scope variable the lambda (or any lambda
-        /// transitively nested within it) needs, because
-        /// `LambdaBinder.CapturedVariableCollector.RewriteFunctionLiteralExpression`
-        /// already propagates a nested literal's own captures up into every
-        /// enclosing literal's list (issue #503) — the exact mechanism
-        /// (cref:Lowering.CaptureBoxingRewriter)'s own capture walker
-        /// relies on for the same reason. (cref:LambdaCaptureCollector)
-        /// additionally recurses defensively (mirroring
-        /// (cref:Lowering.CaptureBoxingRewriter)'s walker) using a
-        /// dedicated helper that itself never records a variable declaration,
-        /// so a lambda's own locals are still never hoisted even if a future
-        /// binder change stops fully flattening the capture list.
-        protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
-            if node.ClosedFirstArgument != nil {
-                RewriteExpression(node.ClosedFirstArgument)
-            }
-            for captured in LambdaCaptureCollector.Collect(node) {
-                Record(captured)
-            }
-            return node
-        }
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) { }
 
         private func Record(variable VariableSymbol) {
             if variable is LocalVariableSymbol local && !fixedLocals.Contains(variable) && seen.Add(local) {
@@ -161,28 +127,32 @@ shared class AsyncCaptureWalker {
     /// captures onto every enclosing literal (#503), so the recursion below
     /// is normally a no-op, but keeps this collector correct if that
     /// invariant ever changes.
-    private class LambdaCaptureCollector : BoundTreeRewriter {
+    private class LambdaCaptureCollector : BoundTreeWalker {
         private let sink HashSet[VariableSymbol] = HashSet[VariableSymbol]()
 
-        protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
-            VisitLiteral(node)
-            return node
+        public override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                VisitLiteral(literal)
+                return
+            }
+            base.VisitExpression(node)
         }
 
+        protected override func VisitLocalFunctionDeclaration(node BoundLocalFunctionDeclaration) { }
+
         private func VisitLiteral(node BoundFunctionLiteralExpression) {
-            if node.ClosedFirstArgument != nil {
-                RewriteExpression(node.ClosedFirstArgument)
+            if node.ClosedFirstArgument is {} closedArg {
+                VisitExpression(closedArg)
             }
             for captured in node.CapturedVariables {
                 sink.Add(captured)
             }
             // Recurse purely to reach any further-nested BoundFunctionLiteralExpression
-            // node (via this class's own RewriteFunctionLiteralExpression override
-            // above). Unlike ReferenceCollector, this walker never overrides
-            // RewriteVariableDeclaration/RewriteVariableExpression/RewriteAssignmentExpression,
-            // so visiting the lambda's own statements cannot record its own
+            // node (via VisitExpression above). Unlike ReferenceCollector, this walker
+            // never overrides VisitVariableDeclaration/VisitAssignmentExpression/variable
+            // reads, so visiting the lambda's own statements cannot record its own
             // locals or parameters as captures of the enclosing async method.
-            RewriteStatement(node.Body)
+            VisitStatement(node.Body)
         }
 
         shared {

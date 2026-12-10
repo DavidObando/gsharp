@@ -18,16 +18,25 @@ import System.Linq
 /// state-machine classes implementing `IEnumerable<T>` and
 /// `IEnumerator<T>` (ADR-0040).
 shared class IteratorRewriter {
-    private class NestedIteratorCollector : NestedFunctionBodyRewriter {
+    private class NestedIteratorCollector : BoundTreeWalker {
         private let plans ImmutableArray[IteratorStateMachinePlan].Builder
 
         init(plans ImmutableArray[IteratorStateMachinePlan].Builder) {
             this.plans = plans
         }
 
-        protected override func RewriteFunctionLiteralExpression(node BoundFunctionLiteralExpression) BoundExpression {
-            IteratorRewriter.AddPlan(node.Function, node.Body, this.plans)
-            return base.RewriteFunctionLiteralExpression(node)
+        public override func VisitExpression(node BoundExpression?) {
+            if node is BoundFunctionLiteralExpression literal {
+                IteratorRewriter.AddPlan(literal.Function, literal.Body, this.plans)
+                if BodyFacts.HasNestedFunctionLiteral(literal.Body) {
+                    VisitStatement(literal.Body)
+                }
+                if literal.ClosedFirstArgument is {} closedArg {
+                    VisitExpression(closedArg)
+                }
+                return
+            }
+            base.VisitExpression(node)
         }
     }
 
@@ -116,7 +125,9 @@ shared class IteratorRewriter {
             let function = pair.Key
             let body = pair.Value
             AddPlan(function, body, plans)
-            nestedCollector.RewriteStatement(body)
+            if BodyFacts.HasNestedFunctionLiteral(body) {
+                nestedCollector.VisitStatement(body)
+            }
         }
         return IteratorRewriteResult(program, plans.ToImmutable())
     }
