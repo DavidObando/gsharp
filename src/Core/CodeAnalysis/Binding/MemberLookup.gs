@@ -303,16 +303,31 @@ internal class MemberLookup {
                 let hasUserImplicit = !conversion.IsImplicit &&
                     ConversionClassifier.HasUserDefinedImplicitConversionForTypes(indexArg.Type, parameterType)
                 if !conversion.IsImplicit && !hasUserImplicit {
-                    if missingReference == nil &&
-                        indexArg.Type?.ClrType is {} argClr &&
-                        MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
-                        argClr,
-                        this.binderCtx.References,
-                        out var foundMissing
-                    ) {
-                        missingReference = foundMissing
+                    var expandedParamsApplicable = false
+                    if parameters.Length == 1 && ClrOverloadResolution.IsParamsArrayParameter(parameters[0]) &&
+                        VariadicCarriers.GetElementType(parameterType) is {} paramsElem &&
+                        paramsElem != TypeSymbol.Error {
+                        if indexArg.Syntax is InterpolatedStringExpressionSyntax &&
+                            ExpressionBinder.IsFormattableStringTargetType(paramsElem) {
+                            expandedParamsApplicable = true
+                        } else {
+                            let elemConversion = ClassifySymbolicIndexerConversion(indexArg, paramsElem)
+                            expandedParamsApplicable = elemConversion.IsImplicit ||
+                                ConversionClassifier.HasUserDefinedImplicitConversionForTypes(indexArg.Type, paramsElem)
+                        }
                     }
-                    isApplicable = false
+                    if !expandedParamsApplicable {
+                        if missingReference == nil &&
+                            indexArg.Type?.ClrType is {} argClr &&
+                            MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
+                            argClr,
+                            this.binderCtx.References,
+                            out var foundMissing
+                        ) {
+                            missingReference = foundMissing
+                        }
+                        isApplicable = false
+                    }
                 }
             }
             result.Add((property, synthetic, isApplicable))
@@ -356,26 +371,39 @@ internal class MemberLookup {
             hasSetOnlyIndexer |= visibleGetter == nil
         }
         if hasSymbolicArgument || hasSetOnlyIndexer {
-            let applicable = List[(Property PropertyInfo, ParameterTypes ImmutableArray[TypeSymbol])]()
+            let applicable = List[(Property PropertyInfo, ParameterTypes ImmutableArray[TypeSymbol], IsExpanded bool)]()
             var missingSymbolicArg MissingAssemblyReferenceInfo? = nil
             for property in properties {
                 let parameters = property.GetIndexParameters()
+                let hasTrailingParams = parameters.Length > 0 && ClrOverloadResolution.IsParamsArrayParameter(
+                    parameters[parameters.Length - 1]
+                )
                 var hasRequiredOmittedParameter = false
                 for var i = boundArguments.Length; i < parameters.Length; i++ {
-                    hasRequiredOmittedParameter |= !parameters[i].IsOptional
+                    if !parameters[i].IsOptional && !(i == parameters.Length - 1 && hasTrailingParams) {
+                        hasRequiredOmittedParameter = true
+                    }
                 }
-                if boundArguments.Length > parameters.Length || hasRequiredOmittedParameter {
+                if (!hasTrailingParams && boundArguments.Length > parameters.Length) || hasRequiredOmittedParameter {
                     continue
                 }
                 let parameterTypes = ImmutableArray.CreateBuilder[TypeSymbol](boundArguments.Length)
                 var candidateApplicable = true
+                var usesExpandedForm = false
+                if hasTrailingParams && boundArguments.Length > parameters.Length {
+                    usesExpandedForm = true
+                }
                 for var i = 0; i < boundArguments.Length; i++ {
-                    var parameterType = GetIndexerParameterTypeSymbol(targetType, property, i)
-                    if parameterType is ByRefTypeSymbol parameterByRef && parameters[i].ParameterType.IsByRef {
+                    let paramIndex = if hasTrailingParams && i >= parameters.Length - 1 {
+                        parameters.Length - 1
+                    } else {
+                        i
+                    }
+                    var parameterType = GetIndexerParameterTypeSymbol(targetType, property, paramIndex)
+                    if parameterType is ByRefTypeSymbol parameterByRef && parameters[paramIndex].ParameterType.IsByRef {
                         parameterType = parameterByRef.PointeeType
                     }
-                    parameterTypes.Add(parameterType)
-                    let parameterRefKind = RefCapabilities.GetParameterRefKind(parameters[i])
+                    let parameterRefKind = RefCapabilities.GetParameterRefKind(parameters[paramIndex])
                     if boundArguments[i].Syntax is RefArgumentExpressionSyntax refArgSyntax {
                         let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
                         if explicitRefKind != RefKind.None &&
@@ -395,18 +423,43 @@ internal class MemberLookup {
                             candidateApplicable = false
                             break
                         }
+                        parameterTypes.Add(parameterType)
                         continue
                     }
                     if parameterRefKind != RefKind.None && parameterRefKind != RefKind.In {
                         candidateApplicable = false
                         break
                     }
+                    let effectiveTargetType = if usesExpandedForm &&
+                        paramIndex == parameters.Length - 1 &&
+                        VariadicCarriers.GetElementType(parameterType) is {} expElem && expElem != TypeSymbol.Error {
+                        expElem
+                    } else {
+                        parameterType
+                    }
                     if boundArguments[i].Syntax is InterpolatedStringExpressionSyntax &&
-                        ExpressionBinder.IsFormattableStringTargetType(parameterType) {
+                        ExpressionBinder.IsFormattableStringTargetType(effectiveTargetType) {
+                        parameterTypes.Add(effectiveTargetType)
                         continue
                     }
-                    let conversion = ClassifySymbolicIndexerConversion(boundArguments[i], parameterType)
+                    let conversion = ClassifySymbolicIndexerConversion(boundArguments[i], effectiveTargetType)
                     if !conversion.IsImplicit {
+                        if !usesExpandedForm &&
+                            hasTrailingParams &&
+                            paramIndex == parameters.Length - 1 &&
+                            VariadicCarriers.GetElementType(parameterType) is {} singleExpElem &&
+                            singleExpElem != TypeSymbol.Error &&
+                            (
+                            ClassifySymbolicIndexerConversion(boundArguments[i], singleExpElem).IsImplicit ||
+                                (
+                                boundArguments[i].Syntax is InterpolatedStringExpressionSyntax &&
+                                    ExpressionBinder.IsFormattableStringTargetType(singleExpElem)
+                            )
+                        ) {
+                            usesExpandedForm = true
+                            parameterTypes.Add(singleExpElem)
+                            continue
+                        }
                         if missingSymbolicArg == nil &&
                             boundArguments[i].Type?.ClrType is {} symArgClr &&
                             MissingAssemblyReferenceInspector.TryFindMissingHierarchyReference(
@@ -419,9 +472,10 @@ internal class MemberLookup {
                         candidateApplicable = false
                         break
                     }
+                    parameterTypes.Add(effectiveTargetType)
                 }
                 if candidateApplicable {
-                    applicable.Add((property, parameterTypes.MoveToImmutable()))
+                    applicable.Add((property, parameterTypes.MoveToImmutable(), usesExpandedForm))
                 }
             }
             if missingSymbolicArg is {} foundSymMissingRef {
@@ -429,10 +483,29 @@ internal class MemberLookup {
                 return ClrIndexerResolutionOutcome.MissingAssemblyReference
             }
             if applicable.Count != 0 {
+                var hasNormalForm = false
+                for c in applicable {
+                    if !c.IsExpanded {
+                        hasNormalForm = true
+                        break
+                    }
+                }
+                var rankedApplicable = applicable
+                if hasNormalForm {
+                    let normal = List[
+                        (Property PropertyInfo, ParameterTypes ImmutableArray[TypeSymbol], IsExpanded bool)
+                    ]()
+                    for c in applicable {
+                        if !c.IsExpanded {
+                            normal.Add(c)
+                        }
+                    }
+                    rankedApplicable = normal
+                }
                 var winnerProperty PropertyInfo? = nil
-                for candidate in applicable {
+                for candidate in rankedApplicable {
                     var betterThanAll = true
-                    for other in applicable {
+                    for other in rankedApplicable {
                         if object.ReferenceEquals(candidate.Property, other.Property) {
                             continue
                         }

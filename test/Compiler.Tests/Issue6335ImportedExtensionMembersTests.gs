@@ -9130,6 +9130,205 @@ func Probe(bothHide IBothHide35, bothDedup IBothDedup35) {
         }
     }
 
+    @Fact
+    func Issue6388_R36_SymbolicInTieBreak_ConcreteSliceShape_SoleParams_StructCompound_AndTransitiveHiding_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r36-polish")
+        try {
+            const fixtureSrc = `#nullable enable
+using System;
+
+namespace ExtR36Polish;
+
+public interface IInIdx36<T>
+{
+    int this[in Index idx] { get; set; }
+}
+
+public interface IClrSlice36
+{
+    int Slice(int start, int length);
+}
+
+public class SoleParamsIdx36
+{
+    public int Val = 30;
+    public Index[]? LastGetKeys;
+    public bool SameKeysOnSet;
+    public int this[params Index[] keys]
+    {
+        get { LastGetKeys = keys; return Val + keys.Length; }
+        set { SameKeysOnSet = object.ReferenceEquals(LastGetKeys, keys); Val = value; }
+    }
+}
+
+public struct MutStructMultiArg36
+{
+    public int Val;
+    public int this[int i, int bias = 0]
+    {
+        get => Val + i + bias;
+        set => Val = value;
+    }
+}
+
+public class ClrTransBase36<T>
+{
+    public int this[Index idx, T? extra = default]
+    {
+        get => -555;
+        set { }
+    }
+}
+
+public class ClrTransMid36<T> : ClrTransBase36<T> { }
+public class ClrTransTop36<T> : ClrTransMid36<T> { }
+
+public static class Ext36
+{
+    public static int ExtGets;
+    extension<T>(T self)
+    {
+        public int this[Index idx]
+        {
+            get { ExtGets++; return 901; }
+            set { }
+        }
+        public int this[Range r]
+        {
+            get { ExtGets++; return -200; }
+        }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR36Polish", fixtureSrc, nullable: true)
+            const okSrc = `package App6388R36Ok
+import System
+import ExtR36Polish
+
+interface ISplitSrcLenClrSlice36 : IClrSlice36 {
+    prop Length int32 { get; }
+}
+
+class SplitSliceImpl36 : ISplitSrcLenClrSlice36 {
+    public prop Length int32 { get { return 5 } }
+    public func Slice(start int32, length int32) int32 -> start * 100 + length
+}
+
+class Local36 { }
+
+class SrcOverTrans36 : ClrTransTop36[Local36] {
+    public prop this[idx Index, extra Local36] int32 {
+        get { return 777 }
+        set { }
+    }
+}
+
+open class GenHideBase36[T] {
+    public prop this[idx Index, tag int32 = 0] int32 {
+        get { return -222 }
+        set { }
+    }
+}
+
+class GenHideDerived36[T] : GenHideBase36[T] {
+    public prop this[idx Index, tag int32] int32 {
+        get { return 333 }
+        set { }
+    }
+}
+
+func ReadSoleParams[T SoleParamsIdx36](x T) int32 -> x[^1]
+func WriteSoleParams[T SoleParamsIdx36](x T, v int32) {
+    x[^1] = v
+}
+func CompoundSoleParams[T SoleParamsIdx36](x T) {
+    x[^1] += 4
+}
+
+func Main() {
+    // Item 2: concrete source interface with source Length + CLR Slice beats extension on x[1..3] and x[r].
+    let spImpl = SplitSliceImpl36()
+    let sp ISplitSrcLenClrSlice36 = spImpl
+    let r = 1..3
+    Console.WriteLine("slice:" + sp[1..3].ToString() + ":" + sp[r].ToString())
+
+    // Item 3: sole params Index[] indexer beats extension on concrete & constrained read, write, and compound.
+    let p = SoleParamsIdx36()
+    let p1 = p[^1]
+    p[^1] = 40
+    p[^1] += 5
+    let sameConcrete = p.SameKeysOnSet
+    let p2 = ReadSoleParams(p)
+    WriteSoleParams(p, 50)
+    CompoundSoleParams(p)
+    let sameConstrained = p.SameKeysOnSet
+    Console.WriteLine("soleparams:" + p1.ToString() + ":" + p2.ToString() + ":" + p.Val.ToString() + ":" + sameConcrete.ToString() + ":" + sameConstrained.ToString())
+
+    // Item 4: mutable CLR struct with multi-arg optional indexer mutates in place on s[0] += 7.
+    var ms = default(MutStructMultiArg36)
+    ms.Val = 10
+    ms[0] += 7
+    Console.WriteLine("mutstruct:" + ms.Val.ToString())
+
+    // Item 5 & 6: constructed GenHideDerived36[int32] hides base, and SrcOverTrans36 hides transitive ClrTransBase36[Local36].
+    let gd = GenHideDerived36[int32]()
+    let td = SrcOverTrans36()
+    Console.WriteLine("hides:" + gd[^1].ToString() + ":" + td[^1].ToString() + ":" + Ext36.ExtGets.ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", okSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R36 polish test must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal(
+                []string{"slice:102:102", "soleparams:31:47:55:True:True", "mutstruct:17", "hides:901:901:2"},
+                NonEmptyLines(output)
+            )
+
+            // Item 1: IUserA : IInIdx36[A] declaring by-value this[Index] + IBoth : IUserA, IInIdx36[B]
+            // must NOT let omitted-in tie-break pick IUserA over unrelated IInIdx36[B] (must report GS0266).
+            let diagCases = [](Tag string, Body string){
+                ("in-tie-read", "let _ = both[^1]"),
+                ("in-tie-write", "both[^1] = 1")
+            }
+            for c in diagCases {
+                let diagSrc = `package App6388R36Diag
+import System
+import ExtR36Polish
+
+class A36 { }
+class B36 { }
+
+interface IUserA36 : IInIdx36[A36] {
+    prop this[idx Index] int32 { get; set; }
+}
+interface IBothIn36 : IUserA36, IInIdx36[B36] { }
+
+func Probe(both IBothIn36) {
+    ` + c.Body + `
+}
+`
+                let diagDll = Path.Combine(dir, "diag_" + c.Tag + ".dll")
+                let diagLog = Compile(
+                    dir,
+                    "diag_" + c.Tag + ".gs",
+                    diagSrc,
+                    diagDll,
+                    "/target:library",
+                    "/reference:" + libPath
+                )
+                Assert.False(File.Exists(diagDll), "Case " + c.Tag + " must fail with GS0266:\n" + diagLog)
+                Assert.Contains("GS0266", diagLog, StringComparison.Ordinal)
+                Assert.DoesNotContain("GS9998", diagLog, StringComparison.Ordinal)
+            }
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()
