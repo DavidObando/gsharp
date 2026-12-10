@@ -249,9 +249,68 @@ public class ReimplRunner {
     }
 
     @Fact
+    func Issue5174_Driver_HiddenMethodOnDerivedWithoutRelistingInterface_RetainsConcreteCall() {
+        using let fixture = CSharpFixture(HiddenInterfaceFixtureSource, assemblyName: "HiddenIface5174")
+        let references = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
+        let source = `import HiddenIface5174
+
+public class HiddenIfaceRunner {
+    shared {
+        public func CallHidden(x IH1) string {
+            if x is HiddenDerived {
+                return x.M()
+            }
+            return x.M()
+        }
+
+        public func CallHiddenVirtual(x IH1) string {
+            if x is HiddenVirtualDerived {
+                return x.M()
+            }
+            return x.M()
+        }
+
+        public func Run() string {
+            let d = HiddenDerived()
+            let dv = HiddenVirtualDerived()
+            let i1d IH1 = d
+            let i1dv IH1 = dv
+            return "${CallHidden(d)}|${i1d.M()}|${CallHiddenVirtual(dv)}|${i1dv.M()}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "HiddenIfaceConsumer.gs", source, references)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, references)
+        let output = InvokeStaticString(
+            result.AssemblyPath,
+            "Default.HiddenIfaceRunner",
+            "Run",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Equal("derived-m|base-m|derived-virtual-m|base-m", output)
+    }
+
+    @Fact
     func Issue5174_Driver_ReuseSlotMethodWithAdditionalMethodImplTarget_SatisfiesBothAbstractSlots() {
         let fixturePath = BuildReuseSlotWithMethodImplFixture(scratchDir)
         let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        using let mlc = MetadataLoadContext(
+            PathAssemblyResolver(references),
+            coreAssemblyName: "System.Private.CoreLib"
+        )
+        let asm = mlc.LoadFromAssemblyPath(fixturePath)
+        let rootA = asm.GetType("DualSlot5174.DualRoot", true)!!.GetMethod("A", Type.EmptyTypes)!!
+        let rootB = asm.GetType("DualSlot5174.DualRoot", true)!!.GetMethod("B", Type.EmptyTypes)!!
+        let midA = asm.GetType("DualSlot5174.DualMid", true)!!.GetMethod(
+            "A",
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )!!
+        Assert.True(ExpressionBinder.SameClrMethodSlot(midA, rootA))
+        Assert.False(ExpressionBinder.SameClrMethodSlot(midA, rootB))
+
         let source = `import DualSlot5174
 
 public class DualComplete : DualMid {
@@ -260,10 +319,19 @@ public class DualComplete : DualMid {
 
 public class DualRunner {
     shared {
+        public func CallAOnNarrowedRoot(r DualRoot) string {
+            if r is DualLeaf {
+                return r.A()
+            }
+            return r.A()
+        }
+
         public func Run() string {
             let complete = DualComplete()
             let root DualRoot = complete
-            return "${root.A()}|${root.B()}|${complete.Pending()}"
+            let leaf = DualLeaf()
+            let leafRoot DualRoot = leaf
+            return "${root.A()}|${root.B()}|${complete.Pending()}|${CallAOnNarrowedRoot(leaf)}|${leafRoot.B()}"
         }
     }
 }
@@ -273,7 +341,7 @@ public class DualRunner {
         Assert.True(File.Exists(result.AssemblyPath), result.Output)
         IlVerifier.Verify(result.AssemblyPath, references)
         let output = InvokeStaticString(result.AssemblyPath, "Default.DualRunner", "Run", []string{fixturePath})
-        Assert.Equal("mid-a|mid-a|5", output)
+        Assert.Equal("mid-a|mid-a|5|mid-a|leaf-b", output)
     }
 
     @Fact
@@ -861,6 +929,35 @@ namespace Identity5175
     }
 }`
 
+        private const HiddenInterfaceFixtureSource string = `namespace HiddenIface5174
+{
+    public interface IH1
+    {
+        string M();
+    }
+
+    public interface IH2
+    {
+        string M();
+    }
+
+    public class HiddenBase : IH1, IH2
+    {
+        public virtual string M() => "base-m";
+        string IH2.M() => "base-h2";
+    }
+
+    public class HiddenDerived : HiddenBase
+    {
+        public new string M() => "derived-m";
+    }
+
+    public class HiddenVirtualDerived : HiddenBase
+    {
+        public new virtual string M() => "derived-virtual-m";
+    }
+}`
+
         private const RelistFixtureSource string = `namespace Relist5174
 {
     public interface IRelist
@@ -1067,13 +1164,44 @@ namespace Identity5175
             midAIl.Emit(OpCodes.Ret)
             mid.DefineMethodOverride(midA, rootB)
 
-            mid.DefineMethod(
+            let midPending = mid.DefineMethod(
                 "Pending",
                 MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
                 typeof(int32),
                 Type.EmptyTypes
             )
-            mid.CreateType()
+            let createdMid = mid.CreateType()
+
+            // Further-derived concrete class explicitly overriding only DualRoot.B().
+            let leaf = mb.DefineType("DualSlot5174.DualLeaf", TypeAttributes.Public | TypeAttributes.Class, createdMid)
+            let leafCtor = leaf.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, Type.EmptyTypes)
+            let leafCtorIl = leafCtor.GetILGenerator()
+            leafCtorIl.Emit(OpCodes.Ldarg_0)
+            leafCtorIl.Emit(OpCodes.Call, midCtor)
+            leafCtorIl.Emit(OpCodes.Ret)
+
+            let leafB = leaf.DefineMethod(
+                "LeafB",
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let leafBIl = leafB.GetILGenerator()
+            leafBIl.Emit(OpCodes.Ldstr, "leaf-b")
+            leafBIl.Emit(OpCodes.Ret)
+            leaf.DefineMethodOverride(leafB, rootB)
+
+            let leafPending = leaf.DefineMethod(
+                "Pending",
+                MethodAttributes.Public | MethodAttributes.Virtual,
+                typeof(int32),
+                Type.EmptyTypes
+            )
+            let leafPendingIl = leafPending.GetILGenerator()
+            leafPendingIl.Emit(OpCodes.Ldc_I4, 11)
+            leafPendingIl.Emit(OpCodes.Ret)
+            leaf.DefineMethodOverride(leafPending, midPending)
+            leaf.CreateType()
 
             let path = Path.Combine(directory, "DualSlot5174.dll")
             ab.Save(path)
@@ -1115,9 +1243,17 @@ namespace Identity5175
         }
 
         private func RuntimeReferences()[]string {
-            let directory = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
-            let paths = Directory
-                .GetFiles(directory, "*.dll")
+            let tpa = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string ?? string.Empty
+            let runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!!
+            let paths = tpa
+                .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                .Where(
+                (path string) -> string.Equals(
+                    Path.GetDirectoryName(path),
+                    runtimeDir,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )
                 .OrderBy((path string) -> path, StringComparer.Ordinal)
                 .ToArray()
             Assert.NotEmpty(paths)

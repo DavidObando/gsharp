@@ -338,7 +338,7 @@ internal shared class ExternalClrOverrideResolver {
                 // different inherited slot; process both the explicit targets and the
                 // ordinary reuse-slot override (#5174).
                 if ClrTypeUtilities.SafeIsOverride(method) {
-                    let baseSlot = ClrSignatureMetadata.GetBaseSlotDefinition(method, followFirstMethodImpl: false)
+                    let baseSlot = ClrSignatureMetadata.GetBaseSlotDefinition(method)
                     let canCompareTokens = !ClrTypeUtilities.IsUnfinishedEmitType(current) &&
                         !ClrTypeUtilities.IsTypeBuilderInstantiation(current) && !ClrTypeUtilities.IsUnfinishedEmitType(
                         baseSlot.DeclaringType

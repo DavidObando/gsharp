@@ -216,10 +216,12 @@ internal shared class ClrSignatureMetadata {
     }
 
     /// Resolves [`method`](paramref) to the base virtual method that introduced its CLR slot (#5174).
-    /// Follows PE `MethodImpl` base overrides (covariant returns and explicit overrides) and
-    /// reuse-slot virtual chains on open declarations with inheritance substitutions preserved,
-    /// without calling `GetBaseDefinition` on `MetadataLoadContext` members.
-    internal func GetBaseSlotDefinition(method MethodInfo, followFirstMethodImpl bool = true) MethodInfo {
+    /// Prefers the ordinary reuse-slot virtual chain for reuse-slot methods (so an additional
+    /// `MethodImpl` target never hijacks the method's primary slot), then follows a unique PE
+    /// `MethodImpl` base override (covariant returns and single explicit base overrides), on open
+    /// declarations with inheritance substitutions preserved and zero `GetBaseDefinition` calls on
+    /// `MetadataLoadContext` members.
+    internal func GetBaseSlotDefinition(method MethodInfo) MethodInfo {
         var current = NormalizeToOpenDeclaringMethod(method)
         if ClrTypeUtilities.IsUnfinishedEmitType(current.DeclaringType) || ClrTypeUtilities.IsTypeBuilderInstantiation(
             current.DeclaringType
@@ -229,7 +231,6 @@ internal shared class ClrSignatureMetadata {
         var visited HashSet[(Module, int32)]? = nil
         var firstKey = default((Module, int32))
         var hasFirstKey = false
-        var hop = 0
         while true {
             if current.IsStatic ||
                 !current.IsVirtual ||
@@ -253,38 +254,44 @@ internal shared class ClrSignatureMetadata {
                     break
                 }
             }
-            var foundBase MethodInfo? = nil
-            if followFirstMethodImpl || hop > 0 {
-                if TryGetMethodImplRows(declaringType, out var rows) {
-                    for row in rows {
-                        if row.BodyToken == currentToken && object.ReferenceEquals(row.BodyModule, currentModule) &&
-                            row.Target.DeclaringType is {IsInterface: false} {
-                            foundBase = row.Target
+            if (current.Attributes & MethodAttributes.NewSlot) == 0 {
+                let reuseBase = FindBaseReuseSlotMethod(declaringType, current)
+                if reuseBase != nil {
+                    current = NormalizeToOpenDeclaringMethod(reuseBase)
+                    continue
+                }
+            }
+            var uniqueMethodImplBase MethodInfo? = nil
+            var ambiguousMethodImpl = false
+            if TryGetMethodImplRows(declaringType, out var rows) {
+                for row in rows {
+                    if row.BodyToken == currentToken && object.ReferenceEquals(row.BodyModule, currentModule) &&
+                        row.Target.DeclaringType is {IsInterface: false} {
+                        if uniqueMethodImplBase == nil {
+                            uniqueMethodImplBase = row.Target
+                        } else if !(
+                            row.Target.MetadataToken == uniqueMethodImplBase.MetadataToken && object.ReferenceEquals(
+                                row.Target.Module,
+                                uniqueMethodImplBase.Module
+                            )
+                        ) {
+                            ambiguousMethodImpl = true
                             break
                         }
                     }
-                } else if !ClrTypeUtilities.IsMetadataLoadContextMember(current) {
-                    try {
-                        return NormalizeToOpenDeclaringMethod(current.GetBaseDefinition())
-                    } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) ||
-                        ex is NotSupportedException {
-                        break
-                    }
+                }
+            } else if !ClrTypeUtilities.IsMetadataLoadContextMember(current) {
+                try {
+                    return NormalizeToOpenDeclaringMethod(current.GetBaseDefinition())
+                } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) || ex is NotSupportedException {
+                    break
                 }
             }
-            hop++
-            if foundBase != nil {
-                current = NormalizeToOpenDeclaringMethod(foundBase)
+            if uniqueMethodImplBase != nil && !ambiguousMethodImpl {
+                current = NormalizeToOpenDeclaringMethod(uniqueMethodImplBase)
                 continue
             }
-            if (current.Attributes & MethodAttributes.NewSlot) != 0 {
-                break
-            }
-            let reuseBase = FindBaseReuseSlotMethod(declaringType, current)
-            if reuseBase == nil {
-                break
-            }
-            current = NormalizeToOpenDeclaringMethod(reuseBase)
+            break
         }
         return current
     }

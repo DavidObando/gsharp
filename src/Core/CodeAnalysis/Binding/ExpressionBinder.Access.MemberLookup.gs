@@ -7637,6 +7637,7 @@ internal partial class ExpressionBinder {
         ) bool {
             if !selected.IsPublic ||
                 selected.IsStatic ||
+                !selected.IsVirtual ||
                 selected.DeclaringType == nil ||
                 !ClrTypeUtilities.IsAssignableByName(interfaceType, receiverClrType) ||
                 HasExplicitClrInterfaceImplementation(receiverClrType, selected, interfaceMethod) ||
@@ -7647,15 +7648,87 @@ internal partial class ExpressionBinder {
             }
             let selectedParameters = selected.GetParameters()
             let interfaceParameters = interfaceMethod.GetParameters()
-            return selectedParameters.Length == interfaceParameters.Length && selectedParameters.Zip(
-                interfaceParameters
-            )
+            if selectedParameters.Length != interfaceParameters.Length || !selectedParameters.Zip(interfaceParameters)
                 .All(
                 (pair(First ParameterInfo, Second ParameterInfo)) -> SameClrSignatureType(
                     pair.First.ParameterType,
                     pair.Second.ParameterType
                 )
+            ) {
+                return false
+            }
+            let effectiveImpl = FindEffectiveImplicitInterfaceImplementation(
+                interfaceType,
+                receiverClrType,
+                interfaceMethod
             )
+            return effectiveImpl != nil && SameClrMethodSlot(selected, effectiveImpl)
+        }
+
+        /// Finds the effective public virtual method bound to [`interfaceMethod`](paramref) at
+        /// the most-derived class in [`receiverClrType`](paramref)'s hierarchy that directly
+        /// declares [`interfaceType`](paramref) (or a sub-interface of it) (#5174).
+        private func FindEffectiveImplicitInterfaceImplementation(
+            interfaceType Type,
+            receiverClrType Type,
+            interfaceMethod MethodInfo
+        ) MethodInfo? {
+            var implementingOwner Type? = nil
+            let visitedOwners = HashSet[(Module, int32)]()
+            var current Type? = receiverClrType
+            while current != nil {
+                if !ClrTypeUtilities.IsUnfinishedEmitType(current) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
+                    current
+                ) &&
+                    !visitedOwners.Add((current.Module, current.MetadataToken)) {
+                    break
+                }
+                if !ClrSignatureMetadata.TryDeclaresInterfaceOrDerived(current, interfaceType, out var declares) {
+                    return nil
+                }
+                if declares {
+                    implementingOwner = current
+                    break
+                }
+                current = ClrTypeUtilities.SafeGetBaseType(current)
+            }
+            if implementingOwner == nil {
+                return nil
+            }
+            let interfaceArity = interfaceMethod.GetGenericArguments().Length
+            let interfaceParameters = interfaceMethod.GetParameters()
+            const flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly
+            let visitedBases = HashSet[(Module, int32)]()
+            var walk Type? = implementingOwner
+            while walk != nil {
+                if !ClrTypeUtilities.IsUnfinishedEmitType(walk) && !ClrTypeUtilities.IsTypeBuilderInstantiation(walk) &&
+                    !visitedBases.Add((walk.Module, walk.MetadataToken)) {
+                    break
+                }
+                for candidate in ClrTypeUtilities.SafeGetMethods(walk, flags) {
+                    if candidate.IsStatic ||
+                        !candidate.IsVirtual ||
+                        candidate.Name != interfaceMethod.Name ||
+                        candidate.GetGenericArguments().Length != interfaceArity ||
+                        !SameClrSignatureType(candidate.ReturnType, interfaceMethod.ReturnType) {
+                        continue
+                    }
+                    let candidateParameters = candidate.GetParameters()
+                    if candidateParameters.Length == interfaceParameters.Length && candidateParameters.Zip(
+                        interfaceParameters
+                    )
+                        .All(
+                        (pair(First ParameterInfo, Second ParameterInfo)) -> SameClrSignatureType(
+                            pair.First.ParameterType,
+                            pair.Second.ParameterType
+                        )
+                    ) {
+                        return candidate
+                    }
+                }
+                walk = ClrTypeUtilities.SafeGetBaseType(walk)
+            }
+            return nil
         }
 
         internal func HasExplicitClrInterfaceImplementation(
