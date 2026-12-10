@@ -84,6 +84,7 @@ open class Compilation : IDisposable {
     private var isForkCompilation bool
     private var isBodyOnlyReuse bool
     private var dirtyMembersOnly bool
+    private var isFreshEmitCompilation bool
     // Set when a non-retiring fork shares this compilation's symbol graph; prevents later
     // ReplaceSyntaxTree calls from mutating shared symbols in place (#6269).
     private var sharedWithForks bool
@@ -1879,6 +1880,19 @@ open class Compilation : IDisposable {
                 prefixTree,
                 allowPartialInPlaceRepoint: true
             )
+            if successor.ReusedGlobalScope != nil &&
+                previous.SyntaxTree.Prefix is {} prevPrefixCut &&
+                prevPrefixCut.HasAnyRecordedFacts {
+                let prevScan = SyntaxTreeDeclarationScan.Get(previous.SyntaxTree)
+                let newScan = SyntaxTreeDeclarationScan.Get(prefixTree)
+                prefixCut.CopyNonBodyRecordsFrom(
+                    prevPrefixCut,
+                    previous.SyntaxTree,
+                    prefixTree,
+                    prevScan.OuterBodySpans,
+                    newScan.OuterBodySpans
+                )
+            }
             if successor.isBodyOnlyReuse && successor.ReusedGlobalScope is {} reusedScope && prevProgram != nil {
                 if Binder.ComputeDirtyPrefixMembers(
                     reusedScope,
@@ -2677,14 +2691,18 @@ open class Compilation : IDisposable {
     // structural adapters match a fresh compilation identically without mutating this compilation or
     // its base (#6442).
     private func TryCreateFreshEmitCompilation() Compilation? {
+        if isFreshEmitCompilation || (!isForkCompilation && !isBodyOnlyReuse && ReusedGlobalScope == nil) {
+            return nil
+        }
         using let overlayScope = EnterSymbolOverlay()
         using let nullabilityScope = NullabilityOptions.Enter(Nullability, PlatformNilChecks)
         let program = BoundProgram
-        if !Binder.HasStaleTreeBodiesForEmit(program) {
+        if !Binder.HasStaleTreeBodiesForEmit(GlobalScope, program, SyntaxTrees) {
             return nil
         }
         let fresh = CreateSuccessor(SyntaxTrees, shareBodyCache: false)
         fresh.WorkBudget = WorkBudget
+        fresh.isFreshEmitCompilation = true
         return fresh
     }
 

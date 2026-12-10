@@ -320,6 +320,116 @@ internal sealed class PrefixCut {
     /// @returns `true` when sibling lambda bodies cannot change the call's signature.
     internal func IsFixedSignatureCall(node SyntaxNode?) bool -> node != nil && IsFixedSignatureCallAt(node.Location)
 
+    /// Returns `true` when this cut recorded any provisional, fixed, or fixed-signature facts.
+    internal prop HasAnyRecordedFacts bool {
+        get {
+            lock provisionalGate {
+                return provisionalSpans.Count > 0 || fixedKeys.Count > 0 || fixedSignatureCallKeys.Count > 0
+            }
+        }
+    }
+
+    /// Copies declaration- and top-level-statement provisional/fixed records from [`source`](paramref)
+    /// into this cut when a chained prefix bind reuses the previous global scope (#6178).
+    internal func CopyNonBodyRecordsFrom(
+        source PrefixCut,
+        oldTree SyntaxTree,
+        newTree SyntaxTree,
+        oldBodies List[TextSpan],
+        newBodies List[TextSpan]
+    ) {
+        if object.ReferenceEquals(source, this) {
+            return
+        }
+        var copiedProvisional List[(Text SourceText, Span TextSpan)]
+        var copiedFixed List[(Text SourceText, Span TextSpan)]
+        var copiedFixedSig List[(Text SourceText, Span TextSpan)]
+        var copiedTrees List[(Text SourceText, Tree SyntaxTree)]
+        lock source.provisionalGate {
+            if source.provisionalSpans.Count == 0 &&
+                source.fixedKeys.Count == 0 &&
+                source.fixedSignatureCallKeys.Count == 0 {
+                return
+            }
+            copiedProvisional = List[(SourceText, TextSpan)](source.provisionalSpans)
+            copiedFixed = List[(SourceText, TextSpan)](source.fixedKeys)
+            copiedFixedSig = List[(SourceText, TextSpan)](source.fixedSignatureCallKeys)
+            copiedTrees = List[(SourceText, SyntaxTree)](source.provisionalTrees.Count)
+            for pair in source.provisionalTrees {
+                copiedTrees.Add((pair.Key, pair.Value))
+            }
+        }
+
+        let oldText = oldTree.Text
+        let newText = newTree.Text
+        let tryMapOldSpan = func (span TextSpan, out mapped TextSpan) bool {
+            var delta = 0
+            for var i = 0; i < oldBodies.Count && i < newBodies.Count; i++ {
+                let oldBody = oldBodies[i]
+                let newBody = newBodies[i]
+                if span.End <= oldBody.Start {
+                    break
+                }
+                if span.Start >= oldBody.End {
+                    delta += newBody.Length - oldBody.Length
+                    continue
+                }
+                mapped = default(TextSpan)
+                return false
+            }
+            mapped = TextSpan(span.Start + delta, span.Length)
+            return true
+        }
+
+        lock provisionalGate {
+            for (text, tree) in copiedTrees {
+                if !object.ReferenceEquals(text, oldText) {
+                    provisionalTrees[text] = tree
+                }
+            }
+            var copiedFromEditedTree = false
+            for (text, span) in copiedProvisional {
+                if object.ReferenceEquals(text, oldText) {
+                    if tryMapOldSpan(span, out var mapped) {
+                        let key = (newText, mapped)
+                        if provisionalKeys.Add(key) {
+                            provisionalSpans.Add(key)
+                        }
+                        copiedFromEditedTree = true
+                    }
+                } else {
+                    let key = (text, span)
+                    if provisionalKeys.Add(key) {
+                        provisionalSpans.Add(key)
+                    }
+                }
+            }
+            for (text, span) in copiedFixed {
+                if object.ReferenceEquals(text, oldText) {
+                    if tryMapOldSpan(span, out var mapped) {
+                        fixedKeys.Add((newText, mapped))
+                        copiedFromEditedTree = true
+                    }
+                } else {
+                    fixedKeys.Add((text, span))
+                }
+            }
+            for (text, span) in copiedFixedSig {
+                if object.ReferenceEquals(text, oldText) {
+                    if tryMapOldSpan(span, out var mapped) {
+                        fixedSignatureCallKeys.Add((newText, mapped))
+                        copiedFromEditedTree = true
+                    }
+                } else {
+                    fixedSignatureCallKeys.Add((text, span))
+                }
+            }
+            if copiedFromEditedTree {
+                provisionalTrees[newText] = newTree
+            }
+        }
+    }
+
     /// Returns a value that tells whether [`location`](paramref) contains an expression whose type a
     /// later declaration can change (#6179).
     /// @param location A diagnostic location.

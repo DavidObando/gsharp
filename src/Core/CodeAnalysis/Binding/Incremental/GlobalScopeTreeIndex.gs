@@ -174,7 +174,8 @@ internal sealed class GlobalScopeTreeIndex {
         partialInterfacesByPartKey Dictionary[(string, int32), InterfaceSymbol],
         partialStructs ImmutableArray[StructSymbol],
         partialInterfaces ImmutableArray[InterfaceSymbol],
-        hasAnySuspendingFunction bool
+        hasAnySuspendingFunction bool,
+        hasAnyReturnTypeInferred bool
     ) {
         this.byTree = byTree
         this.structByDecl = structByDecl
@@ -185,6 +186,7 @@ internal sealed class GlobalScopeTreeIndex {
         this.partialStructs = partialStructs
         this.partialInterfaces = partialInterfaces
         HasAnySuspendingFunction = hasAnySuspendingFunction
+        HasAnyReturnTypeInferred = hasAnyReturnTypeInferred
     }
 
     internal func GetStructOrdinal(structSym StructSymbol) int32 -> if structOrdinals.TryGetValue(
@@ -197,6 +199,10 @@ internal sealed class GlobalScopeTreeIndex {
     }
 
     internal prop HasAnySuspendingFunction bool {
+        get;
+    }
+
+    internal prop HasAnyReturnTypeInferred bool {
         get;
     }
 
@@ -421,6 +427,7 @@ internal sealed class GlobalScopeTreeIndex {
             let partialStructs = ImmutableArray.CreateBuilder[StructSymbol]()
             let partialInterfaces = ImmutableArray.CreateBuilder[InterfaceSymbol]()
             var hasAnySuspending = false
+            var hasAnyReturnTypeInferred = false
 
             for imp in globalScope.Imports {
                 if imp.Declaration is {} decl {
@@ -432,6 +439,9 @@ internal sealed class GlobalScopeTreeIndex {
             for fn in globalScope.Functions {
                 if fn.IsSuspending {
                     hasAnySuspending = true
+                }
+                if fn.IsReturnTypeInferred {
+                    hasAnyReturnTypeInferred = true
                 }
                 if fn.Declaration is {} decl && seenFunctions.Add(fn) {
                     let bucket = getBucket(decl.SyntaxTree)
@@ -479,6 +489,9 @@ internal sealed class GlobalScopeTreeIndex {
                         if method.IsSuspending {
                             hasAnySuspending = true
                         }
+                        if method.IsReturnTypeInferred {
+                            hasAnyReturnTypeInferred = true
+                        }
                         if method.Declaration is {} decl && seenFunctions.Add(method) {
                             let bucket = getBucket(decl.SyntaxTree)
                             bucket.Functions.Add(method)
@@ -493,6 +506,9 @@ internal sealed class GlobalScopeTreeIndex {
                     for method in structSym.StaticMethods {
                         if method.IsSuspending {
                             hasAnySuspending = true
+                        }
+                        if method.IsReturnTypeInferred {
+                            hasAnyReturnTypeInferred = true
                         }
                         if method.Declaration is {} decl && seenFunctions.Add(method) {
                             let bucket = getBucket(decl.SyntaxTree)
@@ -630,6 +646,9 @@ internal sealed class GlobalScopeTreeIndex {
                         if method.IsSuspending {
                             hasAnySuspending = true
                         }
+                        if method.IsReturnTypeInferred {
+                            hasAnyReturnTypeInferred = true
+                        }
                         if method.Declaration is {} mDecl && seenFunctions.Add(method) {
                             let bucket = getBucket(mDecl.SyntaxTree)
                             bucket.Functions.Add(method)
@@ -712,7 +731,8 @@ internal sealed class GlobalScopeTreeIndex {
                 partialInterfacesByPartKey,
                 partialStructs.ToImmutable(),
                 partialInterfaces.ToImmutable(),
-                hasAnySuspending
+                hasAnySuspending,
+                hasAnyReturnTypeInferred
             )
         }
     }

@@ -10473,7 +10473,7 @@ internal partial class StatementBinder {
                                 selfType,
                                 accessibility
                             )
-                            if !fn.Parameters.IsDefaultOrEmpty {
+                            if !fn.Parameters.IsDefaultOrEmpty && !binderCtx.IsPreservedTopLevelGlobal(declaredSelf) {
                                 let selfNames = ImmutableArray.CreateBuilder[string](fn.Parameters.Length)
                                 for parameter in fn.Parameters {
                                     selfNames.Add(parameter.Name)
@@ -10634,10 +10634,12 @@ internal partial class StatementBinder {
         if syntax.Initializer == nil && variableType == TypeSymbol.String && variable is LocalVariableSymbol {
             convertedInitializer = BoundLiteralExpression(syntax, string.Empty, TypeSymbol.String)
         }
-        variable!!.HasDefinitelyNonNullValue = isReadOnly &&
-            !(variableType is NullableTypeSymbol) &&
-            IsDefinitelyNonNullValue(convertedInitializer)
-        variable!!.CallableParameterNameTree = BuildCallableParameterNameTree(convertedInitializer)
+        if !binderCtx.IsPreservedTopLevelGlobal(variable) {
+            variable!!.HasDefinitelyNonNullValue = isReadOnly &&
+                !(variableType is NullableTypeSymbol) &&
+                IsDefinitelyNonNullValue(convertedInitializer)
+            variable!!.CallableParameterNameTree = BuildCallableParameterNameTree(convertedInitializer)
+        }
         // ADR-0058 / issue #376: propagate `scoped` modifier from syntax to the local symbol,
         // or infer function-local escape scope from the initializer (STE data-flow propagation).
         if variable is LocalVariableSymbol localVar {
@@ -10693,7 +10695,9 @@ internal partial class StatementBinder {
                 "a local variable declaration"
             }
             let boundAttrs = bindVariableDeclarationAttributes(syntax.Annotations, positionDescription)
-            variable.SetAttributes(boundAttrs)
+            if !binderCtx.IsPreservedTopLevelGlobal(variable) {
+                variable.SetAttributes(boundAttrs)
+            }
         }
         let declaredVariable = Invariant.Required(
             variable,
@@ -10749,7 +10753,9 @@ internal partial class StatementBinder {
             ) {
                 // Nullable value constants have no CLR Constant row. Keep their null payload on local symbols only.
                 if declaredVariable is GlobalVariableSymbol global {
-                    global.SetConstantValue(constValue)
+                    if !binderCtx.IsPreservedTopLevelGlobal(global) {
+                        global.SetConstantValue(constValue)
+                    }
                 } else if declaredVariable is LocalVariableSymbol constLocal {
                     constLocal.IsConst = true
                     constLocal.ConstantValue = constValue
@@ -10905,7 +10911,9 @@ internal partial class StatementBinder {
         if variable != nil && !syntax.Annotations.IsDefaultOrEmpty {
             let positionDescription = "a local variable declaration"
             let boundAttrs = bindVariableDeclarationAttributes(syntax.Annotations, positionDescription)
-            variable.SetAttributes(boundAttrs)
+            if !binderCtx.IsPreservedTopLevelGlobal(variable) {
+                variable.SetAttributes(boundAttrs)
+            }
         }
         // Lower the initializer to BoundAddressOfExpression so the emitter
         // populates the alias slot with the managed pointer (§5 / §6 of ADR-0060).
@@ -11017,7 +11025,9 @@ internal partial class StatementBinder {
                 }
                 let elemType = tupleType.ElementTypes[i]
                 let elemVar = bindLocalVariable(idTok, isReadOnly, elemType)
-                elemVar.CallableParameterNameTree = BuildCallableParameterNameTree(elements[i])
+                if !binderCtx.IsPreservedTopLevelGlobal(elemVar) {
+                    elemVar.CallableParameterNameTree = BuildCallableParameterNameTree(elements[i])
+                }
                 statements.Add(BoundVariableDeclaration(syntax, elemVar, elements[i]))
             }
             return BoundBlockStatement(syntax, statements.ToImmutable())

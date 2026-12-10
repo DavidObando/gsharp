@@ -122,9 +122,10 @@ internal shared class VariadicCarriers {
     /// @param carrierType The variadic parameter's declared type.
     /// @returns The element type; (cref:TypeSymbol.Error) when the shape is unrecognized.
     internal func GetElementType(carrierType TypeSymbol) TypeSymbol -> (
-        switch carrierType {
+        switch PlatformTypeSymbol.StripTopLevel(StripReferenceNullability(carrierType)) {
             case slice is SliceTypeSymbol: slice.ElementType
             case array is ArrayTypeSymbol: array.ElementType
+            case metaArray is MetadataArrayTypeSymbol: metaArray.ElementType
             case ImportedTypeSymbol{TypeArguments: [var symbolicElement]}: symbolicElement
             case NullabilityAnnotatedTypeSymbol{
                 ClrType: {IsArray: true} annotatedArray
@@ -132,6 +133,11 @@ internal shared class VariadicCarriers {
             case NullabilityAnnotatedTypeSymbol{
                 ClrType: {IsGenericType: true, IsGenericTypeDefinition: false}
             } annotatedGeneric: annotatedGeneric.GetTypeArgumentSymbol(0)
+            case _ when carrierType.ClrType is {IsArray: true} clrArray &&
+                clrArray.GetElementType() is {} elemClr: TypeSymbol.FromClrTypeWithoutNullability(
+                elemClr,
+                NullabilityFreeReason.TypeStructure
+            )
             case _ when carrierType.ClrType is {
                 IsGenericType: true,
                 IsGenericTypeDefinition: false
