@@ -970,6 +970,7 @@ class SharedSlots {
     var WriterIterations int32
     var ReadsDuringPublish int32
     var ReadOnlyReads int32
+    var ReaderSawPublicationProgress int32
 
     init(
         activeSlice slice[int64],
@@ -1075,11 +1076,11 @@ func Main() {
                         ForceCompaction()
                     }
                     i++
+                    Volatile.Write(ref shared.WriterIterations, i)
                     if i >= 200000 && Volatile.Read(in shared.ReaderDone) == 0 {
                         Thread.Yield()
                     }
                 }
-                Volatile.Write(ref shared.WriterIterations, i)
             } finally {
                 Volatile.Write(ref shared.WriterActive, 0)
             }
@@ -1095,9 +1096,13 @@ func Main() {
                 if !writerStarted.Wait(TimeSpan.FromSeconds(15)) {
                     throw TimeoutException("writer did not start publishing")
                 }
+                let startWriterIter = Volatile.Read(in shared.WriterIterations)
+                let readerDeadline = Stopwatch.StartNew()
                 var readsDuringPublish = 0
                 var readOnlyReads = 0
-                for var i = 0; i < 1500; i++ {
+                var i = 0
+                while (i < 1500 || Volatile.Read(in shared.WriterIterations) <= startWriterIter) &&
+                    readerDeadline.Elapsed < TimeSpan.FromSeconds(15) {
                     let wasPublishing = Volatile.Read(in shared.WriterActive) != 0
                     let s = shared.ActiveSlice
                     try {
@@ -1160,6 +1165,13 @@ func Main() {
                     if wasPublishing && Volatile.Read(in shared.WriterActive) != 0 {
                         readsDuringPublish++
                     }
+                    i++
+                    if i >= 1500 && Volatile.Read(in shared.WriterIterations) <= startWriterIter {
+                        Thread.Yield()
+                    }
+                }
+                if Volatile.Read(in shared.WriterIterations) > startWriterIter {
+                    Volatile.Write(ref shared.ReaderSawPublicationProgress, 1)
                 }
                 Volatile.Write(ref shared.ReadsDuringPublish, readsDuringPublish)
                 Volatile.Write(ref shared.ReadOnlyReads, readOnlyReads)
@@ -1181,6 +1193,9 @@ func Main() {
     }
     if Volatile.Read(in shared.ReadsDuringPublish) <= 0 {
         throw InvalidOperationException("reader observed no iterations during active publication")
+    }
+    if Volatile.Read(in shared.ReaderSawPublicationProgress) == 0 {
+        throw InvalidOperationException("writer made no publication progress during reader sampling")
     }
     if Volatile.Read(in shared.ReadOnlyReads) <= 0 {
         throw InvalidOperationException("reader validated no readonly slice snapshots")
