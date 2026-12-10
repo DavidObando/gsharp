@@ -356,8 +356,12 @@ internal shared class ExternalClrOverrideResolver {
                         if object.ReferenceEquals(slots[i].Current, method) {
                             continue
                         }
-                        if (resolvedBaseSlot && SlotCoversTarget(slots[i].Covered, baseSlot)) ||
-                            SlotSignaturesMatch(method, slots[i].Current, typeSubstitutions) {
+                        if resolvedBaseSlot {
+                            if SlotCoversTarget(slots[i].Covered, baseSlot) {
+                                overriddenSlot = i
+                                break
+                            }
+                        } else if SlotSignaturesMatch(method, slots[i].Current, typeSubstitutions) {
                             overriddenSlot = i
                             break
                         }

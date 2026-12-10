@@ -3492,22 +3492,47 @@ internal partial class DeclarationBinder {
             declaringType Type?,
             originType Type?
         ) bool {
-            if declaringType == nil || originType == nil || ClrTypeUtilities.AreSame(declaringType, originType) {
+            if declaringType == nil || originType == nil {
+                return false
+            }
+            let originDef = NormalizeGenericTypeDefinition(originType)
+            if ClrTypeUtilities.AreSame(NormalizeGenericTypeDefinition(declaringType), originDef) {
                 return false
             }
             let baseSlot = ClrSignatureMetadata.GetBaseSlotDefinition(candidate)
             let introducedType = baseSlot.DeclaringType ?? declaringType
-            if ClrTypeUtilities.AreSame(introducedType, originType) {
+            let introducedDef = NormalizeGenericTypeDefinition(introducedType)
+            if ClrTypeUtilities.AreSame(introducedDef, originDef) {
                 return false
             }
-            var walk = ClrTypeUtilities.SafeGetBaseType(introducedType)
+            let visited = HashSet[(Module, int32)]()
+            if !ClrTypeUtilities.IsUnfinishedEmitType(introducedDef) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
+                introducedDef
+            ) {
+                visited.Add((introducedDef.Module, introducedDef.MetadataToken))
+            }
+            var walk = ClrTypeUtilities.SafeGetBaseType(introducedDef)
             while walk != nil {
-                if ClrTypeUtilities.AreSame(walk, originType) {
+                let walkDef = NormalizeGenericTypeDefinition(walk)
+                if !ClrTypeUtilities.IsUnfinishedEmitType(walkDef) && !ClrTypeUtilities.IsTypeBuilderInstantiation(
+                    walkDef
+                ) &&
+                    !visited.Add((walkDef.Module, walkDef.MetadataToken)) {
+                    break
+                }
+                if ClrTypeUtilities.AreSame(walkDef, originDef) {
                     return true
                 }
-                walk = ClrTypeUtilities.SafeGetBaseType(walk)
+                walk = ClrTypeUtilities.SafeGetBaseType(walkDef)
             }
             return false
+        }
+
+        private func NormalizeGenericTypeDefinition(type Type) Type ->
+        if type.IsGenericType && !type.IsGenericTypeDefinition {
+            type.GetGenericTypeDefinition()
+        } else {
+            type
         }
 
         internal func IsOverrideIntroducedBelowOrigin(

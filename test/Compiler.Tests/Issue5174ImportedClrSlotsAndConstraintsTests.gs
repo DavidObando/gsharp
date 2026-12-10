@@ -381,6 +381,83 @@ public class CollisionRunner {
     }
 
     @Fact
+    func Issue5174_Driver_ClosedGenericInterfaceRelisting_ReimplementsHiddenBaseMember() {
+        using let fixture = CSharpFixture(RelistFixtureSource, assemblyName: "Relist5174")
+        let references = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
+        let source = `import Relist5174
+
+public class RelistDerived : RelistMid[int32], IRelist { }
+
+public class RelistRunner {
+    shared {
+        public func Run() string {
+            let d = RelistDerived()
+            let iface IRelist = d
+            return "${d.Read()}|${iface.Read()}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "RelistConsumer.gs", source, references)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, references)
+        let output = InvokeStaticString(
+            result.AssemblyPath,
+            "Default.RelistRunner",
+            "Run",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Equal("mid|mid", output)
+    }
+
+    @Fact
+    func Issue5174_Driver_ClosedGenericAbstractOverloadCollision_HonorsExactBaseSlotInBothOrderings() {
+        using let fixture = CSharpFixture(AbstractCollisionFixtureSource, assemblyName: "AbstractCollision5174")
+        let references = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
+
+        // Ordering A: Base<T> declares concrete M(T) then abstract M(string); Mid<T> overrides M(T).
+        // With a nullable-annotated type argument (string?), OpenDefinition is preserved so
+        // SlotSignaturesMatch would collide on abstract M(string) if baseSlot identity is not authoritative.
+        // Abstract M(string) remains unimplemented, so Incomplete : AbstractSecondMid[string?] must fail with GS0387.
+        let orderingASource = `import AbstractCollision5174
+
+public class Incomplete : AbstractSecondMid[string?] { }
+`
+        let orderingA = CompileSource(scratchDir, "AbstractCollisionA.gs", orderingASource, references)
+        Assert.True(orderingA.ExitCode != 0, orderingA.Output)
+        Assert.Contains("GS0387", orderingA.Output, StringComparison.Ordinal)
+        Assert.False(File.Exists(orderingA.AssemblyPath), orderingA.Output)
+
+        // Ordering B: Base<T> declares abstract M(T) then concrete M(string); Mid<T> overrides M(T).
+        // No abstract slots remain, so Complete : AbstractFirstMid[string?] must compile, verify, and run.
+        let orderingBSource = `import AbstractCollision5174
+
+public class Complete : AbstractFirstMid[string?] { }
+
+public class AbstractCollisionRunner {
+    shared {
+        public func Run() string {
+            let c = Complete()
+            return "${AbstractCollisionHelper.CallT[string?](c, "ok")}|${AbstractCollisionHelper.CallString(c, "ok")}"
+        }
+    }
+}
+`
+        let orderingB = CompileSource(scratchDir, "AbstractCollisionB.gs", orderingBSource, references)
+        Assert.True(orderingB.ExitCode == 0, orderingB.Output)
+        Assert.True(File.Exists(orderingB.AssemblyPath), orderingB.Output)
+        IlVerifier.Verify(orderingB.AssemblyPath, references)
+        let output = InvokeStaticString(
+            orderingB.AssemblyPath,
+            "Default.AbstractCollisionRunner",
+            "Run",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Equal("mid-T|base-str", output)
+    }
+
+    @Fact
     func Issue5176_Driver_UnreadableTypeBoundConstraint_FailsClosedWithoutInvalidIL() {
         using let dependency = CSharpFixture(Constraint5176DependencySource, assemblyName: "Constraint5176.B")
         using let library = CSharpFixture(
@@ -781,6 +858,55 @@ namespace Identity5175
     public unsafe class FnPtrDerived : FnPtrBase
     {
         public override void M<U>(delegate*<U, void> f) { }
+    }
+}`
+
+        private const RelistFixtureSource string = `namespace Relist5174
+{
+    public interface IRelist
+    {
+        string Read();
+    }
+
+    public class RelistBase<T> : IRelist
+    {
+        public virtual string Read() => "base";
+    }
+
+    public class RelistMid<T> : RelistBase<T>
+    {
+        public new string Read() => "mid";
+    }
+}`
+
+        private const AbstractCollisionFixtureSource string = `namespace AbstractCollision5174
+{
+    public abstract class AbstractSecondBase<T>
+    {
+        public virtual string M(T x) => "base-T";
+        public abstract string M(string x);
+    }
+
+    public abstract class AbstractSecondMid<T> : AbstractSecondBase<T>
+    {
+        public override string M(T x) => "mid-T";
+    }
+
+    public abstract class AbstractFirstBase<T>
+    {
+        public abstract string M(T x);
+        public virtual string M(string x) => "base-str";
+    }
+
+    public abstract class AbstractFirstMid<T> : AbstractFirstBase<T>
+    {
+        public override string M(T x) => "mid-T";
+    }
+
+    public static class AbstractCollisionHelper
+    {
+        public static string CallT<T>(AbstractFirstBase<T> b, T x) => b.M(x);
+        public static string CallString(AbstractFirstBase<string> b, string x) => b.M(x);
     }
 }`
 
