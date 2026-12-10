@@ -1452,6 +1452,13 @@ partial class Binder {
             syntaxTrees ImmutableArray[SyntaxTree]
         ) bool {
             if globalScope != nil && !syntaxTrees.IsDefault && globalScope.EntryPoint is {Declaration: nil} {
+                if !globalScope.GlobalStatementTrees.IsDefaultOrEmpty {
+                    for boundTree in globalScope.GlobalStatementTrees {
+                        if !ContainsSyntaxTreeRef(syntaxTrees, boundTree) {
+                            return true
+                        }
+                    }
+                }
                 for stmt in globalScope.Statements {
                     if stmt.Syntax is {} stmtSyntax &&
                         stmtSyntax.SyntaxTree is {} stmtTree &&
@@ -1463,34 +1470,6 @@ partial class Binder {
                     if stmt.Syntax is {} stmtSyntax &&
                         stmtSyntax.SyntaxTree is {} stmtTree &&
                         !ContainsSyntaxTreeRef(syntaxTrees, stmtTree) {
-                        return true
-                    }
-                }
-                for tree in syntaxTrees {
-                    let scan = SyntaxTreeDeclarationScan.Get(tree)
-                    if !scan.HasTopLevelStatements {
-                        continue
-                    }
-                    var hasActiveGlobal = false
-                    for member in tree.Root.Members {
-                        if member is GlobalStatementSyntax && globalScope.ConditionalCompilation?.IsActive(
-                            member
-                        ) != false {
-                            hasActiveGlobal = true
-                            break
-                        }
-                    }
-                    if !hasActiveGlobal {
-                        continue
-                    }
-                    var matchedInScope = false
-                    for stmt in globalScope.Statements {
-                        if stmt.Syntax is {} stmtSyntax && object.ReferenceEquals(stmtSyntax.SyntaxTree, tree) {
-                            matchedInScope = true
-                            break
-                        }
-                    }
-                    if !matchedInScope {
                         return true
                     }
                 }

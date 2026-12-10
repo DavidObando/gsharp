@@ -1003,6 +1003,125 @@ let check = func (ref s string?, b Box) int32 {
         Assert.Equal(DescribeDiagnostics(ctorFreshDiags), DescribeDiagnostics(ctorFork.GetDiagnostics()))
     }
 
+    /// Review guard (PR #6456 thread PRRT_kwDOCzQNb87CGuMQ): `BindPendingFieldInitializers()` can warm
+    /// the shared call-effect caches (`Wrapper -> Leaf`) before top-level statements bind. Clearing the
+    /// summary caches before recording `TopLevelCallEffects` ensures editing `Leaf` invalidates reuse.
+    @Fact
+    func FieldInitializerWarmedCallEffectCache_TransitiveCalleeEdit_InvalidatesTopLevelReuse() {
+        const baseSource = `package WarmedCache6178
+
+class Box {
+    var Item string? = nil
+}
+
+func Leaf(b Box) {
+    let x = 1
+}
+
+func Wrapper(b Box) {
+    Leaf(b)
+}
+
+class Warmer {
+    var Run (ref string?, Box) -> int32 = func (ref s string?, b Box) int32 {
+        if s != nil {
+            Wrapper(b)
+            return s.Length
+        }
+        return 0
+    }
+}
+
+let topCheck = func (ref s string?, b Box) int32 {
+    if s != nil {
+        Wrapper(b)
+        return s.Length
+    }
+    return 0
+}
+`
+        let editedSource = baseSource.Replace("    let x = 1", "    b.Item = nil")
+        let baseTree = SyntaxTree.Parse(SourceText.From(baseSource, "warmed.gs"))
+        let editedTree = SyntaxTree.Parse(SourceText.From(editedSource, "warmed.gs"))
+
+        let baseComp = Compilation(baseTree){IncrementalBodyReuse = true}
+        Assert.Empty(baseComp.GetDiagnostics())
+
+        let fork = baseComp.Fork(baseTree, editedTree)
+        let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.FullRebind, report.Kind)
+        Assert.Equal(IncrementalReuseMissReason.SuspensionOrCrossBodyEffectChanged, report.MissReason)
+
+        let freshDiags = Compilation(editedTree).GetDiagnostics()
+        Assert.Equal(2, freshDiags.Count((d Diagnostic) -> d.Id == "GS0158"))
+        Assert.Equal(DescribeDiagnostics(freshDiags), DescribeDiagnostics(fork.GetDiagnostics()))
+    }
+
+    /// Review guard (PR #6456 thread PRRT_kwDOCzQNb87CGuMm): a fresh script whose only top-level statement
+    /// is `defer Cleanup()` lowers to a synthesized `BoundTryStatement(nil, ...)`. Provenance tracking via
+    /// `BoundGlobalScope.GlobalStatementTrees` ensures fresh emit is never flagged stale (no recursion)
+    /// while forked emit still detects stale top-level trees and matches fresh PE/Portable PDB output.
+    @Fact
+    func DeferOnlyScript_FreshAndForkedEmit_NeverRecursesAndMatchesFreshEmit() {
+        const baseSource = `package DeferScript6178
+
+func Cleanup() {
+    let x = 1
+}
+
+defer Cleanup()
+`
+        let editedSource = baseSource.Replace("    let x = 1", "    let a = 1\n    let b = a + 2")
+        let baseTree = SyntaxTree.Parse(SourceText.From(baseSource, "defer-script.gs"))
+        let editedTree = SyntaxTree.Parse(SourceText.From(editedSource, "defer-script.gs"))
+
+        let freshBase = Compilation(baseTree){
+            AssemblyName = "DeferScript6178",
+            IncrementalBodyReuse = true,
+            DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
+        }
+        Assert.Empty(freshBase.GetDiagnostics())
+        Assert.False(
+            Binder.HasStaleTreeBodiesForEmit(
+                freshBase.PublishedGlobalScope,
+                freshBase.PublishedBoundProgram!!,
+                freshBase.SyntaxTrees
+            )
+        )
+        let basePdbBefore = DescribePortablePdb(EmitPdbBytes(freshBase, "DeferScript6178"))
+        let basePeBefore = EmitNonDebugPeBytes(freshBase, "DeferScript6178")
+        Assert.True(basePeBefore.Length > 0)
+
+        let fork = freshBase.Fork(baseTree, editedTree)
+        fork.DebugInformation = DebugInformationOptions(){
+            Format = DebugInformationFormat.Portable,
+            Deterministic = true
+        }
+        Assert.Empty(fork.GetDiagnostics())
+        let report = Assert.IsType[IncrementalReuseReport](fork.IncrementalReuse)
+        Assert.Equal(IncrementalReuseKind.BodyOnlyReuse, report.Kind)
+        Assert.Equal(1, report.ReboundBodyCount)
+        using let forkOverlay = fork.EnterSymbolOverlay()
+        Assert.True(
+            Binder.HasStaleTreeBodiesForEmit(fork.PublishedGlobalScope, fork.PublishedBoundProgram!!, fork.SyntaxTrees)
+        )
+        forkOverlay.Dispose()
+
+        let freshEdited = Compilation(editedTree){
+            AssemblyName = "DeferScript6178",
+            DebugInformation = DebugInformationOptions(){Format = DebugInformationFormat.Portable, Deterministic = true}
+        }
+        Assert.Equal(
+            DescribePortablePdb(EmitPdbBytes(freshEdited, "DeferScript6178")),
+            DescribePortablePdb(EmitPdbBytes(fork, "DeferScript6178"))
+        )
+        Assert.NotEqual(basePdbBefore, DescribePortablePdb(EmitPdbBytes(fork, "DeferScript6178")))
+        Assert.Equal(
+            EmitNonDebugPeBytes(freshEdited, "DeferScript6178").Length,
+            EmitNonDebugPeBytes(fork, "DeferScript6178").Length
+        )
+    }
+
     shared {
         private func DescribePrefix(result PrefixBindResult) string {
             let diagnostics = string.Join(

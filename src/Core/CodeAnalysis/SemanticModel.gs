@@ -1792,6 +1792,14 @@ partial class SemanticModel {
             if !hasActiveGlobal {
                 return false
             }
+            if !globalScope.GlobalStatementTrees.IsDefaultOrEmpty {
+                for boundTree in globalScope.GlobalStatementTrees {
+                    if object.ReferenceEquals(boundTree, tree) {
+                        return false
+                    }
+                }
+                return true
+            }
             for stmt in program.Statement.Statements {
                 if stmt.Syntax is {} stmtSyntax && object.ReferenceEquals(stmtSyntax.SyntaxTree, tree) {
                     return false

@@ -8219,6 +8219,16 @@ partial class Binder {
             }
             let statements = ImmutableArray.CreateBuilder[BoundStatement]()
             var topLevelCallEffects CallEffectDependencySnapshot? = nil
+            let globalStatementTreesBuilder = ImmutableArray.CreateBuilder[SyntaxTree]()
+            if globalStatements.Length > 0 {
+                let seenGlobalTrees = HashSet[SyntaxTree](ReferenceEqualityComparer.Instance)
+                for gs in globalStatements {
+                    if seenGlobalTrees.Add(gs.SyntaxTree) {
+                        globalStatementTreesBuilder.Add(gs.SyntaxTree)
+                    }
+                }
+            }
+            let globalStatementTrees = globalStatementTreesBuilder.ToImmutable()
             if synthesizedEntryPoint != nil {
                 // Bind TLS through a function-scoped Binder. Its RootScope's
                 // parent is `binder.scope`, so all globally-declared imports /
@@ -8227,6 +8237,10 @@ partial class Binder {
                 let tlsBinder = Binder(binder.$scope, synthesizedEntryPoint)
                 tlsBinder.binderCtx.IsLibrary = isLibrary
                 let tlsServices = binder.$scope.GetBindingServices()
+                // Clear summaries warmed by BindPendingFieldInitializers so transitive callees
+                // (e.g. Wrapper -> Leaf) are traversed and recorded in TopLevelCallEffects (#6178).
+                tlsServices.ClearCallEffectSummaries()
+                tlsServices.CachedBoundCallEffectSummaries.Clear()
                 let prevRecorder = tlsServices.CallEffectQueryRecorder
                 let prevConsumer = tlsServices.CurrentCallEffectConsumer
                 let tlsCallEffectRecorder = CallEffectQueryRecorder()
@@ -8447,6 +8461,7 @@ partial class Binder {
             result.RefDelegateCache = binder.$scope.GetSynthesizedRefDelegateCache()
             result.AnonymousTypeCache = binder.$scope.GetAnonymousTypeCache()
             result.TopLevelCallEffects = topLevelCallEffects
+            result.GlobalStatementTrees = globalStatementTrees
             // Issue #1929/#1953: collect producer-declared friend assemblies
             // (`@assembly:InternalsVisibleTo("...")`) so the emitter can write
             // real InternalsVisibleToAttribute rows. Diagnostics for malformed
@@ -8493,7 +8508,8 @@ partial class Binder {
                     StructuralAdapters = result.StructuralAdapters,
                     RefDelegateCache = result.RefDelegateCache,
                     AnonymousTypeCache = result.AnonymousTypeCache,
-                    TopLevelCallEffects = result.TopLevelCallEffects
+                    TopLevelCallEffects = result.TopLevelCallEffects,
+                    GlobalStatementTrees = result.GlobalStatementTrees
                 }
             }
             AttachPriorCellImports(binder.$scope, result)
