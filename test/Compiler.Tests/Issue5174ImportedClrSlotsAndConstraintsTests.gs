@@ -14,6 +14,7 @@ import GSharp.Core.Tests
 import Microsoft.CodeAnalysis
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 import System.IO
 import System.Linq
 import System.Reflection
@@ -1225,6 +1226,148 @@ public class LastMatchRunner {
             []string{fixturePath}
         )
         Assert.Equal("base-T|mid-override|mid-override", output)
+    }
+
+    @Fact
+    func Issue5174_Driver_MethodImplTargetingInheritedMemberRef_ResolvesThroughBaseWithSubstitutions() {
+        let fixturePath = BuildInheritedMethodImplTargetFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+
+        using let mlc = MetadataLoadContext(
+            PathAssemblyResolver(references),
+            coreAssemblyName: "System.Private.CoreLib"
+        )
+        let asm = mlc.LoadFromAssemblyPath(fixturePath)
+        const flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        let plainRoot = asm.GetType("InheritedTarget5174.PlainRoot", true)!!
+        let plainRootM = plainRoot.GetMethod("M", flags)!!
+        let plainLeaf = asm.GetType("InheritedTarget5174.PlainLeaf", true)!!
+        let genRoot = asm.GetType("InheritedTarget5174.GenRoot`1", true)!!
+        let genRootM = genRoot.GetMethod("M", flags)!!
+        let genLeaf = asm.GetType("InheritedTarget5174.GenLeaf`1", true)!!
+
+        var plainHasRows = false
+        var plainUnresolved = true
+        var plainRows = default(ImmutableArray[ClrSignatureMetadata.ResolvedMethodImplRow])
+        var genHasRows = false
+        var genUnresolved = true
+        var genRows = default(ImmutableArray[ClrSignatureMetadata.ResolvedMethodImplRow])
+        let thrown = CountFirstChanceExceptions(
+            func () {
+                plainHasRows = ClrSignatureMetadata.TryGetMethodImplRows(plainLeaf, out plainRows, out plainUnresolved)
+                genHasRows = ClrSignatureMetadata.TryGetMethodImplRows(genLeaf, out genRows, out genUnresolved)
+            }
+        )
+        Assert.Empty(thrown)
+        Assert.True(plainHasRows)
+        Assert.False(plainUnresolved)
+        Assert.Single(plainRows)
+        Assert.Equal(plainRootM.MetadataToken, plainRows[0].Target.MetadataToken)
+        Assert.True(genHasRows)
+        Assert.False(genUnresolved)
+        Assert.Single(genRows)
+        Assert.Equal(genRootM.MetadataToken, genRows[0].Target.MetadataToken)
+
+        let source = `import InheritedTarget5174
+import System.Collections.Generic
+
+public class PlainSub : PlainLeaf { }
+public class GenSub : GenLeaf[int32] { }
+
+public class InheritedTargetRunner {
+    shared {
+        public func Run() string {
+            let p PlainRoot = PlainSub()
+            let g = GenSub()
+            return "${p.M()}|${g.M(List[int32]())}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "InheritedTargetConsumer.gs", source, references)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, references)
+        let output = InvokeStaticString(
+            result.AssemblyPath,
+            "Default.InheritedTargetRunner",
+            "Run",
+            []string{fixturePath}
+        )
+        Assert.Equal("plain-via-mid|gen-via-mid", output)
+    }
+
+    @Fact
+    func Issue5174_Driver_PrivateVirtualNewSlotInIntermediateBase_InterceptsReuseSlotOverride() {
+        let fixturePath = BuildPrivateVirtualNewSlotFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+
+        using let mlc = MetadataLoadContext(
+            PathAssemblyResolver(references),
+            coreAssemblyName: "System.Private.CoreLib"
+        )
+        let asm = mlc.LoadFromAssemblyPath(fixturePath)
+        const flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        let absRootM = asm.GetType("PrivateVirtual5174.AbsRoot", true)!!.GetMethod("M", flags)!!
+        let absMidM = asm.GetType("PrivateVirtual5174.AbsMid", true)!!.GetMethod("M", flags)!!
+        let absLeafM = asm.GetType("PrivateVirtual5174.AbsLeaf", true)!!.GetMethod("M", flags)!!
+        let concRootM = asm.GetType("PrivateVirtual5174.ConcRoot", true)!!.GetMethod("M", flags)!!
+        let concMidM = asm.GetType("PrivateVirtual5174.ConcMid", true)!!.GetMethod("M", flags)!!
+        let concLeafM = asm.GetType("PrivateVirtual5174.ConcLeaf", true)!!.GetMethod("M", flags)!!
+
+        var absMatchesMid = false
+        var absMatchesRoot = false
+        var concMatchesMid = false
+        var concMatchesRoot = false
+        let thrown = CountFirstChanceExceptions(
+            func () {
+                absMatchesMid = ExpressionBinder.SameClrMethodSlot(absLeafM, absMidM)
+                absMatchesRoot = ExpressionBinder.SameClrMethodSlot(absLeafM, absRootM)
+                concMatchesMid = ExpressionBinder.SameClrMethodSlot(concLeafM, concMidM)
+                concMatchesRoot = ExpressionBinder.SameClrMethodSlot(concLeafM, concRootM)
+            }
+        )
+        Assert.Empty(thrown)
+        Assert.True(absMatchesMid)
+        Assert.False(absMatchesRoot)
+        Assert.True(concMatchesMid)
+        Assert.False(concMatchesRoot)
+
+        // AbsLeaf.M binds to AbsMid's private virtual newslot M, leaving AbsRoot.M unimplemented.
+        let incompleteSource = `import PrivateVirtual5174
+
+public class Incomplete : AbsLeaf { }
+`
+        let incomplete = CompileSource(scratchDir, "PrivateVirtualIncomplete.gs", incompleteSource, references)
+        Assert.True(incomplete.ExitCode != 0, incomplete.Output)
+        Assert.Contains("GS0387", incomplete.Output, StringComparison.Ordinal)
+        Assert.Contains("PrivateVirtualIncomplete.gs(3,14,", incomplete.Output, StringComparison.Ordinal)
+        Assert.False(File.Exists(incomplete.AssemblyPath), incomplete.Output)
+
+        // Concrete counterpart confirms CoreCLR dispatches ConcRoot.M to root and ConcMid.M to leaf.
+        let dispatchSource = `import PrivateVirtual5174
+
+public class PrivateVirtualRunner {
+    shared {
+        public func Run() string {
+            let leaf = ConcLeaf()
+            let root ConcRoot = leaf
+            return "${root.M()}|${ConcMid.CallMid(leaf)}|${leaf.M()}"
+        }
+    }
+}
+`
+        let dispatch = CompileSource(scratchDir, "PrivateVirtualDispatch.gs", dispatchSource, references)
+        Assert.True(dispatch.ExitCode == 0, dispatch.Output)
+        Assert.True(File.Exists(dispatch.AssemblyPath), dispatch.Output)
+        IlVerifier.Verify(dispatch.AssemblyPath, references)
+        let output = InvokeStaticString(
+            dispatch.AssemblyPath,
+            "Default.PrivateVirtualRunner",
+            "Run",
+            []string{fixturePath}
+        )
+        Assert.Equal("root-public|leaf-reuse|leaf-reuse", output)
     }
 
     @Fact
@@ -3656,6 +3799,493 @@ namespace CovariantGenRet5174
             caller.CreateType()
 
             let path = Path.Combine(directory, "LastMatch5174.dll")
+            ab.Save(path)
+            return path
+        }
+
+        private func BuildInheritedMethodImplTargetFixture(directory string) string {
+            let metadata = MetadataBuilder()
+            let ilBuilder = BlobBuilder()
+            let methodBodies = MethodBodyStreamEncoder(ilBuilder)
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("InheritedTarget5174.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("InheritedTarget5174"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let collections = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Collections"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let listRef = metadata.AddTypeReference(
+                collections,
+                metadata.GetOrAddString("System.Collections.Generic"),
+                metadata.GetOrAddString("List`1")
+            )
+
+            let voidNoArgsSig = BlobBuilder()
+            BlobEncoder(voidNoArgsSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (_ ParametersEncoder) -> { }
+            )
+            let voidNoArgsBlob = metadata.GetOrAddBlob(voidNoArgsSig)
+            let objectCtorRef = metadata.AddMemberReference(objectRef, metadata.GetOrAddString(".ctor"), voidNoArgsBlob)
+
+            let stringNoArgsSig = BlobBuilder()
+            BlobEncoder(stringNoArgsSig).MethodSignature(isInstanceMethod: true).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Type().String(),
+                (_ ParametersEncoder) -> { }
+            )
+            let stringNoArgsBlob = metadata.GetOrAddBlob(stringNoArgsSig)
+
+            let rootGenMSig = BlobBuilder()
+            BlobEncoder(rootGenMSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().String(),
+                (p ParametersEncoder) -> p.AddParameter().Type().GenericTypeParameter(0)
+            )
+            let rootGenMBlob = metadata.GetOrAddBlob(rootGenMSig)
+
+            let midGenMSig = BlobBuilder()
+            BlobEncoder(midGenMSig).MethodSignature(isInstanceMethod: true).Parameters(
+                1,
+                (r ReturnTypeEncoder) -> r.Type().String(),
+                func (p ParametersEncoder) {
+                    let listInst = p.AddParameter().Type().GenericInstantiation(listRef, 1, isValueType: false)
+                    listInst.AddArgument().GenericTypeParameter(0)
+                }
+            )
+            let midGenMBlob = metadata.GetOrAddBlob(midGenMSig)
+
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+
+            // Non-generic hierarchy: PlainRoot (methods 1..2), PlainMid (3), PlainLeaf (4..5).
+            let plainRootDef = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                metadata.GetOrAddString("InheritedTarget5174"),
+                metadata.GetOrAddString("PlainRoot"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let plainMidDef = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                metadata.GetOrAddString("InheritedTarget5174"),
+                metadata.GetOrAddString("PlainMid"),
+                plainRootDef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(3)
+            )
+            let plainLeafDef = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                metadata.GetOrAddString("InheritedTarget5174"),
+                metadata.GetOrAddString("PlainLeaf"),
+                plainMidDef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(4)
+            )
+
+            // Generic hierarchy: GenRoot`1 (methods 6..7), GenMid`1 : GenRoot`1<List<!0>> (8), GenLeaf`1 : GenMid`1<!0> (9..10).
+            let genRootDef = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                metadata.GetOrAddString("InheritedTarget5174"),
+                metadata.GetOrAddString("GenRoot`1"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(6)
+            )
+            metadata.AddGenericParameter(genRootDef, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+
+            let genRootOfListSig = BlobBuilder()
+            let genRootInst = BlobEncoder(genRootOfListSig).TypeSpecificationSignature().GenericInstantiation(
+                genRootDef,
+                1,
+                isValueType: false
+            )
+            let listOfUSig = genRootInst.AddArgument().GenericInstantiation(listRef, 1, isValueType: false)
+            listOfUSig.AddArgument().GenericTypeParameter(0)
+            let genRootOfListSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(genRootOfListSig))
+
+            let genMidDef = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                metadata.GetOrAddString("InheritedTarget5174"),
+                metadata.GetOrAddString("GenMid`1"),
+                genRootOfListSpec,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(8)
+            )
+            metadata.AddGenericParameter(genMidDef, GenericParameterAttributes.None, metadata.GetOrAddString("U"), 0)
+
+            let genMidOfVSig = BlobBuilder()
+            let genMidInst = BlobEncoder(genMidOfVSig).TypeSpecificationSignature().GenericInstantiation(
+                genMidDef,
+                1,
+                isValueType: false
+            )
+            genMidInst.AddArgument().GenericTypeParameter(0)
+            let genMidOfVSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(genMidOfVSig))
+
+            let genLeafDef = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                metadata.GetOrAddString("InheritedTarget5174"),
+                metadata.GetOrAddString("GenLeaf`1"),
+                genMidOfVSpec,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(9)
+            )
+            metadata.AddGenericParameter(genLeafDef, GenericParameterAttributes.None, metadata.GetOrAddString("V"), 0)
+
+            let plainMidTargetRef = metadata.AddMemberReference(
+                plainMidDef,
+                metadata.GetOrAddString("M"),
+                stringNoArgsBlob
+            )
+            let genRootOfListCtorRef = metadata.AddMemberReference(
+                genRootOfListSpec,
+                metadata.GetOrAddString(".ctor"),
+                voidNoArgsBlob
+            )
+            let genMidOfVCtorRef = metadata.AddMemberReference(
+                genMidOfVSpec,
+                metadata.GetOrAddString(".ctor"),
+                voidNoArgsBlob
+            )
+            let genMidTargetRef = metadata.AddMemberReference(genMidOfVSpec, metadata.GetOrAddString("M"), midGenMBlob)
+
+            // Methods 1..2: PlainRoot..ctor, PlainRoot.M
+            let plainRootCtorIl = InstructionEncoder(BlobBuilder())
+            plainRootCtorIl.LoadArgument(0)
+            plainRootCtorIl.Call(objectCtorRef)
+            plainRootCtorIl.OpCode(ILOpCode.Ret)
+            let plainRootCtorDef = metadata.AddMethodDefinition(
+                MethodAttributes.Family | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString(".ctor"),
+                voidNoArgsBlob,
+                methodBodies.AddMethodBody(plainRootCtorIl),
+                MetadataTokens.ParameterHandle(1)
+            )
+            metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("M"),
+                stringNoArgsBlob,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            // Method 3: PlainMid..ctor (inherits PlainRoot.M unchanged)
+            let plainMidCtorIl = InstructionEncoder(BlobBuilder())
+            plainMidCtorIl.LoadArgument(0)
+            plainMidCtorIl.Call(plainRootCtorDef)
+            plainMidCtorIl.OpCode(ILOpCode.Ret)
+            let plainMidCtorDef = metadata.AddMethodDefinition(
+                MethodAttributes.Family | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString(".ctor"),
+                voidNoArgsBlob,
+                methodBodies.AddMethodBody(plainMidCtorIl),
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            // Methods 4..5: PlainLeaf..ctor, PlainLeaf.Impl (.override PlainMid::M)
+            let plainLeafCtorIl = InstructionEncoder(BlobBuilder())
+            plainLeafCtorIl.LoadArgument(0)
+            plainLeafCtorIl.Call(plainMidCtorDef)
+            plainLeafCtorIl.OpCode(ILOpCode.Ret)
+            metadata.AddMethodDefinition(
+                MethodAttributes.Family | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString(".ctor"),
+                voidNoArgsBlob,
+                methodBodies.AddMethodBody(plainLeafCtorIl),
+                MetadataTokens.ParameterHandle(1)
+            )
+            let plainImplIl = InstructionEncoder(BlobBuilder())
+            plainImplIl.LoadString(metadata.GetOrAddUserString("plain-via-mid"))
+            plainImplIl.OpCode(ILOpCode.Ret)
+            let plainImplDef = metadata.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("Impl"),
+                stringNoArgsBlob,
+                methodBodies.AddMethodBody(plainImplIl),
+                MetadataTokens.ParameterHandle(1)
+            )
+            metadata.AddMethodImplementation(plainLeafDef, plainImplDef, plainMidTargetRef)
+
+            // Methods 6..7: GenRoot`1..ctor, GenRoot`1.M(T)
+            let genRootCtorIl = InstructionEncoder(BlobBuilder())
+            genRootCtorIl.LoadArgument(0)
+            genRootCtorIl.Call(objectCtorRef)
+            genRootCtorIl.OpCode(ILOpCode.Ret)
+            metadata.AddMethodDefinition(
+                MethodAttributes.Family | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString(".ctor"),
+                voidNoArgsBlob,
+                methodBodies.AddMethodBody(genRootCtorIl),
+                MetadataTokens.ParameterHandle(1)
+            )
+            metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("M"),
+                rootGenMBlob,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            // Method 8: GenMid`1..ctor (inherits GenRoot`1<List<U>>.M unchanged)
+            let genMidCtorIl = InstructionEncoder(BlobBuilder())
+            genMidCtorIl.LoadArgument(0)
+            genMidCtorIl.Call(genRootOfListCtorRef)
+            genMidCtorIl.OpCode(ILOpCode.Ret)
+            metadata.AddMethodDefinition(
+                MethodAttributes.Family | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString(".ctor"),
+                voidNoArgsBlob,
+                methodBodies.AddMethodBody(genMidCtorIl),
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            // Methods 9..10: GenLeaf`1..ctor, GenLeaf`1.Impl(List<V>) (.override GenMid`1<V>::M(List<!0>))
+            let genLeafCtorIl = InstructionEncoder(BlobBuilder())
+            genLeafCtorIl.LoadArgument(0)
+            genLeafCtorIl.Call(genMidOfVCtorRef)
+            genLeafCtorIl.OpCode(ILOpCode.Ret)
+            metadata.AddMethodDefinition(
+                MethodAttributes.Family | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString(".ctor"),
+                voidNoArgsBlob,
+                methodBodies.AddMethodBody(genLeafCtorIl),
+                MetadataTokens.ParameterHandle(1)
+            )
+            let genImplIl = InstructionEncoder(BlobBuilder())
+            genImplIl.LoadString(metadata.GetOrAddUserString("gen-via-mid"))
+            genImplIl.OpCode(ILOpCode.Ret)
+            let genImplDef = metadata.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("Impl"),
+                midGenMBlob,
+                methodBodies.AddMethodBody(genImplIl),
+                MetadataTokens.ParameterHandle(1)
+            )
+            metadata.AddMethodImplementation(genLeafDef, genImplDef, genMidTargetRef)
+
+            let peBuilder = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                ilBuilder
+            )
+            let peBlob = BlobBuilder()
+            peBuilder.Serialize(peBlob)
+            let path = Path.Combine(directory, "InheritedTarget5174.dll")
+            File.WriteAllBytes(path, peBlob.ToArray())
+            return path
+        }
+
+        private func BuildPrivateVirtualNewSlotFixture(directory string) string {
+            let coreAssembly = typeof(object).Assembly
+            let asmName = AssemblyName("PrivateVirtual5174"){Version = Version(1, 0, 0, 0)}
+            let ab = PersistedAssemblyBuilder(asmName, coreAssembly)
+            let mb = ab.DefineDynamicModule("PrivateVirtual5174")
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+
+            // Abstract hierarchy: AbsRoot.M (abstract), AbsMid.M (private virtual newslot, no CheckAccessOnOverride),
+            // AbsLeaf.M (public virtual reuse-slot).
+            let absRoot = mb.DefineType(
+                "PrivateVirtual5174.AbsRoot",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class
+            )
+            let absRootCtor = absRoot.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let absRootCtorIl = absRootCtor.GetILGenerator()
+            absRootCtorIl.Emit(OpCodes.Ldarg_0)
+            absRootCtorIl.Emit(OpCodes.Call, objectCtor)
+            absRootCtorIl.Emit(OpCodes.Ret)
+            absRoot.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let createdAbsRoot = absRoot.CreateType()
+
+            let absMid = mb.DefineType(
+                "PrivateVirtual5174.AbsMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdAbsRoot
+            )
+            let absMidCtor = absMid.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let absMidCtorIl = absMidCtor.GetILGenerator()
+            absMidCtorIl.Emit(OpCodes.Ldarg_0)
+            absMidCtorIl.Emit(OpCodes.Call, absRootCtor)
+            absMidCtorIl.Emit(OpCodes.Ret)
+            let absMidM = absMid.DefineMethod(
+                "M",
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let absMidMIl = absMidM.GetILGenerator()
+            absMidMIl.Emit(OpCodes.Ldstr, "mid-private")
+            absMidMIl.Emit(OpCodes.Ret)
+            let createdAbsMid = absMid.CreateType()
+
+            let absLeaf = mb.DefineType(
+                "PrivateVirtual5174.AbsLeaf",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdAbsMid
+            )
+            let absLeafCtor = absLeaf.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let absLeafCtorIl = absLeafCtor.GetILGenerator()
+            absLeafCtorIl.Emit(OpCodes.Ldarg_0)
+            absLeafCtorIl.Emit(OpCodes.Call, absMidCtor)
+            absLeafCtorIl.Emit(OpCodes.Ret)
+            let absLeafM = absLeaf.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let absLeafMIl = absLeafM.GetILGenerator()
+            absLeafMIl.Emit(OpCodes.Ldstr, "leaf-reuse")
+            absLeafMIl.Emit(OpCodes.Ret)
+            absLeaf.CreateType()
+
+            // Concrete counterpart for CoreCLR runtime dispatch proof.
+            let concRoot = mb.DefineType("PrivateVirtual5174.ConcRoot", TypeAttributes.Public | TypeAttributes.Class)
+            let concRootCtor = concRoot.DefineConstructor(
+                MethodAttributes.Public,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let concRootCtorIl = concRootCtor.GetILGenerator()
+            concRootCtorIl.Emit(OpCodes.Ldarg_0)
+            concRootCtorIl.Emit(OpCodes.Call, objectCtor)
+            concRootCtorIl.Emit(OpCodes.Ret)
+            let concRootM = concRoot.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let concRootMIl = concRootM.GetILGenerator()
+            concRootMIl.Emit(OpCodes.Ldstr, "root-public")
+            concRootMIl.Emit(OpCodes.Ret)
+            let createdConcRoot = concRoot.CreateType()
+
+            let concMid = mb.DefineType(
+                "PrivateVirtual5174.ConcMid",
+                TypeAttributes.Public | TypeAttributes.Class,
+                createdConcRoot
+            )
+            let concMidCtor = concMid.DefineConstructor(
+                MethodAttributes.Public,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let concMidCtorIl = concMidCtor.GetILGenerator()
+            concMidCtorIl.Emit(OpCodes.Ldarg_0)
+            concMidCtorIl.Emit(OpCodes.Call, concRootCtor)
+            concMidCtorIl.Emit(OpCodes.Ret)
+            let concMidM = concMid.DefineMethod(
+                "M",
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let concMidMIl = concMidM.GetILGenerator()
+            concMidMIl.Emit(OpCodes.Ldstr, "mid-private")
+            concMidMIl.Emit(OpCodes.Ret)
+            let callMid = concMid.DefineMethod(
+                "CallMid",
+                MethodAttributes.Public | MethodAttributes.Static,
+                typeof(string),
+                []Type{concMid}
+            )
+            let callMidIl = callMid.GetILGenerator()
+            callMidIl.Emit(OpCodes.Ldarg_0)
+            callMidIl.Emit(OpCodes.Callvirt, concMidM)
+            callMidIl.Emit(OpCodes.Ret)
+            let createdConcMid = concMid.CreateType()
+
+            let concLeaf = mb.DefineType(
+                "PrivateVirtual5174.ConcLeaf",
+                TypeAttributes.Public | TypeAttributes.Class,
+                createdConcMid
+            )
+            let concLeafCtor = concLeaf.DefineConstructor(
+                MethodAttributes.Public,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let concLeafCtorIl = concLeafCtor.GetILGenerator()
+            concLeafCtorIl.Emit(OpCodes.Ldarg_0)
+            concLeafCtorIl.Emit(OpCodes.Call, concMidCtor)
+            concLeafCtorIl.Emit(OpCodes.Ret)
+            let concLeafM = concLeaf.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual,
+                typeof(string),
+                Type.EmptyTypes
+            )
+            let concLeafMIl = concLeafM.GetILGenerator()
+            concLeafMIl.Emit(OpCodes.Ldstr, "leaf-reuse")
+            concLeafMIl.Emit(OpCodes.Ret)
+            concLeaf.CreateType()
+
+            let path = Path.Combine(directory, "PrivateVirtual5174.dll")
             ab.Save(path)
             return path
         }

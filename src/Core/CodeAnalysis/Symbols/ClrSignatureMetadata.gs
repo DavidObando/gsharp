@@ -539,58 +539,77 @@ internal shared class ClrSignatureMetadata {
                 } else {
                     matchedOwner
                 }
-                for candidate in ClrTypeUtilities.SafeGetMethods(matchedOwner, flags) {
-                    if !string.Equals(candidate.Name, memberName, StringComparison.Ordinal) {
-                        continue
+                // Match CoreCLR MemberRef resolution: search base types while preserving
+                // generic substitutions from the referenced parent down to each ancestor (#5174).
+                let visitedBases = HashSet[(Module, int32)]()
+                var currentMatched Type? = matchedOwner
+                var currentOpen Type? = openOwner
+                while currentMatched != nil && currentOpen != nil {
+                    if !ClrTypeUtilities.IsUnfinishedEmitType(currentMatched) &&
+                        !ClrTypeUtilities.IsTypeBuilderInstantiation(currentMatched) && !visitedBases.Add(
+                        (currentMatched.Module, currentMatched.MetadataToken)
+                    ) {
+                        break
                     }
-                    let openCandidate = if object.ReferenceEquals(openOwner, matchedOwner) {
-                        candidate
-                    } else {
-                        ClrTypeUtilities.FindMetadataDefinition(
-                            openOwner,
-                            candidate,
-                            flags,
-                            safeEnumeration: true
-                        ) as MethodInfo ??
-                            candidate
-                    }
-                    let sig = memberRef.DecodeMethodSignature(
-                        SignatureMatcher(openOwner, openCandidate, requireExactModifiers: true),
-                        default(object)
-                    )
-                    if !CallingConventionMatches(sig.Header, openCandidate) {
-                        continue
-                    }
-                    let openArity = if openCandidate.IsGenericMethod {
-                        openCandidate.GetGenericArguments().Length
-                    } else {
-                        0
-                    }
-                    var openParams[]ParameterInfo
-                    try {
-                        openParams = openCandidate.GetParameters()
-                    } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
-                        continue
-                    }
-                    let returnMatcher = sig.ReturnType
-                    if sig.GenericParameterCount != openArity ||
-                        sig.ParameterTypes.Length != openParams.Length ||
-                        !TryGetModifiedSignatureType(openCandidate.ReturnParameter, out var openReturnType) ||
-                        !returnMatcher(openReturnType) {
-                        continue
-                    }
-                    var allParamsMatch = true
-                    for var i = 0; i < openParams.Length; i++ {
-                        let paramMatcher = sig.ParameterTypes[i]
-                        if !TryGetModifiedSignatureType(openParams[i], out var openParamType) ||
-                            !paramMatcher(openParamType) {
-                            allParamsMatch = false
-                            break
+                    for openCandidate in ClrTypeUtilities.SafeGetMethods(currentOpen, flags) {
+                        if !string.Equals(openCandidate.Name, memberName, StringComparison.Ordinal) {
+                            continue
+                        }
+                        let sig = memberRef.DecodeMethodSignature(
+                            SignatureMatcher(
+                                openOwner,
+                                openCandidate,
+                                requireExactModifiers: true,
+                                originAssembly: declaringType.Assembly
+                            ),
+                            default(object)
+                        )
+                        if !CallingConventionMatches(sig.Header, openCandidate) {
+                            continue
+                        }
+                        let openArity = if openCandidate.IsGenericMethod {
+                            openCandidate.GetGenericArguments().Length
+                        } else {
+                            0
+                        }
+                        var openParams[]ParameterInfo
+                        try {
+                            openParams = openCandidate.GetParameters()
+                        } catch (ex Exception) when ClrTypeUtilities.IsMetadataLoadFailure(ex) {
+                            continue
+                        }
+                        let returnMatcher = sig.ReturnType
+                        if sig.GenericParameterCount != openArity ||
+                            sig.ParameterTypes.Length != openParams.Length ||
+                            !TryGetModifiedSignatureType(openCandidate.ReturnParameter, out var openReturnType) ||
+                            !returnMatcher(openReturnType) {
+                            continue
+                        }
+                        var allParamsMatch = true
+                        for var i = 0; i < openParams.Length; i++ {
+                            let paramMatcher = sig.ParameterTypes[i]
+                            if !TryGetModifiedSignatureType(openParams[i], out var openParamType) ||
+                                !paramMatcher(openParamType) {
+                                allParamsMatch = false
+                                break
+                            }
+                        }
+                        if allParamsMatch {
+                            return if object.ReferenceEquals(currentOpen, currentMatched) {
+                                openCandidate
+                            } else {
+                                ClrTypeUtilities.FindMetadataDefinition(
+                                    currentMatched,
+                                    openCandidate,
+                                    flags,
+                                    safeEnumeration: true
+                                ) as MethodInfo ??
+                                    openCandidate
+                            }
                         }
                     }
-                    if allParamsMatch {
-                        return candidate
-                    }
+                    currentMatched = SafeBaseType(currentMatched)
+                    currentOpen = SafeBaseType(currentOpen)
                 }
                 return nil
             }
@@ -644,7 +663,6 @@ internal shared class ClrSignatureMetadata {
             for candidate in ClrTypeUtilities.SafeGetMethods(baseType, flags) {
                 if candidate.IsStatic ||
                     !candidate.IsVirtual ||
-                    candidate.IsPrivate ||
                     candidate.CallingConvention != method.CallingConvention ||
                     !string.Equals(candidate.Name, method.Name, StringComparison.Ordinal) {
                     continue
@@ -1345,8 +1363,13 @@ internal shared class ClrSignatureMetadata {
         ]
         private var depth int32
 
-        internal init(declaration Type, method MethodBase?, requireExactModifiers bool = false) {
-            origin = declaration.Assembly
+        internal init(
+            declaration Type,
+            method MethodBase?,
+            requireExactModifiers bool = false,
+            originAssembly Assembly? = nil
+        ) {
+            origin = originAssembly ?? declaration.Assembly
             coreAssembly = ResolveCoreAssembly(declaration)
             typeArguments = declaration.GetGenericArguments()
             methodArguments = method?.GetGenericArguments() ?? []Type{}
