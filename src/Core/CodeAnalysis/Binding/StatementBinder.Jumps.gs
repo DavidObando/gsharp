@@ -8167,6 +8167,21 @@ internal partial class StatementBinder {
                         )
                     }
                 }
+                case prop is BoundPropertyAccessExpression when RefCapabilities.IsVerifiedNativeAutoPropertyAccess(
+                    prop
+                ) {
+                    if prop.Receiver is {} receiver && TypeSymbol.IsByRefLike(receiver.Type) {
+                        return HasFunctionLocalReferentScope(
+                            receiver,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        )
+                    }
+                    return true
+                }
                 case BoundClrPropertyAccessExpression{Member: FieldInfo} field {
                     if field.Receiver is not{} receiver || Binder.IsReferenceTypeForConstraint(receiver.Type) {
                         return false
@@ -8309,13 +8324,14 @@ internal partial class StatementBinder {
             definiteReads DefiniteAssignmentAnalyzer.ReadInitializationState?,
             visited HashSet[LocalVariableSymbol]?
         ) bool {
-            // Imported struct literals can hide private fields or call unverified constructors/setters;
-            // native literals that invoke constructors, declared field initializers, or type initializers
-            // run unverified user code (#6393).
-            if lit.StructType.ClrType != nil ||
-                lit.CallsDataConstructor ||
-                lit.CallsPrimaryConstructor ||
-                (lit.CopySource == nil && StatementBinder.ConstructionRunsUserCode(lit.StructType)) {
+            // Imported struct literals can hide private fields or call unverified
+            // constructors or setters. Verify native construction and non-`@UnscopedRef`
+            // setters (#5242, #6393).
+            if lit.CopySource == nil {
+                if !RefCapabilities.HasVerifiedNativeStructLiteralConstruction(lit) {
+                    return true
+                }
+            } else if lit.StructType.ClrType != nil || (lit.StructType.Definition ?? lit.StructType).ClrType != nil {
                 return true
             }
             var hasProvenSource = false
@@ -8332,33 +8348,55 @@ internal partial class StatementBinder {
                 }
                 hasProvenSource = true
             }
+            let primaryParams = if lit.CallsPrimaryConstructor {
+                lit.StructType.PrimaryConstructorParameters
+            } else {
+                ImmutableArray[ParameterSymbol].Empty
+            }
             let initializedMembers = HashSet[string](StringComparer.Ordinal)
             for init in lit.Initializers {
-                // Any initializer invoking a custom setter/init accessor (including scalar properties)
-                // runs unverified user code that can retarget byref-like fields of `this`.
+                if init.Value.Type is PointerTypeSymbol {
+                    return true
+                }
+                var setterValueParam ParameterSymbol? = nil
                 if init.Property is {} prop {
-                    if StatementBinder.SourcePropertyRunsUserCode(prop, receiverType: nil, isWrite: true) {
+                    if !RefCapabilities.IsVerifiedNativeStructLiteralPropertyWrite(
+                        prop,
+                        lit.StructType,
+                        out setterValueParam
+                    ) {
                         return true
                     }
                 } else if init.Field == nil {
                     return true
                 }
-                if TypeSymbol.IsByRefLike(init.MemberType) {
-                    if HasFunctionLocalReferentScope(
-                        init.Value,
-                        function,
-                        callerSafeLocals,
-                        poisonedLocals,
-                        definiteReads,
-                        visited
-                    ) {
-                        return true
+                var canEscapeValue = setterValueParam == nil || setterValueParam.CanEscapeIncomingValueToCaller()
+                if canEscapeValue && !primaryParams.IsDefaultOrEmpty {
+                    for p in primaryParams {
+                        if p.Name == init.MemberName {
+                            canEscapeValue = p.CanEscapeIncomingValueToCaller()
+                            break
+                        }
                     }
-                    initializedMembers.Add(init.MemberName)
-                    if init.Property?.BackingField is {} backingField {
-                        initializedMembers.Add(backingField.Name)
+                }
+                if TypeSymbol.IsByRefLike(init.MemberType) || TypeSymbol.IsByRefLike(init.Value.Type) {
+                    if canEscapeValue {
+                        if HasFunctionLocalReferentScope(
+                            init.Value,
+                            function,
+                            callerSafeLocals,
+                            poisonedLocals,
+                            definiteReads,
+                            visited
+                        ) {
+                            return true
+                        }
+                        hasProvenSource = true
+                        initializedMembers.Add(init.MemberName)
+                        if init.Property?.BackingField is {} backingField {
+                            initializedMembers.Add(backingField.Name)
+                        }
                     }
-                    hasProvenSource = true
                 }
             }
             if lit.CopySource == nil {

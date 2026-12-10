@@ -181,11 +181,12 @@ internal shared class RefCapabilities {
         out hasUnsafePointerArgument
     )
 
-    /// Decomposes an imported `RefSafetyRulesAttribute(11)` call, property, indexer,
-    /// conversion, or constructor that produces a by-ref-like value into the inputs that can
-    /// supply its encapsulated referent. Legacy imports and unverified native by-value
-    /// `ref struct`-returning helpers/constructors fail closed until native by-value return
-    /// and store contracts (#6393) are enforced.
+    /// Decomposes a verified native callable or an imported
+    /// `RefSafetyRulesAttribute(11)` call, property, indexer, conversion,
+    /// operator, or constructor that produces a by-ref-like value into the
+    /// inputs that can supply its encapsulated referent. Legacy imports,
+    /// P/Invoke or bodyless declarations, and virtual or interface dispatch
+    /// fail closed.
     internal func TryGetByRefLikeValueEscapeSources(
         expression BoundExpression,
         out receiver BoundExpression?,
@@ -220,12 +221,12 @@ internal shared class RefCapabilities {
         byValueByRefLikeArguments = ImmutableArray[BoundExpression].Empty
         hasUnsafePointerArgument = false
         switch expression {
-            // Native G# members are decomposed only for `ref`-returning signatures, whose
-            // callee bodies are verified by `StatementBinder.ValidateRefReturnEscapes`.
-            // Native by-value `ref struct`-returning helpers/constructors fail closed until
-            // native by-value return/store escape rules (#6393) are enforced.
-            case BoundCallExpression{IsConditionalElided: false} call when requireRefReturn &&
-                call.Function.ReturnRefKind != RefKind.None {
+            // Native G# members decompose for `ref`-returning signatures and for
+            // verified non-virtual by-value `ref struct` callables (#5242, #6393).
+            case BoundCallExpression{IsConditionalElided: false} call when(
+                requireRefReturn && call.Function.ReturnRefKind != RefKind.None
+            ) ||
+                (!requireRefReturn && IsVerifiedNativeFunction(call.Function)) {
                 hasUnsafePointerArgument = HasPointerArgument(call.Arguments)
                 SelectEscapeArguments(
                     call.Function.Parameters,
@@ -237,56 +238,88 @@ internal shared class RefCapabilities {
                 )
                 return true
             }
-            case uic is BoundUserInstanceCallExpression when requireRefReturn &&
-                uic.Method.ReturnRefKind != RefKind.None {
+            case BoundUserInstanceCallExpression{IsElidedConditionalCall: false} uic when(
+                requireRefReturn && uic.Method.ReturnRefKind != RefKind.None
+            ) ||
+                (!requireRefReturn && IsVerifiedNativeInstanceCall(uic)) {
                 receiver = uic.Receiver
                 hasUnsafePointerArgument = HasPointerArgument(uic.Arguments)
+                let paramOffset = GetExplicitReceiverParameterOffset(uic.Method, uic.Arguments.Length)
                 SelectEscapeArguments(
                     uic.Method.Parameters,
                     uic.Arguments,
                     requireRefReturn,
                     uic.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    paramOffset
                 )
                 return true
             }
-            case BoundPropertyAccessExpression{NarrowedType: nil} prop when requireRefReturn &&
-                prop.Property.ReturnRefKind != RefKind.None {
+            case BoundPropertyAccessExpression{NarrowedType: nil} prop when(
+                requireRefReturn && prop.Property.ReturnRefKind != RefKind.None
+            ) ||
+                (!requireRefReturn && IsVerifiedNativePropertyAccess(prop)) {
                 receiver = prop.Receiver
+                isReadOnlyMember = prop.Property.IsAutoProperty
                 return true
             }
-            case baseInterface is BoundBaseInterfaceCallExpression when requireRefReturn &&
-                baseInterface.Method.ReturnRefKind != RefKind.None {
+            case baseInterface is BoundBaseInterfaceCallExpression when(
+                requireRefReturn && baseInterface.Method.ReturnRefKind != RefKind.None
+            ) ||
+                (!requireRefReturn && IsVerifiedNativeFunction(baseInterface.Method)) {
                 receiver = baseInterface.Receiver
                 hasUnsafePointerArgument = HasPointerArgument(baseInterface.Arguments)
+                let paramOffset = GetExplicitReceiverParameterOffset(
+                    baseInterface.Method,
+                    baseInterface.Arguments.Length
+                )
                 SelectEscapeArguments(
                     baseInterface.Method.Parameters,
                     baseInterface.Arguments,
                     requireRefReturn,
                     baseInterface.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    paramOffset
                 )
                 return true
             }
-            case BoundBaseClassCallExpression{Method: {} method} baseClass when requireRefReturn &&
-                method.ReturnRefKind != RefKind.None {
+            case BoundBaseClassCallExpression{Method: {} method} baseClass when(
+                requireRefReturn && method.ReturnRefKind != RefKind.None
+            ) ||
+                (
+                !requireRefReturn &&
+                    baseClass.BaseClass.ClrType == nil &&
+                    (baseClass.BaseClass.Definition ?? baseClass.BaseClass).ClrType == nil &&
+                    IsVerifiedNativeFunction(method)
+            ) {
                 receiver = baseClass.Receiver
                 hasUnsafePointerArgument = HasPointerArgument(baseClass.Arguments)
+                let paramOffset = GetExplicitReceiverParameterOffset(method, baseClass.Arguments.Length)
                 SelectEscapeArguments(
                     method.Parameters,
                     baseClass.Arguments,
                     requireRefReturn,
                     baseClass.Type,
                     out byRefArguments,
-                    out byValueByRefLikeArguments
+                    out byValueByRefLikeArguments,
+                    paramOffset
                 )
                 return true
             }
-            case BoundBaseClassCallExpression{Property: {} property} baseClass when requireRefReturn &&
-                property.ReturnRefKind != RefKind.None {
+            case BoundBaseClassCallExpression{Property: {} property} baseClass when(
+                requireRefReturn && property.ReturnRefKind != RefKind.None
+            ) ||
+                (
+                !requireRefReturn &&
+                    !baseClass.IsSetterAccessor &&
+                    baseClass.BaseClass.ClrType == nil &&
+                    (baseClass.BaseClass.Definition ?? baseClass.BaseClass).ClrType == nil &&
+                    IsVerifiedNativeProperty(property)
+            ) {
                 receiver = baseClass.Receiver
+                isReadOnlyMember = property.IsAutoProperty
                 return true
             }
             case BoundConstrainedStaticCallExpression{InterfaceMethod: {} method} constrained when requireRefReturn &&
@@ -297,6 +330,19 @@ internal shared class RefCapabilities {
                     constrained.Arguments,
                     requireRefReturn,
                     constrained.Type,
+                    out byRefArguments,
+                    out byValueByRefLikeArguments
+                )
+                return true
+            }
+            case ctor is BoundConstructorCallExpression when !requireRefReturn &&
+                IsVerifiedNativeConstructor(ctor, out var ctorParameters) {
+                hasUnsafePointerArgument = HasPointerArgument(ctor.Arguments)
+                SelectEscapeArguments(
+                    ctorParameters,
+                    ctor.Arguments,
+                    requireRefReturn,
+                    ctor.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -390,6 +436,20 @@ internal shared class RefCapabilities {
                 return true
             }
             case conversion is BoundClrConversionCallExpression when !requireRefReturn &&
+                conversion.Function is {} function &&
+                IsVerifiedNativeFunction(function) {
+                hasUnsafePointerArgument = conversion.Source.Type is PointerTypeSymbol
+                SelectEscapeArguments(
+                    function.Parameters,
+                    ImmutableArray.Create(conversion.Source),
+                    requireRefReturn,
+                    conversion.Type,
+                    out byRefArguments,
+                    out byValueByRefLikeArguments
+                )
+                return true
+            }
+            case conversion is BoundClrConversionCallExpression when !requireRefReturn &&
                 conversion.Method is {} method &&
                 (!requireUpdatedImportedRules || UsesUpdatedEscapeRules(method)) {
                 hasUnsafePointerArgument = conversion.Source.Type is PointerTypeSymbol
@@ -398,6 +458,49 @@ internal shared class RefCapabilities {
                     ImmutableArray.Create(conversion.Source),
                     requireRefReturn,
                     conversion.Type,
+                    out byRefArguments,
+                    out byValueByRefLikeArguments
+                )
+                return true
+            }
+            case binary is BoundClrBinaryOperatorExpression when !requireRefReturn &&
+                binary.Function is {} function &&
+                IsVerifiedNativeFunction(function) {
+                let args = ImmutableArray.Create(binary.Left, binary.Right)
+                hasUnsafePointerArgument = HasPointerArgument(args)
+                SelectEscapeArguments(
+                    function.Parameters,
+                    args,
+                    requireRefReturn,
+                    binary.Type,
+                    out byRefArguments,
+                    out byValueByRefLikeArguments
+                )
+                return true
+            }
+            case binary is BoundClrBinaryOperatorExpression when !requireRefReturn &&
+                binary.Method is {} method &&
+                (!requireUpdatedImportedRules || UsesUpdatedEscapeRules(method)) {
+                let args = ImmutableArray.Create(binary.Left, binary.Right)
+                hasUnsafePointerArgument = HasPointerArgument(args)
+                SelectEscapeArguments(
+                    ImportParameters(method.GetParameters()),
+                    args,
+                    requireRefReturn,
+                    binary.Type,
+                    out byRefArguments,
+                    out byValueByRefLikeArguments
+                )
+                return true
+            }
+            case unary is BoundClrUnaryOperatorExpression when !requireRefReturn &&
+                (!requireUpdatedImportedRules || UsesUpdatedEscapeRules(unary.Method)) {
+                hasUnsafePointerArgument = unary.Operand.Type is PointerTypeSymbol
+                SelectEscapeArguments(
+                    ImportParameters(unary.Method.GetParameters()),
+                    ImmutableArray.Create(unary.Operand),
+                    requireRefReturn,
+                    unary.Type,
                     out byRefArguments,
                     out byValueByRefLikeArguments
                 )
@@ -420,6 +523,242 @@ internal shared class RefCapabilities {
                 return false
             }
         }
+    }
+
+    internal func IsVerifiedNativeAutoPropertyAccess(prop BoundPropertyAccessExpression) bool {
+        if prop.NarrowedType != nil || prop.InterfaceType != nil {
+            return false
+        }
+        let def = prop.Property.OriginalDefinition ?? prop.Property
+        if prop.Property.ImportedMember != nil ||
+            def.ImportedMember != nil ||
+            prop.Property.IsAbstract ||
+            def.IsAbstract ||
+            !(prop.Property.IsAutoProperty || def.IsAutoProperty) {
+            return false
+        }
+        if prop.Receiver is not{} receiver || receiver.Type.StripToBareShape() is InterfaceSymbol {
+            return false
+        }
+        return IsSealedOrNonVirtualNativeDispatch(
+            receiver.Type,
+            prop.Property.IsVirtual || prop.Property.IsOverride || prop.Property.IsAbstract
+        )
+    }
+
+    internal func IsSealedOrNonVirtualNativeDispatch(receiverType TypeSymbol?, isVirtualOrOverride bool) bool {
+        if !isVirtualOrOverride {
+            return true
+        }
+        if receiverType == nil {
+            return false
+        }
+        let bare = receiverType.StripToBareShape()
+        if bare is StructSymbol structType {
+            return !structType.IsClass || (!structType.IsOpen && !structType.IsSealedHierarchy)
+        }
+        return false
+    }
+
+    internal func HasVerifiedNativeStructLiteralConstruction(lit BoundStructLiteralExpression) bool {
+        let def = lit.StructType.Definition ?? lit.StructType
+        if lit.StructType.ClrType != nil || def.ClrType != nil || def.ImportedBaseType != nil {
+            return false
+        }
+        for explicitCtor in def.EffectiveExplicitConstructors {
+            if explicitCtor.Parameters.IsEmpty && !IsVerifiedNativeConstructorSymbol(explicitCtor) {
+                return false
+            }
+        }
+        return true
+    }
+
+    internal func IsVerifiedNativeStructLiteralPropertyWrite(
+        property PropertySymbol,
+        structType StructSymbol,
+        out setterValueParameter ParameterSymbol?
+    ) bool {
+        setterValueParameter = nil
+        let def = property.OriginalDefinition ?? property
+        if property.ImportedMember != nil || def.ImportedMember != nil || property.IsAbstract || def.IsAbstract {
+            return false
+        }
+        if property.IsAutoProperty || def.IsAutoProperty {
+            return IsSealedOrNonVirtualNativeDispatch(
+                structType,
+                property.IsVirtual || property.IsOverride || property.IsAbstract
+            )
+        }
+        let setter = property.SetterSymbol ?? def.SetterSymbol
+        let setterBody = property.SetterBodySyntax ?? def.SetterBodySyntax
+        if setter == nil ||
+            setterBody == nil ||
+            setter.ImportedMember != nil ||
+            setter.IsAbstract ||
+            setter.IsPInvoke ||
+            setter.HasUnscopedRef ||
+            HasUnverifiedMethodImpl(setter.Attributes) ||
+            HasUnverifiedMethodImpl(property.Attributes) ||
+            HasUnverifiedMethodImpl(def.Attributes) ||
+            !IsSealedOrNonVirtualNativeDispatch(
+            structType,
+            property.IsVirtual || property.IsOverride || property.IsAbstract
+        ) {
+            return false
+        }
+        if !setter.Parameters.IsDefaultOrEmpty {
+            setterValueParameter = setter.Parameters[^1]
+        }
+        return true
+    }
+
+    private func IsVerifiedNativeFunction(function FunctionSymbol?) bool {
+        if function == nil {
+            return false
+        }
+        let def = function.OriginalDefinition ?? function
+        if function.ImportedMember != nil ||
+            def.ImportedMember != nil ||
+            function.IsPInvoke ||
+            def.IsPInvoke ||
+            function.IsAbstract ||
+            def.IsAbstract ||
+            HasUnverifiedMethodImpl(function.Attributes) ||
+            HasUnverifiedMethodImpl(def.Attributes) {
+            return false
+        }
+        if (function.AssociatedSymbol ?? def.AssociatedSymbol) is PropertySymbol property {
+            return IsVerifiedNativeProperty(property)
+        }
+        if (function.Declaration ?? def.Declaration) is {} decl {
+            return decl.Body != nil && !decl.HasSemicolonBody
+        }
+        return function.LocalDeclaration != nil ||
+            def.LocalDeclaration != nil ||
+            function.IsLocalFunction ||
+            def.IsLocalFunction
+    }
+
+    private func IsVerifiedNativeProperty(property PropertySymbol?) bool {
+        if property == nil {
+            return false
+        }
+        let def = property.OriginalDefinition ?? property
+        if property.ImportedMember != nil || def.ImportedMember != nil || property.IsAbstract || def.IsAbstract {
+            return false
+        }
+        if property.IsAutoProperty || def.IsAutoProperty {
+            return true
+        }
+        let getter = property.GetterSymbol ?? def.GetterSymbol
+        let getterBody = property.GetterBodySyntax ?? def.GetterBodySyntax
+        return getter != nil &&
+            getterBody != nil &&
+            getter.ImportedMember == nil &&
+            !getter.IsAbstract &&
+            !getter.IsPInvoke &&
+            !HasUnverifiedMethodImpl(getter.Attributes) &&
+            !HasUnverifiedMethodImpl(property.Attributes) &&
+            !HasUnverifiedMethodImpl(def.Attributes)
+    }
+
+    private func IsVerifiedNativeInstanceCall(uic BoundUserInstanceCallExpression) bool {
+        if uic.IsElidedConditionalCall ||
+            uic.ConstrainedReceiverTypeParameter != nil ||
+            uic.ConstrainedInterfaceType != nil ||
+            uic.Receiver.Type.StripToBareShape() is InterfaceSymbol ||
+            uic.Method.ReceiverType is InterfaceSymbol ||
+            !IsVerifiedNativeFunction(uic.Method) {
+            return false
+        }
+        let isVirtualOrOverride = uic.Method.IsOpen ||
+            uic.Method.IsOverride ||
+            uic.Method.IsAbstract ||
+            (
+            uic.Method.AssociatedSymbol is PropertySymbol prop && (prop.IsVirtual || prop.IsOverride || prop.IsAbstract)
+        )
+        return IsSealedOrNonVirtualNativeDispatch(uic.Receiver.Type, isVirtualOrOverride)
+    }
+
+    private func IsVerifiedNativePropertyAccess(prop BoundPropertyAccessExpression) bool {
+        if !IsVerifiedNativeProperty(prop.Property) {
+            return false
+        }
+        if prop.Receiver is not{} receiver {
+            return true
+        }
+        if prop.InterfaceType != nil || receiver.Type.StripToBareShape() is InterfaceSymbol {
+            return false
+        }
+        return IsSealedOrNonVirtualNativeDispatch(
+            receiver.Type,
+            prop.Property.IsVirtual || prop.Property.IsOverride || prop.Property.IsAbstract
+        )
+    }
+
+    private func IsVerifiedNativeConstructor(
+        ctor BoundConstructorCallExpression,
+        out parameters ImmutableArray[ParameterSymbol]
+    ) bool {
+        parameters = ImmutableArray[ParameterSymbol].Empty
+        let def = ctor.StructType.Definition ?? ctor.StructType
+        if ctor.StructType.ClrType != nil || def.ClrType != nil || def.ImportedBaseType != nil {
+            return false
+        }
+        if ctor.SelectedConstructor is {} selected {
+            if !IsVerifiedNativeConstructorSymbol(selected) {
+                return false
+            }
+            parameters = selected.Parameters
+            return true
+        }
+        for explicitCtor in def.EffectiveExplicitConstructors {
+            if explicitCtor.Parameters.IsEmpty && !IsVerifiedNativeConstructorSymbol(explicitCtor) {
+                return false
+            }
+        }
+        parameters = ctor.StructType.PrimaryConstructorParameters
+        return true
+    }
+
+    private func IsVerifiedNativeConstructorSymbol(ctor ConstructorSymbol) bool {
+        let fn = ctor.Function
+        let fnDef = fn.OriginalDefinition ?? fn
+        if fn.ImportedMember != nil ||
+            fnDef.ImportedMember != nil ||
+            fn.IsPInvoke ||
+            fnDef.IsPInvoke ||
+            fn.IsAbstract ||
+            fnDef.IsAbstract ||
+            fn.HasUnscopedRef ||
+            fnDef.HasUnscopedRef ||
+            HasUnverifiedMethodImpl(fn.Attributes) ||
+            HasUnverifiedMethodImpl(fnDef.Attributes) {
+            return false
+        }
+        return ctor.IsSynthesizedFromPrimaryConstructor || ctor.Declaration != nil
+    }
+
+    private func HasUnverifiedMethodImpl(attributes ImmutableArray[BoundAttribute]) bool {
+        if KnownAttributes.FindMethodImpl(attributes) is {} methodImplAttr {
+            let options = int32(KnownAttributes.GetMethodImplOptions(methodImplAttr))
+            if (options & int32(MethodImplOptions.InternalCall)) != 0 {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func GetExplicitReceiverParameterOffset(
+        method FunctionSymbol,
+        argumentCount int32
+    ) int32 -> if method.ExplicitReceiverParameter != nil &&
+        !method.Parameters.IsDefault &&
+        method.Parameters.Length == argumentCount +
+        1 {
+        1
+    } else {
+        0
     }
 
     /// ADR-0187 / issue #4350 (the C# scoped-`this` rule): whether the
@@ -1267,7 +1606,8 @@ internal shared class RefCapabilities {
         requireRefReturn bool,
         returnType TypeSymbol?,
         out byRefArguments ImmutableArray[BoundExpression],
-        out byValueByRefLikeArguments ImmutableArray[BoundExpression]
+        out byValueByRefLikeArguments ImmutableArray[BoundExpression],
+        paramOffset int32 = 0
     ) {
         if arguments.IsDefaultOrEmpty {
             byRefArguments = ImmutableArray[BoundExpression].Empty
@@ -1283,7 +1623,8 @@ internal shared class RefCapabilities {
         }
         for var i = 0; i < arguments.Length; i++ {
             let arg = arguments[i]
-            if i >= parameterCount {
+            let paramIndex = i + paramOffset
+            if paramIndex < 0 || paramIndex >= parameterCount {
                 let unpairedIsByRef = arg is BoundAddressOfExpression || arg.Type is ByRefTypeSymbol
                 let unpairedOperand = if arg is BoundAddressOfExpression unpairedAddr {
                     unpairedAddr.Operand
@@ -1303,7 +1644,7 @@ internal shared class RefCapabilities {
                 }
                 continue
             }
-            let parameter = parameters[i]
+            let parameter = parameters[paramIndex]
             let isByRef = parameter.RefKind != RefKind.None ||
                 parameter.Type is ByRefTypeSymbol ||
                 arg.Type is ByRefTypeSymbol
