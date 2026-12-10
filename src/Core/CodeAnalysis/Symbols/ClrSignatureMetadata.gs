@@ -558,7 +558,7 @@ internal shared class ClrSignatureMetadata {
                         SignatureMatcher(openOwner, openCandidate, requireExactModifiers: true),
                         default(object)
                     )
-                    if sig.Header.IsInstance != !openCandidate.IsStatic {
+                    if !CallingConventionMatches(sig.Header, openCandidate) {
                         continue
                     }
                     let openArity = if openCandidate.IsGenericMethod {
@@ -638,11 +638,11 @@ internal shared class ClrSignatureMetadata {
                 break
             }
             for candidate in ClrTypeUtilities.SafeGetMethods(baseType, flags) {
-                if candidate.IsStatic || !candidate.IsVirtual || candidate.IsPrivate || !string.Equals(
-                    candidate.Name,
-                    method.Name,
-                    StringComparison.Ordinal
-                ) {
+                if candidate.IsStatic ||
+                    !candidate.IsVirtual ||
+                    candidate.IsPrivate ||
+                    candidate.CallingConvention != method.CallingConvention ||
+                    !string.Equals(candidate.Name, method.Name, StringComparison.Ordinal) {
                     continue
                 }
                 let candidateArity = if candidate.IsGenericMethod {
@@ -681,6 +681,25 @@ internal shared class ClrSignatureMetadata {
             baseType = SafeBaseType(baseType)
         }
         return nil
+    }
+
+    private func CallingConventionMatches(header SignatureHeader, candidate MethodInfo) bool {
+        if header.IsInstance != !candidate.IsStatic {
+            return false
+        }
+        let headerIsVarArgs = if header.CallingConvention == SignatureCallingConvention.VarArgs {
+            true
+        } else if header.CallingConvention == SignatureCallingConvention.Default {
+            false
+        } else {
+            return false
+        }
+        let candidateIsVarArgs = (candidate.CallingConvention & CallingConventions.VarArgs) != 0
+        if headerIsVarArgs != candidateIsVarArgs {
+            return false
+        }
+        let candidateExplicitThis = (candidate.CallingConvention & CallingConventions.ExplicitThis) != 0
+        return header.HasExplicitThis == candidateExplicitThis
     }
 
     private func TryGetModifiedSignatureType(parameter ParameterInfo, @NotNullWhen(true) out modifiedType Type?) bool {
@@ -1385,7 +1404,8 @@ internal shared class ClrSignatureMetadata {
         ] ->
         Plain(
             func (actual Type) bool {
-                if !actual.IsGenericType || !genericType(actual.GetGenericTypeDefinition()) {
+                let underlying = actual.UnderlyingSystemType
+                if !underlying.IsGenericType || !genericType(underlying.GetGenericTypeDefinition()) {
                     return false
                 }
                 let actualArguments = actual.GetGenericArguments()

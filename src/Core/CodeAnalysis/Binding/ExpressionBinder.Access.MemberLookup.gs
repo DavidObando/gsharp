@@ -7529,7 +7529,10 @@ internal partial class ExpressionBinder {
                     receiverType
                 }
             ).ClrType
-            if !declaredClrType.IsInterface || selected.DeclaringType == nil || receiverClrType == nil {
+            if !declaredClrType.IsInterface ||
+                selected.DeclaringType == nil ||
+                receiverClrType == nil ||
+                !receiverClrType.IsSealed {
                 return nil
             }
             if !ClrTypeUtilities.IsMetadataLoadContextMember(receiverClrType) {

@@ -978,6 +978,162 @@ public class IncompletePrim : PrimMid { }
     }
 
     @Fact
+    func Issue5174_Driver_NonSealedBaseNarrowingWithDerivedReimplInstance_RetainsConcreteCall() {
+        let fixturePath = BuildReimplementedInterfaceFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        let source = `import Reimpl5174
+
+public class NonSealedNarrowRunner {
+    shared {
+        private func InvokeNarrowedBase(value IReimpl) string {
+            if value is ReimplBase {
+                return value.Call()
+            }
+            return "none"
+        }
+
+        public func Run() string {
+            let derived IReimpl = ReimplExplicitDerived()
+            return "${InvokeNarrowedBase(derived)}|${derived.M()}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "NonSealedNarrowConsumer.gs", source, references)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, references)
+        let output = InvokeStaticString(
+            result.AssemblyPath,
+            "Default.NonSealedNarrowRunner",
+            "Run",
+            []string{fixturePath}
+        )
+        Assert.Equal("base-call|derived-reimpl", output)
+    }
+
+    @Fact
+    func Issue5174_Driver_VarArgsCallingConventionOverloads_PreserveVirtualSlotAndMethodImplIdentity() {
+        let fixturePath = BuildVarArgsOverloadsFixture(scratchDir)
+        let references = RuntimeReferences().Concat([]string{fixturePath}).ToArray()
+        using let mlc = MetadataLoadContext(
+            PathAssemblyResolver(references),
+            coreAssemblyName: "System.Private.CoreLib"
+        )
+        let asm = mlc.LoadFromAssemblyPath(fixturePath)
+
+        // Part 1: ordinary reuse-slot override of M(int32, __arglist) must not match M(int32).
+        let reuseBase = asm.GetType("VarArgs5174.VarArgsReuseBase", true)!!
+        let reuseBaseMethods = reuseBase.GetMethods(
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )
+        let reuseBaseStd = reuseBaseMethods.Single(
+            (m MethodInfo) -> m.Name == "M" && (m.CallingConvention & CallingConventions.VarArgs) == 0
+        )
+        let reuseBaseVarArgs = reuseBaseMethods.Single(
+            (m MethodInfo) -> m.Name == "M" && (m.CallingConvention & CallingConventions.VarArgs) != 0
+        )
+        let reuseMid = asm.GetType("VarArgs5174.VarArgsReuseMid", true)!!
+        let reuseMidVarArgs = reuseMid.GetMethods(
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )
+            .Single((m MethodInfo) -> m.Name == "M")
+
+        Assert.False(ExpressionBinder.SameClrMethodSlot(reuseMidVarArgs, reuseBaseStd))
+        Assert.True(ExpressionBinder.SameClrMethodSlot(reuseMidVarArgs, reuseBaseVarArgs))
+
+        // Part 2: MemberRef MethodImpl targeting M(int32, __arglist) must resolve to the VarArgs overload.
+        let genBase = asm.GetType("VarArgs5174.VarArgsGenericBase`1", true)!!
+        let genBaseVarArgs = genBase.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Single((m MethodInfo) -> m.Name == "M" && (m.CallingConvention & CallingConventions.VarArgs) != 0)
+        let genMid = asm.GetType("VarArgs5174.VarArgsGenericMid", true)!!
+        Assert.True(ClrSignatureMetadata.TryGetMethodImplRows(genMid, out var rows, out var hasUnresolved))
+        Assert.False(hasUnresolved)
+        let resolvedRow = Assert.Single(rows)
+        Assert.Equal(genBaseVarArgs.MetadataToken, resolvedRow.Target.MetadataToken)
+
+        // Both incomplete subclasses still inherit abstract standard M(int32) and must fail with GS0387.
+        let reuseIncomplete = `import VarArgs5174
+
+public class IncompleteReuseVarArgs : VarArgsReuseMid { }
+`
+        let reuseResult = CompileSource(scratchDir, "IncompleteReuseVarArgs.gs", reuseIncomplete, references)
+        Assert.NotEqual(0, reuseResult.ExitCode)
+        Assert.Contains("GS0387", reuseResult.Output)
+
+        let genIncomplete = `import VarArgs5174
+
+public class IncompleteGenVarArgs : VarArgsGenericMid { }
+`
+        let genResult = CompileSource(scratchDir, "IncompleteGenVarArgs.gs", genIncomplete, references)
+        Assert.NotEqual(0, genResult.ExitCode)
+        Assert.Contains("GS0387", genResult.Output)
+    }
+
+    @Fact
+    func Issue5174_Driver_CovariantGenericReturnMethodImplUnderMlc_ResolvesWithoutSpuriousAbstractError() {
+        using let fixture = CSharpFixture(CovariantGenericReturnFixtureSource, assemblyName: "CovariantGenRet5174")
+        let references = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
+        using let mlc = MetadataLoadContext(
+            PathAssemblyResolver(references),
+            coreAssemblyName: "System.Private.CoreLib"
+        )
+        let asm = mlc.LoadFromAssemblyPath(fixture.AssemblyPath)
+        let openRoot = asm.GetType("CovariantGenRet5174.GenericRetRoot`1", true)!!
+        let rootBuild = openRoot.GetMethod(
+            "Build",
+            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly
+        )!!
+        let mid = asm.GetType("CovariantGenRet5174.GenericRetMid", true)!!
+
+        ClrSignatureMetadata.ClearCache()
+        let thrown = List[string]()
+        let handler EventHandler[FirstChanceExceptionEventArgs] = func (_ object?, args FirstChanceExceptionEventArgs) {
+            thrown.Add(args.Exception.GetType().Name)
+        }
+        AppDomain.CurrentDomain.FirstChanceException += handler
+        try {
+            Assert.True(ClrSignatureMetadata.TryGetMethodImplRows(mid, out var rows, out var hasUnresolved))
+            Assert.False(hasUnresolved)
+            let row = Assert.Single(rows)
+            Assert.Equal(rootBuild.MetadataToken, row.Target.MetadataToken)
+        } finally {
+            AppDomain.CurrentDomain.FirstChanceException -= handler
+        }
+        Assert.Empty(thrown)
+
+        let source = `import CovariantGenRet5174
+import System.Collections.Generic
+
+public class CompleteGenRet : GenericRetMid {
+    public override func Pending() int32 -> 42
+}
+
+public class GenRetRunner {
+    shared {
+        public func Run() string {
+            let c = CompleteGenRet()
+            let r GenericRetRoot[int32] = c
+            let list = List[int32](r.Build())
+            return "${list.Count}|${list[0]}|${list[1]}|${c.Pending()}"
+        }
+    }
+}
+`
+        let result = CompileSource(scratchDir, "CompleteGenRetConsumer.gs", source, references)
+        Assert.True(result.ExitCode == 0, result.Output)
+        Assert.True(File.Exists(result.AssemblyPath), result.Output)
+        IlVerifier.Verify(result.AssemblyPath, references)
+        let output = InvokeStaticString(
+            result.AssemblyPath,
+            "Default.GenRetRunner",
+            "Run",
+            []string{fixture.AssemblyPath}
+        )
+        Assert.Equal("2|7|11|42", output)
+    }
+
+    @Fact
     func Issue5174_Driver_ClosedGenericOverloadCollision_PreservesVirtualSlotIdentity() {
         using let fixture = CSharpFixture(CollisionFixtureSource, assemblyName: "Collision5174")
         let paths = RuntimeReferences().Concat([]string{fixture.AssemblyPath}).ToArray()
@@ -2993,6 +3149,153 @@ namespace HomonymIfaceImpl5174
             let libPath = Path.Combine(directory, "PrimCollide5174.dll")
             libAsm.Save(libPath)
             return (fakePath, libPath)
+        }
+
+        private const CovariantGenericReturnFixtureSource string = `using System.Collections.Generic;
+
+namespace CovariantGenRet5174
+{
+    public abstract class GenericRetRoot<T>
+    {
+        public abstract IEnumerable<T> Build();
+    }
+
+    public abstract class GenericRetMid : GenericRetRoot<int>
+    {
+        public override List<int> Build() => new List<int> { 7, 11 };
+        public abstract int Pending();
+    }
+}`
+
+        private func BuildVarArgsOverloadsFixture(directory string) string {
+            let coreAssembly = typeof(object).Assembly
+            let asmName = AssemblyName("VarArgs5174"){Version = Version(1, 0, 0, 0)}
+            let ab = PersistedAssemblyBuilder(asmName, coreAssembly)
+            let mb = ab.DefineDynamicModule("VarArgs5174")
+            let objectCtor = typeof(object).GetConstructor(Type.EmptyTypes)!!
+
+            // Part 1: ordinary reuse-slot override against M(int32) (Standard) declared before M(int32, __arglist) (VarArgs).
+            let reuseBase = mb.DefineType(
+                "VarArgs5174.VarArgsReuseBase",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class
+            )
+            let rbCtor = reuseBase.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let rbCtorIl = rbCtor.GetILGenerator()
+            rbCtorIl.Emit(OpCodes.Ldarg_0)
+            rbCtorIl.Emit(OpCodes.Call, objectCtor)
+            rbCtorIl.Emit(OpCodes.Ret)
+            reuseBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                CallingConventions.Standard | CallingConventions.HasThis,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let rbVarArgs = reuseBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                CallingConventions.VarArgs | CallingConventions.HasThis,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let rbVarArgsIl = rbVarArgs.GetILGenerator()
+            rbVarArgsIl.Emit(OpCodes.Ldstr, "base-varargs")
+            rbVarArgsIl.Emit(OpCodes.Ret)
+            let createdReuseBase = reuseBase.CreateType()
+
+            let reuseMid = mb.DefineType(
+                "VarArgs5174.VarArgsReuseMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                createdReuseBase
+            )
+            let rmCtor = reuseMid.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let rmCtorIl = rmCtor.GetILGenerator()
+            rmCtorIl.Emit(OpCodes.Ldarg_0)
+            rmCtorIl.Emit(OpCodes.Call, rbCtor)
+            rmCtorIl.Emit(OpCodes.Ret)
+            let rmVarArgs = reuseMid.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual,
+                CallingConventions.VarArgs | CallingConventions.HasThis,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let rmVarArgsIl = rmVarArgs.GetILGenerator()
+            rmVarArgsIl.Emit(OpCodes.Ldstr, "mid-varargs")
+            rmVarArgsIl.Emit(OpCodes.Ret)
+            reuseMid.CreateType()
+
+            // Part 2: MemberRef MethodImpl against generic base declaring abstract M(int32) before concrete M(int32, __arglist).
+            let genBase = mb.DefineType(
+                "VarArgs5174.VarArgsGenericBase`1",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class
+            )
+            genBase.DefineGenericParameters("T")
+            let gbCtor = genBase.DefineConstructor(
+                MethodAttributes.Family,
+                CallingConventions.Standard,
+                Type.EmptyTypes
+            )
+            let gbCtorIl = gbCtor.GetILGenerator()
+            gbCtorIl.Emit(OpCodes.Ldarg_0)
+            gbCtorIl.Emit(OpCodes.Call, objectCtor)
+            gbCtorIl.Emit(OpCodes.Ret)
+            genBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Abstract | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                CallingConventions.Standard | CallingConventions.HasThis,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let gbVarArgs = genBase.DefineMethod(
+                "M",
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot,
+                CallingConventions.VarArgs | CallingConventions.HasThis,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let gbVarArgsIl = gbVarArgs.GetILGenerator()
+            gbVarArgsIl.Emit(OpCodes.Ldstr, "gen-base-varargs")
+            gbVarArgsIl.Emit(OpCodes.Ret)
+            let createdGenBase = genBase.CreateType()
+            let closedGenBase = createdGenBase.MakeGenericType(typeof(int32))
+            let closedGbCtor = TypeBuilder.GetConstructor(closedGenBase, gbCtor)
+            let closedGbVarArgs = TypeBuilder.GetMethod(closedGenBase, gbVarArgs)
+
+            let genMid = mb.DefineType(
+                "VarArgs5174.VarArgsGenericMid",
+                TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Class,
+                closedGenBase
+            )
+            let gmCtor = genMid.DefineConstructor(MethodAttributes.Family, CallingConventions.Standard, Type.EmptyTypes)
+            let gmCtorIl = gmCtor.GetILGenerator()
+            gmCtorIl.Emit(OpCodes.Ldarg_0)
+            gmCtorIl.Emit(OpCodes.Call, closedGbCtor)
+            gmCtorIl.Emit(OpCodes.Ret)
+            let gmImpl = genMid.DefineMethod(
+                "ImplVarArgs",
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot,
+                CallingConventions.VarArgs | CallingConventions.HasThis,
+                typeof(string),
+                []Type{typeof(int32)}
+            )
+            let gmImplIl = gmImpl.GetILGenerator()
+            gmImplIl.Emit(OpCodes.Ldstr, "gen-mid-varargs")
+            gmImplIl.Emit(OpCodes.Ret)
+            genMid.DefineMethodOverride(gmImpl, closedGbVarArgs)
+            genMid.CreateType()
+
+            let path = Path.Combine(directory, "VarArgs5174.dll")
+            ab.Save(path)
+            return path
         }
 
         private func BuildDeepOverrideChainFixture(directory string, overrideCount int32) string {
