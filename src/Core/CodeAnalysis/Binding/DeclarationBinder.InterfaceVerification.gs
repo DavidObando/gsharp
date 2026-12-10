@@ -500,6 +500,11 @@ internal partial class DeclarationBinder {
                     imethod.HasUnscopedRef,
                     "implemented member '${iface.Name}.${imethod.Name}'"
                 )
+                ValidateUnscopedRefParameterContracts(
+                    explicitImplementation,
+                    imethod,
+                    "implemented member '${iface.Name}.${imethod.Name}'"
+                )
                 continue
             }
             // ADR-0063 §8: implementing class may have multiple methods
@@ -515,6 +520,11 @@ internal partial class DeclarationBinder {
                     signatureMatch,
                     enforceContract: true,
                     imethod.HasUnscopedRef,
+                    "implemented member '${iface.Name}.${imethod.Name}'"
+                )
+                ValidateUnscopedRefParameterContracts(
+                    signatureMatch,
+                    imethod,
                     "implemented member '${iface.Name}.${imethod.Name}'"
                 )
                 // The class itself provides an implementation that exactly
@@ -1383,7 +1393,12 @@ internal partial class DeclarationBinder {
                 // Skip the name-based lookup entirely once found; no
                 // diagnostic, and the emitter binds the MethodImpl slot via
                 // FunctionSymbol.ExplicitInterfaceMember.
-                if TryResolveExplicitInterfaceStaticImplementation(structSymbol, iface, imethod) != nil {
+                if TryResolveExplicitInterfaceStaticImplementation(structSymbol, iface, imethod) is {} explicitStatic {
+                    ValidateUnscopedRefParameterContracts(
+                        explicitStatic,
+                        imethod,
+                        "implemented member '${iface.Name}.${imethod.Name}'"
+                    )
                     continue
                 }
                 let satisfiedByBase = SourceBaseImplementsInterface(structSymbol.BaseClass, iface)
@@ -1405,6 +1420,11 @@ internal partial class DeclarationBinder {
                         }
                         hasStaticNameMatch = true
                         if StaticVirtualSignaturesMatch(imethod, SubstituteStaticMethodForOwner(current, candidate)) {
+                            ValidateUnscopedRefParameterContracts(
+                                candidate,
+                                imethod,
+                                "implemented member '${iface.Name}.${imethod.Name}'"
+                            )
                             sigMatch = true
                             break
                         }
@@ -1625,6 +1645,11 @@ internal partial class DeclarationBinder {
                         effectiveImplementation,
                         enforceContract: true,
                         RefCapabilities.HasUnscopedRef(contractSlot),
+                        "implemented member '$interfaceName.${slot.Name}'"
+                    )
+                    ValidateUnscopedRefParameterContracts(
+                        effectiveImplementation,
+                        contractSlot,
                         "implemented member '$interfaceName.${slot.Name}'"
                     )
                     continue
@@ -1887,6 +1912,11 @@ internal partial class DeclarationBinder {
                             RefCapabilities.HasUnscopedRef(clrMethod),
                             "implemented member '$interfaceName.${clrMethod.Name}'"
                         )
+                        ValidateUnscopedRefParameterContracts(
+                            implementation,
+                            clrMethod,
+                            "implemented member '$interfaceName.${clrMethod.Name}'"
+                        )
                     },
                     reportMissing: () -> Diagnostics.ReportInterfaceMethodNotImplemented(
                         syntax.Identifier.Location,
@@ -2028,6 +2058,11 @@ internal partial class DeclarationBinder {
                             implementation,
                             enforceContract: true,
                             RefCapabilities.HasUnscopedRef(slot.Method),
+                            "implemented member '$slotKey'"
+                        )
+                        ValidateUnscopedRefParameterContracts(
+                            implementation,
+                            slot.Method,
                             "implemented member '$slotKey'"
                         )
                     },
@@ -2353,6 +2388,11 @@ internal partial class DeclarationBinder {
                         implementation,
                         enforceContract: true,
                         RefCapabilities.HasUnscopedRef(openMethod),
+                        "implemented member '$interfaceName.${openMethod.Name}'"
+                    )
+                    ValidateUnscopedRefParameterContracts(
+                        implementation,
+                        openMethod,
                         "implemented member '$interfaceName.${openMethod.Name}'"
                     )
                 },

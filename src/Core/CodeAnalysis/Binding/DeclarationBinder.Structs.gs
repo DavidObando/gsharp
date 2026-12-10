@@ -2069,8 +2069,8 @@ internal partial class DeclarationBinder {
                         let methodAttributes = BindFunctionAttributes(methodSyntax, returnType, "a method declaration")
                         methodSymbol.SetAttributes(methodAttributes)
                         ValidateInlineDataNilArguments(methodAttributes, methodSymbol.Parameters)
-                        ValidateUnscopedRefPlacement(methodSymbol)
                     }
+                    ValidateUnscopedRefPlacement(methodSymbol)
                     // Issue #4370: the CLR represents every P/Invoke as a
                     // static method, so `@DllImport` / `@LibraryImport` on an
                     // instance method is rejected with GS0326 (pointing at the
@@ -2781,10 +2781,11 @@ internal partial class DeclarationBinder {
                             AttributeTargets.Property
                         )
                     )
-                    // ADR-0184: runs AFTER the accessor symbols are built above,
-                    // which is what lets it push @UnscopedRef down onto them.
-                    ValidateUnscopedRefPlacement(propertySymbol, structSymbol)
                 }
+                // ADR-0184: runs AFTER the accessor symbols are built above,
+                // which is what lets it push @UnscopedRef down onto them and
+                // validate parameter @UnscopedRef override contracts.
+                ValidateUnscopedRefPlacement(propertySymbol, structSymbol)
                 if replacesPositionalProperty {
                     propertiesBuilder[positionalPropertyIndex] = propertySymbol
                     positionalPropertyIndices.Remove(propName)

@@ -1694,18 +1694,10 @@ func Bad(picker BaseRefIn) ref readonly byte {
     return ref picker.PickRef(u8"A", in local)
 }`, "GS0254", 10)
     @InlineData(`import System
-import System.Diagnostics.CodeAnalysis
 open class BaseOutSpan {
     open func Make(safe readonly span[byte], out x byte) readonly span[byte] {
         x = 65
         return safe
-    }
-}
-class EvilOutSpan : BaseOutSpan {
-    override func Make(safe readonly span[byte], @UnscopedRef out x byte) readonly span[byte] {
-        let _ = safe.Length
-        x = 65
-        return ReadOnlySpan[byte](in x)
     }
 }
 func Wrap(picker BaseOutSpan, safe readonly span[byte]) readonly span[byte] {
@@ -1714,20 +1706,12 @@ func Wrap(picker BaseOutSpan, safe readonly span[byte]) readonly span[byte] {
 }
 func Bad(picker BaseOutSpan) ref readonly byte {
     return ref Wrap(picker, u8"A")[0]
-}`, "GS0219", 19)
+}`, "GS0219", 11)
     @InlineData(`import System
-import System.Diagnostics.CodeAnalysis
 open class BaseOutRef {
     open func PickRef(safe readonly span[byte], out x byte) ref readonly byte {
         x = 65
         return ref safe[0]
-    }
-}
-class EvilOutRef : BaseOutRef {
-    override func PickRef(safe readonly span[byte], @UnscopedRef out x byte) ref readonly byte {
-        let _ = safe.Length
-        x = 65
-        return ref x
     }
 }
 func Wrap(picker BaseOutRef, safe readonly span[byte]) readonly span[byte] {
@@ -1736,7 +1720,7 @@ func Wrap(picker BaseOutRef, safe readonly span[byte]) readonly span[byte] {
 }
 func Bad(picker BaseOutRef) ref readonly byte {
     return ref Wrap(picker, u8"A")[0]
-}`, "GS0219", 19)
+}`, "GS0219", 11)
     @InlineData(`open class BaseOutSpan {
     open func Make(safe readonly span[byte], out x byte) readonly span[byte] {
         x = 65
@@ -1748,6 +1732,17 @@ func Bad(picker BaseOutSpan) ref readonly byte {
     return ref picker.Make(u8"A", out local)[0]
 }`, "GS0254", 10)
     @InlineData(`import System
+open class BaseOutRef {
+    open func PickRef(safe readonly span[byte], out x byte) ref readonly byte {
+        x = 65
+        return ref safe[0]
+    }
+}
+func Bad(picker BaseOutRef) ref readonly byte {
+    var local byte = 0
+    return ref ReadOnlySpan[byte](in picker.PickRef(u8"A", out local))[0]
+}`, "GS0254", 11)
+    @InlineData(`import System
 import System.Diagnostics.CodeAnalysis
 open class BaseOutRef {
     open func PickRef(safe readonly span[byte], out x byte) ref readonly byte {
@@ -1762,22 +1757,21 @@ class EvilOutRef : BaseOutRef {
         return ref x
     }
 }
-func Bad(picker BaseOutRef) ref readonly byte {
+func Helper(picker BaseOutRef, safe readonly span[byte]) ref readonly byte {
     var local byte = 0
-    return ref ReadOnlySpan[byte](in picker.PickRef(u8"A", out local))[0]
-}`, "GS0254", 19)
+    return ref picker.PickRef(safe, out local)
+}
+func Wrap(picker BaseOutRef, safe readonly span[byte]) readonly span[byte] {
+    return ReadOnlySpan[byte](in Helper(picker, safe))
+}
+func Bad(picker BaseOutRef) ref readonly byte {
+    return ref Wrap(picker, u8"A")[0]
+}`, "GS0590", 11)
     @InlineData(`import System
-import System.Diagnostics.CodeAnalysis
 open class BaseInStore {
     open func Store(safe readonly span[byte], in x byte, out dst readonly span[byte]) {
         let _ = x
         dst = safe
-    }
-}
-class EvilInStore : BaseInStore {
-    override func Store(safe readonly span[byte], @UnscopedRef in x byte, out dst readonly span[byte]) {
-        let _ = safe.Length
-        dst = ReadOnlySpan[byte](in x)
     }
 }
 func Wrap(s BaseInStore, safe readonly span[byte]) readonly span[byte] {
@@ -1788,7 +1782,7 @@ func Wrap(s BaseInStore, safe readonly span[byte]) readonly span[byte] {
 }
 func Bad(s BaseInStore) ref readonly byte {
     return ref Wrap(s, u8"A")[0]
-}`, "GS0219", 20)
+}`, "GS0219", 13)
     @InlineData(`import System.Diagnostics.CodeAnalysis
 ref struct UnscopedView {
     var Data readonly span[byte]
