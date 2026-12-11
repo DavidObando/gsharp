@@ -1,6 +1,6 @@
 # ADR-0193: Nullability queries are type-level and funnelled
 
-- **Status**: Proposed
+- **Status**: Accepted (Phases 1–5 implemented)
 - **Date**: 2026-09-23
 - **Phase**: Phase 9 — null model / CLR interop
 - **Related**: [ADR-0186](0186-platform-types-for-oblivious-clr-interop.md)
@@ -1342,6 +1342,54 @@ something the plan left open:
   platform wrapper over symbolic generics) but not its gate: it is unblocked by
   Phase 3, not by Phase 4, and neither waits for the other. Its exit criterion
   is in Phase 3.
+
+#### Phase 4 implementation note
+
+- **Gap member and suppression deleted.** Rather than keeping a separate
+  `[NullabilityFunnel]` wrapper, `MemberLookup.MapOpenSignatureWithoutDeclarationMerge`
+  and its `@SuppressDiagnostic("GSA0007")` were deleted outright (zero
+  `GSA0007` and zero `GSA0008` diagnostics or suppressions remain anywhere in
+  `src/Core`, and the pinned `[NullabilityFunnel]` member count is unchanged).
+  All six caller groups now route directly through the Phase 2 canonical merged
+  funnel readers (`NullableFlagsBuilder.MergeDeclarationNullability` +
+  `NullabilityImportRule`):
+  - `MemberLookup.ResolveCallReturnTypeFromSymbolicTypeArgs` calls
+    `GetClrOpenMethodReturnTypeSymbol` once on every non-void return (covering
+    open type-parameter returns, concrete oblivious containers, managed
+    references, tuples, arrays, and `Task`/`ValueTask`/`IAsyncEnumerable`).
+  - `MemberLookup.ResolveByRefParameterPointeeFromSymbolicTypeArgs` calls
+    `GetClrOpenParameterPointeeTypeSymbol` so inline `out var` locals on
+    generic methods inherit declaration nullability (including `?` and `!`)
+    while preserving Phase 1's open-slot ruling for unconstrained `T`.
+  - `ExpressionBinder.TryBuildSymbolicDelegateTarget`,
+    `ExpressionBinder.TryMapDeferredLambdaTargetsSymbolic`,
+    `ExpressionBinder.TryBuildSymbolicDelegateTargetForMethodParam`, and the
+    symbolic delegate conversion path in `ExpressionBinder.Calls.Invocation`
+    all project open delegate parameters through
+    `GetClrOpenParameterPointeeTypeSymbol` +
+    `TryGetLambdaTargetFunctionTypeFromSymbol`, stripping only top-level
+    reference nullability on the synthesized delegate target while preserving
+    merged inner parameter/return nullability.
+  - `OverloadResolver.ExpandParamsArguments` routes its generic fallback
+    through `GetClrOpenParameterConversionTargetTypeSymbol` +
+    `PeelParamsSliceElement`.
+- **Guard and reader-agreement updated.** `Adr0193SymbolicProjectionGapCallersTests`
+  now pins that `MemberLookup.MapOpenSignatureWithoutDeclarationMerge` is absent
+  and parses `src/Core/CodeAnalysis` through `DiagnosticSuppressionMap` to confirm
+  zero `GSA0007`/`GSA0008` suppressions in any supported annotation form.
+  `ReaderAgreementAllowlist.Entries` is now empty (the final `symbolic-call`
+  exemption is removed), and all four differential corpora (BCL,
+  `netstandard2.0`, `FsCheck`, and `csc-fixture`) agree with zero excused
+  disagreements. Partial symbolic method-type-argument vectors merge unresolved
+  slots from the selected closed method via
+  `MergeSymbolicAndClosedMethodTypeArgs`.
+- **Settled decisions preserved.** `NullabilityImportRule`'s
+  `Annotated × Unknown` cell remains `Unchanged` (`Min()`/`Max()` and `T?`
+  returns/out-vars over unconstrained `T` stay `T`), while `ValueTask<T>`
+  stays unwrapped as a value type and reference containers (`[]!string?`,
+  `Holder[string?]!`, `Task[string?]!`, `IAsyncEnumerable[string?]!`,
+  `List[Func[Src, int32]]!`, `ConvertDelegate[Src]!`) preserve both `!` and
+  their symbolic projections through member lookup, inference, and emit.
 
 ### Phase 5 — consolidate cs2gs onto `NullabilityImportRule`
 

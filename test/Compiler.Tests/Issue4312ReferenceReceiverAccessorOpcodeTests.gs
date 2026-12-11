@@ -256,20 +256,21 @@ func probe(name string, f func()) {
 
 `
 
-        /// The receiver is a null reference that arrived from a CLR call: the
-        /// accessor itself must not run.
+        /// The receiver is a null reference (zero-initialized array element of
+        /// non-null static type, so no `!!` check runs before the accessor call):
+        /// the accessor itself must not run.
         private const NullBody string = `func nullMain() {
     let handler = (s object?, e EventArgs) -> Console.WriteLine("evt")
-    let d = Dictionary[string, Base]()
-    let g = Dictionary[string, Gen[int32]]()
-    let i = Dictionary[string, IHaving]()
-    probe("null-event", () -> { d.GetValueOrDefault("k").Plain += handler })
-    probe("null-event-generic", () -> { g.GetValueOrDefault("k").Plain += handler })
-    probe("null-virt-event", () -> { d.GetValueOrDefault("k").Virt += handler })
-    probe("null-prop-get", () -> { Console.WriteLine(d.GetValueOrDefault("k").Name) })
-    probe("null-prop-set", () -> { d.GetValueOrDefault("k").Auto = "x" })
-    probe("null-generic-prop-set", () -> { g.GetValueOrDefault("k").Item = "x" })
-    probe("null-interface-prop-get", () -> { Console.WriteLine(i.GetValueOrDefault("k").Tag) })
+    let d = [1]Base
+    let g = [1]Gen[int32]
+    let i = [1]IHaving
+    probe("null-event", () -> { d[0].Plain += handler })
+    probe("null-event-generic", () -> { g[0].Plain += handler })
+    probe("null-virt-event", () -> { d[0].Virt += handler })
+    probe("null-prop-get", () -> { Console.WriteLine(d[0].Name) })
+    probe("null-prop-set", () -> { d[0].Auto = "x" })
+    probe("null-generic-prop-set", () -> { g[0].Item = "x" })
+    probe("null-interface-prop-get", () -> { Console.WriteLine(i[0].Tag) })
 }
 `
 
