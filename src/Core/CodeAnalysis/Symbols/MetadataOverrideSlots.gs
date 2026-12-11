@@ -484,11 +484,15 @@ internal shared class MetadataOverrideSlots {
             return false
         }
 
-        // Collect all instance virtual methods declared on the interface in metadata table order.
+        // Collect all instance virtual methods declared on the interface in metadata table order,
+        // excluding private/explicit MethodImpl bodies that override or re-abstract an inherited interface slot.
+        let inheritedOverrideBodies = GetInheritedInterfaceOverrideBodies(set, matchedIface, ifaceDef, context)
         let ifaceMethodsBuilder = ImmutableArray.CreateBuilder[MetadataMethodSymbol]()
         for method in ifaceDef.Methods {
             let flags = method.Flags
-            if (flags & MethodAttributes.Static) == 0 && (flags & MethodAttributes.Virtual) != 0 {
+            if (flags & MethodAttributes.Static) == 0 &&
+                (flags & MethodAttributes.Virtual) != 0 &&
+                !inheritedOverrideBodies.Contains(method) {
                 ifaceMethodsBuilder.Add(method)
             }
         }
@@ -1099,9 +1103,10 @@ internal shared class MetadataOverrideSlots {
             if TryUnwrapDefinitionAndArgs(set, interfaceType, out var ifaceDef, out _, context) &&
                 ifaceDef != nil &&
                 ifaceDef.IsInterface {
+                let inheritedOverrideBodies = GetInheritedInterfaceOverrideBodies(set, interfaceType, ifaceDef, context)
                 for method in ifaceDef.Methods {
                     let flags = method.Flags
-                    if (flags & MethodAttributes.Virtual) != 0 {
+                    if (flags & MethodAttributes.Virtual) != 0 && !inheritedOverrideBodies.Contains(method) {
                         unimpl.Add(MetadataMethodInType(interfaceType, method))
                     }
                 }
@@ -1144,10 +1149,13 @@ internal shared class MetadataOverrideSlots {
             !ifaceDef.IsInterface {
             return
         }
+        let inheritedOverrideBodies = GetInheritedInterfaceOverrideBodies(set, interfaceType, ifaceDef, context)
         let staticSlots = List[MetadataMethodSymbol]()
         for method in ifaceDef.Methods {
             let flags = method.Flags
-            if (flags & MethodAttributes.Static) != 0 && (flags & MethodAttributes.Virtual) != 0 {
+            if (flags & MethodAttributes.Static) != 0 &&
+                (flags & MethodAttributes.Virtual) != 0 &&
+                !inheritedOverrideBodies.Contains(method) {
                 staticSlots.Add(method)
             }
         }
@@ -1290,6 +1298,24 @@ internal shared class MetadataOverrideSlots {
     // -------------------------------------------------------------------------
     // Internal helpers
     // -------------------------------------------------------------------------
+
+    /// Returns the set of method definitions declared on [`ifaceDef`](paramref) that serve as PE `MethodImpl`
+    /// bodies overriding or re-abstracting an inherited interface member rather than introducing an independent slot.
+    private func GetInheritedInterfaceOverrideBodies(
+        set ReferenceImageSet,
+        interfaceType TypeSymbol,
+        ifaceDef MetadataTypeSymbol,
+        context CompilationImportContext?
+    ) HashSet[MetadataMethodSymbol] {
+        let bodies = HashSet[MetadataMethodSymbol](ReferenceEqualityComparer.Instance)
+        let rows = GetMethodImplRows(set, interfaceType, context)
+        for row in rows {
+            if object.ReferenceEquals(row.Body.Owner, ifaceDef) && !object.ReferenceEquals(row.Declaration, row.Body) {
+                bodies.Add(row.Body)
+            }
+        }
+        return bodies
+    }
 
     private func TryUnwrapDefinitionAndArgs(
         set ReferenceImageSet,
@@ -1996,12 +2022,14 @@ internal shared class MetadataOverrideSlots {
                 !baseProvesReference
             let addedStruct = (derivedAttr & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 &&
                 (baseAttr & GenericParameterAttributes.NotNullableValueTypeConstraint) == 0
+            let addedUnmanaged = HasUnmanagedMethodConstraint(derivedMethod, i) &&
+                !HasUnmanagedMethodConstraint(baseMethod, i)
             let addedNew = (derivedAttr & GenericParameterAttributes.DefaultConstructorConstraint) != 0 &&
                 (baseAttr & GenericParameterAttributes.DefaultConstructorConstraint) == 0 &&
                 (baseAttr & GenericParameterAttributes.NotNullableValueTypeConstraint) == 0
             let revokedByRefLike = (baseAttr & GenericParameterAttributes.AllowByRefLike) != 0 &&
                 (derivedAttr & GenericParameterAttributes.AllowByRefLike) == 0
-            if addedClass || addedStruct || addedNew || revokedByRefLike {
+            if addedClass || addedStruct || addedUnmanaged || addedNew || revokedByRefLike {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.ConstraintMismatch,
                     "Generic parameter ${i} has incompatible special constraints."
@@ -2038,6 +2066,34 @@ internal shared class MetadataOverrideSlots {
             }
         }
         return MetadataOverrideVerificationResult.Success
+    }
+
+    /// Tells whether generic method parameter [`ordinal`](paramref) of [`method`](paramref) carries the `unmanaged`
+    /// constraint (`modreq(System.Runtime.InteropServices.UnmanagedType)` on a constraint row or `[IsUnmanagedAttribute]`).
+    private func HasUnmanagedMethodConstraint(method MetadataMethodSymbol, ordinal int32) bool {
+        let paramSet = method.GenericParameters
+        if ordinal < 0 || ordinal >= paramSet.Constraints.Length {
+            return false
+        }
+        for constraint in paramSet.Constraints[ordinal] {
+            for modifier in MetadataModifiers.Of(constraint) {
+                if modifier.IsRequired && IsFullName(modifier.Type, "System.Runtime.InteropServices.UnmanagedType") {
+                    return true
+                }
+            }
+        }
+        let reader = method.Owner.Module.Reader
+        for gpHandle in reader.GetMethodDefinition(method.Handle).GetGenericParameters() {
+            if reader.GetGenericParameter(gpHandle).Index == ordinal {
+                return MetadataAttributes.HasAttribute(
+                    reader,
+                    gpHandle,
+                    MetadataAttributes.CompilerServicesNamespace,
+                    "IsUnmanagedAttribute"
+                )
+            }
+        }
+        return false
     }
 
     /// Compares custom modifiers recursively across all nested structural positions (pointers, by-refs, arrays,

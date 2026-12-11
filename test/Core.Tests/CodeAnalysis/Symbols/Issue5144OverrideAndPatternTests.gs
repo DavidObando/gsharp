@@ -1990,6 +1990,282 @@ open class Issue5144OverrideAndPatternTests {
     }
 
     // -------------------------------------------------------------------------
+    // Review Round-3 Regressions (PR #6474 threads 4894721038..4894721318)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q11_Q29_InterfaceReAbstractionMethodImplBody_NotTreatedAsIndependentSlot() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144ReAbsSlot {",
+                    "    public interface IRoot {",
+                    "        void M() { }",
+                    "        static virtual int S() => 1;",
+                    "    }",
+                    "    public interface IChild : IRoot {",
+                    "        abstract void IRoot.M();",
+                    "        static abstract int IRoot.S();",
+                    "    }",
+                    "    public class Complete : IChild {",
+                    "        public void M() { }",
+                    "        public static int S() => 2;",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "ReAbsSlotQ11_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("ReAbsSlotQ11_5144")!!
+
+        let iRoot = TypeOf(module, "N5144ReAbsSlot.IRoot")
+        let iChild = TypeOf(module, "N5144ReAbsSlot.IChild")
+        let complete = TypeOf(module, "N5144ReAbsSlot.Complete")
+
+        // IChild's private abstract MethodImpl bodies (`IRoot.M` / `IRoot.S`) must NOT appear as independent slots on IChild.
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, complete, iChild, out var childMap))
+        Assert.Empty(childMap.InterfaceMethods)
+
+        // Complete satisfies IRoot.M and IRoot.S, so VerifyAllInterfaceImplementations reports complete with 0 unimplemented members.
+        let completeness = MetadataOverrideSlots.VerifyAllInterfaceImplementations(set, complete)
+        Assert.True(completeness.IsComplete)
+        Assert.Empty(completeness.UnimplementedMembers)
+
+        // IRoot.M maps to Complete.M (not default).
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, complete, iRoot, out var rootMap))
+        Assert.Single(rootMap.InterfaceMethods)
+        Assert.Same(complete, rootMap.TargetMethods[0]!!.Owner)
+        Assert.False(rootMap.IsDefaultInterfaceImplementation[0])
+    }
+
+    @Fact
+    func Q29_VerifyOverride_RejectsAddedUnmanagedConstraintOverStructBase() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144Unmanaged {",
+                    "    public class Base {",
+                    "        public virtual void Work<T>(T x) where T : struct { }",
+                    "        public virtual void UnmanagedBase<T>(T x) where T : unmanaged { }",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public void TightenedUnmanaged<T>(T x) where T : unmanaged { }",
+                    "        public void MatchingStruct<T>(T x) where T : struct { }",
+                    "        public void MatchingUnmanaged<T>(T x) where T : unmanaged { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "UnmanagedQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("UnmanagedQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144Unmanaged.Base")
+        let candidates = TypeOf(module, "N5144Unmanaged.Candidates")
+
+        // Adding `unmanaged` over base `struct` is stricter and MUST fail with ConstraintMismatch.
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Work"),
+                candidates,
+                MethodNamed(candidates, "TightenedUnmanaged")
+            )
+                .FailureKind
+        )
+
+        // Matching `struct` and matching `unmanaged` succeed.
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "Work"),
+                candidates,
+                MethodNamed(candidates, "MatchingStruct")
+            )
+                .Succeeded
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "UnmanagedBase"),
+                candidates,
+                MethodNamed(candidates, "MatchingUnmanaged")
+            )
+                .Succeeded
+        )
+    }
+
+    @Fact
+    func Q23_InterpolatedStringHandler_MissingAttributeAssembly_FailsClosedMatchingReflection() {
+        let pePath = WriteImage(BuildMissingHandlerAttributeAssemblyImage(), "MissingHandlerAttrQ23_5144.dll")
+        using let resolver = HandleResolver([]string{pePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("MissingHandlerAttrQ23_5144")!!
+
+        let fakeHandler = TypeOf(module, "N5144MissAttr.FakeHandler")
+        // Attribute TypeRef points to an omitted assembly: handle model must fail closed (false), matching reflection!
+        Assert.False(MetadataPatternShapes.IsInterpolatedStringHandlerType(set, fakeHandler))
+        Assert.False(MetadataPatternShapes.TryResolveInterpolatedStringHandlerShape(set, fakeHandler, out _))
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
+    func Q23_InterpolatedStringHandler_BaseHierarchy_HidesOverriddenAndShadowedAppendMethodsWhileRetainingDistinctOverloads() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System.Runtime.CompilerServices;",
+                    "namespace N5144HandlerHide {",
+                    "    public class BaseHandler {",
+                    "        public virtual void AppendLiteral(string s) { }",
+                    "        public virtual void AppendFormatted(int value) { }",
+                    "        public void AppendFormatted(double value) { }",
+                    "        public void AppendFormatted(string value) { }",
+                    "    }",
+                    "    [InterpolatedStringHandler]",
+                    "    public class DerivedHandler : BaseHandler {",
+                    "        public DerivedHandler(int literalLength, int formattedCount) { }",
+                    "        public override void AppendLiteral(string s) { }",
+                    "        public override void AppendFormatted(int value) { }",
+                    "        public new void AppendFormatted(double value) { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "HandlerHideQ23_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("HandlerHideQ23_5144")!!
+
+        let baseHandler = TypeOf(module, "N5144HandlerHide.BaseHandler")
+        let derivedHandler = TypeOf(module, "N5144HandlerHide.DerivedHandler")
+
+        Assert.True(MetadataPatternShapes.TryResolveInterpolatedStringHandlerShape(set, derivedHandler, out var shape))
+        Assert.True(shape.IsValid)
+
+        // Overridden AppendLiteral: only DerivedHandler's override survives (not BaseHandler's).
+        Assert.Single(shape.AppendLiteralMethods)
+        Assert.Same(derivedHandler, shape.AppendLiteralMethods[0].Method.Owner)
+
+        // AppendFormatted: DerivedHandler.AppendFormatted(int) [override], DerivedHandler.AppendFormatted(double) [new],
+        // and inherited BaseHandler.AppendFormatted(string) [distinct overload] -> exactly 3 candidates!
+        Assert.Equal(3, shape.AppendFormattedMethods.Length)
+        Assert.Equal(
+            2,
+            shape.AppendFormattedMethods.Count(
+                (m MetadataMethodInType) -> object.ReferenceEquals(m.Method.Owner, derivedHandler)
+            )
+        )
+        Assert.Single(
+            shape.AppendFormattedMethods,
+            (m MetadataMethodInType) -> object.ReferenceEquals(m.Method.Owner, baseHandler)
+        )
+    }
+
+    @Fact
+    func Q23_ResolveDeconstructMethods_RetainsDistinctConstructedGenericInterfaceInstantiations() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144DualIfaceDecon {",
+                    "    public interface IParent<T> {",
+                    "        void Deconstruct(out T first, out int second);",
+                    "    }",
+                    "    public interface IChild : IParent<int>, IParent<string> { }",
+                    "}"
+                }
+            ),
+            assemblyName: "DualIfaceDeconQ23_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("DualIfaceDeconQ23_5144")!!
+
+        let iChild = TypeOf(module, "N5144DualIfaceDecon.IChild")
+        let deconstructs = MetadataPatternShapes.ResolveDeconstructMethods(set, iChild, expectedArity: 2)
+        // Both IParent<int>.Deconstruct(out int, out int) and IParent<string>.Deconstruct(out string, out int) must survive!
+        Assert.Equal(2, deconstructs.Length)
+        let firstParamKeys = deconstructs
+            .Select((d MetadataMethodInType) -> MetadataTypeKeys.Of(d.GetSubstitutedSignature(set).Parameters[0].Type))
+            .OrderBy((k string) -> k, StringComparer.Ordinal)
+            .ToArray()
+        Assert.Equal([]string{"System.Int32&", "System.String&"}, firstParamKeys)
+    }
+
+    @Fact
+    func Q29_CompareConcreteCompleteness_SkipsConcreteTypeWithMissingVirtualSignatureDependency() {
+        let pePath = WriteImage(BuildMissingVirtualSignatureConcreteImage(), "MissingVirtSigQ29_5144.dll")
+        using let resolver = HandleResolver([]string{pePath})
+        let set = resolver.ImageSet!!
+
+        // ConcreteDerived overrides AbstractBase.Work(MissingType), where MissingType's assembly is omitted:
+        // compare mode must skip Q29.concrete-abstract-slots instead of reporting a false disagreement!
+        let disagreements = MetadataModelComparison.CompareFixture(resolver, set)
+        Assert.DoesNotContain(disagreements, (d ModelDisagreement) -> d.Question == "Q29.concrete-abstract-slots")
+    }
+
+    @Fact
+    func Q11_CompareMethodImplRows_DistinguishesConstructedGenericOwners() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144OwnerKey {",
+                    "    public interface IBox<T> { string Tag(); }",
+                    "    public class DualBox : IBox<int>, IBox<string> {",
+                    "        string IBox<int>.Tag() => \"int\";",
+                    "        string IBox<string>.Tag() => \"str\";",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "OwnerKeyQ11_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("OwnerKeyQ11_5144")!!
+
+        let dualBoxSym = TypeOf(module, "N5144OwnerKey.DualBox")
+        let dualBoxClr = resolver.FindTypeForComparison("OwnerKeyQ11_5144", "N5144OwnerKey.DualBox")!!
+        Assert.True(ClrSignatureMetadata.TryGetMethodImplRows(dualBoxClr, out var expectedRows, out var expectedUnres))
+        Assert.False(expectedUnres)
+        let actualRows = MetadataOverrideSlots.GetMethodImplRows(set, dualBoxSym)
+        Assert.Equal(2, actualRows.Length)
+
+        // Swapping the DeclarationOwner of actualRows[0] from IBox<int> to IBox<string> MUST trigger a disagreement!
+        let wrongOwnerRow = MetadataMethodImplRow(
+            actualRows[0].DeclaringType,
+            actualRows[0].Body,
+            actualRows[1].DeclarationOwner,
+            actualRows[0].Declaration
+        )
+        let corruptedActual = ImmutableArray.Create(wrongOwnerRow, actualRows[1])
+        let disagreements = List[ModelDisagreement]()
+        MetadataOverrideAndPatternComparison.CompareResolvedMethodImplRows(
+            "OwnerKeyQ11_5144!N5144OwnerKey.DualBox",
+            expectedRows,
+            corruptedActual,
+            actualUnresolved: false,
+            disagreements
+        )
+        Assert.Single(disagreements)
+        Assert.Equal("Q11.method-impl", disagreements[0].Question)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & Synthetic PE builders
     // -------------------------------------------------------------------------
 
@@ -3176,6 +3452,185 @@ open class Issue5144OverrideAndPatternTests {
                 MetadataTokens.MethodDefinitionHandle(2)
             )
             metadata.AddInterfaceImplementation(incompleteStatic, iStaticOnly)
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func BuildMissingHandlerAttributeAssemblyImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("MissingHandlerAttrQ23_5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("MissingHandlerAttrQ23_5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let absentAsm = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("AbsentHandlerAttrAsm5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let absentAttrRef = metadata.AddTypeReference(
+                absentAsm,
+                metadata.GetOrAddString("System.Runtime.CompilerServices"),
+                metadata.GetOrAddString("InterpolatedStringHandlerAttribute")
+            )
+            let attrCtorSig = EncodeInstanceMethodSig(
+                metadata,
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> { }
+            )
+            let attrCtor = metadata.AddMemberReference(absentAttrRef, metadata.GetOrAddString(".ctor"), attrCtorSig)
+
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let fakeHandler = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144MissAttr"),
+                metadata.GetOrAddString("FakeHandler"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddCustomAttribute(fakeHandler, attrCtor, metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00}))
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func BuildMissingVirtualSignatureConcreteImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("MissingVirtSigQ29_5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("MissingVirtSigQ29_5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let absentAsm = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("AbsentVirtSigAsm5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let absentParamRef = metadata.AddTypeReference(
+                absentAsm,
+                metadata.GetOrAddString("Absent"),
+                metadata.GetOrAddString("Payload")
+            )
+            let workSig = EncodeInstanceMethodSig(
+                metadata,
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Type(absentParamRef, isValueType: false)
+            )
+
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let absBase = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144MissVirt"),
+                metadata.GetOrAddString("AbstractBase"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot |
+                MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("Work"),
+                workSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let _ = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144MissVirt"),
+                metadata.GetOrAddString("ConcreteDerived"),
+                absBase,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(2)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("Work"),
+                workSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
 
             let image = BlobBuilder()
             ManagedPEBuilder(

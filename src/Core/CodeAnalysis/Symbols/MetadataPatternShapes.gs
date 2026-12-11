@@ -626,8 +626,9 @@ internal shared class MetadataPatternShapes {
             return false
         }
         let reader = module.Reader
-        if !MetadataAttributes.TryFindAttribute(
-            reader,
+        if !TryFindResolvedAttribute(
+            set,
+            module,
             entity,
             MetadataAttributes.CompilerServicesNamespace,
             AsyncMethodBuilderAttrName,
@@ -697,11 +698,13 @@ internal shared class MetadataPatternShapes {
         if !TryUnwrapDefinitionAndArgs(set, current, out var defSym, out _, context) || defSym == nil {
             return false
         }
-        return MetadataAttributes.HasAttribute(
-            defSym.Module.Reader,
+        return TryFindResolvedAttribute(
+            set,
+            defSym.Module,
             defSym.Handle,
             MetadataAttributes.CompilerServicesNamespace,
-            HandlerAttrName
+            HandlerAttrName,
+            out _
         )
     }
 
@@ -716,8 +719,9 @@ internal shared class MetadataPatternShapes {
             return ImmutableArray[string?].Empty
         }
         let reader = module.Reader
-        if !MetadataAttributes.TryFindAttribute(
-            reader,
+        if !TryFindResolvedAttribute(
+            module.Set,
+            module,
             parameterHandle,
             MetadataAttributes.CompilerServicesNamespace,
             HandlerArgumentAttrName,
@@ -813,7 +817,15 @@ internal shared class MetadataPatternShapes {
         }
 
         // AppendLiteral / AppendFormatted may be inherited from a base class in class-based handlers.
+        // Suppress overridden virtual slots and shadowed base signatures while retaining distinct inherited overloads.
+        let seenLiteralSlots = HashSet[MetadataMethodSymbol](ReferenceEqualityComparer.Instance)
+        let seenLiteralSigs = List[(Arity int32, Params ImmutableArray[TypeSymbol])]()
+        let seenFormattedSlots = HashSet[MetadataMethodSymbol](ReferenceEqualityComparer.Instance)
+        let seenFormattedSigs = List[(Arity int32, Params ImmutableArray[TypeSymbol])]()
+
         for level in EnumerateLookupHierarchy(set, peeled, includeInterfacesForInterfaceReceiver: false, context) {
+            let levelLiteralSigs = List[(Arity int32, Params ImmutableArray[TypeSymbol])]()
+            let levelFormattedSigs = List[(Arity int32, Params ImmutableArray[TypeSymbol])]()
             for method in level.Definition.Methods {
                 let flags = method.Flags
                 if (flags & MethodAttributes.Static) != 0 ||
@@ -837,15 +849,28 @@ internal shared class MetadataPatternShapes {
                             MetadataModifiers.Strip(sig.Parameters[0].Type)
                         ) == SpecialType.String &&
                             (retSpecial == SpecialType.Void || retSpecial == SpecialType.Boolean) {
+                            if (flags & MethodAttributes.Virtual) != 0 && !seenLiteralSlots.Add(
+                                MetadataOverrideSlots.GetVirtualBaseSlot(set, method, context)
+                            ) {
+                                continue
+                            }
+                            let paramTypes = ImmutableArray.Create(sig.Parameters[0].Type)
+                            if IsGenericMethodSignatureShadowed(set, seenLiteralSigs, 0, paramTypes, context) {
+                                continue
+                            }
                             appendLiterals.Add(MetadataMethodInType(level.Owner, method))
+                            levelLiteralSigs.Add((0, paramTypes))
                         }
                     }
                 } else if string.Equals(method.Name, "AppendFormatted", StringComparison.Ordinal) {
+                    let arity = method.GenericParameters.Parameters.Length
+                    let canonicalArgs = BuildCanonicalPatternMethodTypeParameters(arity)
                     let sig = MetadataTypeSubstitution.SubstituteMethodSignature(
                         set,
                         method,
                         level.TypeArguments,
-                        context: context
+                        canonicalArgs,
+                        context
                     )
                     let retSpecial = MetadataTypeSubstitution.TryGetSpecialType(
                         set,
@@ -854,9 +879,29 @@ internal shared class MetadataPatternShapes {
                     if sig.Parameters.Length >= 1 &&
                         sig.Parameters.Length <= 3 &&
                         (retSpecial == SpecialType.Void || retSpecial == SpecialType.Boolean) {
+                        if (flags & MethodAttributes.Virtual) != 0 && !seenFormattedSlots.Add(
+                            MetadataOverrideSlots.GetVirtualBaseSlot(set, method, context)
+                        ) {
+                            continue
+                        }
+                        let paramBuilder = ImmutableArray.CreateBuilder[TypeSymbol](sig.Parameters.Length)
+                        for p in sig.Parameters {
+                            paramBuilder.Add(p.Type)
+                        }
+                        let paramTypes = paramBuilder.MoveToImmutable()
+                        if IsGenericMethodSignatureShadowed(set, seenFormattedSigs, arity, paramTypes, context) {
+                            continue
+                        }
                         appendFormatteds.Add(MetadataMethodInType(level.Owner, method))
+                        levelFormattedSigs.Add((arity, paramTypes))
                     }
                 }
+            }
+            for added in levelLiteralSigs {
+                seenLiteralSigs.Add(added)
+            }
+            for added in levelFormattedSigs {
+                seenFormattedSigs.Add(added)
             }
         }
 
@@ -985,7 +1030,6 @@ internal shared class MetadataPatternShapes {
             return ImmutableArray[MetadataMethodInType].Empty
         }
         let result = ImmutableArray.CreateBuilder[MetadataMethodInType]()
-        let seenMethods = HashSet[MetadataMethodSymbol](ReferenceEqualityComparer.Instance)
         let seenParamSignatures = List[ImmutableArray[TypeSymbol]]()
         for level in EnumerateLookupHierarchy(set, normType, includeInterfacesForInterfaceReceiver: true, context) {
             let levelAddedSignatures = List[ImmutableArray[TypeSymbol]]()
@@ -1020,7 +1064,7 @@ internal shared class MetadataPatternShapes {
                     }
                     paramTypes.Add(p.Type)
                 }
-                if !allOut || !seenMethods.Add(method) {
+                if !allOut {
                     continue
                 }
                 let paramSig = paramTypes.MoveToImmutable()
@@ -1245,6 +1289,96 @@ internal shared class MetadataPatternShapes {
             return set.GetTypeSymbol(resolved)
         }
         return nil
+    }
+
+    /// Finds a custom attribute by namespace and name AND verifies its declaring type resolves in [`module`](paramref)'s
+    /// reference scope (failing closed on omitted attribute assemblies, matching reflection).
+    private func TryFindResolvedAttribute(
+        set ReferenceImageSet,
+        module MetadataModule,
+        entity EntityHandle,
+        expectedNamespace string,
+        expectedName string,
+        out found CustomAttribute
+    ) bool {
+        found = default(CustomAttribute)
+        if entity.IsNil {
+            return false
+        }
+        let reader = module.Reader
+        for handle in reader.GetCustomAttributes(entity) {
+            let attribute = reader.GetCustomAttribute(handle)
+            if !MetadataAttributes.IsAttribute(reader, attribute, expectedNamespace, expectedName) {
+                continue
+            }
+            if !AttributeDeclaringTypeResolves(set, module, attribute.Constructor) {
+                continue
+            }
+            found = attribute
+            return true
+        }
+        return false
+    }
+
+    private func AttributeDeclaringTypeResolves(
+        set ReferenceImageSet,
+        module MetadataModule,
+        constructor EntityHandle
+    ) bool {
+        if constructor.Kind == HandleKind.MethodDefinition {
+            return true
+        }
+        if constructor.Kind == HandleKind.MemberReference {
+            let parent = module.Reader.GetMemberReference(cast[MemberReferenceHandle](constructor)).Parent
+            let resolved = set.ResolveTypeEntity(module, parent)
+            return resolved != nil && resolved.Missing == nil && resolved.Module != nil
+        }
+        return false
+    }
+
+    private func BuildCanonicalPatternMethodTypeParameters(arity int32) ImmutableArray[TypeSymbol] {
+        if arity <= 0 {
+            return ImmutableArray[TypeSymbol].Empty
+        }
+        let builder = ImmutableArray.CreateBuilder[TypeSymbol](arity)
+        for var i = 0; i < arity; i++ {
+            builder.Add(
+                TypeParameterSymbol("!!${i}", i, TypeParameterConstraint.Any, TypeParameterVariance.None){
+                    IsMethodTypeParameter = true
+                }
+            )
+        }
+        return builder.MoveToImmutable()
+    }
+
+    private func IsGenericMethodSignatureShadowed(
+        set ReferenceImageSet,
+        existingSignatures List[(Arity int32, Params ImmutableArray[TypeSymbol])],
+        arity int32,
+        candidate ImmutableArray[TypeSymbol],
+        context CompilationImportContext?
+    ) bool {
+        for existing in existingSignatures {
+            if existing.Arity != arity || existing.Params.Length != candidate.Length {
+                continue
+            }
+            var allSame = true
+            for var i = 0; i < candidate.Length; i++ {
+                if !MetadataOverrideSlots.SameSlotSignatureType(
+                    set,
+                    MetadataModifiers.Strip(existing.Params[i]),
+                    MetadataModifiers.Strip(candidate[i]),
+                    context
+                ) {
+                    allSame = false
+                    break
+                }
+            }
+            if allSame {
+                return true
+            }
+        }
+        return false
     }
 
     /// Validates the mandatory two-byte named-argument count trailer (must be 0) and exact end of custom attribute blob.

@@ -158,12 +158,57 @@ internal shared class MetadataOverrideAndPatternComparison {
         if symbol.Kinds.IsAbstract || symbol.Kinds.IsInterface {
             return
         }
-        // Only check concrete types whose entire base chain has no missing links.
+        // Skip concrete types whose hierarchy has unresolved MethodImpl rows or missing virtual signature dependencies.
+        if !HasReadableVirtualHierarchy(set, symbol) {
+            return
+        }
         let abstractSlots = MetadataOverrideSlots.GetEffectiveAbstractSlots(set, symbol)
         if !abstractSlots.IsEmpty {
             let names = string.Join(",", abstractSlots.Select((s MetadataMethodInType) -> MethodIdentity(s.Method)))
             result.Add(ModelDisagreement("Q29.concrete-abstract-slots", subject, "none", names))
         }
+    }
+
+    private func HasReadableVirtualHierarchy(set ReferenceImageSet, symbol MetadataTypeSymbol) bool {
+        let visited = HashSet[(MetadataModule, TypeDefinitionHandle)]()
+        var current TypeSymbol? = symbol
+        while current != nil {
+            if current is MissingTypeSymbol {
+                return false
+            }
+            var defSym MetadataTypeSymbol? = nil
+            if current is MetadataTypeSymbol d {
+                defSym = d
+            } else if current is ConstructedMetadataTypeSymbol c {
+                defSym = c.Definition
+            } else {
+                defSym = MetadataTypeSubstitution.TryGetMetadataDefinition(set, current)
+            }
+            if defSym == nil {
+                current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current)
+                continue
+            }
+            if !visited.Add((defSym.Module, defSym.Handle)) {
+                break
+            }
+            if !defSym.IsBaseChainComplete {
+                return false
+            }
+            let _ = MetadataOverrideSlots.GetMethodImplRows(set, current, out var hasUnresolved)
+            if hasUnresolved {
+                return false
+            }
+            for method in defSym.Methods {
+                let flags = method.Flags
+                if (flags & MethodAttributes.Static) == 0 &&
+                    (flags & MethodAttributes.Virtual) != 0 &&
+                    method.Signature.ContainsMissing {
+                    return false
+                }
+            }
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current)
+        }
+        return true
     }
 
     // -------------------------------------------------------------------------
@@ -685,7 +730,7 @@ internal shared class MetadataOverrideAndPatternComparison {
             rows.Select(
                 (
                     r ClrSignatureMetadata.ResolvedMethodImplRow
-                ) -> "${r.BodyModule.Assembly.GetName().Name ?? ""}!0x${r.BodyToken.ToString("X8")}->${MethodIdentity(r.Target)}"
+                ) -> "${r.BodyModule.Assembly.GetName().Name ?? ""}!0x${r.BodyToken.ToString("X8")}->${MetadataTypeKeys.Of(r.Target.DeclaringType)}::${MethodIdentity(r.Target)}"
             )
         )
     }
@@ -699,7 +744,7 @@ internal shared class MetadataOverrideAndPatternComparison {
             rows.Select(
                 (
                     r MetadataMethodImplRow
-                ) -> "${r.Body.Owner.Module.Identity.Name}!0x${MetadataTokens.GetToken(r.Body.Handle).ToString("X8")}->${MethodIdentity(r.Declaration)}"
+                ) -> "${r.Body.Owner.Module.Identity.Name}!0x${MetadataTokens.GetToken(r.Body.Handle).ToString("X8")}->${MetadataTypeKeys.Of(r.DeclarationOwner)}::${MethodIdentity(r.Declaration)}"
             )
         )
     }
