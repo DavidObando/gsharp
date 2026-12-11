@@ -1080,6 +1080,137 @@ open class Issue5144MemberLookupTests {
     }
 
     @Fact
+    func Q26_ExtensionBlock_TruncatedSkeletonAndUnreadableOverloadCandidate_SkippedWithoutHidingValidOverload() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let path = Path.Combine(dir, "ExtBlockTruncated5144.dll")
+            File.WriteAllBytes(path, BuildTruncatedExtensionBlockAssembly("ExtBlockTruncated5144"))
+            using let resolver = HandleResolver([]string{path})
+            let set = resolver.ImageSet!!
+            let holders = set.ExtensionHolders.GetHolders("ExtBlockTruncNs5144")
+            Assert.Equal(
+                []string{"ExtBlockTruncNs5144.TruncatedBlockHolder"},
+                holders.Select((h MetadataTypeSymbol) -> h.FullName).ToArray()
+            )
+            let holder = holders[0]
+            Assert.Empty(set.ExtensionHolders.GetExtensionMethods(holder, "BadSkel"))
+            let goodOps = set.ExtensionHolders.GetExtensionMethods(holder, "GoodOp")
+            Assert.Single(goodOps)
+            Assert.Equal(1, goodOps[0].Signature.Parameters.Length)
+            Assert.Same(TypeSymbol.Int32, goodOps[0].Signature.Parameters[0].Type)
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
+    func Q6_MemberIndex_TruncatedPropertyHeader_KeepsRawPropertyAndUnrelatedMembersQueryable() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let path = Path.Combine(dir, "TruncPropHeader5144.dll")
+            File.WriteAllBytes(path, BuildTruncatedPropertyHeaderAssembly("TruncPropHeader5144"))
+            using let resolver = HandleResolver([]string{path})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("TruncPropHeader5144")!!
+            let host = TypeOf(module, "TruncPropNs5144.TruncPropHost")
+
+            Assert.Single(host.GetMethods("Ping"))
+            Assert.Single(host.GetFields("Count"))
+            Assert.Single(host.GetProperties("BrokenProp"))
+            Assert.Equal([]string{"Item"}, host.Indexers.Select((p MetadataPropertySymbol) -> p.Name).ToArray())
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
+    func Q26_ExtensionAliasScope_ExcludesUnreadableFieldPropertyEventAndMethod() {
+        using let depLib = CSharpFixture(
+            "namespace N5144AliasDep { public sealed class GoneType { } }",
+            assemblyName: "OmittedAliasDep5144"
+        )
+        using let extLib = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "namespace N5144AliasExt {",
+                    "    public static class AliasExt {",
+                    "        public static N5144AliasDep.GoneType if_;",
+                    "        public static N5144AliasDep.GoneType for_ { get { return null; } }",
+                    "        public static event Action<N5144AliasDep.GoneType> while_;",
+                    "        public static N5144AliasDep.GoneType let_(N5144AliasDep.GoneType x) { return x; }",
+                    "        public static int @if(this int x) { return x; }",
+                    "        public static int @for(this int x) { return x; }",
+                    "        public static int @while(this int x) { return x; }",
+                    "        public static int @let(this int x) { return x; }",
+                    "    }",
+                    "}"
+                }
+            ),
+            []Microsoft
+                .CodeAnalysis
+                .MetadataReference{Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(depLib.AssemblyPath)},
+            assemblyName: "ExtAliasScope5144"
+        )
+        // Omit depLib so if_ (field), for_ (property), while_ (event), and let_ (method) are unreadable.
+        using let resolver = HandleResolver([]string{extLib.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("ExtAliasScope5144")!!
+        let holder = TypeOf(module, "N5144AliasExt.AliasExt")
+
+        // Raw Q6 member index retains all four unreadable members.
+        Assert.Single(holder.GetFields("if_"))
+        Assert.Single(holder.GetProperties("for_"))
+        Assert.Single(holder.GetEvents("while_"))
+        Assert.Single(holder.GetMethods("let_"))
+
+        // Extension alias scope excludes unreadable members of all four kinds, so aliases stay single-underscored.
+        Assert.Single(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "if_", nil))
+        Assert.Single(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "for_", nil))
+        Assert.Single(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "while_", nil))
+        Assert.Single(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "let_", nil))
+        Assert.Empty(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "if__", nil))
+        Assert.Empty(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "for__", nil))
+        Assert.Empty(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "while__", nil))
+        Assert.Empty(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "let__", nil))
+    }
+
+    @Fact
+    func Q26_ExtensionHolderIndex_MalformedAncestorBaseTypeSpec_RetainsHolderWhoseImmediateBaseResolves() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let path = Path.Combine(dir, "MalformedAncestor5144.dll")
+            File.WriteAllBytes(path, BuildMalformedAncestorHolderAssembly("MalformedAncestor5144"))
+            using let resolver = HandleResolver([]string{path})
+            let set = resolver.ImageSet!!
+
+            let holders = set.ExtensionHolders.GetHolders("MalformedAncNs5144")
+            Assert.Equal(
+                []string{"MalformedAncNs5144.ValidHolderOverBadGrandparent"},
+                holders.Select((h MetadataTypeSymbol) -> h.FullName).ToArray()
+            )
+            // Verify reflection's immediate-base IsClass classification agrees and retains the holder.
+            let clrHolder = resolver.FindTypeForComparison(
+                "MalformedAncestor5144",
+                "MalformedAncNs5144.ValidHolderOverBadGrandparent"
+            )!!
+            Assert.True(clrHolder.IsClass && clrHolder.IsAbstract && clrHolder.IsSealed)
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
     func Q6_CompareMode_TypeDeclaringMissingMemberProbeName_HasZeroDisagreements() {
         using let fixture = CSharpFixture(
             "namespace N5144Q6Probe { public class ProbeNameHost { public int __MissingMember5144__() { return 1; } } }",
@@ -2155,6 +2286,297 @@ open class Issue5144MemberLookupTests {
         metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, extCtorRef, emptyAttrBlob)
         metadata.AddCustomAttribute(badHolder, extCtorRef, emptyAttrBlob)
         metadata.AddCustomAttribute(goodHolder, extCtorRef, emptyAttrBlob)
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildTruncatedExtensionBlockAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let extTypeRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("ExtensionAttribute")
+        )
+        let extCtorRef = metadata.AddMemberReference(
+            extTypeRef,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x01})
+        )
+        let markerAttrRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("ExtensionMarkerAttribute")
+        )
+        let markerAttrCtorRef = metadata.AddMemberReference(
+            markerAttrRef,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x01, 0x01, 0x0E})
+        )
+        let emptyAttrBlob = metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
+        let markerBlob = metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x05, 0x3C, 0x4D, 0x3E, 0x24, 0x30, 0x00, 0x00})
+
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        // First static candidate on holder: truncated signature (0x00, paramCount=1, return=Int32, missing param0).
+        let badCandidate = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("GoodOp"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        // Second static candidate on holder: valid static int GoodOp(int).
+        let goodCandidate = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("GoodOp"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x08, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        // Truncated skeleton instance method on grouping type (HASTHIS, paramCount=1, return=Int32, missing param0).
+        let badSkeleton = metadata.AddMethodDefinition(
+            MethodAttributes.Public,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("BadSkel"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x01, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        // Valid skeleton instance method on grouping type: instance int GoodOp().
+        let goodSkeleton = metadata.AddMethodDefinition(
+            MethodAttributes.Public,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("GoodOp"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let markerMethod = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("<Extension>$"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x01, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let holderType = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+            metadata.GetOrAddString("ExtBlockTruncNs5144"),
+            metadata.GetOrAddString("TruncatedBlockHolder"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            badCandidate
+        )
+        let groupingType = metadata.AddTypeDefinition(
+            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.SpecialName,
+            default(StringHandle),
+            metadata.GetOrAddString("<G>$0"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            badSkeleton
+        )
+        let markerType = metadata.AddTypeDefinition(
+            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.SpecialName,
+            default(StringHandle),
+            metadata.GetOrAddString("<M>$0"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            markerMethod
+        )
+        metadata.AddNestedType(groupingType, holderType)
+        metadata.AddNestedType(markerType, groupingType)
+        metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(holderType, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(groupingType, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(badSkeleton, markerAttrCtorRef, markerBlob)
+        metadata.AddCustomAttribute(goodSkeleton, markerAttrCtorRef, markerBlob)
+
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildTruncatedPropertyHeaderAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let countField = metadata.AddFieldDefinition(
+            FieldAttributes.Public,
+            metadata.GetOrAddString("Count"),
+            metadata.GetOrAddBlob([]uint8{0x06, 0x08})
+        )
+        let pingMethod = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("Ping"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x00, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let host = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            metadata.GetOrAddString("TruncPropNs5144"),
+            metadata.GetOrAddString("TruncPropHost"),
+            objectRef,
+            countField,
+            pingMethod
+        )
+        // Property with truncated 1-byte signature header (0x28 only, missing parameter count).
+        let brokenProp = metadata.AddProperty(
+            PropertyAttributes.None,
+            metadata.GetOrAddString("BrokenProp"),
+            metadata.GetOrAddBlob([]uint8{0x28})
+        )
+        let validIndexer = metadata.AddProperty(
+            PropertyAttributes.None,
+            metadata.GetOrAddString("Item"),
+            metadata.GetOrAddBlob([]uint8{0x28, 0x01, 0x08, 0x08})
+        )
+        metadata.AddPropertyMap(host, brokenProp)
+
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildMalformedAncestorHolderAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let extTypeRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("ExtensionAttribute")
+        )
+        let extCtorRef = metadata.AddMemberReference(
+            extTypeRef,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x01})
+        )
+        // Truncated GENERICINST TypeSpec on the grandparent link (MidWithBadBase.BaseType).
+        let badGrandparentSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob([]uint8{0x15}))
+        let emptyAttrBlob = metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let midWithBadBase = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract,
+            metadata.GetOrAddString("MalformedAncNs5144"),
+            metadata.GetOrAddString("MidWithBadBase"),
+            badGrandparentSpec,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let holder = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+            metadata.GetOrAddString("MalformedAncNs5144"),
+            metadata.GetOrAddString("ValidHolderOverBadGrandparent"),
+            midWithBadBase,
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(holder, extCtorRef, emptyAttrBlob)
         let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
         let blob = BlobBuilder()
         pe.Serialize(blob)

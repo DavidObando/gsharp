@@ -194,8 +194,9 @@ internal class MetadataMemberIndex {
                 let property = module.GetPropertySymbol(owner, handle)
                 propertiesBuilder.Add(property)
                 AddBucket(propertyBuckets, property.Name, property)
-                // Read only the signature parameter count so index building never decodes signature types.
-                if MetadataMembers.DeclaredParameterCount(reader, handle) > 0 {
+                // Read only the signature parameter count; skip indexer classification on a truncated header
+                // so one malformed property never blocks unrelated members in this index.
+                if TryReadDeclaredParameterCount(reader, handle, out var declaredParams) && declaredParams > 0 {
                     indexersBuilder.Add(property)
                 }
             }
@@ -223,6 +224,20 @@ internal class MetadataMemberIndex {
                 FreezeBuckets(propertyBuckets),
                 FreezeBuckets(eventBuckets)
             )
+        }
+
+        private func TryReadDeclaredParameterCount(
+            reader MetadataReader,
+            handle PropertyDefinitionHandle,
+            out parameterCount int32
+        ) bool {
+            parameterCount = 0
+            try {
+                parameterCount = MetadataMembers.DeclaredParameterCount(reader, handle)
+                return true
+            } catch (BadImageFormatException) {
+                return false
+            }
         }
 
         private func AddBucket[T](buckets Dictionary[string, List[T]], name string, item T) {
@@ -763,6 +778,42 @@ internal shared class MetadataMemberLookup {
         }
     }
 
+    /// Tells whether [`property`](paramref)'s signature decodes cleanly with no (cref:MissingTypeSymbol) in its
+    /// property type or any index parameter type (ADR-0209 table 7b, Q6/Q26).
+    internal func HasCompleteReadableSignature(property MetadataPropertySymbol) bool {
+        try {
+            return !property.Signature.ContainsMissing
+        } catch (ex Exception) when ex is BadImageFormatException ||
+            ex is ArgumentException ||
+            ex is InvalidOperationException {
+            return false
+        }
+    }
+
+    /// Tells whether [`field`](paramref)'s type decodes cleanly with no (cref:MissingTypeSymbol)
+    /// (ADR-0209 table 7b, Q6/Q26).
+    internal func HasCompleteReadableSignature(field MetadataFieldSymbol) bool {
+        try {
+            return !MetadataTypeKeys.ContainsMissing(field.FieldType)
+        } catch (ex Exception) when ex is BadImageFormatException ||
+            ex is ArgumentException ||
+            ex is InvalidOperationException {
+            return false
+        }
+    }
+
+    /// Tells whether [`eventSymbol`](paramref)'s handler type decodes cleanly with no (cref:MissingTypeSymbol)
+    /// (ADR-0209 table 7b, Q6/Q26).
+    internal func HasCompleteReadableSignature(eventSymbol MetadataEventSymbol) bool {
+        try {
+            return !MetadataTypeKeys.ContainsMissing(eventSymbol.HandlerType)
+        } catch (ex Exception) when ex is BadImageFormatException ||
+            ex is ArgumentException ||
+            ex is InvalidOperationException {
+            return false
+        }
+    }
+
     /// Tells whether [`entity`](paramref) carries a resolved `[System.Runtime.CompilerServices.ExtensionAttribute]`
     /// before any unresolvable or malformed custom attribute in metadata table order, matching
     /// `MemberLookup.HasExtensionAttribute` under `MetadataLoadContext` (ADR-0209 Q26).
@@ -867,22 +918,7 @@ internal class MetadataExtensionMethodIndex {
         /// Builds the extension-method index of [`holder`](paramref) directly from metadata handles.
         internal func Build(holder MetadataTypeSymbol) MetadataExtensionMethodIndex {
             let index = holder.MemberIndex
-            let scopeCount = index.Properties.Length + index.Fields.Length + index.Events.Length + index.Methods.Length
-            let scopeNames = [scopeCount]string
-            var pos = 0
-            for prop in index.Properties {
-                scopeNames[pos++] = prop.Name
-            }
-            for field in index.Fields {
-                scopeNames[pos++] = field.Name
-            }
-            for event_ in index.Events {
-                scopeNames[pos++] = event_.Name
-            }
-            for method in index.Methods {
-                scopeNames[pos++] = method.Name
-            }
-
+            var readableScopeNames List[string]? = nil
             let allBuilder = ImmutableArray.CreateBuilder[MetadataMethodSymbol]()
             let buckets = Dictionary[string, List[MetadataMethodSymbol]](StringComparer.Ordinal)
             let seen = HashSet[MethodDefinitionHandle]()
@@ -895,7 +931,7 @@ internal class MetadataExtensionMethodIndex {
                 }
                 seen.Add(method.Handle)
                 allBuilder.Add(method)
-                AddCandidate(buckets, method, scopeNames)
+                AddCandidate(buckets, method, index, &readableScopeNames)
             }
             // Merge C# 14/15 extension-block instance methods not carrying `[Extension]` directly (#6335).
             let blockMembers = holder.Module.Set.GetExtensionBlockMembers(holder)
@@ -904,7 +940,7 @@ internal class MetadataExtensionMethodIndex {
                     continue
                 }
                 allBuilder.Add(extra)
-                AddCandidate(buckets, extra, scopeNames)
+                AddCandidate(buckets, extra, index, &readableScopeNames)
             }
             let frozen = Dictionary[string, ImmutableArray[MetadataMethodSymbol]](buckets.Count, StringComparer.Ordinal)
             for pair in buckets {
@@ -916,13 +952,51 @@ internal class MetadataExtensionMethodIndex {
         private func AddCandidate(
             buckets Dictionary[string, List[MetadataMethodSymbol]],
             method MetadataMethodSymbol,
-            scopeNames[]string
+            index MetadataMemberIndex,
+            ref readableScopeNames List[string]?
         ) {
             AddBucket(buckets, method.Name, method)
-            let emittedName = SyntaxFacts.GetEmittedIdentifier(method.Name, IdentifierNameContext.General, scopeNames)
+            if !SyntaxFacts.IsReservedIdentifier(method.Name, IdentifierNameContext.General) {
+                return
+            }
+            readableScopeNames ??= BuildReadableScopeNames(index)
+            let emittedName = SyntaxFacts.GetEmittedIdentifier(
+                method.Name,
+                IdentifierNameContext.General,
+                readableScopeNames
+            )
             if emittedName != method.Name {
                 AddBucket(buckets, emittedName, method)
             }
+        }
+
+        // Matches MemberLookup.BuildImportedExtensionIndex (`SafeGetProperties`/`SafeGetFields`/
+        // `SafeGetEvents`/`SafeGetMethods`): only readable members reserve alias names.
+        private func BuildReadableScopeNames(index MetadataMemberIndex) List[string] {
+            let names = List[string]()
+            for prop in index.Properties {
+                if MetadataMemberLookup.HasCompleteReadableSignature(prop) {
+                    names.Add(prop.Name)
+                }
+            }
+            for field in index.Fields {
+                if MetadataMemberLookup.HasCompleteReadableSignature(field) {
+                    names.Add(field.Name)
+                }
+            }
+            for event_ in index.Events {
+                if MetadataMemberLookup.HasCompleteReadableSignature(event_) {
+                    names.Add(event_.Name)
+                }
+            }
+            for method in index.Methods {
+                if method.Name != ".ctor" &&
+                    method.Name != ".cctor" &&
+                    MetadataMemberLookup.HasCompleteReadableSignature(method) {
+                    names.Add(method.Name)
+                }
+            }
+            return names
         }
 
         private func AddBucket(
@@ -1105,15 +1179,15 @@ internal class MetadataExtensionHolderIndex {
                         continue
                     }
                     let symbol = module.GetTypeSymbol(handle)
-                    // MLC's Type.IsClass checks only the immediate base (RoType.TypeClassification): a missing
-                    // grandparent retains the holder, while a missing immediate base, missing base argument, or
-                    // malformed BaseType TypeSpec rejects only this candidate.
+                    // MLC's Type.IsClass checks only the immediate base (RoType.TypeClassification): never
+                    // walk ancestor chains (`symbol.Kinds` walks the full base chain for `IsDelegate`), so a
+                    // missing or malformed distant ancestor retains a holder whose immediate base resolves.
                     try {
                         let immediateBase = symbol.BaseDefinition
                         if (immediateBase != nil && !immediateBase.IsResolved) || MetadataTypeKeys.ContainsMissing(
                             symbol.BaseType
                         ) ||
-                            symbol.Kinds.IsValueType {
+                            IsImmediateBaseValueType(symbol, immediateBase) {
                             continue
                         }
                     } catch (ex Exception) when ex is BadImageFormatException ||
@@ -1141,6 +1215,18 @@ internal class MetadataExtensionHolderIndex {
                 frozen[pair.Key] = pair.Value.ToImmutableArray()
             }
             return MetadataExtensionHolderIndex(allBuilder.ToImmutable(), frozen, byHolder)
+        }
+
+        private func IsImmediateBaseValueType(symbol MetadataTypeSymbol, immediateBase ResolvedTypeReference?) bool {
+            if immediateBase == nil || !immediateBase.IsResolved {
+                return false
+            }
+            let set = symbol.Module.Set
+            let selfIsValueType = set.IsWellKnown(symbol.Module, symbol.Handle, SpecialType.ValueType)
+            let selfIsEnum = set.IsWellKnown(symbol.Module, symbol.Handle, SpecialType.Enum)
+            let baseIsValueType = set.IsWellKnown(immediateBase, SpecialType.ValueType)
+            let baseIsEnum = set.IsWellKnown(immediateBase, SpecialType.Enum)
+            return (baseIsValueType || baseIsEnum) && !selfIsValueType && !selfIsEnum
         }
     }
 }

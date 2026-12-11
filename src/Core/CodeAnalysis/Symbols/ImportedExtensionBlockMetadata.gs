@@ -718,6 +718,9 @@ internal shared class ImportedExtensionBlockMetadata {
                 if implGetter == nil && implSetter == nil {
                     continue
                 }
+                if !MetadataMemberLookup.HasCompleteReadableSignature(prop) {
+                    continue
+                }
                 let indexParamCount = prop.Signature.Parameters.Length
                 if !isStatic && indexParamCount > 0 && defaultMemberName != nil && string.Equals(
                     prop.Name,
@@ -1497,7 +1500,7 @@ internal shared class ImportedExtensionBlockMetadata {
             if (method.Flags & MethodAttributes.Static) != 0 &&
                 (method.Flags & MethodAttributes.SpecialName) != 0 &&
                 string.Equals(method.Name, ExtensionMarkerMethodName, StringComparison.Ordinal) &&
-                method.Signature.Parameters.Length == 1 {
+                MetadataMemberLookup.HasCompleteReadableSignature(method) && method.Signature.Parameters.Length == 1 {
                 return method
             }
         }
@@ -1530,6 +1533,10 @@ internal shared class ImportedExtensionBlockMetadata {
         skeletonMethod MetadataMethodSymbol,
         isStatic bool
     ) MetadataMethodSymbol? {
+        if !MetadataMemberLookup.HasCompleteReadableSignature(skeletonMethod) ||
+            !MetadataMemberLookup.HasCompleteReadableSignature(markerMethod) {
+            return nil
+        }
         let expectedGenericArity = groupingArity + skeletonMethod.GenericParameters.Parameters.Length
         let skeletonSig = skeletonMethod.Signature
         let markerSig = markerMethod.Signature
@@ -1547,6 +1554,9 @@ internal shared class ImportedExtensionBlockMetadata {
                 continue
             }
             if candidate.GenericParameters.Parameters.Length != expectedGenericArity {
+                continue
+            }
+            if !MetadataMemberLookup.HasCompleteReadableSignature(candidate) {
                 continue
             }
             let candidateSig = candidate.Signature
