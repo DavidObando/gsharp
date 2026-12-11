@@ -2100,6 +2100,59 @@ partial class CSharpToGSharpTranslator {
             return projected
         }
 
+        // Issue #4570: compares Roslyn types with exact declared nullability,
+        // treating oblivious and non-null reference slots as equivalent in G#.
+        private func HasSameProjectedNullability(left ITypeSymbol?, right ITypeSymbol?) bool {
+            if left == nil || right == nil {
+                return left == nil && right == nil
+            }
+            if !SymbolEqualityComparer.IncludeNullability.Equals(left, right) ||
+                NullabilityImportAdapter.IsDeclaredNullable(left) !=
+            NullabilityImportAdapter.IsDeclaredNullable(right) {
+                return false
+            }
+            if left is IArrayTypeSymbol leftArray && right is IArrayTypeSymbol rightArray {
+                return leftArray.Rank == rightArray.Rank && NullabilityImportAdapter.IsElementDeclaredNullable(
+                    leftArray
+                ) ==
+                NullabilityImportAdapter.IsElementDeclaredNullable(rightArray) && this.HasSameProjectedNullability(
+                    leftArray.ElementType,
+                    rightArray.ElementType
+                )
+            }
+            if left is INamedTypeSymbol leftNamed && right is INamedTypeSymbol rightNamed {
+                if !this.HasSameProjectedNullability(leftNamed.ContainingType, rightNamed.ContainingType) {
+                    return false
+                }
+                if leftNamed.IsTupleType && rightNamed.IsTupleType {
+                    if leftNamed.TupleElements.Length != rightNamed.TupleElements.Length {
+                        return false
+                    }
+                    for var i = 0; i < leftNamed.TupleElements.Length; i++ {
+                        if !this.HasSameProjectedNullability(
+                            NullabilityImportAdapter.GetEffectiveTupleElementType(leftNamed, i),
+                            NullabilityImportAdapter.GetEffectiveTupleElementType(rightNamed, i)
+                        ) {
+                            return false
+                        }
+                    }
+                    return true
+                }
+                if leftNamed.TypeArguments.Length != rightNamed.TypeArguments.Length {
+                    return false
+                }
+                for var i = 0; i < leftNamed.TypeArguments.Length; i++ {
+                    if !this.HasSameProjectedNullability(
+                        NullabilityImportAdapter.GetEffectiveTypeArgument(leftNamed, i),
+                        NullabilityImportAdapter.GetEffectiveTypeArgument(rightNamed, i)
+                    ) {
+                        return false
+                    }
+                }
+            }
+            return true
+        }
+
         private func GetManagedReferenceArrayProjectedExpressionType(
             expression Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
         ) ITypeSymbol? {
@@ -2125,14 +2178,22 @@ partial class CSharpToGSharpTranslator {
                     let shape = this.GetAnonymousDataClassShape(creation)
                     for var index = 0; index < shape.Properties.Count; index++ {
                         if shape.Properties[index].Name == anonymousProperty.Name {
-                            return this.ApplyMappedArrayElementShape(
+                            let projected = this.ApplyMappedArrayElementShape(
                                 anonymousProperty.Type,
                                 shape.PropertyTypes!![index]
                             )
+                            return if projected != nil && !this.HasSameProjectedNullability(
+                                anonymousProperty.Type,
+                                projected
+                            ) {
+                                projected
+                            } else {
+                                default(ITypeSymbol?)
+                            }
                         }
                     }
                 }
-                return this.ApplyMappedArrayElementShape(
+                let projected = this.ApplyMappedArrayElementShape(
                     anonymousProperty.Type,
                     this.typeMapper.GetAnonymousPropertyType(
                         anonymousProperty,
@@ -2140,6 +2201,11 @@ partial class CSharpToGSharpTranslator {
                         anonymousMember.GetLocation()
                     )
                 )
+                return if projected != nil && !this.HasSameProjectedNullability(anonymousProperty.Type, projected) {
+                    projected
+                } else {
+                    default(ITypeSymbol?)
+                }
             }
             if expression is IdentifierNameSyntax identifier &&
                 this.context.GetSymbolInfo(identifier).Symbol is {} identifierSymbol {
@@ -2275,14 +2341,8 @@ partial class CSharpToGSharpTranslator {
             }
             if this.context.GetTypeInfo(expression).Type is IArrayTypeSymbol array && this.GetMappedArrayElementType(
                 expression
-            ) is {} projectedArrayElement &&
-                (
-                this.ArrayExpressionHasNullableElement(expression) || !SymbolEqualityComparer.IncludeNullability.Equals(
-                    array.ElementType,
-                    projectedArrayElement
-                )
-            ) {
-                return NullabilityImportAdapter.WithAnnotationFrom(
+            ) is {} projectedArrayElement {
+                let projectedArray = NullabilityImportAdapter.WithAnnotationFrom(
                     NullabilityImportAdapter.CreateArrayTypeSymbol(
                         this.context.Compilation,
                         projectedArrayElement,
@@ -2290,6 +2350,9 @@ partial class CSharpToGSharpTranslator {
                     ),
                     array
                 )
+                if !this.HasSameProjectedNullability(array, projectedArray) {
+                    return projectedArray
+                }
             }
             if expression is Microsoft.CodeAnalysis.CSharp.Syntax.ConditionalExpressionSyntax conditional {
                 return this.GetManagedReferenceArrayProjectedCompositeType(
@@ -2311,7 +2374,7 @@ partial class CSharpToGSharpTranslator {
                     this.context.GetTypeInfo(collection).Type ??
                     (this.context.SemanticModel.GetOperation(collection) as ICollectionExpressionOperation)?.Type
             ) is INamedTypeSymbol collectionType {
-                return this.GetManagedReferenceArrayProjectedCollectionType(collection, collectionType)
+                return this.TryGetManagedReferenceArrayProjectedCollectionType(collection, collectionType)
             }
             if expression is ElementAccessExpressionSyntax arrayElement &&
                 (
@@ -2430,7 +2493,7 @@ partial class CSharpToGSharpTranslator {
                         mappedReturn = this.MapReturnType(invokedMethod, declaration)
                     }
                     if mappedReturn is ArrayTypeReference && mappedReturn.ElementType.IsNullable == true {
-                        return NullabilityImportAdapter.WithAnnotationFrom(
+                        let projectedReturn = NullabilityImportAdapter.WithAnnotationFrom(
                             NullabilityImportAdapter.CreateArrayTypeSymbolWithNullableElement(
                                 this.context.Compilation,
                                 returnElement,
@@ -2438,6 +2501,9 @@ partial class CSharpToGSharpTranslator {
                             ),
                             returnArray
                         )
+                        if !this.HasSameProjectedNullability(returnArray, projectedReturn) {
+                            return projectedReturn
+                        }
                     }
                 }
                 if this.TryGetManagedReferenceArrayProjectedMethod(invocation, out var projectedMethod) {

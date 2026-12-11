@@ -5249,7 +5249,7 @@ partial class CSharpToGSharpTranslator {
                     requiresExactMatch = !methodGroup!!.IsGenericMethod &&
                         methodGroup!!.ContainingType?.IsGenericType != true
                 }
-                let argumentType ITypeSymbol? = this.GetManagedReferenceArrayProjectedArgumentType(argument)
+                let argumentType ITypeSymbol? = this.GetEffectiveArgumentType(argument)
                 let nullableArrayArgument = this.ArrayExpressionHasNullableElement(argument) ||
                     this.IsNullableArrayElementAccess(argument)
                 RecordWidenedTypeParameters(
@@ -5571,7 +5571,7 @@ partial class CSharpToGSharpTranslator {
                     observedMethodArguments,
                     observedMethodArgumentsRequireExactMatch,
                     receiverParameterType,
-                    this.GetManagedReferenceArrayProjectedArgumentType(reducedMember.Expression),
+                    this.GetEffectiveArgumentType(reducedMember.Expression),
                     apply: true,
                     this.ArrayExpressionHasNullableElement(reducedMember.Expression),
                     requiresExactMatch: false
@@ -5897,7 +5897,7 @@ partial class CSharpToGSharpTranslator {
                 ?.GetSyntax() is VariableDeclaratorSyntax{Initializer: {Value: {} initializer}} {
                 expression = initializer
             }
-            let storageType ITypeSymbol? = this.GetManagedReferenceArrayProjectedArgumentType(expression)
+            let storageType ITypeSymbol? = this.GetEffectiveArgumentType(expression)
             return SymbolEqualityComparer.IncludeNullability.Equals(storageType, projectedParameterType) &&
                 NullabilityImportAdapter.HasSameDeclaredNullability(storageType, projectedParameterType)
         }
@@ -6667,7 +6667,7 @@ partial class CSharpToGSharpTranslator {
                     ) {
                         return ValueMatches(unwrappedOperand)
                     }
-                    let suppressedType ITypeSymbol? = this.GetManagedReferenceArrayProjectedArgumentType(candidate)
+                    let suppressedType ITypeSymbol? = this.GetEffectiveArgumentType(candidate)
                     if suppressedType == nil {
                         return false
                     }
@@ -6691,7 +6691,7 @@ partial class CSharpToGSharpTranslator {
                         )
                     )
                 }
-                let candidateType ITypeSymbol? = this.GetManagedReferenceArrayProjectedArgumentType(candidate)
+                let candidateType ITypeSymbol? = this.GetEffectiveArgumentType(candidate)
                 return SymbolEqualityComparer.IncludeNullability.Equals(candidateType, projectedType)
             }
             var matches = true
@@ -6807,25 +6807,44 @@ partial class CSharpToGSharpTranslator {
             }
         }
 
-        private func GetManagedReferenceArrayProjectedArgumentType(
+        private func TryGetManagedReferenceArrayProjectedArgumentType(
             argument Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
         ) ITypeSymbol? {
+            if argument == nil {
+                return nil
+            }
+            let typeInfo = this.context.GetTypeInfo(argument)
+            let rawType ITypeSymbol? = typeInfo.Type ?? typeInfo.ConvertedType
             let projected ITypeSymbol? = this.GetManagedReferenceArrayProjectedExpressionType(argument)
             if projected != nil {
+                return if rawType != nil && this.HasSameProjectedNullability(rawType, projected) {
+                    default(ITypeSymbol?)
+                } else {
+                    projected
+                }
+            }
+            if rawType != nil && this.IsNullableForEachBindingUse(argument) {
+                let widened = NullabilityImportAdapter.WithDeclaredNullable(rawType)
+                return if this.HasSameProjectedNullability(rawType, widened) {
+                    default(ITypeSymbol?)
+                } else {
+                    widened
+                }
+            }
+            return nil
+        }
+
+        private func GetEffectiveArgumentType(
+            argument Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax?
+        ) ITypeSymbol? {
+            if argument == nil {
+                return nil
+            }
+            if this.TryGetManagedReferenceArrayProjectedArgumentType(argument) is {} projected {
                 return projected
             }
-            let type ITypeSymbol? = this.context.GetTypeInfo(argument).Type ??
-                this.context.GetTypeInfo(argument).ConvertedType
-            return if type != nil &&
-                (
-                this.IsNullableForEachBindingUse(argument) || this.ManagedReferenceArrayWidenedExpressionMayBeNull(
-                    argument
-                )
-            ) {
-                NullabilityImportAdapter.WithDeclaredNullable(type)
-            } else {
-                type
-            }
+            let typeInfo = this.context.GetTypeInfo(argument)
+            return typeInfo.Type ?? typeInfo.ConvertedType
         }
 
         private func GetBoundTypeArguments(generic GenericNameSyntax) ImmutableArray[ITypeSymbol] {
@@ -7492,7 +7511,7 @@ partial class CSharpToGSharpTranslator {
                         requiresExactMatch = !methodGroup!!.IsGenericMethod &&
                             methodGroup!!.ContainingType?.IsGenericType != true
                     }
-                    let argumentType ITypeSymbol? = this.GetManagedReferenceArrayProjectedArgumentType(argument)
+                    let argumentType ITypeSymbol? = this.GetEffectiveArgumentType(argument)
                     let nullableArrayArgument = this.ArrayExpressionHasNullableElement(argument) ||
                         this.IsNullableArrayElementAccess(argument)
                     RecordWidenedBaseTypeParameters(
@@ -7804,7 +7823,7 @@ partial class CSharpToGSharpTranslator {
                                             spread.Expression
                                         ) ??
                                             this.GetProjectedEnumerableElementType(
-                                            this.GetManagedReferenceArrayProjectedArgumentType(spread.Expression)
+                                            this.GetEffectiveArgumentType(spread.Expression)
                                         )
                                         let nullableSpread = this.ArrayExpressionHasNullableElement(
                                             spread.Expression
@@ -9901,7 +9920,7 @@ partial class CSharpToGSharpTranslator {
                     projectedMethodOwner
                 )
             }
-            var argumentType ITypeSymbol? = this.GetManagedReferenceArrayProjectedArgumentType(valueExpression)
+            var argumentType ITypeSymbol? = this.GetEffectiveArgumentType(valueExpression)
             if argumentType != nil &&
                 !(argumentType is IArrayTypeSymbol) &&
                 (
@@ -10755,9 +10774,7 @@ partial class CSharpToGSharpTranslator {
                                 default: openParameterType
                             }
                         }
-                        var argumentType ITypeSymbol? = this.GetManagedReferenceArrayProjectedArgumentType(
-                            argument.Expression
-                        )
+                        var argumentType ITypeSymbol? = this.GetEffectiveArgumentType(argument.Expression)
                         if argumentType != nil &&
                             !(argumentType is IArrayTypeSymbol) &&
                             (
