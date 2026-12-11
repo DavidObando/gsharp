@@ -1884,6 +1884,138 @@ func ProbeRef[T class](cRef ConsTp45[T]) {
         }
     }
 
+    /// Issue #6388 R46: contravariant open array/generic slots validate reverse supertype
+    /// reachability (rejecting `IConsumer[string]` / `IConsumer[IDisposable]` for `U[]` and `List<U>`
+    /// while preserving `object`, `Array`, and `IEnumerable[string]`), and invariant open value-type
+    /// slots enforce type-parameter class/interface constraints (`T Enum`, `T IDisposable`).
+    @Fact
+    func Issue6388_R46_LookupMembers_ContravariantReverseSupertypeAndValueTypeParamConstraints() {
+        let dir = CreateWorkDir("issue6388-r46-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+namespace ExtR46Meta
+{
+    public interface IConsumer46<in X> { }
+    public static class Ext46
+    {
+        extension<T, U>(T self) where T : IConsumer46<U[]>
+        {
+            public int this[U a] => 1;
+        }
+        extension<T, U>(T self) where T : IConsumer46<List<U>>
+        {
+            public int this[U a, int b] => 2;
+        }
+        extension<T, U>(T self) where T : IConsumer46<KeyValuePair<string, U>>
+        {
+            public int this[U a, int b, int c] => 3;
+        }
+        extension<T, U>(T self) where T : IConsumer46<U?> where U : struct
+        {
+            public int this[U a, int b, int c, int d] => 4;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR46Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR46Meta
+
+class ConsStr46 : IConsumer46[string] { }
+class ConsObj46 : IConsumer46[object] { }
+class ConsArr46 : IConsumer46[Array] { }
+class ConsEnumStr46 : IConsumer46[IEnumerable[string]] { }
+class ConsDisp46 : IConsumer46[IDisposable] { }
+class ConsTp46[A] : IConsumer46[A] { }
+
+func ProbeConcrete(
+    cStr ConsStr46,
+    cObj ConsObj46,
+    cArr ConsArr46,
+    cEnumStr ConsEnumStr46,
+    cDisp ConsDisp46
+) {
+    let _ = cStr
+}
+
+func ProbeUncon[T](cUncon ConsTp46[T]) {
+    let _ = cUncon
+}
+
+func ProbeStruct[T struct](cStruct ConsTp46[T]) {
+    let _ = cStruct
+}
+
+func ProbeEnum[T Enum](cEnum ConsTp46[T]) {
+    let _ = cEnum
+}
+
+func ProbeDisp[T IDisposable](cDispTp ConsTp46[T]) {
+    let _ = cDispTp
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta46.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let LookupIdxCount = func (pos int32, recv TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(pos, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ParamType = func (pos int32, paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(pos, paramName))).Type
+            }
+
+            let concretePos = gsSrc.IndexOf("let _ = cStr", StringComparison.Ordinal)
+            let cStr = ParamType(concretePos, "cStr")
+            let cObj = ParamType(concretePos, "cObj")
+            let cArr = ParamType(concretePos, "cArr")
+            let cEnumStr = ParamType(concretePos, "cEnumStr")
+            let cDisp = ParamType(concretePos, "cDisp")
+
+            // Reverse supertype check for contravariant U[] (1-arg) and List<U> (2-arg).
+            Assert.Equal(0, LookupIdxCount(concretePos, cStr, 1))
+            Assert.Equal(0, LookupIdxCount(concretePos, cStr, 2))
+            Assert.Equal(0, LookupIdxCount(concretePos, cDisp, 1))
+            Assert.Equal(0, LookupIdxCount(concretePos, cDisp, 2))
+            Assert.Equal(1, LookupIdxCount(concretePos, cObj, 1))
+            Assert.Equal(1, LookupIdxCount(concretePos, cObj, 2))
+            Assert.Equal(1, LookupIdxCount(concretePos, cArr, 1))
+            Assert.Equal(0, LookupIdxCount(concretePos, cArr, 2))
+            Assert.Equal(1, LookupIdxCount(concretePos, cEnumStr, 1))
+            Assert.Equal(1, LookupIdxCount(concretePos, cEnumStr, 2))
+
+            // Type-parameter constraints on invariant open value-type slots (3-arg KVP, 4-arg U?).
+            let unconPos = gsSrc.IndexOf("let _ = cUncon", StringComparison.Ordinal)
+            let structPos = gsSrc.IndexOf("let _ = cStruct", StringComparison.Ordinal)
+            let enumPos = gsSrc.IndexOf("let _ = cEnum", StringComparison.Ordinal)
+            let dispPos = gsSrc.IndexOf("let _ = cDispTp", StringComparison.Ordinal)
+            let cUncon = ParamType(unconPos, "cUncon")
+            let cStruct = ParamType(structPos, "cStruct")
+            let cEnum = ParamType(enumPos, "cEnum")
+            let cDispTp = ParamType(dispPos, "cDispTp")
+
+            Assert.Equal(1, LookupIdxCount(unconPos, cUncon, 3))
+            Assert.Equal(1, LookupIdxCount(unconPos, cUncon, 4))
+            Assert.Equal(1, LookupIdxCount(structPos, cStruct, 3))
+            Assert.Equal(0, LookupIdxCount(structPos, cStruct, 4))
+            Assert.Equal(0, LookupIdxCount(enumPos, cEnum, 3))
+            Assert.Equal(0, LookupIdxCount(enumPos, cEnum, 4))
+            Assert.Equal(0, LookupIdxCount(dispPos, cDispTp, 3))
+            Assert.Equal(0, LookupIdxCount(dispPos, cDispTp, 4))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))
