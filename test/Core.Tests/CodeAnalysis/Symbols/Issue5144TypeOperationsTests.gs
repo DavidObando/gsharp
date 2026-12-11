@@ -2796,6 +2796,109 @@ delegate SrcTransform[T](x T) T
         Assert.Same(deepSrc, leafSource)
     }
 
+    // -------------------------------------------------------------------------
+    // Review Round-5 Regressions (PR #6473 threads 4892132802..4892132889)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q15_ConstructedNestedEnumArrayPointerAndByRef_ReducesToUnderlyingType_MatchingMlc() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144NestedEnum {",
+                    "    public class Outer<T> {",
+                    "        public enum E : int { First = 1 }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "NestedEnum5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("NestedEnum5144")!!
+
+        let enumDef = TypeOf(module, "N5144NestedEnum.Outer`1+E")
+        let enumOfInt = set.GetConstructed(enumDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let enumArr = set.GetArray(enumOfInt)
+        let intArr = set.GetArray(TypeSymbol.Int32)
+        let uintArr = set.GetArray(TypeSymbol.UInt32)
+        let enumPtr = PointerTypeSymbol.Get(enumOfInt)
+        let intPtr = PointerTypeSymbol.Get(TypeSymbol.Int32)
+        let enumRef = ByRefTypeSymbol.Get(enumOfInt)
+        let intRef = ByRefTypeSymbol.Get(TypeSymbol.Int32)
+
+        let mlcEnumDef = resolver.FindTypeForComparison("NestedEnum5144", "N5144NestedEnum.Outer`1+E")!!
+        let mlcInt = resolver.FindTypeForComparison("System.Private.CoreLib", "System.Int32")!!
+        let mlcUInt = resolver.FindTypeForComparison("System.Private.CoreLib", "System.UInt32")!!
+        let mlcEnumOfInt = mlcEnumDef.MakeGenericType([]Type{mlcInt})
+
+        Assert.Equal(
+            mlcInt.MakeArrayType().IsAssignableFrom(mlcEnumOfInt.MakeArrayType()),
+            MetadataAssignability.IsAssignableTo(set, enumArr, intArr)
+        )
+        Assert.True(MetadataAssignability.IsAssignableTo(set, enumArr, intArr))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, intArr, enumArr))
+        Assert.Equal(
+            mlcUInt.MakeArrayType().IsAssignableFrom(mlcEnumOfInt.MakeArrayType()),
+            MetadataAssignability.IsAssignableTo(set, enumArr, uintArr)
+        )
+        Assert.True(MetadataAssignability.IsAssignableTo(set, enumArr, uintArr))
+
+        Assert.Equal(
+            mlcInt.MakePointerType().IsAssignableFrom(mlcEnumOfInt.MakePointerType()),
+            MetadataAssignability.IsAssignableTo(set, enumPtr, intPtr)
+        )
+        Assert.True(MetadataAssignability.IsAssignableTo(set, enumPtr, intPtr))
+        Assert.Equal(
+            mlcInt.MakeByRefType().IsAssignableFrom(mlcEnumOfInt.MakeByRefType()),
+            MetadataAssignability.IsAssignableTo(set, enumRef, intRef)
+        )
+        Assert.True(MetadataAssignability.IsAssignableTo(set, enumRef, intRef))
+    }
+
+    @Fact
+    func Q14_NullabilityAnnotatedGenericComposite_SubstitutesInnerBaseAndPreservesNullableFlags() {
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let listDef = TypeOf(coreLib, "System.Collections.Generic.List`1")
+        let typeParam = listDef.TypeParameters[0]
+
+        let flags = ImmutableArray.Create(uint8(1), uint8(2))
+        let annotatedArray = NullabilityAnnotatedTypeSymbol(set.GetArray(typeParam), flags)
+        let annotatedList = NullabilityAnnotatedTypeSymbol(
+            set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](typeParam)),
+            flags
+        )
+        let typeMap = MetadataTypeMap.ForType(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+
+        let subArray = MetadataTypeSubstitution.Substitute(set, annotatedArray, typeMap)
+        Assert.True(subArray.HasNullabilityAnnotation)
+        Assert.True(subArray.TryGetNullabilityAnnotationBase(out var subArrayBase))
+        Assert.Same(set.GetArray(TypeSymbol.String), subArrayBase)
+        Assert.True(subArray.TryGetAnnotatedNullableFlags(out var subArrayFlags))
+        Assert.Equal(flags, subArrayFlags)
+
+        let subList = MetadataTypeSubstitution.Substitute(set, annotatedList, typeMap)
+        Assert.True(subList.HasNullabilityAnnotation)
+        Assert.True(subList.TryGetNullabilityAnnotationBase(out var subListBase))
+        Assert.Same(set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String)), subListBase)
+        Assert.True(subList.TryGetAnnotatedNullableFlags(out var subListFlags))
+        Assert.Equal(flags, subListFlags)
+
+        // Unchanged base preserves the exact original annotated instance.
+        let untouched = MetadataTypeSubstitution.Substitute(
+            set,
+            NullabilityAnnotatedTypeSymbol(set.GetArray(TypeSymbol.Int32), flags),
+            typeMap
+        )
+        Assert.True(untouched.HasNullabilityAnnotation)
+        Assert.True(untouched.TryGetNullabilityAnnotationBase(out var untouchedBase))
+        Assert.Same(set.GetArray(TypeSymbol.Int32), untouchedBase)
+    }
+
     @Fact
     func HandleBackedTypeOperationFiles_NeverCallReflectionMakeGenericOrIsAssignableFrom() {
         let files = []string{

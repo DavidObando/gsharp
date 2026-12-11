@@ -990,7 +990,7 @@ internal shared class MetadataAssignability {
         var current = UnwrapStructural(set, type)
         if current is EnumSymbol sourceEnum {
             current = UnwrapStructural(set, sourceEnum.UnderlyingType)
-        } else if current is MetadataTypeSymbol def && def.Kinds.IsEnum {
+        } else if MetadataTypeSubstitution.TryGetMetadataDefinition(set, current) is {} def && def.Kinds.IsEnum {
             if TryGetEnumUnderlyingType(def) is {} underlying {
                 current = UnwrapStructural(set, underlying)
             } else {

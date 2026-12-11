@@ -1177,6 +1177,9 @@ internal shared class MetadataTypeSubstitution {
                 } else if node.TryGetPlatformUnderlying(out var platformUnderlying) {
                     work.Push((node, true))
                     work.Push((platformUnderlying, false))
+                } else if node.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+                    work.Push((node, true))
+                    work.Push((annotatedBase, false))
                 } else if node is ConstructedMetadataTypeSymbol constructed {
                     work.Push((node, true))
                     for var i = constructed.TypeArguments.Length - 1; i >= 0; i-- {
@@ -1283,6 +1286,16 @@ internal shared class MetadataTypeSubstitution {
                             node
                         } else {
                             PlatformTypeSymbol.Get(substituted)
+                        }
+                    )
+                } else if node.TryGetNullabilityAnnotationBase(out var annotatedBase) &&
+                    node.TryGetAnnotatedNullableFlags(out var annotatedFlags) {
+                    let substituted = results.Pop()
+                    results.Push(
+                        if object.ReferenceEquals(substituted, annotatedBase) {
+                            node
+                        } else {
+                            cast[TypeSymbol](NullabilityAnnotatedTypeSymbol(substituted, annotatedFlags))
                         }
                     )
                 } else if node is ConstructedMetadataTypeSymbol constructed {
