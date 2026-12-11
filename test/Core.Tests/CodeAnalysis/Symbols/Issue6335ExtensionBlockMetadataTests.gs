@@ -1724,6 +1724,91 @@ func Probe[TStruct struct, TUncon](
         }
     }
 
+    /// Issue #6388 R44: CLR variance conversions never apply to value types, so contravariant
+    /// `IConsumer<U?>` (`U : struct`) and `IConsumer<KeyValuePair<string, U>>` must match invariantly:
+    /// `IConsumer[int32]` and `IConsumer[object]` are rejected while `IConsumer[int32?]` and
+    /// `IConsumer[KeyValuePair[string, int32]]` are accepted.
+    @Fact
+    func Issue6388_R44_LookupMembers_ContravariantOpenValueType_RequiresInvariantMatch() {
+        let dir = CreateWorkDir("issue6388-r44-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+namespace ExtR44Meta
+{
+    public interface IConsumer44<in X> { }
+    public static class Ext44
+    {
+        extension<T, U>(T self) where T : IConsumer44<U?> where U : struct
+        {
+            public int this[U a] => 1;
+        }
+        extension<T, U>(T self) where T : IConsumer44<KeyValuePair<string, U>>
+        {
+            public int this[U a, int b] => 2;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR44Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR44Meta
+
+class ConsInt44 : IConsumer44[int32] { }
+class ConsObj44 : IConsumer44[object] { }
+class ConsNullInt44 : IConsumer44[int32?] { }
+class ConsBadKvp44 : IConsumer44[KeyValuePair[int32, int32]] { }
+class ConsGoodKvp44 : IConsumer44[KeyValuePair[string, int32]] { }
+
+func Probe(
+    cInt ConsInt44,
+    cObj ConsObj44,
+    cNullInt ConsNullInt44,
+    cBadKvp ConsBadKvp44,
+    cGoodKvp ConsGoodKvp44
+) {
+    let _ = cInt
+    let _ = cObj
+    let _ = cNullInt
+    let _ = cBadKvp
+    let _ = cGoodKvp
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta44.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = cInt", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+
+            // Contravariant IConsumer<U?> (1-arg): reject int32 & object; accept int32?.
+            Assert.Equal(0, LookupIdxCount(ParamType("cInt"), 1))
+            Assert.Equal(0, LookupIdxCount(ParamType("cObj"), 1))
+            Assert.Equal(1, LookupIdxCount(ParamType("cNullInt"), 1))
+
+            // Contravariant IConsumer<KeyValuePair<string, U>> (2-arg): reject object & KVP[int32, int32]; accept KVP[string, int32].
+            Assert.Equal(0, LookupIdxCount(ParamType("cObj"), 2))
+            Assert.Equal(0, LookupIdxCount(ParamType("cBadKvp"), 2))
+            Assert.Equal(1, LookupIdxCount(ParamType("cGoodKvp"), 2))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

@@ -11346,7 +11346,9 @@ internal shared class ClrOverloadResolution {
         variance GenericParameterAttributes,
         invariantContext bool = false
     ) bool {
-        let varMask = if invariantContext {
+        // CLR variance conversions apply only to reference types; an open value-type slot
+        // (`Nullable<U>`, `ValueTuple<..., U>`, `KeyValuePair<string, U>`, etc.) must match invariantly (#6388).
+        let varMask = if invariantContext || expectedOpenClr.IsValueType {
             GenericParameterAttributes.None
         } else {
             variance & GenericParameterAttributes.VarianceMask
