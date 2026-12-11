@@ -9657,7 +9657,9 @@ namespace ExtR39Polish
 `
             let libPath = CompileCSharp(dir, "ExtR39Polish", csharpSource, nullable: true)
 
-            // Item 3 (PRRT_kwDOCzQNb87CorS7): exact Index & counted int32 expanded params prefer longer parameter list.
+            // Item 3 (C# §12.6.4.3, verified against .NET 11 csc): between expanded `this[Index/int, params int[]]`
+            // (0 omitted defaults) and `this[Index/int, int = 7/9, params int[]]` (1 omitted default), 0-default wins
+            // consistently across exact `Index`, counted `^1`, and ordinary constrained `x[1]`.
             const idxSrc = `package App6388R39Idx
 import System
 import ExtR39Polish
@@ -9681,7 +9683,7 @@ func Main() {
             let (idxExit, idxOutput) = RunDotnet(idxExe)
             Assert.Equal(0, idxExit)
             Assert.Equal(
-                []string{"clr_idx:long:1:7:long:1:7", "cnt_idx:clong:4:9:clong:4:9:clong:1:9"},
+                []string{"clr_idx:short:1:short:1", "cnt_idx:cshort:4:cshort:4:cshort:1"},
                 NonEmptyLines(idxOutput)
             )
 
@@ -9906,6 +9908,41 @@ func Main() {
                 "Incomparable non-generic vs generic call must be ambiguous:\n" + diagLog
             )
             Assert.Equal([]string{"GS0266"}, ErrorIds(diagLog))
+
+            // R43 (C# §12.6.4.3, verified against .NET 11 csc): non-generic beats generic before expanded-length
+            // (`M2(...object)` beats `M2[T](T, ...object)` and `M3(...object)` beats `M3[T](T)`), while two
+            // expanded overloads that both omit optional defaults (`M5`) remain ambiguous (`GS0266`, csc `CS0121`).
+            const okSrc = `package App6388R43Ok
+import System
+
+func M2(rest ...object) string -> "M2_nongeneric"
+func M2[T](first T, rest ...object) string -> "M2_generic"
+
+func M3(rest ...object) string -> "M3_nongeneric"
+func M3[T](first T) string -> "M3_generic"
+
+func Main() {
+    Console.WriteLine(M2(cast[object](1), cast[object](2)) + ":" + M3(cast[object](1)))
+}
+`
+            let okExe = Path.Combine(dir, "ok43.dll")
+            let okLog = Compile(dir, "ok43.gs", okSrc, okExe, "/target:exe")
+            Assert.True(File.Exists(okExe), "R43 non-generic-first tie-break must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe)
+            let (okExit, okOut) = RunDotnet(okExe)
+            Assert.Equal(0, okExit)
+            Assert.Equal([]string{"M2_nongeneric:M3_nongeneric"}, NonEmptyLines(okOut))
+
+            const m5Src = `package App6388R43M5
+func M5(i int32, a int32 = 1, rest ...int32) int32 -> 1
+func M5(i int32, a int32 = 1, b int32 = 2, rest ...int32) int32 -> 2
+func Main() { let _ = M5(1) }
+`
+            let m5Exe = Path.Combine(dir, "m5.dll")
+            let m5Log = Compile(dir, "m5.gs", m5Src, m5Exe, "/target:exe")
+            Assert.False(File.Exists(m5Exe), "Two defaulted expanded overloads must be ambiguous:\n" + m5Log)
+            Assert.Equal([]string{"GS0266"}, ErrorIds(m5Log))
         } finally {
             Directory.Delete(dir, recursive: true)
         }

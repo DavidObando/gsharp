@@ -11376,6 +11376,13 @@ internal shared class ClrOverloadResolution {
                 }
             }
         }
+        // CLR variance conversions are strictly reference conversions: a value type never
+        // converts to or from a reference array/generic target through a variant slot (#6388).
+        if (varMask == GenericParameterAttributes.Covariant || varMask == GenericParameterAttributes.Contravariant) &&
+            !expectedOpenClr.IsValueType &&
+            IsKnownValueTypeForVariance(actualSym) {
+            return false
+        }
         if expectedOpenClr.IsArray {
             if varMask == GenericParameterAttributes.Contravariant {
                 return true
@@ -11443,13 +11450,6 @@ internal shared class ClrOverloadResolution {
             (varMask == GenericParameterAttributes.Covariant || varMask == GenericParameterAttributes.None) {
             let subDef = expectedOpenClr.GetGenericTypeDefinition()
             let subFullName = subDef.FullName
-            // CLR variance conversions are strictly reference conversions: a value type (e.g. `struct S : IBox<int>`)
-            // never converts to a reference interface/class target (`IBox<U>`) through a variant slot (#6388).
-            if varMask == GenericParameterAttributes.Covariant &&
-                !subDef.IsValueType &&
-                IsKnownValueTypeForVariance(actualSym) {
-                return false
-            }
             // Structural match for `Nullable<U>`: `actualSym` must be a value-type nullable `V?` (#6388).
             if subFullName == "System.Nullable`1" {
                 let actualBare = PlatformTypeSymbol.StripTopLevel(actualSym)

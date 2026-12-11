@@ -7622,10 +7622,12 @@ internal partial class ExpressionBinder {
     private func SingleArgUserIndexerArityRank(indexer PropertySymbol) int32 {
         let len = indexer.Parameters.Length
         let usesExpandedParams = len > 1 && indexer.Parameters[len - 1].IsVariadic
-        return if usesExpandedParams {
-            int32.MaxValue - len
-        } else {
+        return if !usesExpandedParams {
             len
+        } else if len == 2 {
+            100000
+        } else {
+            100002
         }
     }
 
@@ -7633,10 +7635,12 @@ internal partial class ExpressionBinder {
         let indexParams = property.GetIndexParameters()
         let len = indexParams.Length
         let usesExpandedParams = len > 1 && ClrOverloadResolution.IsParamsArrayParameter(indexParams[len - 1])
-        return if usesExpandedParams {
-            int32.MaxValue - len
-        } else {
+        return if !usesExpandedParams {
             len
+        } else if len == 2 {
+            100000
+        } else {
+            100002
         }
     }
 

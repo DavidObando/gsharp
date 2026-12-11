@@ -8641,12 +8641,25 @@ internal class MemberLookup {
             }
             let candidateParameters = candidateProperty.GetIndexParameters()
             let otherParameters = otherProperty.GetIndexParameters()
-            if candidateParameters.Length != otherParameters.Length {
-                return if candidateIsExpanded {
-                    candidateParameters.Length > otherParameters.Length
-                } else {
-                    candidateParameters.Length < otherParameters.Length
+            let candidateDefaults = if candidateIsExpanded {
+                Math.Max(0, (candidateParameters.Length - 1) - arguments.Length)
+            } else {
+                Math.Max(0, candidateParameters.Length - arguments.Length)
+            }
+            let otherDefaults = if otherIsExpanded {
+                Math.Max(0, (otherParameters.Length - 1) - arguments.Length)
+            } else {
+                Math.Max(0, otherParameters.Length - arguments.Length)
+            }
+            if candidateIsExpanded {
+                if (candidateDefaults == 0) != (otherDefaults == 0) {
+                    return candidateDefaults == 0
                 }
+                if candidateDefaults == 0 && candidateParameters.Length != otherParameters.Length {
+                    return candidateParameters.Length > otherParameters.Length
+                }
+            } else if candidateDefaults != otherDefaults {
+                return candidateDefaults < otherDefaults
             }
             var hasBetterPassingMode = false
             for var i = 0; i < arguments.Length; i++ {

@@ -2288,10 +2288,22 @@ internal partial class OverloadResolver {
         // dead code.
         Debug.Assert(survivors.Count > 0, "pairwise domination must leave at least one survivor")
         var pool = survivors
-        // Phase 2b–2d: tie-breaks (non-expanded over expanded, fewer defaults,
-        // non-variadic over variadic, non-generic over generic) apply only when
-        // per-argument conversions and parameter types actually tie, never across
-        // incomparable conversion vectors (C# §12.6.4.3, ADR-0063 §6.6, #6388).
+        // Phase 2b–2d: C# §12.6.4.3 tie-breaks apply only when per-argument
+        // conversions and parameter types actually tie (never across incomparable
+        // conversion vectors), in exact spec order:
+        //   1. non-generic over generic;
+        //   2. non-expanded (normal) over expanded variadic/`params`;
+        //   3. fewer omitted defaults in normal form; in expanded form, 0 omitted
+        //      defaults over defaulted, then more declared parameters when neither
+        //      omits defaults (matching `csc`, `MemberLookup`, and `SingleArg*IndexerArityRank`);
+        //   4. non-variadic over variadic in normal form (ADR-0063 §6.6, #6388).
+        if pool.Count > 1 {
+            pool = FilterTiedUserCandidates(
+                pool,
+                argTypes,
+                (o UserCandidateRankData, c UserCandidateRankData) -> !o.Candidate.IsGeneric && c.Candidate.IsGeneric
+            )
+        }
         if pool.Count > 1 {
             pool = FilterTiedUserCandidates(
                 pool,
@@ -2310,23 +2322,30 @@ internal partial class OverloadResolver {
                     o.IsExpanded &&
                         c.IsExpanded &&
                         (
-                        o.Candidate.Parameters.Length -
-                        (
-                            if o.Candidate.ExplicitReceiverParameter == nil {
-                                0
-                            } else {
-                                1
-                            }
-                        )
-                    ) >
-                    (
-                        c.Candidate.Parameters.Length -
-                        (
-                            if c.Candidate.ExplicitReceiverParameter == nil {
-                                0
-                            } else {
-                                1
-                            }
+                        (o.DefaultsUsed == 0 && c.DefaultsUsed > 0) ||
+                            (
+                            o.DefaultsUsed == 0 &&
+                                c.DefaultsUsed == 0 &&
+                                (
+                                o.Candidate.Parameters.Length -
+                                (
+                                    if o.Candidate.ExplicitReceiverParameter == nil {
+                                        0
+                                    } else {
+                                        1
+                                    }
+                                )
+                            ) >
+                            (
+                                c.Candidate.Parameters.Length -
+                                (
+                                    if c.Candidate.ExplicitReceiverParameter == nil {
+                                        0
+                                    } else {
+                                        1
+                                    }
+                                )
+                            )
                         )
                     )
                 )
@@ -2337,13 +2356,6 @@ internal partial class OverloadResolver {
                 pool,
                 argTypes,
                 (o UserCandidateRankData, c UserCandidateRankData) -> !o.IsVariadic && c.IsVariadic
-            )
-        }
-        if pool.Count > 1 {
-            pool = FilterTiedUserCandidates(
-                pool,
-                argTypes,
-                (o UserCandidateRankData, c UserCandidateRankData) -> !o.Candidate.IsGeneric && c.Candidate.IsGeneric
             )
         }
         // Phase 2e — issue #2172: when an argument is a task-returning lambda

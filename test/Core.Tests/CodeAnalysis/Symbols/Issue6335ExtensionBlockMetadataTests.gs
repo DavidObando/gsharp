@@ -1632,6 +1632,98 @@ func Probe(
         }
     }
 
+    /// Issue #6388 R43 (PRRT_kwDOCzQNb87CuY-t): contravariant `IConsumer<U[]>` and `IConsumer<List<U>>`
+    /// require a CLR reference conversion from the reference-typed open shape to the actual slot, so
+    /// known value-type slots (`IConsumer[int32]`, `IConsumer[MyStruct]`, `IConsumer[TStruct]`) must be
+    /// rejected while `IConsumer[object]` and `IConsumer[Array]` stay accepted.
+    @Fact
+    func Issue6388_R43_LookupMembers_ContravariantOpenArrayAndGeneric_RejectsValueTypes() {
+        let dir = CreateWorkDir("issue6388-r43-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+namespace ExtR43Meta
+{
+    public interface IConsumer43<in X> { }
+    public static class Ext43
+    {
+        extension<T, U>(T self) where T : IConsumer43<U[]>
+        {
+            public int this[U a] => 1;
+        }
+        extension<T, U>(T self) where T : IConsumer43<List<U>>
+        {
+            public int this[U a, int b] => 2;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR43Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSrc = `package main
+import System
+import ExtR43Meta
+
+struct Val43 { public let N int32 }
+class ConsInt43 : IConsumer43[int32] { }
+class ConsStruct43 : IConsumer43[Val43] { }
+class ConsObj43 : IConsumer43[object] { }
+class ConsArr43 : IConsumer43[Array] { }
+class ConsTp43[A] : IConsumer43[A] { }
+
+func Probe[TStruct struct, TUncon](
+    cInt ConsInt43,
+    cStruct ConsStruct43,
+    cObj ConsObj43,
+    cArr ConsArr43,
+    cTpStruct ConsTp43[TStruct],
+    cTpUncon ConsTp43[TUncon]
+) {
+    let _ = cInt
+    let _ = cStruct
+    let _ = cObj
+    let _ = cArr
+    let _ = cTpStruct
+    let _ = cTpUncon
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta43.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = cInt", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+
+            // Contravariant IConsumer<U[]> (1-arg): reject int32 / Val43 / TStruct; accept object / Array / unconstrained T.
+            Assert.Equal(0, LookupIdxCount(ParamType("cInt"), 1))
+            Assert.Equal(0, LookupIdxCount(ParamType("cStruct"), 1))
+            Assert.Equal(0, LookupIdxCount(ParamType("cTpStruct"), 1))
+            Assert.Equal(1, LookupIdxCount(ParamType("cObj"), 1))
+            Assert.Equal(1, LookupIdxCount(ParamType("cArr"), 1))
+            Assert.Equal(1, LookupIdxCount(ParamType("cTpUncon"), 1))
+
+            // Contravariant IConsumer<List<U>> (2-arg): reject int32 / Val43 / TStruct; accept object / unconstrained T.
+            Assert.Equal(0, LookupIdxCount(ParamType("cInt"), 2))
+            Assert.Equal(0, LookupIdxCount(ParamType("cStruct"), 2))
+            Assert.Equal(0, LookupIdxCount(ParamType("cTpStruct"), 2))
+            Assert.Equal(1, LookupIdxCount(ParamType("cObj"), 2))
+            Assert.Equal(1, LookupIdxCount(ParamType("cTpUncon"), 2))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))
