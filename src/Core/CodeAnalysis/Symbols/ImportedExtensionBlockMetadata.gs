@@ -782,7 +782,8 @@ internal shared class ImportedExtensionBlockMetadata {
                     staticExtensionMethods.Add(
                         MetadataStaticExtensionMethod(method.Name, holder, grouping, method, markerMethod, impl)
                     )
-                } else if !impl.IsExtension && seenExtraHandles.Add(impl.Handle) {
+                } else if !MetadataMemberLookup.HasResolvedExtensionAttribute(holder.Module, impl.Handle) &&
+                    seenExtraHandles.Add(impl.Handle) {
                     extraInstanceMethods.Add(impl)
                 }
             }

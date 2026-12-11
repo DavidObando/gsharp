@@ -388,17 +388,12 @@ internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvide
             }
             return module.Set.GetTypeSymbol(resolved)!!
         }
-        // Unqualified serialized names resolve in the declaring module first, then in the core library (ECMA-335 II.23.3).
+        // Unqualified serialized names resolve only in the declaring assembly, matching MetadataLoadContext.
         if module.TryGetDefinition(fullName, out var localHandle) {
             return module.GetTypeSymbol(localHandle)
         }
         if module.Set.TryResolveNameInAssembly(module.Identity.Name, fullName) is {} forwarded && forwarded.IsResolved {
             return module.Set.GetTypeSymbol(forwarded)!!
-        }
-        for candidate in module.Set.Modules {
-            if candidate.IsCoreLibrary && candidate.TryGetDefinition(fullName, out var coreHandle) {
-                return candidate.GetTypeSymbol(coreHandle)
-            }
         }
         throw TypeLoadException("Could not resolve serialized type: " + fullName)
     }
@@ -724,7 +719,14 @@ internal shared class MetadataMemberLookup {
         if invoke == nil {
             return false
         }
-        let signature = invoke.Signature
+        var signature MetadataMethodSignature
+        try {
+            signature = invoke.Signature
+        } catch (ex Exception) when ex is BadImageFormatException ||
+            ex is ArgumentException ||
+            ex is InvalidOperationException {
+            return false
+        }
         if signature.ContainsMissing {
             return false
         }
@@ -771,7 +773,8 @@ internal shared class MetadataMemberLookup {
             ex is TypeLoadException ||
             ex is FileNotFoundException ||
             ex is FileLoadException ||
-            ex is InvalidOperationException {
+            ex is InvalidOperationException ||
+            ex is ArgumentException {
             return false
         }
         return false
@@ -1083,8 +1086,13 @@ internal class MetadataExtensionHolderIndex {
                         continue
                     }
                     let symbol = module.GetTypeSymbol(handle)
-                    // Match MemberLookup's IsStaticClass load-failure guard (ADR-0209 table 7b, Q4/Q26).
-                    if !symbol.IsBaseChainComplete || symbol.Kinds.IsValueType {
+                    // MLC's Type.IsClass checks only the immediate base (RoType.TypeClassification): a missing
+                    // grandparent retains the holder, while a missing immediate base or base argument rejects it.
+                    let immediateBase = symbol.BaseDefinition
+                    if (immediateBase != nil && !immediateBase.IsResolved) || MetadataTypeKeys.ContainsMissing(
+                        symbol.BaseType
+                    ) ||
+                        symbol.Kinds.IsValueType {
                         continue
                     }
                     let namespaceName = MetadataTypeNameReader.Escape(rawNamespace)
