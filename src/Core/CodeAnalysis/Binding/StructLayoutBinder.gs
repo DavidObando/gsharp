@@ -167,40 +167,28 @@ internal shared class StructLayoutBinder {
         return type == TypeSymbol.Object || Binder.IsReferenceTypeForConstraint(type)
     }
 
-    private func TryGetStorageSize(type TypeSymbol, out size int32) bool {
+    internal func TryGetStorageSize(type TypeSymbol, out size int32) bool {
         size = 0
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return TryGetStorageSize(annotatedBase, out size)
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return TryGetStorageSize(platformUnderlying, out size)
+        }
         if type.IsStatedNullable {
-            return TryGetClrStorageSize(NullableTypeSymbol.GetEffectiveClrType(type), out size)
+            return TryGetClrStorageSize(LayoutHostTypes.TryResolveHostType(type), out size)
         }
         if type is EnumSymbol enumType {
             return TryGetStorageSize(enumType.UnderlyingType, out size)
         }
-        if type is PointerTypeSymbol || type is ByRefTypeSymbol {
+        if type is PointerTypeSymbol ||
+            type is ByRefTypeSymbol ||
+            type is FunctionPointerTypeSymbol ||
+            type is MetadataFunctionPointerTypeSymbol {
             size = nint.Size
             return true
         }
-        if type == TypeSymbol.Bool || type == TypeSymbol.Int8 || type == TypeSymbol.UInt8 {
-            size = 1
-            return true
-        }
-        if type == TypeSymbol.Char || type == TypeSymbol.Int16 || type == TypeSymbol.UInt16 {
-            size = 2
-            return true
-        }
-        if type == TypeSymbol.Int32 || type == TypeSymbol.UInt32 || type == TypeSymbol.Float32 {
-            size = 4
-            return true
-        }
-        if type == TypeSymbol.Int64 || type == TypeSymbol.UInt64 || type == TypeSymbol.Float64 {
-            size = 8
-            return true
-        }
-        if type == TypeSymbol.Decimal {
-            size = 16
-            return true
-        }
-        if type == TypeSymbol.NInt || type == TypeSymbol.NUInt {
-            size = nint.Size
+        if LayoutHostTypes.TryGetBuiltInStorageSize(type, out size) {
             return true
         }
         if type is StructSymbol structType {
@@ -211,6 +199,11 @@ internal shared class StructLayoutBinder {
                     out size
                 )
             )
+        }
+        // ADR-0209 sections 8 and 15: Marshal.SizeOf fails on MLC-loaded imported types, so
+        // handle-backed imported types keep the same false result until PR 6 symbolic layout.
+        if type is MetadataTypeSymbol || type is ConstructedMetadataTypeSymbol {
+            return false
         }
         return TryGetClrStorageSize(type?.ClrType, out size)
     }

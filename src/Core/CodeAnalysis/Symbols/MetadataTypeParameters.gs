@@ -27,6 +27,7 @@ internal shared class MetadataTypeParameters {
             let row = reader.GetGenericParameter(handle)
             let parameter = Create(reader.GetString(row.Name), row.Index, row.Attributes)
             parameter.IsMethodTypeParameter = isMethod
+            parameter.OwnerImageSet = module.Set
             created.Add(parameter)
         }
         let parameters = created.MoveToImmutable()

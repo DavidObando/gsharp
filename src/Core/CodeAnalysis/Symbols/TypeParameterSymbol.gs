@@ -207,6 +207,10 @@ class TypeParameterSymbol : TypeSymbol {
 
     internal prop HasNotNullConstraint bool
 
+    /// Gets or sets the (cref:ReferenceImageSet) that owns this type parameter when decoded from
+    /// imported metadata, or `null` for a source-declared type parameter (ADR-0209 section 7c).
+    internal prop OwnerImageSet ReferenceImageSet?
+
     internal prop ProvesNotNullConstraint bool {
         get {
             var current TypeParameterSymbol? = this
