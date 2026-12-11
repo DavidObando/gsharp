@@ -1634,6 +1634,167 @@ func Probe(
     }
 
     @Fact
+    func Issue6388_R58_LookupMembers_OpenLeafSymbolicVarianceAndJointSupertypeConstraints() {
+        let dir = CreateWorkDir("issue6388-r58-meta")
+        try {
+            let cs = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR58Meta
+{
+    public interface IConsumer58<in A> { }
+    public interface ICov58<out A> { }
+    public interface IOut58<out A> { }
+    public class Base58 { }
+    public class Other58 { }
+
+    public class DispBaseWithCtor58 : IDisposable
+    {
+        public DispBaseWithCtor58() { }
+        public void Dispose() { }
+    }
+
+    public abstract class DispAbstractBase58 : IDisposable
+    {
+        protected DispAbstractBase58() { }
+        public void Dispose() { }
+    }
+
+    public static class ExtR58
+    {
+        // 1. Contravariant sealed nullable ref (IConsumer58<string?>) vs U : notnull (U = string).
+        extension<T, U>(T x) where T : IConsumer58<U> where U : notnull
+        {
+            public int this[U a] => 1;
+        }
+
+        // 2. Symbolic generic interface constraint on source type (Element58 : IOut58<Derived58> vs U : IOut58<Base58>).
+        extension<T, U>(T x) where T : ICov58<U[]> where U : IOut58<Base58>
+        {
+            public int this[U a, int b] => 2;
+        }
+
+        // 3. Contravariant projected generic-parameter leaf (List<U> : IEnumerable<U> vs IEnumerable<string>).
+        extension<T, U>(T x) where T : IConsumer58<List<U>> where U : struct
+        {
+            public int this[U a, int b, int c] => 3;
+        }
+
+        // 3b. Positive contravariant projected generic-parameter leaf (U : class on IEnumerable<object>).
+        extension<T, U>(T x) where T : IConsumer58<List<U>> where U : class
+        {
+            public int this[U a, int b, int c, int d] => 4;
+        }
+
+        // 4. Contravariant array (IConsumer58<object[]>) is covariant in element (U = string[]).
+        extension<T, U>(T x) where T : IConsumer58<U> where U : class, IEnumerable<string>
+        {
+            public int this[U a, int b, int c, int d, int e] => 5;
+        }
+
+        // 5. Covariant joint supertype constraints (U : class, IDisposable, new()).
+        extension<T, U>(T x) where T : ICov58<U[]> where U : class, IDisposable, new()
+        {
+            public int this[U a, int b, int c, int d, int e, int f] => 6;
+        }
+
+        // 5b. Covariant joint supertype satisfied by object (U : class, new() on ICov58<string[]>).
+        extension<T, U>(T x) where T : ICov58<U[]> where U : class, new()
+        {
+            public int this[U a, int b, int c, int d, int e, int f, int g] => 7;
+        }
+    }
+}
+`
+            let asmPath = CompileCSharp15(dir, "ExtR58Meta", cs)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{asmPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR58Meta
+
+class Derived58 : Base58 { }
+class Element58 : IOut58[Derived58] { }
+class BadElement58 : IOut58[Other58] { }
+class MyDerivedDisp58 : DispBaseWithCtor58 {
+    public init(x int32) { }
+}
+class MyDerivedAbsDisp58 : DispAbstractBase58 {
+    public init(x int32) { }
+}
+
+class ConsNullableStr58 : IConsumer58[string?] { }
+class CovGoodElem58 : ICov58[[]Element58] { }
+class CovBadElem58 : ICov58[[]BadElement58] { }
+class ConsEnumStr58 : IConsumer58[IEnumerable[string]] { }
+class ConsEnumInt58 : IConsumer58[IEnumerable[int32]] { }
+class ConsEnumObj58 : IConsumer58[IEnumerable[object]] { }
+class ConsObjArr58 : IConsumer58[[]object] { }
+class CovDispArr58 : ICov58[[]IDisposable] { }
+class CovStrArr58 : ICov58[[]string] { }
+class CovGoodDispDerived58 : ICov58[[]MyDerivedDisp58] { }
+class CovBadDispAbs58 : ICov58[[]MyDerivedAbsDisp58] { }
+
+func Probe(
+    consNullStr ConsNullableStr58,
+    covGoodElem CovGoodElem58,
+    covBadElem CovBadElem58,
+    consEnumStr ConsEnumStr58,
+    consEnumInt ConsEnumInt58,
+    consEnumObj ConsEnumObj58,
+    consObjArr ConsObjArr58,
+    covDispArr CovDispArr58,
+    covStrArr CovStrArr58,
+    covGoodDispDerived CovGoodDispDerived58,
+    covBadDispAbs CovBadDispAbs58
+) {
+    let _ = consNullStr
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta58.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = consNullStr", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, arity int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == arity)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+
+            // 1. IConsumer58<string?> vs U : notnull -> U = string works.
+            Assert.Equal(1, LookupIdxCount(ParamType("consNullStr"), 1))
+
+            // 2. Source Element58 : IOut58[Derived58] vs U : IOut58<Base58> -> symbolic projection accepts; Other58 rejects.
+            Assert.Equal(1, LookupIdxCount(ParamType("covGoodElem"), 2))
+            Assert.Equal(0, LookupIdxCount(ParamType("covBadElem"), 2))
+
+            // 3. Contravariant projected leaf: List<U> : IEnumerable<U> vs IEnumerable<string> rejects U : struct.
+            Assert.Equal(0, LookupIdxCount(ParamType("consEnumStr"), 3))
+            Assert.Equal(1, LookupIdxCount(ParamType("consEnumInt"), 3))
+            Assert.Equal(1, LookupIdxCount(ParamType("consEnumObj"), 4))
+
+            // 4. Contravariant object[] vs U : class, IEnumerable<string> -> U = string[] works.
+            Assert.Equal(1, LookupIdxCount(ParamType("consObjArr"), 5))
+
+            // 5. Covariant joint supertype: IDisposable[] has no supertype satisfying BOTH IDisposable and new().
+            Assert.Equal(0, LookupIdxCount(ParamType("covDispArr"), 6))
+            Assert.Equal(1, LookupIdxCount(ParamType("covStrArr"), 7))
+            Assert.Equal(1, LookupIdxCount(ParamType("covGoodDispDerived"), 6))
+            Assert.Equal(0, LookupIdxCount(ParamType("covBadDispAbs"), 6))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func Issue6388_R31_LookupMembers_OpenArrayRank_NullableAndTupleStructure_InvariantContext_AndValueVariance() {
         let dir = CreateWorkDir("issue6388-r31-meta")
         try {

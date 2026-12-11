@@ -12117,9 +12117,6 @@ internal shared class ClrOverloadResolution {
             for var k = 0; k < supRawArgs.Length; k++ {
                 let rawArg = supRawArgs[k]
                 let projClrArg = projClrArgs[k]
-                if projClrArg.IsGenericParameter {
-                    continue
-                }
                 var projSymArg TypeSymbol? = if !matchedAnnArgs.IsDefaultOrEmpty && k < matchedAnnArgs.Length {
                     matchedAnnArgs[k]
                 } else {
@@ -12156,6 +12153,18 @@ internal shared class ClrOverloadResolution {
                     default: GenericParameterAttributes.None
                 }
                 let targetArg = targetArgs[k]
+                if projClrArg.IsGenericParameter {
+                    if !MatchesOpenLeafTypeParameterConstraint(
+                        targetArg,
+                        projClrArg,
+                        flippedVar,
+                        invariantContext: flippedVar == GenericParameterAttributes.None,
+                        checkNotNullConstraint: projSymArg != nil && !projSymArg.IsStatedNullable
+                    ) {
+                        return false
+                    }
+                    continue
+                }
                 if projClrArg.ContainsGenericParameters {
                     if !MatchesOpenGenericOrArraySlot(
                         targetArg,
@@ -12716,8 +12725,152 @@ internal shared class ClrOverloadResolution {
         return nil
     }
 
-    private func IsConcreteTypeSymbolSatisfyingClosedClrConstraint(actualArg TypeSymbol, constraint Type) bool {
-        if ClrTypeUtilities.AreSame(constraint, typeof(object)) {
+    private func SameTypeSymbolAndClosedClrIgnoringRefNullability(actualArg TypeSymbol, expectedClr Type) bool {
+        if IsErasedForDependentCheck(actualArg) {
+            return false
+        }
+        let expectedSym = TypeSymbol.FromClrTypeWithoutNullability(expectedClr, NullabilityFreeReason.TypeStructure)
+        return TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(actualArg, expectedSym)
+    }
+
+    private func IsClosedClrTypeAssignableToTypeSymbol(closedClr Type, targetSym TypeSymbol, depth int32 = 0) bool {
+        if depth > 64 {
+            return true
+        }
+        if SameTypeSymbolAndClosedClrIgnoringRefNullability(targetSym, closedClr) {
+            return true
+        }
+        let unwrappedTarget = UnwrapNullableAndPlatformForProjection(targetSym)
+        if unwrappedTarget == nil {
+            return true
+        }
+        if unwrappedTarget == TypeSymbol.Object {
+            return !closedClr.IsValueType
+        }
+        try {
+            if !(unwrappedTarget is StructSymbol or InterfaceSymbol) &&
+                !IsErasedForDependentCheck(targetSym) &&
+                unwrappedTarget.ClrType is {} targetClr {
+                return ClrTypeUtilities.IsAssignableByName(targetClr, closedClr)
+            }
+            if closedClr.IsArray && closedClr.GetElementType() is {} closedElem &&
+                TryGetMatchingArrayElementType(unwrappedTarget, closedClr) is {} targetElem {
+                return !closedElem.IsValueType &&
+                    !IsKnownValueTypeForVariance(targetElem) &&
+                    IsClosedClrTypeAssignableToTypeSymbol(closedElem, targetElem, depth + 1)
+            }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
+        return false
+    }
+
+    private func HasConcretePublicParameterlessConstructor(sym TypeSymbol) bool {
+        let unwrapped = UnwrapNullableAndPlatformForProjection(sym)
+        if unwrapped == nil {
+            return false
+        }
+        if unwrapped == TypeSymbol.Object {
+            return true
+        }
+        if unwrapped is StructSymbol userAgg {
+            if !userAgg.IsClass {
+                return !NullableLifting.IsAnyValueTypeNullable(sym)
+            }
+            if userAgg.IsAbstract {
+                return false
+            }
+            return GSharp.Core.CodeAnalysis.Binding.Binder.HasDefaultConstructorForConstraint(userAgg)
+        }
+        if unwrapped is InterfaceSymbol ||
+            unwrapped is SliceTypeSymbol or
+            ArrayTypeSymbol or
+            MetadataArrayTypeSymbol or
+            RectangularArrayTypeSymbol {
+            return false
+        }
+        if unwrapped is ImportedTypeSymbol imported && imported.ClrType is {} importedClr {
+            if importedClr.IsAbstract || importedClr.IsInterface || importedClr.IsArray {
+                return false
+            }
+            return GSharp.Core.CodeAnalysis.Binding.Binder.HasDefaultConstructorForConstraint(imported)
+        }
+        if unwrapped.ClrType is {} clr && !clr.IsAbstract && !clr.IsInterface && !clr.IsArray {
+            return OpenGenericDefinitionHasPublicParameterlessConstructor(clr)
+        }
+        return false
+    }
+
+    private func EnumerateReferenceClassSupertypes(actualArg TypeSymbol) sequence[TypeSymbol] {
+        let unwrapped = UnwrapNullableAndPlatformForProjection(actualArg)
+        if unwrapped == nil {
+            yield break
+        }
+        var yieldedObject = false
+        var startClrSym TypeSymbol? = nil
+        if unwrapped is StructSymbol{IsClass: true} userClass {
+            for current in userClass.GetHierarchy() {
+                yield current
+                if startClrSym == nil && current.ImportedBaseType != nil {
+                    startClrSym = current.ImportedBaseType
+                }
+            }
+        } else if unwrapped == TypeSymbol.Object {
+            yieldedObject = true
+            yield TypeSymbol.Object
+        } else if !(unwrapped is InterfaceSymbol) &&
+            !(
+            unwrapped is SliceTypeSymbol or ArrayTypeSymbol or MetadataArrayTypeSymbol or RectangularArrayTypeSymbol
+        ) {
+            startClrSym = unwrapped
+        }
+        var cur = startClrSym
+        var steps int32 = 0
+        while cur != nil && steps < 64 {
+            steps++
+            let curUnwrapped = UnwrapNullableAndPlatformForProjection(cur)
+            if curUnwrapped == nil {
+                break
+            }
+            if curUnwrapped == TypeSymbol.Object ||
+                (curUnwrapped.ClrType is {} objClr && ClrTypeUtilities.AreSame(objClr, typeof(object))) {
+                yieldedObject = true
+                yield TypeSymbol.Object
+                break
+            }
+            if curUnwrapped.ClrType is {IsInterface: true} || curUnwrapped.ClrType is {IsArray: true} {
+                break
+            }
+            yield curUnwrapped
+            var nextBase TypeSymbol? = nil
+            for rel in MemberLookup.GetClrRelationshipTypeSymbols(curUnwrapped) {
+                let relUnwrapped = UnwrapNullableAndPlatformForProjection(rel)
+                if relUnwrapped != nil &&
+                    (relUnwrapped == TypeSymbol.Object || relUnwrapped.ClrType is {IsClass: true}) {
+                    nextBase = relUnwrapped
+                    break
+                }
+            }
+            if nextBase == nil && curUnwrapped.ClrType is {} fallbackClr {
+                try {
+                    if ClrTypeUtilities.SafeGetBaseType(fallbackClr) is {} fbBase {
+                        nextBase = TypeSymbol.FromClrTypeWithoutNullability(fbBase, NullabilityFreeReason.TypeStructure)
+                    }
+                } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
+            }
+            cur = nextBase
+        }
+        if !yieldedObject {
+            yield TypeSymbol.Object
+        }
+    }
+
+    private func IsConcreteTypeSymbolSatisfyingClosedClrConstraint(
+        actualArg TypeSymbol,
+        constraint Type,
+        depth int32 = 0
+    ) bool {
+        if depth > 64 || ClrTypeUtilities.AreSame(constraint, typeof(object)) {
             return true
         }
         let unwrapped = UnwrapNullableAndPlatformForProjection(actualArg)
@@ -12725,6 +12878,84 @@ internal shared class ClrOverloadResolution {
             return true
         }
         try {
+            if !(unwrapped is StructSymbol or InterfaceSymbol) &&
+                !IsErasedForDependentCheck(actualArg) &&
+                (NullableLifting.GetEffectiveClrType(actualArg) ?? unwrapped.ClrType) is {} exactClr {
+                return ClrTypeUtilities.IsAssignableByName(constraint, exactClr)
+            }
+            if constraint.IsArray {
+                if constraint.GetElementType() is {} expectedElem &&
+                    TryGetMatchingArrayElementType(unwrapped, constraint) is {} actualElem {
+                    return SameTypeSymbolAndClosedClrIgnoringRefNullability(actualElem, expectedElem) ||
+                        (
+                        !IsKnownValueTypeForVariance(actualElem) &&
+                            !expectedElem.IsValueType &&
+                            IsConcreteTypeSymbolSatisfyingClosedClrConstraint(actualElem, expectedElem, depth + 1)
+                    )
+                }
+                return false
+            }
+            if constraint.IsGenericType {
+                let openDef = constraint.GetGenericTypeDefinition()
+                let constraintArgs = constraint.GetGenericArguments()
+                let defParams = openDef.GetGenericArguments()
+                let MatchesProjectedArgs = func (projArgs ImmutableArray[TypeSymbol]) bool {
+                    if projArgs.IsDefaultOrEmpty || projArgs.Length != constraintArgs.Length {
+                        return false
+                    }
+                    for var k = 0; k < constraintArgs.Length; k++ {
+                        let slotVar = if k < defParams.Length {
+                            defParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                        } else {
+                            GenericParameterAttributes.None
+                        }
+                        let actualSlot = projArgs[k]
+                        let expectedSlotClr = constraintArgs[k]
+                        if SameTypeSymbolAndClosedClrIgnoringRefNullability(actualSlot, expectedSlotClr) {
+                            continue
+                        }
+                        if slotVar == GenericParameterAttributes.Covariant &&
+                            !IsKnownValueTypeForVariance(actualSlot) &&
+                            !expectedSlotClr.IsValueType &&
+                            IsConcreteTypeSymbolSatisfyingClosedClrConstraint(actualSlot, expectedSlotClr, depth + 1) {
+                            continue
+                        }
+                        if slotVar == GenericParameterAttributes.Contravariant &&
+                            !IsKnownValueTypeForVariance(actualSlot) &&
+                            !expectedSlotClr.IsValueType &&
+                            IsClosedClrTypeAssignableToTypeSymbol(expectedSlotClr, actualSlot, depth + 1) {
+                            continue
+                        }
+                        return false
+                    }
+                    return true
+                }
+                if unwrapped is MetadataArrayTypeSymbol{IsVector: true} metaVec && Conversion.IsArrayElementInterface(
+                    openDef
+                ) {
+                    return MatchesProjectedArgs(ImmutableArray.Create(metaVec.ElementType))
+                }
+                if unwrapped is SequenceTypeSymbol seq &&
+                    openDef.FullName == "System.Collections.Generic.IEnumerable`1" {
+                    return MatchesProjectedArgs(ImmutableArray.Create(seq.ElementType))
+                }
+                if unwrapped is AsyncSequenceTypeSymbol asyncSeq &&
+                    openDef.FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
+                    return MatchesProjectedArgs(ImmutableArray.Create(asyncSeq.ElementType))
+                }
+                for projArgs in MemberLookup.EnumerateConstructedTypeArgumentsThroughHierarchy(unwrapped, openDef) {
+                    if MatchesProjectedArgs(projArgs) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if unwrapped is SliceTypeSymbol or
+                ArrayTypeSymbol or
+                MetadataArrayTypeSymbol or
+                RectangularArrayTypeSymbol {
+                return ClrTypeUtilities.IsAssignableByName(constraint, typeof(Array))
+            }
             if unwrapped is StructSymbol userAgg {
                 if constraint.IsInterface {
                     for root in EnumerateProjectedRoots(userAgg) {
@@ -12739,9 +12970,25 @@ internal shared class ClrOverloadResolution {
                 }
                 return UserReferenceTypeErasedSymbolSatisfiesBaseConstraint(userAgg, constraint)
             }
-            if !IsErasedForDependentCheck(actualArg) &&
-                (NullableLifting.GetEffectiveClrType(actualArg) ?? unwrapped.ClrType) is {} actualClr {
-                return ClrTypeUtilities.IsAssignableByName(constraint, actualClr)
+            if unwrapped is InterfaceSymbol userIface {
+                if constraint.IsInterface {
+                    for root in EnumerateProjectedRoots(userIface) {
+                        if root.ClrType is {} rClr && ClrTypeUtilities.IsAssignableByName(constraint, rClr) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+                return false
+            }
+            if unwrapped is SequenceTypeSymbol {
+                return ClrTypeUtilities.IsAssignableByName(constraint, typeof(System.Collections.IEnumerable))
+            }
+            if unwrapped is AsyncSequenceTypeSymbol {
+                return false
+            }
+            if unwrapped is ImportedTypeSymbol && unwrapped.ClrType is {} importedFallbackClr {
+                return ClrTypeUtilities.IsAssignableByName(constraint, importedFallbackClr)
             }
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return true
@@ -12768,24 +13015,32 @@ internal shared class ClrOverloadResolution {
             return true
         }
         let actualBare = actualArg.StripTopLevelPlatform()
+        let unwrappedActual = UnwrapNullableAndPlatformForProjection(actualArg)
         let actualIsKnownValueType = IsKnownValueTypeForVariance(actualArg)
-        let actualIsKnownRefType = GSharp
-            .Core
-            .CodeAnalysis
-            .Binding
-            .Binder
-            .IsReferenceTypeForConstraint(UnwrapNullableAndPlatformForProjection(actualArg))
+        let actualIsKnownRefType = GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(unwrappedActual)
         // CLR variance conversions apply only to reference types; a value-type argument forces invariant identity (#6388).
         var effVar = if invariantContext || actualIsKnownValueType {
             GenericParameterAttributes.None
         } else {
             variance & GenericParameterAttributes.VarianceMask
         }
-        // In a contravariant slot against a sealed concrete reference type (e.g. `string`), `U` is forced to `actualArg`.
-        if effVar == GenericParameterAttributes.Contravariant && !TypeSymbol.ContainsTypeParameter(actualArg) &&
+        let isArrayActual = unwrappedActual is SliceTypeSymbol or
+            ArrayTypeSymbol or
+            MetadataArrayTypeSymbol or
+            RectangularArrayTypeSymbol ||
+            unwrappedActual?.ClrType is {IsArray: true}
+        var effectiveActualArg = actualArg
+        var effectiveCheckNotNull = checkNotNullConstraint
+        // In a contravariant slot against a sealed non-array concrete reference type (e.g. `string` / `string?`),
+        // `U` is forced to `unwrappedActual` (arrays stay covariant in their element type; `string <: string?` stays valid).
+        if effVar == GenericParameterAttributes.Contravariant && !isArrayActual && !TypeSymbol.ContainsTypeParameter(
+            actualArg
+        ) &&
             !IsErasedForDependentCheck(actualArg) &&
-            actualArg.ClrType is {IsSealed: true} {
+            unwrappedActual?.ClrType is {IsSealed: true} {
             effVar = GenericParameterAttributes.None
+            effectiveActualArg = unwrappedActual
+            effectiveCheckNotNull = false
         }
         if effVar == GenericParameterAttributes.None {
             if actualBare is TypeParameterSymbol {
@@ -12801,11 +13056,11 @@ internal shared class ClrOverloadResolution {
                 return true
             }
             if (attrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
-                if !actualIsKnownValueType || NullableLifting.IsAnyValueTypeNullable(actualArg) {
+                if !actualIsKnownValueType || NullableLifting.IsAnyValueTypeNullable(effectiveActualArg) {
                     return false
                 }
                 if HasDeclaredUnmanagedConstraint(expectedParam) &&
-                    !GSharp.Core.CodeAnalysis.Binding.Binder.IsUnmanagedTypeForConstraint(actualArg) {
+                    !GSharp.Core.CodeAnalysis.Binding.Binder.IsUnmanagedTypeForConstraint(effectiveActualArg) {
                     return false
                 }
             }
@@ -12814,19 +13069,19 @@ internal shared class ClrOverloadResolution {
             }
             if (attrs & GenericParameterAttributes.DefaultConstructorConstraint) != 0 &&
                 (attrs & GenericParameterAttributes.NotNullableValueTypeConstraint) == 0 &&
-                !GSharp.Core.CodeAnalysis.Binding.Binder.HasDefaultConstructorForConstraint(actualArg) {
+                !HasConcretePublicParameterlessConstructor(effectiveActualArg) {
                 return false
             }
-            if checkNotNullConstraint &&
+            if effectiveCheckNotNull &&
                 HasDeclaredNotNullConstraint(expectedParam) &&
-                !GSharp.Core.CodeAnalysis.Binding.Binder.SatisfiesNotNullConstraint(actualArg) {
+                !GSharp.Core.CodeAnalysis.Binding.Binder.SatisfiesNotNullConstraint(effectiveActualArg) {
                 return false
             }
             for c in constraints {
                 if c.IsGenericParameter || c.ContainsGenericParameters {
                     continue
                 }
-                if !IsConcreteTypeSymbolSatisfyingClosedClrConstraint(actualArg, c) {
+                if !IsConcreteTypeSymbolSatisfyingClosedClrConstraint(effectiveActualArg, c) {
                     return false
                 }
             }
@@ -12836,7 +13091,34 @@ internal shared class ClrOverloadResolution {
             if (attrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
                 return false
             }
+            if checkNotNullConstraint &&
+                HasDeclaredNotNullConstraint(expectedParam) &&
+                !GSharp.Core.CodeAnalysis.Binding.Binder.SatisfiesNotNullConstraint(actualArg) {
+                return false
+            }
             if !TypeSymbol.ContainsTypeParameter(actualArg) {
+                if (attrs & GenericParameterAttributes.DefaultConstructorConstraint) != 0 {
+                    // Only concrete non-abstract classes in `actualArg`'s class chain can jointly satisfy `new()` and all bounds.
+                    for sup in EnumerateReferenceClassSupertypes(actualArg) {
+                        if !HasConcretePublicParameterlessConstructor(sup) {
+                            continue
+                        }
+                        var supSatisfiesAll = true
+                        for c in constraints {
+                            if c.IsGenericParameter || c.ContainsGenericParameters {
+                                continue
+                            }
+                            if !IsConcreteTypeSymbolSatisfyingClosedClrConstraint(sup, c) {
+                                supSatisfiesAll = false
+                                break
+                            }
+                        }
+                        if supSatisfiesAll {
+                            return true
+                        }
+                    }
+                    return false
+                }
                 for c in constraints {
                     if c.IsGenericParameter || c.ContainsGenericParameters {
                         continue
@@ -12848,13 +13130,13 @@ internal shared class ClrOverloadResolution {
             }
             return true
         }
-        // Contravariant (`U <: actualArg`): reference-type subtype of non-sealed `actualArg`.
+        // Contravariant (`U <: actualArg`): reference-type subtype of non-sealed (or array) `actualArg`.
         if (attrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
             return false
         }
         if !TypeSymbol.ContainsTypeParameter(actualArg) &&
             !IsErasedForDependentCheck(actualArg) &&
-            UnwrapNullableAndPlatformForProjection(actualArg)?.ClrType is {IsClass: true} actualClassClr &&
+            unwrappedActual?.ClrType is {IsClass: true} actualClassClr &&
             !ClrTypeUtilities.AreSame(actualClassClr, typeof(object)) {
             try {
                 for c in constraints {

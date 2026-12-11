@@ -10087,6 +10087,79 @@ func Main() { }
         }
     }
 
+    @Fact
+    func Issue6388_R58_ExactSourceIndexSetter_ReturnsAssignedValueAndSupportsCompoundAssignment() {
+        let dir = CreateWorkDir("issue6388-r58-exact-idx-setter")
+        try {
+            const src = `package App6388R58
+import System
+
+interface IExactIdx58 {
+    prop this[i Index] int32 { get; set; }
+}
+
+class ExactBox58 : IExactIdx58 {
+    private let items []int32 = []int32{10, 20, 30}
+    public prop this[i Index] int32 {
+        get {
+            let slot = if i.IsFromEnd { this.items.Length - i.Value } else { i.Value }
+            return this.items[slot]
+        }
+        set {
+            let slot = if i.IsFromEnd { this.items.Length - i.Value } else { i.Value }
+            this.items[slot] = value
+        }
+    }
+}
+
+class Trace58 {
+    public var Log string = ""
+    private let box ExactBox58 = ExactBox58()
+    public func GetBox() ExactBox58 {
+        this.Log = this.Log + "R"
+        return this.box
+    }
+    public func GetIface() IExactIdx58 {
+        this.Log = this.Log + "I"
+        return this.box
+    }
+    public func GetOff(n int32) int32 {
+        this.Log = this.Log + "K"
+        return n
+    }
+    public func GetVal(v int32) int32 {
+        this.Log = this.Log + "V"
+        return v
+    }
+}
+
+func Main() {
+    let t = Trace58()
+    let n int32 = (t.GetBox()[^t.GetOff(1)] = t.GetVal(7))
+    let m int32 = (t.GetBox()[^t.GetOff(1)] += t.GetVal(5))
+    let k int32 = (t.GetIface()[^t.GetOff(2)] = t.GetVal(99))
+    let p int32 = (t.GetIface()[^t.GetOff(2)] += t.GetVal(1))
+    let final1 = t.GetBox()[^1]
+    let final2 = t.GetBox()[^2]
+    Console.WriteLine(
+        n.ToString() + ":" + m.ToString() + ":" + k.ToString() + ":" + p.ToString() + ":" +
+        final1.ToString() + ":" + final2.ToString() + ":" + t.Log
+    )
+}
+`
+            let exe = Path.Combine(dir, "app58.dll")
+            let log = Compile(dir, "app58.gs", src, exe, "/target:exe")
+            Assert.True(File.Exists(exe), "Exact source Index setter assignment expressions must compile:\n" + log)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            IlVerifier.Verify(exe)
+            let (exit, output) = RunDotnet(exe)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"7:12:99:100:12:100:RKVRKVIKVIKVRR"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

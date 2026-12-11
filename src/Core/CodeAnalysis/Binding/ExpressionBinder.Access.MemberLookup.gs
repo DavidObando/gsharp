@@ -5741,14 +5741,16 @@ internal partial class ExpressionBinder {
                 if exactWriteUser is {} ewu {
                     let userIndexer = ewu.Indexer
                     let substitution = ewu.Sub
-                    let userWriteTarget = ViewIndexerReceiver(liveWriteTarget, ewu.View, diagnosticLocation)
                     let parameterType = SubstituteIndexerType(userIndexer.Parameters[0].Type, substitution)
                     if userIndexer.SetterSymbol != nil {
                         if isReadOnlyReceiver {
                             Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
                             return BoundErrorExpression(nil)
                         }
-                        let valueType = SubstituteIndexerType(userIndexer.Type, substitution)
+                        let valueType = SubstituteIndexerType(
+                            userIndexer.SetterSymbol!!.Parameters[^1].Type,
+                            substitution
+                        )
                         let convertedIndex = conversions.BindCallArgumentWithRefKind(
                             diagnosticLocation,
                             indexValue,
@@ -5765,15 +5767,30 @@ internal partial class ExpressionBinder {
                         ) {
                             return BoundErrorExpression(nil)
                         }
-                        return BoundUserInstanceCallExpression(
-                            nil,
-                            userWriteTarget,
-                            userIndexer.SetterSymbol!!,
-                            TrailingIndexerDefaults(userIndexer, 1, substitution).Insert(0, convertedIndex).Add(value)
+                        let capturedTarget = CaptureUserIndexerWriteReceiver(
+                            liveWriteTarget,
+                            statements,
+                            alreadyCaptured: capturedReceiverAddress != nil
                         )
+                        let capturedUserWriteTarget = ViewIndexerReceiver(capturedTarget, ewu.View, diagnosticLocation)
+                        let indexRead = CaptureUserIndexerArgument(convertedIndex, statements)
+                        let resultName = "<idxAsnValue${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
+                        let valLocal = LocalVariableSymbol(resultName, isReadOnly: true, valueType)
+                        $scope.TryDeclareVariable(valLocal)
+                        let valRead = BoundVariableExpression(nil, valLocal)
+                        let call = BoundUserInstanceCallExpression(
+                            nil,
+                            capturedUserWriteTarget,
+                            userIndexer.SetterSymbol!!,
+                            TrailingIndexerDefaults(userIndexer, 1, substitution).Insert(0, indexRead).Add(valRead)
+                        )
+                        statements.Add(BoundVariableDeclaration(nil, valLocal, value))
+                        statements.Add(BoundExpressionStatement(nil, call))
+                        return BoundBlockExpression(nil, statements.ToImmutable(), valRead)
                     }
                     if targetType is StructSymbol &&
                         userIndexer.GetterSymbol is {ReturnRefKind: RefKind.Ref} refGetter {
+                        let userWriteTarget = ViewIndexerReceiver(liveWriteTarget, ewu.View, diagnosticLocation)
                         if isReadOnlyReceiver {
                             Diagnostics.ReportCannotAssign(diagnosticLocation, "this[]")
                             return BoundErrorExpression(nil)
