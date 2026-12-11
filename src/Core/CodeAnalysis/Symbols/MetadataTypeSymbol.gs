@@ -7,6 +7,7 @@ package GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.ComponentModel
 import System.Reflection
 import System.Reflection.Metadata
 import System.Threading
@@ -291,6 +292,42 @@ internal class MetadataTypeSymbol : TypeSymbol {
 
     /// Reads the answer for a type this module defines. The symbol is a view, so it has no state of its own.
     override prop IsValueType bool -> Kinds.IsValueType
+
+    /// Gets the layout metadata of a non-interface type, or `null` for an interface (ADR-0209 Q20).
+    internal prop Layout MetadataTypeLayout? -> MetadataAttributes.ReadTypeLayout(Module.Reader, Handle)
+
+    /// Gets whether the type carries `[IsByRefLikeAttribute]` (ADR-0209 Q3, Q16).
+    internal prop IsByRefLike bool -> MetadataAttributes.HasAttribute(
+        Module.Reader,
+        Handle,
+        MetadataAttributes.CompilerServicesNamespace,
+        MetadataAttributes.IsByRefLikeName
+    )
+
+    /// Gets whether the type carries `[IsReadOnlyAttribute]` (ADR-0209 Q16).
+    internal prop IsReadOnly bool -> MetadataAttributes.HasAttribute(
+        Module.Reader,
+        Handle,
+        MetadataAttributes.CompilerServicesNamespace,
+        MetadataAttributes.IsReadOnlyName
+    )
+
+    /// Gets whether the type carries `[ExtensionAttribute]` (ADR-0209 Q16).
+    internal prop IsExtension bool -> MetadataAttributes.HasAttribute(
+        Module.Reader,
+        Handle,
+        MetadataAttributes.CompilerServicesNamespace,
+        MetadataAttributes.ExtensionName
+    )
+
+    /// Gets `[ObsoleteAttribute]` metadata when present on the type (ADR-0209 Q16).
+    internal prop Obsolete MetadataObsoleteInfo? -> MetadataAttributes.TryReadObsolete(Module.Reader, Handle)
+
+    /// Gets `[EditorBrowsableAttribute]` state when present on the type (ADR-0209 Q16).
+    internal prop EditorBrowsable EditorBrowsableState? -> MetadataAttributes.TryReadEditorBrowsable(
+        Module.Reader,
+        Handle
+    )
 }
 
 /// The result of walking the base chain of a type definition.

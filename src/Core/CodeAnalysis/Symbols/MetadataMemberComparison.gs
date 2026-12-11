@@ -4,9 +4,12 @@
 
 package GSharp.Core.CodeAnalysis.Symbols
 
+import GSharp.Core.CodeAnalysis.Binding
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.ComponentModel
+import System.Globalization
 import System.IO
 import System.Linq
 import System.Reflection
@@ -44,6 +47,7 @@ internal shared class MetadataMemberComparison {
                     continue
                 }
                 Add(result, module, fullName, TypeMembers(type, module), SymbolMembers(symbol))
+                CompareMemberMetadata(result, module, fullName, type, symbol)
                 if !type.IsNested && type.IsAbstract && type.IsSealed && !type.IsGenericTypeDefinition {
                     CompareExtensionBlocks(result, module, fullName, resolver, set, type, symbol)
                 }
@@ -304,7 +308,11 @@ internal shared class MetadataMemberComparison {
             MethodSignature(
                 MetadataTypeKeys.Of(signature.ReturnType) + MetadataModifiers.Format(signature.ReturnType),
                 signature.Parameters.Select(
-                    (p MetadataParameter) -> MetadataTypeKeys.Of(p.Type) + MetadataModifiers.Format(p.Type)
+                    (p MetadataParameter) -> Parameter(
+                        p.Name,
+                        cast[int32](p.Attributes),
+                        MetadataTypeKeys.Of(p.Type) + MetadataModifiers.Format(p.Type)
+                    )
                 )
             )
         }
@@ -312,10 +320,7 @@ internal shared class MetadataMemberComparison {
         let nullability = if signature.ContainsMissing {
             "n:n/a"
         } else {
-            "n:" + MetadataNullability.Mark(
-                property.NullablePropertyType.Type,
-                property.NullablePropertyType.IsDeferred
-            )
+            "n:" + SignatureMarks(property.NullableSignature)
         }
         return Line(
             "property",
@@ -336,7 +341,19 @@ internal shared class MetadataMemberComparison {
         let accessors = Row(event_.Adder).ToString() + "/" + Row(event_.Remover).ToString() + "/" + Row(
             event_.Raiser
         ).ToString()
-        return Line("event", Row(event_.Handle), event_.Name, cast[int32](event_.Flags), accessors, text)
+        let nullability = if MetadataTypeKeys.ContainsMissing(event_.HandlerType) {
+            "n:n/a"
+        } else {
+            "n:" + MetadataNullability.Mark(event_.NullableHandlerType.Type, event_.NullableHandlerType.IsDeferred)
+        }
+        return Line(
+            "event",
+            Row(event_.Handle),
+            event_.Name,
+            cast[int32](event_.Flags),
+            accessors + "/" + nullability,
+            text
+        )
     }
 
     // The attribute bits that the symbol keeps, rebuilt for the shared GenericShape spelling.
@@ -448,14 +465,20 @@ internal shared class MetadataMemberComparison {
 
     internal func DescribeProperty(property PropertyInfo, declaredParameterCount int32) string {
         var text = ""
+        var indexParameters = Array.Empty[ParameterInfo]()
         try {
+            indexParameters = IndexParameters(property, declaredParameterCount)
             text = MethodSignature(
                 MetadataTypeKeys.Of(property.PropertyType) + MetadataModifiers.Format(
                     property.GetRequiredCustomModifiers(),
                     property.GetOptionalCustomModifiers()
                 ),
-                IndexParameters(property, declaredParameterCount).Select(
-                    (p ParameterInfo) -> MetadataTypeKeys.Of(p.ParameterType) + Modifiers(p)
+                indexParameters.Select(
+                    (p ParameterInfo) -> Parameter(
+                        p.Name ?? "",
+                        cast[int32](p.Attributes),
+                        MetadataTypeKeys.Of(p.ParameterType) + Modifiers(p)
+                    )
                 )
                     .ToList()
             )
@@ -468,7 +491,16 @@ internal shared class MetadataMemberComparison {
         var nullability = "n:n/a"
         if text != "signature-missing" {
             try {
-                nullability = "n:" + PositionMark(property.PropertyType, property, property.DeclaringType)
+                let paramEnclosing MemberInfo? = cast[MemberInfo?](getter ?? setter) ??
+                    cast[MemberInfo?](property.DeclaringType)
+                let propMark = PositionMark(property.PropertyType, property, property.DeclaringType)
+                let paramMarks = string.Concat(
+                    indexParameters.Select(
+                        (p ParameterInfo) -> ";" +
+                            PositionMark(p.ParameterType, p, paramEnclosing, IsOptionalNullDefaultOracle(p))
+                    )
+                )
+                nullability = "n:r" + propMark + paramMarks
             } catch (ex Exception) when IsLoadFailure(ex) {
                 nullability = "n:n/a"
             }
@@ -485,8 +517,10 @@ internal shared class MetadataMemberComparison {
 
     internal func DescribeEvent(event_ EventInfo) string {
         var text = ""
+        var handlerType Type? = nil
         try {
-            text = MetadataTypeKeys.Of(event_.EventHandlerType)
+            handlerType = event_.EventHandlerType
+            text = MetadataTypeKeys.Of(handlerType)
         } catch (ex Exception) when IsLoadFailure(ex) {
             text = "signature-missing"
         }
@@ -495,7 +529,22 @@ internal shared class MetadataMemberComparison {
             AccessorRow(event_.GetRemoveMethod(true)) +
             "/" +
             AccessorRow(event_.GetRaiseMethod(true))
-        return Line("event", Row(event_.MetadataToken), event_.Name, cast[int32](event_.Attributes), accessors, text)
+        var nullability = "n:n/a"
+        if text != "signature-missing" && handlerType != nil {
+            try {
+                nullability = "n:" + PositionMark(handlerType, event_, event_.DeclaringType)
+            } catch (ex Exception) when IsLoadFailure(ex) {
+                nullability = "n:n/a"
+            }
+        }
+        return Line(
+            "event",
+            Row(event_.MetadataToken),
+            event_.Name,
+            cast[int32](event_.Attributes),
+            accessors + "/" + nullability,
+            text
+        )
     }
 
     // Reflection takes the index parameters of a property from its accessor. F#'s `static member get_IsNone(option)`
@@ -544,8 +593,41 @@ internal shared class MetadataMemberComparison {
             ""
         }
         return "r" + returnText + string.Concat(
-            method.GetParameters().Select((p ParameterInfo) -> ";" + PositionMark(p.ParameterType, p, p.Member))
+            method.GetParameters().Select(
+                (p ParameterInfo) -> ";" + PositionMark(p.ParameterType, p, p.Member, IsOptionalNullDefaultOracle(p))
+            )
         )
+    }
+
+    // `MetadataLoadContext` wraps a parameter with no `Param` row (token row 0) in `RoThinMethodParameter`,
+    // which inherits `HasDefaultValue == true` and `RawDefaultValue == null`. ECMA-335 and runtime reflection report
+    // no default (`false`, `DBNull.Value`).
+    private func HasParamRow(parameter ParameterInfo) bool -> Row(parameter.MetadataToken) != 0
+
+    private func IsOptionalNullDefaultOracle(parameter ParameterInfo) bool {
+        if !HasParamRow(parameter) {
+            return false
+        }
+        try {
+            if !(parameter.HasDefaultValue || parameter.IsOptional) {
+                return false
+            }
+            let rawDefault object? = parameter.RawDefaultValue
+            if rawDefault is decimal || ConstantExpressionEvaluator.TryGetDecimalConstantAttributeValue(
+                parameter.GetCustomAttributesData(),
+                out _
+            ) {
+                return false
+            }
+            return rawDefault == nil || object.ReferenceEquals(rawDefault, Missing.Value) || object.ReferenceEquals(
+                rawDefault,
+                DBNull.Value
+            )
+        } catch (exception Exception) when exception is FormatException ||
+            exception is InvalidOperationException ||
+            exception is NotSupportedException {
+            return false
+        }
     }
 
     private func PeelByRef(type Type) Type -> if type.IsByRef {
@@ -569,7 +651,12 @@ internal shared class MetadataMemberComparison {
 
     // One position on the legacy side. `Nullable<T>` of a value type is a stated nullable by structure, in both models.
     @NullabilityFunnel
-    private func PositionMark(type Type, declaration ICustomAttributeProvider, enclosing MemberInfo?) string {
+    private func PositionMark(
+        type Type,
+        declaration ICustomAttributeProvider,
+        enclosing MemberInfo?,
+        liftNullDefault bool = false
+    ) string {
         let core = PeelByRef(type)
         if !MetadataNullability.IsSinglePosition(core) {
             return "~"
@@ -577,12 +664,456 @@ internal shared class MetadataMemberComparison {
         if NullableLifting.GetValueTypeNullableUnderlyingClr(core) != nil {
             return MetadataNullability.Mark(ImportedReferenceNullability.Nullable)
         }
-        return MetadataNullability.Mark(
-            NullabilityImportRule.DecideConcrete(
-                ClrNullability.ClassifyPosition(ClrNullability.ReadNullableFlags(declaration, enclosing), 0),
-                KindOf(core)
-            )
+        let kind = KindOf(core)
+        var decision = NullabilityImportRule.DecideConcrete(
+            ClrNullability.ClassifyPosition(ClrNullability.ReadNullableFlags(declaration, enclosing), 0),
+            kind
         )
+        if liftNullDefault && kind == TypeArgumentKind.Reference {
+            decision = ImportedReferenceNullability.Nullable
+        }
+        return MetadataNullability.Mark(decision)
+    }
+
+    // ---- Q9, Q16, Q19, Q20: parameter defaults/flags, field constants/offsets, and member custom attributes
+
+    private func CompareMemberMetadata(
+        result List[ModelDisagreement],
+        module MetadataModule,
+        fullName string,
+        type Type,
+        symbol MetadataTypeSymbol
+    ) {
+        let subjectPrefix = module.Identity.Name + "!" + fullName
+        try {
+            let reflectionMethods = List[MethodBase]()
+            reflectionMethods.AddRange(type.GetMethods(AllDeclared))
+            reflectionMethods.AddRange(type.GetConstructors(AllDeclared))
+            let orderedMethods = reflectionMethods.OrderBy((m MethodBase) -> m.MetadataToken).ToList()
+            let symbolMethods = symbol.Methods
+            let methodCount = Math.Min(orderedMethods.Count, symbolMethods.Length)
+            for var i = 0; i < methodCount; i++ {
+                CompareMethodMetadata(result, subjectPrefix, orderedMethods[i], symbolMethods[i])
+            }
+            let orderedFields = type.GetFields(AllDeclared).OrderBy((f FieldInfo) -> f.MetadataToken).ToList()
+            let symbolFields = symbol.Fields
+            let fieldCount = Math.Min(orderedFields.Count, symbolFields.Length)
+            for var i = 0; i < fieldCount; i++ {
+                CompareFieldMetadata(result, subjectPrefix, orderedFields[i], symbolFields[i])
+            }
+            let orderedProperties = type
+                .GetProperties(AllDeclared)
+                .OrderBy((p PropertyInfo) -> p.MetadataToken)
+                .ToList()
+            let symbolProperties = symbol.Properties
+            let propertyCount = Math.Min(orderedProperties.Count, symbolProperties.Length)
+            for var i = 0; i < propertyCount; i++ {
+                ComparePropertyMetadata(result, subjectPrefix, module, orderedProperties[i], symbolProperties[i])
+            }
+            let orderedEvents = type.GetEvents(AllDeclared).OrderBy((e EventInfo) -> e.MetadataToken).ToList()
+            let symbolEvents = symbol.Events
+            let eventCount = Math.Min(orderedEvents.Count, symbolEvents.Length)
+            for var i = 0; i < eventCount; i++ {
+                CompareEventMetadata(result, subjectPrefix, orderedEvents[i], symbolEvents[i])
+            }
+        } catch (ex Exception) when IsLoadFailure(ex) {
+            return
+        }
+    }
+
+    private func CompareMethodMetadata(
+        result List[ModelDisagreement],
+        subjectPrefix string,
+        method MethodBase,
+        symbol MetadataMethodSymbol
+    ) {
+        let memberSubject = subjectPrefix + "." + symbol.Name + "#" + Row(symbol.Handle).ToString()
+        try {
+            let attrs = method.GetCustomAttributesData()
+            let expectedAttrs = FormatMethodAttributes(
+                HasAttribute(attrs, "System.Runtime.CompilerServices.ExtensionAttribute"),
+                HasAttribute(attrs, "System.Runtime.CompilerServices.IsReadOnlyAttribute"),
+                HasAttribute(attrs, "System.Diagnostics.CodeAnalysis.DoesNotReturnAttribute"),
+                ReadObsolete(attrs),
+                FormatEditorBrowsableOracle(attrs),
+                ReadUnsupportedFeature(method)
+            )
+            let actualAttrs = FormatMethodAttributes(
+                symbol.IsExtension,
+                symbol.IsReadOnly,
+                symbol.IsDoesNotReturn,
+                symbol.Obsolete,
+                FormatEditorBrowsable(symbol.EditorBrowsable),
+                ReadUnsupportedFeature(symbol.Owner.Module, symbol.Handle)
+            )
+            if expectedAttrs != actualAttrs && !SameAttributesWhereOracleCannotRead(expectedAttrs, actualAttrs) {
+                result.Add(ModelDisagreement("Q16.member-attributes", memberSubject, expectedAttrs, actualAttrs))
+            }
+        } catch (ex Exception) when IsLoadFailure(ex) { }
+        try {
+            let reflectionParams = method.GetParameters()
+            let symbolParams = symbol.Signature.Parameters
+            let count = Math.Min(reflectionParams.Length, symbolParams.Length)
+            for var i = 0; i < count; i++ {
+                CompareParameterMetadata(result, memberSubject, reflectionParams[i], symbolParams[i])
+            }
+        } catch (ex Exception) when IsLoadFailure(ex) { }
+    }
+
+    private func CompareFieldMetadata(
+        result List[ModelDisagreement],
+        subjectPrefix string,
+        field FieldInfo,
+        symbol MetadataFieldSymbol
+    ) {
+        let memberSubject = subjectPrefix + "." + symbol.Name + "#" + Row(symbol.Handle).ToString()
+        try {
+            let attrs = field.GetCustomAttributesData()
+            let expectedAttrs = FormatCommonAttributes(
+                ReadObsolete(attrs),
+                FormatEditorBrowsableOracle(attrs),
+                ReadUnsupportedFeature(field)
+            )
+            let actualAttrs = FormatCommonAttributes(
+                symbol.Obsolete,
+                FormatEditorBrowsable(symbol.EditorBrowsable),
+                ReadUnsupportedFeature(symbol.Owner.Module, symbol.Handle)
+            )
+            if expectedAttrs != actualAttrs && !SameAttributesWhereOracleCannotRead(expectedAttrs, actualAttrs) {
+                result.Add(ModelDisagreement("Q16.member-attributes", memberSubject, expectedAttrs, actualAttrs))
+            }
+            let expectedOffset = ReadFieldOffset(attrs)
+            if expectedOffset != symbol.FieldOffset {
+                result.Add(
+                    ModelDisagreement(
+                        "Q20.field-layout",
+                        memberSubject,
+                        expectedOffset.ToString(CultureInfo.InvariantCulture),
+                        symbol.FieldOffset.ToString(CultureInfo.InvariantCulture)
+                    )
+                )
+            }
+            let expectedHasDec = ConstantExpressionEvaluator.TryGetDecimalConstantAttributeValue(
+                attrs,
+                out var expectedDec
+            )
+            let actualHasDec = symbol.TryGetDecimalConstantValue(out var actualDec)
+            if expectedHasDec != actualHasDec || (expectedHasDec && expectedDec != actualDec) {
+                result.Add(
+                    ModelDisagreement(
+                        "Q19.field-decimal-constant",
+                        memberSubject,
+                        if expectedHasDec {
+                            MetadataAttributes.FormatConstant(expectedDec)
+                        } else {
+                            "none"
+                        },
+                        if actualHasDec {
+                            MetadataAttributes.FormatConstant(actualDec)
+                        } else {
+                            "none"
+                        }
+                    )
+                )
+            }
+        } catch (ex Exception) when IsLoadFailure(ex) { }
+        let expectedHasDefault = (field.Attributes & FieldAttributes.HasDefault) != 0
+        let actualHasDefault = symbol.HasDefault
+        if expectedHasDefault != actualHasDefault {
+            result.Add(
+                ModelDisagreement(
+                    "Q19.field-constant",
+                    memberSubject,
+                    expectedHasDefault.ToString(),
+                    actualHasDefault.ToString()
+                )
+            )
+        } else if expectedHasDefault {
+            try {
+                let expectedText = MetadataAttributes.FormatConstant(field.GetRawConstantValue())
+                let actualText = if symbol.TryGetRawConstantValue(out var actualVal) {
+                    MetadataAttributes.FormatConstant(actualVal)
+                } else {
+                    "unreadable"
+                }
+                if expectedText != actualText {
+                    result.Add(ModelDisagreement("Q19.field-constant", memberSubject, expectedText, actualText))
+                }
+            } catch (ex Exception) when IsLoadFailure(ex) ||
+                ex is InvalidOperationException ||
+                ex is FormatException { }
+        }
+    }
+
+    private func ComparePropertyMetadata(
+        result List[ModelDisagreement],
+        subjectPrefix string,
+        module MetadataModule,
+        property PropertyInfo,
+        symbol MetadataPropertySymbol
+    ) {
+        let memberSubject = subjectPrefix + "." + symbol.Name + "#" + Row(symbol.Handle).ToString()
+        try {
+            let attrs = property.GetCustomAttributesData()
+            let expectedAttrs = FormatCommonAttributes(
+                ReadObsolete(attrs),
+                FormatEditorBrowsableOracle(attrs),
+                ReadUnsupportedFeature(property)
+            )
+            let actualAttrs = FormatCommonAttributes(
+                symbol.Obsolete,
+                FormatEditorBrowsable(symbol.EditorBrowsable),
+                ReadUnsupportedFeature(symbol.Owner.Module, symbol.Handle)
+            )
+            if expectedAttrs != actualAttrs && !SameAttributesWhereOracleCannotRead(expectedAttrs, actualAttrs) {
+                result.Add(ModelDisagreement("Q16.member-attributes", memberSubject, expectedAttrs, actualAttrs))
+            }
+        } catch (ex Exception) when IsLoadFailure(ex) { }
+        try {
+            let declaredCount = MetadataMembers.DeclaredParameterCount(module.Reader, symbol.Handle)
+            let reflectionParams = IndexParameters(property, declaredCount)
+            let symbolParams = symbol.Signature.Parameters
+            let count = Math.Min(reflectionParams.Length, symbolParams.Length)
+            for var i = 0; i < count; i++ {
+                CompareParameterMetadata(result, memberSubject, reflectionParams[i], symbolParams[i])
+            }
+        } catch (ex Exception) when IsLoadFailure(ex) { }
+    }
+
+    private func CompareEventMetadata(
+        result List[ModelDisagreement],
+        subjectPrefix string,
+        event_ EventInfo,
+        symbol MetadataEventSymbol
+    ) {
+        let memberSubject = subjectPrefix + "." + symbol.Name + "#" + Row(symbol.Handle).ToString()
+        try {
+            let attrs = event_.GetCustomAttributesData()
+            let expectedAttrs = FormatCommonAttributes(
+                ReadObsolete(attrs),
+                FormatEditorBrowsableOracle(attrs),
+                ReadUnsupportedFeature(event_)
+            )
+            let actualAttrs = FormatCommonAttributes(
+                symbol.Obsolete,
+                FormatEditorBrowsable(symbol.EditorBrowsable),
+                ReadUnsupportedFeature(symbol.Owner.Module, symbol.Handle)
+            )
+            if expectedAttrs != actualAttrs && !SameAttributesWhereOracleCannotRead(expectedAttrs, actualAttrs) {
+                result.Add(ModelDisagreement("Q16.member-attributes", memberSubject, expectedAttrs, actualAttrs))
+            }
+        } catch (ex Exception) when IsLoadFailure(ex) { }
+    }
+
+    private func CompareParameterMetadata(
+        result List[ModelDisagreement],
+        memberSubject string,
+        parameter ParameterInfo,
+        symbol MetadataParameter
+    ) {
+        let subject = memberSubject + "[" + symbol.Ordinal.ToString() + ":" + symbol.Name + "]"
+        try {
+            let hasParamRow = HasParamRow(parameter)
+            let attrs = parameter.GetCustomAttributesData()
+            let expectedParams = HasAttribute(attrs, "System.ParamArrayAttribute")
+            let expectedHasDefault = hasParamRow && parameter.HasDefaultValue
+            let expectedIsNullDefault = IsOptionalNullDefaultOracle(parameter)
+            let actualDefault = symbol.DefaultInfo
+            var expectedDefaultText = "dbnull"
+            if hasParamRow {
+                try {
+                    expectedDefaultText = MetadataAttributes.FormatConstant(parameter.RawDefaultValue)
+                } catch (ex Exception) when ex is FormatException ||
+                    ex is InvalidOperationException ||
+                    ex is NotSupportedException {
+                    expectedDefaultText = "unreadable"
+                }
+            }
+            let actualDefaultText = if !actualDefault.HasSimpleValue {
+                "other"
+            } else if expectedDefaultText == "unreadable" {
+                "unreadable"
+            } else {
+                MetadataAttributes.FormatConstant(actualDefault.RawValue)
+            }
+            let expected = string.Join(
+                "|",
+                "in:" + parameter.IsIn.ToString(),
+                "out:" + parameter.IsOut.ToString(),
+                "opt:" + parameter.IsOptional.ToString(),
+                "params:" + expectedParams.ToString(),
+                "hasDef:" + expectedHasDefault.ToString(),
+                "nullDef:" + expectedIsNullDefault.ToString(),
+                "def:" + expectedDefaultText
+            )
+            let actual = string.Join(
+                "|",
+                "in:" + symbol.IsIn.ToString(),
+                "out:" + symbol.IsOut.ToString(),
+                "opt:" + symbol.IsOptional.ToString(),
+                "params:" + symbol.IsParams.ToString(),
+                "hasDef:" + actualDefault.HasDefaultValue.ToString(),
+                "nullDef:" + actualDefault.IsNullDefault.ToString(),
+                "def:" + actualDefaultText
+            )
+            if expected != actual {
+                result.Add(ModelDisagreement("Q9.parameter", subject, expected, actual))
+            }
+        } catch (ex Exception) when IsLoadFailure(ex) { }
+    }
+
+    internal func HasAttribute(attrs IList[CustomAttributeData], fullName string) bool {
+        for ad in attrs {
+            if string.Equals(ad.AttributeType?.FullName, fullName, StringComparison.Ordinal) {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal func ReadObsolete(attrs IList[CustomAttributeData]) MetadataObsoleteInfo? {
+        for ad in attrs {
+            if !string.Equals(ad.AttributeType?.FullName, "System.ObsoleteAttribute", StringComparison.Ordinal) {
+                continue
+            }
+            var message string? = nil
+            var isError = false
+            if ad.ConstructorArguments.Count >= 1 {
+                message = ad.ConstructorArguments[0].Value as string
+            }
+            if ad.ConstructorArguments.Count >= 2 && ad.ConstructorArguments[1].Value is bool b {
+                isError = b
+            }
+            var diagnosticId string? = nil
+            var urlFormat string? = nil
+            for named in ad.NamedArguments {
+                if named.MemberName == "DiagnosticId" {
+                    diagnosticId = named.TypedValue.Value as string
+                } else if named.MemberName == "UrlFormat" {
+                    urlFormat = named.TypedValue.Value as string
+                }
+            }
+            return MetadataObsoleteInfo(message, isError, diagnosticId, urlFormat)
+        }
+        return nil
+    }
+
+    // In a reference-pack closure where `System.Runtime` defines `System.Enum` instead of forwarding to
+    // `System.Private.CoreLib`, `MetadataLoadContext` throws `ArgumentException` when decoding an enum attribute
+    // argument through `ConstructorArguments`. Return `n/a` so only the unreadable `eb:` field is excused.
+    internal func FormatEditorBrowsableOracle(attrs IList[CustomAttributeData]) string {
+        for ad in attrs {
+            if !string.Equals(
+                ad.AttributeType?.FullName,
+                "System.ComponentModel.EditorBrowsableAttribute",
+                StringComparison.Ordinal
+            ) {
+                continue
+            }
+            try {
+                if ad.ConstructorArguments.Count != 1 {
+                    continue
+                }
+                if ad.ConstructorArguments[0].Value is {} raw {
+                    return Convert.ToInt32(raw, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)
+                }
+            } catch (ex Exception) when ex is ArgumentException || IsLoadFailure(ex) {
+                return "n/a"
+            }
+        }
+        return "none"
+    }
+
+    // Excuses only an `eb:n/a` field when the oracle observed `[EditorBrowsableAttribute]` but could not decode its
+    // enum argument; every other field must match and the handle model must have decoded a non-none `eb:` value.
+    internal func SameAttributesWhereOracleCannotRead(expected string, actual string) bool {
+        let expectedFields = expected.Split('|')
+        let actualFields = actual.Split('|')
+        if expectedFields.Length != actualFields.Length {
+            return false
+        }
+        var excused = false
+        for var i = 0; i < expectedFields.Length; i++ {
+            if expectedFields[i] == "eb:n/a" {
+                if !actualFields[i].StartsWith("eb:", StringComparison.Ordinal) || actualFields[i] == "eb:none" {
+                    return false
+                }
+                excused = true
+            } else if expectedFields[i] != actualFields[i] {
+                return false
+            }
+        }
+        return excused
+    }
+
+    private func ReadFieldOffset(attrs IList[CustomAttributeData]) int32 {
+        for ad in attrs {
+            if string.Equals(
+                ad.AttributeType?.FullName,
+                "System.Runtime.InteropServices.FieldOffsetAttribute",
+                StringComparison.Ordinal
+            ) &&
+                ad.ConstructorArguments.Count == 1 &&
+                ad.ConstructorArguments[0].Value is {} raw {
+                return Convert.ToInt32(raw, CultureInfo.InvariantCulture)
+            }
+        }
+        return -1
+    }
+
+    internal func FormatObsolete(info MetadataObsoleteInfo?) string -> if info == nil {
+        "none"
+    } else {
+        (info.Message ?? "<null>") + "/" + info.IsError.ToString() +
+            "/" +
+            (info.DiagnosticId ?? "") +
+            "/" +
+            (info.UrlFormat ?? "")
+    }
+
+    internal func FormatEditorBrowsable(state EditorBrowsableState?) string -> if state == nil {
+        "none"
+    } else {
+        (cast[int32](state.Value)).ToString(CultureInfo.InvariantCulture)
+    }
+
+    private func FormatCommonAttributes(
+        obsolete MetadataObsoleteInfo?,
+        browsable string,
+        unsupportedFeature string
+    ) string -> string.Join("|", "obs:" + FormatObsolete(obsolete), "eb:" + browsable, "cfr:" + unsupportedFeature)
+
+    private func FormatMethodAttributes(
+        isExtension bool,
+        isReadOnly bool,
+        isDoesNotReturn bool,
+        obsolete MetadataObsoleteInfo?,
+        browsable string,
+        unsupportedFeature string
+    ) string -> string
+        .Join(
+        "|",
+        "ext:" + isExtension.ToString(),
+        "ro:" + isReadOnly.ToString(),
+        "dnr:" + isDoesNotReturn.ToString(),
+        "obs:" + FormatObsolete(obsolete),
+        "eb:" + browsable,
+        "cfr:" + unsupportedFeature
+    )
+
+    private func ReadUnsupportedFeature(
+        member MemberInfo
+    ) string -> if CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(member, out var feature) {
+        feature
+    } else {
+        ""
+    }
+
+    private func ReadUnsupportedFeature(module MetadataModule, handle EntityHandle) string -> if
+    CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(module, handle, out var feature) {
+        feature
+    } else {
+        ""
     }
 
     // The modifiers of a parameter position, by the shared format.

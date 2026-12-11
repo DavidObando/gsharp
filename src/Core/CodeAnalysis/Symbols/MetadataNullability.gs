@@ -95,11 +95,14 @@ internal shared class MetadataNullability {
 
     /// Reads the nullability of one position from its structure and its bytes.
     /// The structure may be by-ref and may carry custom modifiers; both are kept around the result.
+    /// When `liftNullDefault` is true, an optional null default widens a reference position to stated nullable
+    /// through (cref:NullabilityImportRule.ApplyNullDefaultLift) while keeping `State` as the declared state (Q9).
     @NullabilityFunnel
     internal func ApplyPosition(
         set ReferenceImageSet,
         structure TypeSymbol,
-        flags ImmutableArray[uint8]
+        flags ImmutableArray[uint8],
+        liftNullDefault bool = false
     ) MetadataNullablePosition {
         let outer = MetadataModifiers.Of(structure)
         var core = MetadataModifiers.Strip(structure)
@@ -115,6 +118,9 @@ internal shared class MetadataNullability {
             return MetadataNullablePosition(structure, state, true)
         }
         var applied = NullabilityImportRule.ApplyConcrete(core, state)
+        if liftNullDefault {
+            applied = NullabilityImportRule.ApplyNullDefaultLift(applied)
+        }
         if !inner.IsEmpty {
             applied = set.GetModified(applied, inner)
         }
@@ -250,15 +256,10 @@ internal shared class MetadataNullability {
     }
 
     // The signature blob of an attribute constructor, or the empty handle for a shape this reader does not know.
-    private func ConstructorSignature(reader MetadataReader, constructor EntityHandle) BlobHandle {
-        if constructor.Kind == HandleKind.MemberReference {
-            return reader.GetMemberReference(cast[MemberReferenceHandle](constructor)).Signature
-        }
-        if constructor.Kind == HandleKind.MethodDefinition {
-            return reader.GetMethodDefinition(cast[MethodDefinitionHandle](constructor)).Signature
-        }
-        return default(BlobHandle)
-    }
+    private func ConstructorSignature(
+        reader MetadataReader,
+        constructor EntityHandle
+    ) BlobHandle -> MetadataAttributes.ConstructorSignature(reader, constructor)
 
     /// Tells whether an attribute constructor's first parameter is an array. The signature is the calling convention
     /// byte, the parameter count, the return type (void), then the first parameter's type; each type may be preceded by
@@ -306,34 +307,9 @@ internal shared class MetadataNullability {
     }
 
     // The attribute type is matched by namespace and name, as ADR-0209 section 6 says: the type is never constructed.
-    // The constructor is a method definition (the attribute is declared in this module) or a member reference whose
-    // parent is a type reference or a type definition.
-    internal func IsAttribute(reader MetadataReader, attribute CustomAttribute, name string) bool {
-        let constructor = attribute.Constructor
-        var typeNamespace = default(StringHandle)
-        var typeName = default(StringHandle)
-        if constructor.Kind == HandleKind.MemberReference {
-            let parent = reader.GetMemberReference(cast[MemberReferenceHandle](constructor)).Parent
-            if parent.Kind == HandleKind.TypeReference {
-                let reference = reader.GetTypeReference(cast[TypeReferenceHandle](parent))
-                typeNamespace = reference.Namespace
-                typeName = reference.Name
-            } else if parent.Kind == HandleKind.TypeDefinition {
-                let definition = reader.GetTypeDefinition(cast[TypeDefinitionHandle](parent))
-                typeNamespace = definition.Namespace
-                typeName = definition.Name
-            } else {
-                return false
-            }
-        } else if constructor.Kind == HandleKind.MethodDefinition {
-            let declaring = reader.GetTypeDefinition(
-                reader.GetMethodDefinition(cast[MethodDefinitionHandle](constructor)).GetDeclaringType()
-            )
-            typeNamespace = declaring.Namespace
-            typeName = declaring.Name
-        } else {
-            return false
-        }
-        return reader.GetString(typeName) == name && reader.GetString(typeNamespace) == AttributeNamespace
-    }
+    internal func IsAttribute(
+        reader MetadataReader,
+        attribute CustomAttribute,
+        name string
+    ) bool -> MetadataAttributes.IsAttribute(reader, attribute, AttributeNamespace, name)
 }
