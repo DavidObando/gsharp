@@ -72,6 +72,7 @@ internal class MetadataParameterDefault {
 /// ever constructed or loaded through reflection.
 internal shared class MetadataAttributes {
     internal const SystemNamespace string = "System"
+    internal const ReflectionNamespace string = "System.Reflection"
     internal const CompilerServicesNamespace string = "System.Runtime.CompilerServices"
     internal const CodeAnalysisNamespace string = "System.Diagnostics.CodeAnalysis"
     internal const ComponentModelNamespace string = "System.ComponentModel"
@@ -88,6 +89,7 @@ internal shared class MetadataAttributes {
     internal const DateTimeConstantName string = "DateTimeConstantAttribute"
     internal const DefaultParameterValueName string = "DefaultParameterValueAttribute"
     internal const InternalsVisibleToName string = "InternalsVisibleToAttribute"
+    internal const AssemblyMetadataName string = "AssemblyMetadataAttribute"
 
     /// Tells whether a custom attribute names a top-level attribute type by namespace and name.
     internal func IsAttribute(

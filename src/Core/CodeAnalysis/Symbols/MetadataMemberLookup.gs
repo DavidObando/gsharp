@@ -9,6 +9,7 @@ import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Diagnostics.CodeAnalysis
+import System.IO
 import System.Reflection
 import System.Reflection.Metadata
 import System.Threading
@@ -243,6 +244,158 @@ internal class MetadataMemberIndex {
     }
 }
 
+/// `ICustomAttributeTypeProvider` backed by a (cref:MetadataModule) and its (cref:ReferenceImageSet)
+/// so (cref:CustomAttribute.DecodeValue) shares the exact ECMA-335 decoder used by `MetadataLoadContext`
+/// (ADR-0209 sections 5 and 6).
+internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvider[TypeSymbol] {
+    private let module MetadataModule
+
+    internal init(module MetadataModule) {
+        this.module = module
+    }
+
+    func GetPrimitiveType(typeCode PrimitiveTypeCode) TypeSymbol -> MetadataSignatureDecoder.BuiltIn(typeCode)
+
+    func GetSZArrayType(elementType TypeSymbol) TypeSymbol -> module.Set.GetArray(elementType)
+
+    func GetSystemType() TypeSymbol {
+        if module.Set.WellKnown.TryGet("System.Type") is {} resolved && resolved.IsResolved {
+            return module.Set.GetTypeSymbol(resolved)!!
+        }
+        throw TypeLoadException("Could not resolve System.Type.")
+    }
+
+    func IsSystemType(type TypeSymbol) bool -> type is MetadataTypeSymbol def &&
+        def.Module.IsCoreLibrary &&
+        def.FullName == "System.Type"
+
+    func GetTypeFromDefinition(
+        reader MetadataReader,
+        handle TypeDefinitionHandle,
+        rawTypeKind uint8
+    ) TypeSymbol -> module.GetTypeSymbol(handle)
+
+    func GetTypeFromReference(reader MetadataReader, handle TypeReferenceHandle, rawTypeKind uint8) TypeSymbol {
+        let resolved = module.Set.ResolveTypeReference(module, handle)
+        if !resolved.IsResolved {
+            throw TypeLoadException("Could not resolve custom attribute type reference: " + resolved.FullName)
+        }
+        return module.Set.GetTypeSymbol(resolved)!!
+    }
+
+    func GetTypeFromSerializedName(name string) TypeSymbol {
+        if string.IsNullOrEmpty(name) {
+            throw BadImageFormatException("Custom attribute serialized type name is empty.")
+        }
+        if !TypeName.TryParse(name.AsSpan(), out var parsed) {
+            throw BadImageFormatException("Custom attribute serialized type name is malformed: " + name)
+        }
+        return ResolveParsedTypeName(parsed)
+    }
+
+    func GetUnderlyingEnumType(type TypeSymbol) PrimitiveTypeCode {
+        if type is not MetadataTypeSymbol enumSymbol || !enumSymbol.Kinds.IsEnum {
+            throw BadImageFormatException("Custom attribute enum type is not an enum.")
+        }
+        for field in enumSymbol.Fields {
+            if (field.Flags & FieldAttributes.Static) != 0 {
+                continue
+            }
+            let underlying = field.FieldType
+            if object.ReferenceEquals(underlying, TypeSymbol.Bool) {
+                return PrimitiveTypeCode.Boolean
+            }
+            if object.ReferenceEquals(underlying, TypeSymbol.Char) {
+                return PrimitiveTypeCode.Char
+            }
+            if object.ReferenceEquals(underlying, TypeSymbol.Int8) {
+                return PrimitiveTypeCode.SByte
+            }
+            if object.ReferenceEquals(underlying, TypeSymbol.UInt8) {
+                return PrimitiveTypeCode.Byte
+            }
+            if object.ReferenceEquals(underlying, TypeSymbol.Int16) {
+                return PrimitiveTypeCode.Int16
+            }
+            if object.ReferenceEquals(underlying, TypeSymbol.UInt16) {
+                return PrimitiveTypeCode.UInt16
+            }
+            if object.ReferenceEquals(underlying, TypeSymbol.Int32) {
+                return PrimitiveTypeCode.Int32
+            }
+            if object.ReferenceEquals(underlying, TypeSymbol.UInt32) {
+                return PrimitiveTypeCode.UInt32
+            }
+            if object.ReferenceEquals(underlying, TypeSymbol.Int64) {
+                return PrimitiveTypeCode.Int64
+            }
+            if object.ReferenceEquals(underlying, TypeSymbol.UInt64) {
+                return PrimitiveTypeCode.UInt64
+            }
+            break
+        }
+        throw BadImageFormatException("Custom attribute enum has an unsupported underlying type.")
+    }
+
+    private func ResolveParsedTypeName(typeName TypeName) TypeSymbol {
+        if typeName.IsPointer {
+            return PointerTypeSymbol.Get(ResolveParsedTypeName(typeName.GetElementType()))
+        }
+        if typeName.IsByRef {
+            return ByRefTypeSymbol.Get(ResolveParsedTypeName(typeName.GetElementType()))
+        }
+        if typeName.IsSZArray {
+            return module.Set.GetArray(ResolveParsedTypeName(typeName.GetElementType()))
+        }
+        if typeName.IsVariableBoundArrayType {
+            let element = ResolveParsedTypeName(typeName.GetElementType())
+            let rank = typeName.GetArrayRank()
+            return if rank == 1 {
+                module.Set.GetNonVectorArray(element)
+            } else {
+                RectangularArrayTypeSymbol.Get(element, rank)
+            }
+        }
+        if typeName.IsConstructedGenericType {
+            let definition = ResolveParsedTypeName(typeName.GetGenericTypeDefinition())
+            if definition is not MetadataTypeSymbol metaDef {
+                throw TypeLoadException("Custom attribute generic definition is not a metadata type.")
+            }
+            let genericArgs = typeName.GetGenericArguments()
+            if genericArgs.Length != metaDef.GenericParameters.Length {
+                throw TypeLoadException("Custom attribute generic argument count mismatch.")
+            }
+            let argsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](genericArgs.Length)
+            for arg in genericArgs {
+                argsBuilder.Add(ResolveParsedTypeName(arg))
+            }
+            return module.Set.GetConstructed(metaDef, argsBuilder.MoveToImmutable())
+        }
+        let fullName = typeName.FullName
+        let asmName = typeName.AssemblyName?.Name
+        if !string.IsNullOrEmpty(asmName) {
+            let resolved = module.Set.TryResolveNameInAssembly(asmName, fullName)
+            if resolved == nil || !resolved.IsResolved {
+                throw TypeLoadException("Could not resolve serialized type: " + fullName + ", " + asmName)
+            }
+            return module.Set.GetTypeSymbol(resolved)!!
+        }
+        // Unqualified serialized names resolve in the declaring module first, then in the core library (ECMA-335 II.23.3).
+        if module.TryGetDefinition(fullName, out var localHandle) {
+            return module.GetTypeSymbol(localHandle)
+        }
+        if module.Set.TryResolveNameInAssembly(module.Identity.Name, fullName) is {} forwarded && forwarded.IsResolved {
+            return module.Set.GetTypeSymbol(forwarded)!!
+        }
+        for candidate in module.Set.Modules {
+            if candidate.IsCoreLibrary && candidate.TryGetDefinition(fullName, out var coreHandle) {
+                return candidate.GetTypeSymbol(coreHandle)
+            }
+        }
+        throw TypeLoadException("Could not resolve serialized type: " + fullName)
+    }
+}
+
 /// Handle-backed `[InternalsVisibleTo]` and type/member accessibility rules (ADR-0209 Q12).
 /// @remarks Mirrors (cref:ImportedAssemblySemantics.GrantsInternalAccessTo) and (cref:ClrMemberVisibility)
 /// without reflection.
@@ -260,12 +413,14 @@ internal shared class MetadataAccessibility {
         return trimmed.Trim()
     }
 
-    /// Reads normalized friend assembly names from `[assembly: InternalsVisibleToAttribute]` rows.
-    /// Any unresolvable assembly attribute type or malformed IVT payload denies all external friends to match
-    /// (cref:ImportedAssemblySemantics.ReadAssemblySemantics) (ADR-0209 table 7b, Q12).
+    /// Reads normalized friend assembly names from `[assembly: InternalsVisibleToAttribute]` rows using
+    /// (cref:CustomAttribute.DecodeValue). Any unresolvable assembly attribute type or decode failure on
+    /// `InternalsVisibleToAttribute` or `AssemblyMetadataAttribute` denies all external friends, matching
+    /// (cref:ImportedAssemblySemantics.ReadAssemblySemantics) (ADR-0209 section 6, table 7b Q12).
     internal func ReadFriendAssemblies(module MetadataModule) ImmutableHashSet[string] {
         let reader = module.Reader
         let builder = ImmutableHashSet.CreateBuilder[string](StringComparer.Ordinal)
+        var provider MetadataCustomAttributeTypeProvider? = nil
         for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
             let attribute = reader.GetCustomAttribute(handle)
             // ImportedAssemblySemantics reads every assembly attribute's AttributeType; any unresolvable
@@ -273,32 +428,36 @@ internal shared class MetadataAccessibility {
             if !CanResolveAttributeType(module, attribute.Constructor) {
                 return ImmutableHashSet[string].Empty
             }
-            if !MetadataAttributes.IsAttribute(
+            let isIvt = MetadataAttributes.IsAttribute(
                 reader,
                 attribute,
                 MetadataAttributes.CompilerServicesNamespace,
                 MetadataAttributes.InternalsVisibleToName
-            ) {
+            )
+            let isAsmMeta = !isIvt && MetadataAttributes.IsAttribute(
+                reader,
+                attribute,
+                MetadataAttributes.ReflectionNamespace,
+                MetadataAttributes.AssemblyMetadataName
+            )
+            if !isIvt && !isAsmMeta {
                 continue
             }
-            let signature = MetadataAttributes.ConstructorSignature(reader, attribute.Constructor)
-            if !IsSingleStringConstructorSignature(reader, signature) {
-                continue
-            }
+            provider ??= MetadataCustomAttributeTypeProvider(module)
             try {
-                var blob = reader.GetBlobReader(attribute.Value)
-                if blob.RemainingBytes < 3 || blob.ReadUInt16() != 1 {
-                    return ImmutableHashSet[string].Empty
+                let decoded = attribute.DecodeValue(provider)
+                if isIvt && decoded.FixedArguments.Length > 0 && decoded.FixedArguments[0].Value is string rawName {
+                    let normalized = NormalizeAssemblyName(rawName)
+                    if !string.IsNullOrEmpty(normalized) {
+                        builder.Add(normalized)
+                    }
                 }
-                let rawName = blob.ReadSerializedString()
-                if !TrySkipNamedArguments(module, &blob) {
-                    return ImmutableHashSet[string].Empty
-                }
-                let normalized = NormalizeAssemblyName(rawName)
-                if !string.IsNullOrEmpty(normalized) {
-                    builder.Add(normalized)
-                }
-            } catch (BadImageFormatException) {
+            } catch (ex Exception) when ex is BadImageFormatException ||
+                ex is TypeLoadException ||
+                ex is FileNotFoundException ||
+                ex is FileLoadException ||
+                ex is InvalidOperationException ||
+                ex is ArgumentException {
                 return ImmutableHashSet[string].Empty
             }
         }
@@ -328,285 +487,6 @@ internal shared class MetadataAccessibility {
             return !MetadataTypeKeys.ContainsMissing(decoded)
         }
         return false
-    }
-
-    private func IsSingleStringConstructorSignature(reader MetadataReader, signature BlobHandle) bool {
-        if signature.IsNil {
-            return false
-        }
-        var blob = reader.GetBlobReader(signature)
-        if blob.RemainingBytes < 4 {
-            return false
-        }
-        let header = blob.ReadSignatureHeader()
-        if header.Kind != SignatureKind.Method || header.IsGeneric || !header.IsInstance {
-            return false
-        }
-        if !blob.TryReadCompressedInteger(out var parameterCount) || parameterCount != 1 {
-            return false
-        }
-        if !TryReadUnmodifiedTypeCode(&blob, out var returnCode) || returnCode != 0x01 {
-            return false
-        }
-        if !TryReadUnmodifiedTypeCode(&blob, out var paramCode) || paramCode != 0x0E {
-            return false
-        }
-        return blob.RemainingBytes == 0
-    }
-
-    private func TryReadUnmodifiedTypeCode(ref blob BlobReader, out typeCode uint8) bool {
-        typeCode = 0
-        while true {
-            if blob.RemainingBytes < 1 {
-                return false
-            }
-            let code = blob.ReadByte()
-            // Skip CMOD_REQD (0x1F) and CMOD_OPT (0x20) followed by a TypeDefOrRefOrSpec coded index.
-            if code == 0x1F || code == 0x20 {
-                if !blob.TryReadCompressedInteger(out _) {
-                    return false
-                }
-                continue
-            }
-            typeCode = code
-            return true
-        }
-    }
-
-    private func TrySkipNamedArguments(module MetadataModule, ref blob BlobReader) bool {
-        if blob.RemainingBytes < 2 {
-            return false
-        }
-        let namedCount = blob.ReadUInt16()
-        for var i = 0; i < int32(namedCount); i++ {
-            if blob.RemainingBytes < 1 {
-                return false
-            }
-            let kind = blob.ReadByte()
-            if kind != 0x53 && kind != 0x54 {
-                return false
-            }
-            if !TryReadCustomAttributeFieldOrPropType(
-                module,
-                &blob,
-                allowArray: true,
-                allowBoxed: true,
-                out var tag,
-                out var elementTag,
-                out var enumByteSize
-            ) {
-                return false
-            }
-            if blob.RemainingBytes < 1 {
-                return false
-            }
-            let name = blob.ReadSerializedString()
-            if string.IsNullOrEmpty(name) {
-                return false
-            }
-            if !TrySkipCustomAttributeValue(module, &blob, tag, elementTag, enumByteSize) {
-                return false
-            }
-        }
-        return true
-    }
-
-    private func TryReadCustomAttributeFieldOrPropType(
-        module MetadataModule,
-        ref blob BlobReader,
-        allowArray bool,
-        allowBoxed bool,
-        out tag uint8,
-        out elementTag uint8,
-        out enumByteSize int32
-    ) bool {
-        tag = 0
-        elementTag = 0
-        enumByteSize = 0
-        if blob.RemainingBytes < 1 {
-            return false
-        }
-        tag = blob.ReadByte()
-        if (tag >= 0x02 && tag <= 0x0E) || tag == 0x50 {
-            return true
-        }
-        if tag == 0x51 {
-            return allowBoxed
-        }
-        if tag == 0x55 {
-            if blob.RemainingBytes < 1 {
-                return false
-            }
-            let enumTypeName = blob.ReadSerializedString()
-            if string.IsNullOrEmpty(enumTypeName) {
-                return false
-            }
-            enumByteSize = ResolveEnumByteSize(module, enumTypeName)
-            return enumByteSize > 0
-        }
-        if tag == 0x1D && allowArray {
-            return TryReadCustomAttributeFieldOrPropType(
-                module,
-                &blob,
-                allowArray: false,
-                allowBoxed: true,
-                out elementTag,
-                out _,
-                out enumByteSize
-            )
-        }
-        return false
-    }
-
-    private func TrySkipCustomAttributeValue(
-        module MetadataModule,
-        ref blob BlobReader,
-        tag uint8,
-        elementTag uint8,
-        enumByteSize int32
-    ) bool {
-        switch tag {
-            case 0x02, 0x04, 0x05 {
-                if blob.RemainingBytes < 1 {
-                    return false
-                }
-                blob.ReadByte()
-                return true
-            }
-            case 0x03, 0x06, 0x07 {
-                if blob.RemainingBytes < 2 {
-                    return false
-                }
-                blob.ReadUInt16()
-                return true
-            }
-            case 0x08, 0x09, 0x0C {
-                if blob.RemainingBytes < 4 {
-                    return false
-                }
-                blob.ReadUInt32()
-                return true
-            }
-            case 0x0A, 0x0B, 0x0D {
-                if blob.RemainingBytes < 8 {
-                    return false
-                }
-                blob.ReadUInt64()
-                return true
-            }
-            case 0x0E, 0x50 {
-                if blob.RemainingBytes < 1 {
-                    return false
-                }
-                let _ = blob.ReadSerializedString()
-                return true
-            }
-            case 0x55 {
-                if enumByteSize <= 0 || blob.RemainingBytes < enumByteSize {
-                    return false
-                }
-                blob.Offset = blob.Offset + enumByteSize
-                return true
-            }
-            case 0x51 {
-                if !TryReadCustomAttributeFieldOrPropType(
-                    module,
-                    &blob,
-                    allowArray: true,
-                    allowBoxed: false,
-                    out var innerTag,
-                    out var innerElementTag,
-                    out var innerEnumSize
-                ) {
-                    return false
-                }
-                return TrySkipCustomAttributeValue(module, &blob, innerTag, innerElementTag, innerEnumSize)
-            }
-            case 0x1D {
-                if blob.RemainingBytes < 4 {
-                    return false
-                }
-                let length = blob.ReadInt32()
-                if length == -1 {
-                    return true
-                }
-                if length < -1 || length > blob.RemainingBytes {
-                    return false
-                }
-                for var i = 0; i < length; i++ {
-                    if !TrySkipCustomAttributeValue(module, &blob, elementTag, 0, enumByteSize) {
-                        return false
-                    }
-                }
-                return true
-            }
-            default {
-                return false
-            }
-        }
-    }
-
-    private func ResolveEnumByteSize(module MetadataModule, serializedTypeName string) int32 {
-        let comma = serializedTypeName.IndexOf(',')
-        let fullName = if comma >= 0 {
-            serializedTypeName.Substring(0, comma).Trim()
-        } else {
-            serializedTypeName.Trim()
-        }
-        let assemblyName = if comma >= 0 {
-            NormalizeAssemblyName(serializedTypeName.Substring(comma + 1))
-        } else {
-            nil
-        }
-        var resolved ResolvedTypeReference? = nil
-        if assemblyName != nil {
-            resolved = module.Set.TryResolveNameInAssembly(assemblyName, fullName)
-        } else if module.TryGetDefinition(fullName, out var localHandle) {
-            resolved = ResolvedTypeReference(module, localHandle)
-        } else {
-            resolved = module.Set.TryResolveName(fullName)
-        }
-        if resolved == nil || !resolved.IsResolved {
-            return 0
-        }
-        let enumSymbol = module.Set.GetTypeSymbol(resolved)
-        if enumSymbol == nil || !enumSymbol.Kinds.IsEnum {
-            return 0
-        }
-        for field in enumSymbol.Fields {
-            if (field.Flags & FieldAttributes.Static) != 0 {
-                continue
-            }
-            let underlying = field.FieldType
-            if object.ReferenceEquals(underlying, TypeSymbol.Int8) || object.ReferenceEquals(
-                underlying,
-                TypeSymbol.UInt8
-            ) ||
-                object.ReferenceEquals(underlying, TypeSymbol.Bool) {
-                return 1
-            }
-            if object.ReferenceEquals(underlying, TypeSymbol.Int16) || object.ReferenceEquals(
-                underlying,
-                TypeSymbol.UInt16
-            ) ||
-                object.ReferenceEquals(underlying, TypeSymbol.Char) {
-                return 2
-            }
-            if object.ReferenceEquals(underlying, TypeSymbol.Int32) || object.ReferenceEquals(
-                underlying,
-                TypeSymbol.UInt32
-            ) {
-                return 4
-            }
-            if object.ReferenceEquals(underlying, TypeSymbol.Int64) || object.ReferenceEquals(
-                underlying,
-                TypeSymbol.UInt64
-            ) {
-                return 8
-            }
-            return 0
-        }
-        return 0
     }
 
     /// Tells whether [`module`](paramref) grants internal access to [`consumerAssemblyName`](paramref).

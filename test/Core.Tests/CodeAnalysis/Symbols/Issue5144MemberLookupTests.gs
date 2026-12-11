@@ -602,6 +602,117 @@ open class Issue5144MemberLookupTests {
     }
 
     @Fact
+    func Q12_InternalsVisibleTo_MalformedAssemblyMetadataAttribute_DeniesExternalFriends() {
+        let validIvtPayload = []uint8{
+            0x01,
+            0x00,
+            0x0A,
+            0x47,
+            0x6F,
+            0x6F,
+            0x64,
+            0x46,
+            0x72,
+            0x69,
+            0x65,
+            0x6E,
+            0x64,
+            0x00,
+            0x00
+        }
+        // Invalid prolog (0x0000 instead of 0x0001) on AssemblyMetadataAttribute(string, string).
+        let badMetadataPayload = []uint8{0x00, 0x00, 0x01, 0x6B, 0x01, 0x76, 0x00, 0x00}
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let asmPath = Path.Combine(dir, "IvtBadAsmMeta5144.dll")
+            File.WriteAllBytes(
+                asmPath,
+                BuildIvtAndAssemblyMetadataAssembly("IvtBadAsmMeta5144", validIvtPayload, badMetadataPayload)
+            )
+            using let resolver = HandleResolver([]string{asmPath})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("IvtBadAsmMeta5144")!!
+
+            Assert.False(MetadataAccessibility.GrantsInternalAccessTo(module, "GoodFriend"))
+            Assert.Empty(module.FriendAssemblies)
+            Assert.True(MetadataAccessibility.GrantsInternalAccessTo(module, "IvtBadAsmMeta5144"))
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
+    func Q12_InternalsVisibleTo_SystemTypeNamedArgumentWithMissingDependency_DeniesExternalFriends() {
+        using let missingDep = CSharpFixture(
+            "namespace N5144TypeDep { public sealed class OmittedTarget { } }",
+            assemblyName: "OmittedTypeDep5144"
+        )
+        let depRef = []Microsoft
+            .CodeAnalysis
+            .MetadataReference{Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(missingDep.AssemblyPath)}
+        let attrDef = string.Join(
+            "\n",
+            []string{
+                "namespace System.Runtime.CompilerServices {",
+                "    [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]",
+                "    internal sealed class InternalsVisibleToAttribute : Attribute {",
+                "        public InternalsVisibleToAttribute(string name) { }",
+                "        public Type Target { get; set; }",
+                "        public object Boxed { get; set; }",
+                "        public Type[] Targets { get; set; }",
+                "    }",
+                "}"
+            }
+        )
+        using let directMissing = CSharpFixture(
+            "using System;\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"GoodFriend\", Target = typeof(N5144TypeDep.OmittedTarget))]\n" +
+                attrDef,
+            depRef,
+            assemblyName: "IvtTypeDirect5144"
+        )
+        using let boxedMissing = CSharpFixture(
+            "using System;\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"GoodFriend\", Boxed = typeof(N5144TypeDep.OmittedTarget))]\n" +
+                attrDef,
+            depRef,
+            assemblyName: "IvtTypeBoxed5144"
+        )
+        using let arrayMissing = CSharpFixture(
+            "using System;\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"GoodFriend\", Targets = new[] { typeof(N5144TypeDep.OmittedTarget) })]\n" +
+                attrDef,
+            depRef,
+            assemblyName: "IvtTypeArray5144"
+        )
+        using let resolvableType = CSharpFixture(
+            "using System;\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"GoodFriend\", Target = typeof(int), Boxed = typeof(string), Targets = new[] { typeof(int[]) })]\n" +
+                attrDef,
+            assemblyName: "IvtTypeValid5144"
+        )
+        // Omit missingDep from the reference set so OmittedTarget cannot be resolved.
+        using let resolver = HandleResolver(
+            []string{
+                directMissing.AssemblyPath,
+                boxedMissing.AssemblyPath,
+                arrayMissing.AssemblyPath,
+                resolvableType.AssemblyPath
+            }
+        )
+        let set = resolver.ImageSet!!
+
+        for asmName in[]string{"IvtTypeDirect5144", "IvtTypeBoxed5144", "IvtTypeArray5144"} {
+            let mod = set.FindModule(asmName)!!
+            Assert.False(MetadataAccessibility.GrantsInternalAccessTo(mod, "GoodFriend"))
+            Assert.Empty(mod.FriendAssemblies)
+        }
+        let validMod = set.FindModule("IvtTypeValid5144")!!
+        Assert.True(MetadataAccessibility.GrantsInternalAccessTo(validMod, "GoodFriend"))
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
     func Q6_CompareMode_TypeDeclaringMissingMemberProbeName_HasZeroDisagreements() {
         using let fixture = CSharpFixture(
             "namespace N5144Q6Probe { public class ProbeNameHost { public int __MissingMember5144__() { return 1; } } }",
@@ -662,6 +773,75 @@ open class Issue5144MemberLookupTests {
         for payload in payloads {
             metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, ivtCtorRef, metadata.GetOrAddBlob(payload))
         }
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildIvtAndAssemblyMetadataAssembly(
+        assemblyName string,
+        ivtPayload[]uint8,
+        metadataPayload[]uint8
+    )[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let ivtTypeRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("InternalsVisibleToAttribute")
+        )
+        let ivtCtorRef = metadata.AddMemberReference(
+            ivtTypeRef,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x01, 0x01, 0x0E})
+        )
+        let metaTypeRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Reflection"),
+            metadata.GetOrAddString("AssemblyMetadataAttribute")
+        )
+        let metaCtorRef = metadata.AddMemberReference(
+            metaTypeRef,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x02, 0x01, 0x0E, 0x0E})
+        )
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, ivtCtorRef, metadata.GetOrAddBlob(ivtPayload))
+        metadata.AddCustomAttribute(
+            EntityHandle.AssemblyDefinition,
+            metaCtorRef,
+            metadata.GetOrAddBlob(metadataPayload)
+        )
         let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
         let blob = BlobBuilder()
         pe.Serialize(blob)
