@@ -194,6 +194,9 @@ internal shared class LayoutHostTypes {
         if type is TupleTypeSymbol tuple {
             return TryResolveExactHostType(tuple)
         }
+        if type is StructSymbol structType && !structType.IsClass {
+            return TryResolveExactHostType(structType)
+        }
         if type is MetadataTypeSymbol metadataType {
             return TryResolveMetadataHostType(metadataType)
         }

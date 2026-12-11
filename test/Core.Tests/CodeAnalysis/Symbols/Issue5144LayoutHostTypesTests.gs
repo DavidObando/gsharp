@@ -651,6 +651,21 @@ struct Outer {
         )
         Assert.True(StructValue.TryGetStorageSize(holder, out var size))
         Assert.Equal(40, size)
+
+        // NullableTypeSymbol over the same runtime-backed aggregate preserves inline Nullable<PaddedRecord> storage.
+        let nullableAggregate = NullableTypeSymbol.Get(aggregate)
+        let expectedNullableHost = typeof(Nullable[_]).MakeGenericType(runtimeType)
+        Assert.Equal(expectedNullableHost, LayoutHostTypes.ResolveFieldHostType(nullableAggregate))
+
+        let nullableHolder = MakePackedStruct(
+            "NullablePaddedHolder",
+            ImmutableArray.Create(FieldSymbol("MaybeItem", nullableAggregate, Accessibility.Public))
+        )
+        Assert.True(StructValue.TryGetStorageSize(nullableHolder, out var nullableSize))
+        Assert.True(
+            nullableSize >= 33,
+            "expected inline Nullable<PaddedRecord> storage (>= 33 bytes), got ${nullableSize}"
+        )
     }
 
     shared {
