@@ -63,6 +63,8 @@ internal class WellKnownReferences {
     private let getTypeReference(Type) -> TypeReferenceHandle
     private let getMethodReference(MethodInfo) -> MemberReferenceHandle
     private let tokenCache MetadataTokenCache?
+    private let getSymbolEmitter(() -> MetadataSymbolEmitter?)?
+    private var localSymbolEmitter MetadataSymbolEmitter?
     private let hashCodeCombineOpenRefs[]MemberReferenceHandle? = [8]MemberReferenceHandle?
 
     // ADR-0051 Phase 6: cached MemberReferenceHandle for NotImplementedException..ctor().
@@ -180,9 +182,11 @@ internal class WellKnownReferences {
         emitCtx EmitContext,
         getTypeReference(Type) -> TypeReferenceHandle,
         getMethodReference(MethodInfo) -> MemberReferenceHandle,
-        tokenCache MetadataTokenCache? = nil
+        tokenCache MetadataTokenCache? = nil,
+        getSymbolEmitter(() -> MetadataSymbolEmitter?)? = nil
     ) {
         this.tokenCache = tokenCache
+        this.getSymbolEmitter = getSymbolEmitter
         this.emitCtx = emitCtx ?? throw ArgumentNullException("emitCtx")
         this.getTypeReference = getTypeReference ?? throw ArgumentNullException("getTypeReference")
         this.getMethodReference = getMethodReference ?? throw ArgumentNullException("getMethodReference")
@@ -2026,6 +2030,179 @@ internal class WellKnownReferences {
             name: this.emitCtx.Metadata.GetOrAddString(".ctor"),
             signature: this.emitCtx.Metadata.GetOrAddBlob(sigBlob)
         )
+    }
+
+    /// Resolves a handle-backed `TypeRef` for [`special`](paramref) using
+    /// (cref:ReferenceImageSet.WellKnown) without host `typeof(...)` (ADR-0209 PR 5).
+    internal func TryResolveWellKnownTypeRef(special SpecialType, out handle TypeReferenceHandle) bool {
+        if this.ResolveSymbolEmitter() is not{} emitter {
+            handle = default(TypeReferenceHandle)
+            return false
+        }
+        return emitter.TryGetWellKnownTypeReference(special, out handle)
+    }
+
+    /// Resolves a handle-backed `TypeRef` for [`fullName`](paramref) using
+    /// (cref:ReferenceImageSet.WellKnown) without host `typeof(...)` (ADR-0209 PR 5).
+    internal func TryResolveWellKnownTypeRef(fullName string, out handle TypeReferenceHandle) bool {
+        if this.ResolveSymbolEmitter() is not{} emitter {
+            handle = default(TypeReferenceHandle)
+            return false
+        }
+        return emitter.TryGetWellKnownTypeReference(fullName, out handle)
+    }
+
+    /// Resolves a handle-backed `MemberRef` for a method or constructor on [`special`](paramref)
+    /// matched by name, static/instance flag, and parameter count (ADR-0209 PR 5).
+    internal func TryResolveWellKnownMethodRef(
+        special SpecialType,
+        methodName string,
+        isStatic bool,
+        parameterCount int32,
+        out handle MemberReferenceHandle
+    ) bool {
+        if this.ResolveSymbolEmitter() is not{} emitter {
+            handle = default(MemberReferenceHandle)
+            return false
+        }
+        let resolved = emitter.ImageSet.WellKnown.Get(special)
+        if emitter.ImageSet.GetTypeSymbol(resolved) is not{} definition {
+            handle = default(MemberReferenceHandle)
+            return false
+        }
+        return TryResolveMethodRefOnDefinition(
+            emitter,
+            definition,
+            methodName,
+            isStatic,
+            parameterCount,
+            default(ImmutableArray[string]),
+            out handle
+        )
+    }
+
+    /// Resolves a handle-backed `MemberRef` for a method or constructor on [`typeFullName`](paramref)
+    /// matched by name, static/instance flag, and parameter count (ADR-0209 PR 5).
+    internal func TryResolveWellKnownMethodRef(
+        typeFullName string,
+        methodName string,
+        isStatic bool,
+        parameterCount int32,
+        out handle MemberReferenceHandle
+    ) bool -> this
+        .TryResolveWellKnownMethodRef(
+        typeFullName,
+        methodName,
+        isStatic,
+        parameterCount,
+        default(ImmutableArray[string]),
+        out handle
+    )
+
+    /// Resolves a handle-backed `MemberRef` for a method or constructor on [`typeFullName`](paramref)
+    /// with exact parameter-type key matching via (cref:MetadataTypeKeys.Of) (ADR-0209 PR 5).
+    internal func TryResolveWellKnownMethodRef(
+        typeFullName string,
+        methodName string,
+        isStatic bool,
+        parameterTypeKeys ImmutableArray[string],
+        out handle MemberReferenceHandle
+    ) bool -> this.TryResolveWellKnownMethodRef(
+        typeFullName,
+        methodName,
+        isStatic,
+        parameterTypeKeys.Length,
+        parameterTypeKeys,
+        out handle
+    )
+
+    private func TryResolveWellKnownMethodRef(
+        typeFullName string,
+        methodName string,
+        isStatic bool,
+        parameterCount int32,
+        parameterTypeKeys ImmutableArray[string],
+        out handle MemberReferenceHandle
+    ) bool {
+        if this.ResolveSymbolEmitter() is not{} emitter {
+            handle = default(MemberReferenceHandle)
+            return false
+        }
+        let resolved = emitter.ImageSet.WellKnown.TryGet(typeFullName) ?? emitter.ImageSet.TryResolveVisibleName(
+            typeFullName,
+            false
+        )
+        if resolved == nil || emitter.ImageSet.GetTypeSymbol(resolved) is not{} definition {
+            handle = default(MemberReferenceHandle)
+            return false
+        }
+        return TryResolveMethodRefOnDefinition(
+            emitter,
+            definition,
+            methodName,
+            isStatic,
+            parameterCount,
+            parameterTypeKeys,
+            out handle
+        )
+    }
+
+    private func ResolveSymbolEmitter() MetadataSymbolEmitter? {
+        if this.getSymbolEmitter != nil {
+            return this.getSymbolEmitter()
+        }
+        if this.localSymbolEmitter != nil {
+            return this.localSymbolEmitter
+        }
+        if this.emitCtx.References.ImageSet is not{} imageSet {
+            return nil
+        }
+        let emitter = MetadataSymbolEmitter(
+            this.emitCtx.Metadata,
+            this.emitCtx.MetadataRows,
+            this.tokenCache ?? MetadataTokenCache(),
+            imageSet
+        )
+        this.localSymbolEmitter = emitter
+        return emitter
+    }
+
+    private func TryResolveMethodRefOnDefinition(
+        emitter MetadataSymbolEmitter,
+        definition MetadataTypeSymbol,
+        methodName string,
+        isStatic bool,
+        parameterCount int32,
+        parameterTypeKeys ImmutableArray[string],
+        out handle MemberReferenceHandle
+    ) bool {
+        let candidates = if methodName == ".ctor" {
+            definition.Constructors
+        } else {
+            definition.GetMethods(methodName)
+        }
+        for candidate in candidates {
+            let sig = candidate.Signature
+            if sig.HasThis == isStatic || sig.Parameters.Length != parameterCount {
+                continue
+            }
+            if !parameterTypeKeys.IsDefault {
+                var allMatch = true
+                for var i = 0; i < parameterTypeKeys.Length; i++ {
+                    if MetadataTypeKeys.Of(sig.Parameters[i].Type) != parameterTypeKeys[i] {
+                        allMatch = false
+                        break
+                    }
+                }
+                if !allMatch {
+                    continue
+                }
+            }
+            handle = emitter.GetMethodReference(candidate)
+            return true
+        }
+        handle = default(MemberReferenceHandle)
+        return false
     }
 
     private func AddStringBuilderAppend(encodeParameter(SignatureTypeEncoder) -> void) MemberReferenceHandle {

@@ -227,7 +227,23 @@ internal class SignatureEncoder {
                 this.EncodeTypeSymbol(giNullableEnum.AddArgument(), nestedEnum)
                 return
             }
+            if inner is MetadataTypeSymbol mdInner && mdInner.Kinds.IsValueType {
+                this.outer.memberRefs.GetSymbolEmitter().EncodeType(encoder, nullable, applyRemaps: true)
+                return
+            }
+            if inner is ConstructedMetadataTypeSymbol cmdInner && cmdInner.Definition.Kinds.IsValueType {
+                this.outer.memberRefs.GetSymbolEmitter().EncodeType(encoder, nullable, applyRemaps: true)
+                return
+            }
             EncodeTypeSymbol(encoder, inner)
+            return
+        }
+        if type is MetadataModifiedTypeSymbol ||
+            type is MetadataTypeSymbol ||
+            type is ConstructedMetadataTypeSymbol ||
+            type is MetadataArrayTypeSymbol ||
+            type is MetadataFunctionPointerTypeSymbol {
+            this.outer.memberRefs.GetSymbolEmitter().EncodeType(encoder, type, applyRemaps: true)
             return
         }
         if type == TypeSymbol.Bool {
@@ -1190,7 +1206,7 @@ internal class SignatureEncoder {
     }
 
     shared {
-        private func FunctionPointerCallingConvention(pointer FunctionPointerTypeSymbol) SignatureCallingConvention {
+        internal func FunctionPointerCallingConvention(pointer FunctionPointerTypeSymbol) SignatureCallingConvention {
             if pointer.IsManaged {
                 return SignatureCallingConvention.Default
             }
