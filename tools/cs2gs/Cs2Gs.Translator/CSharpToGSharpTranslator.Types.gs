@@ -4559,7 +4559,7 @@ partial class CSharpToGSharpTranslator {
             this.state.FunctionArgumentOutDeclarations = prologue
             try {
                 let result GExpression? = this.TranslateConditionWithHoist(lambdaBody, prologue)
-                effectiveType = this.GetManagedReferenceArrayProjectedArgumentType(lambdaBody)
+                effectiveType = this.GetEffectiveArgumentType(lambdaBody)
                 return result
             } finally {
                 this.state.FunctionArgumentOutDeclarations = outerOutDeclarations
