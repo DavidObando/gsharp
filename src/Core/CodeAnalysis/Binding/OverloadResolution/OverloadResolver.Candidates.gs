@@ -2279,52 +2279,41 @@ internal partial class OverloadResolver {
         // dead code.
         Debug.Assert(survivors.Count > 0, "pairwise domination must leave at least one survivor")
         var pool = survivors
-        // Phase 2b: prefer the fewest defaulted parameters (an exact-arity
-        // overload beats one that relies on defaults).
+        // Phase 2b–2d: tie-breaks (fewer defaults, non-variadic over variadic,
+        // non-generic over generic) apply only when per-argument conversions
+        // and parameter types tie, never across incomparable conversion vectors
+        // (C# §12.6.4.3, ADR-0063 §6.6, #6466).
         if pool.Count > 1 {
-            let minDefaults = pool.Min((w UserCandidateRankData) -> w.DefaultsUsed)
-            let fewestDefaults = pool.Where((w UserCandidateRankData) -> w.DefaultsUsed == minDefaults).ToList()
-            if fewestDefaults.Count > 0 && fewestDefaults.Count < pool.Count {
-                pool = fewestDefaults
-            }
+            pool = FilterTiedUserCandidates(
+                pool,
+                argTypes,
+                (o UserCandidateRankData, c UserCandidateRankData) -> o.DefaultsUsed < c.DefaultsUsed
+            )
         }
-        // Phase 2c: prefer a non-variadic candidate over a variadic one (per
-        // ADR §6.6 — the normal-form / non-expanded-params preference).
         if pool.Count > 1 {
-            let nonVariadic = pool.Where((w UserCandidateRankData) -> !w.IsVariadic).ToList()
-            if nonVariadic.Count > 0 && nonVariadic.Count < pool.Count {
-                pool = nonVariadic
-            }
+            pool = FilterTiedUserCandidates(
+                pool,
+                argTypes,
+                (o UserCandidateRankData, c UserCandidateRankData) -> !o.IsVariadic && c.IsVariadic
+            )
         }
-        // Phase 2d: prefer a non-generic candidate over a generic one when
-        // otherwise tied (C# §7.5.3.2's non-generic-over-generic tie-break).
         if pool.Count > 1 {
-            let nonGeneric = pool.Where((w UserCandidateRankData) -> !w.Candidate.IsGeneric).ToList()
-            if nonGeneric.Count > 0 && nonGeneric.Count < pool.Count {
-                pool = nonGeneric
-            }
+            pool = FilterTiedUserCandidates(
+                pool,
+                argTypes,
+                (o UserCandidateRankData, c UserCandidateRankData) -> !o.Candidate.IsGeneric && c.Candidate.IsGeneric
+            )
         }
-        // Phase 2e — issue #2172: when an argument is a task-returning lambda
-        // (its natural function type returns Task/Task<T>), prefer a candidate
-        // whose delegate parameter is shaped `(...) -> Task[TResult]` (binding
-        // the whole task to a Task-typed delegate result) over one shaped
-        // `(...) -> TResult` (binding the whole task to a bare method type
-        // parameter). Both close to the same `(...) -> Task[X]` after inference,
-        // so neither dominates on conversion kind and the earlier tie-breaks
-        // cannot choose. Mirrors C#'s preference for the task-returning delegate
-        // overload for an async/task-returning lambda argument, and the parallel
-        // rule in ClrOverloadResolution.RankApplicable for imported (BCL) overloads.
-        // Generalised: fires for ANY user overload set differing by `(...) -> X`
-        // vs `(...) -> Task[X]` at a task-returning-lambda argument slot.
+        // Phase 2e — issue #2172 / #6466: prefer `(...) -> Task[TResult]` over
+        // `(...) -> TResult` at task-returning-lambda slots when conversions tie.
         if pool.Count > 1 {
-            pool = PreferTaskShapedDelegateForTaskLambda(pool, boundArguments)
+            pool = PreferTaskShapedDelegateForTaskLambda(pool, argTypes, boundArguments)
         }
-        // Issue #4421: when candidates remain tied and an argument omits `in`,
-        // prefer the candidate whose corresponding parameter is passed by value
-        // (`RefKind.None`) over one that takes `in` (`RefKind.In`), matching C#
-        // §12.6.4.3.
+        // Issue #4421 / #6466: prefer a by-value parameter (`RefKind.None`)
+        // over an `in` parameter (`RefKind.In`) for omitted-`in` arguments
+        // only when candidate conversions tie (C# §12.6.4.3).
         if pool.Count > 1 {
-            pool = PreferByValueForOmittedInArguments(pool, argumentNames, boundArguments)
+            pool = PreferByValueForOmittedInArguments(pool, argTypes, argumentNames, boundArguments)
         }
         if pool.Count == 1 {
             return pool[0].Candidate
@@ -2335,31 +2324,19 @@ internal partial class OverloadResolver {
 
     private func PreferByValueForOmittedInArguments(
         pool List[UserCandidateRankData],
+        argTypes[]TypeSymbol?,
         argumentNames ImmutableArray[string],
         boundArguments ImmutableArray[BoundExpression].Builder
-    ) List[UserCandidateRankData] {
-        let survivors = List[UserCandidateRankData](pool.Count)
-        for c in pool {
-            var dominated = false
-            for o in pool {
-                if object.ReferenceEquals(c.Candidate, o.Candidate) {
-                    continue
-                }
-                if IsBetterOmittedInPassingMode(o, c, argumentNames, boundArguments) {
-                    dominated = true
-                    break
-                }
-            }
-            if !dominated {
-                survivors.Add(c)
-            }
-        }
-        return if survivors.Count > 0 {
-            survivors
-        } else {
-            pool
-        }
-    }
+    ) List[UserCandidateRankData] -> FilterTiedUserCandidates(
+        pool,
+        argTypes,
+        (o UserCandidateRankData, c UserCandidateRankData) -> IsBetterOmittedInPassingMode(
+            o,
+            c,
+            argumentNames,
+            boundArguments
+        )
+    )
 
     private func IsBetterOmittedInPassingMode(
         candidateRank UserCandidateRankData,
@@ -3332,55 +3309,60 @@ internal partial class OverloadResolver {
             return vector
         }
 
-        /// Issue #2172: narrows [`pool`](paramref) to prefer, for each argument
-        /// slot whose argument is a task-returning lambda (its function type returns
-        /// `Task`/`Task<T>`), the candidates whose OPEN delegate
-        /// parameter at that slot is shaped `(...) -> Task[TResult]` over
-        /// those shaped `(...) -> TResult`. Only narrows when the pool
-        /// genuinely splits into both shapes at such a slot, so non-task-lambda calls
-        /// and single-shape overload sets are unaffected.
+        /// Issue #2172 / #6466: narrows [`pool`](paramref) pairwise to prefer
+        /// candidates whose OPEN delegate parameter is shaped
+        /// `(...) -> Task[TResult]` over those shaped `(...) -> TResult` at
+        /// task-returning-lambda slots when conversions tie.
         private func PreferTaskShapedDelegateForTaskLambda(
             pool List[UserCandidateRankData],
+            argTypes[]TypeSymbol?,
             boundArguments ImmutableArray[BoundExpression].Builder
-        ) List[UserCandidateRankData] {
-            var current = pool
+        ) List[UserCandidateRankData] -> FilterTiedUserCandidates(
+            pool,
+            argTypes,
+            (o UserCandidateRankData, c UserCandidateRankData) -> IsBetterTaskShapedDelegateForTaskLambda(
+                o,
+                c,
+                boundArguments
+            )
+        )
+
+        private func IsBetterTaskShapedDelegateForTaskLambda(
+            candidate UserCandidateRankData,
+            other UserCandidateRankData,
+            boundArguments ImmutableArray[BoundExpression].Builder
+        ) bool {
+            var hasBetter = false
             for var argIndex = 0; argIndex < boundArguments.Count; argIndex++ {
-                if current.Count <= 1 {
-                    break
-                }
-                // The argument must itself be a task-returning function value (an
-                // async / task-returning lambda's natural function type).
                 if !(boundArguments[argIndex]?.Type is FunctionTypeSymbol argFn) ||
                     !IsTaskReturnTypeSymbol(argFn.ReturnType) {
                     continue
                 }
-                let taskShaped = List[UserCandidateRankData](current.Count)
-                var bareTypeParam = false
-                for w in current {
-                    let openParam = if argIndex < w.OpenParamTypes.Length {
-                        w.OpenParamTypes[argIndex]
-                    } else {
-                        default(TypeSymbol?)
-                    }
-                    if openParam is FunctionTypeSymbol paramFn {
-                        if IsTaskReturnTypeSymbol(paramFn.ReturnType) {
-                            taskShaped.Add(w)
-                            continue
-                        }
-                        if paramFn.ReturnType is TypeParameterSymbol {
-                            bareTypeParam = true
-                            continue
-                        }
-                    }
-                    // Neither shape — keep it eligible so an unrelated sibling
-                    // overload is never silently dropped.
-                    taskShaped.Add(w)
+                let candidateOpen = if argIndex < candidate.OpenParamTypes.Length {
+                    candidate.OpenParamTypes[argIndex]
+                } else {
+                    default(TypeSymbol?)
                 }
-                if bareTypeParam && taskShaped.Count >= 1 && taskShaped.Count < current.Count {
-                    current = taskShaped
+                let otherOpen = if argIndex < other.OpenParamTypes.Length {
+                    other.OpenParamTypes[argIndex]
+                } else {
+                    default(TypeSymbol?)
+                }
+                let candidateTaskShaped = candidateOpen is FunctionTypeSymbol candFn &&
+                    IsTaskReturnTypeSymbol(candFn.ReturnType)
+                let candidateBareTypeParam = candidateOpen is FunctionTypeSymbol candBareFn &&
+                    candBareFn.ReturnType is TypeParameterSymbol
+                let otherTaskShaped = otherOpen is FunctionTypeSymbol otherFn &&
+                    IsTaskReturnTypeSymbol(otherFn.ReturnType)
+                let otherBareTypeParam = otherOpen is FunctionTypeSymbol otherBareFn &&
+                    otherBareFn.ReturnType is TypeParameterSymbol
+                if candidateTaskShaped && otherBareTypeParam {
+                    hasBetter = true
+                } else if otherTaskShaped && candidateBareTypeParam {
+                    return false
                 }
             }
-            return current
+            return hasBetter
         }
 
         /// Issue #2172: whether [`type`](paramref) is
@@ -3436,6 +3418,55 @@ internal partial class OverloadResolver {
                 }
             }
             return hasStrictlyBetter
+        }
+
+        private func FilterTiedUserCandidates(
+            pool List[UserCandidateRankData],
+            argTypes[]TypeSymbol?,
+            beats(UserCandidateRankData, UserCandidateRankData) -> bool
+        ) List[UserCandidateRankData] {
+            let preferred = List[UserCandidateRankData](pool.Count)
+            for c in pool {
+                var dominated = false
+                for o in pool {
+                    if !object.ReferenceEquals(c.Candidate, o.Candidate) &&
+                        beats(o, c) &&
+                        AreUserCandidateConversionsTied(o, c, argTypes) {
+                        dominated = true
+                        break
+                    }
+                }
+                if !dominated {
+                    preferred.Add(c)
+                }
+            }
+            return if preferred.Count > 0 && preferred.Count < pool.Count {
+                preferred
+            } else {
+                pool
+            }
+        }
+
+        private func AreUserCandidateConversionsTied(
+            a UserCandidateRankData,
+            b UserCandidateRankData,
+            argTypes[]TypeSymbol?
+        ) bool {
+            for var i = 0; i < a.Kinds.Length; i++ {
+                if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a.ParamTypes[i], b.ParamTypes[i]) ||
+                    CompareUserConversions(
+                    a.Kinds[i],
+                    a.ParamTypes[i],
+                    a.IsTailSlot[i],
+                    b.Kinds[i],
+                    b.ParamTypes[i],
+                    b.IsTailSlot[i],
+                    argTypes[i]
+                ) != 0 {
+                    return false
+                }
+            }
+            return true
         }
 
         /// Issue #1631: compares two candidate conversions for the SAME argument,
