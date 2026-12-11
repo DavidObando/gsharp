@@ -1659,7 +1659,7 @@ Console.WriteLine(updated.Name)
 var xs = List[SourceItem]()
 xs.Add(item)
 xs.Add(updated)
-Console.WriteLine(xs.FirstOrDefault().Name)
+Console.WriteLine(xs.FirstOrDefault()?.Name)
 Console.WriteLine(xs.Where(func(i SourceItem) bool { return i.Rank == 1 }).Count())
 Console.WriteLine(xs.OrderBy(func(i SourceItem) string { return i.Name }).Count())`
         Assert.Equal(
