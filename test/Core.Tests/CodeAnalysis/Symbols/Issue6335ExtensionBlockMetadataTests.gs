@@ -1362,6 +1362,137 @@ func Probe(
         }
     }
 
+    /// Issue #6388 R56 (PRRT_kwDOCzQNb87C9brF): nested invariant bindings inside
+    /// `TryCloseUniqueInvariantOpenTypeArgs` (`IBox<List<U>>`, `IBox<IEnumerable<U>>`,
+    /// `IBox<U[]>`, chained `IBox<List<U>>` -> `U : IBox<List<V>>`) recursively recover
+    /// unique concrete `U`/`V` and enforce their constraints (`U : struct`, `V : struct`),
+    /// while preserving nullable-ref ambiguity (`IBox<List<U?>>` + `U : notnull` on `IBox<List<string?>>`).
+    @Fact
+    func Issue6388_R56_LookupMembers_RecursiveNestedInvariantClose_EnforcesNestedConstraints() {
+        let dir = CreateWorkDir("issue6388-r56-meta")
+        try {
+            let cs = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR56Meta
+{
+    public interface IInvBox56<A> { }
+
+    public static class Ext56
+    {
+        // 1-extra: nested invariant List<U> with U : struct
+        extension<T, U>(T value) where T : IInvBox56<List<U>> where U : struct
+        {
+            public int this[U key, int t1] => 1;
+        }
+        // 2-extra: variant inner IEnumerable<U> inside invariant outer IInvBox56<> with U : struct
+        extension<T, U>(T value) where T : IInvBox56<IEnumerable<U>> where U : struct
+        {
+            public int this[U key, int t1, int t2] => 2;
+        }
+        // 3-extra: nested array U[] inside invariant IInvBox56<> with U : struct
+        extension<T, U>(T value) where T : IInvBox56<U[]> where U : struct
+        {
+            public int this[U key, int t1, int t2, int t3] => 3;
+        }
+        // 4-extra: nullable-ref ambiguity IInvBox56<List<U?>> with U : notnull (U = string still valid for List<string?>)
+        extension<T, U>(T value) where T : IInvBox56<List<U?>> where U : notnull
+        {
+            public int this[U key, int t1, int t2, int t3, int t4] => 4;
+        }
+        // 5-extra: chained nested invariant T : IInvBox56<List<U>>, U : IInvBox56<List<V>>, V : struct
+        extension<T, U, V>(T value) where T : IInvBox56<List<U>> where U : IInvBox56<List<V>> where V : struct
+        {
+            public int this[U u, V key, int t1, int t2, int t3, int t4] => 5;
+        }
+    }
+}
+`
+            let asmPath = CompileCSharp15(dir, "ExtR56Meta", cs)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{asmPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR56Meta
+
+class BadListBox56 : IInvBox56[List[string]] { }
+class GoodListBox56 : IInvBox56[List[int32]] { }
+class BadEnumBox56 : IInvBox56[IEnumerable[string]] { }
+class BadSeqBox56 : IInvBox56[sequence[string]] { }
+class GoodEnumBox56 : IInvBox56[IEnumerable[int32]] { }
+class BadArrBox56 : IInvBox56[[]string] { }
+class GoodArrBox56 : IInvBox56[[]int32] { }
+class NullRefListBox56 : IInvBox56[List[string?]] { }
+class ChainBadBox56 : IInvBox56[List[BadListBox56]] { }
+class ChainGoodBox56 : IInvBox56[List[GoodListBox56]] { }
+
+func Probe(
+    badList BadListBox56,
+    goodList GoodListBox56,
+    badEnum BadEnumBox56,
+    badSeq BadSeqBox56,
+    goodEnum GoodEnumBox56,
+    badArr BadArrBox56,
+    goodArr GoodArrBox56,
+    nullRefList NullRefListBox56,
+    chainBad ChainBadBox56,
+    chainGood ChainGoodBox56
+) int32 {
+    let ok1 = goodList[7, 1]
+    let ok2 = goodEnum[7, 1, 2]
+    let ok3 = goodArr[7, 1, 2, 3]
+    let ok4 = nullRefList["a", 1, 2, 3, 4]
+    let _ = badList
+    let _ = badEnum
+    let _ = badSeq
+    let _ = badArr
+    let _ = chainBad
+    let _ = chainGood
+    return ok1 + ok2 + ok3 + ok4
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta56.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = badList", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, extraInts int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == 1 + extraInts)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+
+            // Nested invariant List<U> with U : struct.
+            Assert.Equal(0, LookupIdxCount(ParamType("badList"), 1))
+            Assert.Equal(1, LookupIdxCount(ParamType("goodList"), 1))
+
+            // Variant inner IEnumerable<U> (and sequence[string]) inside invariant outer IInvBox56<>.
+            Assert.Equal(0, LookupIdxCount(ParamType("badEnum"), 2))
+            Assert.Equal(0, LookupIdxCount(ParamType("badSeq"), 2))
+            Assert.Equal(1, LookupIdxCount(ParamType("goodEnum"), 2))
+
+            // Nested array U[] inside invariant IInvBox56<>.
+            Assert.Equal(0, LookupIdxCount(ParamType("badArr"), 3))
+            Assert.Equal(1, LookupIdxCount(ParamType("goodArr"), 3))
+
+            // Nullable-ref ambiguity IInvBox56<List<U?>> + U : notnull on List<string?> stays accepted (U = string).
+            Assert.Equal(1, LookupIdxCount(ParamType("nullRefList"), 4))
+
+            // Chained nested invariant T -> U -> V : struct.
+            Assert.Equal(0, LookupIdxCount(ParamType("chainBad"), 5))
+            Assert.Equal(1, LookupIdxCount(ParamType("chainGood"), 5))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     @Fact
     func Issue6388_R31_LookupMembers_OpenArrayRank_NullableAndTupleStructure_InvariantContext_AndValueVariance() {
         let dir = CreateWorkDir("issue6388-r31-meta")

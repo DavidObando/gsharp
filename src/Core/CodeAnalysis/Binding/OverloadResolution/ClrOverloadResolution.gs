@@ -10636,28 +10636,20 @@ internal shared class ClrOverloadResolution {
                     if defParams.Length != rawArgs.Length {
                         continue
                     }
+                    let activeClr = if clonedClr != nil {
+                        clonedClr
+                    } else {
+                        typeArgs
+                    }
                     var hasInvariantOpenSlot = false
                     for var k = 0; k < rawArgs.Length; k++ {
                         if (defParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask) !=
                         GenericParameterAttributes.None {
                             continue
                         }
-                        if rawArgs[k].IsGenericParameter {
-                            let uIdx = Array.FindIndex(
-                                typeParams,
-                                (tp Type) -> ClrTypeUtilities.AreSame(tp, rawArgs[k])
-                            )
-                            if uIdx >= 0 {
-                                let uClr = if clonedClr != nil {
-                                    clonedClr[uIdx]
-                                } else {
-                                    typeArgs[uIdx]
-                                }
-                                if uClr.IsGenericParameter {
-                                    hasInvariantOpenSlot = true
-                                    break
-                                }
-                            }
+                        if HasOpenTypeParamInExactPattern(rawArgs[k], typeParams, activeClr) {
+                            hasInvariantOpenSlot = true
+                            break
                         }
                     }
                     if !hasInvariantOpenSlot {
@@ -10683,11 +10675,7 @@ internal shared class ClrOverloadResolution {
                         c,
                         rawConstraint,
                         typeParams,
-                        if clonedClr != nil {
-                            clonedClr
-                        } else {
-                            typeArgs
-                        },
+                        activeClr,
                         if clonedSyms != nil {
                             ImmutableArray.CreateRange(clonedSyms)
                         } else {
@@ -10700,53 +10688,32 @@ internal shared class ClrOverloadResolution {
                             .CodeAnalysis
                             .Binding
                             .Binder
-                            .GetClrSlotAlignedArguments(PlatformTypeSymbol.StripTopLevel(annConstraint))
+                            .GetClrSlotAlignedArguments(annConstraint.StripTopLevelPlatform())
                     } else {
                         default(ImmutableArray[TypeSymbol])
                     }
                     for var k = 0; k < rawArgs.Length; k++ {
                         if (defParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask) !=
-                        GenericParameterAttributes.None || !rawArgs[k].IsGenericParameter {
+                        GenericParameterAttributes.None {
                             continue
                         }
-                        let uIdx = Array.FindIndex(typeParams, (tp Type) -> ClrTypeUtilities.AreSame(tp, rawArgs[k]))
-                        if uIdx < 0 {
-                            continue
-                        }
-                        let uClr = if clonedClr != nil {
-                            clonedClr[uIdx]
+                        let annSlot TypeSymbol? = if !annSlots.IsDefaultOrEmpty && k < annSlots.Length {
+                            annSlots[k]
                         } else {
-                            typeArgs[uIdx]
+                            default(TypeSymbol?)
                         }
-                        if !uClr.IsGenericParameter {
-                            continue
-                        }
-                        let boundSym = soleProj[k]
-                        if boundSym == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(boundSym) {
-                            continue
-                        }
-                        // A nullable slot `U?` matching `T?` does not uniquely determine whether `U` is `T` or `T?` (e.g. `IPair<U?, U>`).
-                        if !annSlots.IsDefaultOrEmpty &&
-                            k < annSlots.Length &&
-                            annSlots[k].IsStatedNullable &&
-                            boundSym.IsStatedNullable &&
-                            !NullableLifting.IsAnyValueTypeNullable(boundSym) {
-                            continue
-                        }
-                        let boundClr = NullableLifting.GetEffectiveClrType(boundSym) ??
-                            boundSym.ClrType ??
-                            typeof(object)
-                        if clonedClr == nil {
-                            clonedClr = [typeArgs.Length]Type
-                            Array.Copy(typeArgs, clonedClr, typeArgs.Length)
-                            clonedSyms = [typeArgSymbols.Length]TypeSymbol?
-                            for var j = 0; j < typeArgSymbols.Length; j++ {
-                                clonedSyms[j] = typeArgSymbols[j]
-                            }
-                        }
-                        clonedClr[uIdx] = boundClr
-                        clonedSyms!![uIdx] = boundSym
-                        closedAny = true
+                        TryBindUniqueExactPatternTypeArgs(
+                            rawArgs[k],
+                            annSlot,
+                            soleProj[k],
+                            typeParams,
+                            typeArgs,
+                            typeArgSymbols,
+                            ref clonedClr,
+                            ref clonedSyms,
+                            ref closedAny,
+                            depth: 0
+                        )
                     }
                 }
             }
@@ -10757,6 +10724,245 @@ internal shared class ClrOverloadResolution {
         if clonedClr != nil && clonedSyms != nil {
             typeArgs = clonedClr
             typeArgSymbols = ImmutableArray.CreateRange(clonedSyms)
+        }
+    }
+
+    private func HasOpenTypeParamInExactPattern(pattern Type, typeParams[]Type, activeClr[]Type, depth int32 = 0) bool {
+        if depth > 512 {
+            return false
+        }
+        if pattern.IsGenericParameter {
+            let uIdx = Array.FindIndex(typeParams, (tp Type) -> ClrTypeUtilities.AreSame(tp, pattern))
+            return uIdx >= 0 && activeClr[uIdx].IsGenericParameter
+        }
+        try {
+            if pattern.IsArray && pattern.GetElementType() is {} elem {
+                return HasOpenTypeParamInExactPattern(elem, typeParams, activeClr, depth + 1)
+            }
+            if pattern.IsGenericType && pattern.ContainsGenericParameters {
+                for arg in pattern.GetGenericArguments() {
+                    if HasOpenTypeParamInExactPattern(arg, typeParams, activeClr, depth + 1) {
+                        return true
+                    }
+                }
+            }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return false
+        }
+        return false
+    }
+
+    private func TryBindUniqueExactPatternTypeArgs(
+        pattern Type,
+        annPattern TypeSymbol?,
+        actual TypeSymbol,
+        typeParams[]Type,
+        typeArgs[]Type,
+        typeArgSymbols ImmutableArray[TypeSymbol?],
+        ref clonedClr[]?Type,
+        ref clonedSyms[]?TypeSymbol?,
+        ref closedAny bool,
+        depth int32
+    ) {
+        if depth > 512 || actual == TypeSymbol.Error || TypeSymbol.ContainsTypeParameter(actual) {
+            return
+        }
+        if pattern.IsGenericParameter {
+            let uIdx = Array.FindIndex(typeParams, (tp Type) -> ClrTypeUtilities.AreSame(tp, pattern))
+            if uIdx < 0 {
+                return
+            }
+            let uClr = if clonedClr != nil {
+                clonedClr[uIdx]
+            } else {
+                typeArgs[uIdx]
+            }
+            if !uClr.IsGenericParameter {
+                return
+            }
+            // A nullable slot `U?` matching `T?` does not uniquely determine whether `U` is `T` or `T?` (e.g. `IPair<U?, U>`, `IBox<List<U?>>`).
+            if annPattern != nil &&
+                annPattern.IsStatedNullable &&
+                actual.IsStatedNullable &&
+                !NullableLifting.IsAnyValueTypeNullable(actual) {
+                return
+            }
+            let boundClr = NullableLifting.GetEffectiveClrType(actual) ?? actual.ClrType ?? typeof(object)
+            if clonedClr == nil {
+                let newClr = [typeArgs.Length]Type
+                Array.Copy(typeArgs, newClr, typeArgs.Length)
+                let newSyms = [typeArgSymbols.Length]TypeSymbol?
+                for var j = 0; j < typeArgSymbols.Length; j++ {
+                    newSyms[j] = typeArgSymbols[j]
+                }
+                clonedClr = newClr
+                clonedSyms = newSyms
+            }
+            if clonedClr is {} activeClrBuf && clonedSyms is {} activeSymsBuf {
+                activeClrBuf[uIdx] = boundClr
+                activeSymsBuf[uIdx] = actual
+                closedAny = true
+            }
+            return
+        }
+        try {
+            if pattern.IsArray {
+                let unwrapped = UnwrapNullableAndPlatformForProjection(actual)
+                var actualElem TypeSymbol? = nil
+                if pattern.IsSZArray {
+                    actualElem = switch unwrapped {
+                        case slice is SliceTypeSymbol: slice.ElementType
+                        case arr is ArrayTypeSymbol: arr.ElementType
+                        case metaArr is MetadataArrayTypeSymbol{IsVector: true}: metaArr.ElementType
+                        case _ when unwrapped != nil &&
+                            unwrapped.HasNullabilityAnnotation &&
+                            unwrapped.ClrType is {IsSZArray: true} &&
+                            unwrapped.GetElementPositions() is [var annotatedSzElem]: annotatedSzElem
+                        case _ when unwrapped?.ClrType is {IsSZArray: true} clrSz &&
+                            clrSz.GetElementType() is {} eClr: TypeSymbol.FromClrTypeWithoutNullability(
+                            eClr,
+                            NullabilityFreeReason.TypeStructure
+                        )
+                        default: default(TypeSymbol?)
+                    }
+                } else if unwrapped is RectangularArrayTypeSymbol rect && rect.Rank == pattern.GetArrayRank() {
+                    actualElem = rect.ElementType
+                } else if unwrapped?.ClrType is {IsArray: true, IsSZArray: false} multiClr &&
+                    multiClr.GetArrayRank() == pattern.GetArrayRank() && multiClr.GetElementType() is {} mElemClr {
+                    actualElem = TypeSymbol.FromClrTypeWithoutNullability(mElemClr, NullabilityFreeReason.TypeStructure)
+                }
+                if actualElem == nil || pattern.GetElementType() is not{} patElem {
+                    return
+                }
+                let annElem TypeSymbol? = if annPattern?.GetElementPositions() is {Length: 1} elemPos {
+                    elemPos[0]
+                } else {
+                    default(TypeSymbol?)
+                }
+                TryBindUniqueExactPatternTypeArgs(
+                    patElem,
+                    annElem,
+                    actualElem,
+                    typeParams,
+                    typeArgs,
+                    typeArgSymbols,
+                    ref clonedClr,
+                    ref clonedSyms,
+                    ref closedAny,
+                    depth + 1
+                )
+                return
+            }
+            if pattern.IsGenericType && pattern.ContainsGenericParameters {
+                let patDef = pattern.GetGenericTypeDefinition()
+                let patFullName = patDef.FullName
+                if patFullName == "System.Nullable`1" {
+                    let actualBare = actual.StripTopLevelPlatform()
+                    let actualUnderlying TypeSymbol? = if actualBare.TryGetValueNullableUnderlying(out var vUnder) {
+                        vUnder
+                    } else if actualBare.ClrType is {} vClr && NullableLifting.IsValueTypeNullableClr(vClr) {
+                        TypeSymbol.FromClrTypeWithoutNullability(
+                            vClr.GetGenericArguments()[0],
+                            NullabilityFreeReason.TypeStructure
+                        )
+                    } else {
+                        default(TypeSymbol?)
+                    }
+                    if actualUnderlying == nil {
+                        return
+                    }
+                    let annInner TypeSymbol? = if annPattern != nil && annPattern.StripTopLevelPlatform()
+                        .TryGetValueNullableUnderlying(out var expUnder) {
+                        expUnder
+                    } else {
+                        default(TypeSymbol?)
+                    }
+                    TryBindUniqueExactPatternTypeArgs(
+                        pattern.GetGenericArguments()[0],
+                        annInner,
+                        actualUnderlying,
+                        typeParams,
+                        typeArgs,
+                        typeArgSymbols,
+                        ref clonedClr,
+                        ref clonedSyms,
+                        ref closedAny,
+                        depth + 1
+                    )
+                    return
+                }
+                if patFullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true {
+                    let actualElems = FlattenSymbolicValueTupleElems(actual.StripTopLevelPlatform())
+                    let patElems = FlattenClrValueTupleArgs(pattern)
+                    if actualElems == nil || actualElems.Count != patElems.Count {
+                        return
+                    }
+                    let annElems = FlattenSymbolicValueTupleElems(annPattern)
+                    for var j = 0; j < patElems.Count; j++ {
+                        let annChild TypeSymbol? = if annElems != nil && j < annElems.Count {
+                            annElems[j]
+                        } else {
+                            default(TypeSymbol?)
+                        }
+                        TryBindUniqueExactPatternTypeArgs(
+                            patElems[j],
+                            annChild,
+                            actualElems[j],
+                            typeParams,
+                            typeArgs,
+                            typeArgSymbols,
+                            ref clonedClr,
+                            ref clonedSyms,
+                            ref closedAny,
+                            depth + 1
+                        )
+                    }
+                    return
+                }
+                let unwrapped = UnwrapNullableAndPlatformForProjection(actual)
+                if !TryExtractGenericTargetInfo(unwrapped, out var actualDefName, out var actualArgs) || !string.Equals(
+                    actualDefName,
+                    patFullName,
+                    StringComparison.Ordinal
+                ) {
+                    return
+                }
+                let patArgs = pattern.GetGenericArguments()
+                if actualArgs.IsDefaultOrEmpty || actualArgs.Length != patArgs.Length {
+                    return
+                }
+                let annChildSlots = if annPattern != nil {
+                    GSharp
+                        .Core
+                        .CodeAnalysis
+                        .Binding
+                        .Binder
+                        .GetClrSlotAlignedArguments(annPattern.StripTopLevelPlatform())
+                } else {
+                    default(ImmutableArray[TypeSymbol])
+                }
+                for var j = 0; j < patArgs.Length; j++ {
+                    let annChild TypeSymbol? = if !annChildSlots.IsDefaultOrEmpty && j < annChildSlots.Length {
+                        annChildSlots[j]
+                    } else {
+                        default(TypeSymbol?)
+                    }
+                    TryBindUniqueExactPatternTypeArgs(
+                        patArgs[j],
+                        annChild,
+                        actualArgs[j],
+                        typeParams,
+                        typeArgs,
+                        typeArgSymbols,
+                        ref clonedClr,
+                        ref clonedSyms,
+                        ref closedAny,
+                        depth + 1
+                    )
+                }
+            }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return
         }
     }
 
