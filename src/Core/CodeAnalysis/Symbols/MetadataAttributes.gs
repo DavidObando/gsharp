@@ -353,19 +353,24 @@ internal shared class MetadataAttributes {
     }
 
     /// Decodes `[DecimalConstantAttribute]` on a field or parameter without constructing the attribute type.
+    /// Returns `false` when the attribute is absent; throws (cref:BadImageFormatException) when present with a
+    /// malformed or truncated payload.
     internal func TryReadDecimalConstant(reader MetadataReader, entity EntityHandle, out value decimal) bool {
         value = default(decimal)
         if !TryFindAttribute(reader, entity, CompilerServicesNamespace, DecimalConstantName, out var attribute) {
             return false
         }
+        if MethodSignatureParameterCount(reader, ConstructorSignature(reader, attribute.Constructor)) != 5 {
+            throw BadImageFormatException("DecimalConstantAttribute has an unsupported constructor signature.")
+        }
         var blob = reader.GetBlobReader(attribute.Value)
         // Prolog (1, 0), byte scale, byte sign, uint32 hi, uint32 mid, uint32 low.
         if blob.RemainingBytes < 16 || blob.ReadUInt16() != 1 {
-            return false
+            throw BadImageFormatException("DecimalConstantAttribute has a malformed or truncated payload.")
         }
         let scale = blob.ReadByte()
         if scale > 28 {
-            return false
+            throw BadImageFormatException("DecimalConstantAttribute scale exceeds 28.")
         }
         let sign = blob.ReadByte()
         let hi = blob.ReadInt32()
@@ -376,24 +381,31 @@ internal shared class MetadataAttributes {
     }
 
     /// Decodes `[DateTimeConstantAttribute]` on a field or parameter without constructing the attribute type.
+    /// Returns `false` when the attribute is absent; throws (cref:BadImageFormatException) when present with a
+    /// malformed or truncated payload.
     internal func TryReadDateTimeConstant(reader MetadataReader, entity EntityHandle, out value DateTime) bool {
         value = default(DateTime)
         if !TryFindAttribute(reader, entity, CompilerServicesNamespace, DateTimeConstantName, out var attribute) {
             return false
         }
+        if MethodSignatureParameterCount(reader, ConstructorSignature(reader, attribute.Constructor)) != 1 {
+            throw BadImageFormatException("DateTimeConstantAttribute has an unsupported constructor signature.")
+        }
         var blob = reader.GetBlobReader(attribute.Value)
         if blob.RemainingBytes < 10 || blob.ReadUInt16() != 1 {
-            return false
+            throw BadImageFormatException("DateTimeConstantAttribute has a malformed or truncated payload.")
         }
         let ticks = blob.ReadInt64()
         if ticks < DateTime.MinValue.Ticks || ticks > DateTime.MaxValue.Ticks {
-            return false
+            throw BadImageFormatException("DateTimeConstantAttribute ticks are out of range.")
         }
         value = DateTime(ticks)
         return true
     }
 
     /// Decodes `[DefaultParameterValueAttribute(object)]` on a parameter row.
+    /// Returns `false` when the attribute is absent; throws (cref:BadImageFormatException) when present with a
+    /// malformed, truncated, or unsupported payload.
     internal func TryReadDefaultParameterValue(
         reader MetadataReader,
         entity EntityHandle,
@@ -408,17 +420,17 @@ internal shared class MetadataAttributes {
             return false
         }
         if MethodSignatureParameterCount(reader, ConstructorSignature(reader, attribute.Constructor)) != 1 {
-            return false
+            throw BadImageFormatException("DefaultParameterValueAttribute has an unsupported constructor signature.")
         }
         var blob = reader.GetBlobReader(attribute.Value)
         if blob.RemainingBytes < 3 || blob.ReadUInt16() != 1 {
-            return false
+            throw BadImageFormatException("DefaultParameterValueAttribute has a malformed or truncated payload.")
         }
         let tag = blob.ReadByte()
         switch tag {
             case 0x02 {
                 if blob.RemainingBytes < 1 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute Boolean payload is truncated.")
                 }
                 hasSimpleValue = true
                 value = blob.ReadBoolean()
@@ -426,7 +438,7 @@ internal shared class MetadataAttributes {
             }
             case 0x03 {
                 if blob.RemainingBytes < 2 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute Char payload is truncated.")
                 }
                 hasSimpleValue = true
                 value = blob.ReadChar()
@@ -434,7 +446,7 @@ internal shared class MetadataAttributes {
             }
             case 0x04 {
                 if blob.RemainingBytes < 1 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute SByte payload is truncated.")
                 }
                 hasSimpleValue = true
                 value = blob.ReadSByte()
@@ -442,7 +454,7 @@ internal shared class MetadataAttributes {
             }
             case 0x05 {
                 if blob.RemainingBytes < 1 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute Byte payload is truncated.")
                 }
                 hasSimpleValue = true
                 value = blob.ReadByte()
@@ -450,7 +462,7 @@ internal shared class MetadataAttributes {
             }
             case 0x06 {
                 if blob.RemainingBytes < 2 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute Int16 payload is truncated.")
                 }
                 hasSimpleValue = true
                 value = blob.ReadInt16()
@@ -458,7 +470,7 @@ internal shared class MetadataAttributes {
             }
             case 0x07 {
                 if blob.RemainingBytes < 2 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute UInt16 payload is truncated.")
                 }
                 hasSimpleValue = true
                 value = blob.ReadUInt16()
@@ -466,7 +478,7 @@ internal shared class MetadataAttributes {
             }
             case 0x08 {
                 if blob.RemainingBytes < 4 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute Int32 payload is truncated.")
                 }
                 hasSimpleValue = true
                 value = blob.ReadInt32()
@@ -474,7 +486,7 @@ internal shared class MetadataAttributes {
             }
             case 0x09 {
                 if blob.RemainingBytes < 4 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute UInt32 payload is truncated.")
                 }
                 hasSimpleValue = true
                 value = blob.ReadUInt32()
@@ -482,7 +494,7 @@ internal shared class MetadataAttributes {
             }
             case 0x0A {
                 if blob.RemainingBytes < 8 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute Int64 payload is truncated.")
                 }
                 hasSimpleValue = true
                 value = blob.ReadInt64()
@@ -490,7 +502,7 @@ internal shared class MetadataAttributes {
             }
             case 0x0B {
                 if blob.RemainingBytes < 8 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute UInt64 payload is truncated.")
                 }
                 hasSimpleValue = true
                 value = blob.ReadUInt64()
@@ -498,7 +510,7 @@ internal shared class MetadataAttributes {
             }
             case 0x0C {
                 if blob.RemainingBytes < 4 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute Single payload is truncated.")
                 }
                 hasSimpleValue = true
                 value = blob.ReadSingle()
@@ -506,7 +518,7 @@ internal shared class MetadataAttributes {
             }
             case 0x0D {
                 if blob.RemainingBytes < 8 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute Double payload is truncated.")
                 }
                 hasSimpleValue = true
                 value = blob.ReadDouble()
@@ -514,7 +526,7 @@ internal shared class MetadataAttributes {
             }
             case 0x0E {
                 if blob.RemainingBytes < 1 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute String payload is truncated.")
                 }
                 let text = blob.ReadSerializedString()
                 hasSimpleValue = true
@@ -524,7 +536,7 @@ internal shared class MetadataAttributes {
             }
             case 0x50 {
                 if blob.RemainingBytes < 1 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute Type payload is truncated.")
                 }
                 let typeName = blob.ReadSerializedString()
                 if typeName == nil {
@@ -536,24 +548,41 @@ internal shared class MetadataAttributes {
             }
             case 0x1D {
                 if blob.RemainingBytes < 1 {
-                    return true
+                    throw BadImageFormatException("DefaultParameterValueAttribute array element tag is truncated.")
                 }
                 let elementTag = blob.ReadByte()
                 if elementTag == 0x55 {
                     if blob.RemainingBytes < 1 {
-                        return true
+                        throw BadImageFormatException("DefaultParameterValueAttribute array enum name is truncated.")
                     }
                     let _ = blob.ReadSerializedString()
                 }
-                if blob.RemainingBytes >= 4 && blob.ReadInt32() == -1 {
+                if blob.RemainingBytes < 4 {
+                    throw BadImageFormatException("DefaultParameterValueAttribute array length is truncated.")
+                }
+                let length = blob.ReadInt32()
+                if length < -1 {
+                    throw BadImageFormatException("DefaultParameterValueAttribute array length is invalid.")
+                }
+                if length == -1 {
                     hasSimpleValue = true
                     value = nil
                     isNull = true
                 }
                 return true
             }
-            default {
+            case 0x55 {
+                if blob.RemainingBytes < 1 {
+                    throw BadImageFormatException("DefaultParameterValueAttribute enum name is truncated.")
+                }
+                let _ = blob.ReadSerializedString()
+                if blob.RemainingBytes < 1 {
+                    throw BadImageFormatException("DefaultParameterValueAttribute enum payload is truncated.")
+                }
                 return true
+            }
+            default {
+                throw BadImageFormatException("DefaultParameterValueAttribute has an unsupported argument type tag.")
             }
         }
     }

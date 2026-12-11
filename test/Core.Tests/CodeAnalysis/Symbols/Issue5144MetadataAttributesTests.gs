@@ -299,6 +299,69 @@ open class Issue5144MetadataAttributesTests {
     }
 
     @Fact
+    func MalformedDefaultAttributes_ThrowBadImageFormatException() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        let file = Path.Combine(dir, "BadDefAttr5144.dll")
+        File.WriteAllBytes(file, BuildMalformedDefaultAttributeAssembly())
+        using let resolver = HandleResolver([]string{file})
+        let type = TypeOf(resolver.ImageSet!!.FindModule("BadDefAttr5144")!!, "N5144B.Host")
+
+        // Truncated `[DecimalConstantAttribute]` on an optional reference parameter must throw, not fall back to Missing.Value.
+        let badDec = MethodOf(type, "BadDecimal")
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = badDec.Signature.Parameters[0].DefaultInfo
+            }
+        )
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = badDec.NullableSignature
+            }
+        )
+
+        // Truncated `[DateTimeConstantAttribute]` on an optional reference parameter must throw, not fall back to Missing.Value.
+        let badDt = MethodOf(type, "BadDateTime")
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = badDt.Signature.Parameters[0].DefaultInfo
+            }
+        )
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = badDt.NullableSignature
+            }
+        )
+
+        // Truncated boxed Int32 in `[DefaultParameterValueAttribute]` must throw instead of reporting a default with no value.
+        let badDpv = MethodOf(type, "BadDefaultParamValue")
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = badDpv.Signature.Parameters[0].DefaultInfo
+            }
+        )
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = badDpv.NullableSignature
+            }
+        )
+
+        // Truncated `[DecimalConstantAttribute]` on a field must also throw.
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = FieldOf(type, "BadDecimalField").TryGetDecimalConstantValue(out _)
+            }
+        )
+
+        // Positive control: valid `[DecimalConstantAttribute]`, `[DateTimeConstantAttribute]`, and `[DefaultParameterValueAttribute]` decode cleanly.
+        let good = MethodOf(type, "Good")
+        let goodParams = good.Signature.Parameters
+        Assert.Equal(Decimal(125, 0, 0, false, uint8(2)), goodParams[0].RawDefaultValue)
+        Assert.Equal(DateTime(1000), goodParams[1].RawDefaultValue)
+        Assert.Equal(77, goodParams[2].RawDefaultValue)
+    }
+
+    @Fact
     func RowlessParameter_ReportsNoDefault_AndMatchesComparisonOracle() {
         let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
         Directory.CreateDirectory(dir)
@@ -912,6 +975,175 @@ open class Issue5144MetadataAttributesTests {
                 }
             }
             throw InvalidOperationException("Metadata stream not found: " + targetName)
+        }
+
+        // Builds a minimal PE image with truncated `[DecimalConstantAttribute]`, `[DateTimeConstantAttribute]`, and
+        // `[DefaultParameterValueAttribute]` blobs alongside valid positive controls.
+        private func BuildMalformedDefaultAttributeAssembly()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("BadDefAttr5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("BadDefAttr5144"),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let coreRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+                cast[AssemblyFlags](0),
+                default(BlobHandle)
+            )
+            let interopName = typeof(DefaultParameterValueAttribute).Assembly.GetName()
+            let interopRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString(interopName.Name!!),
+                interopName.Version ?? Version(10, 0, 0, 0),
+                default(StringHandle),
+                metadata.GetOrAddBlob(interopName.GetPublicKeyToken() ?? Array.Empty[uint8]()),
+                cast[AssemblyFlags](0),
+                default(BlobHandle)
+            )
+            let objectRef = metadata.AddTypeReference(
+                coreRef,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let decRef = metadata.AddTypeReference(
+                coreRef,
+                metadata.GetOrAddString("System.Runtime.CompilerServices"),
+                metadata.GetOrAddString("DecimalConstantAttribute")
+            )
+            // instance void .ctor(byte, byte, uint32, uint32, uint32)
+            let decCtor = metadata.AddMemberReference(
+                decRef,
+                metadata.GetOrAddString(".ctor"),
+                metadata.GetOrAddBlob([]uint8{0x20, 0x05, 0x01, 0x05, 0x05, 0x09, 0x09, 0x09})
+            )
+            let dtRef = metadata.AddTypeReference(
+                coreRef,
+                metadata.GetOrAddString("System.Runtime.CompilerServices"),
+                metadata.GetOrAddString("DateTimeConstantAttribute")
+            )
+            // instance void .ctor(int64)
+            let dtCtor = metadata.AddMemberReference(
+                dtRef,
+                metadata.GetOrAddString(".ctor"),
+                metadata.GetOrAddBlob([]uint8{0x20, 0x01, 0x01, 0x0A})
+            )
+            let dpvRef = metadata.AddTypeReference(
+                interopRef,
+                metadata.GetOrAddString("System.Runtime.InteropServices"),
+                metadata.GetOrAddString("DefaultParameterValueAttribute")
+            )
+            // instance void .ctor(object)
+            let dpvCtor = metadata.AddMemberReference(
+                dpvRef,
+                metadata.GetOrAddString(".ctor"),
+                metadata.GetOrAddBlob([]uint8{0x20, 0x01, 0x01, 0x1C})
+            )
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                default(StringHandle),
+                metadata.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                metadata.GetOrAddString("N5144B"),
+                metadata.GetOrAddString("Host"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let badDecField = metadata.AddFieldDefinition(
+                FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.InitOnly,
+                metadata.GetOrAddString("BadDecimalField"),
+                metadata.GetOrAddBlob([]uint8{0x06, 0x1C})
+            )
+            let pBadDec = metadata.AddParameter(ParameterAttributes.Optional, metadata.GetOrAddString("s"), 1)
+            let pBadDt = metadata.AddParameter(ParameterAttributes.Optional, metadata.GetOrAddString("s"), 1)
+            let pBadDpv = metadata.AddParameter(ParameterAttributes.Optional, metadata.GetOrAddString("o"), 1)
+            let pGoodDec = metadata.AddParameter(ParameterAttributes.Optional, metadata.GetOrAddString("d"), 1)
+            let pGoodDt = metadata.AddParameter(ParameterAttributes.Optional, metadata.GetOrAddString("t"), 2)
+            let pGoodDpv = metadata.AddParameter(ParameterAttributes.Optional, metadata.GetOrAddString("n"), 3)
+
+            metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("BadDecimal"),
+                metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x01, 0x0E}),
+                -1,
+                pBadDec
+            )
+            metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("BadDateTime"),
+                metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x01, 0x0E}),
+                -1,
+                pBadDt
+            )
+            metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("BadDefaultParamValue"),
+                metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x01, 0x1C}),
+                -1,
+                pBadDpv
+            )
+            metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("Good"),
+                metadata.GetOrAddBlob([]uint8{0x00, 0x03, 0x01, 0x1C, 0x1C, 0x1C}),
+                -1,
+                pGoodDec
+            )
+
+            // Truncated payloads (< 16 bytes for DecimalConstant, < 10 for DateTimeConstant, < 4 bytes for boxed Int32).
+            let truncDecBlob = metadata.GetOrAddBlob([]uint8{1, 0, 2, 0})
+            metadata.AddCustomAttribute(pBadDec, decCtor, truncDecBlob)
+            metadata.AddCustomAttribute(badDecField, decCtor, truncDecBlob)
+            metadata.AddCustomAttribute(pBadDt, dtCtor, metadata.GetOrAddBlob([]uint8{1, 0, 5, 0}))
+            metadata.AddCustomAttribute(pBadDpv, dpvCtor, metadata.GetOrAddBlob([]uint8{1, 0, 0x08, 1, 2}))
+
+            // Valid positive controls: 1.25m, ticks=1000, boxed Int32(77).
+            metadata.AddCustomAttribute(
+                pGoodDec,
+                decCtor,
+                metadata.GetOrAddBlob([]uint8{1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 125, 0, 0, 0, 0, 0})
+            )
+            metadata.AddCustomAttribute(
+                pGoodDt,
+                dtCtor,
+                metadata.GetOrAddBlob([]uint8{1, 0, 0xE8, 0x03, 0, 0, 0, 0, 0, 0, 0, 0})
+            )
+            metadata.AddCustomAttribute(
+                pGoodDpv,
+                dpvCtor,
+                metadata.GetOrAddBlob([]uint8{1, 0, 0x08, 77, 0, 0, 0, 0, 0})
+            )
+
+            let pe = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
+            let blob = BlobBuilder()
+            pe.Serialize(blob)
+            return blob.ToArray()
         }
     }
 }
