@@ -199,7 +199,7 @@ internal shared class MetadataConstraintChecker {
         let hasStructConstraint = (attributes & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0
         let hasNewConstraint = (attributes & GenericParameterAttributes.DefaultConstructorConstraint) != 0
 
-        if hasClassConstraint && !SatisfiesReferenceTypeConstraint(set, argument) {
+        if hasClassConstraint && !SatisfiesReferenceTypeConstraint(set, argument, context) {
             return MetadataConstraintCheckResult.Fail(
                 MetadataConstraintFailureKind.ReferenceTypeConstraint,
                 parameterIndex
@@ -234,9 +234,10 @@ internal shared class MetadataConstraintChecker {
         }
 
         // Evaluate substituted base-class, interface, and dependent type-parameter bounds via Q14 + Q15.
+        // CoreCLR CanCastTo excludes value-to-Nullable<T> lifting from generic constraint satisfaction.
         for rawConstraint in rawConstraints {
             let substituted = MetadataTypeSubstitution.Substitute(set, rawConstraint, typeMap, context)
-            if !MetadataAssignability.IsAssignableTo(set, argument, substituted, context) {
+            if !MetadataAssignability.IsAssignableTo(set, argument, substituted, context, allowNullableLift: false) {
                 return MetadataConstraintCheckResult.Fail(
                     MetadataConstraintFailureKind.TypeBoundConstraint,
                     parameterIndex,
@@ -276,9 +277,13 @@ internal shared class MetadataConstraintChecker {
         return false
     }
 
-    private func SatisfiesReferenceTypeConstraint(set ReferenceImageSet, argument TypeSymbol) bool {
+    private func SatisfiesReferenceTypeConstraint(
+        set ReferenceImageSet,
+        argument TypeSymbol,
+        context CompilationImportContext?
+    ) bool {
         if argument is TypeParameterSymbol tp {
-            return MetadataAssignability.TypeParameterProvesReferenceType(set, tp)
+            return MetadataAssignability.TypeParameterProvesReferenceType(set, tp, context)
         }
         return !MetadataAssignability.IsValueType(set, argument)
     }

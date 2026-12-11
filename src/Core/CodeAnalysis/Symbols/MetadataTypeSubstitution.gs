@@ -5,6 +5,7 @@
 package GSharp.Core.CodeAnalysis.Symbols
 
 import System
+import System.Collections.Generic
 import System.Collections.Immutable
 import System.Reflection
 
@@ -129,9 +130,6 @@ internal class MetadataTypeMap {
 /// mismatches. Consumer-independent symbols intern on (cref:ReferenceImageSet); consumer-dependent symbols intern on
 /// (cref:CompilationImportContext) when provided (ADR-0209 section 7c).
 internal shared class MetadataTypeSubstitution {
-    // Defense-in-depth recursion ceiling against malformed cyclic symbol graphs.
-    private const MaxSubstitutionDepth int32 = 128
-
     /// Returns the number of generic parameters introduced directly by [`definition`](paramref), excluding parameters
     /// inherited from enclosing types.
     internal func GetOwnGenericParameterCount(definition MetadataTypeSymbol) int32 {
@@ -217,7 +215,7 @@ internal shared class MetadataTypeSubstitution {
         if typeMap.IsEmpty {
             return type
         }
-        return SubstituteCore(set, context, type, typeMap, 0)
+        return SubstituteCore(set, context, type, typeMap)
     }
 
     /// Substitutes positional type and method arguments structurally across [`type`](paramref).
@@ -306,7 +304,8 @@ internal shared class MetadataTypeSubstitution {
         }
         if unwrapped is MetadataArrayTypeSymbol ||
             unwrapped is RectangularArrayTypeSymbol ||
-            unwrapped is ArrayTypeSymbol {
+            unwrapped is ArrayTypeSymbol ||
+            unwrapped is SliceTypeSymbol {
             return set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Array))
         }
         if unwrapped is TupleTypeSymbol || MetadataAssignability.TryGetValueNullableUnderlying(set, unwrapped, out _) {
@@ -421,10 +420,77 @@ internal shared class MetadataTypeSubstitution {
             }
             return builder.MoveToImmutable()
         }
+        if unwrapped is TupleTypeSymbol tuple &&
+            TryProjectTupleToMetadataValueTuple(set, tuple, out var projectedTuple, context) &&
+            projectedTuple != nil {
+            return GetSubstitutedDirectInterfaces(set, projectedTuple, context)
+        }
         if TryGetMetadataDefinition(set, unwrapped) is {} builtInDef {
             return builtInDef.Interfaces
         }
         return ImmutableArray[TypeSymbol].Empty
+    }
+
+    /// Projects a (cref:TupleTypeSymbol) onto its canonical metadata-backed `System.ValueTuple` construction,
+    /// including `TRest` nesting for 8 or more elements (ADR-0158 / ADR-0209).
+    internal func TryProjectTupleToMetadataValueTuple(
+        set ReferenceImageSet,
+        tuple TupleTypeSymbol,
+        out projected TypeSymbol?,
+        context CompilationImportContext? = nil
+    ) bool {
+        projected = nil
+        if tuple.ElementTypes.IsDefaultOrEmpty {
+            return false
+        }
+        projected = ProjectTupleSlice(set, tuple.ElementTypes, 0, context)
+        return projected != nil
+    }
+
+    private func ProjectTupleSlice(
+        set ReferenceImageSet,
+        elements ImmutableArray[TypeSymbol],
+        startIndex int32,
+        context CompilationImportContext?
+    ) TypeSymbol? {
+        let remaining = elements.Length - startIndex
+        if remaining <= 0 {
+            return nil
+        }
+        if remaining <= 7 {
+            let special = cast[SpecialType](cast[int32](SpecialType.ValueTuple1) + remaining - 1)
+            let def = set.GetTypeSymbol(set.WellKnown.Get(special))
+            if def == nil {
+                return nil
+            }
+            let args = ImmutableArray.CreateBuilder[TypeSymbol](remaining)
+            for var i = 0; i < remaining; i++ {
+                args.Add(elements[startIndex + i])
+            }
+            return if TryConstruct(set, def, args.MoveToImmutable(), out var constructed, context) {
+                constructed
+            } else {
+                nil
+            }
+        }
+        let rest = ProjectTupleSlice(set, elements, startIndex + 7, context)
+        if rest == nil {
+            return nil
+        }
+        let def8 = set.GetTypeSymbol(set.WellKnown.Get(SpecialType.ValueTuple8))
+        if def8 == nil {
+            return nil
+        }
+        let args8 = ImmutableArray.CreateBuilder[TypeSymbol](8)
+        for var i = 0; i < 7; i++ {
+            args8.Add(elements[startIndex + i])
+        }
+        args8.Add(rest)
+        return if TryConstruct(set, def8, args8.MoveToImmutable(), out var constructed8, context) {
+            constructed8
+        } else {
+            nil
+        }
     }
 
     // Lifts legacy ImportedTypeSymbol links attached to source symbols (e.g. StructSymbol.ImportedBaseType or
@@ -701,11 +767,11 @@ internal shared class MetadataTypeSubstitution {
         signature MetadataMethodSignature,
         typeMap MetadataTypeMap
     ) MetadataMethodSignature {
-        let returnType = SubstituteCore(set, context, signature.ReturnType, typeMap, 0)
+        let returnType = SubstituteCore(set, context, signature.ReturnType, typeMap)
         var changed = !object.ReferenceEquals(returnType, signature.ReturnType)
         let parametersBuilder = ImmutableArray.CreateBuilder[MetadataParameter](signature.Parameters.Length)
         for parameter in signature.Parameters {
-            let paramType = SubstituteCore(set, context, parameter.Type, typeMap, 0)
+            let paramType = SubstituteCore(set, context, parameter.Type, typeMap)
             if !object.ReferenceEquals(paramType, parameter.Type) {
                 changed = true
                 parametersBuilder.Add(
@@ -734,170 +800,299 @@ internal shared class MetadataTypeSubstitution {
         }
     }
 
+    // Explicit-stack post-order iterative substitution so deeply nested types (e.g. >128-level jagged arrays)
+    // substitute completely in O(1) CLR call-stack depth without silent truncation.
     private func SubstituteCore(
         set ReferenceImageSet,
         context CompilationImportContext?,
-        type TypeSymbol,
-        typeMap MetadataTypeMap,
-        depth int32
+        root TypeSymbol,
+        typeMap MetadataTypeMap
     ) TypeSymbol {
-        if depth >= MaxSubstitutionDepth {
-            return type
-        }
-        if type is TypeParameterSymbol parameter {
-            return typeMap.Resolve(parameter)
-        }
-        if type is MetadataModifiedTypeSymbol modified {
-            let substitutedUnmodified = SubstituteCore(set, context, modified.Unmodified, typeMap, depth + 1)
-            var changed = !object.ReferenceEquals(substitutedUnmodified, modified.Unmodified)
-            let modifiersBuilder = ImmutableArray.CreateBuilder[MetadataCustomModifier](modified.Modifiers.Length)
-            for modifier in modified.Modifiers {
-                let substitutedModifierType = SubstituteCore(set, context, modifier.Type, typeMap, depth + 1)
-                if !object.ReferenceEquals(substitutedModifierType, modifier.Type) {
-                    changed = true
+        let work = Stack[(TypeSymbol, bool)]()
+        let results = Stack[TypeSymbol]()
+        work.Push((root, false))
+
+        while work.Count > 0 {
+            let (node, expanded) = work.Pop()
+            if !expanded {
+                if node is TypeParameterSymbol parameter {
+                    results.Push(typeMap.Resolve(parameter))
+                } else if node is MetadataModifiedTypeSymbol modified {
+                    work.Push((node, true))
+                    for var i = modified.Modifiers.Length - 1; i >= 0; i-- {
+                        work.Push((modified.Modifiers[i].Type, false))
+                    }
+                    work.Push((modified.Unmodified, false))
+                } else if node.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    work.Push((node, true))
+                    work.Push((nullableUnderlying, false))
+                } else if node.TryGetPlatformUnderlying(out var platformUnderlying) {
+                    work.Push((node, true))
+                    work.Push((platformUnderlying, false))
+                } else if node is ConstructedMetadataTypeSymbol constructed {
+                    work.Push((node, true))
+                    for var i = constructed.TypeArguments.Length - 1; i >= 0; i-- {
+                        work.Push((constructed.TypeArguments[i], false))
+                    }
+                } else if node is MetadataArrayTypeSymbol array {
+                    work.Push((node, true))
+                    work.Push((array.ElementType, false))
+                } else if node is RectangularArrayTypeSymbol rectangular {
+                    work.Push((node, true))
+                    work.Push((rectangular.ElementType, false))
+                } else if node is ArrayTypeSymbol fixedArray {
+                    work.Push((node, true))
+                    work.Push((fixedArray.ElementType, false))
+                } else if node is SliceTypeSymbol slice {
+                    work.Push((node, true))
+                    work.Push((slice.ElementType, false))
+                } else if node is PointerTypeSymbol pointer {
+                    work.Push((node, true))
+                    work.Push((pointer.PointeeType, false))
+                } else if node is ByRefTypeSymbol byRef {
+                    work.Push((node, true))
+                    work.Push((byRef.PointeeType, false))
+                } else if node is PinnedTypeSymbol pinned {
+                    work.Push((node, true))
+                    work.Push((pinned.UnderlyingType, false))
+                } else if node is MetadataFunctionPointerTypeSymbol fp {
+                    work.Push((node, true))
+                    for var i = fp.ParameterTypes.Length - 1; i >= 0; i-- {
+                        work.Push((fp.ParameterTypes[i], false))
+                    }
+                    work.Push((fp.ReturnType, false))
+                } else if node is FunctionPointerTypeSymbol sourceFp {
+                    work.Push((node, true))
+                    for var i = sourceFp.ParameterTypes.Length - 1; i >= 0; i-- {
+                        work.Push((sourceFp.ParameterTypes[i], false))
+                    }
+                    work.Push((sourceFp.ReturnType, false))
+                } else if node is TupleTypeSymbol tuple {
+                    work.Push((node, true))
+                    for var i = tuple.ElementTypes.Length - 1; i >= 0; i-- {
+                        work.Push((tuple.ElementTypes[i], false))
+                    }
+                } else {
+                    results.Push(node)
                 }
-                modifiersBuilder.Add(MetadataCustomModifier(substitutedModifierType, modifier.IsRequired))
-            }
-            return if changed {
-                InternModified(set, context, substitutedUnmodified, modifiersBuilder.MoveToImmutable())
             } else {
-                type
-            }
-        }
-        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-            let substituted = SubstituteCore(set, context, nullableUnderlying, typeMap, depth + 1)
-            return if object.ReferenceEquals(substituted, nullableUnderlying) {
-                type
-            } else {
-                NullableTypeSymbol.Get(substituted)
-            }
-        }
-        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
-            let substituted = SubstituteCore(set, context, platformUnderlying, typeMap, depth + 1)
-            return if object.ReferenceEquals(substituted, platformUnderlying) {
-                type
-            } else {
-                PlatformTypeSymbol.Get(substituted)
-            }
-        }
-        if type is ConstructedMetadataTypeSymbol constructed {
-            var changed = false
-            let argsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](constructed.TypeArguments.Length)
-            for arg in constructed.TypeArguments {
-                let substituted = SubstituteCore(set, context, arg, typeMap, depth + 1)
-                if !object.ReferenceEquals(substituted, arg) {
-                    changed = true
+                if node is MetadataModifiedTypeSymbol modified {
+                    let modCount = modified.Modifiers.Length
+                    let modTypes = [modCount]TypeSymbol
+                    var changed = false
+                    for var i = modCount - 1; i >= 0; i-- {
+                        let subMod = results.Pop()
+                        modTypes[i] = subMod
+                        if !object.ReferenceEquals(subMod, modified.Modifiers[i].Type) {
+                            changed = true
+                        }
+                    }
+                    let subUnmodified = results.Pop()
+                    if !object.ReferenceEquals(subUnmodified, modified.Unmodified) {
+                        changed = true
+                    }
+                    if !changed {
+                        results.Push(node)
+                    } else {
+                        let modifiersBuilder = ImmutableArray.CreateBuilder[MetadataCustomModifier](modCount)
+                        for var i = 0; i < modCount; i++ {
+                            modifiersBuilder.Add(MetadataCustomModifier(modTypes[i], modified.Modifiers[i].IsRequired))
+                        }
+                        results.Push(InternModified(set, context, subUnmodified, modifiersBuilder.MoveToImmutable()))
+                    }
+                } else if node.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+                    let substituted = results.Pop()
+                    results.Push(
+                        if object.ReferenceEquals(substituted, nullableUnderlying) {
+                            node
+                        } else {
+                            NullableTypeSymbol.Get(substituted)
+                        }
+                    )
+                } else if node.TryGetPlatformUnderlying(out var platformUnderlying) {
+                    let substituted = results.Pop()
+                    results.Push(
+                        if object.ReferenceEquals(substituted, platformUnderlying) {
+                            node
+                        } else {
+                            PlatformTypeSymbol.Get(substituted)
+                        }
+                    )
+                } else if node is ConstructedMetadataTypeSymbol constructed {
+                    let argCount = constructed.TypeArguments.Length
+                    let newArgsArr = [argCount]TypeSymbol
+                    var changed = false
+                    for var i = argCount - 1; i >= 0; i-- {
+                        let subArg = results.Pop()
+                        newArgsArr[i] = subArg
+                        if !object.ReferenceEquals(subArg, constructed.TypeArguments[i]) {
+                            changed = true
+                        }
+                    }
+                    if !changed {
+                        results.Push(node)
+                    } else {
+                        let argsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](argCount)
+                        for var i = 0; i < argCount; i++ {
+                            argsBuilder.Add(newArgsArr[i])
+                        }
+                        let newArgs = argsBuilder.MoveToImmutable()
+                        if newArgs.Length == 1 && set.IsWellKnown(
+                            constructed.Definition.Module,
+                            constructed.Definition.Handle,
+                            SpecialType.Nullable
+                        ) {
+                            results.Push(NullableTypeSymbol.Get(newArgs[0]))
+                        } else {
+                            results.Push(InternConstructed(set, context, constructed.Definition, newArgs))
+                        }
+                    }
+                } else if node is MetadataArrayTypeSymbol array {
+                    let substituted = results.Pop()
+                    if object.ReferenceEquals(substituted, array.ElementType) {
+                        results.Push(node)
+                    } else if array.IsVector {
+                        results.Push(InternArray(set, context, substituted))
+                    } else {
+                        results.Push(InternNonVectorArray(set, context, substituted))
+                    }
+                } else if node is RectangularArrayTypeSymbol rectangular {
+                    let substituted = results.Pop()
+                    results.Push(
+                        if object.ReferenceEquals(substituted, rectangular.ElementType) {
+                            node
+                        } else {
+                            RectangularArrayTypeSymbol.Get(substituted, rectangular.Rank)
+                        }
+                    )
+                } else if node is ArrayTypeSymbol fixedArray {
+                    let substituted = results.Pop()
+                    results.Push(
+                        if object.ReferenceEquals(substituted, fixedArray.ElementType) {
+                            node
+                        } else {
+                            ArrayTypeSymbol.Get(substituted, fixedArray.Length)
+                        }
+                    )
+                } else if node is SliceTypeSymbol slice {
+                    let substituted = results.Pop()
+                    results.Push(
+                        if object.ReferenceEquals(substituted, slice.ElementType) {
+                            node
+                        } else {
+                            SliceTypeSymbol.Get(substituted)
+                        }
+                    )
+                } else if node is PointerTypeSymbol pointer {
+                    let substituted = results.Pop()
+                    results.Push(
+                        if object.ReferenceEquals(substituted, pointer.PointeeType) {
+                            node
+                        } else {
+                            PointerTypeSymbol.Get(substituted)
+                        }
+                    )
+                } else if node is ByRefTypeSymbol byRef {
+                    let substituted = results.Pop()
+                    results.Push(
+                        if object.ReferenceEquals(substituted, byRef.PointeeType) {
+                            node
+                        } else {
+                            ByRefTypeSymbol.Get(substituted)
+                        }
+                    )
+                } else if node is PinnedTypeSymbol pinned {
+                    let substituted = results.Pop()
+                    results.Push(
+                        if object.ReferenceEquals(substituted, pinned.UnderlyingType) {
+                            node
+                        } else {
+                            PinnedTypeSymbol(substituted)
+                        }
+                    )
+                } else if node is MetadataFunctionPointerTypeSymbol fp {
+                    let paramCount = fp.ParameterTypes.Length
+                    let subParamsArr = [paramCount]TypeSymbol
+                    var changed = false
+                    for var i = paramCount - 1; i >= 0; i-- {
+                        let subParam = results.Pop()
+                        subParamsArr[i] = subParam
+                        if !object.ReferenceEquals(subParam, fp.ParameterTypes[i]) {
+                            changed = true
+                        }
+                    }
+                    let subReturn = results.Pop()
+                    if !object.ReferenceEquals(subReturn, fp.ReturnType) {
+                        changed = true
+                    }
+                    if !changed {
+                        results.Push(node)
+                    } else {
+                        let paramsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](paramCount)
+                        for var i = 0; i < paramCount; i++ {
+                            paramsBuilder.Add(subParamsArr[i])
+                        }
+                        results.Push(
+                            InternFunctionPointer(
+                                set,
+                                context,
+                                fp.Header,
+                                fp.RequiredParameterCount,
+                                subReturn,
+                                paramsBuilder.MoveToImmutable()
+                            )
+                        )
+                    }
+                } else if node is FunctionPointerTypeSymbol sourceFp {
+                    let paramCount = sourceFp.ParameterTypes.Length
+                    let subParamsArr = [paramCount]TypeSymbol
+                    var changed = false
+                    for var i = paramCount - 1; i >= 0; i-- {
+                        let subParam = results.Pop()
+                        subParamsArr[i] = subParam
+                        if !object.ReferenceEquals(subParam, sourceFp.ParameterTypes[i]) {
+                            changed = true
+                        }
+                    }
+                    let subReturn = results.Pop()
+                    if !object.ReferenceEquals(subReturn, sourceFp.ReturnType) {
+                        changed = true
+                    }
+                    if !changed {
+                        results.Push(node)
+                    } else {
+                        let paramsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](paramCount)
+                        for var i = 0; i < paramCount; i++ {
+                            paramsBuilder.Add(subParamsArr[i])
+                        }
+                        results.Push(sourceFp.WithSignature(paramsBuilder.MoveToImmutable(), subReturn))
+                    }
+                } else if node is TupleTypeSymbol tuple {
+                    let elemCount = tuple.ElementTypes.Length
+                    let subElemsArr = [elemCount]TypeSymbol
+                    var changed = false
+                    for var i = elemCount - 1; i >= 0; i-- {
+                        let subElem = results.Pop()
+                        subElemsArr[i] = subElem
+                        if !object.ReferenceEquals(subElem, tuple.ElementTypes[i]) {
+                            changed = true
+                        }
+                    }
+                    if !changed {
+                        results.Push(node)
+                    } else {
+                        let elementsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](elemCount)
+                        for var i = 0; i < elemCount; i++ {
+                            elementsBuilder.Add(subElemsArr[i])
+                        }
+                        results.Push(TupleTypeSymbol.Get(elementsBuilder.MoveToImmutable(), tuple.ElementNames))
+                    }
+                } else {
+                    results.Push(node)
                 }
-                argsBuilder.Add(substituted)
-            }
-            if !changed {
-                return type
-            }
-            let newArgs = argsBuilder.MoveToImmutable()
-            if newArgs.Length == 1 && set.IsWellKnown(
-                constructed.Definition.Module,
-                constructed.Definition.Handle,
-                SpecialType.Nullable
-            ) {
-                return NullableTypeSymbol.Get(newArgs[0])
-            }
-            return InternConstructed(set, context, constructed.Definition, newArgs)
-        }
-        if type is MetadataArrayTypeSymbol array {
-            let substituted = SubstituteCore(set, context, array.ElementType, typeMap, depth + 1)
-            if object.ReferenceEquals(substituted, array.ElementType) {
-                return type
-            }
-            return if array.IsVector {
-                InternArray(set, context, substituted)
-            } else {
-                InternNonVectorArray(set, context, substituted)
             }
         }
-        if type is RectangularArrayTypeSymbol rectangular {
-            let substituted = SubstituteCore(set, context, rectangular.ElementType, typeMap, depth + 1)
-            return if object.ReferenceEquals(substituted, rectangular.ElementType) {
-                type
-            } else {
-                RectangularArrayTypeSymbol.Get(substituted, rectangular.Rank)
-            }
-        }
-        if type is ArrayTypeSymbol fixedArray {
-            let substituted = SubstituteCore(set, context, fixedArray.ElementType, typeMap, depth + 1)
-            return if object.ReferenceEquals(substituted, fixedArray.ElementType) {
-                type
-            } else {
-                ArrayTypeSymbol.Get(substituted, fixedArray.Length)
-            }
-        }
-        if type is PointerTypeSymbol pointer {
-            let substituted = SubstituteCore(set, context, pointer.PointeeType, typeMap, depth + 1)
-            return if object.ReferenceEquals(substituted, pointer.PointeeType) {
-                type
-            } else {
-                PointerTypeSymbol.Get(substituted)
-            }
-        }
-        if type is ByRefTypeSymbol byRef {
-            let substituted = SubstituteCore(set, context, byRef.PointeeType, typeMap, depth + 1)
-            return if object.ReferenceEquals(substituted, byRef.PointeeType) {
-                type
-            } else {
-                ByRefTypeSymbol.Get(substituted)
-            }
-        }
-        if type is PinnedTypeSymbol pinned {
-            let substituted = SubstituteCore(set, context, pinned.UnderlyingType, typeMap, depth + 1)
-            return if object.ReferenceEquals(substituted, pinned.UnderlyingType) {
-                type
-            } else {
-                PinnedTypeSymbol(substituted)
-            }
-        }
-        if type is MetadataFunctionPointerTypeSymbol fp {
-            let substitutedReturn = SubstituteCore(set, context, fp.ReturnType, typeMap, depth + 1)
-            var changed = !object.ReferenceEquals(substitutedReturn, fp.ReturnType)
-            let paramsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](fp.ParameterTypes.Length)
-            for paramType in fp.ParameterTypes {
-                let substituted = SubstituteCore(set, context, paramType, typeMap, depth + 1)
-                if !object.ReferenceEquals(substituted, paramType) {
-                    changed = true
-                }
-                paramsBuilder.Add(substituted)
-            }
-            return if changed {
-                InternFunctionPointer(
-                    set,
-                    context,
-                    fp.Header,
-                    fp.RequiredParameterCount,
-                    substitutedReturn,
-                    paramsBuilder.MoveToImmutable()
-                )
-            } else {
-                type
-            }
-        }
-        if type is FunctionPointerTypeSymbol sourceFp {
-            return sourceFp.Substitute((part TypeSymbol) -> SubstituteCore(set, context, part, typeMap, depth + 1))
-        }
-        if type is TupleTypeSymbol tuple {
-            var changed = false
-            let elementsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](tuple.ElementTypes.Length)
-            for element in tuple.ElementTypes {
-                let substituted = SubstituteCore(set, context, element, typeMap, depth + 1)
-                if !object.ReferenceEquals(substituted, element) {
-                    changed = true
-                }
-                elementsBuilder.Add(substituted)
-            }
-            return if changed {
-                TupleTypeSymbol.Get(elementsBuilder.MoveToImmutable(), tuple.ElementNames)
-            } else {
-                type
-            }
-        }
-        return type
+        return results.Pop()
     }
 
     private func InternConstructed(

@@ -1552,6 +1552,483 @@ class SrcOther { }
         )
     }
 
+    // -------------------------------------------------------------------------
+    // Review Round-2 Regressions (PR #6473 threads 4890193824..4890194330)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q14_DeepJaggedArrayBeyond128Levels_SubstitutesCompletelyWithoutSilentTruncation() {
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let listDef = TypeOf(coreLib, "System.Collections.Generic.List`1")
+        let typeParam = listDef.TypeParameters[0]
+
+        let depth = 160
+        var openJagged TypeSymbol = typeParam
+        var expectedClosed TypeSymbol = TypeSymbol.Int32
+        for var i = 0; i < depth; i++ {
+            openJagged = set.GetArray(openJagged)
+            expectedClosed = set.GetArray(expectedClosed)
+        }
+
+        let substituted = MetadataTypeSubstitution.Substitute(
+            set,
+            openJagged,
+            MetadataTypeMap.ForType(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        )
+        Assert.Same(expectedClosed, substituted)
+        Assert.Equal(MetadataTypeKeys.Of(expectedClosed), MetadataTypeKeys.Of(substituted))
+    }
+
+    @Fact
+    func Q5_Q15_Q13_SourceTypeParameterWithImportedInterfaceAndClassBounds_NormalizedAndChecked() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.IO;",
+                    "namespace N5144SrcTpBounds {",
+                    "    public class NeedsDisposable<T> where T : IDisposable { }",
+                    "    public class NeedsStream<T> where T : Stream { }",
+                    "    public class NeedsClass<T> where T : class { }",
+                    "}"
+                }
+            ),
+            assemblyName: "SrcTpBounds5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("SrcTpBounds5144")!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let needsDisposable = TypeOf(module, "N5144SrcTpBounds.NeedsDisposable`1")
+        let needsStream = TypeOf(module, "N5144SrcTpBounds.NeedsStream`1")
+        let needsClass = TypeOf(module, "N5144SrcTpBounds.NeedsClass`1")
+        let iDisposable = TypeOf(coreLib, "System.IDisposable")
+        let streamDef = TypeOf(coreLib, "System.IO.Stream")
+
+        let source = `package P5144SrcTpBounds
+import System
+import System.IO
+
+func TakeDisposable[T IDisposable](x T) { }
+func TakeStream[S Stream](s S) { }
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source))
+        using let compilation = Compilation(resolver, ownsReferences: false, tree)
+        Assert.Empty(compilation.GlobalScope.Diagnostics)
+        let ctx = compilation.GetImportContext()!!
+
+        let tpDisp = compilation
+            .GlobalScope
+            .Functions
+            .Single((f FunctionSymbol) -> f.Name == "TakeDisposable")
+            .TypeParameters[0]
+        let tpStream = compilation
+            .GlobalScope
+            .Functions
+            .Single((f FunctionSymbol) -> f.Name == "TakeStream")
+            .TypeParameters[0]
+
+        // Q5: GetAllInterfaces on source [T IDisposable] and [S Stream] includes handle-backed IDisposable!
+        let dispIfaces = MetadataAssignability.GetAllInterfaces(set, tpDisp, ctx)
+        Assert.Contains(dispIfaces, (i TypeSymbol) -> MetadataAssignability.AreStructurallyEqual(set, i, iDisposable))
+        let streamIfaces = MetadataAssignability.GetAllInterfaces(set, tpStream, ctx)
+        Assert.Contains(streamIfaces, (i TypeSymbol) -> MetadataAssignability.AreStructurallyEqual(set, i, iDisposable))
+
+        // Q15 & Q13: source type parameters satisfy imported interface, base-class, and class constraints!
+        Assert.True(MetadataAssignability.IsAssignableTo(set, tpDisp, iDisposable, ctx))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, tpStream, streamDef, ctx))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, tpStream, iDisposable, ctx))
+        Assert.True(
+            MetadataConstraintChecker.SatisfiesTypeConstraints(
+                set,
+                needsDisposable,
+                ImmutableArray.Create[TypeSymbol](tpDisp),
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataConstraintChecker.SatisfiesTypeConstraints(
+                set,
+                needsStream,
+                ImmutableArray.Create[TypeSymbol](tpStream),
+                ctx
+            )
+        )
+        Assert.True(
+            MetadataConstraintChecker.SatisfiesTypeConstraints(
+                set,
+                needsClass,
+                ImmutableArray.Create[TypeSymbol](tpStream),
+                ctx
+            )
+        )
+    }
+
+    @Fact
+    func Q15_PointerAndByRefReducedElementCompatibility_MatchesClr_WhileRejectingObject() {
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let dayOfWeek = TypeOf(coreLib, "System.DayOfWeek")
+
+        let intPtr = PointerTypeSymbol.Get(TypeSymbol.Int32)
+        let uintPtr = PointerTypeSymbol.Get(TypeSymbol.UInt32)
+        let dowPtr = PointerTypeSymbol.Get(dayOfWeek)
+        let boolPtr = PointerTypeSymbol.Get(TypeSymbol.Bool)
+        let bytePtr = PointerTypeSymbol.Get(TypeSymbol.UInt8)
+        let voidPtr = PointerTypeSymbol.Get(TypeSymbol.Void)
+
+        let intRef = ByRefTypeSymbol.Get(TypeSymbol.Int32)
+        let uintRef = ByRefTypeSymbol.Get(TypeSymbol.UInt32)
+        let dowRef = ByRefTypeSymbol.Get(dayOfWeek)
+        let strRef = ByRefTypeSymbol.Get(TypeSymbol.String)
+        let objRef = ByRefTypeSymbol.Get(TypeSymbol.Object)
+
+        // Reduced-element compatibility for matching pointers and byrefs matches CoreCLR.
+        Assert.Equal(
+            typeof(uint32).MakePointerType().IsAssignableFrom(typeof(int32).MakePointerType()),
+            MetadataAssignability.IsAssignableTo(set, intPtr, uintPtr)
+        )
+        Assert.True(MetadataAssignability.IsAssignableTo(set, intPtr, uintPtr))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, uintPtr, intPtr))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, dowPtr, intPtr))
+        Assert.False(MetadataAssignability.IsAssignableTo(set, boolPtr, bytePtr))
+        Assert.False(MetadataAssignability.IsAssignableTo(set, intPtr, voidPtr))
+        Assert.False(MetadataAssignability.IsAssignableTo(set, intPtr, TypeSymbol.Object))
+
+        Assert.Equal(
+            typeof(uint32).MakeByRefType().IsAssignableFrom(typeof(int32).MakeByRefType()),
+            MetadataAssignability.IsAssignableTo(set, intRef, uintRef)
+        )
+        Assert.True(MetadataAssignability.IsAssignableTo(set, intRef, uintRef))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, dowRef, intRef))
+        Assert.Equal(
+            typeof(object).MakeByRefType().IsAssignableFrom(typeof(string).MakeByRefType()),
+            MetadataAssignability.IsAssignableTo(set, strRef, objRef)
+        )
+        Assert.True(MetadataAssignability.IsAssignableTo(set, strRef, objRef))
+        Assert.False(MetadataAssignability.IsAssignableTo(set, objRef, strRef))
+        Assert.False(MetadataAssignability.IsAssignableTo(set, intRef, TypeSymbol.Object))
+        Assert.False(MetadataAssignability.IsAssignableTo(set, intPtr, intRef))
+    }
+
+    @Fact
+    func Q15_OpenStructConstrainedTypeParameter_IsNotAssignableToNullableOfSelf_MatchingClr() {
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let nullableDef = TypeOf(coreLib, "System.Nullable`1")
+
+        let structTp = nullableDef.TypeParameters[0]
+        let nullableOfStructTp = NullableTypeSymbol.Get(structTp)
+
+        let runtimeTp = typeof(Nullable[_]).GetGenericArguments()[0]
+        let runtimeNullableOfTp = typeof(Nullable[_]).MakeGenericType([]Type{runtimeTp})
+
+        // CoreCLR & MLC Assignability.cs:43 exclude generic parameter sources from T -> Nullable<T> lifting.
+        Assert.Equal(
+            runtimeNullableOfTp.IsAssignableFrom(runtimeTp),
+            MetadataAssignability.IsAssignableTo(set, structTp, nullableOfStructTp)
+        )
+        Assert.False(MetadataAssignability.IsAssignableTo(set, structTp, nullableOfStructTp))
+
+        // Also check MLC oracle directly via resolver.
+        let mlcNullableDef = resolver.FindTypeForComparison("System.Private.CoreLib", "System.Nullable`1")!!
+        let mlcTp = mlcNullableDef.GetGenericArguments()[0]
+        let mlcNullableOfTp = mlcNullableDef.MakeGenericType([]Type{mlcTp})
+        Assert.Equal(
+            mlcNullableOfTp.IsAssignableFrom(mlcTp),
+            MetadataAssignability.IsAssignableTo(set, structTp, nullableOfStructTp)
+        )
+    }
+
+    @Fact
+    func Q4_Q5_Q14_Q15_Q13_SourceSliceTypeSymbol_BehavesAsClrSzArray() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System.Collections.Generic;",
+                    "namespace N5144Slice {",
+                    "    public class NeedsEnumerable<T> where T : IEnumerable<int> { }",
+                    "    public class NeedsObjectEnumerable<T> where T : IEnumerable<object> { }",
+                    "}"
+                }
+            ),
+            assemblyName: "Slice5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("Slice5144")!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let needsEnumInt = TypeOf(module, "N5144Slice.NeedsEnumerable`1")
+        let needsEnumObj = TypeOf(module, "N5144Slice.NeedsObjectEnumerable`1")
+        let iEnumDef = TypeOf(coreLib, "System.Collections.Generic.IEnumerable`1")
+        let iListDef = TypeOf(coreLib, "System.Collections.Generic.IList`1")
+        let arrayDef = set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Array))!!
+
+        let intSlice = SliceTypeSymbol.Get(TypeSymbol.Int32)
+        let strSlice = SliceTypeSymbol.Get(TypeSymbol.String)
+        let intVec = set.GetArray(TypeSymbol.Int32)
+        let objVec = set.GetArray(TypeSymbol.Object)
+        let iEnumInt = set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let iListInt = set.GetConstructed(iListDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let iEnumObj = set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Object))
+
+        // Q4: base type is System.Array.
+        Assert.Same(arrayDef, MetadataTypeSubstitution.GetSubstitutedBaseType(set, intSlice))
+
+        // Q5: GetAllInterfaces includes IEnumerable<int> and IList<int>.
+        let sliceIfaces = MetadataAssignability.GetAllInterfaces(set, intSlice)
+        Assert.Contains(sliceIfaces, (i TypeSymbol) -> MetadataAssignability.AreStructurallyEqual(set, i, iEnumInt))
+        Assert.Contains(sliceIfaces, (i TypeSymbol) -> MetadataAssignability.AreStructurallyEqual(set, i, iListInt))
+
+        // Q14: Substitute rewrites SliceTypeSymbol element type.
+        let listDef = TypeOf(coreLib, "System.Collections.Generic.List`1")
+        let openSlice = SliceTypeSymbol.Get(listDef.TypeParameters[0])
+        let closedSlice = MetadataTypeSubstitution.Substitute(
+            set,
+            openSlice,
+            MetadataTypeMap.ForType(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        )
+        Assert.Same(intSlice, closedSlice)
+
+        // Q15: Structural identity with SZ array, covariance, and generic interfaces.
+        Assert.True(MetadataAssignability.AreStructurallyEqual(set, intSlice, intVec))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, intSlice, iEnumInt))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, intSlice, arrayDef))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, strSlice, objVec))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, strSlice, iEnumObj))
+        Assert.False(MetadataAssignability.IsAssignableTo(set, intSlice, iEnumObj))
+
+        // Q13: Slice satisfies imported collection constraints.
+        Assert.True(
+            MetadataConstraintChecker.SatisfiesTypeConstraints(
+                set,
+                needsEnumInt,
+                ImmutableArray.Create[TypeSymbol](intSlice)
+            )
+        )
+        Assert.True(
+            MetadataConstraintChecker.SatisfiesTypeConstraints(
+                set,
+                needsEnumObj,
+                ImmutableArray.Create[TypeSymbol](strSlice)
+            )
+        )
+        Assert.False(
+            MetadataConstraintChecker.SatisfiesTypeConstraints(
+                set,
+                needsEnumObj,
+                ImmutableArray.Create[TypeSymbol](intSlice)
+            )
+        )
+    }
+
+    @Fact
+    func Q5_Q15_PointerElementArray_ExposesNonGenericArrayInterfacesOnly_NoGenericListInterfaces() {
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let intPtrArr = set.GetArray(PointerTypeSymbol.Get(TypeSymbol.Int32))
+        let runtimePtrArr = typeof(int32).MakePointerType().MakeArrayType()
+        let iListNonGen = TypeOf(coreLib, "System.Collections.IList")
+        let iListDef = TypeOf(coreLib, "System.Collections.Generic.IList`1")
+
+        let actualIfaces = MetadataAssignability.GetAllInterfaces(set, intPtrArr)
+        let actualKeys = actualIfaces
+            .Select((t TypeSymbol) -> MetadataTypeKeys.Of(t))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy((k string) -> k, StringComparer.Ordinal)
+            .ToArray()
+        let expectedKeys = runtimePtrArr
+            .GetInterfaces()
+            .Select((t Type) -> MetadataTypeKeys.Of(t))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy((k string) -> k, StringComparer.Ordinal)
+            .ToArray()
+
+        Assert.NotEmpty(actualIfaces)
+        Assert.Equal(expectedKeys, actualKeys)
+        Assert.DoesNotContain(actualIfaces, (i TypeSymbol) -> i is ConstructedMetadataTypeSymbol)
+        Assert.True(MetadataAssignability.IsAssignableTo(set, intPtrArr, iListNonGen))
+        Assert.False(
+            MetadataAssignability.IsAssignableTo(
+                set,
+                intPtrArr,
+                set.GetConstructed(iListDef, ImmutableArray.Create[TypeSymbol](PointerTypeSymbol.Get(TypeSymbol.Int32)))
+            )
+        )
+    }
+
+    @Fact
+    func Q13_GenericConstraintCheck_RejectsValueToNullableLift_MatchingLiveCoreClrMakeGenericType() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{"namespace N5144NoLift {", "    public class NeedsCross<T, U> where T : U { }", "}"}
+            ),
+            assemblyName: "NoLift5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let needsCross = TypeOf(set.FindModule("NoLift5144")!!, "N5144NoLift.NeedsCross`2")
+        let nullableInt = NullableTypeSymbol.Get(TypeSymbol.Int32)
+
+        // Load compiled fixture into runtime to compare against live CoreCLR MakeGenericType (CanCastTo)!
+        let liveAssembly = Assembly.Load(File.ReadAllBytes(fixture.AssemblyPath))
+        let liveNeedsCross = liveAssembly.GetType("N5144NoLift.NeedsCross`2")!!
+
+        // Runtime MakeGenericType rejects NeedsCross<int, int?> even though typeof(int?).IsAssignableFrom(typeof(int)) is true!
+        Assert.True(typeof(int32?).IsAssignableFrom(typeof(int32)))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, TypeSymbol.Int32, nullableInt))
+
+        let runtimeAllowsLift = RuntimeMakeGenericTypeSucceeds2(liveNeedsCross, typeof(int32), typeof(int32?))
+        Assert.False(runtimeAllowsLift)
+        let handleLiftRes = MetadataConstraintChecker.CheckTypeConstraints(
+            set,
+            needsCross,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, nullableInt)
+        )
+        Assert.Equal(runtimeAllowsLift, handleLiftRes.Succeeded)
+        Assert.False(handleLiftRes.Succeeded)
+        Assert.Equal(MetadataConstraintFailureKind.TypeBoundConstraint, handleLiftRes.FailureKind)
+
+        // Valid boxing to System.ValueType / System.Object still succeeds in both live CoreCLR and handle checker.
+        let valueTypeDef = set.GetTypeSymbol(set.WellKnown.Get(SpecialType.ValueType))!!
+        Assert.True(RuntimeMakeGenericTypeSucceeds2(liveNeedsCross, typeof(int32), typeof(ValueType)))
+        Assert.True(
+            MetadataConstraintChecker.SatisfiesTypeConstraints(
+                set,
+                needsCross,
+                ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, valueTypeDef)
+            )
+        )
+    }
+
+    @Fact
+    func Q5_Q15_Q13_TupleTypeSymbol_ProjectsToMetadataValueTupleIncludingTRest_AndSatisfiesIComparable() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.Runtime.CompilerServices;",
+                    "namespace N5144Tuple {",
+                    "    public class NeedsComparable<T> where T : IComparable { }",
+                    "    public class NeedsSelfComparable<T> where T : IComparable<T> { }",
+                    "    public class NeedsITuple<T> where T : ITuple { }",
+                    "}"
+                }
+            ),
+            assemblyName: "Tuple5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("Tuple5144")!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let needsComparable = TypeOf(module, "N5144Tuple.NeedsComparable`1")
+        let needsSelfComparable = TypeOf(module, "N5144Tuple.NeedsSelfComparable`1")
+        let needsITuple = TypeOf(module, "N5144Tuple.NeedsITuple`1")
+        let iComparable = TypeOf(coreLib, "System.IComparable")
+        let iComparable1 = TypeOf(coreLib, "System.IComparable`1")
+        let iTuple = TypeOf(coreLib, "System.Runtime.CompilerServices.ITuple")
+        let vt2Def = TypeOf(coreLib, "System.ValueTuple`2")
+
+        // 2-element tuple: (int32, int32) == ValueTuple<int, int>
+        let pairTuple = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.Int32))
+        let pairVt = set.GetConstructed(vt2Def, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.Int32))
+
+        Assert.True(MetadataAssignability.AreStructurallyEqual(set, pairTuple, pairVt))
+        let pairIfaces = MetadataAssignability.GetAllInterfaces(set, pairTuple)
+        Assert.NotEmpty(pairIfaces)
+        Assert.Contains(pairIfaces, (i TypeSymbol) -> MetadataAssignability.AreStructurallyEqual(set, i, iComparable))
+        Assert.Contains(pairIfaces, (i TypeSymbol) -> MetadataAssignability.AreStructurallyEqual(set, i, iTuple))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, pairTuple, iComparable))
+        Assert.True(
+            MetadataAssignability.IsAssignableTo(
+                set,
+                pairTuple,
+                set.GetConstructed(iComparable1, ImmutableArray.Create[TypeSymbol](pairTuple))
+            )
+        )
+        Assert.True(
+            MetadataConstraintChecker.SatisfiesTypeConstraints(
+                set,
+                needsComparable,
+                ImmutableArray.Create[TypeSymbol](pairTuple)
+            )
+        )
+        Assert.True(
+            MetadataConstraintChecker.SatisfiesTypeConstraints(
+                set,
+                needsSelfComparable,
+                ImmutableArray.Create[TypeSymbol](pairTuple)
+            )
+        )
+        Assert.True(
+            MetadataConstraintChecker.SatisfiesTypeConstraints(
+                set,
+                needsITuple,
+                ImmutableArray.Create[TypeSymbol](pairTuple)
+            )
+        )
+
+        // 9-element TRest tuple: ValueTuple<int, ..., int, ValueTuple<int, string>>
+        let longTuple = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.String
+            )
+        )
+        let vt8Def = TypeOf(coreLib, "System.ValueTuple`8")
+        let restVt2 = set.GetConstructed(vt2Def, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32, TypeSymbol.String))
+        let expectedLongVt = set.GetConstructed(
+            vt8Def,
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                TypeSymbol.Int32,
+                restVt2
+            )
+        )
+        Assert.True(MetadataAssignability.AreStructurallyEqual(set, longTuple, expectedLongVt))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, longTuple, iComparable))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, longTuple, iTuple))
+        Assert.True(
+            MetadataConstraintChecker.SatisfiesTypeConstraints(
+                set,
+                needsComparable,
+                ImmutableArray.Create[TypeSymbol](longTuple)
+            )
+        )
+        Assert.True(
+            MetadataConstraintChecker.SatisfiesTypeConstraints(
+                set,
+                needsSelfComparable,
+                ImmutableArray.Create[TypeSymbol](longTuple)
+            )
+        )
+    }
+
     @Fact
     func HandleBackedTypeOperationFiles_NeverCallReflectionMakeGenericOrIsAssignableFrom() {
         let files = []string{
@@ -1585,6 +2062,15 @@ class SrcOther { }
         private func RuntimeMakeGenericTypeSucceeds(openDef Type, arg Type) bool {
             try {
                 let _ = openDef.MakeGenericType([]Type{arg})
+                return true
+            } catch (ArgumentException) {
+                return false
+            }
+        }
+
+        private func RuntimeMakeGenericTypeSucceeds2(openDef Type, arg1 Type, arg2 Type) bool {
+            try {
+                let _ = openDef.MakeGenericType([]Type{arg1, arg2})
                 return true
             } catch (ArgumentException) {
                 return false

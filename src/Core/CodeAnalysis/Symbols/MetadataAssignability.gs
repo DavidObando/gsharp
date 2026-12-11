@@ -227,6 +227,15 @@ internal shared class MetadataAssignability {
         if a is MetadataArrayTypeSymbol arrA && b is MetadataArrayTypeSymbol arrB {
             return arrA.IsVector == arrB.IsVector && AreStructurallyEqual(set, arrA.ElementType, arrB.ElementType)
         }
+        if a is SliceTypeSymbol sliceA && b is SliceTypeSymbol sliceB {
+            return AreStructurallyEqual(set, sliceA.ElementType, sliceB.ElementType)
+        }
+        if a is SliceTypeSymbol sliceL && b is MetadataArrayTypeSymbol arrR && arrR.IsVector {
+            return AreStructurallyEqual(set, sliceL.ElementType, arrR.ElementType)
+        }
+        if a is MetadataArrayTypeSymbol arrL && arrL.IsVector && b is SliceTypeSymbol sliceR {
+            return AreStructurallyEqual(set, arrL.ElementType, sliceR.ElementType)
+        }
         if a is RectangularArrayTypeSymbol rectA && b is RectangularArrayTypeSymbol rectB {
             return rectA.Rank == rectB.Rank && AreStructurallyEqual(set, rectA.ElementType, rectB.ElementType)
         }
@@ -264,7 +273,56 @@ internal shared class MetadataAssignability {
             }
             return true
         }
+        if a is TupleTypeSymbol tupL && b is ConstructedMetadataTypeSymbol conR {
+            return TupleMatchesConstructedValueTuple(set, tupL, conR)
+        }
+        if a is ConstructedMetadataTypeSymbol conL && b is TupleTypeSymbol tupR {
+            return TupleMatchesConstructedValueTuple(set, tupR, conL)
+        }
         return false
+    }
+
+    private func TupleMatchesConstructedValueTuple(
+        set ReferenceImageSet,
+        tuple TupleTypeSymbol,
+        constructed ConstructedMetadataTypeSymbol
+    ) bool -> TupleSliceMatchesConstructedValueTuple(set, tuple.ElementTypes, 0, constructed)
+
+    private func TupleSliceMatchesConstructedValueTuple(
+        set ReferenceImageSet,
+        elements ImmutableArray[TypeSymbol],
+        startIndex int32,
+        constructed ConstructedMetadataTypeSymbol
+    ) bool {
+        let remaining = elements.Length - startIndex
+        if remaining <= 0 {
+            return false
+        }
+        if remaining <= 7 {
+            let expectedSpecial = cast[SpecialType](cast[int32](SpecialType.ValueTuple1) + remaining - 1)
+            if !set.IsWellKnown(constructed.Definition.Module, constructed.Definition.Handle, expectedSpecial) ||
+                constructed.TypeArguments.Length != remaining {
+                return false
+            }
+            for var i = 0; i < remaining; i++ {
+                if !AreStructurallyEqual(set, elements[startIndex + i], constructed.TypeArguments[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        if !set.IsWellKnown(constructed.Definition.Module, constructed.Definition.Handle, SpecialType.ValueTuple8) ||
+            constructed.TypeArguments.Length != 8 {
+            return false
+        }
+        for var i = 0; i < 7; i++ {
+            if !AreStructurallyEqual(set, elements[startIndex + i], constructed.TypeArguments[i]) {
+                return false
+            }
+        }
+        let restArg = UnwrapStructural(set, constructed.TypeArguments[7])
+        return restArg is ConstructedMetadataTypeSymbol restCon &&
+            TupleSliceMatchesConstructedValueTuple(set, elements, startIndex + 7, restCon)
     }
 
     /// Computes the transitive interface closure of [`type`](paramref) in deterministic order, substituting generic
@@ -287,22 +345,17 @@ internal shared class MetadataAssignability {
         let collected = List[TypeSymbol]()
         let queue = Queue[TypeSymbol]()
 
-        if unwrapped is MetadataArrayTypeSymbol arr {
+        if TryGetRankOneArrayShape(unwrapped, out var rankOneElem, out var isVector) {
             if let arrayDef = set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Array)) {
                 EnqueueDirectInterfaces(set, arrayDef, context, collected, queue)
             }
-            if arr.IsVector {
-                AddSzArrayGenericInterfaces(set, arr.ElementType, context, collected, queue)
+            if isVector {
+                AddSzArrayGenericInterfaces(set, rankOneElem!!, context, collected, queue)
             }
         } else if unwrapped is RectangularArrayTypeSymbol {
             if let arrayDef = set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Array)) {
                 EnqueueDirectInterfaces(set, arrayDef, context, collected, queue)
             }
-        } else if unwrapped is ArrayTypeSymbol fixedArr {
-            if let arrayDef = set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Array)) {
-                EnqueueDirectInterfaces(set, arrayDef, context, collected, queue)
-            }
-            AddSzArrayGenericInterfaces(set, fixedArr.ElementType, context, collected, queue)
         } else if TryGetValueNullableUnderlying(set, unwrapped, out _) {
             // System.Nullable<T> declares no interfaces in CLR metadata.
             if let nullableDef = set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Nullable)) {
@@ -317,7 +370,7 @@ internal shared class MetadataAssignability {
             paramQueue.Enqueue(tp)
             while paramQueue.Count > 0 {
                 let currentParam = paramQueue.Dequeue()
-                for constraint in GetTypeParameterConstraints(currentParam) {
+                for constraint in GetTypeParameterConstraints(set, currentParam, context) {
                     let bound = UnwrapStructural(set, constraint)
                     if bound is MissingTypeSymbol {
                         continue
@@ -353,15 +406,43 @@ internal shared class MetadataAssignability {
 
     /// Tells whether [`source`](paramref) is structurally assignable to [`target`](paramref) under CLR rules:
     /// identity, base-class chain (Q4), transitive interface closure (Q5), generic interface/delegate variance (Q13),
-    /// array covariance & SZ-array generic interfaces, `Nullable<V>` lifting, and type-parameter bounds (ADR-0209 Q15).
+    /// array covariance & SZ-array generic interfaces, `Nullable<V>` lifting (when [`allowNullableLift`](paramref)
+    /// is `true`), and type-parameter bounds (ADR-0209 Q15).
     internal func IsAssignableTo(
         set ReferenceImageSet,
         source TypeSymbol,
         target TypeSymbol,
-        context CompilationImportContext? = nil
-    ) bool -> IsAssignableToCore(set, source, target, context, inProgress: nil)
+        context CompilationImportContext? = nil,
+        allowNullableLift bool = true
+    ) bool -> IsAssignableToCore(set, source, target, context, allowNullableLift, inProgress: nil)
 
-    /// Returns every constraint type declared on [`parameter`](paramref), in deterministic order.
+    /// Returns every constraint type declared on [`parameter`](paramref), in deterministic order, normalizing any
+    /// legacy `ImportedTypeSymbol` links attached to source-declared type parameters.
+    internal func GetTypeParameterConstraints(
+        set ReferenceImageSet,
+        parameter TypeParameterSymbol,
+        context CompilationImportContext? = nil
+    ) ImmutableArray[TypeSymbol] {
+        if !parameter.MetadataConstraintTypes.IsDefault {
+            return parameter.MetadataConstraintTypes
+        }
+        let builder = ImmutableArray.CreateBuilder[TypeSymbol]()
+        if parameter.TypeParameterBound is {} tpBound {
+            builder.Add(tpBound)
+        }
+        if parameter.ClassConstraint is {} classBound {
+            builder.Add(MetadataTypeSubstitution.NormalizeSourceLinkedType(set, classBound, context))
+        }
+        if parameter.InterfaceConstraint is {} sourceIface {
+            builder.Add(sourceIface)
+        }
+        if parameter.ClrInterfaceConstraint is {} clrIface {
+            builder.Add(MetadataTypeSubstitution.NormalizeSourceLinkedType(set, clrIface, context))
+        }
+        return builder.ToImmutable()
+    }
+
+    /// Returns every raw constraint type declared on [`parameter`](paramref), in deterministic order.
     internal func GetTypeParameterConstraints(parameter TypeParameterSymbol) ImmutableArray[TypeSymbol] {
         if !parameter.MetadataConstraintTypes.IsDefault {
             return parameter.MetadataConstraintTypes
@@ -408,7 +489,11 @@ internal shared class MetadataAssignability {
     /// `System.Enum`, and interfaces) directly or through dependent type-parameter bounds.
     /// @remarks A dependent bound `where U : class where T : U` does NOT prove `T` is a reference type because `U`
     /// can be `System.Object` while `T` is a value type (see `Adr0193NullabilityImportRuleTests`).
-    internal func TypeParameterProvesReferenceType(set ReferenceImageSet, parameter TypeParameterSymbol) bool {
+    internal func TypeParameterProvesReferenceType(
+        set ReferenceImageSet,
+        parameter TypeParameterSymbol,
+        context CompilationImportContext? = nil
+    ) bool {
         if parameter.HasReferenceTypeConstraint {
             return true
         }
@@ -418,7 +503,7 @@ internal shared class MetadataAssignability {
         queue.Enqueue(parameter)
         while queue.Count > 0 {
             let current = queue.Dequeue()
-            for constraint in GetTypeParameterConstraints(current) {
+            for constraint in GetTypeParameterConstraints(set, current, context) {
                 let unwrapped = UnwrapStructural(set, constraint)
                 if unwrapped is TypeParameterSymbol bound {
                     if visited.Add(bound) {
@@ -448,6 +533,7 @@ internal shared class MetadataAssignability {
         rawSource TypeSymbol,
         rawTarget TypeSymbol,
         context CompilationImportContext?,
+        allowNullableLift bool,
         inProgress List[(TypeSymbol, TypeSymbol)]?
     ) bool {
         let source = UnwrapStructural(set, rawSource)
@@ -463,17 +549,34 @@ internal shared class MetadataAssignability {
             object.ReferenceEquals(target, TypeSymbol.Error) {
             return false
         }
-        if IsNonAssignableSpecialShape(source) || IsNonAssignableSpecialShape(target) {
-            return false
-        }
 
-        // Cycle guard for recursive variance and F-bounded type-parameter checks.
+        // Cycle guard for recursive variance, pointer/byref, and F-bounded type-parameter checks.
         if inProgress != nil {
             for pair in inProgress {
                 if AreStructurallyEqual(set, pair.Item1, source) && AreStructurallyEqual(set, pair.Item2, target) {
                     return false
                 }
             }
+        }
+
+        // Matching pointer-to-pointer (T* -> U*) and byref-to-byref (T& -> U&) pairs follow element compatibility
+        // (including reduced signed/unsigned & enum elements), while pointer/byref/fnptr-to-object stays rejected.
+        if source is PointerTypeSymbol srcPtr && target is PointerTypeSymbol tgtPtr {
+            let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
+            active.Add((source, target))
+            let ok = IsArrayElementAssignable(set, srcPtr.PointeeType, tgtPtr.PointeeType, context, active)
+            active.RemoveAt(active.Count - 1)
+            return ok
+        }
+        if source is ByRefTypeSymbol srcRef && target is ByRefTypeSymbol tgtRef {
+            let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
+            active.Add((source, target))
+            let ok = IsArrayElementAssignable(set, srcRef.PointeeType, tgtRef.PointeeType, context, active)
+            active.RemoveAt(active.Count - 1)
+            return ok
+        }
+        if IsNonAssignableSpecialShape(source) || IsNonAssignableSpecialShape(target) {
+            return false
         }
 
         // System.Object is the universal supertype for interfaces, type parameters, arrays, Nullable<V>, tuples,
@@ -499,7 +602,11 @@ internal shared class MetadataAssignability {
         }
 
         // Value-type lifting: T -> System.Nullable<T>.
-        if TryGetValueNullableUnderlying(set, target, out var targetNullableUnderlying) {
+        // Excluded for generic type-parameter sources (MLC Assignability.cs:43) and for generic constraint checks
+        // (CoreCLR CanCastTo / typehandle.cpp:656-666).
+        if allowNullableLift &&
+            !(source is TypeParameterSymbol) &&
+            TryGetValueNullableUnderlying(set, target, out var targetNullableUnderlying) {
             return AreStructurallyEqual(set, source, targetNullableUnderlying!!)
         }
 
@@ -509,14 +616,14 @@ internal shared class MetadataAssignability {
             if targetSpecial == SpecialType.ValueType && TypeParameterHasValueTypeConstraint(sourceTp) {
                 return true
             }
-            let constraints = GetTypeParameterConstraints(sourceTp)
+            let constraints = GetTypeParameterConstraints(set, sourceTp, context)
             if constraints.IsEmpty {
                 return false
             }
             let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
             active.Add((source, target))
             for constraint in constraints {
-                if IsAssignableToCore(set, constraint, target, context, active) {
+                if IsAssignableToCore(set, constraint, target, context, allowNullableLift, active) {
                     active.RemoveAt(active.Count - 1)
                     return true
                 }
@@ -530,34 +637,35 @@ internal shared class MetadataAssignability {
             return false
         }
 
-        // Arrays: covariance for reference-type elements, reduced-element identity, T[] -> T[*], SZ-array generic
-        // interfaces, and System.Array hierarchy.
-        if source is MetadataArrayTypeSymbol sourceArr {
-            // CLR permits T[] -> U[], T[*] -> U[*], and T[] -> U[*], while rejecting T[*] -> U[].
-            if target is MetadataArrayTypeSymbol targetArr && (sourceArr.IsVector || !targetArr.IsVector) {
+        // Rank-1 arrays (MetadataArrayTypeSymbol, SliceTypeSymbol, ArrayTypeSymbol): covariance, reduced-element
+        // identity, T[] -> U[*], SZ-array generic interfaces (for valid generic-argument elements only), and System.Array.
+        if TryGetRankOneArrayShape(source, out var sourceRankOneElem, out var sourceIsVector) {
+            if TryGetRankOneArrayShape(target, out var targetRankOneElem, out var targetIsVector) &&
+                (sourceIsVector || !targetIsVector) {
                 let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
                 active.Add((source, target))
-                let ok = IsArrayElementAssignable(set, sourceArr.ElementType, targetArr.ElementType, context, active)
+                let ok = IsArrayElementAssignable(set, sourceRankOneElem!!, targetRankOneElem!!, context, active)
                 active.RemoveAt(active.Count - 1)
                 if ok {
                     return true
                 }
             }
-            if sourceArr.IsVector &&
+            if sourceIsVector &&
+                CanBeSzArrayGenericInterfaceElement(set, sourceRankOneElem!!) &&
                 target is ConstructedMetadataTypeSymbol targetIface &&
                 targetIface.TypeArguments.Length == 1 &&
                 IsSzArrayGenericInterface(set, targetIface.Definition) {
                 let targetElem = targetIface.TypeArguments[0]
                 let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
                 active.Add((source, target))
-                let ok = IsArrayElementAssignable(set, sourceArr.ElementType, targetElem, context, active)
+                let ok = IsArrayElementAssignable(set, sourceRankOneElem!!, targetElem, context, active)
                 active.RemoveAt(active.Count - 1)
                 if ok {
                     return true
                 }
             }
             if let arrayDef = set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Array)) {
-                return IsAssignableToCore(set, arrayDef, target, context, inProgress)
+                return IsAssignableToCore(set, arrayDef, target, context, allowNullableLift, inProgress)
             }
             return false
         }
@@ -572,34 +680,7 @@ internal shared class MetadataAssignability {
                 }
             }
             if let arrayDef = set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Array)) {
-                return IsAssignableToCore(set, arrayDef, target, context, inProgress)
-            }
-            return false
-        }
-        if source is ArrayTypeSymbol sourceFixed {
-            if target is MetadataArrayTypeSymbol targetArr {
-                let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
-                active.Add((source, target))
-                let ok = IsArrayElementAssignable(set, sourceFixed.ElementType, targetArr.ElementType, context, active)
-                active.RemoveAt(active.Count - 1)
-                if ok {
-                    return true
-                }
-            }
-            if target is ConstructedMetadataTypeSymbol targetIface &&
-                targetIface.TypeArguments.Length == 1 &&
-                IsSzArrayGenericInterface(set, targetIface.Definition) {
-                let targetElem = targetIface.TypeArguments[0]
-                let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
-                active.Add((source, target))
-                let ok = IsArrayElementAssignable(set, sourceFixed.ElementType, targetElem, context, active)
-                active.RemoveAt(active.Count - 1)
-                if ok {
-                    return true
-                }
-            }
-            if let arrayDef = set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Array)) {
-                return IsAssignableToCore(set, arrayDef, target, context, inProgress)
+                return IsAssignableToCore(set, arrayDef, target, context, allowNullableLift, inProgress)
             }
             return false
         }
@@ -676,7 +757,7 @@ internal shared class MetadataAssignability {
         }
         return IsReferenceTypeForVariance(set, sourceElement) &&
             IsReferenceTypeForVariance(set, targetElement) &&
-            IsAssignableToCore(set, sourceElement, targetElement, context, inProgress)
+            IsAssignableToCore(set, sourceElement, targetElement, context, allowNullableLift: true, inProgress)
     }
 
     private func AreReducedArrayElementsEqual(set ReferenceImageSet, left TypeSymbol, right TypeSymbol) bool {
@@ -765,16 +846,52 @@ internal shared class MetadataAssignability {
                 return false
             }
             if variance == GenericParameterAttributes.Covariant {
-                if !IsAssignableToCore(set, srcArg, tgtArg, context, inProgress) {
+                if !IsAssignableToCore(set, srcArg, tgtArg, context, allowNullableLift: true, inProgress) {
                     return false
                 }
             } else if variance == GenericParameterAttributes.Contravariant {
-                if !IsAssignableToCore(set, tgtArg, srcArg, context, inProgress) {
+                if !IsAssignableToCore(set, tgtArg, srcArg, context, allowNullableLift: true, inProgress) {
                     return false
                 }
             } else {
                 return false
             }
+        }
+        return true
+    }
+
+    private func TryGetRankOneArrayShape(type TypeSymbol, out elementType TypeSymbol?, out isVector bool) bool {
+        if type is MetadataArrayTypeSymbol arr {
+            elementType = arr.ElementType
+            isVector = arr.IsVector
+            return true
+        }
+        if type is SliceTypeSymbol slice {
+            elementType = slice.ElementType
+            isVector = true
+            return true
+        }
+        if type is ArrayTypeSymbol fixedArr {
+            elementType = fixedArr.ElementType
+            isVector = true
+            return true
+        }
+        elementType = nil
+        isVector = false
+        return false
+    }
+
+    // CoreCLR excludes pointers, function pointers, by-refs, void, and by-ref-like types from SZ-array generic
+    // interface synthesis (RuntimeType.CoreCLR.cs:962-966).
+    private func CanBeSzArrayGenericInterfaceElement(set ReferenceImageSet, elementType TypeSymbol) bool {
+        let unwrapped = UnwrapStructural(set, elementType)
+        if IsNonAssignableSpecialShape(unwrapped) || unwrapped is MissingTypeSymbol || object.ReferenceEquals(
+            unwrapped,
+            TypeSymbol.Error
+        ) ||
+            MetadataTypeSubstitution.TryGetSpecialType(set, unwrapped) == SpecialType.Void ||
+            IsByRefLike(set, unwrapped) {
+            return false
         }
         return true
     }
@@ -798,6 +915,9 @@ internal shared class MetadataAssignability {
         collected List[TypeSymbol],
         queue Queue[TypeSymbol]
     ) {
+        if !CanBeSzArrayGenericInterfaceElement(set, elementType) {
+            return
+        }
         for name in SzArrayGenericInterfaceNames {
             let resolved = set.TryResolveVisibleName(name, requireCoreLibrary: true)
             if resolved == nil {

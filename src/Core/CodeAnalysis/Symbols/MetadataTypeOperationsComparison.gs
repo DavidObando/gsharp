@@ -435,6 +435,38 @@ internal shared class MetadataTypeOperationsComparison {
         let intByRefClr = probes.Int32Clr.MakeByRefType()
         pairs.Add(("int&->int&", intByRefSym, intByRefSym, intByRefClr, intByRefClr))
         pairs.Add(("int&->object", intByRefSym, probes.ObjectSymbol, intByRefClr, probes.ObjectClr))
+        let strByRefSym = ByRefTypeSymbol.Get(TypeSymbol.String)
+        let objByRefSym = ByRefTypeSymbol.Get(TypeSymbol.Object)
+        pairs.Add(
+            (
+                "string&->object&",
+                strByRefSym,
+                objByRefSym,
+                probes.StringClr.MakeByRefType(),
+                probes.ObjectClr.MakeByRefType()
+            )
+        )
+        if probes.UInt32Clr is {} uintPtrProbeClr {
+            let uintPtrSym = PointerTypeSymbol.Get(TypeSymbol.UInt32)
+            let uintPtrClr = uintPtrProbeClr.MakePointerType()
+            let uintByRefSym = ByRefTypeSymbol.Get(TypeSymbol.UInt32)
+            let uintByRefClr = uintPtrProbeClr.MakeByRefType()
+            pairs.Add(("int*->uint*", intPtrSym, uintPtrSym, intPtrClr, uintPtrClr))
+            pairs.Add(("int&->uint&", intByRefSym, uintByRefSym, intByRefClr, uintByRefClr))
+        }
+        if probes.NullableDefSym is {} nullableDefSym && probes.NullableDefClr is {} nullableDefClr {
+            let structTpSym = nullableDefSym.TypeParameters[0]
+            let structTpClr = nullableDefClr.GetGenericArguments()[0]
+            pairs.Add(
+                (
+                    "T(struct)->Nullable<T>",
+                    structTpSym,
+                    NullableTypeSymbol.Get(structTpSym),
+                    structTpClr,
+                    nullableDefClr.MakeGenericType([]Type{structTpClr})
+                )
+            )
+        }
 
         // Arrays: SZ covariance, non-covariance for value types, multi-dimensional covariance, and generic array interfaces.
         let strArrSym = set.GetArray(TypeSymbol.String)
@@ -658,6 +690,11 @@ internal shared class MetadataTypeOperationsComparison {
                 let constraints = param.GetGenericParameterConstraints()
                 for rawConstraint in constraints {
                     let substituted = SubstituteClrConstraint(rawConstraint, parameters, typeArgs)
+                    // CoreCLR CanCastTo excludes value-to-Nullable<T> lifting from generic constraint satisfaction.
+                    if NullableLifting.GetValueTypeNullableUnderlyingClr(substituted) is {} nullableInner &&
+                        ClrTypeUtilities.AreSame(nullableInner, arg) {
+                        return false
+                    }
                     if !substituted.IsAssignableFrom(arg) {
                         return false
                     }
@@ -845,6 +882,8 @@ internal shared class MetadataTypeOperationsComparison {
             arrClr,
             intClr,
             strClr,
+            nullableDefSym,
+            nullableDefClr,
             nullableIntClr,
             iComparableSym,
             iComparableClr,
@@ -941,6 +980,8 @@ private class TypeOperationProbes {
         arrayClr Type,
         int32Clr Type,
         stringClr Type,
+        nullableDefSym MetadataTypeSymbol?,
+        nullableDefClr Type?,
         nullableIntClr Type?,
         iComparableSym MetadataTypeSymbol?,
         iComparableClr Type?,
@@ -971,6 +1012,8 @@ private class TypeOperationProbes {
         ArrayClr = arrayClr
         Int32Clr = int32Clr
         StringClr = stringClr
+        NullableDefSym = nullableDefSym
+        NullableDefClr = nullableDefClr
         NullableIntClr = nullableIntClr
         IComparableSym = iComparableSym
         IComparableClr = iComparableClr
@@ -1002,6 +1045,8 @@ private class TypeOperationProbes {
     internal prop ArrayClr Type
     internal prop Int32Clr Type
     internal prop StringClr Type
+    internal prop NullableDefSym MetadataTypeSymbol?
+    internal prop NullableDefClr Type?
     internal prop NullableIntClr Type?
     internal prop IComparableSym MetadataTypeSymbol?
     internal prop IComparableClr Type?
