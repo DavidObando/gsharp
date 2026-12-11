@@ -337,7 +337,8 @@ internal shared class MetadataMemberComparison {
 
     internal func DescribeProperty(property MetadataPropertySymbol) string {
         let signature = property.Signature
-        let text = if signature.ContainsMissing {
+        let missing = !MetadataMemberLookup.HasCompleteReadableSignature(property)
+        let text = if missing {
             "signature-missing"
         } else {
             MethodSignature(
@@ -352,7 +353,7 @@ internal shared class MetadataMemberComparison {
             )
         }
         let accessors = Row(property.Getter).ToString() + "/" + Row(property.Setter).ToString()
-        let nullability = if signature.ContainsMissing {
+        let nullability = if missing {
             "n:n/a"
         } else {
             "n:" + SignatureMarks(property.NullableSignature)

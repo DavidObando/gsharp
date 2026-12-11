@@ -946,11 +946,22 @@ internal shared class MetadataMemberLookup {
         }
     }
 
-    /// Tells whether [`property`](paramref)'s signature decodes cleanly with no (cref:MissingTypeSymbol) in its
-    /// property type or any index parameter type (ADR-0209 table 7b, Q6/Q26).
+    /// Tells whether [`property`](paramref)'s signature and selected accessor (`Getter ?? Setter`, matching MLC
+    /// `RoProperty.GetIndexParameters`) decode cleanly with no (cref:MissingTypeSymbol) (ADR-0209 table 7b, Q6/Q26).
     internal func HasCompleteReadableSignature(property MetadataPropertySymbol) bool {
         try {
-            return !property.Signature.ContainsMissing
+            if property.Signature.ContainsMissing {
+                return false
+            }
+            let accessorHandle = if !property.Getter.IsNil {
+                property.Getter
+            } else {
+                property.Setter
+            }
+            if accessorHandle.IsNil {
+                return false
+            }
+            return HasCompleteReadableSignature(property.Owner.Module.GetMethodSymbol(accessorHandle))
         } catch (ex Exception) when ex is BadImageFormatException ||
             ex is ArgumentException ||
             ex is InvalidOperationException {

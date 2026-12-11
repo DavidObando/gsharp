@@ -224,17 +224,30 @@ internal class ReferenceImageSet {
         var blob = module.Reader.GetBlobReader(
             module.Reader.GetTypeSpecification(cast[TypeSpecificationHandle](entity)).Signature
         )
-        if blob.ReadSignatureTypeCode() != SignatureTypeCode.GenericTypeInstance {
-            return nil
+        var code = blob.ReadSignatureTypeCode()
+        while code == SignatureTypeCode.RequiredModifier || code == SignatureTypeCode.OptionalModifier {
+            let _ = blob.ReadTypeHandle()
+            code = blob.ReadSignatureTypeCode()
         }
-        // The kind byte (class or value type) comes before the type handle.
-        blob.ReadByte()
-        let head = blob.ReadTypeHandle()
-        return if head.Kind == HandleKind.TypeSpecification {
-            nil
-        } else {
-            ResolveTypeEntity(module, head)
+        if code == SignatureTypeCode.GenericTypeInstance {
+            // The kind byte (class or value type) comes before the type handle.
+            blob.ReadByte()
+            let head = blob.ReadTypeHandle()
+            return if head.Kind == HandleKind.TypeSpecification {
+                nil
+            } else {
+                ResolveTypeEntity(module, head)
+            }
         }
+        if code == SignatureTypeCode.TypeHandle {
+            let head = blob.ReadTypeHandle()
+            return if head.Kind == HandleKind.TypeSpecification {
+                nil
+            } else {
+                ResolveTypeEntity(module, head)
+            }
+        }
+        return nil
     }
 
     /// Tells whether a definition is the well-known type with this tag.
