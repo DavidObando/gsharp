@@ -688,6 +688,47 @@ let _ = MixedInOverloads.M(1, 2)`, Path.Combine(
         }
     }
 
+    /// Issue #6466: the omitted-`in` tie-break applies only when candidate
+    /// conversion vectors tie, never across incomparable conversions.
+    @Fact
+    func Issue6466_UserOmittedInOverloadResolution_IncomparableReportsGS0266_TiedPrefersByValue() {
+        let tempDir = Directory.CreateTempSubdirectory("gs_6466_").FullName
+        try {
+            let tiedPath = Path.Combine(tempDir, "Tied.dll")
+            let tiedLog = Compile(tempDir, `package P
+import System
+
+func H(a string, in b string) int32 -> 1
+func H(a string, b string) int32 -> 2
+
+var s = "b"
+Console.WriteLine("${H("a", "b")} ${H("a", in s)}")`, tiedPath)
+            Assert.True(File.Exists(tiedPath), "Tied program must compile. Log:\n$tiedLog")
+            IlVerifier.Verify(tiedPath)
+            let (exit, output) = RunDotnet(tiedPath)
+            Assert.True(exit == 0, "Tied program must run. Exit $exit:\n$output")
+            Assert.Equal("2 1", output.Trim())
+
+            let reproPath = Path.Combine(tempDir, "Repro.dll")
+            let reproLog = Compile(tempDir, `package P
+func F(a string, in b object, c int32 = 0) int32 -> 1
+func F[T](a object, b T) int32 -> 2
+func Use() int32 -> F("a", "b")`, reproPath, "/target:library")
+            Assert.Contains("GS0266", reproLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(reproPath), "Repro must not compile. Log:\n$reproLog")
+
+            let pairPath = Path.Combine(tempDir, "Pair.dll")
+            let pairLog = Compile(tempDir, `package P
+func G(a string, in b object) int32 -> 1
+func G(a object, b string) int32 -> 2
+func Use() int32 -> G("a", "b")`, pairPath, "/target:library")
+            Assert.Contains("GS0266", pairLog, StringComparison.Ordinal)
+            Assert.False(File.Exists(pairPath), "Pair must not compile. Log:\n$pairLog")
+        } finally {
+            Directory.Delete(tempDir, recursive: true)
+        }
+    }
+
     shared {
         private const RunTimeout int32 = 60_000
 
