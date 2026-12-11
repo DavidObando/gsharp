@@ -799,6 +799,12 @@ internal shared class MetadataOverrideSlots {
         allowCovariantReturn bool = true
     ) MetadataOverrideVerificationResult {
         let derivedFlags = derivedMethod.Flags
+        if (derivedFlags & MethodAttributes.Static) != 0 {
+            return MetadataOverrideVerificationResult.Fail(
+                MetadataOverrideVerificationFailureKind.SignatureMismatch,
+                "Static method '${derivedMethod.Name}' cannot override virtual instance method '${baseMethod.Name}'."
+            )
+        }
         let baseAccess = baseMethod.Flags & MethodAttributes.MemberAccessMask
         let derivedAccess = derivedFlags & MethodAttributes.MemberAccessMask
         // Imported-on-imported FamANDAssem (private protected) requires matching FamANDAssem with internal access.
@@ -900,7 +906,18 @@ internal shared class MetadataOverrideSlots {
         }
         let baseEntry = MetadataMethodInType(baseType, baseMethod)
         let baseSig = baseEntry.GetSubstitutedSignature(set, canonicalMethodArgs, context)
-        if baseSig.ContainsMissing || MetadataTypeKeys.ContainsMissing(derivedReturnType) {
+        // Normalize candidate generic method parameters into the same canonical space (preserving base constraints for covariance).
+        let derivedMethodMap = if baseArity > 0 {
+            MetadataTypeMap.Positional(ImmutableArray[TypeSymbol].Empty, canonicalMethodArgs)
+        } else {
+            MetadataTypeMap.Empty
+        }
+        let normalizedDerivedReturnType = if derivedMethodMap.IsEmpty {
+            derivedReturnType
+        } else {
+            MetadataTypeSubstitution.Substitute(set, derivedReturnType, derivedMethodMap, context)
+        }
+        if baseSig.ContainsMissing || MetadataTypeKeys.ContainsMissing(normalizedDerivedReturnType) {
             return MetadataOverrideVerificationResult.Fail(
                 MetadataOverrideVerificationFailureKind.MissingTypeInSignature,
                 "Signature contains an unresolvable type."
@@ -923,6 +940,11 @@ internal shared class MetadataOverrideSlots {
         for var i = 0; i < baseSig.Parameters.Length; i++ {
             let baseParam = baseSig.Parameters[i]
             let derivedParam = derivedParameters[i]
+            let normalizedDerivedParamType = if derivedMethodMap.IsEmpty {
+                derivedParam.Type
+            } else {
+                MetadataTypeSubstitution.Substitute(set, derivedParam.Type, derivedMethodMap, context)
+            }
             let baseRefKind = ExtractParameterRefKind(set, baseParam)
             let derivedRefKind = if !derivedParamRefKinds.IsDefault && i < derivedParamRefKinds.Length {
                 derivedParamRefKinds[i]
@@ -936,14 +958,14 @@ internal shared class MetadataOverrideSlots {
                 )
             }
             let baseCore = PeelByRef(MetadataModifiers.Strip(baseParam.Type))
-            let derivedCore = PeelByRef(MetadataModifiers.Strip(derivedParam.Type))
+            let derivedCore = PeelByRef(MetadataModifiers.Strip(normalizedDerivedParamType))
             if !MetadataAssignability.AreStructurallyEqual(set, baseCore, derivedCore, context) {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.SignatureMismatch,
                     "Parameter ${i} type mismatch."
                 )
             }
-            if checkCustomModifiers && !SameModifiersDeep(set, baseParam.Type, derivedParam.Type, context) {
+            if checkCustomModifiers && !SameModifiersDeep(set, baseParam.Type, normalizedDerivedParamType, context) {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
                     "Parameter ${i} custom modifiers differ."
@@ -958,16 +980,17 @@ internal shared class MetadataOverrideSlots {
             )
         }
         // Check outer return-position modifiers before choosing between exact equality and covariance.
-        if checkCustomModifiers && !SameCustomModifiers(set, baseSig.ReturnType, derivedReturnType, context) {
+        if checkCustomModifiers && !SameCustomModifiers(set, baseSig.ReturnType, normalizedDerivedReturnType, context) {
             return MetadataOverrideVerificationResult.Fail(
                 MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
                 "Return type custom modifiers differ."
             )
         }
         let baseReturnCore = PeelByRef(MetadataModifiers.Strip(baseSig.ReturnType))
-        let derivedReturnCore = PeelByRef(MetadataModifiers.Strip(derivedReturnType))
+        let derivedReturnCore = PeelByRef(MetadataModifiers.Strip(normalizedDerivedReturnType))
         if MetadataAssignability.AreStructurallyEqual(set, baseReturnCore, derivedReturnCore, context) {
-            if checkCustomModifiers && !SameModifiersDeep(set, baseSig.ReturnType, derivedReturnType, context) {
+            if checkCustomModifiers &&
+                !SameModifiersDeep(set, baseSig.ReturnType, normalizedDerivedReturnType, context) {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
                     "Return type custom modifiers differ."
@@ -986,6 +1009,13 @@ internal shared class MetadataOverrideSlots {
             context,
             allowNullableLift: false
         ) {
+            if checkCustomModifiers &&
+                !SameCovariantReturnModifiers(set, baseSig.ReturnType, normalizedDerivedReturnType, context) {
+                return MetadataOverrideVerificationResult.Fail(
+                    MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
+                    "Covariant return type custom modifiers differ."
+                )
+            }
             return MetadataOverrideVerificationResult.Success
         }
         return MetadataOverrideVerificationResult.Fail(
@@ -1098,6 +1128,14 @@ internal shared class MetadataOverrideSlots {
         interfaceType TypeSymbol,
         context CompilationImportContext? = nil
     ) MetadataInterfaceCompletenessResult {
+        // Runtime SZArrayHelper supplies IList<T>/ICollection<T>/IEnumerable<T>/IReadOnlyList<T>/IReadOnlyCollection<T>
+        // directly on SZ-arrays without PE MethodImpl rows on System.Array.
+        if IsRuntimeProvidedSzArrayInterface(set, targetType, interfaceType, context) {
+            return MetadataInterfaceCompletenessResult(
+                ImmutableArray[MetadataMethodInType].Empty,
+                ImmutableArray[MetadataMethodInType].Empty
+            )
+        }
         if !TryResolveInterfaceMapping(set, targetType, interfaceType, out var mapping, context) || mapping == nil {
             let unimpl = ImmutableArray.CreateBuilder[MetadataMethodInType]()
             if TryUnwrapDefinitionAndArgs(set, interfaceType, out var ifaceDef, out _, context) &&
@@ -2094,6 +2132,105 @@ internal shared class MetadataOverrideSlots {
             }
         }
         return false
+    }
+
+    private func IsRuntimeProvidedSzArrayInterface(
+        set ReferenceImageSet,
+        targetType TypeSymbol,
+        interfaceType TypeSymbol,
+        context CompilationImportContext?
+    ) bool {
+        let normTarget = MetadataAssignability.UnwrapStructural(
+            set,
+            MetadataTypeSubstitution.NormalizeSourceLinkedType(set, targetType, context)
+        )
+        let isSzArray = (normTarget is MetadataArrayTypeSymbol arr && arr.IsVector) || normTarget is SliceTypeSymbol
+        if !isSzArray {
+            return false
+        }
+        let normIface = MetadataAssignability.UnwrapStructural(
+            set,
+            MetadataTypeSubstitution.NormalizeSourceLinkedType(set, interfaceType, context)
+        )
+        if normIface is not ConstructedMetadataTypeSymbol constructed || constructed.TypeArguments.Length != 1 {
+            return false
+        }
+        let name = constructed.Definition.FullName
+        let isKnownSzArrayIface = string.Equals(name, "System.Collections.Generic.IList`1", StringComparison.Ordinal) ||
+            string.Equals(name, "System.Collections.Generic.ICollection`1", StringComparison.Ordinal) || string.Equals(
+            name,
+            "System.Collections.Generic.IEnumerable`1",
+            StringComparison.Ordinal
+        ) ||
+            string.Equals(name, "System.Collections.Generic.IReadOnlyList`1", StringComparison.Ordinal) ||
+            string.Equals(name, "System.Collections.Generic.IReadOnlyCollection`1", StringComparison.Ordinal)
+        if !isKnownSzArrayIface {
+            return false
+        }
+        for candidate in MetadataAssignability.GetAllInterfaces(set, normTarget, context) {
+            if MetadataAssignability.AreStructurallyEqual(set, candidate, normIface, context) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Compares custom modifiers across corresponding nested structural positions on covariant returns
+    /// (such as array elements, pointer targets, and same-definition constructed generic arguments).
+    private func SameCovariantReturnModifiers(
+        set ReferenceImageSet,
+        left TypeSymbol,
+        right TypeSymbol,
+        context CompilationImportContext?
+    ) bool {
+        if !SameCustomModifiers(set, left, right, context) {
+            return false
+        }
+        let a = MetadataModifiers.Strip(left)
+        let b = MetadataModifiers.Strip(right)
+        if a is MetadataArrayTypeSymbol aa && b is MetadataArrayTypeSymbol ab && aa.IsVector == ab.IsVector {
+            return SameCovariantReturnModifiers(set, aa.ElementType, ab.ElementType, context)
+        }
+        if a is RectangularArrayTypeSymbol rra && b is RectangularArrayTypeSymbol rrb && rra.Rank == rrb.Rank {
+            return SameCovariantReturnModifiers(set, rra.ElementType, rrb.ElementType, context)
+        }
+        if a is PointerTypeSymbol pa && b is PointerTypeSymbol pb {
+            return SameCovariantReturnModifiers(set, pa.PointeeType, pb.PointeeType, context)
+        }
+        if a is ByRefTypeSymbol ra && b is ByRefTypeSymbol rb {
+            return SameCovariantReturnModifiers(set, ra.PointeeType, rb.PointeeType, context)
+        }
+        if a is ConstructedMetadataTypeSymbol ca &&
+            b is ConstructedMetadataTypeSymbol cb &&
+            ca.TypeArguments.Length == cb.TypeArguments.Length &&
+            MetadataAssignability.AreStructurallyEqual(set, ca.Definition, cb.Definition, context) {
+            for var i = 0; i < ca.TypeArguments.Length; i++ {
+                if !SameCovariantReturnModifiers(set, ca.TypeArguments[i], cb.TypeArguments[i], context) {
+                    return false
+                }
+            }
+            return true
+        }
+        if a is MetadataFunctionPointerTypeSymbol fa &&
+            b is MetadataFunctionPointerTypeSymbol fb &&
+            fa.ParameterTypes.Length == fb.ParameterTypes.Length &&
+            fa.UnmanagedConventions.Length == fb.UnmanagedConventions.Length {
+            for var i = 0; i < fa.UnmanagedConventions.Length; i++ {
+                if !SameCovariantReturnModifiers(set, fa.UnmanagedConventions[i], fb.UnmanagedConventions[i], context) {
+                    return false
+                }
+            }
+            if !SameCovariantReturnModifiers(set, fa.ReturnType, fb.ReturnType, context) {
+                return false
+            }
+            for var i = 0; i < fa.ParameterTypes.Length; i++ {
+                if !SameCovariantReturnModifiers(set, fa.ParameterTypes[i], fb.ParameterTypes[i], context) {
+                    return false
+                }
+            }
+            return true
+        }
+        return true
     }
 
     /// Compares custom modifiers recursively across all nested structural positions (pointers, by-refs, arrays,

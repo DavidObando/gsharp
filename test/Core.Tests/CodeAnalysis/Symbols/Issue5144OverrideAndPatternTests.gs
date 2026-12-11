@@ -2266,6 +2266,258 @@ open class Issue5144OverrideAndPatternTests {
     }
 
     // -------------------------------------------------------------------------
+    // Review Round-4 Regressions (PR #6474 threads 4895046655..4895046922)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q29_VerifyOverride_RejectsStaticDerivedCandidate() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144StaticCand {",
+                    "    public class Base {",
+                    "        public virtual void M(string x) { }",
+                    "    }",
+                    "    public class Derived : Base {",
+                    "        public static void M(string x) { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "StaticCandQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("StaticCandQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144StaticCand.Base")
+        let derivedType = TypeOf(module, "N5144StaticCand.Derived")
+        let result = MetadataOverrideSlots.VerifyOverride(
+            set,
+            baseType,
+            MethodNamed(baseType, "M"),
+            derivedType,
+            MethodNamed(derivedType, "M")
+        )
+        Assert.False(result.Succeeded)
+        Assert.Equal(MetadataOverrideVerificationFailureKind.SignatureMismatch, result.FailureKind)
+    }
+
+    @Fact
+    func Q29_VerifyOverrideSignature_DirectCallCanonicalizesCandidateMethodTypeParameters() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144DirectSig {",
+                    "    public class Base {",
+                    "        public virtual T Echo<T>(T value) => value;",
+                    "        public virtual object MakeClass<T>() where T : class => new object();",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public U Echo<U>(U value) => value;",
+                    "        public U MakeClass<U>() where U : class => default!;",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "DirectSigQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("DirectSigQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144DirectSig.Base")
+        let candType = TypeOf(module, "N5144DirectSig.Candidates")
+        let baseEcho = MethodNamed(baseType, "Echo")
+        let candEcho = MethodNamed(candType, "Echo")
+        let baseMake = MethodNamed(baseType, "MakeClass")
+        let candMake = MethodNamed(candType, "MakeClass")
+
+        // Direct VerifyOverrideSignature call with default optional canonicalMethodTypeParameters must match T M<T>(T).
+        let echoResult = MetadataOverrideSlots.VerifyOverrideSignature(
+            set,
+            baseType,
+            baseEcho,
+            candEcho.Signature.ReturnType,
+            RefKind.None,
+            candEcho.Signature.Parameters,
+            ImmutableArray.Create(RefKind.None),
+            derivedGenericArity: 1,
+            Accessibility.Public
+        )
+        Assert.True(echoResult.Succeeded)
+
+        // Direct VerifyOverrideSignature call must also preserve base generic constraint evidence for covariant return `U : class -> object`.
+        let covResult = MetadataOverrideSlots.VerifyOverrideSignature(
+            set,
+            baseType,
+            baseMake,
+            candMake.Signature.ReturnType,
+            RefKind.None,
+            candMake.Signature.Parameters,
+            ImmutableArray[RefKind].Empty,
+            derivedGenericArity: 1,
+            Accessibility.Public,
+            allowCovariantReturn: true
+        )
+        Assert.True(covResult.Succeeded)
+    }
+
+    @Fact
+    func Q29_VerifyOverride_ChecksNestedElementModifiersOnCovariantArrayReturn() {
+        let pePath = WriteImage(BuildCovariantArrayElementModifierImage(), "CovArrModQ29_5144.dll")
+        using let resolver = HandleResolver([]string{pePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("CovArrModQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144CovArr.ArrBase")
+        let derivedType = TypeOf(module, "N5144CovArr.ArrDerived")
+        let result = MetadataOverrideSlots.VerifyOverride(
+            set,
+            baseType,
+            MethodNamed(baseType, "GetItems"),
+            derivedType,
+            MethodNamed(derivedType, "GetItems"),
+            allowCovariantReturn: true
+        )
+        Assert.False(result.Succeeded)
+        Assert.Equal(MetadataOverrideVerificationFailureKind.CustomModifierMismatch, result.FailureKind)
+    }
+
+    @Fact
+    func Q29_VerifyConcreteTypeCompleteness_RecognizesRuntimeProvidedSzArrayGenericInterfaces() {
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let intArraySym = set.GetArray(TypeSymbol.Int32)
+        let iListInt = set.GetConstructed(
+            TypeOf(coreLib, "System.Collections.Generic.IList`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        let iEnumInt = set.GetConstructed(
+            TypeOf(coreLib, "System.Collections.Generic.IEnumerable`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+
+        Assert.True(
+            MetadataOverrideSlots.VerifyInterfaceImplementationCompleteness(set, intArraySym, iListInt).IsComplete
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyInterfaceImplementationCompleteness(set, intArraySym, iEnumInt).IsComplete
+        )
+        let full = MetadataOverrideSlots.VerifyConcreteTypeCompleteness(set, intArraySym)
+        Assert.True(full.IsComplete)
+        Assert.Empty(full.UnimplementedAbstractSlots)
+        Assert.Empty(full.InterfaceCompleteness.UnimplementedMembers)
+    }
+
+    @Fact
+    func Q23_InterpolatedStringHandler_CompoundGenericAppendFormatted_SucceedsWithNilContext() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System.Collections.Generic;",
+                    "using System.Runtime.CompilerServices;",
+                    "namespace N5144CompGenHandler {",
+                    "    public class BaseHandler {",
+                    "        public void AppendLiteral(string s) { }",
+                    "        public void AppendFormatted<T>(IEnumerable<T> items) { }",
+                    "    }",
+                    "    [InterpolatedStringHandler]",
+                    "    public class DerivedHandler : BaseHandler {",
+                    "        public DerivedHandler(int literalLength, int formattedCount) { }",
+                    "        public new void AppendFormatted<U>(IEnumerable<U> items) { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "CompGenHandlerQ23_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("CompGenHandlerQ23_5144")!!
+
+        let derived = TypeOf(module, "N5144CompGenHandler.DerivedHandler")
+        // Must NOT throw InvalidOperationException from ReferenceImageSet.GetConstructed with default context: nil!
+        Assert.True(MetadataPatternShapes.TryResolveInterpolatedStringHandlerShape(set, derived, out var shape))
+        Assert.True(shape.IsValid)
+        // DerivedHandler.AppendFormatted<U>(IEnumerable<U>) still hides BaseHandler.AppendFormatted<T>(IEnumerable<T>).
+        Assert.Single(shape.AppendFormattedMethods)
+        Assert.Same(derived, shape.AppendFormattedMethods[0].Method.Owner)
+    }
+
+    @Fact
+    func Q23_ResolveDeconstructMethods_NonOutDerivedOverloadHidesBaseOutOverload() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144HideDecon {",
+                    "    public class Base {",
+                    "        public void Deconstruct(out int a, out int b) { a = 1; b = 2; }",
+                    "        public void Deconstruct(out int a, out int b, out string c) { a = 1; b = 2; c = \"\"; }",
+                    "    }",
+                    "    public class Derived : Base {",
+                    "        public void Deconstruct(ref int a, out int b) { b = a; }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "HideDeconQ23_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("HideDeconQ23_5144")!!
+
+        let derived = TypeOf(module, "N5144HideDecon.Derived")
+        // Derived.Deconstruct(ref int, out int) has CLR signature (int&, int&) and hides Base.Deconstruct(out int, out int)!
+        Assert.Empty(MetadataPatternShapes.ResolveDeconstructMethods(set, derived, expectedArity: 2))
+        // Unshadowed arity-3 base Deconstruct remains visible.
+        Assert.Single(MetadataPatternShapes.ResolveDeconstructMethods(set, derived, expectedArity: 3))
+    }
+
+    @Fact
+    func Q23_InterpolatedStringHandler_UnrelatedMissingAttributeBeforeMarker_FailsClosedMatchingReflection() {
+        let pePath = WriteImage(BuildMissingUnrelatedAttrBeforeHandlerImage(), "MissingPreAttrQ23_5144.dll")
+        using let resolver = HandleResolver([]string{pePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("MissingPreAttrQ23_5144")!!
+
+        let handler = TypeOf(module, "N5144PreAttr.GuardedHandler")
+        // An unrelated attribute from an omitted assembly placed BEFORE valid [InterpolatedStringHandler] causes
+        // reflection GetCustomAttributesData() to fail closed -> handle model must also return false!
+        Assert.False(MetadataPatternShapes.IsInterpolatedStringHandlerType(set, handler))
+        Assert.False(MetadataPatternShapes.TryResolveInterpolatedStringHandlerShape(set, handler, out _))
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
+    func Q23_AsyncMethodBuilder_UnqualifiedNameDoesNotResolveToUnrelatedAssembly() {
+        using let decoyFixture = CSharpFixture(
+            string.Join("\n", []string{"namespace N5144Unqual {", "    public struct UnrelatedBuilder { }", "}"}),
+            assemblyName: "UnrelatedUnqualAsm5144"
+        )
+        let pePath = WriteImage(
+            BuildAssemblyQualifiedBuilderImage("N5144Unqual.UnrelatedBuilder"),
+            "UnqualBuilderQ23_5144.dll"
+        )
+        using let resolver = HandleResolver([]string{decoyFixture.AssemblyPath, pePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("ScopedBuilderQ23_5144")!!
+        let taskType = TypeOf(module, "N5144Scope.ScopedTask")
+
+        // Unqualified "N5144Unqual.UnrelatedBuilder" is neither in the attribute-bearing assembly nor in CoreLib -> must fail closed!
+        Assert.False(
+            MetadataPatternShapes.TryReadAsyncMethodBuilderAttribute(set, module, taskType.Handle, out var resolved)
+        )
+        Assert.Null(resolved)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & Synthetic PE builders
     // -------------------------------------------------------------------------
 
@@ -3630,6 +3882,212 @@ open class Issue5144OverrideAndPatternTests {
                 workSig,
                 -1,
                 MetadataTokens.ParameterHandle(1)
+            )
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func BuildCovariantArrayElementModifierImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("CovArrModQ29_5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("CovArrModQ29_5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let modA = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144CovArr"),
+                metadata.GetOrAddString("ModA"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            // Base return: `(modreq(ModA) object)[]`
+            let baseSig = EncodeInstanceMethodSig(
+                metadata,
+                0,
+                (r ReturnTypeEncoder) -> {
+                    let elem = r.Type().SZArray()
+                    elem.CustomModifiers().AddModifier(modA, isOptional: false)
+                    elem.Object()
+                },
+                (p ParametersEncoder) -> { }
+            )
+            // Derived return: `string[]` (unmodified element!)
+            let derivedSig = EncodeInstanceMethodSig(
+                metadata,
+                0,
+                (r ReturnTypeEncoder) -> r.Type().SZArray().String(),
+                (p ParametersEncoder) -> { }
+            )
+
+            let arrBase = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144CovArr"),
+                metadata.GetOrAddString("ArrBase"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("GetItems"),
+                baseSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let _ = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144CovArr"),
+                metadata.GetOrAddString("ArrDerived"),
+                arrBase,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(2)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("GetItems"),
+                derivedSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func BuildMissingUnrelatedAttrBeforeHandlerImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("MissingPreAttrQ23_5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("MissingPreAttrQ23_5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let absentAsm = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("AbsentUnrelatedAttrAsm5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let unrelatedAttrRef = metadata.AddTypeReference(
+                absentAsm,
+                metadata.GetOrAddString("Absent"),
+                metadata.GetOrAddString("UnrelatedAttribute")
+            )
+            let validHandlerAttrRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System.Runtime.CompilerServices"),
+                metadata.GetOrAddString("InterpolatedStringHandlerAttribute")
+            )
+            let emptyCtorSig = EncodeInstanceMethodSig(
+                metadata,
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> { }
+            )
+            let unrelatedCtor = metadata.AddMemberReference(
+                unrelatedAttrRef,
+                metadata.GetOrAddString(".ctor"),
+                emptyCtorSig
+            )
+            let validHandlerCtor = metadata.AddMemberReference(
+                validHandlerAttrRef,
+                metadata.GetOrAddString(".ctor"),
+                emptyCtorSig
+            )
+
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let guarded = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144PreAttr"),
+                metadata.GetOrAddString("GuardedHandler"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            // Place the missing-assembly unrelated attribute FIRST, then the valid [InterpolatedStringHandler] attribute.
+            metadata.AddCustomAttribute(guarded, unrelatedCtor, metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00}))
+            metadata.AddCustomAttribute(
+                guarded,
+                validHandlerCtor,
+                metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
             )
 
             let image = BlobBuilder()

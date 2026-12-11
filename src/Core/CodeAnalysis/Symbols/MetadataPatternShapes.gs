@@ -864,13 +864,12 @@ internal shared class MetadataPatternShapes {
                     }
                 } else if string.Equals(method.Name, "AppendFormatted", StringComparison.Ordinal) {
                     let arity = method.GenericParameters.Parameters.Length
-                    let canonicalArgs = BuildCanonicalPatternMethodTypeParameters(arity)
+                    // Keep the original set-owned method type parameters; SameSlotSignatureType compares method parameters by ordinal.
                     let sig = MetadataTypeSubstitution.SubstituteMethodSignature(
                         set,
                         method,
                         level.TypeArguments,
-                        canonicalArgs,
-                        context
+                        context: context
                     )
                     let retSpecial = MetadataTypeSubstitution.TryGetSpecialType(
                         set,
@@ -1047,32 +1046,36 @@ internal shared class MetadataPatternShapes {
                     level.TypeArguments,
                     context: context
                 )
+                let paramCount = sig.Parameters.Length
+                let paramTypes = ImmutableArray.CreateBuilder[TypeSymbol](paramCount)
+                for p in sig.Parameters {
+                    paramTypes.Add(p.Type)
+                }
+                let paramSig = paramTypes.MoveToImmutable()
+                // Record hiding signatures for all public instance Deconstruct overloads BEFORE filtering out
+                // non-void or non-`out` overloads, so a derived `Deconstruct(ref int, out int)` hides base `Deconstruct(out int, out int)`.
+                if IsShadowedByExistingSignature(set, seenParamSignatures, paramSig, context) {
+                    continue
+                }
+                levelAddedSignatures.Add(paramSig)
                 if MetadataTypeSubstitution.TryGetSpecialType(set, MetadataModifiers.Strip(sig.ReturnType)) !=
                 SpecialType.Void {
                     continue
                 }
-                let paramCount = sig.Parameters.Length
                 if (expectedArity > 0 && paramCount != expectedArity) || (expectedArity <= 0 && paramCount < 2) {
                     continue
                 }
                 var allOut = true
-                let paramTypes = ImmutableArray.CreateBuilder[TypeSymbol](paramCount)
                 for p in sig.Parameters {
                     if !p.IsOut || MetadataModifiers.Strip(p.Type) is not ByRefTypeSymbol {
                         allOut = false
                         break
                     }
-                    paramTypes.Add(p.Type)
                 }
                 if !allOut {
                     continue
                 }
-                let paramSig = paramTypes.MoveToImmutable()
-                if IsShadowedByExistingSignature(set, seenParamSignatures, paramSig, context) {
-                    continue
-                }
                 result.Add(MetadataMethodInType(level.Owner, method))
-                levelAddedSignatures.Add(paramSig)
             }
             for added in levelAddedSignatures {
                 seenParamSignatures.Add(added)
@@ -1308,14 +1311,15 @@ internal shared class MetadataPatternShapes {
         let reader = module.Reader
         for handle in reader.GetCustomAttributes(entity) {
             let attribute = reader.GetCustomAttribute(handle)
-            if !MetadataAttributes.IsAttribute(reader, attribute, expectedNamespace, expectedName) {
-                continue
-            }
+            // Resolve every visited attribute's declaring type in table order BEFORE filtering by name,
+            // matching reflection's GetCustomAttributesData() fail-closed behavior on omitted attribute assemblies.
             if !AttributeDeclaringTypeResolves(set, module, attribute.Constructor) {
-                continue
+                return false
             }
-            found = attribute
-            return true
+            if MetadataAttributes.IsAttribute(reader, attribute, expectedNamespace, expectedName) {
+                found = attribute
+                return true
+            }
         }
         return false
     }
@@ -1334,21 +1338,6 @@ internal shared class MetadataPatternShapes {
             return resolved != nil && resolved.Missing == nil && resolved.Module != nil
         }
         return false
-    }
-
-    private func BuildCanonicalPatternMethodTypeParameters(arity int32) ImmutableArray[TypeSymbol] {
-        if arity <= 0 {
-            return ImmutableArray[TypeSymbol].Empty
-        }
-        let builder = ImmutableArray.CreateBuilder[TypeSymbol](arity)
-        for var i = 0; i < arity; i++ {
-            builder.Add(
-                TypeParameterSymbol("!!${i}", i, TypeParameterConstraint.Any, TypeParameterVariance.None){
-                    IsMethodTypeParameter = true
-                }
-            )
-        }
-        return builder.MoveToImmutable()
     }
 
     private func IsGenericMethodSignatureShadowed(
@@ -1487,10 +1476,9 @@ internal shared class MetadataPatternShapes {
             resolvedDef = originModule.GetTypeSymbol(localHandle)
         } else if set.TryResolveNameInAssembly(originModule.Identity.Name, fullName) is {} inOrigin {
             resolvedDef = set.GetTypeSymbol(inOrigin)
-        } else if set.TryResolveVisibleName(fullName, requireCoreLibrary: false) is {} visible {
-            resolvedDef = set.GetTypeSymbol(visible)
-        } else if set.TryResolveName(fullName) is {} anyResolved {
-            resolvedDef = set.GetTypeSymbol(anyResolved)
+        } else if set.TryResolveVisibleName(fullName, requireCoreLibrary: true) is {} coreLibType {
+            // Unqualified serialized type names resolve only in the defining assembly (including forwarders) or CoreLib.
+            resolvedDef = set.GetTypeSymbol(coreLibType)
         }
         if resolvedDef == nil {
             return nil
