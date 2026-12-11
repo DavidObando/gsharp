@@ -200,6 +200,25 @@ internal class BlittableDetector {
                     return false
                 }
             }
+            if !structSym.Properties.IsDefaultOrEmpty {
+                for property in structSym.Properties {
+                    if !property.IsStatic &&
+                        !property.IsIndexer &&
+                        (property.IsAutoProperty || property.BackingField != nil) {
+                        if property.Type is StructSymbol{IsClass: true} ||
+                            !IsBlittableImpl(property.Type, visiting, unmanaged) {
+                            return false
+                        }
+                    }
+                }
+            }
+            if !structSym.Events.IsDefaultOrEmpty {
+                for ev in structSym.Events {
+                    if !ev.IsStatic && (ev.IsFieldLike || ev.BackingField != nil) {
+                        return false
+                    }
+                }
+            }
             return true
         } finally {
             visiting.Remove(structSym)

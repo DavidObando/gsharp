@@ -10336,6 +10336,119 @@ func Main() { }
         }
     }
 
+    @Fact
+    func Issue6388_R63_StructAutoPropertyAndFieldLikeEventBackingFields_EnforceUnmanagedConstraint() {
+        let dir = CreateWorkDir("issue6388-r63-struct-prop-event-unmanaged")
+        try {
+            let libSrc = `#nullable enable
+namespace ExtR63;
+
+public static class UnmanagedApi63
+{
+    public static int Tag<U>(U value) where U : unmanaged => value.ToString()?.Length ?? 0;
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR63", libSrc, nullable: true)
+
+            let okSrc = `package main
+import System
+import ExtR63
+
+struct GoodAutoProp63[T] {
+    public var X T
+    public prop Count int32 { get; set; }
+}
+
+struct ComputedProp63[T] {
+    public var X T
+    public prop Text string { get -> "" }
+}
+
+struct StaticAutoProp63[T] {
+    public var X T
+    shared {
+        public prop SharedText string? { get; set; }
+    }
+}
+
+func CallGood[T unmanaged](v T) int32 {
+    let a = GoodAutoProp63[T]{ X: v }
+    let b = ComputedProp63[T]{ X: v }
+    let c = StaticAutoProp63[T]{ X: v }
+    return (if UnmanagedApi63.Tag[GoodAutoProp63[T]](a) > 0 { 1 } else { 0 }) +
+        (if UnmanagedApi63.Tag[ComputedProp63[T]](b) > 0 { 10 } else { 0 }) +
+        (if UnmanagedApi63.Tag[StaticAutoProp63[T]](c) > 0 { 100 } else { 0 })
+}
+
+func Main() {
+    Console.WriteLine(CallGood(7).ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok63.dll")
+            let okLog = Compile(dir, "ok63.gs", okSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R63 positive unmanaged struct cases must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"111"}, NonEmptyLines(output))
+
+            let badAutoPropSrc = `package main
+import ExtR63
+
+struct BadAutoProp63[T] {
+    public var X T
+    public prop Text string? { get; set; }
+}
+
+func CallBadProp[T unmanaged](v T) int32 {
+    let s = BadAutoProp63[T]{ X: v }
+    return UnmanagedApi63.Tag[BadAutoProp63[T]](s)
+}
+func Main() { }
+`
+            let badPropExe = Path.Combine(dir, "bad63_prop.dll")
+            let badPropLog = Compile(
+                dir,
+                "bad63_prop.gs",
+                badAutoPropSrc,
+                badPropExe,
+                "/target:exe",
+                "/reference:" + libPath
+            )
+            Assert.False(
+                File.Exists(badPropExe),
+                "Struct with string? auto-property must fail unmanaged constraint:\n" + badPropLog
+            )
+            Assert.DoesNotContain("GS9998", badPropLog, StringComparison.Ordinal)
+
+            let badEventSrc = `package main
+import System
+import ExtR63
+
+struct BadEvent63[T] {
+    public var X T
+    public event Ping Action?
+}
+
+func CallBadEvent[T unmanaged](v T) int32 {
+    let s = BadEvent63[T]{ X: v }
+    return UnmanagedApi63.Tag[BadEvent63[T]](s)
+}
+func Main() { }
+`
+            let badEvExe = Path.Combine(dir, "bad63_ev.dll")
+            let badEvLog = Compile(dir, "bad63_ev.gs", badEventSrc, badEvExe, "/target:exe", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(badEvExe),
+                "Struct with field-like event must fail unmanaged constraint:\n" + badEvLog
+            )
+            Assert.DoesNotContain("GS9998", badEvLog, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()
