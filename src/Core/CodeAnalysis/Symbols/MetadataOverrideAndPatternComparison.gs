@@ -69,15 +69,26 @@ internal shared class MetadataOverrideAndPatternComparison {
         clrType Type,
         result List[ModelDisagreement]
     ) {
-        let actualRows = MetadataOverrideSlots.GetMethodImplRows(set, symbol, out var actualUnresolved)
-        if actualUnresolved {
-            return
-        }
         if !ClrSignatureMetadata.TryGetMethodImplRows(clrType, out var expectedRows, out var expectedUnresolved) ||
             expectedUnresolved {
             return
         }
+        let actualRows = MetadataOverrideSlots.GetMethodImplRows(set, symbol, out var actualUnresolved)
+        CompareResolvedMethodImplRows(subject, expectedRows, actualRows, actualUnresolved, result)
+    }
+
+    internal func CompareResolvedMethodImplRows(
+        subject string,
+        expectedRows ImmutableArray[ClrSignatureMetadata.ResolvedMethodImplRow],
+        actualRows ImmutableArray[MetadataMethodImplRow],
+        actualUnresolved bool,
+        result List[ModelDisagreement]
+    ) {
         let expectedText = FormatExpectedMethodImplRows(expectedRows)
+        if actualUnresolved {
+            result.Add(ModelDisagreement("Q11.method-impl", subject, expectedText, "<unresolved>"))
+            return
+        }
         let actualText = FormatActualMethodImplRows(actualRows)
         if expectedText != actualText {
             result.Add(ModelDisagreement("Q11.method-impl", subject, expectedText, actualText))

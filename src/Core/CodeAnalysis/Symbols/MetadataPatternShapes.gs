@@ -653,6 +653,7 @@ internal shared class MetadataPatternShapes {
             throw BadImageFormatException("AsyncMethodBuilderAttribute has a malformed or truncated payload.")
         }
         let serializedTypeName = blob.ReadSerializedString()
+        ValidateEmptyNamedArgumentsAndEndOfBlob(blob, "AsyncMethodBuilderAttribute")
         if string.IsNullOrEmpty(serializedTypeName) {
             return false
         }
@@ -745,16 +746,20 @@ internal shared class MetadataPatternShapes {
             )
         }
         if !isStringArray {
-            return ImmutableArray.Create[string?](blob.ReadSerializedString())
+            let single = blob.ReadSerializedString()
+            ValidateEmptyNamedArgumentsAndEndOfBlob(blob, "InterpolatedStringHandlerArgumentAttribute")
+            return ImmutableArray.Create[string?](single)
         }
         if blob.RemainingBytes < 4 {
             throw BadImageFormatException("InterpolatedStringHandlerArgumentAttribute array length is truncated.")
         }
         let count = blob.ReadInt32()
         if count == -1 {
+            ValidateEmptyNamedArgumentsAndEndOfBlob(blob, "InterpolatedStringHandlerArgumentAttribute")
             return ImmutableArray[string?].Empty
         }
-        if count < -1 {
+        // Each serialized string requires at least 1 byte plus the 2-byte named-argument count trailer.
+        if count < -1 || count > blob.RemainingBytes {
             throw BadImageFormatException("InterpolatedStringHandlerArgumentAttribute array length is invalid.")
         }
         let builder = ImmutableArray.CreateBuilder[string?](count)
@@ -764,6 +769,7 @@ internal shared class MetadataPatternShapes {
             }
             builder.Add(blob.ReadSerializedString())
         }
+        ValidateEmptyNamedArgumentsAndEndOfBlob(blob, "InterpolatedStringHandlerArgumentAttribute")
         return builder.MoveToImmutable()
     }
 
@@ -791,57 +797,84 @@ internal shared class MetadataPatternShapes {
         let appendLiterals = ImmutableArray.CreateBuilder[MetadataMethodInType]()
         let appendFormatteds = ImmutableArray.CreateBuilder[MetadataMethodInType]()
 
+        // Constructors are declared-only on the handler type.
         for method in defSym.Methods {
             let flags = method.Flags
             if (flags & MethodAttributes.Static) != 0 ||
-                (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public ||
+                !string.Equals(method.Name, ".ctor", StringComparison.Ordinal) {
                 continue
             }
-            if string.Equals(method.Name, ".ctor", StringComparison.Ordinal) {
-                let sig = MetadataTypeSubstitution.SubstituteMethodSignature(set, method, typeArgs, context: context)
-                if sig.Parameters.Length >= 2 && MetadataTypeSubstitution.TryGetSpecialType(
-                    set,
-                    MetadataModifiers.Strip(sig.Parameters[0].Type)
-                ) ==
-                SpecialType.Int32 && MetadataTypeSubstitution.TryGetSpecialType(
-                    set,
-                    MetadataModifiers.Strip(sig.Parameters[1].Type)
-                ) ==
-                SpecialType.Int32 {
-                    ctors.Add(MetadataMethodInType(peeled, method))
+            let sig = MetadataTypeSubstitution.SubstituteMethodSignature(set, method, typeArgs, context: context)
+            if sig.Parameters.Length >= 2 && MetadataTypeSubstitution.TryGetSpecialType(
+                set,
+                MetadataModifiers.Strip(sig.Parameters[0].Type)
+            ) ==
+            SpecialType.Int32 && MetadataTypeSubstitution.TryGetSpecialType(
+                set,
+                MetadataModifiers.Strip(sig.Parameters[1].Type)
+            ) ==
+            SpecialType.Int32 {
+                ctors.Add(MetadataMethodInType(peeled, method))
+            }
+        }
+
+        // AppendLiteral / AppendFormatted may be inherited from a base class in class-based handlers.
+        let visited = HashSet[(MetadataModule, TypeDefinitionHandle)]()
+        var current TypeSymbol? = peeled
+        while current != nil && !(current is MissingTypeSymbol) {
+            if !TryUnwrapDefinitionAndArgs(set, current, out var currentDef, out var currentArgs, context) ||
+                currentDef == nil {
+                break
+            }
+            if !visited.Add((currentDef.Module, currentDef.Handle)) {
+                break
+            }
+            for method in currentDef.Methods {
+                let flags = method.Flags
+                if (flags & MethodAttributes.Static) != 0 ||
+                    (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
+                    continue
                 }
-            } else if string.Equals(method.Name, "AppendLiteral", StringComparison.Ordinal) {
-                if method.GenericParameters.Parameters.Length == 0 {
+                if string.Equals(method.Name, "AppendLiteral", StringComparison.Ordinal) {
+                    if method.GenericParameters.Parameters.Length == 0 {
+                        let sig = MetadataTypeSubstitution.SubstituteMethodSignature(
+                            set,
+                            method,
+                            currentArgs,
+                            context: context
+                        )
+                        let retSpecial = MetadataTypeSubstitution.TryGetSpecialType(
+                            set,
+                            MetadataModifiers.Strip(sig.ReturnType)
+                        )
+                        if sig.Parameters.Length == 1 && MetadataTypeSubstitution.TryGetSpecialType(
+                            set,
+                            MetadataModifiers.Strip(sig.Parameters[0].Type)
+                        ) == SpecialType.String &&
+                            (retSpecial == SpecialType.Void || retSpecial == SpecialType.Boolean) {
+                            appendLiterals.Add(MetadataMethodInType(current, method))
+                        }
+                    }
+                } else if string.Equals(method.Name, "AppendFormatted", StringComparison.Ordinal) {
                     let sig = MetadataTypeSubstitution.SubstituteMethodSignature(
                         set,
                         method,
-                        typeArgs,
+                        currentArgs,
                         context: context
                     )
                     let retSpecial = MetadataTypeSubstitution.TryGetSpecialType(
                         set,
                         MetadataModifiers.Strip(sig.ReturnType)
                     )
-                    if sig.Parameters.Length == 1 && MetadataTypeSubstitution.TryGetSpecialType(
-                        set,
-                        MetadataModifiers.Strip(sig.Parameters[0].Type)
-                    ) == SpecialType.String &&
+                    if sig.Parameters.Length >= 1 &&
+                        sig.Parameters.Length <= 3 &&
                         (retSpecial == SpecialType.Void || retSpecial == SpecialType.Boolean) {
-                        appendLiterals.Add(MetadataMethodInType(peeled, method))
+                        appendFormatteds.Add(MetadataMethodInType(current, method))
                     }
                 }
-            } else if string.Equals(method.Name, "AppendFormatted", StringComparison.Ordinal) {
-                let sig = MetadataTypeSubstitution.SubstituteMethodSignature(set, method, typeArgs, context: context)
-                let retSpecial = MetadataTypeSubstitution.TryGetSpecialType(
-                    set,
-                    MetadataModifiers.Strip(sig.ReturnType)
-                )
-                if sig.Parameters.Length >= 1 &&
-                    sig.Parameters.Length <= 3 &&
-                    (retSpecial == SpecialType.Void || retSpecial == SpecialType.Boolean) {
-                    appendFormatteds.Add(MetadataMethodInType(peeled, method))
-                }
             }
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
         }
 
         shape = MetadataInterpolatedStringHandlerShape(
@@ -1219,6 +1252,18 @@ internal shared class MetadataPatternShapes {
         return nil
     }
 
+    /// Validates the mandatory two-byte named-argument count trailer (must be 0) and exact end of custom attribute blob.
+    private func ValidateEmptyNamedArgumentsAndEndOfBlob(blob BlobReader, attributeName string) {
+        var reader = blob
+        if reader.RemainingBytes < 2 {
+            throw BadImageFormatException("${attributeName} payload is missing the named-argument count trailer.")
+        }
+        let namedCount = reader.ReadUInt16()
+        if namedCount != 0 || reader.RemainingBytes != 0 {
+            throw BadImageFormatException("${attributeName} payload has unexpected named arguments or trailing data.")
+        }
+    }
+
     private func ResolveSerializedTypeName(
         set ReferenceImageSet,
         originModule MetadataModule,
@@ -1229,13 +1274,13 @@ internal shared class MetadataPatternShapes {
             return nil
         }
         if !string.IsNullOrEmpty(assemblySimpleName) {
-            if set.TryResolveNameInAssembly(assemblySimpleName, typeName) is {} resolvedInAsm {
-                return set.GetTypeSymbol(resolvedInAsm)
+            // Preserve assembly identity: TryResolveNameInAssembly already follows type forwarders,
+            // so a failed scoped lookup must fail closed rather than picking an unrelated namesake.
+            return if set.TryResolveNameInAssembly(assemblySimpleName, typeName) is {} resolvedInAsm {
+                set.GetTypeSymbol(resolvedInAsm)
+            } else {
+                nil
             }
-            if set.TryResolveName(typeName) is {} fallbackResolved {
-                return set.GetTypeSymbol(fallbackResolved)
-            }
-            return nil
         }
         if originModule.TryGetDefinition(typeName, out var localHandle) {
             return originModule.GetTypeSymbol(localHandle)

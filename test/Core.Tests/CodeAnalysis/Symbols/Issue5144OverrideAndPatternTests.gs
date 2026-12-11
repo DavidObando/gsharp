@@ -1253,6 +1253,362 @@ open class Issue5144OverrideAndPatternTests {
     }
 
     // -------------------------------------------------------------------------
+    // Review Regressions (PR #6474 threads 4893894054..4893894653)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q29_VerifyOverride_ChecksNestedCustomModifiers_ReturnModifiersBeforeCovariance_AndPositiveReferenceProofs() {
+        // 1. Nested custom modifier (modreq on pointer pointee) & covariant-return outer modifier mismatch.
+        let modPePath = WriteImage(BuildNestedModifierOverrideImage(), "NestedModQ29_5144.dll")
+        using let modResolver = HandleResolver([]string{modPePath})
+        let modSet = modResolver.ImageSet!!
+        let modModule = modSet.FindModule("NestedModQ29_5144")!!
+
+        let modBase = TypeOf(modModule, "N5144Mod.ModBase")
+        let modDerived = TypeOf(modModule, "N5144Mod.ModDerived")
+
+        // Parameter `modreq(ModA) int32*` vs `int32*` must fail with CustomModifierMismatch.
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                modSet,
+                modBase,
+                MethodNamed(modBase, "TakePtr"),
+                modDerived,
+                MethodNamed(modDerived, "TakePtr")
+            )
+                .FailureKind
+        )
+
+        // Return `modreq(ModA) int32*` vs `int32*` must fail with CustomModifierMismatch.
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                modSet,
+                modBase,
+                MethodNamed(modBase, "RetPtr"),
+                modDerived,
+                MethodNamed(modDerived, "RetPtr")
+            )
+                .FailureKind
+        )
+
+        // Covariant return `object modreq(ModA)` vs `string modreq(ModB)` must fail with CustomModifierMismatch.
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                modSet,
+                modBase,
+                MethodNamed(modBase, "CovMod"),
+                modDerived,
+                MethodNamed(modDerived, "CovMod"),
+                allowCovariantReturn: true
+            )
+                .FailureKind
+        )
+
+        // 2. Positive reference-type proof for covariant returns: reject `void -> object` and unconstrained `T -> object`,
+        //    while accepting `T where T : class -> object`.
+        using let covFixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144CovProof {",
+                    "    public class Base {",
+                    "        public virtual object Make() => new object();",
+                    "        public virtual object MakeUnconstrained<T>() => new object();",
+                    "        public virtual object MakeClass<T>() where T : class => new object();",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public void ReturnVoid() { }",
+                    "        public T ReturnUnconstrained<T>() => default!;",
+                    "        public T ReturnClass<T>() where T : class => default!;",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "CovProofQ29_5144"
+        )
+        using let covResolver = HandleResolver([]string{covFixture.AssemblyPath})
+        let covSet = covResolver.ImageSet!!
+        let covMod = covSet.FindModule("CovProofQ29_5144")!!
+        let covBase = TypeOf(covMod, "N5144CovProof.Base")
+        let covCand = TypeOf(covMod, "N5144CovProof.Candidates")
+
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ReturnTypeMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                covSet,
+                covBase,
+                MethodNamed(covBase, "Make"),
+                covCand,
+                MethodNamed(covCand, "ReturnVoid"),
+                allowCovariantReturn: true
+            )
+                .FailureKind
+        )
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ReturnTypeMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                covSet,
+                covBase,
+                MethodNamed(covBase, "MakeUnconstrained"),
+                covCand,
+                MethodNamed(covCand, "ReturnUnconstrained"),
+                allowCovariantReturn: true
+            )
+                .FailureKind
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                covSet,
+                covBase,
+                MethodNamed(covBase, "MakeClass"),
+                covCand,
+                MethodNamed(covCand, "ReturnClass"),
+                allowCovariantReturn: true
+            )
+                .Succeeded
+        )
+    }
+
+    @Fact
+    func Q11_DefaultInterfaceMethods_SelectsMostSpecificByAncestry_PreservesReAbstraction_AndRejectsDiamondAmbiguity() {
+        let pePath = WriteImage(BuildDefaultInterfaceHierarchyImage(), "DimOrderQ11_5144.dll")
+        using let resolver = HandleResolver([]string{pePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("DimOrderQ11_5144")!!
+
+        let iRoot = TypeOf(module, "N5144DimOrder.IRoot")
+        let iLeaf = TypeOf(module, "N5144DimOrder.ILeaf")
+        let leafImpl = TypeOf(module, "N5144DimOrder.LeafImpl")
+        let reAbsImpl = TypeOf(module, "N5144DimOrder.ReAbsImpl")
+        let diamondImpl = TypeOf(module, "N5144DimOrder.DiamondImpl")
+
+        // 3-level hierarchy: ILeaf is more specific than IMid and must win despite BFS interface closure order.
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, leafImpl, iRoot, out var leafMap))
+        Assert.Single(leafMap.InterfaceMethods)
+        Assert.True(leafMap.IsDefaultInterfaceImplementation[0])
+        Assert.Same(iLeaf, leafMap.TargetMethods[0]!!.Owner)
+
+        // 3-level re-abstraction: IReAbsLeaf re-abstracts IRoot.M over IMid's concrete override -> must remain unresolved.
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, reAbsImpl, iRoot, out var reAbsMap))
+        Assert.Single(reAbsMap.InterfaceMethods)
+        Assert.Null(reAbsMap.TargetMethods[0])
+        Assert.False(reAbsMap.IsDefaultInterfaceImplementation[0])
+        Assert.False(MetadataOverrideSlots.VerifyInterfaceImplementationCompleteness(set, reAbsImpl, iRoot).IsComplete)
+
+        // Diamond ambiguity: ILeft and IRight are incomparable overrides of IRoot.M -> must remain unresolved.
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, diamondImpl, iRoot, out var diamondMap))
+        Assert.Single(diamondMap.InterfaceMethods)
+        Assert.Null(diamondMap.TargetMethods[0])
+        Assert.False(diamondMap.IsDefaultInterfaceImplementation[0])
+        Assert.False(
+            MetadataOverrideSlots.VerifyInterfaceImplementationCompleteness(set, diamondImpl, iRoot).IsComplete
+        )
+    }
+
+    @Fact
+    func Q11_CompareMethodImplRows_ReportsDisagreementWhenOracleResolvesAndHandleModelHasUnresolved() {
+        let disagreements = List[ModelDisagreement]()
+        let sampleMethod = typeof(object).GetMethod("ToString", Type.EmptyTypes)!!
+        let expectedRows = ImmutableArray.Create(
+            ClrSignatureMetadata.ResolvedMethodImplRow(sampleMethod.MetadataToken, sampleMethod.Module, sampleMethod)
+        )
+        MetadataOverrideAndPatternComparison.CompareResolvedMethodImplRows(
+            "TestAsm!N.C",
+            expectedRows,
+            ImmutableArray[MetadataMethodImplRow].Empty,
+            actualUnresolved: true,
+            disagreements
+        )
+        Assert.Single(disagreements)
+        Assert.Equal("Q11.method-impl", disagreements[0].Question)
+        Assert.Equal("<unresolved>", disagreements[0].Actual)
+    }
+
+    @Fact
+    func Q29_VerifyOverride_RejectsRevokedAllowByRefLikeConstraint() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144AllowRef {",
+                    "    public class Base {",
+                    "        public virtual void Accept<T>(T value) where T : allows ref struct { }",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public void Revoked<T>(T value) { }",
+                    "        public void Preserved<T>(T value) where T : allows ref struct { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "AllowRefQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("AllowRefQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144AllowRef.Base")
+        let candidates = TypeOf(module, "N5144AllowRef.Candidates")
+        let baseAccept = MethodNamed(baseType, "Accept")
+
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                baseAccept,
+                candidates,
+                MethodNamed(candidates, "Revoked")
+            )
+                .FailureKind
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                baseAccept,
+                candidates,
+                MethodNamed(candidates, "Preserved")
+            )
+                .Succeeded
+        )
+    }
+
+    @Fact
+    func Q23_CustomAttributeBlobs_RejectOversizedArrayCount_TruncatedTrailer_AndTrailingGarbage() {
+        let pePath = WriteImage(BuildMalformedAttributeBlobsImage(), "MalformedBlobsQ23_5144.dll")
+        using let resolver = HandleResolver([]string{pePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("MalformedBlobsQ23_5144")!!
+
+        // 1. [AsyncMethodBuilder] missing 2-byte named-argument trailer -> BadImageFormatException.
+        let truncBuilder = TypeOf(module, "N5144Blobs.TruncatedBuilderTask")
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = MetadataPatternShapes.TryReadAsyncMethodBuilderAttribute(
+                    set,
+                    module,
+                    truncBuilder.Handle,
+                    out _
+                )
+            }
+        )
+
+        // 2. [AsyncMethodBuilder] with trailing garbage bytes -> BadImageFormatException.
+        let trailingBuilder = TypeOf(module, "N5144Blobs.TrailingGarbageBuilderTask")
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = MetadataPatternShapes.TryReadAsyncMethodBuilderAttribute(
+                    set,
+                    module,
+                    trailingBuilder.Handle,
+                    out _
+                )
+            }
+        )
+
+        // 3. [InterpolatedStringHandlerArgument(string)] missing trailer / trailing garbage -> BadImageFormatException.
+        let holder = TypeOf(module, "N5144Blobs.HandlerArgHolder")
+        let singleTruncParam = MethodNamed(holder, "SingleTruncated").Signature.Parameters[0]
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = MetadataPatternShapes.ReadInterpolatedStringHandlerArguments(module, singleTruncParam.Handle)
+            }
+        )
+        let singleGarbageParam = MethodNamed(holder, "SingleTrailing").Signature.Parameters[0]
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = MetadataPatternShapes.ReadInterpolatedStringHandlerArguments(module, singleGarbageParam.Handle)
+            }
+        )
+
+        // 4. [InterpolatedStringHandlerArgument(string[])] huge count (0x7FFFFFFF) -> BadImageFormatException without OOM.
+        let hugeArrayParam = MethodNamed(holder, "HugeArrayCount").Signature.Parameters[0]
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = MetadataPatternShapes.ReadInterpolatedStringHandlerArguments(module, hugeArrayParam.Handle)
+            }
+        )
+
+        // 5. [InterpolatedStringHandlerArgument(string[])] missing trailer -> BadImageFormatException.
+        let arrayTruncParam = MethodNamed(holder, "ArrayTruncated").Signature.Parameters[0]
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = MetadataPatternShapes.ReadInterpolatedStringHandlerArguments(module, arrayTruncParam.Handle)
+            }
+        )
+    }
+
+    @Fact
+    func Q23_AsyncMethodBuilder_AssemblyQualifiedMissingAssembly_FailsClosedWithoutUnrelatedFallback() {
+        using let decoyFixture = CSharpFixture(
+            string.Join("\n", []string{"namespace N5144Scope {", "    public struct FakeBuilder { }", "}"}),
+            assemblyName: "DecoyBuilderAsm5144"
+        )
+        let pePath = WriteImage(
+            BuildAssemblyQualifiedBuilderImage("N5144Scope.FakeBuilder, MissingBuilderAsm5144"),
+            "ScopedBuilderQ23_5144.dll"
+        )
+        using let resolver = HandleResolver([]string{decoyFixture.AssemblyPath, pePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("ScopedBuilderQ23_5144")!!
+        let taskType = TypeOf(module, "N5144Scope.ScopedTask")
+
+        // Must NOT fall back to DecoyBuilderAsm5144!N5144Scope.FakeBuilder when MissingBuilderAsm5144 is absent.
+        Assert.False(
+            MetadataPatternShapes.TryReadAsyncMethodBuilderAttribute(set, module, taskType.Handle, out var resolved)
+        )
+        Assert.Null(resolved)
+    }
+
+    @Fact
+    func Q23_InterpolatedStringHandler_ClassHierarchy_InheritsAppendMethodsWhileKeepingConstructorsDeclaredOnly() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System.Runtime.CompilerServices;",
+                    "namespace N5144ClassHandler {",
+                    "    public class BaseHandler<T> {",
+                    "        public BaseHandler(int literalLength, int formattedCount) { }",
+                    "        public void AppendLiteral(string s) { }",
+                    "        public void AppendFormatted(T value) { }",
+                    "    }",
+                    "    [InterpolatedStringHandler]",
+                    "    public class DerivedHandler : BaseHandler<int> {",
+                    "        public DerivedHandler(int literalLength, int formattedCount) : base(literalLength, formattedCount) { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "ClassHandlerQ23_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("ClassHandlerQ23_5144")!!
+
+        let baseHandler = TypeOf(module, "N5144ClassHandler.BaseHandler`1")
+        let derivedHandler = TypeOf(module, "N5144ClassHandler.DerivedHandler")
+
+        Assert.True(MetadataPatternShapes.TryResolveInterpolatedStringHandlerShape(set, derivedHandler, out var shape))
+        Assert.True(shape.IsValid)
+        // Constructors remain declared-only on DerivedHandler (must not include BaseHandler's constructor).
+        Assert.Single(shape.Constructors)
+        Assert.Same(derivedHandler, shape.Constructors[0].Method.Owner)
+        // Inherited AppendLiteral and substituted AppendFormatted(int) are collected from BaseHandler<int>.
+        Assert.Single(shape.AppendLiteralMethods)
+        Assert.Same(baseHandler, shape.AppendLiteralMethods[0].Method.Owner)
+        Assert.Single(shape.AppendFormattedMethods)
+        Assert.Same(baseHandler, shape.AppendFormattedMethods[0].Method.Owner)
+        let formattedSig = shape.AppendFormattedMethods[0].GetSubstitutedSignature(set)
+        Assert.Single(formattedSig.Parameters)
+        Assert.Same(TypeSymbol.Int32, formattedSig.Parameters[0].Type)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & Synthetic PE builders
     // -------------------------------------------------------------------------
 
@@ -1668,6 +2024,701 @@ open class Issue5144OverrideAndPatternTests {
             let encoder = BlobEncoder(blob).MethodSignature(isInstanceMethod: true)
             encoder.Parameters(parameterCount, encodeReturn, encodeParams)
             return metadata.GetOrAddBlob(blob)
+        }
+
+        private func BuildNestedModifierOverrideImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("NestedModQ29_5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("NestedModQ29_5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+
+            var nextMethodRow = 1
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let modA = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Mod"),
+                metadata.GetOrAddString("ModA"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let modB = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Mod"),
+                metadata.GetOrAddString("ModB"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+
+            // Signatures:
+            // 1) void TakePtr(modreq(ModA) int32*) vs void TakePtr(int32*)
+            let takePtrBaseSig = EncodeInstanceMethodSig(
+                metadata,
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> {
+                    let pt = p.AddParameter().Type().Pointer()
+                    pt.CustomModifiers().AddModifier(modA, isOptional: false)
+                    pt.Int32()
+                }
+            )
+            let takePtrDerivedSig = EncodeInstanceMethodSig(
+                metadata,
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Pointer().Int32()
+            )
+            // 2) modreq(ModA) int32* RetPtr() vs int32* RetPtr()
+            let retPtrBaseSig = EncodeInstanceMethodSig(
+                metadata,
+                0,
+                (r ReturnTypeEncoder) -> {
+                    let pt = r.Type().Pointer()
+                    pt.CustomModifiers().AddModifier(modA, isOptional: false)
+                    pt.Int32()
+                },
+                (p ParametersEncoder) -> { }
+            )
+            let retPtrDerivedSig = EncodeInstanceMethodSig(
+                metadata,
+                0,
+                (r ReturnTypeEncoder) -> r.Type().Pointer().Int32(),
+                (p ParametersEncoder) -> { }
+            )
+            // 3) object modreq(ModA) CovMod() vs string modreq(ModB) CovMod()
+            let covModBaseSig = EncodeInstanceMethodSig(
+                metadata,
+                0,
+                (r ReturnTypeEncoder) -> {
+                    r.CustomModifiers().AddModifier(modA, isOptional: false)
+                    r.Type().Object()
+                },
+                (p ParametersEncoder) -> { }
+            )
+            let covModDerivedSig = EncodeInstanceMethodSig(
+                metadata,
+                0,
+                (r ReturnTypeEncoder) -> {
+                    r.CustomModifiers().AddModifier(modB, isOptional: false)
+                    r.Type().String()
+                },
+                (p ParametersEncoder) -> { }
+            )
+
+            let modBase = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Mod"),
+                metadata.GetOrAddString("ModBase"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("TakePtr"),
+                takePtrBaseSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("RetPtr"),
+                retPtrBaseSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("CovMod"),
+                covModBaseSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+
+            let _ = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Mod"),
+                metadata.GetOrAddString("ModDerived"),
+                modBase,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("TakePtr"),
+                takePtrDerivedSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("RetPtr"),
+                retPtrDerivedSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("CovMod"),
+                covModDerivedSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func BuildMalformedAttributeBlobsImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("MalformedBlobsQ23_5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("MalformedBlobsQ23_5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let typeRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Type")
+            )
+            let asyncBuilderAttrRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System.Runtime.CompilerServices"),
+                metadata.GetOrAddString("AsyncMethodBuilderAttribute")
+            )
+            let handlerArgAttrRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System.Runtime.CompilerServices"),
+                metadata.GetOrAddString("InterpolatedStringHandlerArgumentAttribute")
+            )
+            let asyncBuilderCtor = metadata.AddMemberReference(
+                asyncBuilderAttrRef,
+                metadata.GetOrAddString(".ctor"),
+                EncodeInstanceMethodSig(
+                    metadata,
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Type(typeRef, isValueType: false)
+                )
+            )
+            let handlerSingleCtor = metadata.AddMemberReference(
+                handlerArgAttrRef,
+                metadata.GetOrAddString(".ctor"),
+                EncodeInstanceMethodSig(
+                    metadata,
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().String()
+                )
+            )
+            let handlerArrayCtor = metadata.AddMemberReference(
+                handlerArgAttrRef,
+                metadata.GetOrAddString(".ctor"),
+                EncodeInstanceMethodSig(
+                    metadata,
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().SZArray().String()
+                )
+            )
+            let oneObjParamSig = EncodeInstanceMethodSig(
+                metadata,
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Object()
+            )
+
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let truncTask = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Blobs"),
+                metadata.GetOrAddString("TruncatedBuilderTask"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            // Prolog 0x0001 + SerString "A" (0x01, 0x41), missing mandatory 2-byte named-arg count trailer.
+            metadata.AddCustomAttribute(
+                truncTask,
+                asyncBuilderCtor,
+                metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x01, 0x41})
+            )
+
+            let trailingTask = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Blobs"),
+                metadata.GetOrAddString("TrailingGarbageBuilderTask"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            // Prolog 0x0001 + SerString "A" + namedCount 0x0000 + trailing garbage byte 0xFF.
+            metadata.AddCustomAttribute(
+                trailingTask,
+                asyncBuilderCtor,
+                metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x01, 0x41, 0x00, 0x00, 0xFF})
+            )
+
+            let _ = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Blobs"),
+                metadata.GetOrAddString("HandlerArgHolder"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            var nextParamRow = 1
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("SingleTruncated"),
+                oneObjParamSig,
+                -1,
+                MetadataTokens.ParameterHandle(nextParamRow)
+            )
+            let p1 = metadata.AddParameter(ParameterAttributes.None, metadata.GetOrAddString("h"), 1)
+            nextParamRow++
+            metadata.AddCustomAttribute(p1, handlerSingleCtor, metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x01, 0x61}))
+
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("SingleTrailing"),
+                oneObjParamSig,
+                -1,
+                MetadataTokens.ParameterHandle(nextParamRow)
+            )
+            let p2 = metadata.AddParameter(ParameterAttributes.None, metadata.GetOrAddString("h"), 1)
+            nextParamRow++
+            metadata.AddCustomAttribute(
+                p2,
+                handlerSingleCtor,
+                metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x01, 0x61, 0x00, 0x00, 0xAA})
+            )
+
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("HugeArrayCount"),
+                oneObjParamSig,
+                -1,
+                MetadataTokens.ParameterHandle(nextParamRow)
+            )
+            let p3 = metadata.AddParameter(ParameterAttributes.None, metadata.GetOrAddString("h"), 1)
+            nextParamRow++
+            // Prolog 0x0001 + Int32 count = 0x7FFFFFFF (2,147,483,647) with no elements -> must fail before CreateBuilder!
+            metadata.AddCustomAttribute(
+                p3,
+                handlerArrayCtor,
+                metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0xFF, 0xFF, 0xFF, 0x7F, 0x00, 0x00})
+            )
+
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("ArrayTruncated"),
+                oneObjParamSig,
+                -1,
+                MetadataTokens.ParameterHandle(nextParamRow)
+            )
+            let p4 = metadata.AddParameter(ParameterAttributes.None, metadata.GetOrAddString("h"), 1)
+            // Prolog 0x0001 + count=1 + SerString "a", missing mandatory 2-byte named-arg count trailer.
+            metadata.AddCustomAttribute(
+                p4,
+                handlerArrayCtor,
+                metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x61})
+            )
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func BuildAssemblyQualifiedBuilderImage(serializedBuilderName string)[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("ScopedBuilderQ23_5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("ScopedBuilderQ23_5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let typeRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Type")
+            )
+            let attrRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System.Runtime.CompilerServices"),
+                metadata.GetOrAddString("AsyncMethodBuilderAttribute")
+            )
+            let attrCtor = metadata.AddMemberReference(
+                attrRef,
+                metadata.GetOrAddString(".ctor"),
+                EncodeInstanceMethodSig(
+                    metadata,
+                    1,
+                    (r ReturnTypeEncoder) -> r.Void(),
+                    (p ParametersEncoder) -> p.AddParameter().Type().Type(typeRef, isValueType: false)
+                )
+            )
+
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let scopedTask = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Scope"),
+                metadata.GetOrAddString("ScopedTask"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let attrBlob = BlobBuilder()
+            attrBlob.WriteUInt16(1)
+            attrBlob.WriteSerializedString(serializedBuilderName)
+            attrBlob.WriteUInt16(0)
+            metadata.AddCustomAttribute(scopedTask, attrCtor, metadata.GetOrAddBlob(attrBlob))
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func BuildDefaultInterfaceHierarchyImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("DimOrderQ11_5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("DimOrderQ11_5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let voidNoArgSig = EncodeInstanceMethodSig(
+                metadata,
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> { }
+            )
+
+            var nextMethodRow = 1
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+
+            // IRoot { virtual void M() {} } (concrete DIM)
+            let iRoot = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144DimOrder"),
+                metadata.GetOrAddString("IRoot"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let iRootM = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("M"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+
+            // IMid : IRoot { MethodImpl(MidM -> IRoot.M), concrete }
+            let iMid = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144DimOrder"),
+                metadata.GetOrAddString("IMid"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            metadata.AddInterfaceImplementation(iMid, iRoot)
+            let iMidM = metadata.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("MidM"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+            metadata.AddMethodImplementation(iMid, iMidM, iRootM)
+
+            // ILeaf : IMid { MethodImpl(LeafM -> IRoot.M), concrete }
+            let iLeaf = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144DimOrder"),
+                metadata.GetOrAddString("ILeaf"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            metadata.AddInterfaceImplementation(iLeaf, iMid)
+            let iLeafM = metadata.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("LeafM"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+            metadata.AddMethodImplementation(iLeaf, iLeafM, iRootM)
+
+            // IReAbsLeaf : IMid { MethodImpl(ReAbsM [abstract] -> IRoot.M) }
+            let iReAbsLeaf = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144DimOrder"),
+                metadata.GetOrAddString("IReAbsLeaf"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            metadata.AddInterfaceImplementation(iReAbsLeaf, iMid)
+            let iReAbsM = metadata.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot |
+                MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("ReAbsM"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+            metadata.AddMethodImplementation(iReAbsLeaf, iReAbsM, iRootM)
+
+            // ILeft : IRoot + IRight : IRoot + IDiamond : ILeft, IRight
+            let iLeft = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144DimOrder"),
+                metadata.GetOrAddString("ILeft"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            metadata.AddInterfaceImplementation(iLeft, iRoot)
+            let iLeftM = metadata.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("LeftM"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+            metadata.AddMethodImplementation(iLeft, iLeftM, iRootM)
+
+            let iRight = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144DimOrder"),
+                metadata.GetOrAddString("IRight"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            metadata.AddInterfaceImplementation(iRight, iRoot)
+            let iRightM = metadata.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("RightM"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+            metadata.AddMethodImplementation(iRight, iRightM, iRootM)
+
+            let iDiamond = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144DimOrder"),
+                metadata.GetOrAddString("IDiamond"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            metadata.AddInterfaceImplementation(iDiamond, iLeft)
+            metadata.AddInterfaceImplementation(iDiamond, iRight)
+
+            // Concrete/abstract implementing classes with no declared M methods:
+            let leafImpl = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144DimOrder"),
+                metadata.GetOrAddString("LeafImpl"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            metadata.AddInterfaceImplementation(leafImpl, iLeaf)
+
+            let reAbsImpl = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144DimOrder"),
+                metadata.GetOrAddString("ReAbsImpl"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            metadata.AddInterfaceImplementation(reAbsImpl, iReAbsLeaf)
+
+            let diamondImpl = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144DimOrder"),
+                metadata.GetOrAddString("DiamondImpl"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            metadata.AddInterfaceImplementation(diamondImpl, iDiamond)
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
         }
     }
 }

@@ -802,7 +802,7 @@ internal shared class MetadataOverrideSlots {
             canAccessBaseInternals
         let derivedAccessibility = AccessibilityFromMethodFlags(derivedFlags)
         let derivedArity = derivedMethod.GenericParameters.Parameters.Length
-        let canonicalMethodArgs = BuildCanonicalMethodTypeParameters(derivedArity)
+        let canonicalMethodArgs = BuildCanonicalMethodTypeParameters(set, baseType, baseMethod, derivedArity, context)
         let derivedEntry = MetadataMethodInType(derivedType, derivedMethod)
         let derivedSig = derivedEntry.GetSubstitutedSignature(set, canonicalMethodArgs, context)
         let derivedParamRefKinds = ExtractParameterRefKinds(set, derivedSig.Parameters)
@@ -891,7 +891,7 @@ internal shared class MetadataOverrideSlots {
             canonicalMethodTypeParameters.Length == baseArity {
             canonicalMethodTypeParameters
         } else {
-            BuildCanonicalMethodTypeParameters(baseArity)
+            BuildCanonicalMethodTypeParameters(set, baseType, baseMethod, baseArity, context)
         }
         let baseEntry = MetadataMethodInType(baseType, baseMethod)
         let baseSig = baseEntry.GetSubstitutedSignature(set, canonicalMethodArgs, context)
@@ -930,18 +930,18 @@ internal shared class MetadataOverrideSlots {
                     "Parameter ${i} ref kind mismatch: expected ${baseRefKind}, got ${derivedRefKind}."
                 )
             }
-            if checkCustomModifiers && !SameCustomModifiers(set, baseParam.Type, derivedParam.Type, context) {
-                return MetadataOverrideVerificationResult.Fail(
-                    MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
-                    "Parameter ${i} custom modifiers differ."
-                )
-            }
             let baseCore = PeelByRef(MetadataModifiers.Strip(baseParam.Type))
             let derivedCore = PeelByRef(MetadataModifiers.Strip(derivedParam.Type))
             if !MetadataAssignability.AreStructurallyEqual(set, baseCore, derivedCore, context) {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.SignatureMismatch,
                     "Parameter ${i} type mismatch."
+                )
+            }
+            if checkCustomModifiers && !SameModifiersDeep(set, baseParam.Type, derivedParam.Type, context) {
+                return MetadataOverrideVerificationResult.Fail(
+                    MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
+                    "Parameter ${i} custom modifiers differ."
                 )
             }
         }
@@ -952,10 +952,17 @@ internal shared class MetadataOverrideSlots {
                 "Return ref kind mismatch: expected ${baseReturnRefKind}, got ${derivedReturnRefKind}."
             )
         }
+        // Check outer return-position modifiers before choosing between exact equality and covariance.
+        if checkCustomModifiers && !SameCustomModifiers(set, baseSig.ReturnType, derivedReturnType, context) {
+            return MetadataOverrideVerificationResult.Fail(
+                MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
+                "Return type custom modifiers differ."
+            )
+        }
         let baseReturnCore = PeelByRef(MetadataModifiers.Strip(baseSig.ReturnType))
         let derivedReturnCore = PeelByRef(MetadataModifiers.Strip(derivedReturnType))
         if MetadataAssignability.AreStructurallyEqual(set, baseReturnCore, derivedReturnCore, context) {
-            if checkCustomModifiers && !SameCustomModifiers(set, baseSig.ReturnType, derivedReturnType, context) {
+            if checkCustomModifiers && !SameModifiersDeep(set, baseSig.ReturnType, derivedReturnType, context) {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.CustomModifierMismatch,
                     "Return type custom modifiers differ."
@@ -963,11 +970,11 @@ internal shared class MetadataOverrideSlots {
             }
             return MetadataOverrideVerificationResult.Success
         }
-        if allowCovariantReturn && derivedReturnRefKind == RefKind.None && !MetadataAssignability.IsValueType(
-            set,
-            baseReturnCore
-        ) &&
-            !MetadataAssignability.IsValueType(set, derivedReturnCore) && MetadataAssignability.IsAssignableTo(
+        if allowCovariantReturn &&
+            derivedReturnRefKind == RefKind.None &&
+            MetadataAssignability.IsReferenceTypeForVariance(set, baseReturnCore, context) &&
+            MetadataAssignability.IsReferenceTypeForVariance(set, derivedReturnCore, context) &&
+            MetadataAssignability.IsAssignableTo(
             set,
             derivedReturnCore,
             baseReturnCore,
@@ -1016,7 +1023,7 @@ internal shared class MetadataOverrideSlots {
                 "Expected ${ifaceArity} generic parameter(s), got ${candArity}."
             )
         }
-        let canonicalArgs = BuildCanonicalMethodTypeParameters(ifaceArity)
+        let canonicalArgs = BuildCanonicalMethodTypeParameters(set, interfaceType, interfaceMethod, ifaceArity, context)
         let ifaceSig = MetadataMethodInType(interfaceType, interfaceMethod).GetSubstitutedSignature(
             set,
             canonicalArgs,
@@ -1522,9 +1529,8 @@ internal shared class MetadataOverrideSlots {
         ifaceMethod MetadataMethodSymbol,
         context CompilationImportContext?
     ) MetadataMethodSymbol? {
-        // Check sub-interfaces implementing targetInterface for an explicit MethodImpl override (including re-abstraction).
-        var overridingBody MetadataMethodSymbol? = nil
-        var reabstracted = false
+        // Collect all sub-interface MethodImpl overrides (both concrete and re-abstracting) regardless of BFS order.
+        let candidates = List[(Owner TypeSymbol, Body MetadataMethodSymbol, IsAbstract bool)]()
         for iface in allInterfaces {
             if MetadataAssignability.AreStructurallyEqual(set, iface, targetInterface, context) {
                 continue
@@ -1536,27 +1542,56 @@ internal shared class MetadataOverrideSlots {
                     targetInterface,
                     context
                 ) {
-                    if (row.Body.Flags & MethodAttributes.Abstract) != 0 {
-                        reabstracted = true
-                        overridingBody = nil
-                    } else {
-                        reabstracted = false
-                        overridingBody = row.Body
-                    }
+                    candidates.Add((iface, row.Body, (row.Body.Flags & MethodAttributes.Abstract) != 0))
                 }
             }
         }
-        if overridingBody != nil {
-            return overridingBody
+        if candidates.Count == 0 {
+            return if (ifaceMethod.Flags & MethodAttributes.Abstract) == 0 {
+                ifaceMethod
+            } else {
+                nil
+            }
         }
-        if reabstracted {
+        // Keep only maximal (most-specific) overrides by interface ancestry: A dominates B when A extends B.
+        let mostSpecific = List[(Owner TypeSymbol, Body MetadataMethodSymbol, IsAbstract bool)]()
+        for var i = 0; i < candidates.Count; i++ {
+            let current = candidates[i]
+            var dominated = false
+            for var j = 0; j < candidates.Count; j++ {
+                if i == j {
+                    continue
+                }
+                let other = candidates[j]
+                if !MetadataAssignability.AreStructurallyEqual(set, other.Owner, current.Owner, context) &&
+                    InterfaceExtends(set, other.Owner, current.Owner, context) {
+                    dominated = true
+                    break
+                }
+            }
+            if !dominated {
+                mostSpecific.Add(current)
+            }
+        }
+        // Only a unique maximal non-abstract candidate resolves; re-abstracted or incomparable diamond overrides remain unresolved.
+        if mostSpecific.Count != 1 || mostSpecific[0].IsAbstract {
             return nil
         }
-        return if (ifaceMethod.Flags & MethodAttributes.Abstract) == 0 {
-            ifaceMethod
-        } else {
-            nil
+        return mostSpecific[0].Body
+    }
+
+    private func InterfaceExtends(
+        set ReferenceImageSet,
+        derivedInterface TypeSymbol,
+        ancestorInterface TypeSymbol,
+        context CompilationImportContext?
+    ) bool {
+        for inherited in MetadataAssignability.GetAllInterfaces(set, derivedInterface, context) {
+            if MetadataAssignability.AreStructurallyEqual(set, inherited, ancestorInterface, context) {
+                return true
+            }
         }
+        return false
     }
 
     private func UpdateSlotAndPropagate(
@@ -1801,8 +1836,9 @@ internal shared class MetadataOverrideSlots {
         let derivedMap = MetadataTypeMap.ForMethod(derivedMethod, derivedArgs, canonicalArgs)
 
         for var i = 0; i < baseParams.Parameters.Length; i++ {
-            let baseAttr = baseParams.Attributes[i] & GenericParameterAttributes.SpecialConstraintMask
-            let derivedAttr = derivedParams.Attributes[i] & GenericParameterAttributes.SpecialConstraintMask
+            // Keep raw GenericParameterAttributes because SpecialConstraintMask (0x1C) excludes AllowByRefLike (0x20).
+            let baseAttr = baseParams.Attributes[i]
+            let derivedAttr = derivedParams.Attributes[i]
             // A derived generic override may not introduce stricter special constraints than its base slot.
             let addedClass = (derivedAttr & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
                 (baseAttr & GenericParameterAttributes.ReferenceTypeConstraint) == 0
@@ -1852,19 +1888,113 @@ internal shared class MetadataOverrideSlots {
         return MetadataOverrideVerificationResult.Success
     }
 
-    private func BuildCanonicalMethodTypeParameters(arity int32) ImmutableArray[TypeSymbol] {
+    /// Compares custom modifiers recursively across all nested structural positions (pointers, by-refs, arrays,
+    /// generic arguments, value-nullable, and function pointers).
+    private func SameModifiersDeep(
+        set ReferenceImageSet,
+        left TypeSymbol,
+        right TypeSymbol,
+        context CompilationImportContext?
+    ) bool {
+        if !SameCustomModifiers(set, left, right, context) {
+            return false
+        }
+        let a = MetadataModifiers.Strip(left)
+        let b = MetadataModifiers.Strip(right)
+        if a is ByRefTypeSymbol ra && b is ByRefTypeSymbol rb {
+            return SameModifiersDeep(set, ra.PointeeType, rb.PointeeType, context)
+        }
+        if a is PointerTypeSymbol pa && b is PointerTypeSymbol pb {
+            return SameModifiersDeep(set, pa.PointeeType, pb.PointeeType, context)
+        }
+        if a is MetadataArrayTypeSymbol aa && b is MetadataArrayTypeSymbol ab {
+            return SameModifiersDeep(set, aa.ElementType, ab.ElementType, context)
+        }
+        if a is RectangularArrayTypeSymbol rra && b is RectangularArrayTypeSymbol rrb {
+            return SameModifiersDeep(set, rra.ElementType, rrb.ElementType, context)
+        }
+        if a is ConstructedMetadataTypeSymbol ca &&
+            b is ConstructedMetadataTypeSymbol cb &&
+            ca.TypeArguments.Length == cb.TypeArguments.Length {
+            for var i = 0; i < ca.TypeArguments.Length; i++ {
+                if !SameModifiersDeep(set, ca.TypeArguments[i], cb.TypeArguments[i], context) {
+                    return false
+                }
+            }
+            return true
+        }
+        if a is MetadataFunctionPointerTypeSymbol fa &&
+            b is MetadataFunctionPointerTypeSymbol fb &&
+            fa.ParameterTypes.Length == fb.ParameterTypes.Length &&
+            fa.UnmanagedConventions.Length == fb.UnmanagedConventions.Length {
+            for var i = 0; i < fa.UnmanagedConventions.Length; i++ {
+                if !SameModifiersDeep(set, fa.UnmanagedConventions[i], fb.UnmanagedConventions[i], context) {
+                    return false
+                }
+            }
+            if !SameModifiersDeep(set, fa.ReturnType, fb.ReturnType, context) {
+                return false
+            }
+            for var i = 0; i < fa.ParameterTypes.Length; i++ {
+                if !SameModifiersDeep(set, fa.ParameterTypes[i], fb.ParameterTypes[i], context) {
+                    return false
+                }
+            }
+            return true
+        }
+        if MetadataAssignability.TryGetValueNullableUnderlying(set, a, out var innerA) &&
+            MetadataAssignability.TryGetValueNullableUnderlying(set, b, out var innerB) &&
+            innerA != nil &&
+            innerB != nil {
+            return SameModifiersDeep(set, innerA, innerB, context)
+        }
+        return true
+    }
+
+    private func BuildCanonicalMethodTypeParameters(
+        set ReferenceImageSet,
+        baseType TypeSymbol,
+        baseMethod MetadataMethodSymbol,
+        arity int32,
+        context CompilationImportContext?
+    ) ImmutableArray[TypeSymbol] {
         if arity <= 0 {
             return ImmutableArray[TypeSymbol].Empty
         }
-        let builder = ImmutableArray.CreateBuilder[TypeSymbol](arity)
+        let baseParams = baseMethod.GenericParameters
+        let hasBaseParams = baseParams.Parameters.Length == arity
+        let created = ImmutableArray.CreateBuilder[TypeParameterSymbol](arity)
         for var i = 0; i < arity; i++ {
-            builder.Add(
-                TypeParameterSymbol("!!${i}", i, TypeParameterConstraint.Any, TypeParameterVariance.None){
-                    IsMethodTypeParameter = true
-                }
-            )
+            let attrs = if hasBaseParams && i < baseParams.Attributes.Length {
+                baseParams.Attributes[i]
+            } else {
+                GenericParameterAttributes.None
+            }
+            let tp = MetadataTypeParameters.Create("!!${i}", i, attrs)
+            tp.IsMethodTypeParameter = true
+            tp.OwnerImageSet = set
+            created.Add(tp)
         }
-        return builder.MoveToImmutable()
+        let tpArray = created.MoveToImmutable()
+        let result = MetadataTypeParameters.CastUp(tpArray)
+        if hasBaseParams {
+            let baseDeclArgs = MetadataMethodInType(baseType, baseMethod).DeclaringTypeArguments
+            let subMap = MetadataTypeMap.ForMethod(baseMethod, baseDeclArgs, result)
+            for var i = 0; i < arity; i++ {
+                let rawBounds = baseParams.Constraints[i]
+                if rawBounds.IsEmpty {
+                    continue
+                }
+                let subBounds = ImmutableArray.CreateBuilder[TypeSymbol](rawBounds.Length)
+                for rawBound in rawBounds {
+                    subBounds.Add(MetadataTypeSubstitution.Substitute(set, rawBound, subMap, context))
+                }
+                let resolvedBounds = subBounds.MoveToImmutable()
+                tpArray[i].MetadataConstraintTypes = resolvedBounds
+                MetadataTypeParameters.Apply(tpArray[i], resolvedBounds)
+            }
+        }
+        return result
     }
 
     private func AccessibilityFromMethodFlags(flags MethodAttributes) Accessibility -> switch flags &
