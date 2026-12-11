@@ -1,0 +1,1673 @@
+// <copyright file="Issue5144OverrideAndPatternTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.Symbols
+
+import GSharp.Core.CodeAnalysis.Binding
+import GSharp.Core.CodeAnalysis.Lowering.Async
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.Tests
+import System
+import System.Collections
+import System.Collections.Generic
+import System.Collections.Immutable
+import System.IO
+import System.Linq
+import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
+import System.Runtime.CompilerServices
+import System.Runtime.ExceptionServices
+import Xunit
+
+/// ADR-0209 PR 3b (#5144): Handle-backed Q11 (override & interface slot identity, PE MethodImpl, effective
+/// abstract slots, interface mapping), Q23 (enumerable, async-enumerable, awaitable, async-method-builder,
+/// interpolated-string-handler, disposable/async-disposable, and deconstruct pattern shapes), and Q29
+/// (override & interface completeness verification).
+open class Issue5144OverrideAndPatternTests {
+    // -------------------------------------------------------------------------
+    // Q11: Virtual slot identity (ReuseSlot vs NewSlot, generics, covariant MethodImpl)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q11_VirtualSlotIdentity_ReuseSlotVsNewSlot_GenericBase_CovariantReturn_AndZeroFirstChanceExceptions() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System.Collections.Generic;",
+                    "namespace N5144Q11Slots {",
+                    "    public abstract class CovariantRoot {",
+                    "        public abstract object Build();",
+                    "        public abstract int Pending();",
+                    "    }",
+                    "    public abstract class CovariantMid : CovariantRoot {",
+                    "        public override string Build() => \"covariant\";",
+                    "    }",
+                    "    public class CovariantLeaf : CovariantMid {",
+                    "        public override int Pending() => 7;",
+                    "    }",
+                    "    public abstract class GenericRoot<T> {",
+                    "        public abstract T Echo(T value);",
+                    "        public abstract int Pending();",
+                    "    }",
+                    "    public abstract class GenericMid<U> : GenericRoot<List<U>> {",
+                    "        public override List<U> Echo(List<U> value) => value;",
+                    "    }",
+                    "    public class GenericLeaf<U> : GenericMid<U> {",
+                    "        public override int Pending() => 9;",
+                    "    }",
+                    "    public class HideRoot {",
+                    "        public virtual string Name() => \"root\";",
+                    "    }",
+                    "    public class HideMid : HideRoot {",
+                    "        public new virtual string Name() => \"mid\";",
+                    "    }",
+                    "    public class HideLeaf : HideMid {",
+                    "        public override string Name() => \"leaf\";",
+                    "    }",
+                    "    public class ReAbstractRoot {",
+                    "        public virtual string Ping() => \"root\";",
+                    "    }",
+                    "    public abstract class ReAbstractMid : ReAbstractRoot {",
+                    "        public abstract override string Ping();",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Q11Slots5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let module = set.FindModule("Q11Slots5144")!!
+
+        let objectType = TypeOf(coreLib, "System.Object")
+        let intType = TypeOf(coreLib, "System.Int32")
+        let objectToString = objectType.Methods.Single(
+            (m MetadataMethodSymbol) -> m.Name == "ToString" && m.Signature.Parameters.IsEmpty
+        )
+        let intToString = intType.Methods.Single(
+            (m MetadataMethodSymbol) -> m.Name == "ToString" && m.Signature.Parameters.IsEmpty
+        )
+        let objectHash = objectType.Methods.Single(
+            (m MetadataMethodSymbol) -> m.Name == "GetHashCode" && m.Signature.Parameters.IsEmpty
+        )
+
+        let covRoot = TypeOf(module, "N5144Q11Slots.CovariantRoot")
+        let covMid = TypeOf(module, "N5144Q11Slots.CovariantMid")
+        let covLeaf = TypeOf(module, "N5144Q11Slots.CovariantLeaf")
+        let covRootBuild = MethodNamed(covRoot, "Build")
+        let covMidBuild = MethodNamed(covMid, "Build")
+
+        let genRoot = TypeOf(module, "N5144Q11Slots.GenericRoot`1")
+        let genMid = TypeOf(module, "N5144Q11Slots.GenericMid`1")
+        let genLeaf = TypeOf(module, "N5144Q11Slots.GenericLeaf`1")
+        let genRootEcho = MethodNamed(genRoot, "Echo")
+        let genMidEcho = MethodNamed(genMid, "Echo")
+
+        let hideRoot = TypeOf(module, "N5144Q11Slots.HideRoot")
+        let hideMid = TypeOf(module, "N5144Q11Slots.HideMid")
+        let hideLeaf = TypeOf(module, "N5144Q11Slots.HideLeaf")
+        let hideRootName = MethodNamed(hideRoot, "Name")
+        let hideMidName = MethodNamed(hideMid, "Name")
+        let hideLeafName = MethodNamed(hideLeaf, "Name")
+
+        let reAbsRoot = TypeOf(module, "N5144Q11Slots.ReAbstractRoot")
+        let reAbsMid = TypeOf(module, "N5144Q11Slots.ReAbstractMid")
+
+        var firstChanceCount = 0
+        let handler EventHandler[FirstChanceExceptionEventArgs] = (s object?, e FirstChanceExceptionEventArgs) -> {
+            firstChanceCount++
+        }
+        AppDomain.CurrentDomain.FirstChanceException += handler
+        try {
+            // Standard reuse-slot override chain.
+            Assert.Same(objectToString, MetadataOverrideSlots.GetVirtualBaseSlot(set, intToString))
+            Assert.True(MetadataOverrideSlots.SameVirtualSlot(set, objectToString, intToString))
+            Assert.False(MetadataOverrideSlots.SameVirtualSlot(set, objectToString, objectHash))
+
+            // Legacy token-identity parity switch treats distinct method defs as distinct slots.
+            Assert.False(
+                MetadataOverrideSlots.SameVirtualSlot(set, objectToString, intToString, useLegacyTokenIdentity: true)
+            )
+            Assert.True(
+                MetadataOverrideSlots.SameVirtualSlot(set, objectToString, objectToString, useLegacyTokenIdentity: true)
+            )
+
+            // Covariant return emits `virtual newslot` + MethodImpl: independent primary slot (#5174).
+            Assert.Same(covMidBuild, MetadataOverrideSlots.GetVirtualBaseSlot(set, covMidBuild))
+            Assert.False(MetadataOverrideSlots.SameVirtualSlot(set, covRootBuild, covMidBuild))
+            let covImpls = MetadataOverrideSlots.GetMethodImplRows(set, covMid)
+            Assert.Single(covImpls)
+            Assert.Same(covMidBuild, covImpls[0].Body)
+            Assert.Same(covRootBuild, covImpls[0].Declaration)
+
+            // Generic base substitution: GenericMid<U>.Echo(List<U>) overrides GenericRoot<T>.Echo(T).
+            Assert.Same(genRootEcho, MetadataOverrideSlots.GetVirtualBaseSlot(set, genMidEcho))
+            Assert.True(MetadataOverrideSlots.SameVirtualSlot(set, genRootEcho, genMidEcho))
+
+            // `new virtual` introduces a new primary slot; derived override shares HideMid's slot, not HideRoot's.
+            Assert.False(MetadataOverrideSlots.SameVirtualSlot(set, hideRootName, hideMidName))
+            Assert.True(MetadataOverrideSlots.SameVirtualSlot(set, hideMidName, hideLeafName))
+            Assert.False(MetadataOverrideSlots.SameVirtualSlot(set, hideRootName, hideLeafName))
+
+            // Effective abstract slots across covariant MethodImpl, generic substitution, and re-abstraction.
+            let covRootAbs = MetadataOverrideSlots.GetEffectiveAbstractSlots(set, covRoot)
+            Assert.Equal(2, covRootAbs.Length)
+
+            let covMidAbs = MetadataOverrideSlots.GetEffectiveAbstractSlots(set, covMid)
+            Assert.Single(covMidAbs)
+            Assert.Equal("Pending", covMidAbs[0].Method.Name)
+
+            Assert.Empty(MetadataOverrideSlots.GetEffectiveAbstractSlots(set, covLeaf))
+
+            let genMidInt = set.GetConstructed(genMid, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+            let genMidAbs = MetadataOverrideSlots.GetEffectiveAbstractSlots(set, genMidInt)
+            Assert.Single(genMidAbs)
+            Assert.Equal("Pending", genMidAbs[0].Method.Name)
+
+            let genLeafInt = set.GetConstructed(genLeaf, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+            Assert.Empty(MetadataOverrideSlots.GetEffectiveAbstractSlots(set, genLeafInt))
+
+            // Re-abstracted concrete virtual method becomes abstract again.
+            Assert.Empty(MetadataOverrideSlots.GetEffectiveAbstractSlots(set, reAbsRoot))
+            let reAbsSlots = MetadataOverrideSlots.GetEffectiveAbstractSlots(set, reAbsMid)
+            Assert.Single(reAbsSlots)
+            Assert.Equal("Ping", reAbsSlots[0].Method.Name)
+        } finally {
+            AppDomain.CurrentDomain.FirstChanceException -= handler
+        }
+        Assert.Equal(0, firstChanceCount)
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    // -------------------------------------------------------------------------
+    // Q11: Synthetic PE MethodImpl, private virtual reuse-slot, upward delegation,
+    //      and highest-MetadataToken last-match rules
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q11_SyntheticPE_RenamedMethodImpl_PrivateVirtualReuseSlot_UpwardDelegation_AndLastMatchTokenOrder() {
+        let pePath = WriteImage(BuildSyntheticMethodImplImage(), "SyntheticQ11Slots5144.dll")
+        using let resolver = HandleResolver([]string{pePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("SyntheticQ11Slots5144")!!
+
+        // 1. Renamed explicit interface MethodImpl ("CustomBody" -> IRenamed.Ping) with no ".Ping" suffix.
+        let iRenamed = TypeOf(module, "N5144Syn.IRenamed")
+        let renamedImpl = TypeOf(module, "N5144Syn.RenamedImpl")
+        let iPing = MethodNamed(iRenamed, "Ping")
+        let publicPing = MethodNamed(renamedImpl, "Ping")
+        let customBody = MethodNamed(renamedImpl, "CustomBody")
+
+        let implRows = MetadataOverrideSlots.GetMethodImplRows(set, renamedImpl, out var hasUnresolved)
+        Assert.False(hasUnresolved)
+        Assert.Single(implRows)
+        Assert.Same(customBody, implRows[0].Body)
+        Assert.Same(iPing, implRows[0].Declaration)
+        Assert.True(
+            MetadataOverrideSlots.HasExplicitInterfaceImplementation(set, renamedImpl, publicPing, iRenamed, iPing)
+        )
+        Assert.False(
+            MetadataOverrideSlots.HasExplicitInterfaceImplementation(set, renamedImpl, customBody, iRenamed, iPing)
+        )
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, renamedImpl, iRenamed, out var renamedMap))
+        Assert.NotNull(renamedMap)
+        Assert.Single(renamedMap.InterfaceMethods)
+        Assert.Same(iPing, renamedMap.InterfaceMethods[0])
+        Assert.Same(customBody, renamedMap.TargetMethods[0])
+        Assert.True(renamedMap.IsExplicit[0])
+
+        // 2. Private virtual reuse-slot matching (CoreCLR matches private virtual base methods on !NewSlot).
+        let privBase = TypeOf(module, "N5144Syn.PrivBase")
+        let privDerived = TypeOf(module, "N5144Syn.PrivDerived")
+        let baseSecret = MethodNamed(privBase, "Secret")
+        let derivedSecret = MethodNamed(privDerived, "Secret")
+        Assert.Same(baseSecret, MetadataOverrideSlots.GetVirtualBaseSlot(set, derivedSecret))
+        Assert.True(MetadataOverrideSlots.SameVirtualSlot(set, baseSecret, derivedSecret))
+
+        // 3. Upward MethodImpl delegation: Root.A (abstract) <- Mid.B (abstract newslot, MethodImpl B->A) <- Leaf.B (concrete override).
+        let delRoot = TypeOf(module, "N5144Syn.DelRoot")
+        let delMid = TypeOf(module, "N5144Syn.DelMid")
+        let delLeaf = TypeOf(module, "N5144Syn.DelLeaf")
+        Assert.Single(MetadataOverrideSlots.GetEffectiveAbstractSlots(set, delRoot))
+        let midAbs = MetadataOverrideSlots.GetEffectiveAbstractSlots(set, delMid)
+        Assert.Single(midAbs)
+        Assert.Equal("B", midAbs[0].Method.Name)
+        Assert.Empty(MetadataOverrideSlots.GetEffectiveAbstractSlots(set, delLeaf))
+
+        // 4. Highest-MetadataToken last-match rule on colliding closed generic base methods:
+        //    CollideBase<T> declares M(T) at lower row and M(int) at higher row; CollideDerived : CollideBase<int>
+        //    declares reuse-slot M(int), which CoreCLR binds to the higher-row M(int), NOT M(T).
+        let collideBase = TypeOf(module, "N5144Syn.CollideBase`1")
+        let collideDerived = TypeOf(module, "N5144Syn.CollideDerived")
+        let collideMethods = collideBase.Methods.Where((m MetadataMethodSymbol) -> m.Name == "M").ToArray()
+        Assert.Equal(2, collideMethods.Length)
+        let firstM = collideMethods[0]
+        let secondM = collideMethods[1]
+        let derivedM = MethodNamed(collideDerived, "M")
+        Assert.Same(secondM, MetadataOverrideSlots.GetVirtualBaseSlot(set, derivedM))
+        Assert.False(MetadataOverrideSlots.SameVirtualSlot(set, firstM, derivedM))
+        Assert.True(MetadataOverrideSlots.SameVirtualSlot(set, secondM, derivedM))
+
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    // -------------------------------------------------------------------------
+    // Q11: TryResolveInterfaceMapping vs live runtime Type.GetInterfaceMap,
+    //      generic interfaces, re-implementation, and default interface methods
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q11_TryResolveInterfaceMapping_MatchesLiveRuntimeGetInterfaceMap_OnBclTypes() {
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let listDef = TypeOf(coreLib, "System.Collections.Generic.List`1")
+        let iListDef = TypeOf(coreLib, "System.Collections.Generic.IList`1")
+        let iEnumGenDef = TypeOf(coreLib, "System.Collections.Generic.IEnumerable`1")
+        let iEnumDef = TypeOf(coreLib, "System.Collections.IEnumerable")
+        let dictDef = TypeOf(coreLib, "System.Collections.Generic.Dictionary`2")
+        let iDictDef = TypeOf(coreLib, "System.Collections.Generic.IDictionary`2")
+        let iCompDef = TypeOf(coreLib, "System.IComparable`1")
+        let iEqDef = TypeOf(coreLib, "System.IEquatable`1")
+
+        let listIntSym = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let iListIntSym = set.GetConstructed(iListDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let iEnumIntSym = set.GetConstructed(iEnumGenDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let dictStrIntSym = set.GetConstructed(
+            dictDef,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32)
+        )
+        let iDictStrIntSym = set.GetConstructed(
+            iDictDef,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32)
+        )
+        let iCompStrSym = set.GetConstructed(iCompDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let iEqIntSym = set.GetConstructed(iEqDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+
+        let pairs = [](string, TypeSymbol, TypeSymbol, Type, Type){
+            ("List<int>->IList<int>", listIntSym, iListIntSym, typeof(List[int32]), typeof(IList[int32])),
+            ("List<int>->IEnumerable<int>", listIntSym, iEnumIntSym, typeof(List[int32]), typeof(IEnumerable[int32])),
+            ("List<int>->IEnumerable", listIntSym, iEnumDef, typeof(List[int32]), typeof(IEnumerable)),
+            (
+                "Dictionary<string,int>->IDictionary<string,int>",
+                dictStrIntSym,
+                iDictStrIntSym,
+                typeof(Dictionary[string, int32]),
+                typeof(IDictionary[string, int32])
+            ),
+            (
+                "Dictionary<string,int>->IEnumerable",
+                dictStrIntSym,
+                iEnumDef,
+                typeof(Dictionary[string, int32]),
+                typeof(IEnumerable)
+            ),
+            (
+                "string->IComparable<string>",
+                TypeSymbol.String,
+                iCompStrSym,
+                typeof(string),
+                typeof(IComparable[string])
+            ),
+            ("int->IEquatable<int>", TypeSymbol.Int32, iEqIntSym, typeof(int32), typeof(IEquatable[int32]))
+        }
+
+        Assert.NotEmpty(pairs)
+        for pair in pairs {
+            let runtimeMap = pair.Item4.GetInterfaceMap(pair.Item5)
+            Assert.True(
+                MetadataOverrideSlots.TryResolveInterfaceMapping(set, pair.Item2, pair.Item3, out var handleMap),
+                "Failed to resolve interface map for ${pair.Item1}"
+            )
+            Assert.NotNull(handleMap)
+            Assert.NotEmpty(handleMap.InterfaceMethods)
+            Assert.Equal(runtimeMap.InterfaceMethods.Length, handleMap.InterfaceMethods.Length)
+
+            // Match each interface method by name + parameter count against runtime GetInterfaceMap.
+            for var i = 0; i < runtimeMap.InterfaceMethods.Length; i++ {
+                let rtIface = runtimeMap.InterfaceMethods[i]
+                let rtTarget = runtimeMap.TargetMethods[i]
+                let idx = FindMatchingHandleSlotIndex(handleMap.InterfaceMethods, rtIface)
+                Assert.True(idx >= 0, "${pair.Item1}: missing interface slot ${rtIface.Name}")
+                let actualTarget = handleMap.TargetMethods[idx]
+                Assert.NotNull(actualTarget)
+                Assert.Equal(rtTarget.Name, actualTarget!!.Name)
+                Assert.Equal(rtTarget.DeclaringType?.Name, actualTarget!!.Owner.Name)
+            }
+        }
+
+        // Interface types themselves and non-implemented interfaces return false cleanly without throwing.
+        Assert.False(MetadataOverrideSlots.TryResolveInterfaceMapping(set, iListIntSym, iEnumIntSym, out _))
+        Assert.False(MetadataOverrideSlots.TryResolveInterfaceMapping(set, TypeSymbol.Int32, iCompStrSym, out _))
+    }
+
+    @Fact
+    func Q11_TryResolveInterfaceMapping_HandlesDualGenericExplicit_Reimplementation_InheritedOverride_AndDIMs() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144IfaceMap {",
+                    "    public interface I1 { string M(); }",
+                    "    public interface I2 { string M(); }",
+                    "    public class MixedImpl : I1, I2 {",
+                    "        public string M() => \"i1\";",
+                    "        string I2.M() => \"i2\";",
+                    "    }",
+                    "    public interface IBox<T> { string Tag(); }",
+                    "    public class DualBox : IBox<int>, IBox<string> {",
+                    "        public string Tag() => \"int\";",
+                    "        string IBox<string>.Tag() => \"str\";",
+                    "    }",
+                    "    public interface IReimpl { string Call(); }",
+                    "    public class ReimplBase : IReimpl {",
+                    "        string IReimpl.Call() => \"base-explicit\";",
+                    "        public virtual string Call() => \"base-public\";",
+                    "    }",
+                    "    public class ReimplDerivedSupersede : ReimplBase, IReimpl {",
+                    "        public new virtual string Call() => \"derived-implicit\";",
+                    "    }",
+                    "    public class ExplicitOnlyBase : IReimpl {",
+                    "        string IReimpl.Call() => \"explicit-only\";",
+                    "    }",
+                    "    public class ExplicitOnlyDerivedReimpl : ExplicitOnlyBase, IReimpl { }",
+                    "    public class VirtualBase : IReimpl {",
+                    "        public virtual string Call() => \"vbase\";",
+                    "    }",
+                    "    public class VirtualDerived : VirtualBase {",
+                    "        public override string Call() => \"vderived\";",
+                    "    }",
+                    "    public interface IWithDefault {",
+                    "        string Describe() => \"default\";",
+                    "        string Required();",
+                    "    }",
+                    "    public interface ISubOverrideDefault : IWithDefault {",
+                    "        string IWithDefault.Describe() => \"sub-default\";",
+                    "    }",
+                    "    public class UsesDefault : IWithDefault {",
+                    "        public string Required() => \"ok\";",
+                    "    }",
+                    "    public class UsesSubDefault : ISubOverrideDefault {",
+                    "        public string Required() => \"ok\";",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Q11IfaceMap5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("Q11IfaceMap5144")!!
+
+        // 1. MixedImpl: implicit I1.M vs explicit I2.M.
+        let i1 = TypeOf(module, "N5144IfaceMap.I1")
+        let i2 = TypeOf(module, "N5144IfaceMap.I2")
+        let mixed = TypeOf(module, "N5144IfaceMap.MixedImpl")
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, mixed, i1, out var mapI1))
+        Assert.False(mapI1.IsExplicit[0])
+        Assert.Equal("M", mapI1.TargetMethods[0]!!.Name)
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, mixed, i2, out var mapI2))
+        Assert.True(mapI2.IsExplicit[0])
+        Assert.NotEqual("M", mapI2.TargetMethods[0]!!.Name)
+
+        // 2. DualBox: same open generic interface IBox<T>, implicit on int vs explicit on string.
+        let iBoxDef = TypeOf(module, "N5144IfaceMap.IBox`1")
+        let iBoxInt = set.GetConstructed(iBoxDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let iBoxStr = set.GetConstructed(iBoxDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let dualBox = TypeOf(module, "N5144IfaceMap.DualBox")
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, dualBox, iBoxInt, out var mapBoxInt))
+        Assert.False(mapBoxInt.IsExplicit[0])
+        Assert.Equal("Tag", mapBoxInt.TargetMethods[0]!!.Name)
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, dualBox, iBoxStr, out var mapBoxStr))
+        Assert.True(mapBoxStr.IsExplicit[0])
+        Assert.NotEqual("Tag", mapBoxStr.TargetMethods[0]!!.Name)
+
+        // 3. Re-implementation supersedes ancestor explicit MethodImpl with derived implicit method.
+        let iReimpl = TypeOf(module, "N5144IfaceMap.IReimpl")
+        let reimplBase = TypeOf(module, "N5144IfaceMap.ReimplBase")
+        let reimplDerived = TypeOf(module, "N5144IfaceMap.ReimplDerivedSupersede")
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, reimplBase, iReimpl, out var mapReimplBase))
+        Assert.True(mapReimplBase.IsExplicit[0])
+        Assert.True(
+            MetadataOverrideSlots.TryResolveInterfaceMapping(set, reimplDerived, iReimpl, out var mapReimplDerived)
+        )
+        Assert.False(mapReimplDerived.IsExplicit[0])
+        Assert.Same(reimplDerived, mapReimplDerived.TargetMethods[0]!!.Owner)
+
+        // 4. Re-implementation without a new implicit/explicit method retains ancestor explicit MethodImpl.
+        let expOnlyBase = TypeOf(module, "N5144IfaceMap.ExplicitOnlyBase")
+        let expOnlyDerived = TypeOf(module, "N5144IfaceMap.ExplicitOnlyDerivedReimpl")
+        Assert.True(
+            MetadataOverrideSlots.TryResolveInterfaceMapping(set, expOnlyDerived, iReimpl, out var mapExpRetained)
+        )
+        Assert.NotNull(mapExpRetained.TargetMethods[0])
+        Assert.Same(expOnlyBase, mapExpRetained.TargetMethods[0]!!.Owner)
+        Assert.True(mapExpRetained.IsExplicit[0])
+
+        // 5. Inherited virtual override updates interface map even without re-declaring the interface.
+        let vDerived = TypeOf(module, "N5144IfaceMap.VirtualDerived")
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, vDerived, iReimpl, out var mapVDerived))
+        Assert.Same(vDerived, mapVDerived.TargetMethods[0]!!.Owner)
+        Assert.Equal("Call", mapVDerived.TargetMethods[0]!!.Name)
+
+        // 6. Default Interface Methods (DIMs) and sub-interface overrides.
+        let iWithDef = TypeOf(module, "N5144IfaceMap.IWithDefault")
+        let iSubDef = TypeOf(module, "N5144IfaceMap.ISubOverrideDefault")
+        let usesDef = TypeOf(module, "N5144IfaceMap.UsesDefault")
+        let usesSubDef = TypeOf(module, "N5144IfaceMap.UsesSubDefault")
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, usesDef, iWithDef, out var mapUsesDef))
+        let descIdx = IndexOfMethod(mapUsesDef.InterfaceMethods, "Describe")
+        let reqIdx = IndexOfMethod(mapUsesDef.InterfaceMethods, "Required")
+        Assert.True(mapUsesDef.IsDefaultInterfaceImplementation[descIdx])
+        Assert.Same(iWithDef, mapUsesDef.TargetMethods[descIdx]!!.Owner)
+        Assert.False(mapUsesDef.IsDefaultInterfaceImplementation[reqIdx])
+        Assert.Same(usesDef, mapUsesDef.TargetMethods[reqIdx]!!.Owner)
+
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, usesSubDef, iWithDef, out var mapUsesSubDef))
+        Assert.True(mapUsesSubDef.IsDefaultInterfaceImplementation[descIdx])
+        Assert.Same(iSubDef, mapUsesSubDef.TargetMethods[descIdx]!!.Owner)
+
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    // -------------------------------------------------------------------------
+    // Q29: Override & interface verification
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q29_VerifyOverride_EnforcesVirtualSealedAccessibilityAritySignatureRefKindCovariantReturnAndConstraints() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144Q29 {",
+                    "    public class RetBase { }",
+                    "    public class RetDerived : RetBase { }",
+                    "    public class Base<T> {",
+                    "        public void NonVirtual() { }",
+                    "        public virtual void OpenPub(T x) { }",
+                    "        protected virtual void OpenProt(int x) { }",
+                    "        internal virtual void OpenInt(int x) { }",
+                    "        public virtual RetBase Make() => new RetBase();",
+                    "        public virtual object MakeObj() => new object();",
+                    "        public virtual void RefTake(ref int x) { }",
+                    "        public virtual ref int RefReturn(ref int x) => ref x;",
+                    "        public virtual U GenMethod<U>(U value) => value;",
+                    "    }",
+                    "    public class SealedMid : Base<string> {",
+                    "        public sealed override void OpenPub(string x) { }",
+                    "    }",
+                    "    public class Candidates : Base<string> {",
+                    "        public void ValidPub(string x) { }",
+                    "        protected void WrongAccess(string x) { }",
+                    "        protected void ValidProt(int x) { }",
+                    "        internal void ValidInt(int x) { }",
+                    "        public void WrongParamType(int x) { }",
+                    "        public RetDerived ValidCovariant() => new RetDerived();",
+                    "        public int InvalidValueCovariant() => 0;",
+                    "        public void WrongRefKind(out int x) { x = 0; }",
+                    "        public ref readonly int WrongReturnRefKind(ref int x) => ref x;",
+                    "        public void WrongArity<A, B>(A a) { }",
+                    "        public U ValidGen<U>(U value) => value;",
+                    "        public U StricterGen<U>(U value) where U : class => value;",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Q29Verify5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("Q29Verify5144")!!
+
+        let baseDef = TypeOf(module, "N5144Q29.Base`1")
+        let baseStr = set.GetConstructed(baseDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let sealedMid = TypeOf(module, "N5144Q29.SealedMid")
+        let candidates = TypeOf(module, "N5144Q29.Candidates")
+
+        // Valid overrides.
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "OpenPub"),
+                candidates,
+                MethodNamed(candidates, "ValidPub")
+            )
+                .Succeeded
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "OpenProt"),
+                candidates,
+                MethodNamed(candidates, "ValidProt")
+            )
+                .Succeeded
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "OpenInt"),
+                candidates,
+                MethodNamed(candidates, "ValidInt"),
+                canAccessBaseInternals: true
+            )
+                .Succeeded
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "GenMethod"),
+                candidates,
+                MethodNamed(candidates, "ValidGen")
+            )
+                .Succeeded
+        )
+
+        // Non-virtual rejected.
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.TargetNotVirtual,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "NonVirtual"),
+                candidates,
+                MethodNamed(candidates, "ValidPub")
+            )
+                .FailureKind
+        )
+
+        // Sealed (Final) rejected.
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.TargetSealed,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                sealedMid,
+                MethodNamed(sealedMid, "OpenPub"),
+                candidates,
+                MethodNamed(candidates, "ValidPub")
+            )
+                .FailureKind
+        )
+
+        // Accessibility mismatch (protected vs public, internal without IVT).
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.AccessibilityMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "OpenPub"),
+                candidates,
+                MethodNamed(candidates, "WrongAccess")
+            )
+                .FailureKind
+        )
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.AccessibilityMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "OpenInt"),
+                candidates,
+                MethodNamed(candidates, "ValidInt"),
+                canAccessBaseInternals: false
+            )
+                .FailureKind
+        )
+
+        // Substituted parameter type mismatch (int vs Base<string>'s string).
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.SignatureMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "OpenPub"),
+                candidates,
+                MethodNamed(candidates, "WrongParamType")
+            )
+                .FailureKind
+        )
+
+        // Covariant reference return allowed when enabled, rejected when disabled; value type return always rejected.
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "Make"),
+                candidates,
+                MethodNamed(candidates, "ValidCovariant"),
+                allowCovariantReturn: true
+            )
+                .Succeeded
+        )
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ReturnTypeMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "Make"),
+                candidates,
+                MethodNamed(candidates, "ValidCovariant"),
+                allowCovariantReturn: false
+            )
+                .FailureKind
+        )
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ReturnTypeMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "MakeObj"),
+                candidates,
+                MethodNamed(candidates, "InvalidValueCovariant"),
+                allowCovariantReturn: true
+            )
+                .FailureKind
+        )
+
+        // RefKind mismatch on parameter (out vs ref) and on return (ref readonly vs ref).
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ParameterRefKindMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "RefTake"),
+                candidates,
+                MethodNamed(candidates, "WrongRefKind")
+            )
+                .FailureKind
+        )
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ReturnRefKindMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "RefReturn"),
+                candidates,
+                MethodNamed(candidates, "WrongReturnRefKind")
+            )
+                .FailureKind
+        )
+
+        // Generic arity mismatch and stricter generic constraint mismatch.
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.GenericArityMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "GenMethod"),
+                candidates,
+                MethodNamed(candidates, "WrongArity")
+            )
+                .FailureKind
+        )
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseStr,
+                MethodNamed(baseDef, "GenMethod"),
+                candidates,
+                MethodNamed(candidates, "StricterGen")
+            )
+                .FailureKind
+        )
+    }
+
+    @Fact
+    func Q29_VerifyInterfaceAndConcreteCompleteness_ReportsMissingSlotsAndDefaultImplementations() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144Q29Complete {",
+                    "    public interface IWork {",
+                    "        void StepA();",
+                    "        string StepB() => \"dim\";",
+                    "    }",
+                    "    public abstract class PartialImpl : IWork {",
+                    "        public abstract void StepA();",
+                    "        public abstract int Extra();",
+                    "    }",
+                    "    public class FullImpl : PartialImpl {",
+                    "        public override void StepA() { }",
+                    "        public override int Extra() => 1;",
+                    "    }",
+                    "    public class NonPublicCandidate {",
+                    "        internal virtual void StepA() { }",
+                    "        public virtual void StepA(int wrong) { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Q29Complete5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("Q29Complete5144")!!
+
+        let iWork = TypeOf(module, "N5144Q29Complete.IWork")
+        let partialImpl = TypeOf(module, "N5144Q29Complete.PartialImpl")
+        let fullImpl = TypeOf(module, "N5144Q29Complete.FullImpl")
+        let badCand = TypeOf(module, "N5144Q29Complete.NonPublicCandidate")
+
+        let partialCheck = MetadataOverrideSlots.VerifyConcreteTypeCompleteness(set, partialImpl)
+        Assert.False(partialCheck.IsComplete)
+        Assert.Equal(2, partialCheck.UnimplementedAbstractSlots.Length)
+        Assert.False(partialCheck.InterfaceCompleteness.IsComplete)
+        Assert.Single(partialCheck.InterfaceCompleteness.UnimplementedMembers)
+        Assert.Equal("StepA", partialCheck.InterfaceCompleteness.UnimplementedMembers[0].Method.Name)
+        Assert.Single(partialCheck.InterfaceCompleteness.DefaultImplementedMembers)
+        Assert.Equal("StepB", partialCheck.InterfaceCompleteness.DefaultImplementedMembers[0].Method.Name)
+
+        let fullCheck = MetadataOverrideSlots.VerifyConcreteTypeCompleteness(set, fullImpl)
+        Assert.True(fullCheck.IsComplete)
+        Assert.Empty(fullCheck.UnimplementedAbstractSlots)
+        Assert.Empty(fullCheck.InterfaceCompleteness.UnimplementedMembers)
+        Assert.Single(fullCheck.InterfaceCompleteness.DefaultImplementedMembers)
+
+        // Slot-level interface verification catches non-public implicit candidate and signature mismatch.
+        let iStepA = MethodNamed(iWork, "StepA")
+        let internalStepA = badCand.Methods.Single(
+            (m MetadataMethodSymbol) -> m.Name == "StepA" && m.Signature.Parameters.IsEmpty
+        )
+        let wrongSigStepA = badCand.Methods.Single(
+            (m MetadataMethodSymbol) -> m.Name == "StepA" && m.Signature.Parameters.Length == 1
+        )
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.AccessibilityMismatch,
+            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
+                set,
+                iWork,
+                iStepA,
+                badCand,
+                internalStepA,
+                isExplicit: false
+            )
+                .FailureKind
+        )
+        Assert.True(
+            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
+                set,
+                iWork,
+                iStepA,
+                badCand,
+                internalStepA,
+                isExplicit: true
+            )
+                .Succeeded
+        )
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.SignatureMismatch,
+            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
+                set,
+                iWork,
+                iStepA,
+                badCand,
+                wrongSigStepA,
+                isExplicit: false
+            )
+                .FailureKind
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Q23: Enumerable & AsyncEnumerable (BCL constructed generics + duck-typed patterns)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q23_EnumerableAndAsyncEnumerable_ResolvesBclConstructedGenericsAndDuckTypedPatternTypes() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.Collections;",
+                    "using System.Collections.Generic;",
+                    "using System.Threading;",
+                    "using System.Threading.Tasks;",
+                    "namespace N5144Q23Enum {",
+                    "    public struct DuckEnumerator<T> {",
+                    "        public T Current;",
+                    "        public bool MoveNext() => false;",
+                    "    }",
+                    "    public class DuckEnumerable<T> {",
+                    "        public DuckEnumerator<T> GetEnumerator() => default;",
+                    "    }",
+                    "    public class ExplicitOnlyEnumerable : IEnumerable<string> {",
+                    "        IEnumerator<string> IEnumerable<string>.GetEnumerator() => throw null!;",
+                    "        IEnumerator IEnumerable.GetEnumerator() => throw null!;",
+                    "    }",
+                    "    public class NotEnumerable { }",
+                    "    public struct DuckAsyncEnumerator<T> {",
+                    "        public T Current => default!;",
+                    "        public ValueTask<bool> MoveNextAsync() => default;",
+                    "        public ValueTask DisposeAsync() => default;",
+                    "    }",
+                    "    public class DuckAsyncEnumerableZeroArg<T> {",
+                    "        public DuckAsyncEnumerator<T> GetAsyncEnumerator() => default;",
+                    "    }",
+                    "    public class DuckAsyncEnumerableToken<T> {",
+                    "        public DuckAsyncEnumerator<T> GetAsyncEnumerator(CancellationToken ct = default) => default;",
+                    "    }",
+                    "    public struct BadAsyncEnumerator {",
+                    "        public int Current => 0;",
+                    "        public int MoveNextAsync() => 0;",
+                    "    }",
+                    "    public class BadAsyncEnumerable {",
+                    "        public BadAsyncEnumerator GetAsyncEnumerator() => default;",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Q23Enum5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let module = set.FindModule("Q23Enum5144")!!
+
+        // BCL List<int>, Dictionary<string, int>, Span<int>.
+        let listInt = set.GetConstructed(
+            TypeOf(coreLib, "System.Collections.Generic.List`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        Assert.True(MetadataPatternShapes.TryResolveEnumerableShape(set, listInt, out var listShape))
+        Assert.False(listShape.IsInterfaceFallback)
+        Assert.Same(TypeSymbol.Int32, listShape.ElementType)
+        Assert.NotNull(listShape.CurrentProperty)
+        Assert.NotNull(listShape.DisposeMethod)
+
+        let dictStrInt = set.GetConstructed(
+            TypeOf(coreLib, "System.Collections.Generic.Dictionary`2"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32)
+        )
+        Assert.True(MetadataPatternShapes.TryResolveEnumerableShape(set, dictStrInt, out var dictShape))
+        Assert.Equal(
+            "System.Private.CoreLib!System.Collections.Generic.KeyValuePair`2<System.String,System.Int32>",
+            MetadataTypeKeys.Of(dictShape.ElementType)
+        )
+
+        let spanInt = set.GetConstructed(
+            TypeOf(coreLib, "System.Span`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        Assert.True(MetadataPatternShapes.TryResolveEnumerableShape(set, spanInt, out var spanShape))
+        // Span<int>.Enumerator.Current returns `ref int`; ElementType auto-dereferences ByRef to int32!
+        Assert.Same(TypeSymbol.Int32, spanShape.ElementType)
+        Assert.Null(spanShape.DisposeMethod)
+
+        // Custom pattern-only enumerable with field `Current` (no IEnumerable interface!).
+        let duckEnumStr = set.GetConstructed(
+            TypeOf(module, "N5144Q23Enum.DuckEnumerable`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+        )
+        Assert.True(MetadataPatternShapes.TryResolveEnumerableShape(set, duckEnumStr, out var duckShape))
+        Assert.False(duckShape.IsInterfaceFallback)
+        Assert.Null(duckShape.CurrentProperty)
+        Assert.NotNull(duckShape.CurrentField)
+        Assert.Same(TypeSymbol.String, duckShape.ElementType)
+
+        // Interface-only enumerable falls back to IEnumerable<string>.
+        let explicitOnly = TypeOf(module, "N5144Q23Enum.ExplicitOnlyEnumerable")
+        Assert.True(MetadataPatternShapes.TryResolveEnumerableShape(set, explicitOnly, out var explicitShape))
+        Assert.True(explicitShape.IsInterfaceFallback)
+        Assert.Same(TypeSymbol.String, explicitShape.ElementType)
+
+        // Non-enumerable rejected.
+        Assert.False(
+            MetadataPatternShapes.TryResolveEnumerableShape(set, TypeOf(module, "N5144Q23Enum.NotEnumerable"), out _)
+        )
+
+        // BCL IAsyncEnumerable<int>.
+        let iAsyncEnumInt = set.GetConstructed(
+            TypeOf(coreLib, "System.Collections.Generic.IAsyncEnumerable`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        Assert.True(MetadataPatternShapes.TryResolveAsyncEnumerableShape(set, iAsyncEnumInt, out var bclAsyncShape))
+        Assert.NotNull(bclAsyncShape.AsyncEnumerableInterface)
+        Assert.Same(TypeSymbol.Int32, bclAsyncShape.ElementType)
+        Assert.NotNull(bclAsyncShape.DisposeAsyncMethod)
+
+        // Duck-typed 0-arg and 1-arg (CancellationToken) pattern async enumerables.
+        let duckAsync0 = set.GetConstructed(
+            TypeOf(module, "N5144Q23Enum.DuckAsyncEnumerableZeroArg`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+        )
+        Assert.True(MetadataPatternShapes.TryResolveAsyncEnumerableShape(set, duckAsync0, out var async0Shape))
+        Assert.Null(async0Shape.AsyncEnumerableInterface)
+        Assert.Same(TypeSymbol.String, async0Shape.ElementType)
+        Assert.NotNull(async0Shape.DisposeAsyncMethod)
+
+        let duckAsync1 = set.GetConstructed(
+            TypeOf(module, "N5144Q23Enum.DuckAsyncEnumerableToken`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64)
+        )
+        Assert.True(MetadataPatternShapes.TryResolveAsyncEnumerableShape(set, duckAsync1, out var async1Shape))
+        Assert.Same(TypeSymbol.Int64, async1Shape.ElementType)
+
+        // Non-awaitable MoveNextAsync() rejected.
+        Assert.False(
+            MetadataPatternShapes.TryResolveAsyncEnumerableShape(
+                set,
+                TypeOf(module, "N5144Q23Enum.BadAsyncEnumerable"),
+                out _
+            )
+        )
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    // -------------------------------------------------------------------------
+    // Q23: Awaitable / Awaiter & AsyncMethodBuilder (BCL + custom task-likes + fail-closed blob)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q23_AwaitableAndAsyncMethodBuilder_ResolvesBclCustomTaskLikesAndFailsClosedOnMalformedBlob() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.Runtime.CompilerServices;",
+                    "namespace N5144Q23Async {",
+                    "    public struct NotifyOnlyAwaiter : INotifyCompletion {",
+                    "        public bool IsCompleted => true;",
+                    "        public void OnCompleted(Action continuation) { }",
+                    "        public string GetResult() => \"done\";",
+                    "    }",
+                    "    public class NotifyOnlyAwaitable {",
+                    "        public NotifyOnlyAwaiter GetAwaiter() => default;",
+                    "    }",
+                    "    public struct MissingNotifyAwaiter {",
+                    "        public bool IsCompleted => true;",
+                    "        public int GetResult() => 0;",
+                    "    }",
+                    "    public class NotAwaitable {",
+                    "        public MissingNotifyAwaiter GetAwaiter() => default;",
+                    "    }",
+                    "    public struct CustomBuilder<T> {",
+                    "        public static CustomBuilder<T> Create() => default;",
+                    "        public CustomTask<T> Task => default;",
+                    "        public void Start<TSM>(ref TSM sm) where TSM : IAsyncStateMachine { }",
+                    "        public void SetStateMachine(IAsyncStateMachine sm) { }",
+                    "        public void SetResult(T value) { }",
+                    "        public void SetException(Exception ex) { }",
+                    "        public void AwaitOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : INotifyCompletion where TSM : IAsyncStateMachine { }",
+                    "        public void AwaitUnsafeOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : ICriticalNotifyCompletion where TSM : IAsyncStateMachine { }",
+                    "    }",
+                    "    [AsyncMethodBuilder(typeof(CustomBuilder<>))]",
+                    "    public struct CustomTask<T> {",
+                    "        public NotifyOnlyAwaiter GetAwaiter() => default;",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Q23Async5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let module = set.FindModule("Q23Async5144")!!
+
+        // Awaitable: Task, Task<string>, ValueTask<int>, custom INotifyCompletion-only, and invalid awaiter.
+        let taskSym = TypeOf(coreLib, "System.Threading.Tasks.Task")
+        let taskStr = set.GetConstructed(
+            TypeOf(coreLib, "System.Threading.Tasks.Task`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+        )
+        let valueTaskInt = set.GetConstructed(
+            TypeOf(coreLib, "System.Threading.Tasks.ValueTask`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        let iAsyncEnumInt = set.GetConstructed(
+            TypeOf(coreLib, "System.Collections.Generic.IAsyncEnumerable`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+
+        Assert.True(MetadataPatternShapes.TryResolveAwaitableShape(set, taskSym, out var taskAwait))
+        Assert.Same(TypeSymbol.Void, taskAwait.ResultType)
+        Assert.True(taskAwait.ImplementsCriticalNotifyCompletion)
+
+        Assert.True(MetadataPatternShapes.TryResolveAwaitableShape(set, taskStr, out var taskStrAwait))
+        Assert.Same(TypeSymbol.String, taskStrAwait.ResultType)
+        Assert.True(taskStrAwait.ImplementsCriticalNotifyCompletion)
+
+        Assert.True(MetadataPatternShapes.TryResolveAwaitableShape(set, valueTaskInt, out var vtAwait))
+        Assert.Same(TypeSymbol.Int32, vtAwait.ResultType)
+        Assert.True(vtAwait.ImplementsCriticalNotifyCompletion)
+
+        let notifyOnly = TypeOf(module, "N5144Q23Async.NotifyOnlyAwaitable")
+        Assert.True(MetadataPatternShapes.TryResolveAwaitableShape(set, notifyOnly, out var notifyOnlyAwait))
+        Assert.Same(TypeSymbol.String, notifyOnlyAwait.ResultType)
+        Assert.False(notifyOnlyAwait.ImplementsCriticalNotifyCompletion)
+
+        Assert.False(
+            MetadataPatternShapes.TryResolveAwaitableShape(set, TypeOf(module, "N5144Q23Async.NotAwaitable"), out _)
+        )
+
+        // AsyncMethodBuilder: void, Task, Task<string>, ValueTask<int> (via [AsyncMethodBuilder]), IAsyncEnumerable<int>, CustomTask<int>.
+        Assert.True(MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, TypeSymbol.Void, out var voidBuilder))
+        Assert.Equal(AsyncMethodBuilderKind.Void, voidBuilder.Kind)
+        Assert.True(voidBuilder.IsValid)
+
+        Assert.True(MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, taskSym, out var taskBuilder))
+        Assert.Equal(AsyncMethodBuilderKind.Task, taskBuilder.Kind)
+        Assert.True(taskBuilder.IsValid)
+
+        Assert.True(MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, taskStr, out var taskStrBuilder))
+        Assert.Equal(AsyncMethodBuilderKind.GenericTask, taskStrBuilder.Kind)
+        Assert.Same(TypeSymbol.String, taskStrBuilder.ResultType)
+        Assert.True(taskStrBuilder.IsValid)
+
+        Assert.True(MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, valueTaskInt, out var vtBuilder))
+        Assert.Equal(AsyncMethodBuilderKind.Custom, vtBuilder.Kind)
+        Assert.Same(TypeSymbol.Int32, vtBuilder.ResultType)
+        Assert.Contains("AsyncValueTaskMethodBuilder`1", MetadataTypeKeys.Of(vtBuilder.BuilderType))
+        Assert.True(vtBuilder.IsValid)
+
+        Assert.True(MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, iAsyncEnumInt, out var iterBuilder))
+        Assert.Equal(AsyncMethodBuilderKind.AsyncIterator, iterBuilder.Kind)
+        Assert.Same(TypeSymbol.Int32, iterBuilder.ResultType)
+        Assert.True(iterBuilder.IsValid)
+
+        let customTaskInt = set.GetConstructed(
+            TypeOf(module, "N5144Q23Async.CustomTask`1"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        Assert.True(MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, customTaskInt, out var customBuilder))
+        Assert.Equal(AsyncMethodBuilderKind.Custom, customBuilder.Kind)
+        Assert.Same(TypeSymbol.Int32, customBuilder.ResultType)
+        Assert.Equal(
+            "Q23Async5144!N5144Q23Async.CustomBuilder`1<System.Int32>",
+            MetadataTypeKeys.Of(customBuilder.BuilderType)
+        )
+        Assert.True(customBuilder.IsValid)
+        Assert.NotNull(customBuilder.CreateMethod)
+        Assert.NotNull(customBuilder.TaskProperty)
+        Assert.NotNull(customBuilder.StartMethod)
+        Assert.NotNull(customBuilder.SetStateMachineMethod)
+        Assert.NotNull(customBuilder.SetResultMethod)
+        Assert.NotNull(customBuilder.SetExceptionMethod)
+        Assert.NotNull(customBuilder.AwaitOnCompletedMethod)
+        Assert.NotNull(customBuilder.AwaitUnsafeOnCompletedMethod)
+
+        // Malformed [AsyncMethodBuilder] attribute blob in synthetic PE fails closed with BadImageFormatException.
+        let malformedPath = WriteImage(BuildMalformedAsyncBuilderAttributeImage(), "MalformedAsyncBuilder5144.dll")
+        using let badResolver = HandleResolver([]string{malformedPath})
+        let badSet = badResolver.ImageSet!!
+        let badMod = badSet.FindModule("MalformedAsyncBuilder5144")!!
+        let badTask = TypeOf(badMod, "N5144Bad.BrokenTask")
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = MetadataPatternShapes.TryReadAsyncMethodBuilderAttribute(badSet, badMod, badTask.Handle, out _)
+            }
+        )
+
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    // -------------------------------------------------------------------------
+    // Q23: InterpolatedStringHandler, Disposable, AsyncDisposable, Deconstruct
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q23_InterpolatedStringHandler_Disposable_AsyncDisposable_AndDeconstruct() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.Runtime.CompilerServices;",
+                    "using System.Threading.Tasks;",
+                    "namespace N5144Q23Other {",
+                    "    [InterpolatedStringHandler]",
+                    "    public ref struct LogHandler {",
+                    "        public LogHandler(int literalLength, int formattedCount) { }",
+                    "        public LogHandler(int literalLength, int formattedCount, bool enabled, out bool shouldAppend) { shouldAppend = enabled; }",
+                    "        public void AppendLiteral(string s) { }",
+                    "        public void AppendFormatted<T>(T value) { }",
+                    "        public void AppendFormatted<T>(T value, int alignment, string? format) { }",
+                    "    }",
+                    "    public class Logger {",
+                    "        public void SingleArg(bool flag, [InterpolatedStringHandlerArgument(\"flag\")] ref LogHandler h) { }",
+                    "        public void MultiArg(int a, string b, [InterpolatedStringHandlerArgument(\"\", \"a\", \"b\")] LogHandler h) { }",
+                    "    }",
+                    "    public ref struct RefDisposable {",
+                    "        public void Dispose() { }",
+                    "        public ValueTask DisposeAsync() => default;",
+                    "    }",
+                    "    public ref struct BadAsyncDisposable {",
+                    "        public void DisposeAsync() { }",
+                    "    }",
+                    "    public class IfaceAsyncDisposable : IAsyncDisposable {",
+                    "        public ValueTask DisposeAsync() => default;",
+                    "    }",
+                    "    public class Pair<T1, T2> {",
+                    "        public void Deconstruct(out T1 first, out T2 second) { first = default!; second = default!; }",
+                    "        public void Deconstruct(out T1 first, out T2 second, out int tag) { first = default!; second = default!; tag = 0; }",
+                    "        public void Deconstruct(T1 notOut, out T2 second) { second = default!; }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Q23Other5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let module = set.FindModule("Q23Other5144")!!
+
+        // BCL DefaultInterpolatedStringHandler.
+        let defaultHandler = TypeOf(coreLib, "System.Runtime.CompilerServices.DefaultInterpolatedStringHandler")
+        Assert.True(MetadataPatternShapes.IsInterpolatedStringHandlerType(set, defaultHandler))
+        Assert.True(
+            MetadataPatternShapes.TryResolveInterpolatedStringHandlerShape(set, defaultHandler, out var defaultShape)
+        )
+        Assert.True(defaultShape.IsValid)
+        Assert.NotEmpty(defaultShape.Constructors)
+        Assert.NotEmpty(defaultShape.AppendLiteralMethods)
+        Assert.NotEmpty(defaultShape.AppendFormattedMethods)
+
+        // Custom handler + by-ref peeling + [InterpolatedStringHandlerArgument] both overloads.
+        let logHandler = TypeOf(module, "N5144Q23Other.LogHandler")
+        Assert.True(MetadataPatternShapes.IsInterpolatedStringHandlerType(set, ByRefTypeSymbol.Get(logHandler)))
+        Assert.False(MetadataPatternShapes.IsInterpolatedStringHandlerType(set, TypeSymbol.String))
+        Assert.True(
+            MetadataPatternShapes.TryResolveInterpolatedStringHandlerShape(
+                set,
+                ByRefTypeSymbol.Get(logHandler),
+                out var logShape
+            )
+        )
+        Assert.True(logShape.IsValid)
+        Assert.Equal(2, logShape.Constructors.Length)
+        Assert.Single(logShape.AppendLiteralMethods)
+        Assert.Equal(2, logShape.AppendFormattedMethods.Length)
+
+        let logger = TypeOf(module, "N5144Q23Other.Logger")
+        let singleParam = MethodNamed(logger, "SingleArg").Signature.Parameters[1]
+        let multiParam = MethodNamed(logger, "MultiArg").Signature.Parameters[2]
+        let singleArgs = MetadataPatternShapes.ReadInterpolatedStringHandlerArguments(module, singleParam.Handle)
+        Assert.Equal([]string? {"flag"}, singleArgs.ToArray())
+        let multiArgs = MetadataPatternShapes.ReadInterpolatedStringHandlerArguments(module, multiParam.Handle)
+        Assert.Equal([]string? {"", "a", "b"}, multiArgs.ToArray())
+
+        // Disposable & AsyncDisposable (interface vs ref-struct pattern).
+        let stringReader = TypeOf(coreLib, "System.IO.StringReader")
+        Assert.True(MetadataPatternShapes.TryResolveDisposableShape(set, stringReader, out var srDisp))
+        Assert.False(srDisp.IsPatternBased)
+        Assert.False(srDisp.IsAsync)
+
+        let refDisp = TypeOf(module, "N5144Q23Other.RefDisposable")
+        Assert.True(MetadataPatternShapes.TryResolveDisposableShape(set, refDisp, out var patDisp))
+        Assert.True(patDisp.IsPatternBased)
+        Assert.True(MetadataPatternShapes.TryResolveAsyncDisposableShape(set, refDisp, out var patAsyncDisp))
+        Assert.True(patAsyncDisp.IsPatternBased)
+        Assert.True(patAsyncDisp.IsAsync)
+
+        let ifaceAsyncDisp = TypeOf(module, "N5144Q23Other.IfaceAsyncDisposable")
+        Assert.True(MetadataPatternShapes.TryResolveAsyncDisposableShape(set, ifaceAsyncDisp, out var ifaceAsyncShape))
+        Assert.False(ifaceAsyncShape.IsPatternBased)
+
+        // Wrong return type on DisposeAsync() is rejected.
+        Assert.False(
+            MetadataPatternShapes.TryResolveAsyncDisposableShape(
+                set,
+                TypeOf(module, "N5144Q23Other.BadAsyncDisposable"),
+                out _
+            )
+        )
+        Assert.False(MetadataPatternShapes.TryResolveDisposableShape(set, TypeSymbol.Int32, out _))
+
+        // Deconstruct (BCL KeyValuePair<string, int> + custom multi-arity Pair<string, int>).
+        let kvpStrInt = set.GetConstructed(
+            TypeOf(coreLib, "System.Collections.Generic.KeyValuePair`2"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32)
+        )
+        let kvpDeconstruct = MetadataPatternShapes.ResolveDeconstructMethods(set, kvpStrInt, expectedArity: 2)
+        Assert.Single(kvpDeconstruct)
+        let kvpSig = kvpDeconstruct[0].GetSubstitutedSignature(set)
+        Assert.Equal(2, kvpSig.Parameters.Length)
+        Assert.Equal("System.String&", MetadataTypeKeys.Of(kvpSig.Parameters[0].Type))
+        Assert.Equal("System.Int32&", MetadataTypeKeys.Of(kvpSig.Parameters[1].Type))
+
+        let pairStrInt = set.GetConstructed(
+            TypeOf(module, "N5144Q23Other.Pair`2"),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32)
+        )
+        // Filters out the non-`out` overload, keeping both arity-2 and arity-3 valid Deconstruct methods.
+        Assert.Equal(2, MetadataPatternShapes.ResolveDeconstructMethods(set, pairStrInt).Length)
+        Assert.Single(MetadataPatternShapes.ResolveDeconstructMethods(set, pairStrInt, expectedArity: 3))
+
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers & Synthetic PE builders
+    // -------------------------------------------------------------------------
+
+    shared {
+        private func HandleResolver(paths[]string) ReferenceResolver {
+            using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+            return ReferenceResolver.WithReferences(paths)
+        }
+
+        private func TypeOf(module MetadataModule, fullName string) MetadataTypeSymbol {
+            Assert.True(module.TryGetDefinition(fullName, out var handle), "Missing type ${fullName}")
+            return module.GetTypeSymbol(handle)
+        }
+
+        private func MethodNamed(type MetadataTypeSymbol, name string) MetadataMethodSymbol -> type.Methods.Single(
+            (m MetadataMethodSymbol) -> m.Name == name
+        )
+
+        private func IndexOfMethod(methods ImmutableArray[MetadataMethodSymbol], name string) int32 {
+            for var i = 0; i < methods.Length; i++ {
+                if methods[i].Name == name {
+                    return i
+                }
+            }
+            return -1
+        }
+
+        private func FindMatchingHandleSlotIndex(
+            methods ImmutableArray[MetadataMethodSymbol],
+            runtimeMethod MethodInfo
+        ) int32 {
+            let rtParams = runtimeMethod.GetParameters()
+            for var i = 0; i < methods.Length; i++ {
+                if methods[i].Name == runtimeMethod.Name && methods[i].Signature.Parameters.Length == rtParams.Length {
+                    return i
+                }
+            }
+            return -1
+        }
+
+        private func WriteImage(image[]uint8, fileName string) string {
+            let directory = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+            Directory.CreateDirectory(directory)
+            let path = Path.Combine(directory, fileName)
+            File.WriteAllBytes(path, image)
+            return path
+        }
+
+        /// Builds a synthetic PE containing:
+        /// 1. `IRenamed.Ping()` + `RenamedImpl` with `MethodImpl(CustomBody -> IRenamed.Ping)`
+        /// 2. `PrivBase` (`private virtual Secret()`) + `PrivDerived` (reuse-slot `Secret()`)
+        /// 3. `DelRoot.A()` (abstract) <- `DelMid.B()` (abstract newslot + `MethodImpl(B -> A)`) <- `DelLeaf.B()` (override)
+        /// 4. `CollideBase<T>` (`virtual M(T)` at lower row, `virtual M(int)` at higher row) + `CollideDerived : CollideBase<int>` (reuse-slot `M(int)`)
+        private func BuildSyntheticMethodImplImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("SyntheticQ11Slots5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("SyntheticQ11Slots5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+
+            // Signature blobs.
+            let voidNoArgSig = EncodeInstanceMethodSig(
+                metadata,
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> { }
+            )
+            let intParamSig = EncodeInstanceMethodSig(
+                metadata,
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Int32()
+            )
+            let var0ParamSig = EncodeInstanceMethodSig(
+                metadata,
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().GenericTypeParameter(0)
+            )
+
+            var nextMethodRow = 1
+
+            // <Module>
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+
+            // 1. IRenamed { virtual abstract void Ping(); }
+            let iRenamed = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144Syn"),
+                metadata.GetOrAddString("IRenamed"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let iPing = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot |
+                MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("Ping"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+
+            // RenamedImpl : IRenamed { public virtual void Ping() {} private virtual final void CustomBody() {} MethodImpl(CustomBody -> IRenamed.Ping) }
+            let renamedImpl = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Syn"),
+                metadata.GetOrAddString("RenamedImpl"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            metadata.AddInterfaceImplementation(renamedImpl, iRenamed)
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("Ping"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+            let customBody = metadata.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot |
+                MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("CustomBody"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+            metadata.AddMethodImplementation(renamedImpl, customBody, iPing)
+
+            // 2. PrivBase { private virtual newslot void Secret() } + PrivDerived : PrivBase { private virtual void Secret() }
+            let privBase = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Syn"),
+                metadata.GetOrAddString("PrivBase"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.NewSlot |
+                MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("Secret"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+
+            let _ = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Syn"),
+                metadata.GetOrAddString("PrivDerived"),
+                privBase,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Private | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("Secret"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+
+            // 3. DelRoot (abstract A) <- DelMid (abstract newslot B + MethodImpl B->A) <- DelLeaf (override B)
+            let delRoot = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144Syn"),
+                metadata.GetOrAddString("DelRoot"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let delRootA = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot |
+                MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("A"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+
+            let delMid = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144Syn"),
+                metadata.GetOrAddString("DelMid"),
+                delRoot,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let delMidB = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.Abstract | MethodAttributes.NewSlot |
+                MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("B"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+            metadata.AddMethodImplementation(delMid, delMidB, delRootA)
+
+            let _ = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Syn"),
+                metadata.GetOrAddString("DelLeaf"),
+                delMid,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("B"),
+                voidNoArgSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+
+            // 4. CollideBase<T> { virtual M(T); virtual M(int); } + CollideDerived : CollideBase<int> { override M(int); }
+            let collideBase = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Syn"),
+                metadata.GetOrAddString("CollideBase`1"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let _ = metadata.AddGenericParameter(
+                collideBase,
+                GenericParameterAttributes.None,
+                metadata.GetOrAddString("T"),
+                0
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("M"),
+                var0ParamSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("M"),
+                intParamSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            nextMethodRow++
+
+            let baseIntBlob = BlobBuilder()
+            let specEncoder = BlobEncoder(baseIntBlob).TypeSpecificationSignature()
+            let instEncoder = specEncoder.GenericInstantiation(collideBase, 1, isValueType: false)
+            instEncoder.AddArgument().Int32()
+            let collideBaseIntSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(baseIntBlob))
+
+            let _ = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Syn"),
+                metadata.GetOrAddString("CollideDerived"),
+                collideBaseIntSpec,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(nextMethodRow)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("M"),
+                intParamSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func BuildMalformedAsyncBuilderAttributeImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("MalformedAsyncBuilder5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("MalformedAsyncBuilder5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let typeRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Type")
+            )
+            let attrRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System.Runtime.CompilerServices"),
+                metadata.GetOrAddString("AsyncMethodBuilderAttribute")
+            )
+            let attrCtorSig = EncodeInstanceMethodSig(
+                metadata,
+                1,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> p.AddParameter().Type().Type(typeRef, isValueType: false)
+            )
+            let attrCtor = metadata.AddMemberReference(attrRef, metadata.GetOrAddString(".ctor"), attrCtorSig)
+
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let brokenTask = metadata.AddTypeDefinition(
+                TypeAttributes.Public,
+                metadata.GetOrAddString("N5144Bad"),
+                metadata.GetOrAddString("BrokenTask"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            // Bad prolog (0x0002 instead of 0x0001).
+            metadata.AddCustomAttribute(brokenTask, attrCtor, metadata.GetOrAddBlob([]uint8{0x02, 0x00, 0x01, 0x41}))
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func EncodeInstanceMethodSig(
+            metadata MetadataBuilder,
+            parameterCount int32,
+            encodeReturn(ReturnTypeEncoder) -> void,
+            encodeParams(ParametersEncoder) -> void
+        ) BlobHandle {
+            let blob = BlobBuilder()
+            let encoder = BlobEncoder(blob).MethodSignature(isInstanceMethod: true)
+            encoder.Parameters(parameterCount, encodeReturn, encodeParams)
+            return metadata.GetOrAddBlob(blob)
+        }
+    }
+}
