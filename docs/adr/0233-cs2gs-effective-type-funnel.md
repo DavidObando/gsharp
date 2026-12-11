@@ -36,7 +36,7 @@ This is the exact translator-side analogue of the defect class [ADR-0193](0193-n
 - **#6053 (`ComputeSharedCaptureCellElementType`, `CSharpToGSharpTranslator.Constructors.gs:4518-4558`).** To emit the element type `T` of a lifted `StrongBox[T]` capture cell, one 41-line method manually stitches together seven separate projection mechanisms: `EmittedParameterTypes` (with a fallback re-running `PromoteIfUsedAsNullable` and `PromoteDelegateParameterInvokedWithNull` while skipping `params`), `GetEnumerateOnlyNullableElementArrayTargetType`, `PatternBindingStorageType`, `EmittedLocalStorageAcceptsNil`, four disjunctive nullability predicates (`ShouldPromoteToNullableReference`, `LocalInitializerMakesStorageNullable`, `ObliviousFlowLocalHasNullableTopLevel`, `InferredLocalDeclarationIsNullable`), `PromoteObliviousContainerStorage`, and `PromoteStoredValueContract` — while omitting `ManagedReferenceArrayProjectedLocalType` and `EmittedLocalGSharpNullability`.
 - **#6351 / #6352 (`LocalArrayRepairs.gs:540-550`).** To ask a single question — *"is this array argument's effective G# element type already nullable?"* — `CSharpToGSharpTranslator.LocalArrayRepairs.gs` stacks four independent queries in an `||` chain: `NullabilityImportAdapter.IsElementDeclaredNullable(sourceArray)`, `ArrayExpressionHasNullableElement(argument.Expression)`, `ObliviousValuePositions(argument.Expression)?.Nullable.Contains("0")`, and `NullabilityImportAdapter.IsElementDeclaredNullable(GetManagedReferenceArrayProjectedExpressionType(argument.Expression) as IArrayTypeSymbol)`.
 - **#6264 / PR #6265 (strict generic container inner nullability invariance).** Once `gsc` stopped erasing inner reference nullability in `Conversion.ClassifyCore`, pre-existing sites where `cs2gs` widened an inner initializer (`[,]object?{{nil}}`, `List[(string?, int32)]`) without widening its enclosing container or variable (`[,]object`, `List[List[(string, int32)]]`) broke immediately because declaration sites and expression sites consulted different projection paths.
-- **#5962 (superlinear whole-translation allocations on long scalar aliases).** On 128/256/512-link alias chains (`var x0 = p; var x1 = x0; ...`), `GetManagedReferenceArrayProjectedExpressionType` (`CSharpToGSharpTranslator.Expressions.gs:2162-2200`) caches only positive `IArrayTypeSymbol` local projections in `ManagedReferenceArrayProjectedLocalType`; non-array `var` locals and negative (`nil`) results are not cached, causing repeated walks over initializer chains and expression subtrees across callers.
+- **#5962 (uncached expression/non-array-local projection results & whole-translation allocation budget).** Although `CSharpToGSharpTranslator.Expressions.gs:1940-1988, 2045-2080` already perform raw alias-path compression (`GetRawProjectedInitializerTerminal`) so direct alias-chain queries scale linearly (`tools/cs2gs/Cs2Gs.Tests/Issue5962ProjectionAliasTests.gs:193-250`), `GetManagedReferenceArrayProjectedExpressionType` (`CSharpToGSharpTranslator.Expressions.gs:2162-2200`) still caches only positive `IArrayTypeSymbol` local projections in `ManagedReferenceArrayProjectedLocalType` — leaving non-array `var` locals and negative (`nil`) expression results uncached across repeated consumer queries. Issue `#5962` separately tracks remaining superlinear whole-translation allocations on 128/256/512-link scalar alias chains without claiming a single root cause; adding completed-result memoization closes the missing projection cache and is benchmarked against `#5962` rather than asserted as its sole cause.
 
 ### Empirical census at `32448875d`
 
@@ -174,30 +174,36 @@ internal enum EffectiveTypeProjectionKind {
 }
 
 internal struct EffectiveType {
-    /// Roslyn's unprojected type (from GetTypeInfo / symbol declaration), or nil
-    /// for typeless expressions (e.g., bare `null`, lambdas without target, method groups).
+    /// Roslyn's unprojected natural type (from GetTypeInfo.Type / symbol declaration), or nil
+    /// for target-typed expressions (e.g., `[1, 2]`, `new()`, bare `null`, lambdas, method groups).
     prop RawRoslynType ITypeSymbol? { get; }
+
+    /// Unprojected Roslyn baseline for strict-delta comparison: RawRoslynType when non-nil,
+    /// otherwise Roslyn's unprojected converted target (GetTypeInfo.ConvertedType /
+    /// ICollectionExpressionOperation.Type) for target-typed expressions.
+    prop BaselineRoslynType ITypeSymbol? { get; }
 
     /// Effective Roslyn-domain type after all Roslyn-representable projections
     /// (managed-reference array element, declaration widening, container/local array
-    /// nullability, projected callable/query/pattern bindings). Equal to RawRoslynType
+    /// nullability, projected callable/query/pattern bindings). Equal to BaselineRoslynType
     /// when no Roslyn-domain projection applies.
     prop EffectiveRoslynType ITypeSymbol? { get; }
 
     /// Exact emitted G# type reference when already materialized or when a projection
     /// cannot be expressed as a Roslyn ITypeSymbol (e.g., ADR-0169 `SyntaxToken -> SyntaxToken?`,
     /// `params` array storage, `SharedCaptureCells` element type, or nested `ObliviousPositionSet`
-    /// paths on GTypeReference). Materialized lazily via `ResolveGSharpType(...)` without
-    /// triggering import tracking unless requested (#4556).
+    /// paths on GTypeReference). Materialized lazily via an inspection-only mapper without
+    /// mutating imports or anonymous-type registration state (#4556) until emission.
     prop EmittedGSharpType GTypeReference? { get; }
 
     /// Bitmask of every projection family that actually changed the type relative to
-    /// RawRoslynType. Guaranteed to be `None` when the effective type equals RawRoslynType.
+    /// BaselineRoslynType. Guaranteed to be `None` when the effective type equals BaselineRoslynType
+    /// with no G#-only structural delta.
     prop ProjectionKinds EffectiveTypeProjectionKind { get; }
 
     /// True if and only if at least one projection family changed the type relative to
-    /// RawRoslynType (structurally impossible to set on an unchanged `string?[]` or
-    /// unprojected collection expression).
+    /// BaselineRoslynType (structurally impossible to set on an unchanged `string?[]` or
+    /// unprojected `List<int> xs = [1, 2]` collection expression).
     prop WasProjected bool -> this.ProjectionKinds != EffectiveTypeProjectionKind.None
 
     /// Convenience queries so consumers do not re-derive common predicates.
@@ -208,11 +214,11 @@ internal struct EffectiveType {
 
 #### Structural fix for the false-claim contract flaw
 
-`EffectiveType` construction goes through a single factory `EffectiveType.Create(raw, effectiveRoslyn, emittedGSharp, candidateKinds)` that enforces the **strict delta invariant**:
+`EffectiveType` construction goes through a single factory `EffectiveType.Create(raw, baseline, effectiveRoslyn, emittedGSharp, candidateKinds)` (where `baseline = raw ?? rawConvertedType`) that enforces the **strict delta invariant** by normalizing Roslyn-domain and G#-only flags **independently** (so mixed-family candidates such as `DeclarationNullabilityWidening | SharedCaptureCell` cannot leak stale flags):
 
-- If `candidateKinds` contains only Roslyn-domain flags (such as `ManagedReferenceArrayElement`, `DeclarationNullabilityWidening`, `LocalArrayRepair`, `ProjectedCallableSignature`), `EffectiveType.Create` compares `raw` and `effectiveRoslyn` using `SymbolEqualityComparer.IncludeNullability`. If they are equal, the Roslyn-domain flag is **stripped** (yielding `ProjectionKinds == None` and `WasProjected == false`).
-- For G#-only structural deltas (`AnalyzerApiRemapping`, `ParamsArrayStorage`, `SharedCaptureCell`, or nested `ObliviousContainerStorage` paths not representable on `raw`), the flag is retained only when `emittedGSharp` differs from the unprojected mapping of `raw`.
-- Consequently, `string?[]`, unprojected `[a, b]` collection expressions, unprojected anonymous-type members, and unprojected `string?[] M()` calls **cannot** set `WasProjected == true` — closing all five verified false-claim arms by construction.
+- **Roslyn-domain subset** (`ManagedReferenceArrayElement`, `DeclarationNullabilityWidening`, `LocalArrayRepair`, `ProjectedCallableSignature`): compare `baseline` and `effectiveRoslyn` using `SymbolEqualityComparer.IncludeNullability`. Whenever they are equal, strip every Roslyn-domain flag from `candidateKinds` — regardless of whether G#-only flags are also present.
+- **G#-only structural subset** (`AnalyzerApiRemapping`, `ParamsArrayStorage`, `SharedCaptureCell`, and G#-only nested `ObliviousContainerStorage` paths not representable on `baseline`): retain each G#-only flag only when `emittedGSharp` differs structurally from the unprojected inspection-only mapping of `baseline`; otherwise strip every G#-only flag.
+- Consequently, `string?[]`, unprojected target-typed `List<int> xs = [1, 2]` (where `raw == nil` and `baseline == List<int>`), unprojected anonymous-type members, unprojected `string?[] M()` calls, and mixed-family no-op compositions all produce `ProjectionKinds == None` and `WasProjected == false` — closing all five verified false-claim arms by construction.
 
 #### `EffectiveTypeResolver` entry points
 
@@ -242,7 +248,7 @@ internal struct EffectiveType {
 | Postfix null-forgiving `e!` | Takes `GetExpressionType(e)`, strips top-level declared nullability via `NullabilityImportAdapter.WithDeclaredNonNull` (and clears top-level `IsNullable` on `EmittedGSharpType` if materialized), and re-runs `EffectiveType.Create` against `e!`'s own raw Roslyn type so only projection deltas that actually remain (such as inner/element projections) stay in `ProjectionKinds` and `WasProjected`. If `e` was widened only from `T` to `T?`, `e!` restores `T` matching its raw Roslyn type and reports `WasProjected == false`. |
 | Identifier (`local`, `param`, `field`, `prop`, `rangeVar`, `patternVar`, `foreachVar`) | Delegates directly to `GetDeclarationType(symbol, DeclarationTypeView.Storage)` (plus implicit-`this` projected base-type substitution when `HasProjectedBaseType(enclosingType)`). Single source of truth: declaration emission and every read see the exact same `EffectiveType`. |
 | Array creation / implicit array / array-typed expression | Computes effective element type from initializer elements + `CSharpTypeMapper` element mapping + `ObliviousContainerFlow` + `LocalArrayRepairs` + managed-reference element promotion; sets `WasProjected` only when the resulting element/array differs from `raw`. |
-| Collection expression `[e1, ..e2]` | Resolves target via `GetConvertedType(collection)`, collects element `GetArgumentType` / spread element `EffectiveType`, projects target type parameters, and sets `WasProjected` only when the projected target differs from `raw` (`SymbolEqualityComparer.IncludeNullability`). |
+| Collection expression `[e1, ..e2]` | Resolves the unprojected converted-target baseline (`baseline = rawConvertedType`, e.g. `List<int>` for `List<int> xs = [1, 2]` where `RawRoslynType == nil`), collects element `GetArgumentType` / spread element `EffectiveType`, projects target type parameters, and runs `EffectiveType.Create(raw: nil, baseline, ...)` so `WasProjected` is `true` only when the projected target differs from `baseline` (`SymbolEqualityComparer.IncludeNullability`). |
 | Element access `a[i]` / conditional `a?[i]` | Reads `GetExpressionType(a)`. For `IArrayTypeSymbol`, returns the projected element type (lifted for `?[i]`); for named indexers, substitutes through the projected receiver type. |
 | Member access `r.M` / conditional `r?.M` | Reads `GetExpressionType(r)` (including anonymous-type shapes and ADR-0169 remapped members), resolves `M` on the projected receiver, substitutes containing type parameters, and lifts top-level nullability for `?.`. |
 | Invocation `r.M(args)` & object creation `new T(args)` | Resolves `GetProjectedCallable(call)`: covers `Enumerable`/`Queryable` generic return propagation, non-generic methods on projected receivers, source-declared array-returning methods (with strict delta check!), projected generic methods/constructors, and projected delegate invocations. |
@@ -258,7 +264,7 @@ internal struct EffectiveType {
 
 To prevent `#5962`-class superlinear re-walks and maintain deterministic compilation output:
 
-1. **Positive AND negative caching with view-aware keys.** `EffectiveTypeResolver` caches **every** completed `GetDeclarationType(symbol, view)` and `GetExpressionType(expr)` result — including `WasProjected == false` results. Declaration results are keyed by `(symbol, view)` (comparing `symbol` with `SymbolEqualityComparer.Default` and `DeclarationTypeView` by value, or using separate maps per view) so a `params` symbol queried under `Signature` (`...T`) and `Storage` (`[]T`) never aliases or becomes query-order dependent. Expression results are keyed by `ReferenceEqualityComparer.Instance` on syntax nodes. Within a stable overlay epoch, a chain of 512 scalar `var` aliases (`#5962`) visits each node **at most once** instead of re-walking the chain on every consumer query.
+1. **Positive AND negative caching with nullability- and view-aware keys.** `EffectiveTypeResolver` caches **every** completed `GetDeclarationType(symbol, view)` and `GetExpressionType(expr)` result — including `WasProjected == false` results. Declaration results are keyed by `(symbol, view)` comparing `symbol` with **`SymbolEqualityComparer.IncludeNullability`** (not `Default`, because constructed members such as `Box<string>.Value` and `Box<string?>.Value` differ only in type-argument nullability and must retain independent contracts, as pinned by `tools/cs2gs/Cs2Gs.Tests/Issue4726RefAliasNullabilityTests.gs:2349-2365`) and `DeclarationTypeView` by value (or using separate per-view maps) so a `params` symbol queried under `Signature` (`...T`) and `Storage` (`[]T`) never aliases or becomes query-order dependent. Expression results are keyed by `ReferenceEqualityComparer.Instance` on syntax nodes. Within a stable overlay epoch, repeated queries over the same expression or local resolve in $O(1)$ without re-running expression projection.
 2. **Explicit cache lifetimes:**
    - *Compilation-scoped pre-pass inputs* (`ObliviousNullabilityAnalyzer`, `ObliviousContainerFlow`, `ProjectedBaseCompilationIndex`): immutable/sealed once computed per compilation; `EffectiveTypeResolver` treats them as read-only inputs.
    - *Document-scoped declaration cache*: cleared on document exit; holds cross-body member/parameter/type declaration `EffectiveType` entries keyed by `(symbol, view)`.
@@ -267,7 +273,7 @@ To prevent `#5962`-class superlinear re-walks and maintain deterministic compila
    - Every dynamic overlay mutation (installing, updating, or removing a local, query-binding, lambda-parameter, or capture-cell overlay) flows exclusively through `EffectiveTypeResolver` mutation/scoped-frame APIs (never raw dictionary writes).
    - `EffectiveTypeResolver` maintains a monotonic **overlay epoch** (and/or lexical overlay stack with per-symbol dependency invalidation): any overlay write or scope-exit removal bumps the epoch (or invalidates affected cached entries), so re-querying the same expression immediately reflects overlay changes while repeated queries within a stable epoch remain $O(1)$.
 4. **Transactional speculative scopes.** When resolving a cyclic or speculative generic call projection (`GetProjectedCallable`), `EffectiveTypeResolver` opens a nested speculative transaction (replacing `ManagedReferenceArrayProjectedCallsInProgress`, `ManagedReferenceArrayProjectionParentByCall`, and `ManagedReferenceArrayProjectionChildrenByCall`). Any cycle hits an in-progress guard and returns `raw` (`WasProjected = false`) without committing; if a speculative receiver projection fails, only that transaction's speculative entries roll back cleanly and restore the prior overlay epoch.
-5. **No import-tracking side effects on queries.** Reading `EffectiveType` never mutates `CSharpTypeMapper.ShortenedNamespaces` or `pendingAnonymousDataClasses` (`#4556`); `EmittedGSharpType` uses `MapWithoutImportTracking` until an emission site explicitly requests import-tracked printing.
+5. **Pure inspection-only queries (no import-tracking or anonymous-shape registration side effects).** Reading `EffectiveType` must never mutate `CSharpTypeMapper.ShortenedNamespaces`, `anonymousTypeRegistry`, `declaredAnonymousShapes`, or `pendingAnonymousDataClasses`. Because `MapWithoutImportTracking` (`CSharpTypeMapper.gs:379-385`) suppresses import tracking only — `Map` still invokes `GetOrCreateAnonymousDataClass` (`CSharpTypeMapper.gs:2029-2030`), which registers the shape and appends to `pendingAnonymousDataClasses` (`CSharpTypeMapper.gs:1543-1548`) — `EffectiveTypeResolver` requires an **inspection-only mapping mode** (suppressing both import tracking and anonymous data-class registration) when materializing `EmittedGSharpType`, deferring import recording and anonymous declaration emission until an emission site actually prints the type (`#4556`).
 6. **Determinism.** No cache iteration order ever affects emitted names, metadata order, or diagnostics.
 
 ### D4 — Composition with ADR-0193 Phase 5 (`NullabilityImportAdapter` / `GSA0009`)
@@ -352,7 +358,7 @@ Three sequentially landable, green PRs (matching ADR-0193's phased discipline):
 1. **`EffectiveType` representation (`ITypeSymbol` vs `GTypeReference` vs dual).**
    - *Option A (`ITypeSymbol`-only):* simpler, but cannot represent ADR-0169 `SyntaxToken -> SyntaxToken?` (a Roslyn struct mapped to a nullable G# reference), `params` storage vs variadic spelling, or nested `ObliviousContainerFlow` `GTypeReference` positions without re-attaching side tables.
    - *Option B (`GTypeReference`-only):* exact for emission, but loses Roslyn symbol identity needed by generic inference, overload/conversion checks, and `SymbolEqualityComparer.IncludeNullability` delta checks, and risks triggering `CSharpTypeMapper` import-tracking side effects (`#4556`).
-   - *Option C (Dual `(ITypeSymbol? EffectiveRoslynType, GTypeReference? EmittedGSharpType)` with lazy import-free `GTypeReference` materialization — **recommended**):* preserves exact Roslyn semantics for inference/delta checks while representing every G#-only projection cleanly in one value without side tables.
+   - *Option C (Dual `(ITypeSymbol? EffectiveRoslynType, GTypeReference? EmittedGSharpType)` with lazy inspection-only `GTypeReference` materialization suppressing import tracking and anonymous-shape registration — **recommended**):* preserves exact Roslyn semantics for inference/delta checks while representing every G#-only projection cleanly in one value without side tables.
 2. **`GSA0010` door scope (`IOperation.Type` and flow-only `GetTypeInfo` reads).**
    - Should `GSA0010` gate `IOperation.Type` reads (~31 syntactic sites across 6 files) alongside `GetTypeInfo(...).Type/.ConvertedType` from Day 1? (**Recommended: yes**, because `ICollectionExpressionOperation.Type` and `IConversionOperation.Type` are already used as fallback doors, e.g. `Expressions.gs:2312`.)
    - Should the 13 flow-only `NullabilityImportAdapter.IsFlow*(context.GetTypeInfo(expr))` calls move to `NullabilityImportAdapter.IsFlow*(context, expr)` (or `EffectiveTypeResolver.GetFlowNullability(expr)`) so `GetTypeInfo` itself is a single uniform forbidden door with zero call-shape special cases in `GSA0010`? (**Recommended: yes**, matching `GSA0007`'s door-first rule.)
@@ -368,13 +374,13 @@ Three sequentially landable, green PRs (matching ADR-0193's phased discipline):
 - **Eliminates the PR #4545 defect class structurally.** A consumer can no longer silently read Roslyn's unprojected `GetTypeInfo(...).Type` or forget one of seven projection families without triggering a build-failing `GSA0010` error.
 - **Fixes the false-claim bug by construction.** `EffectiveType.WasProjected` is backed by a strict delta invariant, eliminating false positives on `string?[]`, collection expressions, anonymous members, and array-returning methods.
 - **Unblocks `#6264` container inner-nullability invariance fixes.** Declaration sites and expression/initializer sites consult the exact same `EffectiveTypeResolver`, preventing `[]object` vs `[]object?` and nested-container disagreements.
-- **Reduces `#5962`-class allocation overhead.** Positive and negative body-scoped memoization prevents repeated walks over alias chains and nested generic expressions.
+- **Closes the uncached expression/non-array-local projection gap.** Positive and negative body-scoped memoization (versioned by overlay epoch) avoids repeated expression-projection recomputation across consumers and is benchmarked directly against `#5962`'s allocation suite.
 - **Zero overlap with ADR-0193 `GSA0009`.** `EffectiveTypeResolver` builds cleanly on `NullabilityImportAdapter` without re-exposing `NullableAnnotation` or `ClrNullabilityState`.
 
 ### Negative
 
 - **Phase 3 is a large, atomic PR.** Migrating ~636 `GetTypeInfo` sites and ~225 `GetOperation` consumers across 23 files in `Cs2Gs.Translator` touches nearly every translator partial file and should not run concurrently with other broad `cs2gs` refactors (same trade-off as ADR-0193 Phase 3 and Phase 5).
-- **Dual `EffectiveType` representation adds a small abstraction layer** between Roslyn symbols and `GTypeReference` AST nodes, requiring care to keep `EmittedGSharpType` materialization import-tracking-free until emit time (`#4556`).
+- **Dual `EffectiveType` representation adds a small abstraction layer** between Roslyn symbols and `GTypeReference` AST nodes, requiring an inspection-only `CSharpTypeMapper` mode that suppresses both import tracking and anonymous-type registration until emit time (`#4556`, `CSharpTypeMapper.gs:379-385, 1543-1548, 2029-2030`).
 
 ### Neutral
 
