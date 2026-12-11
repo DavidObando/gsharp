@@ -1912,6 +1912,76 @@ open class Issue5144MemberLookupTests {
     }
 
     @Fact
+    func Q12_InternalsVisibleTo_EnumNamedArgWithValueTypeRefInt32_MatchesReflection() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let path = Path.Combine(dir, "IvtValTypeEnum5144.dll")
+            File.WriteAllBytes(path, BuildIvtValueTypeRefEnumAssembly("IvtValTypeEnum5144"))
+            using let resolver = HandleResolver([]string{path})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("IvtValTypeEnum5144")!!
+            let clrAsm = resolver.Assemblies.First((a Assembly) -> a.GetName().Name == "IvtValTypeEnum5144")
+
+            Assert.True(ImportedAssemblySemantics.GrantsInternalAccessTo(clrAsm, "GoodFriend"))
+            Assert.False(ImportedAssemblySemantics.GrantsInternalAccessTo(clrAsm, "Other5144"))
+            Assert.True(MetadataAccessibility.GrantsInternalAccessTo(module, "GoodFriend"))
+            Assert.False(MetadataAccessibility.GrantsInternalAccessTo(module, "Other5144"))
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
+    func Q26_ExtensionMethodIndex_PartialBaseChainWithMissingGrandparent_ExcludesBaseStaticExtensionLikeMlc() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let midPath = Path.Combine(dir, "PartialExtMid5144.dll")
+            File.WriteAllBytes(midPath, BuildPartialChainMidWithExtensionsAssembly("PartialExtMid5144"))
+            let holderPath = Path.Combine(dir, "PartialExtHolder5144.dll")
+            File.WriteAllBytes(holderPath, BuildPartialChainInheritedExtensionHolderAssembly("PartialExtHolder5144"))
+            // Omit PartialExtGrand5144: MLC's RoType.NeedToSearchImmediateTypeOnly(Public | NonPublic | Static)
+            // returns true without Instance or FlattenHierarchy, so SafeGetMethods does not walk BaseType or
+            // trigger fallback and never retains Mid's static [Extension] methods; meanwhile allMembers (with
+            // Instance) DOES trigger fallback.
+            using let resolver = HandleResolver([]string{midPath, holderPath})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("PartialExtHolder5144")!!
+            let holder = TypeOf(module, "PartialExtHolderNs5144.PartialExtHolder")
+            let clrHolder = resolver.FindTypeForComparison(
+                "PartialExtHolder5144",
+                "PartialExtHolderNs5144.PartialExtHolder"
+            )!!
+
+            const staticFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
+            const allMembers = staticFlags | BindingFlags.Instance
+            let reflectionStaticNames = ClrTypeUtilities
+                .SafeGetMethods(clrHolder, staticFlags)
+                .Select((m MethodInfo) -> m.Name)
+                .ToArray()
+            Assert.DoesNotContain("Ping", reflectionStaticNames)
+            let reflectionAllNames = ClrTypeUtilities
+                .SafeGetMethods(clrHolder, allMembers)
+                .Select((m MethodInfo) -> m.Name)
+                .ToArray()
+            Assert.Contains("Ping", reflectionAllNames)
+
+            Assert.Empty(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "Ping", nil))
+            Assert.Empty(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "Overload", nil))
+            Assert.Empty(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "Shadowed", nil))
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
     func Q6_CompareMode_TypeDeclaringMissingMemberProbeName_HasZeroDisagreements() {
         using let fixture = CSharpFixture(
             "namespace N5144Q6Probe { public class ProbeNameHost { public int __MissingMember5144__() { return 1; } } }",
@@ -5090,6 +5160,290 @@ open class Issue5144MemberLookupTests {
         metadata.AddCustomAttribute(h3, extCtorRef, emptyAttrBlob)
         metadata.AddCustomAttribute(h3If, extCtorRef, emptyAttrBlob)
 
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildIvtValueTypeRefEnumAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let enumRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Enum")
+        )
+        let attrRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        let int32Ref = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Int32")
+        )
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        // Encode `value__` using ELEMENT_TYPE_VALUETYPE (0x11) referencing TypeRef System.Int32.
+        let valueFieldSig = BlobBuilder()
+        BlobEncoder(valueFieldSig).FieldSignature().Type(int32Ref, isValueType: true)
+        let valueField = metadata.AddFieldDefinition(
+            FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName,
+            metadata.GetOrAddString("value__"),
+            metadata.GetOrAddBlob(valueFieldSig)
+        )
+        let ivtCtor = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x01, 0x01, 0x0E}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("ValTypeEnumNs5144"),
+            metadata.GetOrAddString("ValTypeEnum"),
+            enumRef,
+            valueField,
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.NotPublic | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("InternalsVisibleToAttribute"),
+            attrRef,
+            MetadataTokens.FieldDefinitionHandle(2),
+            ivtCtor
+        )
+        // Prolog + "GoodFriend" + NumNamed=1 + PROPERTY(0x54) + ENUM(0x55) + "ValTypeEnumNs5144.ValTypeEnum" + "M" + int32(1)
+        let enumNameBytes = System.Text.Encoding.UTF8.GetBytes("ValTypeEnumNs5144.ValTypeEnum")
+        let payload = List[uint8]()
+        payload.AddRange([]uint8{0x01, 0x00, 0x0A, 0x47, 0x6F, 0x6F, 0x64, 0x46, 0x72, 0x69, 0x65, 0x6E, 0x64})
+        payload.AddRange([]uint8{0x01, 0x00, 0x54, 0x55, uint8(enumNameBytes.Length)})
+        payload.AddRange(enumNameBytes)
+        payload.AddRange([]uint8{0x01, 0x4D, 0x01, 0x00, 0x00, 0x00})
+        metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, ivtCtor, metadata.GetOrAddBlob(payload.ToArray()))
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildPartialChainMidWithExtensionsAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(0, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let grandAsmRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("PartialExtGrand5144"),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let grandTypeRef = metadata.AddTypeReference(
+            grandAsmRef,
+            metadata.GetOrAddString("N5144PartialExtGrand"),
+            metadata.GetOrAddString("Grand")
+        )
+        let extTypeRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("ExtensionAttribute")
+        )
+        let extCtorRef = metadata.AddMemberReference(
+            extTypeRef,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x01})
+        )
+        let emptyAttrBlob = metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
+        let intToIntBlob = metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x08, 0x08})
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let ping = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("Ping"),
+            intToIntBlob,
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let shadowed = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("Shadowed"),
+            intToIntBlob,
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let overload = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("Overload"),
+            intToIntBlob,
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract,
+            metadata.GetOrAddString("N5144PartialExtMid"),
+            metadata.GetOrAddString("Mid"),
+            grandTypeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            ping
+        )
+        metadata.AddCustomAttribute(ping, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(shadowed, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(overload, extCtorRef, emptyAttrBlob)
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildPartialChainInheritedExtensionHolderAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let midAsmRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("PartialExtMid5144"),
+            Version(0, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let midTypeRef = metadata.AddTypeReference(
+            midAsmRef,
+            metadata.GetOrAddString("N5144PartialExtMid"),
+            metadata.GetOrAddString("Mid")
+        )
+        let extTypeRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("ExtensionAttribute")
+        )
+        let extCtorRef = metadata.AddMemberReference(
+            extTypeRef,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x01})
+        )
+        let emptyAttrBlob = metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        // Non-[Extension] HideBySig static int Shadowed(int) hides Mid.Shadowed(int).
+        let shadowed = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("Shadowed"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x08, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        // Non-[Extension] HideBySig static int Overload(string) does NOT hide Mid.Overload(int).
+        let overload = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("Overload"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x08, 0x0E}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let holder = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+            metadata.GetOrAddString("PartialExtHolderNs5144"),
+            metadata.GetOrAddString("PartialExtHolder"),
+            midTypeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            shadowed
+        )
+        metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(holder, extCtorRef, emptyAttrBlob)
         let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
         let blob = BlobBuilder()
         pe.Serialize(blob)

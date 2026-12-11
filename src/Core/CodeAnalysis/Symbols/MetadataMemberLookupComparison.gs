@@ -626,16 +626,28 @@ internal shared class MetadataMemberLookupComparison {
             let expectedType = expectedHolders[i].Item3
             let actualEntry = actualEntries[i]
             let subject = expectedHolders[i].Item2
-            let expectedMethods = CollectReflectionExtensionMethodRows(resolver, expectedType)
-            let actualMethods = string.Join(
+            let expectedProduction = CollectReflectionProductionExtensionMethodRows(resolver, expectedType)
+            let actualProduction = string.Join(
                 ",",
                 actualEntry
                     .MethodIndex
                     .AllMethods
-                    .Select((m MetadataMethodSymbol) -> m.Name + "#" + Row(m.Handle).ToString())
+                    .Where((m MetadataMethodSymbol) -> MetadataMemberLookup.HasCompleteReadableSignature(m))
+                    .Select((m MetadataMethodSymbol) -> FormatMetadataExtensionMethodRow(m))
             )
-            if expectedMethods != actualMethods {
-                result.Add(ModelDisagreement("Q26.extension-methods", subject, expectedMethods, actualMethods))
+            if expectedProduction != actualProduction {
+                result.Add(ModelDisagreement("Q26.extension-methods", subject, expectedProduction, actualProduction))
+            }
+            let expectedRaw = CollectReflectionRawDeclaredExtensionMethodRows(resolver, expectedType)
+            let actualRaw = string.Join(
+                ",",
+                actualEntry
+                    .MethodIndex
+                    .AllMethods
+                    .Select((m MetadataMethodSymbol) -> FormatMetadataExtensionMethodRow(m))
+            )
+            if expectedRaw != actualRaw {
+                result.Add(ModelDisagreement("Q26.extension-methods-raw", subject, expectedRaw, actualRaw))
             }
         }
     }
@@ -659,7 +671,57 @@ internal shared class MetadataMemberLookupComparison {
         return false
     }
 
-    private func CollectReflectionExtensionMethodRows(resolver ReferenceResolver, holder Type) string {
+    private func FormatReflectionExtensionMethodRow(method MethodInfo) string -> (
+        method.DeclaringType?.Assembly.GetName().Name ?? ""
+    ) +
+        "!" +
+        (method.DeclaringType?.FullName ?? "") +
+        "." +
+        method.Name +
+        "#" +
+        Row(method.MetadataToken).ToString()
+
+    private func FormatMetadataExtensionMethodRow(method MetadataMethodSymbol) string -> method
+        .Owner
+        .Module
+        .Identity
+        .Name +
+        "!" +
+        method.Owner.FullName +
+        "." +
+        method.Name +
+        "#" +
+        Row(method.Handle).ToString()
+
+    // Matches production MemberLookup.BuildImportedExtensionIndex (`SafeGetMethods` with Public | NonPublic | Static).
+    private func CollectReflectionProductionExtensionMethodRows(resolver ReferenceResolver, holder Type) string {
+        let rows = List[string]()
+        let seen = HashSet[(string, int32)]()
+        let methods = ClrTypeUtilities.SafeGetMethods(
+            holder,
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
+        )
+        for method in methods {
+            if !HasReflectionExtensionAttribute(method) {
+                continue
+            }
+            let key = (method.DeclaringType?.Assembly.GetName().Name ?? "", method.MetadataToken)
+            if seen.Add(key) {
+                rows.Add(FormatReflectionExtensionMethodRow(method))
+            }
+        }
+        let blockMembers = resolver.GetExtensionBlockMembers(holder)
+        for extra in blockMembers.ExtraInstanceMethods {
+            let key = (extra.DeclaringType?.Assembly.GetName().Name ?? "", extra.MetadataToken)
+            if !seen.Add(key) {
+                continue
+            }
+            rows.Add(FormatReflectionExtensionMethodRow(extra))
+        }
+        return string.Join(",", rows)
+    }
+
+    private func CollectReflectionRawDeclaredExtensionMethodRows(resolver ReferenceResolver, holder Type) string {
         let rows = List[string]()
         let seen = HashSet[int32]()
         try {
@@ -672,14 +734,14 @@ internal shared class MetadataMemberLookupComparison {
                     continue
                 }
                 seen.Add(method.MetadataToken)
-                rows.Add(method.Name + "#" + Row(method.MetadataToken).ToString())
+                rows.Add(FormatReflectionExtensionMethodRow(method))
             }
             let blockMembers = resolver.GetExtensionBlockMembers(holder)
             for extra in blockMembers.ExtraInstanceMethods {
                 if !seen.Add(extra.MetadataToken) {
                     continue
                 }
-                rows.Add(extra.Name + "#" + Row(extra.MetadataToken).ToString())
+                rows.Add(FormatReflectionExtensionMethodRow(extra))
             }
         } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) { }
         return string.Join(",", rows)

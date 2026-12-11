@@ -338,38 +338,117 @@ internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvide
         if instanceField == nil {
             throw BadImageFormatException("Custom attribute enum declares no instance field.")
         }
-        let underlying = instanceField.FieldType
-        if object.ReferenceEquals(underlying, TypeSymbol.Bool) {
-            return PrimitiveTypeCode.Boolean
-        }
-        if object.ReferenceEquals(underlying, TypeSymbol.Char) {
-            return PrimitiveTypeCode.Char
-        }
-        if object.ReferenceEquals(underlying, TypeSymbol.Int8) {
-            return PrimitiveTypeCode.SByte
-        }
-        if object.ReferenceEquals(underlying, TypeSymbol.UInt8) {
-            return PrimitiveTypeCode.Byte
-        }
-        if object.ReferenceEquals(underlying, TypeSymbol.Int16) {
-            return PrimitiveTypeCode.Int16
-        }
-        if object.ReferenceEquals(underlying, TypeSymbol.UInt16) {
-            return PrimitiveTypeCode.UInt16
-        }
-        if object.ReferenceEquals(underlying, TypeSymbol.Int32) {
-            return PrimitiveTypeCode.Int32
-        }
-        if object.ReferenceEquals(underlying, TypeSymbol.UInt32) {
-            return PrimitiveTypeCode.UInt32
-        }
-        if object.ReferenceEquals(underlying, TypeSymbol.Int64) {
-            return PrimitiveTypeCode.Int64
-        }
-        if object.ReferenceEquals(underlying, TypeSymbol.UInt64) {
-            return PrimitiveTypeCode.UInt64
+        let underlying = MetadataMemberLookup.StripModifiers(instanceField.FieldType)
+        if TryMapEnumUnderlyingType(underlying, out var code) {
+            return code
         }
         throw BadImageFormatException("Custom attribute enum has an unsupported underlying type.")
+    }
+
+    // Matches MLC v9.0.0 EcmaHelpers.GetEnumUnderlyingPrimitiveTypeCode: accepts both built-in
+    // primitive encodings and named core-library VALUETYPE TypeRefs (e.g. System.Int32).
+    private func TryMapEnumUnderlyingType(type TypeSymbol, out code PrimitiveTypeCode) bool {
+        if object.ReferenceEquals(type, TypeSymbol.Bool) {
+            code = PrimitiveTypeCode.Boolean
+            return true
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Char) {
+            code = PrimitiveTypeCode.Char
+            return true
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Int8) {
+            code = PrimitiveTypeCode.SByte
+            return true
+        }
+        if object.ReferenceEquals(type, TypeSymbol.UInt8) {
+            code = PrimitiveTypeCode.Byte
+            return true
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Int16) {
+            code = PrimitiveTypeCode.Int16
+            return true
+        }
+        if object.ReferenceEquals(type, TypeSymbol.UInt16) {
+            code = PrimitiveTypeCode.UInt16
+            return true
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Int32) {
+            code = PrimitiveTypeCode.Int32
+            return true
+        }
+        if object.ReferenceEquals(type, TypeSymbol.UInt32) {
+            code = PrimitiveTypeCode.UInt32
+            return true
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Int64) {
+            code = PrimitiveTypeCode.Int64
+            return true
+        }
+        if object.ReferenceEquals(type, TypeSymbol.UInt64) {
+            code = PrimitiveTypeCode.UInt64
+            return true
+        }
+        if object.ReferenceEquals(type, TypeSymbol.NInt) {
+            code = PrimitiveTypeCode.IntPtr
+            return true
+        }
+        if object.ReferenceEquals(type, TypeSymbol.NUInt) {
+            code = PrimitiveTypeCode.UIntPtr
+            return true
+        }
+        if type is MetadataTypeSymbol coreSymbol {
+            let set = coreSymbol.Module.Set
+            if set.IsWellKnown(coreSymbol.Module, coreSymbol.Handle, SpecialType.Boolean) {
+                code = PrimitiveTypeCode.Boolean
+                return true
+            }
+            if set.IsWellKnown(coreSymbol.Module, coreSymbol.Handle, SpecialType.Char) {
+                code = PrimitiveTypeCode.Char
+                return true
+            }
+            if set.IsWellKnown(coreSymbol.Module, coreSymbol.Handle, SpecialType.SByte) {
+                code = PrimitiveTypeCode.SByte
+                return true
+            }
+            if set.IsWellKnown(coreSymbol.Module, coreSymbol.Handle, SpecialType.Byte) {
+                code = PrimitiveTypeCode.Byte
+                return true
+            }
+            if set.IsWellKnown(coreSymbol.Module, coreSymbol.Handle, SpecialType.Int16) {
+                code = PrimitiveTypeCode.Int16
+                return true
+            }
+            if set.IsWellKnown(coreSymbol.Module, coreSymbol.Handle, SpecialType.UInt16) {
+                code = PrimitiveTypeCode.UInt16
+                return true
+            }
+            if set.IsWellKnown(coreSymbol.Module, coreSymbol.Handle, SpecialType.Int32) {
+                code = PrimitiveTypeCode.Int32
+                return true
+            }
+            if set.IsWellKnown(coreSymbol.Module, coreSymbol.Handle, SpecialType.UInt32) {
+                code = PrimitiveTypeCode.UInt32
+                return true
+            }
+            if set.IsWellKnown(coreSymbol.Module, coreSymbol.Handle, SpecialType.Int64) {
+                code = PrimitiveTypeCode.Int64
+                return true
+            }
+            if set.IsWellKnown(coreSymbol.Module, coreSymbol.Handle, SpecialType.UInt64) {
+                code = PrimitiveTypeCode.UInt64
+                return true
+            }
+            if set.IsWellKnown(coreSymbol.Module, coreSymbol.Handle, SpecialType.IntPtr) {
+                code = PrimitiveTypeCode.IntPtr
+                return true
+            }
+            if set.IsWellKnown(coreSymbol.Module, coreSymbol.Handle, SpecialType.UIntPtr) {
+                code = PrimitiveTypeCode.UIntPtr
+                return true
+            }
+        }
+        code = default(PrimitiveTypeCode)
+        return false
     }
 
     // Iterative post-order evaluation keeps deep jagged arrays and nested generics O(1) in call-stack depth.
@@ -899,7 +978,7 @@ internal shared class MetadataMemberLookup {
         return false
     }
 
-    private func StripModifiers(type TypeSymbol) TypeSymbol {
+    internal func StripModifiers(type TypeSymbol) TypeSymbol {
         var current = type
         while current is MetadataModifiedTypeSymbol modified {
             current = modified.Unmodified
