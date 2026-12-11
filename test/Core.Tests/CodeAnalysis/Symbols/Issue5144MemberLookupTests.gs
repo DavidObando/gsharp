@@ -542,6 +542,66 @@ open class Issue5144MemberLookupTests {
     }
 
     @Fact
+    func Q12_InternalsVisibleTo_MissingUnrelatedAssemblyAttributeDependency_DeniesExternalFriends() {
+        using let attrLib = CSharpFixture(
+            "using System; namespace N5144MissingAttr { [AttributeUsage(AttributeTargets.Assembly)] public sealed class ExternalTagAttribute : Attribute { } }",
+            assemblyName: "AttrLib5144"
+        )
+        using let consumer = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System.Runtime.CompilerServices;",
+                    "[assembly: InternalsVisibleTo(\"GoodFriend5144\")]",
+                    "[assembly: N5144MissingAttr.ExternalTag]",
+                    "namespace N5144Q12Dep { internal class Hidden { } }"
+                }
+            ),
+            []Microsoft
+                .CodeAnalysis
+                .MetadataReference{Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(attrLib.AssemblyPath)},
+            assemblyName: "IvtMissingAttrDep5144"
+        )
+        // Omit attrLib from the reference set so ExternalTagAttribute cannot be resolved.
+        using let resolver = HandleResolver([]string{consumer.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("IvtMissingAttrDep5144")!!
+
+        Assert.False(MetadataAccessibility.GrantsInternalAccessTo(module, "GoodFriend5144"))
+        Assert.Empty(module.FriendAssemblies)
+        Assert.True(MetadataAccessibility.GrantsInternalAccessTo(module, "IvtMissingAttrDep5144"))
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
+    func Q12_InternalsVisibleTo_MixedValidAndMalformedRow_DeniesAllExternalFriends() {
+        let validGoodPayload = []uint8{0x01, 0x00, 0x04, 0x47, 0x6F, 0x6F, 0x64, 0x00, 0x00}
+        let truncatedBadPayload = []uint8{0x01, 0x00, 0x03, 0x42, 0x61, 0x64}
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let mixedPath = Path.Combine(dir, "IvtMixed5144.dll")
+            File.WriteAllBytes(
+                mixedPath,
+                BuildIvtAssembly("IvtMixed5144", [][]uint8{validGoodPayload, truncatedBadPayload})
+            )
+            using let resolver = HandleResolver([]string{mixedPath})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("IvtMixed5144")!!
+
+            Assert.False(MetadataAccessibility.GrantsInternalAccessTo(module, "Good"))
+            Assert.False(MetadataAccessibility.GrantsInternalAccessTo(module, "Bad"))
+            Assert.Empty(module.FriendAssemblies)
+            Assert.True(MetadataAccessibility.GrantsInternalAccessTo(module, "IvtMixed5144"))
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
     func Q6_CompareMode_TypeDeclaringMissingMemberProbeName_HasZeroDisagreements() {
         using let fixture = CSharpFixture(
             "namespace N5144Q6Probe { public class ProbeNameHost { public int __MissingMember5144__() { return 1; } } }",

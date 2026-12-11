@@ -261,12 +261,18 @@ internal shared class MetadataAccessibility {
     }
 
     /// Reads normalized friend assembly names from `[assembly: InternalsVisibleToAttribute]` rows.
-    /// Malformed rows or non-string constructors are skipped so access is conservatively denied (ADR-0209 table 7b, Q12).
+    /// Any unresolvable assembly attribute type or malformed IVT payload denies all external friends to match
+    /// (cref:ImportedAssemblySemantics.ReadAssemblySemantics) (ADR-0209 table 7b, Q12).
     internal func ReadFriendAssemblies(module MetadataModule) ImmutableHashSet[string] {
         let reader = module.Reader
         let builder = ImmutableHashSet.CreateBuilder[string](StringComparer.Ordinal)
         for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
             let attribute = reader.GetCustomAttribute(handle)
+            // ImportedAssemblySemantics reads every assembly attribute's AttributeType; any unresolvable
+            // attribute dependency aborts the scan and denies all external friends for the assembly.
+            if !CanResolveAttributeType(module, attribute.Constructor) {
+                return ImmutableHashSet[string].Empty
+            }
             if !MetadataAttributes.IsAttribute(
                 reader,
                 attribute,
@@ -282,21 +288,46 @@ internal shared class MetadataAccessibility {
             try {
                 var blob = reader.GetBlobReader(attribute.Value)
                 if blob.RemainingBytes < 3 || blob.ReadUInt16() != 1 {
-                    continue
+                    return ImmutableHashSet[string].Empty
                 }
                 let rawName = blob.ReadSerializedString()
                 if !TrySkipNamedArguments(module, &blob) {
-                    continue
+                    return ImmutableHashSet[string].Empty
                 }
                 let normalized = NormalizeAssemblyName(rawName)
                 if !string.IsNullOrEmpty(normalized) {
                     builder.Add(normalized)
                 }
             } catch (BadImageFormatException) {
-                continue
+                return ImmutableHashSet[string].Empty
             }
         }
         return builder.ToImmutable()
+    }
+
+    private func CanResolveAttributeType(module MetadataModule, constructor EntityHandle) bool {
+        let reader = module.Reader
+        if constructor.Kind == HandleKind.MethodDefinition {
+            return true
+        }
+        if constructor.Kind != HandleKind.MemberReference {
+            return false
+        }
+        let parent = reader.GetMemberReference(cast[MemberReferenceHandle](constructor)).Parent
+        if parent.Kind == HandleKind.TypeDefinition {
+            return true
+        }
+        if parent.Kind == HandleKind.TypeReference {
+            return module.Set.ResolveTypeReference(module, cast[TypeReferenceHandle](parent)).IsResolved
+        }
+        if parent.Kind == HandleKind.TypeSpecification {
+            let decoded = module.Decoder.Decode(
+                parent,
+                MetadataGenericContext(ImmutableArray[TypeSymbol].Empty, ImmutableArray[TypeSymbol].Empty)
+            )
+            return !MetadataTypeKeys.ContainsMissing(decoded)
+        }
+        return false
     }
 
     private func IsSingleStringConstructorSignature(reader MetadataReader, signature BlobHandle) bool {
