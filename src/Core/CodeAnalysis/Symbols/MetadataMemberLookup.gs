@@ -974,10 +974,9 @@ internal class MetadataExtensionMethodIndex {
             let buckets = Dictionary[string, List[MetadataMethodSymbol]](StringComparer.Ordinal)
             let seen = HashSet[MethodDefinitionHandle]()
             for method in index.Methods {
-                if (method.Flags & MethodAttributes.Static) == 0 || !MetadataMemberLookup.HasResolvedExtensionAttribute(
-                    holder.Module,
-                    method.Handle
-                ) {
+                if IsConstructorMethod(method) ||
+                    (method.Flags & MethodAttributes.Static) == 0 ||
+                    !MetadataMemberLookup.HasResolvedExtensionAttribute(holder.Module, method.Handle) {
                     continue
                 }
                 seen.Add(method.Handle)
@@ -1120,36 +1119,51 @@ internal class MetadataExtensionMethodIndex {
                 CollectFallbackPropertyScopeNames(chain, names)
                 return
             }
-            // MLC PropertyPolicies loads PropertyType and index parameters when same-named properties collide
-            // across levels; a load failure triggers SafeEnumerate's DeclaredOnly fallback.
-            let seenByName = Dictionary[string, List[MetadataPropertySymbol]](StringComparer.Ordinal)
+            // Matches MLC v9.0.0 QueriedMemberList<PropertyInfo> + PropertyPolicies + MemberPolicies:
+            // primary accessor is Getter ?? Setter, private primary accessors on ancestors are skipped,
+            // non-private static ancestors participate in suppression/decoding before inherited-static
+            // filtering, and accessor names are matched before decoding signatures or PropertyType.
+            let priorByAccessorName = Dictionary[string, List[MetadataPropertySymbol]](StringComparer.Ordinal)
             let pendingNames = List[string]()
             for var level = 0; level < chain.Count; level++ {
                 let levelProps = List[MetadataPropertySymbol]()
                 for prop in chain[level].MemberIndex.Properties {
-                    if level > 0 && !HasInheritedInstanceAccessor(prop) {
+                    let accessor = GetPrimaryPropertyAccessor(prop)
+                    if level > 0 &&
+                        (
+                        accessor == nil ||
+                            (accessor.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Private
+                    ) {
                         continue
                     }
-                    let propReadable = MetadataMemberLookup.HasCompleteReadableSignature(prop)
-                    if seenByName.TryGetValue(prop.Name, out var moreDerived) {
-                        for existing in moreDerived {
-                            if !propReadable || !MetadataMemberLookup.HasCompleteReadableSignature(existing) {
-                                CollectFallbackPropertyScopeNames(chain, names)
-                                return
-                            }
+                    if level > 0 && accessor != nil && priorByAccessorName.TryGetValue(
+                        accessor.Name,
+                        out var moreDerived
+                    ) {
+                        if !TryCheckPropertySuppressed(moreDerived, prop, accessor, out var isSuppressed) {
+                            CollectFallbackPropertyScopeNames(chain, names)
+                            return
+                        }
+                        if isSuppressed {
+                            continue
                         }
                     }
                     levelProps.Add(prop)
-                    if propReadable {
+                    let isInheritedStatic = level > 0 &&
+                        accessor != nil &&
+                        (accessor.Flags & MethodAttributes.Static) != 0
+                    if !isInheritedStatic && MetadataMemberLookup.HasCompleteReadableSignature(prop) {
                         pendingNames.Add(prop.Name)
                     }
                 }
                 for prop in levelProps {
-                    if !seenByName.TryGetValue(prop.Name, out var list) {
-                        list = List[MetadataPropertySymbol]()
-                        seenByName[prop.Name] = list
+                    if GetPrimaryPropertyAccessor(prop) is {} accessor {
+                        if !priorByAccessorName.TryGetValue(accessor.Name, out var list) {
+                            list = List[MetadataPropertySymbol]()
+                            priorByAccessorName[accessor.Name] = list
+                        }
+                        list.Add(prop)
                     }
-                    list.Add(prop)
                 }
             }
             names.AddRange(pendingNames)
@@ -1165,22 +1179,58 @@ internal class MetadataExtensionMethodIndex {
             }
         }
 
+        private func TryCheckPropertySuppressed(
+            moreDerived List[MetadataPropertySymbol],
+            baseProp MetadataPropertySymbol,
+            baseAccessor MetadataMethodSymbol,
+            out isSuppressed bool
+        ) bool {
+            isSuppressed = false
+            let baseStatic = (baseAccessor.Flags & MethodAttributes.Static) != 0
+            for priorProp in moreDerived {
+                let priorAccessor = GetPrimaryPropertyAccessor(priorProp)
+                if priorAccessor == nil {
+                    continue
+                }
+                if !TryAreMethodSignaturesEqual(baseAccessor, priorAccessor, out var sigsEqual) {
+                    return false
+                }
+                if !sigsEqual {
+                    continue
+                }
+                if ((priorAccessor.Flags & MethodAttributes.Static) != 0) != baseStatic {
+                    continue
+                }
+                if !MetadataMemberLookup.HasCompleteReadableSignature(priorProp) ||
+                    !MetadataMemberLookup.HasCompleteReadableSignature(baseProp) {
+                    return false
+                }
+                if MetadataTypeKeys.Of(priorProp.Signature.ReturnType) ==
+                MetadataTypeKeys.Of(baseProp.Signature.ReturnType) {
+                    isSuppressed = true
+                    return true
+                }
+            }
+            return true
+        }
+
         private func CollectMethodScopeNames(chain List[MetadataTypeSymbol], isCompleteChain bool, names List[string]) {
             if !isCompleteChain {
                 CollectFallbackMethodScopeNames(chain, names)
                 return
             }
-            // MLC v9.0.0 MethodPolicies suppresses only virtual ReuseSlot overrides (independently of HideBySig)
-            // and decodes the full signature via EcmaMethodDecoder, triggering SafeEnumerate's fallback on load failure.
+            // MLC v9.0.0 QueriedMemberList<MethodInfo> + MethodPolicies suppresses only virtual ReuseSlot
+            // overrides (independently of HideBySig) and decodes complete signatures via EcmaMethodDecoder,
+            // triggering SafeEnumerate's fallback on load failure.
             let overridesByName = Dictionary[string, List[MetadataMethodSymbol]](StringComparer.Ordinal)
             let pendingNames = List[string]()
             for var level = 0; level < chain.Count; level++ {
                 let levelOverrides = List[MetadataMethodSymbol]()
                 for method in chain[level].MemberIndex.Methods {
-                    if method.Name == ".ctor" || method.Name == ".cctor" {
+                    if IsConstructorMethod(method) {
                         continue
                     }
-                    if level > 0 && !IsInheritedInstanceMethod(method.Flags) {
+                    if level > 0 && (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Private {
                         continue
                     }
                     if level > 0 && (method.Flags & MethodAttributes.Virtual) != 0 && overridesByName.TryGetValue(
@@ -1199,7 +1249,8 @@ internal class MetadataExtensionMethodIndex {
                         (method.Flags & MethodAttributes.NewSlot) == 0 {
                         levelOverrides.Add(method)
                     }
-                    if MetadataMemberLookup.HasCompleteReadableSignature(method) {
+                    let isInheritedStatic = level > 0 && (method.Flags & MethodAttributes.Static) != 0
+                    if !isInheritedStatic && MetadataMemberLookup.HasCompleteReadableSignature(method) {
                         pendingNames.Add(method.Name)
                     }
                 }
@@ -1217,9 +1268,7 @@ internal class MetadataExtensionMethodIndex {
         private func CollectFallbackMethodScopeNames(chain List[MetadataTypeSymbol], names List[string]) {
             for level in chain {
                 for method in level.MemberIndex.Methods {
-                    if method.Name != ".ctor" &&
-                        method.Name != ".cctor" &&
-                        MetadataMemberLookup.HasCompleteReadableSignature(method) {
+                    if !IsConstructorMethod(method) && MetadataMemberLookup.HasCompleteReadableSignature(method) {
                         names.Add(method.Name)
                     }
                 }
@@ -1232,32 +1281,11 @@ internal class MetadataExtensionMethodIndex {
             out isOverridden bool
         ) bool {
             isOverridden = false
-            if !MetadataMemberLookup.HasCompleteReadableSignature(baseMethod) {
-                return false
-            }
-            let baseSig = baseMethod.Signature
-            let baseArity = baseMethod.GenericParameters.Parameters.Length
             for derived in moreDerivedOverrides {
-                // MLC MemberPolicies decodes both complete signatures before checking generic arity.
-                if !MetadataMemberLookup.HasCompleteReadableSignature(derived) {
+                if !TryAreMethodSignaturesEqual(baseMethod, derived, out var sigsEqual) {
                     return false
                 }
-                if derived.GenericParameters.Parameters.Length != baseArity {
-                    continue
-                }
-                let derivedSig = derived.Signature
-                if derivedSig.Parameters.Length != baseSig.Parameters.Length {
-                    continue
-                }
-                var allMatch = true
-                for var i = 0; i < baseSig.Parameters.Length; i++ {
-                    if MetadataTypeKeys.Of(derivedSig.Parameters[i].Type) !=
-                    MetadataTypeKeys.Of(baseSig.Parameters[i].Type) {
-                        allMatch = false
-                        break
-                    }
-                }
-                if allMatch {
+                if sigsEqual {
                     isOverridden = true
                     return true
                 }
@@ -1265,48 +1293,73 @@ internal class MetadataExtensionMethodIndex {
             return true
         }
 
-        private func IsInheritedInstanceMethod(flags MethodAttributes) bool {
-            if (flags & MethodAttributes.Static) != 0 {
+        // Matches MLC v9.0.0 MemberPolicies.AreNamesAndSignaturesEqual (assuming caller matched names):
+        // decodes both complete signatures before checking parameter count or generic arity, returning
+        // false when either signature fails to decode or references a missing type.
+        private func TryAreMethodSignaturesEqual(
+            method1 MetadataMethodSymbol,
+            method2 MetadataMethodSymbol,
+            out equal bool
+        ) bool {
+            equal = false
+            if !MetadataMemberLookup.HasCompleteReadableSignature(method1) ||
+                !MetadataMemberLookup.HasCompleteReadableSignature(method2) {
                 return false
             }
-            let access = flags & MethodAttributes.MemberAccessMask
-            return access != MethodAttributes.Private && access != MethodAttributes.PrivateScope
-        }
-
-        private func IsInheritedInstanceField(flags FieldAttributes) bool {
-            if (flags & FieldAttributes.Static) != 0 {
-                return false
+            let sig1 = method1.Signature
+            let sig2 = method2.Signature
+            if sig1.Parameters.Length != sig2.Parameters.Length {
+                return true
             }
-            let access = flags & FieldAttributes.FieldAccessMask
-            return access != FieldAttributes.Private && access != FieldAttributes.PrivateScope
+            if method1.GenericParameters.Parameters.Length != method2.GenericParameters.Parameters.Length {
+                return true
+            }
+            for var i = 0; i < sig1.Parameters.Length; i++ {
+                if MetadataTypeKeys.Of(sig1.Parameters[i].Type) != MetadataTypeKeys.Of(sig2.Parameters[i].Type) {
+                    return true
+                }
+            }
+            equal = true
+            return true
         }
 
-        private func HasInheritedInstanceAccessor(property MetadataPropertySymbol) bool {
+        // Matches MLC v9.0.0 EcmaHelpers.IsConstructor used by GetMethods to exclude constructors.
+        private func IsConstructorMethod(method MetadataMethodSymbol) bool -> (
+            method.Flags & (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName)
+        ) == (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName) &&
+            (method.Name == ".ctor" || method.Name == ".cctor")
+
+        private func GetPrimaryPropertyAccessor(property MetadataPropertySymbol) MetadataMethodSymbol? {
             let module = property.Owner.Module
-            if !property.Getter.IsNil && IsInheritedInstanceMethod(module.GetMethodSymbol(property.Getter).Flags) {
-                return true
+            if !property.Getter.IsNil {
+                return module.GetMethodSymbol(property.Getter)
             }
-            if !property.Setter.IsNil && IsInheritedInstanceMethod(module.GetMethodSymbol(property.Setter).Flags) {
-                return true
+            if !property.Setter.IsNil {
+                return module.GetMethodSymbol(property.Setter)
             }
-            return false
+            return nil
         }
+
+        private func IsInheritedInstanceField(flags FieldAttributes) bool -> (flags & FieldAttributes.Static) == 0 &&
+            (flags & FieldAttributes.FieldAccessMask) != FieldAttributes.Private
 
         // MLC v9.0.0 EventPolicies classifies an event's visibility and static/instance status from its add accessor only.
         private func IsNonPrivateEvent(eventSymbol MetadataEventSymbol) bool {
             if eventSymbol.Adder.IsNil {
                 return false
             }
-            let access = eventSymbol.Owner.Module.GetMethodSymbol(eventSymbol.Adder).Flags &
-            MethodAttributes.MemberAccessMask
-            return access != MethodAttributes.Private && access != MethodAttributes.PrivateScope
+            return (
+                eventSymbol.Owner.Module.GetMethodSymbol(eventSymbol.Adder).Flags & MethodAttributes.MemberAccessMask
+            ) != MethodAttributes.Private
         }
 
         private func HasInheritedInstanceEventAccessor(eventSymbol MetadataEventSymbol) bool {
             if eventSymbol.Adder.IsNil {
                 return false
             }
-            return IsInheritedInstanceMethod(eventSymbol.Owner.Module.GetMethodSymbol(eventSymbol.Adder).Flags)
+            let flags = eventSymbol.Owner.Module.GetMethodSymbol(eventSymbol.Adder).Flags
+            return (flags & MethodAttributes.Static) == 0 &&
+                (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Private
         }
 
         private func AddBucket(
