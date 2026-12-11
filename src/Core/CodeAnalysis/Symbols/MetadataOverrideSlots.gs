@@ -735,21 +735,22 @@ internal shared class MetadataOverrideSlots {
         interfaceMethod MetadataMethodSymbol,
         context CompilationImportContext? = nil
     ) bool {
+        // Fail closed when any class in the hierarchy has unresolved MethodImpl rows.
         let hierarchy = BuildBaseFirstHierarchy(set, receiverType, context)
         for var i = hierarchy.Count - 1; i >= 0; i-- {
-            let currentType = hierarchy[i]
-            let rows = GetMethodImplRows(set, currentType, out var hasUnresolved, context)
-            for row in rows {
-                if object.ReferenceEquals(row.Declaration, interfaceMethod) &&
-                    MetadataAssignability.AreStructurallyEqual(set, row.DeclarationOwner, interfaceType, context) {
-                    return !object.ReferenceEquals(row.Body, selected)
-                }
-            }
+            let _ = GetMethodImplRows(set, hierarchy[i], out var hasUnresolved, context)
             if hasUnresolved {
                 return true
             }
-            if DirectlyDeclaresInterfaceOrDerived(set, currentType, interfaceType, context) {
-                return false
+        }
+        // Single source of truth: consult TryResolveInterfaceMapping so empty interface re-declarations
+        // that retain an inherited explicit MethodImpl report true consistently.
+        if !TryResolveInterfaceMapping(set, receiverType, interfaceType, out var mapping, context) || mapping == nil {
+            return false
+        }
+        for var k = 0; k < mapping.InterfaceMethods.Length; k++ {
+            if object.ReferenceEquals(mapping.InterfaceMethods[k], interfaceMethod) {
+                return mapping.IsExplicit[k] && !object.ReferenceEquals(mapping.TargetMethods[k], selected)
             }
         }
         return false
@@ -999,7 +1000,15 @@ internal shared class MetadataOverrideSlots {
         isExplicit bool,
         context CompilationImportContext? = nil
     ) MetadataOverrideVerificationResult {
+        let ifaceIsStatic = (interfaceMethod.Flags & MethodAttributes.Static) != 0
         let candidateFlags = candidateMethod.Flags
+        let candidateIsStatic = (candidateFlags & MethodAttributes.Static) != 0
+        if ifaceIsStatic != candidateIsStatic {
+            return MetadataOverrideVerificationResult.Fail(
+                MetadataOverrideVerificationFailureKind.SignatureMismatch,
+                "Candidate '${candidateMethod.Name}' staticness does not match interface slot '${interfaceMethod.Name}'."
+            )
+        }
         if !isExplicit {
             let vis = candidateFlags & MethodAttributes.MemberAccessMask
             if vis != MethodAttributes.Public {
@@ -1008,7 +1017,8 @@ internal shared class MetadataOverrideSlots {
                     "Implicit interface implementation '${candidateMethod.Name}' must be public."
                 )
             }
-            if (candidateFlags & MethodAttributes.Virtual) == 0 {
+            // Implicit implementations of static-virtual/static-abstract interface slots are `public static` (non-virtual).
+            if !ifaceIsStatic && (candidateFlags & MethodAttributes.Virtual) == 0 {
                 return MetadataOverrideVerificationResult.Fail(
                     MetadataOverrideVerificationFailureKind.TargetNotVirtual,
                     "Interface implementation '${candidateMethod.Name}' must be virtual."
@@ -1091,7 +1101,7 @@ internal shared class MetadataOverrideSlots {
                 ifaceDef.IsInterface {
                 for method in ifaceDef.Methods {
                     let flags = method.Flags
-                    if (flags & MethodAttributes.Static) == 0 && (flags & MethodAttributes.Virtual) != 0 {
+                    if (flags & MethodAttributes.Virtual) != 0 {
                         unimpl.Add(MetadataMethodInType(interfaceType, method))
                     }
                 }
@@ -1109,7 +1119,139 @@ internal shared class MetadataOverrideSlots {
                 defaultImplemented.Add(MetadataMethodInType(mapping.InterfaceType, ifaceMethod))
             }
         }
+        // Supplement instance interface map with static-virtual / static-abstract interface slots.
+        VerifyStaticVirtualInterfaceSlots(
+            set,
+            mapping.TargetType,
+            mapping.InterfaceType,
+            unimplemented,
+            defaultImplemented,
+            context
+        )
         return MetadataInterfaceCompletenessResult(unimplemented.ToImmutable(), defaultImplemented.ToImmutable())
+    }
+
+    private func VerifyStaticVirtualInterfaceSlots(
+        set ReferenceImageSet,
+        targetType TypeSymbol,
+        interfaceType TypeSymbol,
+        unimplemented ImmutableArray[MetadataMethodInType].Builder,
+        defaultImplemented ImmutableArray[MetadataMethodInType].Builder,
+        context CompilationImportContext?
+    ) {
+        if !TryUnwrapDefinitionAndArgs(set, interfaceType, out var ifaceDef, out var ifaceArgs, context) ||
+            ifaceDef == nil ||
+            !ifaceDef.IsInterface {
+            return
+        }
+        let staticSlots = List[MetadataMethodSymbol]()
+        for method in ifaceDef.Methods {
+            let flags = method.Flags
+            if (flags & MethodAttributes.Static) != 0 && (flags & MethodAttributes.Virtual) != 0 {
+                staticSlots.Add(method)
+            }
+        }
+        if staticSlots.Count == 0 {
+            return
+        }
+        let hierarchy = BuildBaseFirstHierarchy(set, targetType, context)
+        let allInterfaces = MetadataAssignability.GetAllInterfaces(set, targetType, context)
+        for slot in staticSlots {
+            let slotArity = slot.GenericParameters.Parameters.Length
+            let canonicalArgs = BuildCanonicalMethodTypeParameters(set, interfaceType, slot, slotArity, context)
+            let slotSig = MetadataTypeSubstitution.SubstituteMethodSignature(
+                set,
+                slot,
+                ifaceArgs,
+                canonicalArgs,
+                context
+            )
+            var resolvedBody MetadataMethodSymbol? = nil
+            var foundExplicit = false
+            // Walk most-derived to base for explicit MethodImpl rows targeting this static virtual slot.
+            for var level = hierarchy.Count - 1; level >= 0; level-- {
+                let currentType = hierarchy[level]
+                for row in GetMethodImplRows(set, currentType, context) {
+                    if object.ReferenceEquals(row.Declaration, slot) && MetadataAssignability.AreStructurallyEqual(
+                        set,
+                        row.DeclarationOwner,
+                        interfaceType,
+                        context
+                    ) &&
+                        (row.Body.Flags & MethodAttributes.Static) != 0 {
+                        resolvedBody = row.Body
+                        foundExplicit = true
+                        break
+                    }
+                }
+                if foundExplicit {
+                    break
+                }
+            }
+            // Otherwise search for an implicit public static implementation in targetType's hierarchy.
+            if resolvedBody == nil {
+                for var level = hierarchy.Count - 1; level >= 0; level-- {
+                    let currentType = hierarchy[level]
+                    if !TryUnwrapDefinitionAndArgs(
+                        set,
+                        currentType,
+                        out var currentDef,
+                        out var currentArgs,
+                        context
+                    ) ||
+                        currentDef == nil {
+                        continue
+                    }
+                    for candidate in currentDef.Methods {
+                        let cFlags = candidate.Flags
+                        if (cFlags & MethodAttributes.Static) == 0 ||
+                            (cFlags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public ||
+                            !string.Equals(candidate.Name, slot.Name, StringComparison.Ordinal) ||
+                            candidate.GenericParameters.Parameters.Length != slotArity {
+                            continue
+                        }
+                        let candSig = MetadataTypeSubstitution.SubstituteMethodSignature(
+                            set,
+                            candidate,
+                            currentArgs,
+                            canonicalArgs,
+                            context
+                        )
+                        if SignaturesMatchExact(set, slotSig, candSig, context) &&
+                            (
+                            slotArity == 0 || VerifyGenericOverrideConstraints(
+                                set,
+                                interfaceType,
+                                slot,
+                                currentType,
+                                candidate,
+                                canonicalArgs,
+                                context
+                            ).Succeeded
+                        ) {
+                            resolvedBody = candidate
+                            break
+                        }
+                    }
+                    if resolvedBody != nil {
+                        break
+                    }
+                }
+            }
+            if resolvedBody != nil {
+                if (resolvedBody.Flags & MethodAttributes.Abstract) != 0 {
+                    unimplemented.Add(MetadataMethodInType(interfaceType, slot))
+                }
+                continue
+            }
+            // Fall back to static default interface implementation (with ancestry dominance & re-abstraction).
+            let dimBody = TryResolveDefaultInterfaceImplementation(set, allInterfaces, interfaceType, slot, context)
+            if dimBody != nil && (dimBody.Flags & MethodAttributes.Abstract) == 0 {
+                defaultImplemented.Add(MetadataMethodInType(interfaceType, slot))
+            } else {
+                unimplemented.Add(MetadataMethodInType(interfaceType, slot))
+            }
+        }
     }
 
     /// Checks interface implementation completeness across every interface implemented by [`targetType`](paramref) (ADR-0209 Q29).
@@ -1186,23 +1328,24 @@ internal shared class MetadataOverrideSlots {
         context CompilationImportContext?
     ) List[TypeSymbol] {
         let reversed = List[TypeSymbol]()
-        let visited = HashSet[(MetadataModule, TypeDefinitionHandle)]()
+        let visitedDefs = HashSet[(MetadataModule, TypeDefinitionHandle)]()
+        let visitedSymbols = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
         var current TypeSymbol? = MetadataAssignability.UnwrapStructural(
             set,
             MetadataTypeSubstitution.NormalizeSourceLinkedType(set, type, context)
         )
-        while current != nil {
-            if !TryUnwrapDefinitionAndArgs(set, current, out var defSym, out _, context) || defSym == nil {
+        while current != nil && !(current is MissingTypeSymbol) {
+            if !visitedSymbols.Add(current) {
                 break
             }
-            if !visited.Add((defSym.Module, defSym.Handle)) {
-                break
+            if TryUnwrapDefinitionAndArgs(set, current, out var defSym, out _, context) && defSym != nil {
+                if !visitedDefs.Add((defSym.Module, defSym.Handle)) {
+                    break
+                }
+                reversed.Add(current)
             }
-            reversed.Add(current)
+            // Advance through GetSubstitutedBaseType even for shapes without a TypeDef (e.g., arrays -> System.Array).
             current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
-            if current is MissingTypeSymbol {
-                break
-            }
         }
         reversed.Reverse()
         return reversed
@@ -1840,8 +1983,17 @@ internal shared class MetadataOverrideSlots {
             let baseAttr = baseParams.Attributes[i]
             let derivedAttr = derivedParams.Attributes[i]
             // A derived generic override may not introduce stricter special constraints than its base slot.
+            // A base reference-class bound (e.g. `where T : Stream`) already proves reference type, so derived `where T : class` is not stricter.
+            let baseProvesReference = (baseAttr & GenericParameterAttributes.ReferenceTypeConstraint) != 0 ||
+                (
+                i < canonicalArgs.Length && MetadataAssignability.IsReferenceTypeForVariance(
+                    set,
+                    canonicalArgs[i],
+                    context
+                )
+            )
             let addedClass = (derivedAttr & GenericParameterAttributes.ReferenceTypeConstraint) != 0 &&
-                (baseAttr & GenericParameterAttributes.ReferenceTypeConstraint) == 0
+                !baseProvesReference
             let addedStruct = (derivedAttr & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 &&
                 (baseAttr & GenericParameterAttributes.NotNullableValueTypeConstraint) == 0
             let addedNew = (derivedAttr & GenericParameterAttributes.DefaultConstructorConstraint) != 0 &&

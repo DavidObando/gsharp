@@ -1609,6 +1609,387 @@ open class Issue5144OverrideAndPatternTests {
     }
 
     // -------------------------------------------------------------------------
+    // Review Round-2 Regressions (PR #6474 threads 4894302759..4894303165)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q11_Q23_ImportedArraySymbol_AdvancesThroughSystemArray_ForInterfaceMapAndGetEnumerator() {
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+
+        let arrayDef = TypeOf(coreLib, "System.Array")
+        let iEnumDef = TypeOf(coreLib, "System.Collections.IEnumerable")
+        let intArraySym = set.GetArray(TypeSymbol.Int32)
+
+        // Q11: TryResolveInterfaceMapping(int[], System.Collections.IEnumerable) advances through System.Array.
+        Assert.True(MetadataOverrideSlots.TryResolveInterfaceMapping(set, intArraySym, iEnumDef, out var arrayMap))
+        Assert.Single(arrayMap.InterfaceMethods)
+        Assert.NotNull(arrayMap.TargetMethods[0])
+        Assert.Same(arrayDef, arrayMap.TargetMethods[0]!!.Owner)
+        Assert.Equal("GetEnumerator", arrayMap.TargetMethods[0]!!.Name)
+
+        // Q23: ResolveGetEnumerator(int[]) selects inherited System.Array.GetEnumerator rather than IEnumerable<int>.GetEnumerator.
+        let getEnum = MetadataPatternShapes.ResolveGetEnumerator(
+            set,
+            intArraySym,
+            out var isAmbiguous,
+            out var isInterfaceFallback
+        )
+        Assert.False(isAmbiguous)
+        Assert.False(isInterfaceFallback)
+        Assert.NotNull(getEnum)
+        Assert.Same(arrayDef, getEnum!!.Method.Owner)
+        Assert.Equal("GetEnumerator", getEnum!!.Method.Name)
+    }
+
+    @Fact
+    func Q29_StaticAbstractAndStaticVirtualInterfaceSlots_VerifyStaticnessAndCompleteness() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144StaticVirt {",
+                    "    public interface IFactory<TSelf> where TSelf : IFactory<TSelf> {",
+                    "        static abstract TSelf Create();",
+                    "        static virtual string Tag() => \"default-tag\";",
+                    "        string InstanceName();",
+                    "    }",
+                    "    public class CompleteFactory : IFactory<CompleteFactory> {",
+                    "        public static CompleteFactory Create() => new CompleteFactory();",
+                    "        public string InstanceName() => \"complete\";",
+                    "    }",
+                    "    public class ExplicitStaticFactory : IFactory<ExplicitStaticFactory> {",
+                    "        static ExplicitStaticFactory IFactory<ExplicitStaticFactory>.Create() => new ExplicitStaticFactory();",
+                    "        public string InstanceName() => \"explicit\";",
+                    "    }",
+                    "    public class WrongCandidates {",
+                    "        public WrongCandidates Create() => new WrongCandidates();",
+                    "        public static string InstanceName() => \"wrong\";",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "StaticVirtQ29_5144"
+        )
+        let missingStaticPePath = WriteImage(BuildMissingStaticAbstractImage(), "MissingStaticQ29_5144.dll")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath, missingStaticPePath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("StaticVirtQ29_5144")!!
+        let missingModule = set.FindModule("MissingStaticQ29_5144")!!
+
+        let iFactoryDef = TypeOf(module, "N5144StaticVirt.IFactory`1")
+        let completeFactory = TypeOf(module, "N5144StaticVirt.CompleteFactory")
+        let explicitFactory = TypeOf(module, "N5144StaticVirt.ExplicitStaticFactory")
+        let wrongCand = TypeOf(module, "N5144StaticVirt.WrongCandidates")
+
+        let iFactoryComplete = set.GetConstructed(iFactoryDef, ImmutableArray.Create[TypeSymbol](completeFactory))
+        let iFactoryWrong = set.GetConstructed(iFactoryDef, ImmutableArray.Create[TypeSymbol](wrongCand))
+        let ifaceCreate = MethodNamed(iFactoryDef, "Create")
+        let ifaceInstanceName = MethodNamed(iFactoryDef, "InstanceName")
+
+        // Valid implicit public static implementation of static abstract method succeeds (not Virtual!).
+        Assert.True(
+            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
+                set,
+                iFactoryComplete,
+                ifaceCreate,
+                completeFactory,
+                MethodNamed(completeFactory, "Create"),
+                isExplicit: false
+            )
+                .Succeeded
+        )
+
+        // Instance candidate for static interface slot rejected on BOTH implicit and explicit paths.
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.SignatureMismatch,
+            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
+                set,
+                iFactoryWrong,
+                ifaceCreate,
+                wrongCand,
+                MethodNamed(wrongCand, "Create"),
+                isExplicit: false
+            )
+                .FailureKind
+        )
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.SignatureMismatch,
+            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
+                set,
+                iFactoryWrong,
+                ifaceCreate,
+                wrongCand,
+                MethodNamed(wrongCand, "Create"),
+                isExplicit: true
+            )
+                .FailureKind
+        )
+
+        // Static candidate for instance interface slot rejected even on explicit path.
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.SignatureMismatch,
+            MetadataOverrideSlots.VerifyInterfaceSlotImplementation(
+                set,
+                iFactoryWrong,
+                ifaceInstanceName,
+                wrongCand,
+                MethodNamed(wrongCand, "InstanceName"),
+                isExplicit: true
+            )
+                .FailureKind
+        )
+
+        // Complete implicit and explicit static-abstract implementers are complete with Tag() as static DIM.
+        let completeResult = MetadataOverrideSlots.VerifyConcreteTypeCompleteness(set, completeFactory)
+        Assert.True(completeResult.IsComplete)
+        Assert.Single(completeResult.InterfaceCompleteness.DefaultImplementedMembers)
+        Assert.Equal("Tag", completeResult.InterfaceCompleteness.DefaultImplementedMembers[0].Method.Name)
+
+        let explicitResult = MetadataOverrideSlots.VerifyConcreteTypeCompleteness(set, explicitFactory)
+        Assert.True(explicitResult.IsComplete)
+
+        // Synthetic PE class implementing IStaticOnly without implementing static abstract Make() -> incomplete!
+        let iStaticOnly = TypeOf(missingModule, "N5144MissStatic.IStaticOnly")
+        let incompleteStatic = TypeOf(missingModule, "N5144MissStatic.IncompleteStatic")
+        let incompleteResult = MetadataOverrideSlots.VerifyInterfaceImplementationCompleteness(
+            set,
+            incompleteStatic,
+            iStaticOnly
+        )
+        Assert.False(incompleteResult.IsComplete)
+        Assert.Single(incompleteResult.UnimplementedMembers)
+        Assert.Equal("Make", incompleteResult.UnimplementedMembers[0].Method.Name)
+    }
+
+    @Fact
+    func Q11_HasExplicitInterfaceImplementation_RetainsInheritedExplicitBindingAcrossEmptyRedeclaration() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144RetainExp {",
+                    "    public interface IReimpl { string Call(); }",
+                    "    public class ExplicitOnlyBase : IReimpl {",
+                    "        string IReimpl.Call() => \"explicit-only\";",
+                    "        public void Unrelated() { }",
+                    "    }",
+                    "    public class ExplicitOnlyDerivedReimpl : ExplicitOnlyBase, IReimpl { }",
+                    "}"
+                }
+            ),
+            assemblyName: "RetainExpQ11_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("RetainExpQ11_5144")!!
+
+        let iReimpl = TypeOf(module, "N5144RetainExp.IReimpl")
+        let expBase = TypeOf(module, "N5144RetainExp.ExplicitOnlyBase")
+        let expDerived = TypeOf(module, "N5144RetainExp.ExplicitOnlyDerivedReimpl")
+        let ifaceCall = MethodNamed(iReimpl, "Call")
+        let unrelated = MethodNamed(expBase, "Unrelated")
+        let explicitBody = expBase.Methods.Single((m MetadataMethodSymbol) -> m.Name.EndsWith(".Call"))
+
+        // ExplicitOnlyDerivedReimpl re-declares IReimpl without rebinding Call(), so it retains ExplicitOnlyBase's explicit MethodImpl.
+        Assert.True(
+            MetadataOverrideSlots.HasExplicitInterfaceImplementation(set, expDerived, unrelated, iReimpl, ifaceCall)
+        )
+        Assert.False(
+            MetadataOverrideSlots.HasExplicitInterfaceImplementation(set, expDerived, explicitBody, iReimpl, ifaceCall)
+        )
+    }
+
+    @Fact
+    func Q29_VerifyOverride_ClassConstraintNotStricterThanReferenceClassBound() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.IO;",
+                    "namespace N5144RefClassBound {",
+                    "    public class Base {",
+                    "        public virtual void UseStream<T>(T s) where T : Stream { }",
+                    "        public virtual void UseDisp<T>(T d) where T : IDisposable { }",
+                    "    }",
+                    "    public class Candidates {",
+                    "        public void ClassStream<T>(T s) where T : class { }",
+                    "        public void ClassDisp<T>(T d) where T : class { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "RefClassBoundQ29_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("RefClassBoundQ29_5144")!!
+
+        let baseType = TypeOf(module, "N5144RefClassBound.Base")
+        let candidates = TypeOf(module, "N5144RefClassBound.Candidates")
+
+        // Base `where T : Stream` already proves T is a reference type, so derived `where T : class` is NOT stricter.
+        Assert.True(
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "UseStream"),
+                candidates,
+                MethodNamed(candidates, "ClassStream")
+            )
+                .Succeeded
+        )
+
+        // Base `where T : IDisposable` allows value types, so derived `where T : class` IS stricter -> ConstraintMismatch.
+        Assert.Equal(
+            MetadataOverrideVerificationFailureKind.ConstraintMismatch,
+            MetadataOverrideSlots.VerifyOverride(
+                set,
+                baseType,
+                MethodNamed(baseType, "UseDisp"),
+                candidates,
+                MethodNamed(candidates, "ClassDisp")
+            )
+                .FailureKind
+        )
+    }
+
+    @Fact
+    func Q23_ResolveDeconstructMethods_TraversesInheritedInterfaceClosureWithHidingAndDeduplication() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144IfaceDecon {",
+                    "    public interface IParent<T> {",
+                    "        void Deconstruct(out T a, out int b);",
+                    "        void Deconstruct(out T a, out int b, out string c);",
+                    "    }",
+                    "    public interface ILeft : IParent<string> { }",
+                    "    public interface IRight : IParent<string> { }",
+                    "    public interface IChild : ILeft, IRight {",
+                    "        new void Deconstruct(out string a, out int b);",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "IfaceDeconQ23_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("IfaceDeconQ23_5144")!!
+
+        let iParent = TypeOf(module, "N5144IfaceDecon.IParent`1")
+        let iChild = TypeOf(module, "N5144IfaceDecon.IChild")
+
+        // Arity 3 inherited from IParent<string> via both ILeft and IRight -> found once (deduplicated) with T = string.
+        let arity3 = MetadataPatternShapes.ResolveDeconstructMethods(set, iChild, expectedArity: 3)
+        Assert.Single(arity3)
+        Assert.Same(iParent, arity3[0].Method.Owner)
+        let sig3 = arity3[0].GetSubstitutedSignature(set)
+        Assert.Equal("System.String&", MetadataTypeKeys.Of(sig3.Parameters[0].Type))
+
+        // Arity 2 hidden by IChild's own declaration -> returns only IChild's method, suppressing IParent's.
+        let arity2 = MetadataPatternShapes.ResolveDeconstructMethods(set, iChild, expectedArity: 2)
+        Assert.Single(arity2)
+        Assert.Same(iChild, arity2[0].Method.Owner)
+
+        // All arities -> exactly 2 (arity 2 from IChild + arity 3 from IParent<string>).
+        Assert.Equal(2, MetadataPatternShapes.ResolveDeconstructMethods(set, iChild).Length)
+    }
+
+    @Fact
+    func Q23_AsyncMethodBuilder_ResolvesClosedGenericBuilderType() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.Runtime.CompilerServices;",
+                    "namespace N5144ClosedBuilder {",
+                    "    public struct ClosedBuilder<T> {",
+                    "        public static ClosedBuilder<T> Create() => default;",
+                    "        public FixedIntTask Task => default;",
+                    "        public void Start<TSM>(ref TSM sm) where TSM : IAsyncStateMachine { }",
+                    "        public void SetStateMachine(IAsyncStateMachine sm) { }",
+                    "        public void SetResult() { }",
+                    "        public void SetException(Exception ex) { }",
+                    "        public void AwaitOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : INotifyCompletion where TSM : IAsyncStateMachine { }",
+                    "        public void AwaitUnsafeOnCompleted<TA, TSM>(ref TA a, ref TSM sm) where TA : ICriticalNotifyCompletion where TSM : IAsyncStateMachine { }",
+                    "    }",
+                    "    [AsyncMethodBuilder(typeof(ClosedBuilder<int>))]",
+                    "    public struct FixedIntTask { }",
+                    "}"
+                }
+            ),
+            assemblyName: "ClosedBuilderQ23_5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("ClosedBuilderQ23_5144")!!
+        let fixedIntTask = TypeOf(module, "N5144ClosedBuilder.FixedIntTask")
+
+        Assert.True(MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, fixedIntTask, out var shape))
+        Assert.Equal(AsyncMethodBuilderKind.Custom, shape.Kind)
+        Assert.Equal(
+            "ClosedBuilderQ23_5144!N5144ClosedBuilder.ClosedBuilder`1<System.Int32>",
+            MetadataTypeKeys.Of(shape.BuilderType)
+        )
+        Assert.True(shape.IsValid)
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
+    func Q23_CompareHarness_HandlesPerTypeAsyncEnumerableAndMalformedAttributeBlobsFailClosed() {
+        // 1. Per-type CompareAsyncEnumerablePair covers both valid IAsyncEnumerable<T> implementers, duck-typed
+        //    async enumerables, and invalid non-awaitable MoveNextAsync() shapes with zero disagreements.
+        using let asyncFixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System.Collections.Generic;",
+                    "using System.Threading;",
+                    "using System.Threading.Tasks;",
+                    "namespace N5144CmpAsync {",
+                    "    public class ConcreteStream : IAsyncEnumerable<string> {",
+                    "        public IAsyncEnumerator<string> GetAsyncEnumerator(CancellationToken ct = default) => throw null!;",
+                    "    }",
+                    "    public struct GoodDuckEnum {",
+                    "        public int Current => 0;",
+                    "        public ValueTask<bool> MoveNextAsync() => default;",
+                    "    }",
+                    "    public class GoodDuckStream {",
+                    "        public GoodDuckEnum GetAsyncEnumerator() => default;",
+                    "    }",
+                    "    public struct BadDuckEnum {",
+                    "        public int Current => 0;",
+                    "        public int MoveNextAsync() => 0;",
+                    "    }",
+                    "    public class BadDuckStream {",
+                    "        public BadDuckEnum GetAsyncEnumerator() => default;",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "CmpAsyncQ23_5144"
+        )
+        using let asyncResolver = HandleResolver([]string{asyncFixture.AssemblyPath})
+        Assert.Empty(MetadataModelComparison.CompareFixture(asyncResolver, asyncResolver.ImageSet!!))
+
+        // 2. Malformed [AsyncMethodBuilder] and [InterpolatedStringHandlerArgument] blobs (truncated / trailing bytes)
+        //    must not crash compare mode!
+        let malformedPath = WriteImage(
+            BuildMalformedAttributeBlobsImage(includeHugeArrayCount: false),
+            "MalformedCmpQ23_5144.dll"
+        )
+        using let resolver = HandleResolver([]string{malformedPath})
+        let set = resolver.ImageSet!!
+        let _ = MetadataModelComparison.CompareFixture(resolver, set)
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers & Synthetic PE builders
     // -------------------------------------------------------------------------
 
@@ -2218,7 +2599,7 @@ open class Issue5144OverrideAndPatternTests {
             return image.ToArray()
         }
 
-        private func BuildMalformedAttributeBlobsImage()[]uint8 {
+        private func BuildMalformedAttributeBlobsImage(includeHugeArrayCount bool = true)[]uint8 {
             let metadata = MetadataBuilder()
             metadata.AddModule(
                 0,
@@ -2375,22 +2756,24 @@ open class Issue5144OverrideAndPatternTests {
                 metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x01, 0x61, 0x00, 0x00, 0xAA})
             )
 
-            let _ = metadata.AddMethodDefinition(
-                MethodAttributes.Public | MethodAttributes.HideBySig,
-                MethodImplAttributes.IL,
-                metadata.GetOrAddString("HugeArrayCount"),
-                oneObjParamSig,
-                -1,
-                MetadataTokens.ParameterHandle(nextParamRow)
-            )
-            let p3 = metadata.AddParameter(ParameterAttributes.None, metadata.GetOrAddString("h"), 1)
-            nextParamRow++
-            // Prolog 0x0001 + Int32 count = 0x7FFFFFFF (2,147,483,647) with no elements -> must fail before CreateBuilder!
-            metadata.AddCustomAttribute(
-                p3,
-                handlerArrayCtor,
-                metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0xFF, 0xFF, 0xFF, 0x7F, 0x00, 0x00})
-            )
+            if includeHugeArrayCount {
+                let _ = metadata.AddMethodDefinition(
+                    MethodAttributes.Public | MethodAttributes.HideBySig,
+                    MethodImplAttributes.IL,
+                    metadata.GetOrAddString("HugeArrayCount"),
+                    oneObjParamSig,
+                    -1,
+                    MetadataTokens.ParameterHandle(nextParamRow)
+                )
+                let p3 = metadata.AddParameter(ParameterAttributes.None, metadata.GetOrAddString("h"), 1)
+                nextParamRow++
+                // Prolog 0x0001 + Int32 count = 0x7FFFFFFF (2,147,483,647) with no elements -> must fail before CreateBuilder!
+                metadata.AddCustomAttribute(
+                    p3,
+                    handlerArrayCtor,
+                    metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0xFF, 0xFF, 0xFF, 0x7F, 0x00, 0x00})
+                )
+            }
 
             let _ = metadata.AddMethodDefinition(
                 MethodAttributes.Public | MethodAttributes.HideBySig,
@@ -2711,6 +3094,88 @@ open class Issue5144OverrideAndPatternTests {
                 MetadataTokens.MethodDefinitionHandle(nextMethodRow)
             )
             metadata.AddInterfaceImplementation(diamondImpl, iDiamond)
+
+            let image = BlobBuilder()
+            ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            ).Serialize(image)
+            return image.ToArray()
+        }
+
+        private func BuildMissingStaticAbstractImage()[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString("MissingStaticQ29_5144.dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                GuidHandle(),
+                GuidHandle()
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString("MissingStaticQ29_5144"),
+                Version(1, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let runtime = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                StringHandle(),
+                BlobHandle(),
+                cast[AssemblyFlags](0),
+                BlobHandle()
+            )
+            let objectRef = metadata.AddTypeReference(
+                runtime,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            let staticVoidSigBlob = BlobBuilder()
+            BlobEncoder(staticVoidSigBlob).MethodSignature(isInstanceMethod: false).Parameters(
+                0,
+                (r ReturnTypeEncoder) -> r.Void(),
+                (p ParametersEncoder) -> { }
+            )
+            let staticVoidSig = metadata.GetOrAddBlob(staticVoidSigBlob)
+
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                StringHandle(),
+                metadata.GetOrAddString("<Module>"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let iStaticOnly = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144MissStatic"),
+                metadata.GetOrAddString("IStaticOnly"),
+                EntityHandle(),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let _ = metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.Virtual | MethodAttributes.Abstract |
+                MethodAttributes.NewSlot | MethodAttributes.HideBySig,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("Make"),
+                staticVoidSig,
+                -1,
+                MetadataTokens.ParameterHandle(1)
+            )
+            let incompleteStatic = metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Abstract,
+                metadata.GetOrAddString("N5144MissStatic"),
+                metadata.GetOrAddString("IncompleteStatic"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(2)
+            )
+            metadata.AddInterfaceImplementation(incompleteStatic, iStaticOnly)
 
             let image = BlobBuilder()
             ManagedPEBuilder(

@@ -198,6 +198,7 @@ internal shared class MetadataOverrideAndPatternComparison {
         }
 
         CompareEnumerablePair(set, subject, symbol, clrType, result)
+        CompareAsyncEnumerablePair(set, subject, symbol, clrType, result)
         CompareAwaitablePair(set, subject, symbol, clrType, result)
         CompareDisposablePair(set, subject, symbol, clrType, result)
         if HasAsyncMethodBuilderAttribute(symbol) {
@@ -382,20 +383,35 @@ internal shared class MetadataOverrideAndPatternComparison {
         var expectedGetAsync MethodInfo? = nil
         var expectedMoveNext MethodInfo? = nil
         try {
+            var asyncEnumerableIface Type? = nil
             if clrType.IsGenericType && !clrType.IsGenericTypeDefinition && clrType.GetGenericTypeDefinition()
                 .FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
-                expectedGetAsync = clrType.GetMethod("GetAsyncEnumerator")
+                asyncEnumerableIface = clrType
+            } else {
+                for iface in ClrTypeUtilities.SafeGetInterfaces(clrType) {
+                    if iface.IsGenericType && !iface.IsGenericTypeDefinition && iface.GetGenericTypeDefinition()
+                        .FullName == "System.Collections.Generic.IAsyncEnumerable`1" {
+                        asyncEnumerableIface = iface
+                        break
+                    }
+                }
+            }
+            if asyncEnumerableIface != nil {
+                expectedGetAsync = asyncEnumerableIface.GetMethod("GetAsyncEnumerator")
                 if expectedGetAsync != nil {
                     expectedMoveNext = expectedGetAsync.ReturnType.GetMethod("MoveNextAsync")
                     expectedOk = expectedMoveNext != nil && expectedGetAsync.ReturnType.GetProperty("Current") != nil
                 }
-            } else {
-                expectedOk = MemberLookup.TryResolveClrPatternAsyncEnumerator(
-                    clrType,
-                    out expectedGetAsync,
-                    out expectedMoveNext,
-                    out _
-                )
+            } else if MemberLookup.TryResolveClrPatternAsyncEnumerator(
+                clrType,
+                out expectedGetAsync,
+                out expectedMoveNext,
+                out _
+            ) &&
+                expectedMoveNext != nil {
+                // Verify the complete awaitable MoveNextAsync -> bool shape without weakening handle-side validation.
+                let moveNextAwaitable = AwaitableShape.Resolve(expectedMoveNext.ReturnType)
+                expectedOk = moveNextAwaitable != nil && moveNextAwaitable.ResultType.FullName == "System.Boolean"
             }
         } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
             return
@@ -463,11 +479,20 @@ internal shared class MetadataOverrideAndPatternComparison {
             expected = AsyncMethodBuilderInfo.Resolve(clrType, resolver)
         } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) ||
             ex is ArgumentException ||
-            ex is InvalidOperationException {
+            ex is InvalidOperationException ||
+            ex is BadImageFormatException ||
+            ex is CustomAttributeFormatException {
             return
         }
-        let actualOk = MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, symbol, out var actual)
         let expectedOk = expected != nil
+        var actualOk = false
+        var actual MetadataAsyncMethodBuilderShape? = nil
+        try {
+            actualOk = MetadataPatternShapes.TryResolveAsyncMethodBuilderShape(set, symbol, out actual)
+        } catch (BadImageFormatException) {
+            result.Add(ModelDisagreement("Q23.async-builder", subject, expectedOk.ToString(), "<unresolved>"))
+            return
+        }
         if expectedOk != actualOk {
             result.Add(ModelDisagreement("Q23.async-builder", subject, expectedOk.ToString(), actualOk.ToString()))
             return
@@ -606,12 +631,32 @@ internal shared class MetadataOverrideAndPatternComparison {
                 if symParams[i].Handle.IsNil {
                     continue
                 }
-                let expectedNames = InterpolatedStringHandlerInfo.ReadForwardedNames(clrParams[i])
-                let actualNames = MetadataPatternShapes.ReadInterpolatedStringHandlerArguments(
-                    symbol.Module,
-                    symParams[i].Handle
-                )
+                var expectedNames ImmutableArray[string?]
+                try {
+                    expectedNames = InterpolatedStringHandlerInfo.ReadForwardedNames(clrParams[i])
+                } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) ||
+                    ex is BadImageFormatException ||
+                    ex is CustomAttributeFormatException {
+                    continue
+                }
                 let expectedText = string.Join(",", expectedNames.Select((n string?) -> n ?? "<null>"))
+                var actualNames ImmutableArray[string?]
+                try {
+                    actualNames = MetadataPatternShapes.ReadInterpolatedStringHandlerArguments(
+                        symbol.Module,
+                        symParams[i].Handle
+                    )
+                } catch (BadImageFormatException) {
+                    result.Add(
+                        ModelDisagreement(
+                            "Q23.handler-arguments",
+                            subject + "." + method.Name + "#" + i.ToString(),
+                            expectedText,
+                            "<unresolved>"
+                        )
+                    )
+                    continue
+                }
                 let actualText = string.Join(",", actualNames.Select((n string?) -> n ?? "<null>"))
                 if expectedText != actualText {
                     result.Add(

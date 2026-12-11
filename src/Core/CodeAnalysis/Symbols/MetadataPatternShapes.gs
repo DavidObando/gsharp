@@ -272,25 +272,16 @@ internal shared class MetadataPatternShapes {
             return nil
         }
 
-        // 1. Walk self and base-class chain.
-        let visited = HashSet[(MetadataModule, TypeDefinitionHandle)]()
-        var current TypeSymbol? = normType
-        while current != nil && !(current is MissingTypeSymbol) {
-            if !TryUnwrapDefinitionAndArgs(set, current, out var defSym, out _, context) || defSym == nil {
-                break
-            }
-            if !visited.Add((defSym.Module, defSym.Handle)) {
-                break
-            }
-            let candidates = CollectDeclaredParameterlessPublicInstanceMethods(defSym, "GetEnumerator")
+        // 1. Walk self and base-class chain (advancing through GetSubstitutedBaseType even for array/composite shapes without a TypeDef).
+        for level in EnumerateLookupHierarchy(set, normType, includeInterfacesForInterfaceReceiver: false, context) {
+            let candidates = CollectDeclaredParameterlessPublicInstanceMethods(level.Definition, "GetEnumerator")
             if candidates.Count > 1 {
                 isAmbiguous = true
                 return nil
             }
             if candidates.Count == 1 {
-                return MetadataMethodInType(current, candidates[0])
+                return MetadataMethodInType(level.Owner, candidates[0])
             }
-            current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
         }
 
         // 2. Fallback to implemented interfaces: IEnumerable<T> > IEnumerable > first other interface.
@@ -621,14 +612,16 @@ internal shared class MetadataPatternShapes {
     // -------------------------------------------------------------------------
 
     /// Reads `[System.Runtime.CompilerServices.AsyncMethodBuilderAttribute(typeof(T))]` directly from a custom
-    /// attribute blob without reflection, failing closed on malformed blobs (ADR-0209 Q16, Q23).
+    /// attribute blob without reflection, supporting both open definitions and closed generic builders and failing
+    /// closed on malformed blobs (ADR-0209 Q16, Q23).
     internal func TryReadAsyncMethodBuilderAttribute(
         set ReferenceImageSet,
         module MetadataModule,
         entity EntityHandle,
-        out builderDefinition MetadataTypeSymbol?
+        out builderType TypeSymbol?,
+        context CompilationImportContext? = nil
     ) bool {
-        builderDefinition = nil
+        builderType = nil
         if entity.IsNil {
             return false
         }
@@ -657,8 +650,8 @@ internal shared class MetadataPatternShapes {
         if string.IsNullOrEmpty(serializedTypeName) {
             return false
         }
-        builderDefinition = ResolveSerializedTypeName(set, module, serializedTypeName)
-        return builderDefinition != nil
+        builderType = ResolveSerializedTypeName(set, module, serializedTypeName, context)
+        return builderType != nil
     }
 
     /// Resolves the async method builder shape for [`kickoffReturnType`](paramref) matching
@@ -820,17 +813,8 @@ internal shared class MetadataPatternShapes {
         }
 
         // AppendLiteral / AppendFormatted may be inherited from a base class in class-based handlers.
-        let visited = HashSet[(MetadataModule, TypeDefinitionHandle)]()
-        var current TypeSymbol? = peeled
-        while current != nil && !(current is MissingTypeSymbol) {
-            if !TryUnwrapDefinitionAndArgs(set, current, out var currentDef, out var currentArgs, context) ||
-                currentDef == nil {
-                break
-            }
-            if !visited.Add((currentDef.Module, currentDef.Handle)) {
-                break
-            }
-            for method in currentDef.Methods {
+        for level in EnumerateLookupHierarchy(set, peeled, includeInterfacesForInterfaceReceiver: false, context) {
+            for method in level.Definition.Methods {
                 let flags = method.Flags
                 if (flags & MethodAttributes.Static) != 0 ||
                     (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public {
@@ -841,7 +825,7 @@ internal shared class MetadataPatternShapes {
                         let sig = MetadataTypeSubstitution.SubstituteMethodSignature(
                             set,
                             method,
-                            currentArgs,
+                            level.TypeArguments,
                             context: context
                         )
                         let retSpecial = MetadataTypeSubstitution.TryGetSpecialType(
@@ -853,14 +837,14 @@ internal shared class MetadataPatternShapes {
                             MetadataModifiers.Strip(sig.Parameters[0].Type)
                         ) == SpecialType.String &&
                             (retSpecial == SpecialType.Void || retSpecial == SpecialType.Boolean) {
-                            appendLiterals.Add(MetadataMethodInType(current, method))
+                            appendLiterals.Add(MetadataMethodInType(level.Owner, method))
                         }
                     }
                 } else if string.Equals(method.Name, "AppendFormatted", StringComparison.Ordinal) {
                     let sig = MetadataTypeSubstitution.SubstituteMethodSignature(
                         set,
                         method,
-                        currentArgs,
+                        level.TypeArguments,
                         context: context
                     )
                     let retSpecial = MetadataTypeSubstitution.TryGetSpecialType(
@@ -870,11 +854,10 @@ internal shared class MetadataPatternShapes {
                     if sig.Parameters.Length >= 1 &&
                         sig.Parameters.Length <= 3 &&
                         (retSpecial == SpecialType.Void || retSpecial == SpecialType.Boolean) {
-                        appendFormatteds.Add(MetadataMethodInType(current, method))
+                        appendFormatteds.Add(MetadataMethodInType(level.Owner, method))
                     }
                 }
             }
-            current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
         }
 
         shape = MetadataInterpolatedStringHandlerShape(
@@ -986,6 +969,8 @@ internal shared class MetadataPatternShapes {
 
     /// Resolves public instance non-generic `Deconstruct` methods returning `void` with all `out` parameters
     /// (matching [`expectedArity`](paramref) when positive, or any arity >= 2 when `expectedArity <= 0`) (ADR-0209 Q23).
+    /// @remarks Traverses the base-class hierarchy for classes/structs/arrays and the substituted interface closure
+    /// for interface receivers, preserving signature hiding and diamond duplicate suppression.
     internal func ResolveDeconstructMethods(
         set ReferenceImageSet,
         type TypeSymbol,
@@ -1000,16 +985,11 @@ internal shared class MetadataPatternShapes {
             return ImmutableArray[MetadataMethodInType].Empty
         }
         let result = ImmutableArray.CreateBuilder[MetadataMethodInType]()
-        let visited = HashSet[(MetadataModule, TypeDefinitionHandle)]()
-        var current TypeSymbol? = normType
-        while current != nil && !(current is MissingTypeSymbol) {
-            if !TryUnwrapDefinitionAndArgs(set, current, out var defSym, out var typeArgs, context) || defSym == nil {
-                break
-            }
-            if !visited.Add((defSym.Module, defSym.Handle)) {
-                break
-            }
-            for method in defSym.Methods {
+        let seenMethods = HashSet[MetadataMethodSymbol](ReferenceEqualityComparer.Instance)
+        let seenParamSignatures = List[ImmutableArray[TypeSymbol]]()
+        for level in EnumerateLookupHierarchy(set, normType, includeInterfacesForInterfaceReceiver: true, context) {
+            let levelAddedSignatures = List[ImmutableArray[TypeSymbol]]()
+            for method in level.Definition.Methods {
                 let flags = method.Flags
                 if (flags & MethodAttributes.Static) != 0 ||
                     (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public ||
@@ -1017,7 +997,12 @@ internal shared class MetadataPatternShapes {
                     !string.Equals(method.Name, "Deconstruct", StringComparison.Ordinal) {
                     continue
                 }
-                let sig = MetadataTypeSubstitution.SubstituteMethodSignature(set, method, typeArgs, context: context)
+                let sig = MetadataTypeSubstitution.SubstituteMethodSignature(
+                    set,
+                    method,
+                    level.TypeArguments,
+                    context: context
+                )
                 if MetadataTypeSubstitution.TryGetSpecialType(set, MetadataModifiers.Strip(sig.ReturnType)) !=
                 SpecialType.Void {
                     continue
@@ -1027,17 +1012,27 @@ internal shared class MetadataPatternShapes {
                     continue
                 }
                 var allOut = true
+                let paramTypes = ImmutableArray.CreateBuilder[TypeSymbol](paramCount)
                 for p in sig.Parameters {
                     if !p.IsOut || MetadataModifiers.Strip(p.Type) is not ByRefTypeSymbol {
                         allOut = false
                         break
                     }
+                    paramTypes.Add(p.Type)
                 }
-                if allOut {
-                    result.Add(MetadataMethodInType(current, method))
+                if !allOut || !seenMethods.Add(method) {
+                    continue
                 }
+                let paramSig = paramTypes.MoveToImmutable()
+                if IsShadowedByExistingSignature(set, seenParamSignatures, paramSig, context) {
+                    continue
+                }
+                result.Add(MetadataMethodInType(level.Owner, method))
+                levelAddedSignatures.Add(paramSig)
             }
-            current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
+            for added in levelAddedSignatures {
+                seenParamSignatures.Add(added)
+            }
         }
         return result.ToImmutable()
     }
@@ -1091,7 +1086,7 @@ internal shared class MetadataPatternShapes {
                 return (AsyncMethodBuilderKind.AsyncIterator, iterBuilder, retArgs[0])
             }
             // 4. Custom task-like via [AsyncMethodBuilder(typeof(...))] on the return type (including ValueTask / ValueTask<T>).
-            if TryReadAsyncMethodBuilderAttribute(set, retDef.Module, retDef.Handle, out var attrBuilder) &&
+            if TryReadAsyncMethodBuilderAttribute(set, retDef.Module, retDef.Handle, out var attrBuilder, context) &&
                 attrBuilder != nil {
                 let resultType = if retArgs.Length == 1 {
                     retArgs[0]
@@ -1267,73 +1262,206 @@ internal shared class MetadataPatternShapes {
     private func ResolveSerializedTypeName(
         set ReferenceImageSet,
         originModule MetadataModule,
-        serializedName string
-    ) MetadataTypeSymbol? {
-        SplitAssemblyQualifiedName(serializedName, out var typeName, out var assemblySimpleName)
-        if string.IsNullOrEmpty(typeName) {
+        serializedName string,
+        context CompilationImportContext?
+    ) TypeSymbol? {
+        let parseOptions = TypeNameParseOptions()
+        parseOptions.MaxNodes = 256
+        if !TypeName.TryParse(serializedName.AsSpan(), out var parsed, parseOptions) || parsed == nil {
             return nil
         }
-        if !string.IsNullOrEmpty(assemblySimpleName) {
-            // Preserve assembly identity: TryResolveNameInAssembly already follows type forwarders,
-            // so a failed scoped lookup must fail closed rather than picking an unrelated namesake.
-            return if set.TryResolveNameInAssembly(assemblySimpleName, typeName) is {} resolvedInAsm {
-                set.GetTypeSymbol(resolvedInAsm)
+        return ResolveParsedTypeName(set, originModule, parsed, context)
+    }
+
+    private func ResolveParsedTypeName(
+        set ReferenceImageSet,
+        originModule MetadataModule,
+        typeName TypeName,
+        context CompilationImportContext?
+    ) TypeSymbol? {
+        if typeName.IsConstructedGenericType {
+            let defType = ResolveParsedTypeName(set, originModule, typeName.GetGenericTypeDefinition(), context)
+            if defType is not MetadataTypeSymbol defSym {
+                return nil
+            }
+            let parsedArgs = typeName.GetGenericArguments()
+            let argsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](parsedArgs.Length)
+            for parsedArg in parsedArgs {
+                let resolvedArg = ResolveParsedTypeName(set, originModule, parsedArg, context)
+                if resolvedArg == nil {
+                    return nil
+                }
+                argsBuilder.Add(resolvedArg)
+            }
+            return if MetadataTypeSubstitution.TryConstruct(
+                set,
+                defSym,
+                argsBuilder.MoveToImmutable(),
+                out var constructed,
+                context
+            ) {
+                constructed
             } else {
                 nil
             }
         }
-        if originModule.TryGetDefinition(typeName, out var localHandle) {
-            return originModule.GetTypeSymbol(localHandle)
+        if typeName.IsArray {
+            let elem = ResolveParsedTypeName(set, originModule, typeName.GetElementType(), context)
+            if elem == nil {
+                return nil
+            }
+            if typeName.IsSZArray {
+                return context?.GetArray(elem) ?? set.GetArray(elem)
+            }
+            let rank = typeName.GetArrayRank()
+            if rank == 1 {
+                return context?.GetNonVectorArray(elem) ?? set.GetNonVectorArray(elem)
+            }
+            return RectangularArrayTypeSymbol.Get(elem, rank)
         }
-        if set.TryResolveNameInAssembly(originModule.Identity.Name, typeName) is {} inOrigin {
-            return set.GetTypeSymbol(inOrigin)
+        if typeName.IsPointer {
+            let elem = ResolveParsedTypeName(set, originModule, typeName.GetElementType(), context)
+            return if elem != nil {
+                PointerTypeSymbol.Get(elem)
+            } else {
+                nil
+            }
         }
-        if set.TryResolveVisibleName(typeName, requireCoreLibrary: false) is {} visible {
-            return set.GetTypeSymbol(visible)
+        if typeName.IsByRef {
+            let elem = ResolveParsedTypeName(set, originModule, typeName.GetElementType(), context)
+            return if elem != nil {
+                ByRefTypeSymbol.Get(elem)
+            } else {
+                nil
+            }
         }
-        if set.TryResolveName(typeName) is {} anyResolved {
-            return set.GetTypeSymbol(anyResolved)
+        if !typeName.IsSimple && !typeName.IsNested {
+            return nil
         }
-        return nil
+        let fullName = typeName.FullName
+        let assemblySimpleName = typeName.AssemblyName?.Name
+        var resolvedDef MetadataTypeSymbol? = nil
+        if !string.IsNullOrEmpty(assemblySimpleName) {
+            // Preserve assembly identity: TryResolveNameInAssembly already follows type forwarders,
+            // so a failed scoped lookup must fail closed rather than picking an unrelated namesake.
+            if set.TryResolveNameInAssembly(assemblySimpleName, fullName) is {} resolvedInAsm {
+                resolvedDef = set.GetTypeSymbol(resolvedInAsm)
+            } else {
+                return nil
+            }
+        } else if originModule.TryGetDefinition(fullName, out var localHandle) {
+            resolvedDef = originModule.GetTypeSymbol(localHandle)
+        } else if set.TryResolveNameInAssembly(originModule.Identity.Name, fullName) is {} inOrigin {
+            resolvedDef = set.GetTypeSymbol(inOrigin)
+        } else if set.TryResolveVisibleName(fullName, requireCoreLibrary: false) is {} visible {
+            resolvedDef = set.GetTypeSymbol(visible)
+        } else if set.TryResolveName(fullName) is {} anyResolved {
+            resolvedDef = set.GetTypeSymbol(anyResolved)
+        }
+        if resolvedDef == nil {
+            return nil
+        }
+        return CanonicalizeBuiltInDefinition(set, resolvedDef)
     }
 
-    private func SplitAssemblyQualifiedName(serialized string, out typeName string, out assemblySimpleName string?) {
-        var bracketDepth = 0
-        var escaped = false
-        var commaIndex = -1
-        for var i = 0; i < serialized.Length; i++ {
-            let ch = serialized[i]
-            if escaped {
-                escaped = false
-                continue
-            }
-            if ch == '\\' {
-                escaped = true
-                continue
-            }
-            if ch == '[' {
-                bracketDepth++
-            } else if ch == ']' && bracketDepth > 0 {
-                bracketDepth--
-            } else if ch == ',' && bracketDepth == 0 {
-                commaIndex = i
+    private func CanonicalizeBuiltInDefinition(set ReferenceImageSet, definition MetadataTypeSymbol) TypeSymbol {
+        let special = MetadataTypeSubstitution.TryGetSpecialType(set, definition)
+        return switch special {
+            case SpecialType.Boolean: TypeSymbol.Bool
+            case SpecialType.Char: TypeSymbol.Char
+            case SpecialType.SByte: TypeSymbol.Int8
+            case SpecialType.Byte: TypeSymbol.UInt8
+            case SpecialType.Int16: TypeSymbol.Int16
+            case SpecialType.UInt16: TypeSymbol.UInt16
+            case SpecialType.Int32: TypeSymbol.Int32
+            case SpecialType.UInt32: TypeSymbol.UInt32
+            case SpecialType.Int64: TypeSymbol.Int64
+            case SpecialType.UInt64: TypeSymbol.UInt64
+            case SpecialType.IntPtr: TypeSymbol.NInt
+            case SpecialType.UIntPtr: TypeSymbol.NUInt
+            case SpecialType.Single: TypeSymbol.Float32
+            case SpecialType.Double: TypeSymbol.Float64
+            case SpecialType.Decimal: TypeSymbol.Decimal
+            case SpecialType.String: TypeSymbol.String
+            case SpecialType.Object: TypeSymbol.Object
+            case SpecialType.Void: TypeSymbol.Void
+            default: definition
+        }
+    }
+
+    /// Enumerates `(Owner, Definition, TypeArguments)` across [`type`](paramref) and its substituted base hierarchy,
+    /// advancing past shapes without a metadata `TypeDef` (such as arrays -> `System.Array`), and optionally appending
+    /// the substituted interface closure when [`type`](paramref) is an interface.
+    private func EnumerateLookupHierarchy(
+        set ReferenceImageSet,
+        type TypeSymbol,
+        includeInterfacesForInterfaceReceiver bool,
+        context CompilationImportContext?
+    ) List[(Owner TypeSymbol, Definition MetadataTypeSymbol, TypeArguments ImmutableArray[TypeSymbol])] {
+        let levels = List[(Owner TypeSymbol, Definition MetadataTypeSymbol, TypeArguments ImmutableArray[TypeSymbol])]()
+        let visitedDefs = HashSet[(MetadataModule, TypeDefinitionHandle)]()
+        let visitedSymbols = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+        var current TypeSymbol? = type
+        while current != nil && !(current is MissingTypeSymbol) {
+            if !visitedSymbols.Add(current) {
                 break
             }
+            if TryUnwrapDefinitionAndArgs(set, current, out var defSym, out var typeArgs, context) && defSym != nil {
+                if !visitedDefs.Add((defSym.Module, defSym.Handle)) {
+                    break
+                }
+                levels.Add((current, defSym, typeArgs))
+            }
+            current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
         }
-        if commaIndex < 0 {
-            typeName = serialized.Trim()
-            assemblySimpleName = nil
-            return
+        if includeInterfacesForInterfaceReceiver && MetadataAssignability.IsInterfaceType(type) {
+            let visitedIfaces = List[TypeSymbol]()
+            for existing in levels {
+                visitedIfaces.Add(existing.Owner)
+            }
+            for iface in MetadataAssignability.GetAllInterfaces(set, type, context) {
+                var alreadySeen = false
+                for prev in visitedIfaces {
+                    if MetadataAssignability.AreStructurallyEqual(set, prev, iface, context) {
+                        alreadySeen = true
+                        break
+                    }
+                }
+                if alreadySeen {
+                    continue
+                }
+                if TryUnwrapDefinitionAndArgs(set, iface, out var ifaceDef, out var ifaceArgs, context) &&
+                    ifaceDef != nil {
+                    visitedIfaces.Add(iface)
+                    levels.Add((iface, ifaceDef, ifaceArgs))
+                }
+            }
         }
-        typeName = serialized.Substring(0, commaIndex).Trim()
-        let rest = serialized.Substring(commaIndex + 1)
-        let nextComma = rest.IndexOf(',')
-        let asmPart = if nextComma >= 0 {
-            rest.Substring(0, nextComma)
-        } else {
-            rest
+        return levels
+    }
+
+    private func IsShadowedByExistingSignature(
+        set ReferenceImageSet,
+        existingSignatures List[ImmutableArray[TypeSymbol]],
+        candidate ImmutableArray[TypeSymbol],
+        context CompilationImportContext?
+    ) bool {
+        for existing in existingSignatures {
+            if existing.Length != candidate.Length {
+                continue
+            }
+            var allSame = true
+            for var i = 0; i < existing.Length; i++ {
+                if !MetadataAssignability.AreStructurallyEqual(set, existing[i], candidate[i], context) {
+                    allSame = false
+                    break
+                }
+            }
+            if allSame {
+                return true
+            }
         }
-        assemblySimpleName = asmPart.Trim()
+        return false
     }
 
     private func IsSingleStringArrayParameterSignature(reader MetadataReader, signature BlobHandle) bool {
@@ -1443,16 +1571,8 @@ internal shared class MetadataPatternShapes {
     ) MetadataMethodInType? {
         var zeroArg MetadataMethodInType? = nil
         var oneArg MetadataMethodInType? = nil
-        let visited = HashSet[(MetadataModule, TypeDefinitionHandle)]()
-        var current TypeSymbol? = streamType
-        while current != nil && !(current is MissingTypeSymbol) {
-            if !TryUnwrapDefinitionAndArgs(set, current, out var defSym, out _, context) || defSym == nil {
-                break
-            }
-            if !visited.Add((defSym.Module, defSym.Handle)) {
-                break
-            }
-            for method in defSym.Methods {
+        for level in EnumerateLookupHierarchy(set, streamType, includeInterfacesForInterfaceReceiver: true, context) {
+            for method in level.Definition.Methods {
                 let flags = method.Flags
                 if (flags & MethodAttributes.Static) != 0 ||
                     (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public ||
@@ -1462,12 +1582,11 @@ internal shared class MetadataPatternShapes {
                 }
                 let paramCount = method.Signature.Parameters.Length
                 if paramCount == 0 && zeroArg == nil {
-                    zeroArg = MetadataMethodInType(current, method)
+                    zeroArg = MetadataMethodInType(level.Owner, method)
                 } else if paramCount == 1 && oneArg == nil {
-                    oneArg = MetadataMethodInType(current, method)
+                    oneArg = MetadataMethodInType(level.Owner, method)
                 }
             }
-            current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
         }
         return zeroArg ?? oneArg
     }
@@ -1541,19 +1660,10 @@ internal shared class MetadataPatternShapes {
         parameterCount int32,
         context CompilationImportContext?
     ) MetadataMethodInType? {
-        let visited = HashSet[(MetadataModule, TypeDefinitionHandle)]()
-        var current TypeSymbol? = type
-        while current != nil && !(current is MissingTypeSymbol) {
-            if !TryUnwrapDefinitionAndArgs(set, current, out var defSym, out _, context) || defSym == nil {
-                break
-            }
-            if !visited.Add((defSym.Module, defSym.Handle)) {
-                break
-            }
-            if FindPublicInstanceMethodOnTypeOnly(set, current, name, parameterCount, context) is {} found {
+        for level in EnumerateLookupHierarchy(set, type, includeInterfacesForInterfaceReceiver: false, context) {
+            if FindPublicInstanceMethodOnTypeOnly(set, level.Owner, name, parameterCount, context) is {} found {
                 return found
             }
-            current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
         }
         return nil
     }
@@ -1584,16 +1694,8 @@ internal shared class MetadataPatternShapes {
         parameterCount int32,
         context CompilationImportContext?
     ) MetadataMethodInType? {
-        let visited = HashSet[(MetadataModule, TypeDefinitionHandle)]()
-        var current TypeSymbol? = builderType
-        while current != nil && !(current is MissingTypeSymbol) {
-            if !TryUnwrapDefinitionAndArgs(set, current, out var defSym, out _, context) || defSym == nil {
-                break
-            }
-            if !visited.Add((defSym.Module, defSym.Handle)) {
-                break
-            }
-            for method in defSym.Methods {
+        for level in EnumerateLookupHierarchy(set, builderType, includeInterfacesForInterfaceReceiver: false, context) {
+            for method in level.Definition.Methods {
                 let flags = method.Flags
                 let arity = method.GenericParameters.Parameters.Length
                 if (flags & MethodAttributes.Static) == 0 &&
@@ -1602,10 +1704,9 @@ internal shared class MetadataPatternShapes {
                     (expectedGenericArity < 0 || arity == expectedGenericArity) &&
                     string.Equals(method.Name, name, StringComparison.Ordinal) &&
                     method.Signature.Parameters.Length == parameterCount {
-                    return MetadataMethodInType(current, method)
+                    return MetadataMethodInType(level.Owner, method)
                 }
             }
-            current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
         }
         return nil
     }
@@ -1617,16 +1718,8 @@ internal shared class MetadataPatternShapes {
         expectedParamType TypeSymbol,
         context CompilationImportContext?
     ) MetadataMethodInType? {
-        let visited = HashSet[(MetadataModule, TypeDefinitionHandle)]()
-        var current TypeSymbol? = type
-        while current != nil && !(current is MissingTypeSymbol) {
-            if !TryUnwrapDefinitionAndArgs(set, current, out var defSym, out var typeArgs, context) || defSym == nil {
-                break
-            }
-            if !visited.Add((defSym.Module, defSym.Handle)) {
-                break
-            }
-            for method in defSym.Methods {
+        for level in EnumerateLookupHierarchy(set, type, includeInterfacesForInterfaceReceiver: false, context) {
+            for method in level.Definition.Methods {
                 let flags = method.Flags
                 if (flags & MethodAttributes.Static) != 0 ||
                     (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public ||
@@ -1634,17 +1727,21 @@ internal shared class MetadataPatternShapes {
                     !string.Equals(method.Name, name, StringComparison.Ordinal) {
                     continue
                 }
-                let sig = MetadataTypeSubstitution.SubstituteMethodSignature(set, method, typeArgs, context: context)
+                let sig = MetadataTypeSubstitution.SubstituteMethodSignature(
+                    set,
+                    method,
+                    level.TypeArguments,
+                    context: context
+                )
                 if sig.Parameters.Length == 1 && MetadataAssignability.AreStructurallyEqual(
                     set,
                     sig.Parameters[0].Type,
                     expectedParamType,
                     context
                 ) {
-                    return MetadataMethodInType(current, method)
+                    return MetadataMethodInType(level.Owner, method)
                 }
             }
-            current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
         }
         return nil
     }
@@ -1656,16 +1753,8 @@ internal shared class MetadataPatternShapes {
         expectedParamFullName string,
         context CompilationImportContext?
     ) MetadataMethodInType? {
-        let visited = HashSet[(MetadataModule, TypeDefinitionHandle)]()
-        var current TypeSymbol? = type
-        while current != nil && !(current is MissingTypeSymbol) {
-            if !TryUnwrapDefinitionAndArgs(set, current, out var defSym, out var typeArgs, context) || defSym == nil {
-                break
-            }
-            if !visited.Add((defSym.Module, defSym.Handle)) {
-                break
-            }
-            for method in defSym.Methods {
+        for level in EnumerateLookupHierarchy(set, type, includeInterfacesForInterfaceReceiver: false, context) {
+            for method in level.Definition.Methods {
                 let flags = method.Flags
                 if (flags & MethodAttributes.Static) != 0 ||
                     (flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Public ||
@@ -1673,7 +1762,12 @@ internal shared class MetadataPatternShapes {
                     !string.Equals(method.Name, name, StringComparison.Ordinal) {
                     continue
                 }
-                let sig = MetadataTypeSubstitution.SubstituteMethodSignature(set, method, typeArgs, context: context)
+                let sig = MetadataTypeSubstitution.SubstituteMethodSignature(
+                    set,
+                    method,
+                    level.TypeArguments,
+                    context: context
+                )
                 if sig.Parameters.Length == 1 &&
                     IsNamedNonGenericType(
                     set,
@@ -1681,10 +1775,9 @@ internal shared class MetadataPatternShapes {
                     expectedParamFullName,
                     context
                 ) {
-                    return MetadataMethodInType(current, method)
+                    return MetadataMethodInType(level.Owner, method)
                 }
             }
-            current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
         }
         return nil
     }
@@ -1734,20 +1827,18 @@ internal shared class MetadataPatternShapes {
         property = nil
         declaringType = nil
         propertyType = nil
-        let visited = HashSet[(MetadataModule, TypeDefinitionHandle)]()
-        var current TypeSymbol? = type
-        while current != nil && !(current is MissingTypeSymbol) {
-            if !TryUnwrapDefinitionAndArgs(set, current, out var defSym, out _, context) || defSym == nil {
-                break
-            }
-            if !visited.Add((defSym.Module, defSym.Handle)) {
-                break
-            }
-            if TryFindPublicInstancePropertyOnTypeOnly(set, current, name, out property, out propertyType, context) {
-                declaringType = current
+        for level in EnumerateLookupHierarchy(set, type, includeInterfacesForInterfaceReceiver: false, context) {
+            if TryFindPublicInstancePropertyOnTypeOnly(
+                set,
+                level.Owner,
+                name,
+                out property,
+                out propertyType,
+                context
+            ) {
+                declaringType = level.Owner
                 return true
             }
-            current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
         }
         return false
     }
@@ -1793,27 +1884,23 @@ internal shared class MetadataPatternShapes {
         field = nil
         declaringType = nil
         fieldType = nil
-        let visited = HashSet[(MetadataModule, TypeDefinitionHandle)]()
-        var current TypeSymbol? = type
-        while current != nil && !(current is MissingTypeSymbol) {
-            if !TryUnwrapDefinitionAndArgs(set, current, out var defSym, out var typeArgs, context) || defSym == nil {
-                break
-            }
-            if !visited.Add((defSym.Module, defSym.Handle)) {
-                break
-            }
-            for fieldSym in defSym.Fields {
+        for level in EnumerateLookupHierarchy(set, type, includeInterfacesForInterfaceReceiver: false, context) {
+            for fieldSym in level.Definition.Fields {
                 let flags = fieldSym.Flags
                 if (flags & FieldAttributes.Static) == 0 &&
                     (flags & FieldAttributes.FieldAccessMask) == FieldAttributes.Public &&
                     string.Equals(fieldSym.Name, name, StringComparison.Ordinal) {
                     field = fieldSym
-                    declaringType = current
-                    fieldType = MetadataTypeSubstitution.SubstituteFieldType(set, fieldSym, typeArgs, context)
+                    declaringType = level.Owner
+                    fieldType = MetadataTypeSubstitution.SubstituteFieldType(
+                        set,
+                        fieldSym,
+                        level.TypeArguments,
+                        context
+                    )
                     return true
                 }
             }
-            current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
         }
         return false
     }
