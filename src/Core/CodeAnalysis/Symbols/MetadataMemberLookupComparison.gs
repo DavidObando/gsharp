@@ -116,7 +116,9 @@ internal shared class MetadataMemberLookupComparison {
                     AddProbe(probes, seen, MetadataAccessibility.NormalizeAssemblyName(rawName))
                 }
             }
-        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) { }
+        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) ||
+            ex is ArgumentException ||
+            ex is InvalidOperationException { }
     }
 
     private func HasAssemblyExtensionAttribute(assembly Assembly) bool {

@@ -310,7 +310,7 @@ internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvide
         if name.Length == 0 {
             throw BadImageFormatException("Custom attribute serialized type name is empty.")
         }
-        if !TypeName.TryParse(name.AsSpan(), out var parsed) {
+        if !TypeName.TryParse(name.AsSpan(), out var parsed, UnlimitedTypeNameOptions) {
             throw BadImageFormatException("Custom attribute serialized type name is malformed: " + name)
         }
         return ResolveParsedTypeName(parsed)
@@ -325,80 +325,114 @@ internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvide
         if definition is not MetadataTypeSymbol enumSymbol || !enumSymbol.Kinds.IsEnum {
             throw BadImageFormatException("Custom attribute enum type is not an enum.")
         }
+        var instanceField MetadataFieldSymbol? = nil
         for field in enumSymbol.Fields {
             if (field.Flags & FieldAttributes.Static) != 0 {
                 continue
             }
-            let underlying = field.FieldType
-            if object.ReferenceEquals(underlying, TypeSymbol.Bool) {
-                return PrimitiveTypeCode.Boolean
+            if instanceField != nil {
+                throw BadImageFormatException("Custom attribute enum declares multiple instance fields.")
             }
-            if object.ReferenceEquals(underlying, TypeSymbol.Char) {
-                return PrimitiveTypeCode.Char
-            }
-            if object.ReferenceEquals(underlying, TypeSymbol.Int8) {
-                return PrimitiveTypeCode.SByte
-            }
-            if object.ReferenceEquals(underlying, TypeSymbol.UInt8) {
-                return PrimitiveTypeCode.Byte
-            }
-            if object.ReferenceEquals(underlying, TypeSymbol.Int16) {
-                return PrimitiveTypeCode.Int16
-            }
-            if object.ReferenceEquals(underlying, TypeSymbol.UInt16) {
-                return PrimitiveTypeCode.UInt16
-            }
-            if object.ReferenceEquals(underlying, TypeSymbol.Int32) {
-                return PrimitiveTypeCode.Int32
-            }
-            if object.ReferenceEquals(underlying, TypeSymbol.UInt32) {
-                return PrimitiveTypeCode.UInt32
-            }
-            if object.ReferenceEquals(underlying, TypeSymbol.Int64) {
-                return PrimitiveTypeCode.Int64
-            }
-            if object.ReferenceEquals(underlying, TypeSymbol.UInt64) {
-                return PrimitiveTypeCode.UInt64
-            }
-            break
+            instanceField = field
+        }
+        if instanceField == nil {
+            throw BadImageFormatException("Custom attribute enum declares no instance field.")
+        }
+        let underlying = instanceField.FieldType
+        if object.ReferenceEquals(underlying, TypeSymbol.Bool) {
+            return PrimitiveTypeCode.Boolean
+        }
+        if object.ReferenceEquals(underlying, TypeSymbol.Char) {
+            return PrimitiveTypeCode.Char
+        }
+        if object.ReferenceEquals(underlying, TypeSymbol.Int8) {
+            return PrimitiveTypeCode.SByte
+        }
+        if object.ReferenceEquals(underlying, TypeSymbol.UInt8) {
+            return PrimitiveTypeCode.Byte
+        }
+        if object.ReferenceEquals(underlying, TypeSymbol.Int16) {
+            return PrimitiveTypeCode.Int16
+        }
+        if object.ReferenceEquals(underlying, TypeSymbol.UInt16) {
+            return PrimitiveTypeCode.UInt16
+        }
+        if object.ReferenceEquals(underlying, TypeSymbol.Int32) {
+            return PrimitiveTypeCode.Int32
+        }
+        if object.ReferenceEquals(underlying, TypeSymbol.UInt32) {
+            return PrimitiveTypeCode.UInt32
+        }
+        if object.ReferenceEquals(underlying, TypeSymbol.Int64) {
+            return PrimitiveTypeCode.Int64
+        }
+        if object.ReferenceEquals(underlying, TypeSymbol.UInt64) {
+            return PrimitiveTypeCode.UInt64
         }
         throw BadImageFormatException("Custom attribute enum has an unsupported underlying type.")
     }
 
-    private func ResolveParsedTypeName(typeName TypeName) TypeSymbol {
-        if typeName.IsPointer {
-            return PointerTypeSymbol.Get(ResolveParsedTypeName(typeName.GetElementType()))
-        }
-        if typeName.IsByRef {
-            return ByRefTypeSymbol.Get(ResolveParsedTypeName(typeName.GetElementType()))
-        }
-        if typeName.IsSZArray {
-            return module.Set.GetArray(ResolveParsedTypeName(typeName.GetElementType()))
-        }
-        if typeName.IsVariableBoundArrayType {
-            let element = ResolveParsedTypeName(typeName.GetElementType())
-            let rank = typeName.GetArrayRank()
-            return if rank == 1 {
-                module.Set.GetNonVectorArray(element)
-            } else {
-                RectangularArrayTypeSymbol.Get(element, rank)
+    // Iterative post-order evaluation keeps deep jagged arrays and nested generics O(1) in call-stack depth.
+    private func ResolveParsedTypeName(root TypeName) TypeSymbol {
+        let work = Stack[(TypeName, bool)]()
+        let values = Stack[TypeSymbol]()
+        work.Push((root, false))
+        while work.Count > 0 {
+            let entry = work.Pop()
+            let node = entry.Item1
+            let expanded = entry.Item2
+            if !expanded {
+                if node.IsPointer || node.IsByRef || node.IsSZArray || node.IsVariableBoundArrayType {
+                    work.Push((node, true))
+                    work.Push((node.GetElementType(), false))
+                } else if node.IsConstructedGenericType {
+                    work.Push((node, true))
+                    let genericArgs = node.GetGenericArguments()
+                    for var i = genericArgs.Length - 1; i >= 0; i-- {
+                        work.Push((genericArgs[i], false))
+                    }
+                    work.Push((node.GetGenericTypeDefinition(), false))
+                } else {
+                    values.Push(ResolveLeafTypeName(node))
+                }
+                continue
+            }
+            if node.IsPointer {
+                values.Push(PointerTypeSymbol.Get(values.Pop()))
+            } else if node.IsByRef {
+                values.Push(ByRefTypeSymbol.Get(values.Pop()))
+            } else if node.IsSZArray {
+                values.Push(module.Set.GetArray(values.Pop()))
+            } else if node.IsVariableBoundArrayType {
+                let element = values.Pop()
+                let rank = node.GetArrayRank()
+                values.Push(
+                    if rank == 1 {
+                        module.Set.GetNonVectorArray(element)
+                    } else {
+                        RectangularArrayTypeSymbol.Get(element, rank)
+                    }
+                )
+            } else if node.IsConstructedGenericType {
+                let genericCount = node.GetGenericArguments().Length
+                let args = [genericCount]TypeSymbol
+                for var i = genericCount - 1; i >= 0; i-- {
+                    args[i] = values.Pop()
+                }
+                let definition = values.Pop()
+                if definition is not MetadataTypeSymbol metaDef {
+                    throw TypeLoadException("Custom attribute generic definition is not a metadata type.")
+                }
+                if genericCount != metaDef.GenericParameters.Length {
+                    throw TypeLoadException("Custom attribute generic argument count mismatch.")
+                }
+                values.Push(module.Set.GetConstructed(metaDef, ImmutableArray.Create(args)))
             }
         }
-        if typeName.IsConstructedGenericType {
-            let definition = ResolveParsedTypeName(typeName.GetGenericTypeDefinition())
-            if definition is not MetadataTypeSymbol metaDef {
-                throw TypeLoadException("Custom attribute generic definition is not a metadata type.")
-            }
-            let genericArgs = typeName.GetGenericArguments()
-            if genericArgs.Length != metaDef.GenericParameters.Length {
-                throw TypeLoadException("Custom attribute generic argument count mismatch.")
-            }
-            let argsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](genericArgs.Length)
-            for arg in genericArgs {
-                argsBuilder.Add(ResolveParsedTypeName(arg))
-            }
-            return module.Set.GetConstructed(metaDef, argsBuilder.MoveToImmutable())
-        }
+        return values.Pop()
+    }
+
+    private func ResolveLeafTypeName(typeName TypeName) TypeSymbol {
         let fullName = typeName.FullName
         let asmName = typeName.AssemblyName?.Name
         if !string.IsNullOrEmpty(asmName) {
@@ -416,6 +450,16 @@ internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvide
             return module.Set.GetTypeSymbol(forwarded)!!
         }
         throw TypeLoadException("Could not resolve serialized type: " + fullName)
+    }
+
+    shared {
+        private let UnlimitedTypeNameOptions TypeNameParseOptions = CreateUnlimitedTypeNameOptions()
+
+        private func CreateUnlimitedTypeNameOptions() TypeNameParseOptions {
+            let options = TypeNameParseOptions()
+            options.MaxNodes = int32.MaxValue
+            return options
+        }
     }
 }
 
@@ -931,7 +975,7 @@ internal class MetadataExtensionMethodIndex {
                 }
                 seen.Add(method.Handle)
                 allBuilder.Add(method)
-                AddCandidate(buckets, method, index, &readableScopeNames)
+                AddCandidate(buckets, method, holder, &readableScopeNames)
             }
             // Merge C# 14/15 extension-block instance methods not carrying `[Extension]` directly (#6335).
             let blockMembers = holder.Module.Set.GetExtensionBlockMembers(holder)
@@ -940,7 +984,7 @@ internal class MetadataExtensionMethodIndex {
                     continue
                 }
                 allBuilder.Add(extra)
-                AddCandidate(buckets, extra, index, &readableScopeNames)
+                AddCandidate(buckets, extra, holder, &readableScopeNames)
             }
             let frozen = Dictionary[string, ImmutableArray[MetadataMethodSymbol]](buckets.Count, StringComparer.Ordinal)
             for pair in buckets {
@@ -952,14 +996,14 @@ internal class MetadataExtensionMethodIndex {
         private func AddCandidate(
             buckets Dictionary[string, List[MetadataMethodSymbol]],
             method MetadataMethodSymbol,
-            index MetadataMemberIndex,
+            holder MetadataTypeSymbol,
             ref readableScopeNames List[string]?
         ) {
             AddBucket(buckets, method.Name, method)
             if !SyntaxFacts.IsReservedIdentifier(method.Name, IdentifierNameContext.General) {
                 return
             }
-            readableScopeNames ??= BuildReadableScopeNames(index)
+            readableScopeNames ??= BuildReadableScopeNames(holder)
             let emittedName = SyntaxFacts.GetEmittedIdentifier(
                 method.Name,
                 IdentifierNameContext.General,
@@ -971,32 +1015,102 @@ internal class MetadataExtensionMethodIndex {
         }
 
         // Matches MemberLookup.BuildImportedExtensionIndex (`SafeGetProperties`/`SafeGetFields`/
-        // `SafeGetEvents`/`SafeGetMethods`): only readable members reserve alias names.
-        private func BuildReadableScopeNames(index MetadataMemberIndex) List[string] {
+        // `SafeGetEvents`/`SafeGetMethods` with Public | NonPublic | Static | Instance, without
+        // FlattenHierarchy): all readable declared members plus inherited non-private instance members.
+        private func BuildReadableScopeNames(holder MetadataTypeSymbol) List[string] {
             let names = List[string]()
-            for prop in index.Properties {
-                if MetadataMemberLookup.HasCompleteReadableSignature(prop) {
-                    names.Add(prop.Name)
+            let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+            var current MetadataTypeSymbol? = holder
+            var isDeclared = true
+            while current != nil && visited.Add(current) {
+                let index = current.MemberIndex
+                for prop in index.Properties {
+                    if (isDeclared || HasInheritedInstanceAccessor(prop)) &&
+                        MetadataMemberLookup.HasCompleteReadableSignature(prop) {
+                        names.Add(prop.Name)
+                    }
                 }
-            }
-            for field in index.Fields {
-                if MetadataMemberLookup.HasCompleteReadableSignature(field) {
-                    names.Add(field.Name)
+                for field in index.Fields {
+                    if (isDeclared || IsInheritedInstanceField(field.Flags)) &&
+                        MetadataMemberLookup.HasCompleteReadableSignature(field) {
+                        names.Add(field.Name)
+                    }
                 }
-            }
-            for event_ in index.Events {
-                if MetadataMemberLookup.HasCompleteReadableSignature(event_) {
-                    names.Add(event_.Name)
+                for event_ in index.Events {
+                    if (isDeclared || HasInheritedInstanceAccessor(event_)) &&
+                        MetadataMemberLookup.HasCompleteReadableSignature(event_) {
+                        names.Add(event_.Name)
+                    }
                 }
-            }
-            for method in index.Methods {
-                if method.Name != ".ctor" &&
-                    method.Name != ".cctor" &&
-                    MetadataMemberLookup.HasCompleteReadableSignature(method) {
-                    names.Add(method.Name)
+                for method in index.Methods {
+                    if method.Name != ".ctor" &&
+                        method.Name != ".cctor" &&
+                        (isDeclared || IsInheritedInstanceMethod(method.Flags)) &&
+                        MetadataMemberLookup.HasCompleteReadableSignature(method) {
+                        names.Add(method.Name)
+                    }
                 }
+                current = TryGetNextBaseType(current)
+                isDeclared = false
             }
             return names
+        }
+
+        private func TryGetNextBaseType(type MetadataTypeSymbol) MetadataTypeSymbol? {
+            try {
+                let resolved = type.BaseDefinition
+                if resolved == nil || !resolved.IsResolved || MetadataTypeKeys.ContainsMissing(type.BaseType) {
+                    return nil
+                }
+                return type.Module.Set.GetTypeSymbol(resolved)
+            } catch (ex Exception) when ex is BadImageFormatException ||
+                ex is ArgumentException ||
+                ex is InvalidOperationException {
+                return nil
+            }
+        }
+
+        private func IsInheritedInstanceMethod(flags MethodAttributes) bool {
+            if (flags & MethodAttributes.Static) != 0 {
+                return false
+            }
+            let access = flags & MethodAttributes.MemberAccessMask
+            return access != MethodAttributes.Private && access != MethodAttributes.PrivateScope
+        }
+
+        private func IsInheritedInstanceField(flags FieldAttributes) bool {
+            if (flags & FieldAttributes.Static) != 0 {
+                return false
+            }
+            let access = flags & FieldAttributes.FieldAccessMask
+            return access != FieldAttributes.Private && access != FieldAttributes.PrivateScope
+        }
+
+        private func HasInheritedInstanceAccessor(property MetadataPropertySymbol) bool {
+            let module = property.Owner.Module
+            if !property.Getter.IsNil && IsInheritedInstanceMethod(module.GetMethodSymbol(property.Getter).Flags) {
+                return true
+            }
+            if !property.Setter.IsNil && IsInheritedInstanceMethod(module.GetMethodSymbol(property.Setter).Flags) {
+                return true
+            }
+            return false
+        }
+
+        private func HasInheritedInstanceAccessor(eventSymbol MetadataEventSymbol) bool {
+            let module = eventSymbol.Owner.Module
+            if !eventSymbol.Adder.IsNil && IsInheritedInstanceMethod(module.GetMethodSymbol(eventSymbol.Adder).Flags) {
+                return true
+            }
+            if !eventSymbol.Remover.IsNil &&
+                IsInheritedInstanceMethod(module.GetMethodSymbol(eventSymbol.Remover).Flags) {
+                return true
+            }
+            if !eventSymbol.Raiser.IsNil &&
+                IsInheritedInstanceMethod(module.GetMethodSymbol(eventSymbol.Raiser).Flags) {
+                return true
+            }
+            return false
         }
 
         private func AddBucket(

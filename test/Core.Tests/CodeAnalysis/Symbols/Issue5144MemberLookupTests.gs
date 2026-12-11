@@ -6,6 +6,7 @@ package GSharp.Core.Tests.CodeAnalysis.Symbols
 
 import GSharp.Core.CodeAnalysis.Symbols
 import System
+import System.Collections.Generic
 import System.Collections.Immutable
 import System.IO
 import System.Linq
@@ -1203,6 +1204,120 @@ open class Issue5144MemberLookupTests {
                 "MalformedAncNs5144.ValidHolderOverBadGrandparent"
             )!!
             Assert.True(clrHolder.IsClass && clrHolder.IsAbstract && clrHolder.IsSealed)
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
+    func Q12_InternalsVisibleTo_DeeplyNestedJaggedArrayTypeArg_Over20Nodes_MatchesReflection() {
+        // 25 jagged array levels -> 26 TypeName nodes, exceeding TypeNameParseOptions default MaxNodes = 20.
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"DeepArrayFriend5144\", Target = typeof(int[][][][][][][][][][][][][][][][][][][][][][][][][]))]",
+                    "namespace System.Runtime.CompilerServices {",
+                    "    [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]",
+                    "    internal sealed class InternalsVisibleToAttribute : Attribute {",
+                    "        public InternalsVisibleToAttribute(string name) { }",
+                    "        public Type Target { get; set; }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "IvtDeepArray5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("IvtDeepArray5144")!!
+        let clrAsm = resolver.Assemblies.First((a Assembly) -> a.GetName().Name == "IvtDeepArray5144")
+
+        Assert.True(ImportedAssemblySemantics.GrantsInternalAccessTo(clrAsm, "DeepArrayFriend5144"))
+        Assert.True(MetadataAccessibility.GrantsInternalAccessTo(module, "DeepArrayFriend5144"))
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
+    func Q12_InternalsVisibleTo_MalformedEnumWithMultipleInstanceFields_DeniesExternalFriends() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let path = Path.Combine(dir, "IvtMultiFieldEnum5144.dll")
+            File.WriteAllBytes(path, BuildIvtMultiInstanceFieldEnumAssembly("IvtMultiFieldEnum5144"))
+            using let resolver = HandleResolver([]string{path})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("IvtMultiFieldEnum5144")!!
+            let clrAsm = resolver.Assemblies.First((a Assembly) -> a.GetName().Name == "IvtMultiFieldEnum5144")
+
+            Assert.False(ImportedAssemblySemantics.GrantsInternalAccessTo(clrAsm, "GoodFriend"))
+            Assert.False(MetadataAccessibility.GrantsInternalAccessTo(module, "GoodFriend"))
+            Assert.Empty(module.FriendAssemblies)
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
+    func Q26_ExtensionAliasScope_DerivedHolder_IncludesInheritedNonPrivateInstanceMembersAndExcludesPrivateOrStaticBaseMembers() {
+        using let baseLib = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144DerivedBase {",
+                    "    public abstract class AliasBase {",
+                    "        public int while_;",
+                    "        protected int let_() { return 0; }",
+                    "        private int if_;",
+                    "        public static int for_;",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "DerivedAliasBase5144"
+        )
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let holderPath = Path.Combine(dir, "DerivedAliasHolder5144.dll")
+            File.WriteAllBytes(holderPath, BuildDerivedAliasHolderAssembly("DerivedAliasHolder5144"))
+            using let resolver = HandleResolver([]string{baseLib.AssemblyPath, holderPath})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("DerivedAliasHolder5144")!!
+            let holder = TypeOf(module, "DerivedAliasNs5144.DerivedExt")
+            let clrHolder = resolver.FindTypeForComparison("DerivedAliasHolder5144", "DerivedAliasNs5144.DerivedExt")!!
+
+            // Verify reflection's exact scope names match our alias assertions.
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
+            let reflectionScope = ClrTypeUtilities
+                .SafeGetProperties(clrHolder, allMembers)
+                .Select((p PropertyInfo) -> p.Name)
+                .Concat(ClrTypeUtilities.SafeGetFields(clrHolder, allMembers).Select((f FieldInfo) -> f.Name))
+                .Concat(ClrTypeUtilities.SafeGetEvents(clrHolder, allMembers).Select((e EventInfo) -> e.Name))
+                .Concat(ClrTypeUtilities.SafeGetMethods(clrHolder, allMembers).Select((m MethodInfo) -> m.Name))
+                .ToArray()
+            Assert.Contains("while_", reflectionScope)
+            Assert.Contains("let_", reflectionScope)
+            Assert.DoesNotContain("if_", reflectionScope)
+            Assert.DoesNotContain("for_", reflectionScope)
+
+            // Inherited public/protected instance members reserve while_ and let_ -> double-underscored aliases.
+            Assert.Single(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "while__", nil))
+            Assert.Empty(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "while_", nil))
+            Assert.Single(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "let__", nil))
+            Assert.Empty(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "let_", nil))
+            // Base private and base static members are NOT inherited by reflection -> single-underscored aliases.
+            Assert.Single(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "if_", nil))
+            Assert.Empty(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "if__", nil))
+            Assert.Single(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "for_", nil))
+            Assert.Empty(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "for__", nil))
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
         } finally {
             try {
                 Directory.Delete(dir, recursive: true)
@@ -2577,6 +2692,207 @@ open class Issue5144MemberLookupTests {
         )
         metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, extCtorRef, emptyAttrBlob)
         metadata.AddCustomAttribute(holder, extCtorRef, emptyAttrBlob)
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildIvtMultiInstanceFieldEnumAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let enumRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Enum")
+        )
+        let attrRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let field1 = metadata.AddFieldDefinition(
+            FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName,
+            metadata.GetOrAddString("value__"),
+            metadata.GetOrAddBlob([]uint8{0x06, 0x08})
+        )
+        metadata.AddFieldDefinition(
+            FieldAttributes.Public,
+            metadata.GetOrAddString("extra"),
+            metadata.GetOrAddBlob([]uint8{0x06, 0x08})
+        )
+        let ivtCtor = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x01, 0x01, 0x0E}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("BadEnumNs5144"),
+            metadata.GetOrAddString("BadEnum"),
+            enumRef,
+            field1,
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.NotPublic | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("InternalsVisibleToAttribute"),
+            attrRef,
+            MetadataTokens.FieldDefinitionHandle(3),
+            ivtCtor
+        )
+        // Prolog + "GoodFriend" + NumNamed=1 + PROPERTY(0x54) + ENUM(0x55) + "BadEnumNs5144.BadEnum" + "M" + int32(1)
+        let enumNameBytes = System.Text.Encoding.UTF8.GetBytes("BadEnumNs5144.BadEnum")
+        let payload = List[uint8]()
+        payload.AddRange([]uint8{0x01, 0x00, 0x0A, 0x47, 0x6F, 0x6F, 0x64, 0x46, 0x72, 0x69, 0x65, 0x6E, 0x64})
+        payload.AddRange([]uint8{0x01, 0x00, 0x54, 0x55, uint8(enumNameBytes.Length)})
+        payload.AddRange(enumNameBytes)
+        payload.AddRange([]uint8{0x01, 0x4D, 0x01, 0x00, 0x00, 0x00})
+        metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, ivtCtor, metadata.GetOrAddBlob(payload.ToArray()))
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildDerivedAliasHolderAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let baseAsmRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("DerivedAliasBase5144"),
+            Version(0, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let baseTypeRef = metadata.AddTypeReference(
+            baseAsmRef,
+            metadata.GetOrAddString("N5144DerivedBase"),
+            metadata.GetOrAddString("AliasBase")
+        )
+        let extTypeRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("ExtensionAttribute")
+        )
+        let extCtorRef = metadata.AddMemberReference(
+            extTypeRef,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x01})
+        )
+        let emptyAttrBlob = metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
+        let staticSig = metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x08, 0x08})
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let mWhile = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("while"),
+            staticSig,
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let mLet = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("let"),
+            staticSig,
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let mIf = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("if"),
+            staticSig,
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let mFor = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("for"),
+            staticSig,
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let holder = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+            metadata.GetOrAddString("DerivedAliasNs5144"),
+            metadata.GetOrAddString("DerivedExt"),
+            baseTypeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            mWhile
+        )
+        metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(holder, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(mWhile, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(mLet, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(mIf, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(mFor, extCtorRef, emptyAttrBlob)
         let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
         let blob = BlobBuilder()
         pe.Serialize(blob)
