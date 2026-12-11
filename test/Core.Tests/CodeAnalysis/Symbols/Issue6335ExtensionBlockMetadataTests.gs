@@ -2698,6 +2698,10 @@ namespace ExtR52Meta
     {
         public U Value;
     }
+    public struct HolderClassFwd53<U, W> where U : W where W : class
+    {
+        public U Value;
+    }
     public static class Ext52
     {
         extension<T, U>(T self) where T : IConsumer52<Derived52<U>>
@@ -2707,6 +2711,10 @@ namespace ExtR52Meta
         extension<T, U, W>(T self) where T : IBox52<Holder52<U, W>> where U : W where W : Exception
         {
             public int this[U a, W b] => 2;
+        }
+        extension<T, U, W>(T self) where T : IBox52<HolderClassFwd53<U, W>> where U : W where W : class
+        {
+            public int this[U a, W b, int c] => 3;
         }
     }
 }
@@ -2753,9 +2761,11 @@ func ProbeUnm[V unmanaged](bUnm BoxTp52[V]) {
             Assert.Equal(0, LookupIdxCount(strPos, ParamType(strPos, "cStr"), 1))
             Assert.Equal(1, LookupIdxCount(intPos, ParamType(intPos, "cInt"), 1))
 
-            // 2. Forwarded U : W : Exception field rejects V unmanaged (2-arg).
+            // 2. Forwarded U : W : Exception field rejects V unmanaged (2-arg), while U : W : class accepts V unmanaged (3-arg: W = object, U = int).
             let unmPos = gsSrc.IndexOf("let _ = bUnm", StringComparison.Ordinal)
-            Assert.Equal(0, LookupIdxCount(unmPos, ParamType(unmPos, "bUnm"), 2))
+            let bUnm = ParamType(unmPos, "bUnm")
+            Assert.Equal(0, LookupIdxCount(unmPos, bUnm, 2))
+            Assert.Equal(1, LookupIdxCount(unmPos, bUnm, 3))
         } finally {
             Directory.Delete(dir, recursive: true)
         }

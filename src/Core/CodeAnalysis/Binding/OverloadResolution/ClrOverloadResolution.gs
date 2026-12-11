@@ -12100,7 +12100,8 @@ internal shared class ClrOverloadResolution {
                     if !seenGp.Add(gp) {
                         continue
                     }
-                    if (gp.GenericParameterAttributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0 {
+                    if object.ReferenceEquals(gp, openValueType) &&
+                        (gp.GenericParameterAttributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0 {
                         return false
                     }
                     for gpBound in gp.GetGenericParameterConstraints() {
