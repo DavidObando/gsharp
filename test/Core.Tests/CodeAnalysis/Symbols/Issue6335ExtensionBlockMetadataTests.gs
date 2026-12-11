@@ -1493,6 +1493,146 @@ func Probe(
         }
     }
 
+    /// Issue #6388 R57 (Finding 1 + PRRT_kwDOCzQNb87C_NkN):
+    /// 1. Non-vector arrays (`MetadataArrayTypeSymbol{IsVector: false}` and `ConstructRankOneNonSzArray` `S[*]`)
+    ///    preserve their symbolic element type (`S` source struct) instead of erasing to `object`.
+    /// 2. Open leaf generic parameters inside variant shapes (`ICov<U[]>` with `U : class` on `ICov[[]int32]`,
+    ///    `ICov<List<U>>` with `U : struct` on `ICov[List[string]]`) enforce `U`'s constraints while preserving
+    ///    valid reference-array variance matches (`ICov[[]string]` with `U : class, new()` via `U = object`).
+    @Fact
+    func Issue6388_R57_LookupMembers_NonVectorArrayElementAndOpenLeafParamConstraints() {
+        let dir = CreateWorkDir("issue6388-r57-meta")
+        try {
+            let cs = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR57Meta
+{
+    public interface ICov57<out A> { }
+    public interface IInvBox57<A> { }
+
+    public static class Ext57
+    {
+        // 1-extra: covariant ICov<U[]> with U : class (rejects []int32, accepts []string)
+        extension<T, U>(T value) where T : ICov57<U[]> where U : class
+        {
+            public int this[U key, int t1] => 1;
+        }
+        // 2-extra: covariant ICov<U[]> with U : class, new() (accepts []string via U = object, rejects []int32)
+        extension<T, U>(T value) where T : ICov57<U[]> where U : class, new()
+        {
+            public int this[U key, int t1, int t2] => 2;
+        }
+        // 3-extra: covariant ICov<List<U>> with U : struct (rejects List<string>, accepts List<int>)
+        extension<T, U>(T value) where T : ICov57<List<U>> where U : struct
+        {
+            public int this[U key, int t1, int t2, int t3] => 3;
+        }
+        // 4-extra: covariant ICov<U[]> with U : IDisposable (rejects []string, accepts []IDisposable)
+        extension<T, U>(T value) where T : ICov57<U[]> where U : IDisposable
+        {
+            public int this[U key, int t1, int t2, int t3, int t4] => 4;
+        }
+        // 5-extra: invariant non-vector array IInvBox57<U[,]> with U : struct
+        extension<T, U>(T value) where T : IInvBox57<U[,]> where U : struct
+        {
+            public int this[U key, int t1, int t2, int t3, int t4, int t5] => 5;
+        }
+    }
+}
+`
+            let asmPath = CompileCSharp15(dir, "ExtR57Meta", cs)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{asmPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR57Meta
+
+struct SrcVal57 {
+    var V int32
+}
+
+class CovIntArr57 : ICov57[[]int32] { }
+class CovStrArr57 : ICov57[[]string] { }
+class CovDispArr57 : ICov57[[]IDisposable] { }
+class CovStrList57 : ICov57[List[string]] { }
+class CovIntList57 : ICov57[List[int32]] { }
+class SrcRectBox57 : IInvBox57[[,]SrcVal57] { }
+
+func Probe(
+    srcVal SrcVal57,
+    covIntArr CovIntArr57,
+    covStrArr CovStrArr57,
+    covDispArr CovDispArr57,
+    covStrList CovStrList57,
+    covIntList CovIntList57,
+    srcRectBox SrcRectBox57
+) {
+    let _ = srcVal
+    let _ = covIntArr
+    let _ = srcRectBox
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta57.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = covIntArr", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, extraInts int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == 1 + extraInts)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+
+            // Finding 2 (PRRT_kwDOCzQNb87C_NkN): open leaf constraints in covariant shapes.
+            Assert.Equal(0, LookupIdxCount(ParamType("covIntArr"), 1))
+            Assert.Equal(1, LookupIdxCount(ParamType("covStrArr"), 1))
+            Assert.Equal(0, LookupIdxCount(ParamType("covIntArr"), 2))
+            Assert.Equal(1, LookupIdxCount(ParamType("covStrArr"), 2))
+            Assert.Equal(0, LookupIdxCount(ParamType("covStrList"), 3))
+            Assert.Equal(1, LookupIdxCount(ParamType("covIntList"), 3))
+            Assert.Equal(0, LookupIdxCount(ParamType("covStrArr"), 4))
+            Assert.Equal(1, LookupIdxCount(ParamType("covDispArr"), 4))
+
+            // Finding 1 (6ee3a8fe): non-vector arrays (`[,]SrcVal57`, `MetadataArrayTypeSymbol{IsVector: false}`,
+            // and `ConstructRankOneNonSzArray` `SrcVal57[*]`) preserve `SrcVal57` instead of erasing to `object`.
+            Assert.Equal(1, LookupIdxCount(ParamType("srcRectBox"), 5))
+            let srcValSym = ParamType("srcVal")
+            let nonSzPattern = typeof(object).MakeArrayType(1)
+            let metaNonVec = MetadataArrayTypeSymbol(srcValSym, isVector: false)
+            let constructedNonSz = MemberLookup.ConstructRankOneNonSzArray(srcValSym, typeof(object))
+            Assert.Same(
+                srcValSym,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Binding
+                    .OverloadResolution
+                    .ClrOverloadResolution
+                    .TryGetMatchingArrayElementType(metaNonVec, nonSzPattern)
+            )
+            Assert.Same(
+                srcValSym,
+                GSharp
+                    .Core
+                    .CodeAnalysis
+                    .Binding
+                    .OverloadResolution
+                    .ClrOverloadResolution
+                    .TryGetMatchingArrayElementType(constructedNonSz, nonSzPattern)
+            )
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     @Fact
     func Issue6388_R31_LookupMembers_OpenArrayRank_NullableAndTupleStructure_InvariantContext_AndValueVariance() {
         let dir = CreateWorkDir("issue6388-r31-meta")

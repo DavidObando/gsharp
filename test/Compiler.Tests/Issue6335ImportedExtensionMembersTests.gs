@@ -10002,6 +10002,91 @@ func Main() { let _ = F("a", "b") }
         }
     }
 
+    /// Issue #6388 R57 (PRRT_kwDOCzQNb87C_NlI): constrained generic receiver with a source indexer
+    /// interface supports `x[{ ... }] ??= v` (unwrapping synthetic capture wrappers even when
+    /// `indexSyntax` is a `BlockExpressionSyntax`), while genuine user block expressions
+    /// `{ x[0] } ??= v` remain rejected with `GS0299`.
+    @Fact
+    func Issue6388_R57_ConstrainedSourceIndexer_BlockIndexNullCoalescingAssignment_ExecutesAndVerifies() {
+        let dir = CreateWorkDir("issue6388-r57-nc")
+        try {
+            const okSrc = `package App6388R57Ok
+import System
+
+interface ISrcIdx57 {
+    prop this[i int32] string? { get; set; }
+}
+
+struct MutBox57 : ISrcIdx57 {
+    var Slot string?
+    var Gets int32
+    var Sets int32
+    prop this[i int32] string? {
+        get {
+            Gets++
+            return Slot
+        }
+        set {
+            Sets++
+            Slot = value
+        }
+    }
+}
+
+class Counter57 {
+    shared {
+        var IndexEvals int32 = 0
+        func NextIdx() int32 {
+            IndexEvals++
+            return 0
+        }
+    }
+}
+
+func Fill[T ISrcIdx57](ref x T, v string) string {
+    return x[{
+        let k = Counter57.NextIdx()
+        k
+    }] ??= v
+}
+
+func Main() {
+    var b = MutBox57{ Slot: nil }
+    let r1 = Fill(ref b, "first")
+    let r2 = Fill(ref b, "second")
+    Console.WriteLine(r1 + ":" + r2 + ":" + (b.Slot ?? "nil") + ":" + Counter57.IndexEvals.ToString() + ":" + b.Gets.ToString() + ":" + b.Sets.ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok57.dll")
+            let okLog = Compile(dir, "ok57.gs", okSrc, okExe, "/target:exe")
+            Assert.True(
+                File.Exists(okExe),
+                "Constrained source indexer with block index in ??= must compile:\n" + okLog
+            )
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe)
+            let (okExit, okOut) = RunDotnet(okExe)
+            Assert.Equal(0, okExit)
+            Assert.Equal([]string{"first:first:first:2:2:1"}, NonEmptyLines(okOut))
+
+            const badSrc = `package App6388R57Bad
+interface ISrcIdx57Bad {
+    prop this[i int32] string? { get; set; }
+}
+func Bad[T ISrcIdx57Bad](ref x T) {
+    { x[0] } ??= "nope"
+}
+func Main() { }
+`
+            let badExe = Path.Combine(dir, "bad57.dll")
+            let badLog = Compile(dir, "bad57.gs", badSrc, badExe, "/target:exe")
+            Assert.False(File.Exists(badExe), "Genuine user block target in ??= must remain rejected:\n" + badLog)
+            Assert.Equal([]string{"GS0299"}, ErrorIds(badLog))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

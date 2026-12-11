@@ -8486,7 +8486,7 @@ internal partial class ExpressionBinder {
                 )
             }
             result = if statements.Count > 0 {
-                BoundBlockExpression(indexSyntax, statements.ToImmutable(), read)
+                BoundBlockExpression(indexSyntax, statements.ToImmutable(), read){IsSyntheticCapture = true}
             } else {
                 read
             }
@@ -9405,7 +9405,7 @@ internal partial class ExpressionBinder {
                 )
             }
             result = if statements.Count > 0 {
-                BoundBlockExpression(indexSyntax, statements.ToImmutable(), read)
+                BoundBlockExpression(indexSyntax, statements.ToImmutable(), read){IsSyntheticCapture = true}
             } else {
                 read
             }
@@ -10077,7 +10077,7 @@ internal partial class ExpressionBinder {
                     }
                 )
                 result = if statements.Count > 0 {
-                    BoundBlockExpression(indexSyntax, statements.ToImmutable(), read)
+                    BoundBlockExpression(indexSyntax, statements.ToImmutable(), read){IsSyntheticCapture = true}
                 } else {
                     read
                 }
@@ -10145,7 +10145,7 @@ internal partial class ExpressionBinder {
                 )
             )
             result = if statements.Count > 0 {
-                BoundBlockExpression(indexSyntax, statements.ToImmutable(), read)
+                BoundBlockExpression(indexSyntax, statements.ToImmutable(), read){IsSyntheticCapture = true}
             } else {
                 read
             }

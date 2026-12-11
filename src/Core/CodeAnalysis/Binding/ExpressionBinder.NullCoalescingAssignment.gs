@@ -492,7 +492,7 @@ internal partial class ExpressionBinder {
     )(Read BoundExpression?, Write BoundExpression?) {
         var boundRead = boundRead
         while boundRead is BoundBlockExpression readBlock &&
-            readBlock.Syntax is not BlockExpressionSyntax &&
+            IsSyntheticReceiverCaptureBlock(readBlock) &&
             readBlock.Expression is {} innerRead {
             preStatements.AddRange(readBlock.Statements)
             boundRead = innerRead
@@ -1503,10 +1503,13 @@ internal partial class ExpressionBinder {
     }
 
     shared {
+        private func IsSyntheticReceiverCaptureBlock(block BoundBlockExpression) bool ->
+        block.IsSyntheticCapture || block.Syntax is not BlockExpressionSyntax
+
         private func UnwrapSyntheticReceiverCaptureBlock(expression BoundExpression) BoundExpression {
             var current = expression
             while current is BoundBlockExpression block &&
-                block.Syntax is not BlockExpressionSyntax &&
+                IsSyntheticReceiverCaptureBlock(block) &&
                 block.Expression is {} inner {
                 current = inner
             }
