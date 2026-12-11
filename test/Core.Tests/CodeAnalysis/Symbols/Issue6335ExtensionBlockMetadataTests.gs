@@ -1944,6 +1944,138 @@ func Probe[V](
     }
 
     @Fact
+    func Issue6388_R60_LookupMembers_OpenTuples_RecursiveSlotShapes_AndOpenUnmanaged() {
+        let dir = CreateWorkDir("issue6388-r60-meta")
+        try {
+            let cs = `#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+
+namespace ExtR60Meta
+{
+    public interface IBox60<A> { }
+    public interface IInner60<A> { }
+    public interface IOuter60<A> { }
+
+    public static class ExtR60
+    {
+        // 1: open TupleTypeSymbol vs U : new()
+        extension<T, U>(T x) where T : IBox60<U> where U : new()
+        {
+            public int this[U a] => 1;
+        }
+        // 2: open TupleTypeSymbol vs U : IDisposable
+        extension<T, U>(T x) where T : IBox60<U> where U : IDisposable
+        {
+            public int this[U a, int b] => 2;
+        }
+        // 3: open TupleTypeSymbol vs U : ITuple (valid tuple interface)
+        extension<T, U>(T x) where T : IBox60<U> where U : ITuple
+        {
+            public int this[U a, int b, int c] => 3;
+        }
+        // 4: recursive invariant open slot: IInner60<List<V>> vs U : IInner60<string> (must reject!)
+        extension<T, U>(T x) where T : IOuter60<U> where U : IInner60<string>
+        {
+            public int this[U a, int b, int c, int d] => 4;
+        }
+        // 5: positive control: IInner60<List<V>> vs U : IInner60<List<int>> (V = int works!)
+        extension<T, U>(T x) where T : IOuter60<U> where U : IInner60<List<int>>
+        {
+            public int this[U a, int b, int c, int d, int e] => 5;
+        }
+        // 6: open constructed unmanaged: ValueTuple<V, string> / (V, string) / ManagedPair<V> vs U : unmanaged
+        extension<T, U>(T x) where T : IOuter60<U> where U : unmanaged
+        {
+            public int this[U a, int b, int c, int d, int e, int f] => 6;
+        }
+    }
+}
+`
+            let asmPath = CompileCSharp15(dir, "ExtR60Meta", cs)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{asmPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR60Meta
+
+class OpenTupleBox60[V] : IBox60[(V, int32)] { }
+
+class InnerList60[V] : IInner60[List[V]] { }
+class OuterInner60[V] : IOuter60[InnerList60[V]] { }
+class OuterClassInner60[V class] : IOuter60[InnerList60[V]] { }
+
+struct ManagedPair60[V] {
+    var A V
+    var B string
+}
+struct UnmanagedPair60[V] {
+    var A V
+    var B int32
+}
+
+class OuterBadVt60[V] : IOuter60[ValueTuple[V, string]] { }
+class OuterBadTuple60[V] : IOuter60[(V, string)] { }
+class OuterGoodVt60[V] : IOuter60[ValueTuple[V, int32]] { }
+class OuterGoodTuple60[V] : IOuter60[(V, int32)] { }
+class OuterBadStruct60[V] : IOuter60[ManagedPair60[V]] { }
+class OuterGoodStruct60[V] : IOuter60[UnmanagedPair60[V]] { }
+
+func Probe[V, W class](
+    openTupleBox OpenTupleBox60[V],
+    outerInner OuterInner60[V],
+    outerClassInner OuterClassInner60[W],
+    outerBadVt OuterBadVt60[V],
+    outerBadTuple OuterBadTuple60[V],
+    outerGoodVt OuterGoodVt60[V],
+    outerGoodTuple OuterGoodTuple60[V],
+    outerBadStruct OuterBadStruct60[V],
+    outerGoodStruct OuterGoodStruct60[V]
+) {
+    let _ = openTupleBox
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta60.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = openTupleBox", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, arity int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == arity)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+
+            // Item 1 (6ee3a8fe #1): open TupleTypeSymbol `(V, int32)` satisfies new() & ITuple, rejects IDisposable.
+            Assert.Equal(1, LookupIdxCount(ParamType("openTupleBox"), 1))
+            Assert.Equal(0, LookupIdxCount(ParamType("openTupleBox"), 2))
+            Assert.Equal(1, LookupIdxCount(ParamType("openTupleBox"), 3))
+
+            // Item 2 (PRRT_kwDOCzQNb87DEwb0 + 6ee3a8fe #2): recursive open slot rejects List[V] vs string, accepts List[int] for unconstrained V, rejects List[int] for W : class.
+            Assert.Equal(0, LookupIdxCount(ParamType("outerInner"), 4))
+            Assert.Equal(1, LookupIdxCount(ParamType("outerInner"), 5))
+            Assert.Equal(0, LookupIdxCount(ParamType("outerClassInner"), 5))
+
+            // Item 3 (PRRT_kwDOCzQNb87DEwcL): open constructed unmanaged rejects managed fields, accepts open unmanaged fields.
+            Assert.Equal(0, LookupIdxCount(ParamType("outerBadVt"), 6))
+            Assert.Equal(0, LookupIdxCount(ParamType("outerBadTuple"), 6))
+            Assert.Equal(1, LookupIdxCount(ParamType("outerGoodVt"), 6))
+            Assert.Equal(1, LookupIdxCount(ParamType("outerGoodTuple"), 6))
+            Assert.Equal(0, LookupIdxCount(ParamType("outerBadStruct"), 6))
+            Assert.Equal(1, LookupIdxCount(ParamType("outerGoodStruct"), 6))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func Issue6388_R31_LookupMembers_OpenArrayRank_NullableAndTupleStructure_InvariantContext_AndValueVariance() {
         let dir = CreateWorkDir("issue6388-r31-meta")
         try {
