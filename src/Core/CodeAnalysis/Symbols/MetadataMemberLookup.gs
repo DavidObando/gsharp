@@ -1238,11 +1238,12 @@ internal class MetadataExtensionMethodIndex {
             let baseSig = baseMethod.Signature
             let baseArity = baseMethod.GenericParameters.Parameters.Length
             for derived in moreDerivedOverrides {
-                if derived.GenericParameters.Parameters.Length != baseArity {
-                    continue
-                }
+                // MLC MemberPolicies decodes both complete signatures before checking generic arity.
                 if !MetadataMemberLookup.HasCompleteReadableSignature(derived) {
                     return false
+                }
+                if derived.GenericParameters.Parameters.Length != baseArity {
+                    continue
                 }
                 let derivedSig = derived.Signature
                 if derivedSig.Parameters.Length != baseSig.Parameters.Length {

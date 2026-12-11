@@ -1698,6 +1698,75 @@ open class Issue5144MemberLookupTests {
     }
 
     @Fact
+    func Q26_ExtensionBlockSkeleton_MultiArgumentExtensionMarkerAttribute_RejectedLikeReflection() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let path = Path.Combine(dir, "ExtMultiArgMarker5144.dll")
+            File.WriteAllBytes(path, BuildExtensionBlockMultiArgMarkerAssembly("ExtMultiArgMarker5144"))
+            using let resolver = HandleResolver([]string{path})
+            let set = resolver.ImageSet!!
+            let holders = set.ExtensionHolders.GetHolders("ExtMultiArgNs5144")
+            Assert.Equal(
+                []string{"ExtMultiArgNs5144.MultiArgMarkerHolder"},
+                holders.Select((h MetadataTypeSymbol) -> h.FullName).ToArray()
+            )
+            let holder = holders[0]
+            let clrHolder = resolver.FindTypeForComparison(
+                "ExtMultiArgMarker5144",
+                "ExtMultiArgNs5144.MultiArgMarkerHolder"
+            )!!
+            Assert.Empty(resolver.GetExtensionBlockMembers(clrHolder).ExtraInstanceMethods)
+            Assert.Empty(set.GetExtensionBlockMembers(holder).ExtraInstanceMethods)
+            Assert.Empty(set.ExtensionHolders.GetExtensionMethods(holder, "Ping"))
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
+    func Q26_ExtensionAliasScope_VirtualOverrideMismatchedGenericArityWithUnreadableSignature_TriggersFallback() {
+        using let depLib = CSharpFixture(
+            "namespace N5144ArityOvDep { public sealed class MissingT { } }",
+            assemblyName: "ArityOvDep5144"
+        )
+        using let baseLib = CSharpFixture(
+            "namespace N5144ArityOvBase { public abstract class ArityOvBase { public virtual void M() { } public static int if_() { return 0; } } }",
+            assemblyName: "ArityOvBase5144"
+        )
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let holderPath = Path.Combine(dir, "ArityOvHolder5144.dll")
+            File.WriteAllBytes(holderPath, BuildVirtualOverrideMismatchedArityHolderAssembly("ArityOvHolder5144"))
+            // Omit ArityOvDep5144 so derived virtual ReuseSlot M<T>(MissingT) fails signature decode before arity check.
+            using let resolver = HandleResolver([]string{baseLib.AssemblyPath, holderPath})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("ArityOvHolder5144")!!
+            let holder = TypeOf(module, "ArityOvHolderNs5144.ArityOvExt")
+            let clrHolder = resolver.FindTypeForComparison("ArityOvHolder5144", "ArityOvHolderNs5144.ArityOvExt")!!
+
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
+            let reflectionMethods = ClrTypeUtilities
+                .SafeGetMethods(clrHolder, allMembers)
+                .Select((m MethodInfo) -> m.Name)
+                .ToArray()
+            Assert.Contains("if_", reflectionMethods)
+
+            Assert.Single(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "if__", nil))
+            Assert.Empty(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "if_", nil))
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
     func Q6_CompareMode_TypeDeclaringMissingMemberProbeName_HasZeroDisagreements() {
         using let fixture = CSharpFixture(
             "namespace N5144Q6Probe { public class ProbeNameHost { public int __MissingMember5144__() { return 1; } } }",
@@ -4234,6 +4303,256 @@ open class Issue5144MemberLookupTests {
             baseTypeRef,
             MetadataTokens.FieldDefinitionHandle(1),
             ovIf
+        )
+        metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(holder, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(extIf, extCtorRef, emptyAttrBlob)
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildExtensionBlockMultiArgMarkerAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let attrRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        let extTypeRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("ExtensionAttribute")
+        )
+        let extCtorRef = metadata.AddMemberReference(
+            extTypeRef,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x01})
+        )
+        let emptyAttrBlob = metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
+        // Prolog + "<M>$0" + int32(1) + NumNamed = 0
+        let twoArgMarkerBlob = metadata.GetOrAddBlob(
+            []uint8{0x01, 0x00, 0x05, 0x3C, 0x4D, 0x3E, 0x24, 0x30, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00}
+        )
+
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        // Namesake ExtensionMarkerAttribute(string, int)
+        let markerAttrCtor = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x02, 0x01, 0x0E, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let loweredPing = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("Ping"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x08, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let skeletonPing = metadata.AddMethodDefinition(
+            MethodAttributes.Public,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("Ping"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let markerMethod = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("<Extension>$"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x01, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.NotPublic | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("ExtensionMarkerAttribute"),
+            attrRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            markerAttrCtor
+        )
+        let holderType = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+            metadata.GetOrAddString("ExtMultiArgNs5144"),
+            metadata.GetOrAddString("MultiArgMarkerHolder"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            loweredPing
+        )
+        let groupingType = metadata.AddTypeDefinition(
+            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.SpecialName,
+            default(StringHandle),
+            metadata.GetOrAddString("<G>$0"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            skeletonPing
+        )
+        let markerType = metadata.AddTypeDefinition(
+            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.SpecialName,
+            default(StringHandle),
+            metadata.GetOrAddString("<M>$0"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            markerMethod
+        )
+        metadata.AddNestedType(groupingType, holderType)
+        metadata.AddNestedType(markerType, groupingType)
+        metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(holderType, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(groupingType, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(skeletonPing, markerAttrCtor, twoArgMarkerBlob)
+
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildVirtualOverrideMismatchedArityHolderAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let baseAsmRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("ArityOvBase5144"),
+            Version(0, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let depAsmRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("ArityOvDep5144"),
+            Version(0, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let baseTypeRef = metadata.AddTypeReference(
+            baseAsmRef,
+            metadata.GetOrAddString("N5144ArityOvBase"),
+            metadata.GetOrAddString("ArityOvBase")
+        )
+        let missingTRef = metadata.AddTypeReference(
+            depAsmRef,
+            metadata.GetOrAddString("N5144ArityOvDep"),
+            metadata.GetOrAddString("MissingT")
+        )
+        let extTypeRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("ExtensionAttribute")
+        )
+        let extCtorRef = metadata.AddMemberReference(
+            extTypeRef,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x01})
+        )
+        let emptyAttrBlob = metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
+        // Generic instance method void M<T>(MissingT) with generic arity 1.
+        let genOvSig = BlobBuilder()
+        BlobEncoder(genOvSig).MethodSignature(isInstanceMethod: true, genericParameterCount: 1).Parameters(
+            1,
+            (ret ReturnTypeEncoder) -> ret.Void(),
+            (p ParametersEncoder) -> p.AddParameter().Type().Type(missingTRef, false)
+        )
+
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        // Virtual ReuseSlot generic method M<T>(MissingT) colliding by name with non-generic virtual base M().
+        let ovM = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("M"),
+            metadata.GetOrAddBlob(genOvSig),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        metadata.AddGenericParameter(ovM, GenericParameterAttributes.None, metadata.GetOrAddString("T"), 0)
+        let extIf = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("if"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x08, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let holder = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+            metadata.GetOrAddString("ArityOvHolderNs5144"),
+            metadata.GetOrAddString("ArityOvExt"),
+            baseTypeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            ovM
         )
         metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, extCtorRef, emptyAttrBlob)
         metadata.AddCustomAttribute(holder, extCtorRef, emptyAttrBlob)

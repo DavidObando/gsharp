@@ -1754,7 +1754,7 @@ internal shared class ImportedExtensionBlockMetadata {
                 }
                 provider ??= MetadataCustomAttributeTypeProvider(module)
                 let decoded = attr.DecodeValue(provider)
-                if decoded.FixedArguments.Length > 0 && decoded.FixedArguments[0].Value is string text {
+                if decoded.FixedArguments.Length == 1 && decoded.FixedArguments[0].Value is string text {
                     return text
                 }
             }
