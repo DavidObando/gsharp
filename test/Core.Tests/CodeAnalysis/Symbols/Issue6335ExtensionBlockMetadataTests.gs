@@ -2016,6 +2016,168 @@ func ProbeDisp[T IDisposable](cDispTp ConsTp46[T]) {
         }
     }
 
+    /// Issue #6388 R47:
+    /// 1. Invariant open reference-generic slots (`IBox<List<U>>`) retain feasible type parameters (`Probe[V class]`, `Probe[V]`) while rejecting value-constrained `ProbeVal[V struct]`.
+    /// 2. Contravariant open generic supertype projection validates closed arguments (`Dictionary<string, U>` rejects `Dictionary[int32, int32]`; `Dictionary<int32, U>` rejects `IDictionary[string, object]` and accepts `IDictionary[int32, object]`).
+    /// 3. Contravariant SZ-array generic interfaces validate element shapes (`U[][]` rejects `IList[int32]`, accepts `IList[[]int32]` and `IEnumerable[object]`).
+    /// 4. Symbolic `sequence[Item47]` normalizes to `IEnumerable<Item47>` for both `U[]` and `List<U>` (and rejects `U[][]` on `sequence[int32]`).
+    /// 5. Generic interface constraints on type parameters (`T : IEquatable[int32]`) validate projected arguments on open value types (`ValueTuple<U>`), while self-referential `T : IEquatable[T]` terminates cleanly and accepts `ValueTuple<U>`.
+    @Fact
+    func Issue6388_R47_LookupMembers_OpenGenericProjectionAndTypeParamRefGeneric() {
+        let dir = CreateWorkDir("issue6388-r47-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+namespace ExtR47Meta
+{
+    public interface IBox47<X> { }
+    public interface IConsumer47<in X> { }
+    public static class Ext47
+    {
+        extension<T, U>(T self) where T : IBox47<List<U>>
+        {
+            public int this[U a] => 1;
+        }
+        extension<T, U>(T self) where T : IConsumer47<Dictionary<string, U>>
+        {
+            public int this[U a, int b] => 2;
+        }
+        extension<T, U>(T self) where T : IConsumer47<Dictionary<int, U>>
+        {
+            public int this[U a, int b, int c] => 3;
+        }
+        extension<T, U>(T self) where T : IConsumer47<U[][]>
+        {
+            public int this[U a, int b, int c, int d] => 4;
+        }
+        extension<T, U>(T self) where T : IConsumer47<U[]>
+        {
+            public int this[U a, int b, int c, int d, int e] => 5;
+        }
+        extension<T, U>(T self) where T : IConsumer47<List<U>>
+        {
+            public int this[U a, int b, int c, int d, int e, int f] => 6;
+        }
+        extension<T, U>(T self) where T : IConsumer47<ValueTuple<U>>
+        {
+            public int this[U a, int b, int c, int d, int e, int f, int g] => 7;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR47Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR47Meta
+
+class Item47 { }
+class BoxTp47[A] : IBox47[A] { }
+class ConsTp47[A] : IConsumer47[A] { }
+class ConsDictInt47 : IConsumer47[Dictionary[int32, int32]] { }
+class ConsIDictStrObj47 : IConsumer47[IDictionary[string, object]] { }
+class ConsIDictIntObj47 : IConsumer47[IDictionary[int32, object]] { }
+class ConsIListInt47 : IConsumer47[IList[int32]] { }
+class ConsIListArrInt47 : IConsumer47[IList[[]int32]] { }
+class ConsIEnumObj47 : IConsumer47[IEnumerable[object]] { }
+class ConsSeqItem47 : IConsumer47[sequence[Item47]] { }
+class ConsSeqInt47 : IConsumer47[sequence[int32]] { }
+
+func ProbeBoxRef[V class](bRef BoxTp47[V]) {
+    let _ = bRef
+}
+
+func ProbeBoxUncon[V](bUncon BoxTp47[V]) {
+    let _ = bUncon
+}
+
+func ProbeBoxVal[V struct](bVal BoxTp47[V]) {
+    let _ = bVal
+}
+
+func ProbeConcrete(
+    cDictInt ConsDictInt47,
+    cIDictStrObj ConsIDictStrObj47,
+    cIDictIntObj ConsIDictIntObj47,
+    cIListInt ConsIListInt47,
+    cIListArrInt ConsIListArrInt47,
+    cIEnumObj ConsIEnumObj47,
+    cSeqItem ConsSeqItem47,
+    cSeqInt ConsSeqInt47
+) {
+    let _ = cDictInt
+}
+
+func ProbeEqInt[T IEquatable[int32]](cEqInt ConsTp47[T]) {
+    let _ = cEqInt
+}
+
+func ProbeEqSelf[T IEquatable[T]](cEqSelf ConsTp47[T]) {
+    let _ = cEqSelf
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta47.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let LookupIdxCount = func (pos int32, recv TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(pos, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ParamType = func (pos int32, paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(pos, paramName))).Type
+            }
+
+            // 1. Invariant open reference generic IBox<List<U>> (1-arg): V class & V accepted; V struct rejected.
+            let bRefPos = gsSrc.IndexOf("let _ = bRef", StringComparison.Ordinal)
+            let bUnconPos = gsSrc.IndexOf("let _ = bUncon", StringComparison.Ordinal)
+            let bValPos = gsSrc.IndexOf("let _ = bVal", StringComparison.Ordinal)
+            Assert.Equal(1, LookupIdxCount(bRefPos, ParamType(bRefPos, "bRef"), 1))
+            Assert.Equal(1, LookupIdxCount(bUnconPos, ParamType(bUnconPos, "bUncon"), 1))
+            Assert.Equal(0, LookupIdxCount(bValPos, ParamType(bValPos, "bVal"), 1))
+
+            // 2. Contravariant generic supertype argument projection (2-arg Dict<string,U>, 3-arg Dict<int,U>).
+            let cPos = gsSrc.IndexOf("let _ = cDictInt", StringComparison.Ordinal)
+            let cDictInt = ParamType(cPos, "cDictInt")
+            let cIDictStrObj = ParamType(cPos, "cIDictStrObj")
+            let cIDictIntObj = ParamType(cPos, "cIDictIntObj")
+            Assert.Equal(0, LookupIdxCount(cPos, cDictInt, 2))
+            Assert.Equal(1, LookupIdxCount(cPos, cDictInt, 3))
+            Assert.Equal(1, LookupIdxCount(cPos, cIDictStrObj, 2))
+            Assert.Equal(0, LookupIdxCount(cPos, cIDictStrObj, 3))
+            Assert.Equal(0, LookupIdxCount(cPos, cIDictIntObj, 2))
+            Assert.Equal(1, LookupIdxCount(cPos, cIDictIntObj, 3))
+
+            // 3. Contravariant SZ-array generic interface element validation (4-arg U[][]).
+            let cIListInt = ParamType(cPos, "cIListInt")
+            let cIListArrInt = ParamType(cPos, "cIListArrInt")
+            let cIEnumObj = ParamType(cPos, "cIEnumObj")
+            Assert.Equal(0, LookupIdxCount(cPos, cIListInt, 4))
+            Assert.Equal(1, LookupIdxCount(cPos, cIListArrInt, 4))
+            Assert.Equal(1, LookupIdxCount(cPos, cIEnumObj, 4))
+
+            // 4. Symbolic sequence[Item47] accepted for U[] (5-arg) and List<U> (6-arg); sequence[int32] rejected for U[][] (4-arg).
+            let cSeqItem = ParamType(cPos, "cSeqItem")
+            let cSeqInt = ParamType(cPos, "cSeqInt")
+            Assert.Equal(1, LookupIdxCount(cPos, cSeqItem, 5))
+            Assert.Equal(1, LookupIdxCount(cPos, cSeqItem, 6))
+            Assert.Equal(0, LookupIdxCount(cPos, cSeqInt, 4))
+
+            // 5. Type-parameter generic interface constraint arguments (7-arg ValueTuple<U>).
+            let eqIntPos = gsSrc.IndexOf("let _ = cEqInt", StringComparison.Ordinal)
+            let eqSelfPos = gsSrc.IndexOf("let _ = cEqSelf", StringComparison.Ordinal)
+            Assert.Equal(0, LookupIdxCount(eqIntPos, ParamType(eqIntPos, "cEqInt"), 7))
+            Assert.Equal(1, LookupIdxCount(eqSelfPos, ParamType(eqSelfPos, "cEqSelf"), 7))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

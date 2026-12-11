@@ -11344,8 +11344,13 @@ internal shared class ClrOverloadResolution {
         expectedOpenClr Type,
         expectedAnnotatedSym TypeSymbol?,
         variance GenericParameterAttributes,
-        invariantContext bool = false
+        invariantContext bool = false,
+        visitedTypeParams HashSet[TypeParameterSymbol]? = nil,
+        depth int32 = 0
     ) bool {
+        if depth > 16 {
+            return true
+        }
         // CLR variance conversions apply only to reference types; an open value-type slot
         // (`Nullable<U>`, `ValueTuple<..., U>`, `KeyValuePair<string, U>`, etc.) must match invariantly (#6388).
         let varMask = if invariantContext || expectedOpenClr.IsValueType {
@@ -11391,8 +11396,15 @@ internal shared class ClrOverloadResolution {
                 return !TypeParameterHasValueTypeConstraint(tpArr)
             }
             if varMask == GenericParameterAttributes.Contravariant &&
-                IsNonArraySupertypeOfOpenArray(unwrapped, expectedOpenClr.IsSZArray) {
-                return true
+                TryMatchNonArraySupertypeOfOpenArray(
+                unwrapped,
+                expectedOpenClr,
+                expectedAnnotatedSym,
+                visitedTypeParams,
+                depth,
+                out var matchedArraySupertype
+            ) {
+                return matchedArraySupertype
             }
             var actualElem TypeSymbol? = nil
             if expectedOpenClr.IsSZArray {
@@ -11438,7 +11450,9 @@ internal shared class ClrOverloadResolution {
                     expectedElem,
                     expectedElemSym,
                     elemVar,
-                    invariantContext: invariantContext || elemVar == GenericParameterAttributes.None
+                    invariantContext: invariantContext || elemVar == GenericParameterAttributes.None,
+                    visitedTypeParams: visitedTypeParams,
+                    depth: depth + 1
                 )
             }
             if expectedElemSym != nil {
@@ -11457,7 +11471,14 @@ internal shared class ClrOverloadResolution {
             if subFullName == "System.Nullable`1" {
                 let actualBare = PlatformTypeSymbol.StripTopLevel(actualSym)
                 if actualBare is TypeParameterSymbol tpNull {
-                    return CanTypeParameterInstantiateOpenValueType(tpNull, subDef)
+                    return CanTypeParameterInstantiateOpenGeneric(
+                        tpNull,
+                        expectedOpenClr,
+                        expectedAnnotatedSym,
+                        subDef,
+                        visitedTypeParams,
+                        depth
+                    )
                 }
                 let actualUnderlying TypeSymbol? = if actualBare.TryGetValueNullableUnderlying(out var vUnderlying) {
                     vUnderlying
@@ -11488,7 +11509,9 @@ internal shared class ClrOverloadResolution {
                         expectedInner,
                         expectedInnerSym,
                         GenericParameterAttributes.None,
-                        invariantContext: true
+                        invariantContext: true,
+                        visitedTypeParams: visitedTypeParams,
+                        depth: depth + 1
                     )
                 }
                 if expectedInnerSym != nil {
@@ -11504,7 +11527,14 @@ internal shared class ClrOverloadResolution {
             if subFullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true {
                 let actualBare = PlatformTypeSymbol.StripTopLevel(actualSym)
                 if actualBare is TypeParameterSymbol tpTup {
-                    return CanTypeParameterInstantiateOpenValueType(tpTup, subDef)
+                    return CanTypeParameterInstantiateOpenGeneric(
+                        tpTup,
+                        expectedOpenClr,
+                        expectedAnnotatedSym,
+                        subDef,
+                        visitedTypeParams,
+                        depth
+                    )
                 }
                 let actualElems = FlattenSymbolicValueTupleElems(actualBare)
                 let expectedClrElems = FlattenClrValueTupleArgs(expectedOpenClr)
@@ -11527,7 +11557,9 @@ internal shared class ClrOverloadResolution {
                             expectedClrElems[k],
                             expSym,
                             GenericParameterAttributes.None,
-                            invariantContext: true
+                            invariantContext: true,
+                            visitedTypeParams: visitedTypeParams,
+                            depth: depth + 1
                         ) {
                             return false
                         }
@@ -11552,9 +11584,20 @@ internal shared class ClrOverloadResolution {
                 return true
             }
             if varMask == GenericParameterAttributes.None {
-                let actualBare = PlatformTypeSymbol.StripTopLevel(actualSym)
-                if subDef.IsValueType && actualBare is TypeParameterSymbol tpVal {
-                    return CanTypeParameterInstantiateOpenValueType(tpVal, subDef)
+                let actualBare = if subDef.IsValueType {
+                    PlatformTypeSymbol.StripTopLevel(actualSym)
+                } else {
+                    UnwrapNullableAndPlatformForProjection(actualSym)
+                }
+                if actualBare is TypeParameterSymbol tpGen {
+                    return CanTypeParameterInstantiateOpenGeneric(
+                        tpGen,
+                        expectedOpenClr,
+                        expectedAnnotatedSym,
+                        subDef,
+                        visitedTypeParams,
+                        depth
+                    )
                 }
                 let actualSubOpen = TryGetGenericOpenDefinition(actualSym)
                 if actualSubOpen == nil || !SameOpenDefinitionName(actualSubOpen, subDef) {
@@ -11585,52 +11628,283 @@ internal shared class ClrOverloadResolution {
             if unwrapped == nil || unwrapped is TypeParameterSymbol {
                 return true
             }
-            let actualTarget = TryGetGenericOpenDefinition(unwrapped) ?? unwrapped.ClrType
-            if actualTarget == nil {
-                return false
-            }
-            return ClrTypeHasSupertypeDefinition(expectedOpenClr.GetGenericTypeDefinition(), actualTarget)
+            return MatchesProjectedSupertypeOfOpenGeneric(
+                expectedOpenClr,
+                expectedAnnotatedSym,
+                unwrapped,
+                visitedTypeParams,
+                depth
+            )
         }
         return true
     }
 
-    private func IsNonArraySupertypeOfOpenArray(unwrapped TypeSymbol?, isSzArray bool) bool {
+    private func TryExtractGenericTargetInfo(
+        unwrapped TypeSymbol?,
+        out openFullName string?,
+        out targetArgs ImmutableArray[TypeSymbol]
+    ) bool {
+        openFullName = nil
+        targetArgs = default(ImmutableArray[TypeSymbol])
         if unwrapped == nil {
+            return false
+        }
+        if unwrapped is SequenceTypeSymbol seq {
+            openFullName = "System.Collections.Generic.IEnumerable`1"
+            targetArgs = ImmutableArray.Create[TypeSymbol](seq.ElementType)
             return true
         }
-        if isSzArray &&
-            TryGetGenericOpenDefinition(unwrapped) is {} actualOpen &&
-            IsSzArrayGenericInterfaceName(actualOpen.FullName) {
+        if unwrapped is AsyncSequenceTypeSymbol asyncSeq {
+            openFullName = "System.Collections.Generic.IAsyncEnumerable`1"
+            targetArgs = ImmutableArray.Create[TypeSymbol](asyncSeq.ElementType)
+            return true
+        }
+        if TryGetGenericOpenDefinition(unwrapped) is {} openDef {
+            openFullName = openDef.FullName
+            targetArgs = GSharp.Core.CodeAnalysis.Binding.Binder.GetClrSlotAlignedArguments(unwrapped)
+            return true
+        }
+        return false
+    }
+
+    private func TryMatchNonArraySupertypeOfOpenArray(
+        unwrapped TypeSymbol?,
+        expectedOpenClr Type,
+        expectedAnnotatedSym TypeSymbol?,
+        visitedTypeParams HashSet[TypeParameterSymbol]?,
+        depth int32,
+        out matched bool
+    ) bool {
+        matched = false
+        if unwrapped == nil {
+            matched = true
+            return true
+        }
+        if expectedOpenClr.IsSZArray &&
+            TryExtractGenericTargetInfo(unwrapped, out var ifaceFullName, out var actualArgs) &&
+            IsSzArrayGenericInterfaceName(ifaceFullName) {
+            let expectedElem = expectedOpenClr.GetElementType()
+            if expectedElem == nil || expectedElem.IsGenericParameter || actualArgs.IsDefaultOrEmpty {
+                matched = true
+                return true
+            }
+            let expectedElemSym TypeSymbol? = if expectedAnnotatedSym?.GetElementPositions() is {Length: 1} elemPos {
+                elemPos[0]
+            } else {
+                default(TypeSymbol?)
+            }
+            let actualElemSym = actualArgs[0]
+            if expectedElem.ContainsGenericParameters {
+                matched = MatchesOpenGenericOrArraySlot(
+                    actualElemSym,
+                    expectedElem,
+                    expectedElemSym,
+                    GenericParameterAttributes.Contravariant,
+                    invariantContext: false,
+                    visitedTypeParams: visitedTypeParams,
+                    depth: depth + 1
+                )
+            } else if expectedElemSym != nil {
+                matched = IsProjectedConstraintArgumentCompatible(
+                    actualElemSym,
+                    expectedElemSym,
+                    GenericParameterAttributes.Contravariant
+                )
+            } else if !IsErasedForDependentCheck(actualElemSym) && actualElemSym.ClrType is {} aClr {
+                matched = MatchesClosedClrConstraintArgument(
+                    aClr,
+                    expectedElem,
+                    GenericParameterAttributes.Contravariant
+                )
+            } else {
+                matched = true
+            }
             return true
         }
         if unwrapped.ClrType is {IsGenericType: false} clr {
             let fn = clr.FullName
-            return fn == "System.Object" ||
+            if fn == "System.Object" ||
                 fn == "System.Array" ||
                 fn == "System.ICloneable" ||
                 fn == "System.Collections.IStructuralComparable" ||
                 fn == "System.Collections.IStructuralEquatable" ||
                 fn == "System.Collections.IEnumerable" ||
                 fn == "System.Collections.ICollection" ||
-                fn == "System.Collections.IList"
+                fn == "System.Collections.IList" {
+                matched = true
+                return true
+            }
         }
         return false
     }
 
-    private func ClrTypeHasSupertypeDefinition(derivedDef Type, superTarget Type) bool {
-        if ClrTypeUtilities.AreSame(superTarget, typeof(object)) {
+    private func SubstituteOpenGenericParams(type Type, parameters[]Type, arguments[]Type) Type {
+        if type.IsGenericParameter {
+            let idx = IndexOfGenericParameter(parameters, type)
+            return if idx >= 0 && idx < arguments.Length {
+                arguments[idx]
+            } else {
+                type
+            }
+        }
+        if type.IsArray && type.GetElementType() is {} elem {
+            let subElem = SubstituteOpenGenericParams(elem, parameters, arguments)
+            if subElem == elem {
+                return type
+            }
+            let rank = type.GetArrayRank()
+            return if type.IsSZArray {
+                subElem.MakeArrayType()
+            } else {
+                subElem.MakeArrayType(rank)
+            }
+        }
+        if type.IsGenericType && !type.IsGenericTypeDefinition {
+            let args = type.GetGenericArguments()
+            var changed = false
+            for var i = 0; i < args.Length; i++ {
+                let rewritten = SubstituteOpenGenericParams(args[i], parameters, arguments)
+                if !object.ReferenceEquals(rewritten, args[i]) {
+                    args[i] = rewritten
+                    changed = true
+                }
+            }
+            if changed {
+                return type.GetGenericTypeDefinition().MakeGenericType(args)
+            }
+        }
+        return type
+    }
+
+    private func MatchesProjectedSupertypeOfOpenGeneric(
+        expectedOpenClr Type,
+        expectedAnnotatedSym TypeSymbol?,
+        targetSym TypeSymbol,
+        visitedTypeParams HashSet[TypeParameterSymbol]?,
+        depth int32
+    ) bool {
+        let unwrappedTarget = UnwrapNullableAndPlatformForProjection(targetSym)
+        if unwrappedTarget == nil {
+            return true
+        }
+        if unwrappedTarget.ClrType is {} directClr && ClrTypeUtilities.AreSame(directClr, typeof(object)) {
+            return true
+        }
+        let isGenericTarget = TryExtractGenericTargetInfo(unwrappedTarget, out var targetDefName, out var targetArgs)
+        let nonGenericTargetClr Type? = if isGenericTarget {
+            nil
+        } else {
+            unwrappedTarget.ClrType
+        }
+        if !isGenericTarget && nonGenericTargetClr == nil {
+            return false
+        }
+        let subDef = expectedOpenClr.GetGenericTypeDefinition()
+        let subParams = subDef.GetGenericArguments()
+        let expClrArgs = expectedOpenClr.GetGenericArguments()
+        let expSymArgs = if expectedAnnotatedSym != nil {
+            GSharp
+                .Core
+                .CodeAnalysis
+                .Binding
+                .Binder
+                .GetClrSlotAlignedArguments(PlatformTypeSymbol.StripTopLevel(expectedAnnotatedSym))
+        } else {
+            default(ImmutableArray[TypeSymbol])
+        }
+        let MatchesSupertype = func (sup Type) bool {
+            if !isGenericTarget {
+                return !sup.IsGenericType && SameOpenDefinitionName(sup, nonGenericTargetClr)
+            }
+            if !sup.IsGenericType {
+                return false
+            }
+            let supDef = sup.GetGenericTypeDefinition()
+            if !string.Equals(supDef.FullName, targetDefName, StringComparison.Ordinal) {
+                return false
+            }
+            let supRawArgs = sup.GetGenericArguments()
+            if targetArgs.IsDefaultOrEmpty || supRawArgs.Length != targetArgs.Length {
+                return true
+            }
+            let supParams = supDef.GetGenericArguments()
+            for var k = 0; k < supRawArgs.Length; k++ {
+                let rawArg = supRawArgs[k]
+                let projClrArg = SubstituteOpenGenericParams(rawArg, subParams, expClrArgs)
+                if projClrArg.IsGenericParameter {
+                    continue
+                }
+                var projSymArg TypeSymbol? = nil
+                if rawArg.IsGenericParameter && !expSymArgs.IsDefaultOrEmpty {
+                    let pIdx = IndexOfGenericParameter(subParams, rawArg)
+                    if pIdx >= 0 && pIdx < expSymArgs.Length {
+                        projSymArg = expSymArgs[pIdx]
+                    }
+                } else if expectedAnnotatedSym != nil &&
+                    rawArg.IsGenericType &&
+                    SameOpenDefinitionName(rawArg, subDef) {
+                    let selfArgs = rawArg.GetGenericArguments()
+                    var isIdentitySelf = selfArgs.Length == subParams.Length
+                    for var s = 0; isIdentitySelf && s < selfArgs.Length; s++ {
+                        if IndexOfGenericParameter(subParams, selfArgs[s]) != s {
+                            isIdentitySelf = false
+                        }
+                    }
+                    if isIdentitySelf {
+                        projSymArg = PlatformTypeSymbol.StripTopLevel(expectedAnnotatedSym)
+                    }
+                }
+                let rawVar = if k < supParams.Length {
+                    supParams[k].GenericParameterAttributes & GenericParameterAttributes.VarianceMask
+                } else {
+                    GenericParameterAttributes.None
+                }
+                let flippedVar = switch rawVar {
+                    case GenericParameterAttributes.Covariant: GenericParameterAttributes.Contravariant
+                    case GenericParameterAttributes.Contravariant: GenericParameterAttributes.Covariant
+                    default: GenericParameterAttributes.None
+                }
+                let targetArg = targetArgs[k]
+                if projClrArg.ContainsGenericParameters {
+                    if !MatchesOpenGenericOrArraySlot(
+                        targetArg,
+                        projClrArg,
+                        projSymArg,
+                        flippedVar,
+                        invariantContext: flippedVar == GenericParameterAttributes.None,
+                        visitedTypeParams: visitedTypeParams,
+                        depth: depth + 1
+                    ) {
+                        return false
+                    }
+                } else if projSymArg != nil {
+                    if !IsProjectedConstraintArgumentCompatible(targetArg, projSymArg, flippedVar) {
+                        return false
+                    }
+                } else if !IsErasedForDependentCheck(targetArg) && targetArg.ClrType is {} targetArgClr {
+                    if !MatchesClosedClrConstraintArgument(targetArgClr, projClrArg, flippedVar) {
+                        return false
+                    }
+                } else if !(UnwrapNullableAndPlatformForProjection(targetArg) is TypeParameterSymbol) &&
+                    (
+                    flippedVar == GenericParameterAttributes.None ||
+                        flippedVar == GenericParameterAttributes.Contravariant
+                ) {
+                    return false
+                }
+            }
             return true
         }
         try {
-            var cur Type? = derivedDef
+            var cur Type? = subDef
             while cur != nil {
-                if SameOpenDefinitionName(cur, superTarget) {
+                if MatchesSupertype(cur) {
                     return true
                 }
                 cur = ClrTypeUtilities.SafeGetBaseType(cur)
             }
-            for iface in ClrTypeUtilities.SafeGetInterfaces(derivedDef) {
-                if SameOpenDefinitionName(iface, superTarget) {
+            for iface in ClrTypeUtilities.SafeGetInterfaces(subDef) {
+                if MatchesSupertype(iface) {
                     return true
                 }
             }
@@ -11640,34 +11914,64 @@ internal shared class ClrOverloadResolution {
         return false
     }
 
-    private func CanTypeParameterInstantiateOpenValueType(tp TypeParameterSymbol, valueTypeDef Type) bool {
-        if GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(tp) {
-            return false
+    private func CanTypeParameterInstantiateOpenGeneric(
+        tp TypeParameterSymbol,
+        expectedOpenClr Type,
+        expectedAnnotatedSym TypeSymbol?,
+        subDef Type,
+        visitedTypeParams HashSet[TypeParameterSymbol]?,
+        depth int32
+    ) bool {
+        if visitedTypeParams != nil && visitedTypeParams.Contains(tp) {
+            return true
         }
-        if valueTypeDef.FullName == "System.Nullable`1" && TypeParameterHasValueTypeConstraint(tp) {
-            return false
-        }
-        for p in GSharp.Core.CodeAnalysis.Binding.Binder.EnumerateForwardedParameterChain(tp) {
-            if p.InterfaceConstraint != nil {
+        if subDef.IsValueType {
+            if GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(tp) {
                 return false
             }
-            if p.ClrInterfaceConstraint is {} clrIface {
-                let ifaceTarget = TryGetGenericOpenDefinition(clrIface) ?? UnwrapNullableAndPlatformForProjection(
-                    clrIface
-                )?.ClrType
-                if ifaceTarget == nil || !ClrTypeHasSupertypeDefinition(valueTypeDef, ifaceTarget) {
-                    return false
-                }
+            if subDef.FullName == "System.Nullable`1" && TypeParameterHasValueTypeConstraint(tp) {
+                return false
             }
-            let classBound = UnwrapNullableAndPlatformForProjection(p.ClassConstraint)
-            if classBound != nil && !(classBound is TypeParameterSymbol) {
-                let classTarget = TryGetGenericOpenDefinition(classBound) ?? classBound.ClrType
-                if classTarget == nil || !ClrTypeHasSupertypeDefinition(valueTypeDef, classTarget) {
-                    return false
-                }
-            }
+        } else if TypeParameterHasValueTypeConstraint(tp) {
+            return false
         }
-        return true
+        let nextVisited = visitedTypeParams ?? HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+        nextVisited.Add(tp)
+        try {
+            for p in GSharp.Core.CodeAnalysis.Binding.Binder.EnumerateForwardedParameterChain(tp) {
+                if p.HasDefaultConstructorConstraint && (subDef.IsInterface || subDef.IsAbstract) {
+                    return false
+                }
+                if p.InterfaceConstraint != nil {
+                    return false
+                }
+                if p.ClrInterfaceConstraint is {} clrIface &&
+                    !MatchesProjectedSupertypeOfOpenGeneric(
+                    expectedOpenClr,
+                    expectedAnnotatedSym,
+                    clrIface,
+                    nextVisited,
+                    depth + 1
+                ) {
+                    return false
+                }
+                let classBound = UnwrapNullableAndPlatformForProjection(p.ClassConstraint)
+                if classBound != nil &&
+                    !(classBound is TypeParameterSymbol) &&
+                    !MatchesProjectedSupertypeOfOpenGeneric(
+                    expectedOpenClr,
+                    expectedAnnotatedSym,
+                    classBound,
+                    nextVisited,
+                    depth + 1
+                ) {
+                    return false
+                }
+            }
+            return true
+        } finally {
+            nextVisited.Remove(tp)
+        }
     }
 
     private func IsSzArrayGenericInterfaceName(openFullName string?) bool -> openFullName ==
