@@ -403,7 +403,13 @@ internal shared class LayoutHostTypes {
             }
             let elements = [count]Type
             for var i = 0; i < count; i++ {
-                let elemHost = TryResolveExactHostType(tuple.ElementTypes[i])
+                let element = tuple.ElementTypes[i]
+                // Preserve TupleTypeSymbol.BuildClrType parity during ADR-0209 parity stages (section 7d):
+                // tuples carrying reference nullability or other symbolic-only elements fall back whole-field.
+                if TypeSymbol.RequiresSymbolicProjection(element) {
+                    return nil
+                }
+                let elemHost = TryResolveExactHostType(element)
                 if elemHost == nil {
                     return nil
                 }
@@ -411,15 +417,21 @@ internal shared class LayoutHostTypes {
             }
             return BuildHostValueTupleType(elements, 0, count)
         }
+        if type is StructSymbol structType {
+            // Preserve runtime-backed imported semantic aggregates (e.g. C# record structs loaded in a
+            // runtime AssemblyLoadContext) while keeping nil fallback for source-only structs.
+            return if structType.ClrType is {} clr && ClrTypeUtilities.IsRuntimeProvidedType(clr) {
+                clr
+            } else {
+                nil
+            }
+        }
         if type is ImportedTypeSymbol importedType {
             // Symbolic constructions may carry an erased ClrType (e.g. List<object> for List[MySourceStruct]).
-            // Resolve each symbolic argument by exact host identity before trusting ClrType.AssemblyQualifiedName.
+            // Reuse genuine runtime definitions (including private AssemblyLoadContexts) directly while
+            // still validating every symbolic argument through TryResolveExactHostType.
             if !importedType.TypeArguments.IsDefaultOrEmpty {
-                let openAqn = importedType.OpenDefinition?.AssemblyQualifiedName
-                if openAqn == nil {
-                    return nil
-                }
-                let openHost = TryGetHostType(openAqn)
+                let openHost = TryResolveRuntimeOrHostType(importedType.OpenDefinition)
                 if openHost == nil || !openHost.IsGenericTypeDefinition {
                     return nil
                 }
@@ -437,14 +449,26 @@ internal shared class LayoutHostTypes {
                     return nil
                 }
             }
-            let aqn = importedType.ClrType?.AssemblyQualifiedName
-            return if aqn != nil {
-                TryGetHostType(aqn)
-            } else {
-                nil
-            }
+            return TryResolveRuntimeOrHostType(importedType.ClrType)
         }
         return nil
+    }
+
+    // Reuses genuine runtime types (including types loaded in a private AssemblyLoadContext such as
+    // DriverReferenceLoadContext) directly; reserves AQN lookup for metadata-only MLC types.
+    private func TryResolveRuntimeOrHostType(clr Type?) Type? {
+        if clr == nil {
+            return nil
+        }
+        if ClrTypeUtilities.IsRuntimeProvidedType(clr) {
+            return clr
+        }
+        let aqn = clr.AssemblyQualifiedName
+        return if aqn != nil {
+            TryGetHostType(aqn)
+        } else {
+            nil
+        }
     }
 
     private func TryMakeHostArrayType(elementType TypeSymbol, isVector bool, rank int32) Type? {

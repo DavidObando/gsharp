@@ -421,11 +421,18 @@ struct Outer {
         let refNullableElemTuple = TupleTypeSymbol.Get(
             ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64, NullableTypeSymbol.Get(TypeSymbol.String))
         )
+        let platformElemTuple = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64, PlatformTypeSymbol.Get(TypeSymbol.String))
+        )
 
-        // Any unavailable tuple element falls back for the whole field instead of building ValueTuple<object, long>.
+        // Any unavailable or reference-nullability-bearing tuple element falls back whole-field to typeof(object),
+        // preserving exact parity with TupleTypeSymbol.BuildClrType (RequiresSymbolicProjection).
+        Assert.Null(refNullableElemTuple.ClrType)
+        Assert.Null(platformElemTuple.ClrType)
         Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(mixedTuple))
         Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(nullableMixedTuple))
-        Assert.Equal(typeof(ValueTuple[int64, string]), LayoutHostTypes.ResolveFieldHostType(refNullableElemTuple))
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(refNullableElemTuple))
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(platformElemTuple))
 
         let holder = MakePackedStruct(
             "MixedTupleHolder",
@@ -561,6 +568,89 @@ struct Outer {
             ImmutableArray.Create[TypeSymbol](symbolicListOfInt, TypeSymbol.Int64)
         )
         Assert.Equal(typeof(ValueTuple[List[int32], int64]), LayoutHostTypes.ResolveFieldHostType(tupleWithIntList))
+    }
+
+    @Fact
+    func PrivateAssemblyLoadContextImportedStruct_RetainsRuntimeStorageSize() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System.Runtime.InteropServices;",
+                    "namespace N5144PrivateAlc {",
+                    "    [StructLayout(LayoutKind.Sequential, Size = 24)]",
+                    "    public struct PrivateStruct { public long A; public long B; public long C; }",
+                    "    [StructLayout(LayoutKind.Sequential)]",
+                    "    public struct PrivatePair<T> { public T First; public long Second; public long Third; }",
+                    "}"
+                }
+            ),
+            assemblyName: "PrivateAlc5144"
+        )
+        // EmittedFixture.Load loads into a private collectible AssemblyLoadContext, matching DriverReferenceLoadContext.
+        let loaded = fixture.Load()
+        let privateStructType = loaded.GetType("N5144PrivateAlc.PrivateStruct", throwOnError: true)!!
+        let privatePairOpen = loaded.GetType("N5144PrivateAlc.PrivatePair`1", throwOnError: true)!!
+        let privatePairClosed = privatePairOpen.MakeGenericType(typeof(int64))
+
+        let structSymbol = ImportedTypeSymbol.GetWithoutNullability(
+            privateStructType,
+            NullabilityFreeReason.TypeStructure
+        )
+        let constructedSymbol = ImportedTypeSymbol.GetConstructed(
+            privatePairClosed,
+            privatePairOpen,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64)
+        )
+
+        Assert.Equal(privateStructType, LayoutHostTypes.ResolveFieldHostType(structSymbol))
+        Assert.Equal(privatePairClosed, LayoutHostTypes.ResolveFieldHostType(constructedSymbol))
+
+        let holder = MakePackedStruct(
+            "PrivateAlcHolder",
+            ImmutableArray.Create(FieldSymbol("Data", structSymbol, Accessibility.Public))
+        )
+        Assert.True(StructValue.TryGetStorageSize(holder, out var size))
+        Assert.Equal(24, size)
+
+        let genericHolder = MakePackedStruct(
+            "PrivateAlcGenericHolder",
+            ImmutableArray.Create(FieldSymbol("Pair", constructedSymbol, Accessibility.Public))
+        )
+        Assert.True(StructValue.TryGetStorageSize(genericHolder, out var genericSize))
+        Assert.Equal(24, genericSize)
+    }
+
+    @Fact
+    func TupleContainingRuntimeBackedImportedRecordStruct_PreservesInlineTupleStorage() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System.Runtime.InteropServices;",
+                    "namespace N5144PaddedTuple {",
+                    "    [StructLayout(LayoutKind.Sequential, Size = 32)]",
+                    "    public record struct PaddedRecord { public int Value; }",
+                    "}"
+                }
+            ),
+            assemblyName: "PaddedRecordTuple5144"
+        )
+        let loaded = fixture.Load()
+        let runtimeType = loaded.GetType("N5144PaddedTuple.PaddedRecord", throwOnError: true)!!
+        Assert.True(ImportedTypeSymbol.TryCreateSemanticAggregate(runtimeType, nil, out var aggregate))
+        Assert.NotNull(aggregate)
+
+        let tuple = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](aggregate, TypeSymbol.Int64))
+        let expectedHost = typeof(ValueTuple[_, _]).MakeGenericType(runtimeType, typeof(int64))
+        Assert.Equal(expectedHost, LayoutHostTypes.ResolveFieldHostType(tuple))
+
+        let holder = MakePackedStruct(
+            "PaddedTupleHolder",
+            ImmutableArray.Create(FieldSymbol("Item", tuple, Accessibility.Public))
+        )
+        Assert.True(StructValue.TryGetStorageSize(holder, out var size))
+        Assert.Equal(40, size)
     }
 
     shared {

@@ -292,8 +292,30 @@ class StructValue {
                         TypeAttributes.SequentialLayout
                     }
                 )
-                let builder = LayoutRuntime.Module.DefineType(
-                    "GSharpLayout_${Interlocked.Increment(&nextId)}",
+                let resolvedFields = List[(Field FieldSymbol, HostType Type)]()
+                var needsCollectible = false
+                for field in symbol.Fields {
+                    if field.IsStatic || field.IsConst {
+                        continue
+                    }
+                    let hostType = ResolveRuntimeType(field.Type)
+                    if NeedsCollectibleModule(hostType) {
+                        needsCollectible = true
+                    }
+                    resolvedFields.Add((field, hostType))
+                }
+                let typeId = Interlocked.Increment(&nextId)
+                let targetModule = if needsCollectible {
+                    AssemblyBuilder.DefineDynamicAssembly(
+                        AssemblyName("GSharp.Interpreter.Layouts.Collectible.${typeId}"),
+                        AssemblyBuilderAccess.RunAndCollect
+                    )
+                        .DefineDynamicModule("Layouts")
+                } else {
+                    LayoutRuntime.Module
+                }
+                let builder = targetModule.DefineType(
+                    "GSharpLayout_${typeId}",
                     attributes,
                     if symbol.IsClass {
                         typeof(object)
@@ -303,15 +325,8 @@ class StructValue {
                     ToPackingSize(metadata?.Pack),
                     metadata?.Size ?? 0
                 )
-                for field in symbol.Fields {
-                    if field.IsStatic || field.IsConst {
-                        continue
-                    }
-                    let runtimeField = builder.DefineField(
-                        field.Name,
-                        ResolveRuntimeType(field.Type),
-                        FieldAttributes.Public
-                    )
+                for (field, hostType) in resolvedFields {
+                    let runtimeField = builder.DefineField(field.Name, hostType, FieldAttributes.Public)
                     if field.ExplicitOffset is int32 offset {
                         runtimeField.SetOffset(offset)
                     }
@@ -327,6 +342,24 @@ class StructValue {
                 // The method is a private static on LayoutRuntime and returns an int.
                 let size = int32(ManagedSizeOfMethod!!.MakeGenericMethod(type).Invoke(nil, nil)!!)
                 return LayoutRuntime(symbol, type, fields, size)
+            }
+
+            private func NeedsCollectibleModule(type Type) bool {
+                if type.Assembly.IsCollectible {
+                    return true
+                }
+                if type.HasElementType && type.GetElementType() is {} elementType &&
+                    NeedsCollectibleModule(elementType) {
+                    return true
+                }
+                if type.IsGenericType {
+                    for arg in type.GetGenericArguments() {
+                        if NeedsCollectibleModule(arg) {
+                            return true
+                        }
+                    }
+                }
+                return false
             }
 
             private func ManagedSizeOf[T]() int32 -> Unsafe.SizeOf[T]()
