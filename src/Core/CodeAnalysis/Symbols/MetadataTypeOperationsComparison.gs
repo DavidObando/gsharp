@@ -90,6 +90,35 @@ internal shared class MetadataTypeOperationsComparison {
             return
         }
 
+        // Q5: compare transitive interface closure on generic type parameters when constraints are complete.
+        if !symbol.TypeParameters.IsEmpty && !HasMissingConstraints(symbol) {
+            try {
+                let clrParams = clrType.GetGenericArguments()
+                if clrParams.Length == symbol.TypeParameters.Length {
+                    for var i = 0; i < clrParams.Length; i++ {
+                        let rawParamIfaces = clrParams[i].GetInterfaces()
+                        let _ = SortDistinctKeys(rawParamIfaces)
+                        let expectedParamKeys = SortDistinctKeys(ClrTypeUtilities.SafeGetInterfaces(clrParams[i]))
+                        let actualParamIfaces = MetadataAssignability.GetAllInterfaces(set, symbol.TypeParameters[i])
+                        if ContainsAnyMissing(actualParamIfaces) {
+                            continue
+                        }
+                        let actualParamKeys = SortDistinctKeys(actualParamIfaces)
+                        if expectedParamKeys != actualParamKeys {
+                            result.Add(
+                                ModelDisagreement(
+                                    "Q5.type-parameter-interfaces",
+                                    subject + "!" + i.ToString(),
+                                    expectedParamKeys,
+                                    actualParamKeys
+                                )
+                            )
+                        }
+                    }
+                }
+            } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) { }
+        }
+
         if !compareAssignability {
             return
         }
@@ -411,13 +440,67 @@ internal shared class MetadataTypeOperationsComparison {
         let strArrSym = set.GetArray(TypeSymbol.String)
         let objArrSym = set.GetArray(TypeSymbol.Object)
         let intArrSym = set.GetArray(TypeSymbol.Int32)
+        let uintArrSym = set.GetArray(TypeSymbol.UInt32)
+        let intNonVecSym = set.GetNonVectorArray(TypeSymbol.Int32)
+        let uintNonVecSym = set.GetNonVectorArray(TypeSymbol.UInt32)
+        let objNonVecSym = set.GetNonVectorArray(TypeSymbol.Object)
         let strArrClr = probes.StringClr.MakeArrayType()
         let objArrClr = probes.ObjectClr.MakeArrayType()
         let intArrClr = probes.Int32Clr.MakeArrayType()
+        let intNonVecClr = probes.Int32Clr.MakeArrayType(1)
+        let objNonVecClr = probes.ObjectClr.MakeArrayType(1)
         pairs.Add(("string[]->object[]", strArrSym, objArrSym, strArrClr, objArrClr))
         pairs.Add(("object[]->string[]", objArrSym, strArrSym, objArrClr, strArrClr))
         pairs.Add(("int[]->object[]", intArrSym, objArrSym, intArrClr, objArrClr))
         pairs.Add(("string[]->Array", strArrSym, probes.ArraySymbol, strArrClr, probes.ArrayClr))
+        pairs.Add(("int[]->int[*]", intArrSym, intNonVecSym, intArrClr, intNonVecClr))
+        pairs.Add(("int[*]->int[]", intNonVecSym, intArrSym, intNonVecClr, intArrClr))
+        pairs.Add(("string[]->object[*]", strArrSym, objNonVecSym, strArrClr, objNonVecClr))
+        if probes.UInt32Clr is {} uintClr {
+            let uintArrClr = uintClr.MakeArrayType()
+            let uintNonVecClr = uintClr.MakeArrayType(1)
+            pairs.Add(("int[]->uint[]", intArrSym, uintArrSym, intArrClr, uintArrClr))
+            pairs.Add(("uint[]->int[]", uintArrSym, intArrSym, uintArrClr, intArrClr))
+            pairs.Add(("int[]->uint[*]", intArrSym, uintNonVecSym, intArrClr, uintNonVecClr))
+            pairs.Add(
+                (
+                    "int[,]->uint[,]",
+                    RectangularArrayTypeSymbol.Get(TypeSymbol.Int32, 2),
+                    RectangularArrayTypeSymbol.Get(TypeSymbol.UInt32, 2),
+                    probes.Int32Clr.MakeArrayType(2),
+                    uintClr.MakeArrayType(2)
+                )
+            )
+            if probes.DayOfWeekSym is {} dowSym && probes.DayOfWeekClr is {} dowClr {
+                let dowArrSym = set.GetArray(dowSym)
+                let dowArrClr = dowClr.MakeArrayType()
+                pairs.Add(("DayOfWeek[]->int[]", dowArrSym, intArrSym, dowArrClr, intArrClr))
+                pairs.Add(("int[]->DayOfWeek[]", intArrSym, dowArrSym, intArrClr, dowArrClr))
+                pairs.Add(("DayOfWeek[]->uint[]", dowArrSym, uintArrSym, dowArrClr, uintArrClr))
+            }
+            if probes.IListDefSym is {} iListDef && probes.IListDefClr is {} iListClr {
+                pairs.Add(
+                    (
+                        "int[]->IList<uint>",
+                        intArrSym,
+                        set.GetConstructed(iListDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.UInt32)),
+                        intArrClr,
+                        iListClr.MakeGenericType([]Type{uintClr})
+                    )
+                )
+            }
+            if probes.IEnumerableDefSym is {} iEnumDef && probes.IEnumerableDefClr is {} iEnumClr {
+                pairs.Add(
+                    (
+                        "IEnumerable<int>->IEnumerable<uint>",
+                        set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)),
+                        set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.UInt32)),
+                        iEnumClr.MakeGenericType([]Type{probes.Int32Clr}),
+                        iEnumClr.MakeGenericType([]Type{uintClr})
+                    )
+                )
+            }
+        }
 
         let strRectSym = RectangularArrayTypeSymbol.Get(TypeSymbol.String, 2)
         let objRectSym = RectangularArrayTypeSymbol.Get(TypeSymbol.Object, 2)
@@ -731,6 +814,8 @@ internal shared class MetadataTypeOperationsComparison {
         let (listSym, listClr) = ResolvePair(resolver, set, "System.Collections.Generic.List`1")
         let (func2Sym, func2Clr) = ResolvePair(resolver, set, "System.Func`2")
         let (spanSym, spanClr) = ResolvePair(resolver, set, "System.Span`1")
+        let (_, uintClr) = ResolvePair(resolver, set, "System.UInt32")
+        let (dowSym, dowClr) = ResolvePair(resolver, set, "System.DayOfWeek")
 
         let candidates = List[ConstraintProbeCandidate]{
             ConstraintProbeCandidate("int", TypeSymbol.Int32, intClr),
@@ -773,6 +858,9 @@ internal shared class MetadataTypeOperationsComparison {
             listClr,
             func2Sym,
             func2Clr,
+            uintClr,
+            dowSym,
+            dowClr,
             candidates
         )
     }
@@ -866,6 +954,9 @@ private class TypeOperationProbes {
         listDefClr Type?,
         func2DefSym MetadataTypeSymbol?,
         func2DefClr Type?,
+        uint32Clr Type?,
+        dayOfWeekSym MetadataTypeSymbol?,
+        dayOfWeekClr Type?,
         constraintCandidates List[ConstraintProbeCandidate]
     ) {
         ObjectSymbol = objectSymbol
@@ -893,6 +984,9 @@ private class TypeOperationProbes {
         ListDefClr = listDefClr
         Func2DefSym = func2DefSym
         Func2DefClr = func2DefClr
+        UInt32Clr = uint32Clr
+        DayOfWeekSym = dayOfWeekSym
+        DayOfWeekClr = dayOfWeekClr
         ConstraintCandidates = constraintCandidates
     }
 
@@ -921,5 +1015,8 @@ private class TypeOperationProbes {
     internal prop ListDefClr Type?
     internal prop Func2DefSym MetadataTypeSymbol?
     internal prop Func2DefClr Type?
+    internal prop UInt32Clr Type?
+    internal prop DayOfWeekSym MetadataTypeSymbol?
+    internal prop DayOfWeekClr Type?
     internal prop ConstraintCandidates List[ConstraintProbeCandidate]
 }

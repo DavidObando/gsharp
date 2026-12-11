@@ -308,22 +308,35 @@ internal shared class MetadataAssignability {
             if let nullableDef = set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Nullable)) {
                 EnqueueDirectInterfaces(set, nullableDef, context, collected, queue)
             }
+        } else if unwrapped is TypeParameterSymbol tp {
+            // Traverse direct, dependent, and base-class constraint bounds with cycle guards (ADR-0209 Q5).
+            let visitedParams = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
+            let paramQueue = Queue[TypeParameterSymbol]()
+            let visitedBases = List[TypeSymbol]()
+            visitedParams.Add(tp)
+            paramQueue.Enqueue(tp)
+            while paramQueue.Count > 0 {
+                let currentParam = paramQueue.Dequeue()
+                for constraint in GetTypeParameterConstraints(currentParam) {
+                    let bound = UnwrapStructural(set, constraint)
+                    if bound is MissingTypeSymbol {
+                        continue
+                    }
+                    if bound is TypeParameterSymbol depParam {
+                        if visitedParams.Add(depParam) {
+                            paramQueue.Enqueue(depParam)
+                        }
+                    } else if IsInterfaceType(bound) {
+                        AddInterfaceIfNew(set, bound, collected, queue)
+                    } else {
+                        EnqueueBaseChainInterfaces(set, bound, context, visitedBases, collected, queue)
+                    }
+                }
+            }
         } else {
             // Walk the type and its entire base-class chain, enqueuing direct interfaces at every level.
             let visitedBases = List[TypeSymbol]()
-            var current TypeSymbol? = unwrapped
-            while current != nil {
-                if ContainsStructurallyEqual(set, visitedBases, current) {
-                    break
-                }
-                visitedBases.Add(current)
-                EnqueueDirectInterfaces(set, current, context, collected, queue)
-                let next = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
-                if next == nil || next is MissingTypeSymbol {
-                    break
-                }
-                current = UnwrapStructural(set, next)
-            }
+            EnqueueBaseChainInterfaces(set, unwrapped, context, visitedBases, collected, queue)
         }
 
         while queue.Count > 0 {
@@ -390,18 +403,21 @@ internal shared class MetadataAssignability {
         return false
     }
 
-    /// Tells whether [`parameter`](paramref) proves a reference type (`class` constraint or a reference base-class
-    /// constraint other than `System.Object`, `System.ValueType`, `System.Enum`), directly or transitively.
+    /// Tells whether [`parameter`](paramref) proves a reference type: either its own `class` constraint, or a
+    /// concrete non-universal reference base-class constraint (excluding `System.Object`, `System.ValueType`,
+    /// `System.Enum`, and interfaces) directly or through dependent type-parameter bounds.
+    /// @remarks A dependent bound `where U : class where T : U` does NOT prove `T` is a reference type because `U`
+    /// can be `System.Object` while `T` is a value type (see `Adr0193NullabilityImportRuleTests`).
     internal func TypeParameterProvesReferenceType(set ReferenceImageSet, parameter TypeParameterSymbol) bool {
+        if parameter.HasReferenceTypeConstraint {
+            return true
+        }
         let visited = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
         let queue = Queue[TypeParameterSymbol]()
         visited.Add(parameter)
         queue.Enqueue(parameter)
         while queue.Count > 0 {
             let current = queue.Dequeue()
-            if current.HasReferenceTypeConstraint {
-                return true
-            }
             for constraint in GetTypeParameterConstraints(current) {
                 let unwrapped = UnwrapStructural(set, constraint)
                 if unwrapped is TypeParameterSymbol bound {
@@ -416,27 +432,15 @@ internal shared class MetadataAssignability {
         return false
     }
 
-    /// Tells whether [`parameter`](paramref) proves a default-constructor (`new()`) constraint directly or transitively.
+    /// Tells whether [`parameter`](paramref) guarantees a public parameterless constructor: either its own `new()`
+    /// constraint, or an independently proven non-nullable value-type constraint (`struct`).
+    /// @remarks Does NOT inherit `new()` from a dependent `where T : U where U : new()` bound, because `T` can be a
+    /// derived class without a public parameterless constructor.
     internal func TypeParameterHasDefaultConstructorConstraint(parameter TypeParameterSymbol) bool {
-        let visited = HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
-        let queue = Queue[TypeParameterSymbol]()
-        visited.Add(parameter)
-        queue.Enqueue(parameter)
-        while queue.Count > 0 {
-            let current = queue.Dequeue()
-            if current.HasDefaultConstructorConstraint ||
-                current.HasValueTypeConstraint ||
-                current.HasUnmanagedConstraint {
-                return true
-            }
-            for constraint in GetTypeParameterConstraints(current) {
-                let unwrapped = MetadataModifiers.Strip(constraint)
-                if unwrapped is TypeParameterSymbol bound && visited.Add(bound) {
-                    queue.Enqueue(bound)
-                }
-            }
+        if parameter.HasDefaultConstructorConstraint {
+            return true
         }
-        return false
+        return TypeParameterHasValueTypeConstraint(parameter)
     }
 
     private func IsAssignableToCore(
@@ -526,9 +530,11 @@ internal shared class MetadataAssignability {
             return false
         }
 
-        // Arrays: covariance for reference-type elements, SZ-array generic interfaces, and System.Array hierarchy.
+        // Arrays: covariance for reference-type elements, reduced-element identity, T[] -> T[*], SZ-array generic
+        // interfaces, and System.Array hierarchy.
         if source is MetadataArrayTypeSymbol sourceArr {
-            if target is MetadataArrayTypeSymbol targetArr && sourceArr.IsVector == targetArr.IsVector {
+            // CLR permits T[] -> U[], T[*] -> U[*], and T[] -> U[*], while rejecting T[*] -> U[].
+            if target is MetadataArrayTypeSymbol targetArr && (sourceArr.IsVector || !targetArr.IsVector) {
                 let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
                 active.Add((source, target))
                 let ok = IsArrayElementAssignable(set, sourceArr.ElementType, targetArr.ElementType, context, active)
@@ -542,9 +548,6 @@ internal shared class MetadataAssignability {
                 targetIface.TypeArguments.Length == 1 &&
                 IsSzArrayGenericInterface(set, targetIface.Definition) {
                 let targetElem = targetIface.TypeArguments[0]
-                if AreStructurallyEqual(set, sourceArr.ElementType, targetElem) {
-                    return true
-                }
                 let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
                 active.Add((source, target))
                 let ok = IsArrayElementAssignable(set, sourceArr.ElementType, targetElem, context, active)
@@ -574,10 +577,7 @@ internal shared class MetadataAssignability {
             return false
         }
         if source is ArrayTypeSymbol sourceFixed {
-            if target is MetadataArrayTypeSymbol targetArr && targetArr.IsVector {
-                if AreStructurallyEqual(set, sourceFixed.ElementType, targetArr.ElementType) {
-                    return true
-                }
+            if target is MetadataArrayTypeSymbol targetArr {
                 let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
                 active.Add((source, target))
                 let ok = IsArrayElementAssignable(set, sourceFixed.ElementType, targetArr.ElementType, context, active)
@@ -590,9 +590,6 @@ internal shared class MetadataAssignability {
                 targetIface.TypeArguments.Length == 1 &&
                 IsSzArrayGenericInterface(set, targetIface.Definition) {
                 let targetElem = targetIface.TypeArguments[0]
-                if AreStructurallyEqual(set, sourceFixed.ElementType, targetElem) {
-                    return true
-                }
                 let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
                 active.Add((source, target))
                 let ok = IsArrayElementAssignable(set, sourceFixed.ElementType, targetElem, context, active)
@@ -662,15 +659,86 @@ internal shared class MetadataAssignability {
         }
     }
 
+    // Array-element-compatible-with (ECMA-335 III.1.8.1.2.3): exact identity, reduced signed-integer / enum identity,
+    // or reference-type covariance. Generic interface/delegate variance does NOT use reduced-type identity.
     private func IsArrayElementAssignable(
         set ReferenceImageSet,
         sourceElement TypeSymbol,
         targetElement TypeSymbol,
         context CompilationImportContext?,
         inProgress List[(TypeSymbol, TypeSymbol)]
-    ) bool -> IsReferenceTypeForVariance(set, sourceElement) &&
-        IsReferenceTypeForVariance(set, targetElement) &&
-        IsAssignableToCore(set, sourceElement, targetElement, context, inProgress)
+    ) bool {
+        if AreStructurallyEqual(set, sourceElement, targetElement) {
+            return true
+        }
+        if AreReducedArrayElementsEqual(set, sourceElement, targetElement) {
+            return true
+        }
+        return IsReferenceTypeForVariance(set, sourceElement) &&
+            IsReferenceTypeForVariance(set, targetElement) &&
+            IsAssignableToCore(set, sourceElement, targetElement, context, inProgress)
+    }
+
+    private func AreReducedArrayElementsEqual(set ReferenceImageSet, left TypeSymbol, right TypeSymbol) bool {
+        let reducedLeft = TryGetReducedArrayElementSpecialType(set, left)
+        if reducedLeft == SpecialType.None {
+            return false
+        }
+        return reducedLeft == TryGetReducedArrayElementSpecialType(set, right)
+    }
+
+    private func TryGetReducedArrayElementSpecialType(set ReferenceImageSet, type TypeSymbol) SpecialType {
+        var current = UnwrapStructural(set, type)
+        if current is EnumSymbol sourceEnum {
+            current = UnwrapStructural(set, sourceEnum.UnderlyingType)
+        } else if current is MetadataTypeSymbol def && def.Kinds.IsEnum {
+            if TryGetEnumUnderlyingType(def) is {} underlying {
+                current = UnwrapStructural(set, underlying)
+            } else {
+                return SpecialType.None
+            }
+        }
+        return switch MetadataTypeSubstitution.TryGetSpecialType(set, current) {
+            case SpecialType.SByte, SpecialType.Byte: SpecialType.SByte
+            case SpecialType.Int16, SpecialType.UInt16: SpecialType.Int16
+            case SpecialType.Int32, SpecialType.UInt32: SpecialType.Int32
+            case SpecialType.Int64, SpecialType.UInt64: SpecialType.Int64
+            case SpecialType.IntPtr, SpecialType.UIntPtr: SpecialType.IntPtr
+            default: SpecialType.None
+        }
+    }
+
+    private func TryGetEnumUnderlyingType(enumDefinition MetadataTypeSymbol) TypeSymbol? {
+        for field in enumDefinition.Fields {
+            if (field.Flags & FieldAttributes.Static) == 0 {
+                return field.FieldType
+            }
+        }
+        return nil
+    }
+
+    private func EnqueueBaseChainInterfaces(
+        set ReferenceImageSet,
+        start TypeSymbol,
+        context CompilationImportContext?,
+        visitedBases List[TypeSymbol],
+        collected List[TypeSymbol],
+        queue Queue[TypeSymbol]
+    ) {
+        var current TypeSymbol? = start
+        while current != nil {
+            if ContainsStructurallyEqual(set, visitedBases, current) {
+                break
+            }
+            visitedBases.Add(current)
+            EnqueueDirectInterfaces(set, current, context, collected, queue)
+            let next = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, context)
+            if next == nil || next is MissingTypeSymbol {
+                break
+            }
+            current = UnwrapStructural(set, next)
+        }
+    }
 
     private func AreGenericArgumentsVariantAssignable(
         set ReferenceImageSet,

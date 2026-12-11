@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Symbols
 
 import System
 import System.Collections.Immutable
+import System.Reflection
 
 /// Maps generic type parameters and generic method parameters to their replacement type symbols (ADR-0209 Q14).
 /// @remarks When parameter lists are supplied, replacement matches by reference identity so shadowed or foreign type
@@ -311,6 +312,19 @@ internal shared class MetadataTypeSubstitution {
         if unwrapped is TupleTypeSymbol || MetadataAssignability.TryGetValueNullableUnderlying(set, unwrapped, out _) {
             return set.GetTypeSymbol(set.WellKnown.Get(SpecialType.ValueType))
         }
+        if unwrapped is StructSymbol sourceStruct {
+            if sourceStruct.BaseType is {} sourceBase {
+                return NormalizeSourceLinkedType(set, sourceBase, context)
+            }
+            return if sourceStruct.IsClass {
+                cast[TypeSymbol](TypeSymbol.Object)
+            } else {
+                set.GetTypeSymbol(set.WellKnown.Get(SpecialType.ValueType))
+            }
+        }
+        if unwrapped is EnumSymbol {
+            return set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Enum))
+        }
         if TryGetMetadataDefinition(set, unwrapped) is {} builtInDef {
             return builtInDef.BaseType
         }
@@ -339,10 +353,233 @@ internal shared class MetadataTypeSubstitution {
         if unwrapped is MetadataTypeSymbol definition {
             return definition.Interfaces
         }
+        if unwrapped is StructSymbol sourceStruct {
+            let sourceIfaces = sourceStruct.Interfaces
+            let clrIfaces = sourceStruct.ImplementedClrInterfaces
+            if sourceIfaces.IsDefaultOrEmpty && clrIfaces.IsDefaultOrEmpty {
+                return ImmutableArray[TypeSymbol].Empty
+            }
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol](
+                (
+                    if sourceIfaces.IsDefault {
+                        0
+                    } else {
+                        sourceIfaces.Length
+                    }
+                ) +
+                    (
+                    if clrIfaces.IsDefault {
+                        0
+                    } else {
+                        clrIfaces.Length
+                    }
+                )
+            )
+            if !sourceIfaces.IsDefaultOrEmpty {
+                for iface in sourceIfaces {
+                    builder.Add(iface)
+                }
+            }
+            if !clrIfaces.IsDefaultOrEmpty {
+                for clrIface in clrIfaces {
+                    builder.Add(NormalizeSourceLinkedType(set, clrIface, context))
+                }
+            }
+            return builder.MoveToImmutable()
+        }
+        if unwrapped is InterfaceSymbol sourceInterface {
+            let baseIfaces = sourceInterface.BaseInterfaces
+            let baseClrIfaces = sourceInterface.BaseClrInterfaces
+            if baseIfaces.IsDefaultOrEmpty && baseClrIfaces.IsDefaultOrEmpty {
+                return ImmutableArray[TypeSymbol].Empty
+            }
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol](
+                (
+                    if baseIfaces.IsDefault {
+                        0
+                    } else {
+                        baseIfaces.Length
+                    }
+                ) +
+                    (
+                    if baseClrIfaces.IsDefault {
+                        0
+                    } else {
+                        baseClrIfaces.Length
+                    }
+                )
+            )
+            if !baseIfaces.IsDefaultOrEmpty {
+                for iface in baseIfaces {
+                    builder.Add(iface)
+                }
+            }
+            if !baseClrIfaces.IsDefaultOrEmpty {
+                for clrIface in baseClrIfaces {
+                    builder.Add(NormalizeSourceLinkedType(set, clrIface, context))
+                }
+            }
+            return builder.MoveToImmutable()
+        }
         if TryGetMetadataDefinition(set, unwrapped) is {} builtInDef {
             return builtInDef.Interfaces
         }
         return ImmutableArray[TypeSymbol].Empty
+    }
+
+    // Lifts legacy ImportedTypeSymbol links attached to source symbols (e.g. StructSymbol.ImportedBaseType or
+    // ImplementedClrInterfaces) into handle-backed symbols in `set` without calling reflection construction APIs.
+    internal func NormalizeSourceLinkedType(
+        set ReferenceImageSet,
+        type TypeSymbol,
+        context CompilationImportContext? = nil
+    ) TypeSymbol {
+        if type is ImportedTypeSymbol imported {
+            return TryResolveImportedToMetadata(set, imported, context) ?? type
+        }
+        return type
+    }
+
+    private func TryResolveImportedToMetadata(
+        set ReferenceImageSet,
+        imported ImportedTypeSymbol,
+        context CompilationImportContext?
+    ) TypeSymbol? {
+        let openClr = imported.OpenDefinition ??
+            (
+            if imported.Type.IsGenericType && !imported.Type.IsGenericTypeDefinition {
+                imported.Type.GetGenericTypeDefinition()
+            } else {
+                imported.Type
+            }
+        )
+        let fullName = openClr.FullName
+        if fullName == nil {
+            return nil
+        }
+        if !imported.TypeArguments.IsDefaultOrEmpty {
+            let def = ResolveMetadataDefinitionByClrType(set, openClr)
+            if def == nil {
+                return nil
+            }
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol](imported.TypeArguments.Length)
+            for arg in imported.TypeArguments {
+                builder.Add(NormalizeSourceLinkedType(set, arg, context))
+            }
+            return if TryConstruct(set, def, builder.MoveToImmutable(), out var constructed, context) {
+                constructed
+            } else {
+                nil
+            }
+        }
+        return TryResolveClrTypeToMetadata(set, imported.Type, context)
+    }
+
+    private func TryResolveClrTypeToMetadata(
+        set ReferenceImageSet,
+        clrType Type,
+        context CompilationImportContext?
+    ) TypeSymbol? {
+        if clrType.IsByRef {
+            return if clrType.GetElementType() is {} elem &&
+                TryResolveClrTypeToMetadata(set, elem, context) is {} mapped {
+                cast[TypeSymbol](ByRefTypeSymbol.Get(mapped))
+            } else {
+                nil
+            }
+        }
+        if clrType.IsPointer {
+            return if clrType.GetElementType() is {} elem &&
+                TryResolveClrTypeToMetadata(set, elem, context) is {} mapped {
+                cast[TypeSymbol](PointerTypeSymbol.Get(mapped))
+            } else {
+                nil
+            }
+        }
+        if clrType.IsArray {
+            if clrType.GetElementType() is not{} elem ||
+                TryResolveClrTypeToMetadata(set, elem, context) is not{} mapped {
+                return nil
+            }
+            let rank = clrType.GetArrayRank()
+            if rank == 1 {
+                return if clrType.IsSZArray {
+                    InternArray(set, context, mapped)
+                } else {
+                    InternNonVectorArray(set, context, mapped)
+                }
+            }
+            return RectangularArrayTypeSymbol.Get(mapped, rank)
+        }
+        if clrType.IsGenericType && !clrType.IsGenericTypeDefinition {
+            let def = ResolveMetadataDefinitionByClrType(set, clrType.GetGenericTypeDefinition())
+            if def == nil {
+                return nil
+            }
+            let clrArgs = clrType.GetGenericArguments()
+            let builder = ImmutableArray.CreateBuilder[TypeSymbol](clrArgs.Length)
+            for clrArg in clrArgs {
+                let mapped = TryResolveClrTypeToMetadata(set, clrArg, context)
+                if mapped == nil {
+                    return nil
+                }
+                builder.Add(mapped)
+            }
+            return if TryConstruct(set, def, builder.MoveToImmutable(), out var constructed, context) {
+                constructed
+            } else {
+                nil
+            }
+        }
+        if clrType.FullName is {} fullName && MetadataTypeKeys.IsCoreLibrary(clrType.Assembly) {
+            if TryGetBuiltInByFullName(fullName) is {} builtIn {
+                return builtIn
+            }
+        }
+        return ResolveMetadataDefinitionByClrType(set, clrType)
+    }
+
+    private func ResolveMetadataDefinitionByClrType(set ReferenceImageSet, clrType Type) MetadataTypeSymbol? {
+        let fullName = clrType.FullName
+        if fullName == nil {
+            return nil
+        }
+        let asmName = clrType.Assembly.GetName().Name
+        let resolved = (
+            if asmName != nil {
+                set.TryResolveNameInAssembly(asmName, fullName)
+            } else {
+                nil
+            }
+        ) ??
+            set.TryResolveName(fullName)
+        return if resolved != nil {
+            set.GetTypeSymbol(resolved)
+        } else {
+            nil
+        }
+    }
+
+    private func TryGetBuiltInByFullName(fullName string) TypeSymbol? -> switch fullName {
+        case "System.Object": TypeSymbol.Object
+        case "System.Void": TypeSymbol.Void
+        case "System.Boolean": TypeSymbol.Bool
+        case "System.Char": TypeSymbol.Char
+        case "System.SByte": TypeSymbol.Int8
+        case "System.Byte": TypeSymbol.UInt8
+        case "System.Int16": TypeSymbol.Int16
+        case "System.UInt16": TypeSymbol.UInt16
+        case "System.Int32": TypeSymbol.Int32
+        case "System.UInt32": TypeSymbol.UInt32
+        case "System.Int64": TypeSymbol.Int64
+        case "System.UInt64": TypeSymbol.UInt64
+        case "System.IntPtr": TypeSymbol.NInt
+        case "System.UIntPtr": TypeSymbol.NUInt
+        case "System.Single": TypeSymbol.Float32
+        case "System.Double": TypeSymbol.Float64
+        case "System.Decimal": TypeSymbol.Decimal
+        case "System.String": TypeSymbol.String
+        default: nil
     }
 
     /// Maps one of the eighteen built-in canonical (cref:TypeSymbol) singletons to its (cref:SpecialType) tag.

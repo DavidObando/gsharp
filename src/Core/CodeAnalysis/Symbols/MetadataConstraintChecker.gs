@@ -313,15 +313,16 @@ internal shared class MetadataConstraintChecker {
             return false
         }
         if argument is StructSymbol sourceClass {
-            return !sourceClass.IsAbstract &&
-                !sourceClass.HasPrimaryConstructor &&
-                (
-                sourceClass.EffectiveExplicitConstructors.IsDefaultOrEmpty ||
-                    sourceClass.EffectiveExplicitConstructors.Any(
+            if sourceClass.IsAbstract {
+                return false
+            }
+            if !sourceClass.EffectiveExplicitConstructors.IsDefaultOrEmpty {
+                return sourceClass.EffectiveExplicitConstructors.Any(
                     (ctor ConstructorSymbol) -> ctor.Parameters.Length == 0 &&
                         ctor.Function.Accessibility == Accessibility.Public
                 )
-            )
+            }
+            return !sourceClass.HasPrimaryConstructor
         }
         let def = MetadataTypeSubstitution.TryGetMetadataDefinition(set, argument)
         if def == nil || def.IsInterface || def.Kinds.IsAbstract || def.Kinds.IsDelegate {
