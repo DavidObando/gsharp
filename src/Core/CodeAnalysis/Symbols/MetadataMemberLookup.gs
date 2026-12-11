@@ -1085,18 +1085,22 @@ internal class MetadataExtensionMethodIndex {
                 }
                 return
             }
-            // MLC EventPolicies hides inherited events strictly by name before SafeGetEvents filters readability.
+            // MLC v9.0.0 EventPolicies classifies events from the add accessor only and hides deeper
+            // same-named events before filtering out inherited statics or unreadable signatures.
             let hiddenNames = HashSet[string](StringComparer.Ordinal)
             for var level = 0; level < chain.Count; level++ {
                 let levelNames = List[string]()
                 for event_ in chain[level].MemberIndex.Events {
-                    if level > 0 && !HasInheritedInstanceAccessor(event_) {
+                    if level > 0 && !IsNonPrivateEvent(event_) {
                         continue
                     }
                     if hiddenNames.Contains(event_.Name) {
                         continue
                     }
                     levelNames.Add(event_.Name)
+                    if level > 0 && !HasInheritedInstanceEventAccessor(event_) {
+                        continue
+                    }
                     if MetadataMemberLookup.HasCompleteReadableSignature(event_) {
                         names.Add(event_.Name)
                     }
@@ -1166,22 +1170,17 @@ internal class MetadataExtensionMethodIndex {
                 CollectFallbackMethodScopeNames(chain, names)
                 return
             }
-            // MLC MethodPolicies hides base methods by name for !HideBySig derived methods and by virtual
-            // ReuseSlot parameter-signature match before SafeGetMethods filters readability.
-            let hiddenByName = HashSet[string](StringComparer.Ordinal)
+            // MLC v9.0.0 MethodPolicies suppresses only virtual ReuseSlot overrides (independently of HideBySig)
+            // and decodes the full signature via EcmaMethodDecoder, triggering SafeEnumerate's fallback on load failure.
             let overridesByName = Dictionary[string, List[MetadataMethodSymbol]](StringComparer.Ordinal)
             let pendingNames = List[string]()
             for var level = 0; level < chain.Count; level++ {
-                let levelHiddenByName = List[string]()
                 let levelOverrides = List[MetadataMethodSymbol]()
                 for method in chain[level].MemberIndex.Methods {
                     if method.Name == ".ctor" || method.Name == ".cctor" {
                         continue
                     }
                     if level > 0 && !IsInheritedInstanceMethod(method.Flags) {
-                        continue
-                    }
-                    if hiddenByName.Contains(method.Name) {
                         continue
                     }
                     if level > 0 && (method.Flags & MethodAttributes.Virtual) != 0 && overridesByName.TryGetValue(
@@ -1196,18 +1195,13 @@ internal class MetadataExtensionMethodIndex {
                             continue
                         }
                     }
-                    if (method.Flags & MethodAttributes.HideBySig) == 0 {
-                        levelHiddenByName.Add(method.Name)
-                    } else if (method.Flags & MethodAttributes.Virtual) != 0 &&
+                    if (method.Flags & MethodAttributes.Virtual) != 0 &&
                         (method.Flags & MethodAttributes.NewSlot) == 0 {
                         levelOverrides.Add(method)
                     }
                     if MetadataMemberLookup.HasCompleteReadableSignature(method) {
                         pendingNames.Add(method.Name)
                     }
-                }
-                for name in levelHiddenByName {
-                    hiddenByName.Add(name)
                 }
                 for ov in levelOverrides {
                     if !overridesByName.TryGetValue(ov.Name, out var list) {
@@ -1238,37 +1232,19 @@ internal class MetadataExtensionMethodIndex {
             out isOverridden bool
         ) bool {
             isOverridden = false
-            var baseSig MetadataMethodSignature
-            try {
-                baseSig = baseMethod.Signature
-            } catch (ex Exception) when ex is BadImageFormatException ||
-                ex is ArgumentException ||
-                ex is InvalidOperationException {
+            if !MetadataMemberLookup.HasCompleteReadableSignature(baseMethod) {
                 return false
             }
-            for param in baseSig.Parameters {
-                if MetadataTypeKeys.ContainsMissing(param.Type) {
-                    return false
-                }
-            }
+            let baseSig = baseMethod.Signature
             let baseArity = baseMethod.GenericParameters.Parameters.Length
             for derived in moreDerivedOverrides {
                 if derived.GenericParameters.Parameters.Length != baseArity {
                     continue
                 }
-                var derivedSig MetadataMethodSignature
-                try {
-                    derivedSig = derived.Signature
-                } catch (ex Exception) when ex is BadImageFormatException ||
-                    ex is ArgumentException ||
-                    ex is InvalidOperationException {
+                if !MetadataMemberLookup.HasCompleteReadableSignature(derived) {
                     return false
                 }
-                for param in derivedSig.Parameters {
-                    if MetadataTypeKeys.ContainsMissing(param.Type) {
-                        return false
-                    }
-                }
+                let derivedSig = derived.Signature
                 if derivedSig.Parameters.Length != baseSig.Parameters.Length {
                     continue
                 }
@@ -1315,20 +1291,21 @@ internal class MetadataExtensionMethodIndex {
             return false
         }
 
-        private func HasInheritedInstanceAccessor(eventSymbol MetadataEventSymbol) bool {
-            let module = eventSymbol.Owner.Module
-            if !eventSymbol.Adder.IsNil && IsInheritedInstanceMethod(module.GetMethodSymbol(eventSymbol.Adder).Flags) {
-                return true
+        // MLC v9.0.0 EventPolicies classifies an event's visibility and static/instance status from its add accessor only.
+        private func IsNonPrivateEvent(eventSymbol MetadataEventSymbol) bool {
+            if eventSymbol.Adder.IsNil {
+                return false
             }
-            if !eventSymbol.Remover.IsNil &&
-                IsInheritedInstanceMethod(module.GetMethodSymbol(eventSymbol.Remover).Flags) {
-                return true
+            let access = eventSymbol.Owner.Module.GetMethodSymbol(eventSymbol.Adder).Flags &
+            MethodAttributes.MemberAccessMask
+            return access != MethodAttributes.Private && access != MethodAttributes.PrivateScope
+        }
+
+        private func HasInheritedInstanceEventAccessor(eventSymbol MetadataEventSymbol) bool {
+            if eventSymbol.Adder.IsNil {
+                return false
             }
-            if !eventSymbol.Raiser.IsNil &&
-                IsInheritedInstanceMethod(module.GetMethodSymbol(eventSymbol.Raiser).Flags) {
-                return true
-            }
-            return false
+            return IsInheritedInstanceMethod(eventSymbol.Owner.Module.GetMethodSymbol(eventSymbol.Adder).Flags)
         }
 
         private func AddBucket(
