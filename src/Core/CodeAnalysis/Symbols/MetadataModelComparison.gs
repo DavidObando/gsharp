@@ -8,8 +8,11 @@ import GSharp.Core.CodeAnalysis.Compilation
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
+import System.ComponentModel
+import System.Globalization
 import System.IO
 import System.Linq
+import System.Reflection
 import System.Reflection.Metadata
 import System.Reflection.Metadata.Ecma335
 import System.Text
@@ -301,8 +304,116 @@ internal shared class MetadataModelComparison {
                             )
                         )
                     }
+                    let expectedLayout = DescribeTypeLayout(type)
+                    let actualLayout = DescribeTypeLayout(symbol)
+                    if expectedLayout != actualLayout {
+                        result.Add(
+                            ModelDisagreement(
+                                "Q20.type-layout",
+                                module.Identity.Name + "!" + fullName,
+                                expectedLayout,
+                                actualLayout
+                            )
+                        )
+                    }
+                    let expectedAttributes = DescribeTypeAttributes(type)
+                    if expectedAttributes != nil {
+                        let actualAttributes = DescribeTypeAttributes(symbol)
+                        if expectedAttributes != actualAttributes &&
+                            !MetadataMemberComparison.SameAttributesWhereOracleCannotRead(
+                            expectedAttributes,
+                            actualAttributes
+                        ) {
+                            result.Add(
+                                ModelDisagreement(
+                                    "Q16.type-attributes",
+                                    module.Identity.Name + "!" + fullName,
+                                    expectedAttributes,
+                                    actualAttributes
+                                )
+                            )
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    internal func DescribeTypeLayout(symbol MetadataTypeSymbol) string {
+        let layout = symbol.Layout
+        return if layout == nil {
+            "none"
+        } else {
+            "${layout.Kind}:${layout.PackingSize}:${layout.Size}"
+        }
+    }
+
+    internal func DescribeTypeLayout(type Type) string {
+        if type.IsInterface {
+            return "none"
+        }
+        let layout = type.StructLayoutAttribute
+        return if layout == nil {
+            "none"
+        } else {
+            "${layout.Value}:${layout.Pack}:${layout.Size}"
+        }
+    }
+
+    internal func DescribeTypeAttributes(symbol MetadataTypeSymbol) string {
+        let unsupported = if CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(
+            symbol.Module,
+            symbol.Handle,
+            out var feature
+        ) {
+            feature
+        } else {
+            ""
+        }
+        return string.Join(
+            "|",
+            "ref:" + symbol.IsByRefLike.ToString(),
+            "ro:" + symbol.IsReadOnly.ToString(),
+            "ext:" + symbol.IsExtension.ToString(),
+            "obs:" + MetadataMemberComparison.FormatObsolete(symbol.Obsolete),
+            "eb:" + MetadataMemberComparison.FormatEditorBrowsable(symbol.EditorBrowsable),
+            "cfr:" + unsupported
+        )
+    }
+
+    internal func DescribeTypeAttributes(type Type) string? {
+        try {
+            let attrs = type.GetCustomAttributesData()
+            let isByRefLike = MetadataMemberComparison.HasAttribute(
+                attrs,
+                "System.Runtime.CompilerServices.IsByRefLikeAttribute"
+            )
+            let isReadOnly = MetadataMemberComparison.HasAttribute(
+                attrs,
+                "System.Runtime.CompilerServices.IsReadOnlyAttribute"
+            )
+            let isExtension = MetadataMemberComparison.HasAttribute(
+                attrs,
+                "System.Runtime.CompilerServices.ExtensionAttribute"
+            )
+            let obsolete = MetadataMemberComparison.ReadObsolete(attrs)
+            let browsable = MetadataMemberComparison.FormatEditorBrowsableOracle(attrs)
+            let unsupported = if CompilerFeatureRequiredMetadata.TryGetDirectUnsupportedFeature(type, out var feature) {
+                feature
+            } else {
+                ""
+            }
+            return string.Join(
+                "|",
+                "ref:" + isByRefLike.ToString(),
+                "ro:" + isReadOnly.ToString(),
+                "ext:" + isExtension.ToString(),
+                "obs:" + MetadataMemberComparison.FormatObsolete(obsolete),
+                "eb:" + browsable,
+                "cfr:" + unsupported
+            )
+        } catch (ex Exception) when MetadataMemberComparison.IsLoadFailure(ex) {
+            return nil
         }
     }
 

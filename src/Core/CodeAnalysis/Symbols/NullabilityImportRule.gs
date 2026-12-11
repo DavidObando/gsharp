@@ -199,7 +199,10 @@ internal shared class NullabilityImportRule {
         }
         let kind = ClassifyArgument(parameterType)
         return if kind == TypeArgumentKind.Reference ||
-            (kind == TypeArgumentKind.Unknown && !(parameterType is TypeParameterSymbol)) {
+            (
+            kind == TypeArgumentKind.Unknown &&
+                !(parameterType.StripReferenceNullability(deep: false) is TypeParameterSymbol)
+        ) {
             NullableTypeSymbol.Get(parameterType)
         } else {
             parameterType
