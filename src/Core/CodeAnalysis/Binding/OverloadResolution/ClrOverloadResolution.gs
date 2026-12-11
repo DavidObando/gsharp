@@ -9316,7 +9316,8 @@ internal shared class ClrOverloadResolution {
                         typeArgs,
                         typeArgSymbols,
                         arg,
-                        argSymbol
+                        argSymbol,
+                        deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                     ) {
                         failedConstraint = openConstraint
                         return false
@@ -11164,7 +11165,8 @@ internal shared class ClrOverloadResolution {
         typeArgs[]Type,
         typeArgSymbols ImmutableArray[TypeSymbol?],
         arg Type,
-        argSymbol TypeSymbol?
+        argSymbol TypeSymbol?,
+        deferAnnotatedNullabilityChecks bool = false
     ) bool {
         if constraint.IsGenericParameter || !constraint.IsGenericType {
             return true
@@ -11216,7 +11218,8 @@ internal shared class ClrOverloadResolution {
             openTargetDef,
             openTargetParams,
             substitutedArgs,
-            expectedArgs
+            expectedArgs,
+            deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
         )
     }
 
@@ -11228,7 +11231,8 @@ internal shared class ClrOverloadResolution {
         expectedArgs ImmutableArray[TypeSymbol],
         invariantContext bool = false,
         visitedTypeParams HashSet[TypeParameterSymbol]? = nil,
-        depth int32 = 0
+        depth int32 = 0,
+        deferAnnotatedNullabilityChecks bool = false
     ) bool {
         let unwrapped = UnwrapNullableAndPlatformForProjection(candidateSymbol)
         let openFullName = openTargetDef.FullName
@@ -11294,7 +11298,10 @@ internal shared class ClrOverloadResolution {
                         substitutedArgs[0],
                         variance,
                         invariantContext: invariantContext || variance == GenericParameterAttributes.None,
-                        checkNotNullConstraint: expectedNode != nil && !expectedNode.IsStatedNullable
+                        checkNotNullConstraint: !deferAnnotatedNullabilityChecks &&
+                            expectedNode != nil &&
+                            !expectedNode.IsStatedNullable,
+                        deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                     )
                 }
                 if substitutedArgs[0].ContainsGenericParameters {
@@ -11305,7 +11312,8 @@ internal shared class ClrOverloadResolution {
                         variance,
                         invariantContext: invariantContext || variance == GenericParameterAttributes.None,
                         visitedTypeParams: visitedTypeParams,
-                        depth: depth + 1
+                        depth: depth + 1,
+                        deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                     )
                 }
                 if !expectedArgs.IsDefaultOrEmpty && expectedArgs.Length == 1 {
@@ -11384,7 +11392,10 @@ internal shared class ClrOverloadResolution {
                                     substitutedArgs[k],
                                     variance,
                                     invariantContext: invariantContext || variance == GenericParameterAttributes.None,
-                                    checkNotNullConstraint: expectedNodeSym != nil && !expectedNodeSym.IsStatedNullable
+                                    checkNotNullConstraint: !deferAnnotatedNullabilityChecks &&
+                                        expectedNodeSym != nil &&
+                                        !expectedNodeSym.IsStatedNullable,
+                                    deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                                 ) {
                                     allMatch = false
                                     break
@@ -11399,7 +11410,8 @@ internal shared class ClrOverloadResolution {
                                     variance,
                                     invariantContext: invariantContext || variance == GenericParameterAttributes.None,
                                     visitedTypeParams: visitedTypeParams,
-                                    depth: depth + 1
+                                    depth: depth + 1,
+                                    deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                                 ) {
                                     allMatch = false
                                     break
@@ -11552,7 +11564,8 @@ internal shared class ClrOverloadResolution {
         variance GenericParameterAttributes,
         invariantContext bool = false,
         visitedTypeParams HashSet[TypeParameterSymbol]? = nil,
-        depth int32 = 0
+        depth int32 = 0,
+        deferAnnotatedNullabilityChecks bool = false
     ) bool {
         if depth > 512 {
             return true
@@ -11621,7 +11634,8 @@ internal shared class ClrOverloadResolution {
                 expectedAnnotatedSym,
                 visitedTypeParams,
                 depth,
-                out var matchedArraySupertype
+                out var matchedArraySupertype,
+                deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
             ) {
                 return matchedArraySupertype
             }
@@ -11650,7 +11664,10 @@ internal shared class ClrOverloadResolution {
                     expectedElem,
                     elemVar,
                     invariantContext: invariantContext || elemVar == GenericParameterAttributes.None,
-                    checkNotNullConstraint: expectedElemSym != nil && !expectedElemSym.IsStatedNullable
+                    checkNotNullConstraint: !deferAnnotatedNullabilityChecks &&
+                        expectedElemSym != nil &&
+                        !expectedElemSym.IsStatedNullable,
+                    deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                 )
             }
             if expectedElem.ContainsGenericParameters {
@@ -11661,7 +11678,8 @@ internal shared class ClrOverloadResolution {
                     elemVar,
                     invariantContext: invariantContext || elemVar == GenericParameterAttributes.None,
                     visitedTypeParams: visitedTypeParams,
-                    depth: depth + 1
+                    depth: depth + 1,
+                    deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                 )
             }
             if expectedElemSym != nil {
@@ -11708,7 +11726,8 @@ internal shared class ClrOverloadResolution {
                         actualUnderlying,
                         expectedInner,
                         GenericParameterAttributes.None,
-                        invariantContext: true
+                        invariantContext: true,
+                        deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                     )
                 }
                 let expectedInnerSym TypeSymbol? = if expectedAnnotatedSym != nil &&
@@ -11725,7 +11744,8 @@ internal shared class ClrOverloadResolution {
                         GenericParameterAttributes.None,
                         invariantContext: true,
                         visitedTypeParams: visitedTypeParams,
-                        depth: depth + 1
+                        depth: depth + 1,
+                        deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                     )
                 }
                 if expectedInnerSym != nil {
@@ -11768,7 +11788,10 @@ internal shared class ClrOverloadResolution {
                             expectedClrElems[k],
                             GenericParameterAttributes.None,
                             invariantContext: true,
-                            checkNotNullConstraint: expSym != nil && !expSym.IsStatedNullable
+                            checkNotNullConstraint: !deferAnnotatedNullabilityChecks &&
+                                expSym != nil &&
+                                !expSym.IsStatedNullable,
+                            deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                         ) {
                             return false
                         }
@@ -11782,7 +11805,8 @@ internal shared class ClrOverloadResolution {
                             GenericParameterAttributes.None,
                             invariantContext: true,
                             visitedTypeParams: visitedTypeParams,
-                            depth: depth + 1
+                            depth: depth + 1,
+                            deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                         ) {
                             return false
                         }
@@ -11845,7 +11869,8 @@ internal shared class ClrOverloadResolution {
                 subExpectedArgs,
                 invariantContext: invariantContext || varMask == GenericParameterAttributes.None || subDef.IsValueType,
                 visitedTypeParams: visitedTypeParams,
-                depth: depth + 1
+                depth: depth + 1,
+                deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
             )
         }
         if expectedOpenClr.IsGenericType && varMask == GenericParameterAttributes.Contravariant {
@@ -11869,7 +11894,8 @@ internal shared class ClrOverloadResolution {
                 expectedAnnotatedSym,
                 unwrapped,
                 visitedTypeParams,
-                depth
+                depth,
+                deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
             )
         }
         return true
@@ -11909,7 +11935,8 @@ internal shared class ClrOverloadResolution {
         expectedAnnotatedSym TypeSymbol?,
         visitedTypeParams HashSet[TypeParameterSymbol]?,
         depth int32,
-        out matched bool
+        out matched bool,
+        deferAnnotatedNullabilityChecks bool = false
     ) bool {
         matched = false
         if unwrapped == nil {
@@ -11936,7 +11963,10 @@ internal shared class ClrOverloadResolution {
                     expectedElem,
                     GenericParameterAttributes.Contravariant,
                     invariantContext: false,
-                    checkNotNullConstraint: expectedElemSym != nil && !expectedElemSym.IsStatedNullable
+                    checkNotNullConstraint: !deferAnnotatedNullabilityChecks &&
+                        expectedElemSym != nil &&
+                        !expectedElemSym.IsStatedNullable,
+                    deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                 )
                 return true
             }
@@ -11948,7 +11978,8 @@ internal shared class ClrOverloadResolution {
                     GenericParameterAttributes.Contravariant,
                     invariantContext: false,
                     visitedTypeParams: visitedTypeParams,
-                    depth: depth + 1
+                    depth: depth + 1,
+                    deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                 )
             } else if expectedElemSym != nil {
                 matched = IsProjectedConstraintArgumentCompatible(
@@ -12027,7 +12058,8 @@ internal shared class ClrOverloadResolution {
         expectedAnnotatedSym TypeSymbol?,
         targetSym TypeSymbol,
         visitedTypeParams HashSet[TypeParameterSymbol]?,
-        depth int32
+        depth int32,
+        deferAnnotatedNullabilityChecks bool = false
     ) bool {
         let unwrappedTarget = UnwrapNullableAndPlatformForProjection(targetSym)
         if unwrappedTarget == nil {
@@ -12159,7 +12191,10 @@ internal shared class ClrOverloadResolution {
                         projClrArg,
                         flippedVar,
                         invariantContext: flippedVar == GenericParameterAttributes.None,
-                        checkNotNullConstraint: projSymArg != nil && !projSymArg.IsStatedNullable
+                        checkNotNullConstraint: !deferAnnotatedNullabilityChecks &&
+                            projSymArg != nil &&
+                            !projSymArg.IsStatedNullable,
+                        deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                     ) {
                         return false
                     }
@@ -12173,7 +12208,8 @@ internal shared class ClrOverloadResolution {
                         flippedVar,
                         invariantContext: flippedVar == GenericParameterAttributes.None,
                         visitedTypeParams: visitedTypeParams,
-                        depth: depth + 1
+                        depth: depth + 1,
+                        deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
                     ) {
                         return false
                     }
@@ -12775,12 +12811,21 @@ internal shared class ClrOverloadResolution {
         }
         if unwrapped is StructSymbol userAgg {
             if !userAgg.IsClass {
-                return !NullableLifting.IsAnyValueTypeNullable(sym)
+                return true
             }
             if userAgg.IsAbstract {
                 return false
             }
-            return GSharp.Core.CodeAnalysis.Binding.Binder.HasDefaultConstructorForConstraint(userAgg)
+            let ctors = userAgg.EffectiveExplicitConstructors
+            if ctors.IsDefaultOrEmpty {
+                return !userAgg.HasPrimaryConstructor || userAgg.PrimaryConstructorParameters.Length == 0
+            }
+            for ctor in ctors {
+                if ctor.Parameters.Length == 0 && ctor.Function.Accessibility == Accessibility.Public {
+                    return true
+                }
+            }
+            return false
         }
         if unwrapped is InterfaceSymbol ||
             unwrapped is SliceTypeSymbol or
@@ -12789,11 +12834,17 @@ internal shared class ClrOverloadResolution {
             RectangularArrayTypeSymbol {
             return false
         }
-        if unwrapped is ImportedTypeSymbol imported && imported.ClrType is {} importedClr {
-            if importedClr.IsAbstract || importedClr.IsInterface || importedClr.IsArray {
-                return false
+        if unwrapped is ImportedTypeSymbol imported {
+            if imported.ClrType is {} importedClr && !TypeSymbol.ContainsTypeParameter(imported) {
+                if importedClr.IsAbstract || importedClr.IsInterface || importedClr.IsArray {
+                    return false
+                }
+                return GSharp.Core.CodeAnalysis.Binding.Binder.HasDefaultConstructorForConstraint(imported)
             }
-            return GSharp.Core.CodeAnalysis.Binding.Binder.HasDefaultConstructorForConstraint(imported)
+            if (imported.OpenDefinition ?? imported.ClrType) is {} openOrClr {
+                return OpenGenericDefinitionHasPublicParameterlessConstructor(openOrClr)
+            }
+            return false
         }
         if unwrapped.ClrType is {} clr && !clr.IsAbstract && !clr.IsInterface && !clr.IsArray {
             return OpenGenericDefinitionHasPublicParameterlessConstructor(clr)
@@ -12824,21 +12875,22 @@ internal shared class ClrOverloadResolution {
         ) {
             startClrSym = unwrapped
         }
+        let visitedSyms = HashSet[TypeSymbol](ReferenceEqualityComparer.Instance)
+        let visitedClr = HashSet[Type](TypeIdentityComparer.Instance)
         var cur = startClrSym
-        var steps int32 = 0
-        while cur != nil && steps < 64 {
-            steps++
+        while cur != nil {
             let curUnwrapped = UnwrapNullableAndPlatformForProjection(cur)
-            if curUnwrapped == nil {
+            if curUnwrapped == nil || !visitedSyms.Add(curUnwrapped) {
                 break
             }
+            let curClr Type? = curUnwrapped.ClrType ?? TryGetGenericOpenDefinition(curUnwrapped)
             if curUnwrapped == TypeSymbol.Object ||
-                (curUnwrapped.ClrType is {} objClr && ClrTypeUtilities.AreSame(objClr, typeof(object))) {
+                (curClr != nil && ClrTypeUtilities.AreSame(curClr, typeof(object))) {
                 yieldedObject = true
                 yield TypeSymbol.Object
                 break
             }
-            if curUnwrapped.ClrType is {IsInterface: true} || curUnwrapped.ClrType is {IsArray: true} {
+            if curClr != nil && (curClr.IsInterface || curClr.IsArray || !visitedClr.Add(curClr)) {
                 break
             }
             yield curUnwrapped
@@ -12846,14 +12898,18 @@ internal shared class ClrOverloadResolution {
             for rel in MemberLookup.GetClrRelationshipTypeSymbols(curUnwrapped) {
                 let relUnwrapped = UnwrapNullableAndPlatformForProjection(rel)
                 if relUnwrapped != nil &&
-                    (relUnwrapped == TypeSymbol.Object || relUnwrapped.ClrType is {IsClass: true}) {
+                    (
+                    relUnwrapped == TypeSymbol.Object ||
+                        relUnwrapped.ClrType is {IsClass: true} ||
+                        TryGetGenericOpenDefinition(relUnwrapped) is {IsClass: true}
+                ) {
                     nextBase = relUnwrapped
                     break
                 }
             }
-            if nextBase == nil && curUnwrapped.ClrType is {} fallbackClr {
+            if nextBase == nil && curClr != nil {
                 try {
-                    if ClrTypeUtilities.SafeGetBaseType(fallbackClr) is {} fbBase {
+                    if ClrTypeUtilities.SafeGetBaseType(curClr) is {} fbBase {
                         nextBase = TypeSymbol.FromClrTypeWithoutNullability(fbBase, NullabilityFreeReason.TypeStructure)
                     }
                 } catch (ex Exception) when IsMetadataLoadFailure(ex) { }
@@ -12865,9 +12921,41 @@ internal shared class ClrOverloadResolution {
         }
     }
 
+    private func CanOpenSlotMatchClosedClr(
+        actualSlot TypeSymbol,
+        expectedSlotClr Type,
+        slotVar GenericParameterAttributes
+    ) bool {
+        let actualBare = actualSlot.StripTopLevelPlatform()
+        let actualIsKnownValueType = IsKnownValueTypeForVariance(actualSlot)
+        let actualIsKnownRefType = GSharp
+            .Core
+            .CodeAnalysis
+            .Binding
+            .Binder
+            .IsReferenceTypeForConstraint(UnwrapNullableAndPlatformForProjection(actualSlot))
+        if expectedSlotClr.IsValueType {
+            if actualIsKnownRefType {
+                return false
+            }
+            if !(actualBare is TypeParameterSymbol) &&
+                TryGetGenericOpenDefinition(actualSlot) is {} actualOpen &&
+                (!expectedSlotClr.IsGenericType || !SameOpenDefinitionName(actualOpen, expectedSlotClr)) {
+                return false
+            }
+            return true
+        }
+        if actualIsKnownValueType {
+            return false
+        }
+        return true
+    }
+
     private func IsConcreteTypeSymbolSatisfyingClosedClrConstraint(
         actualArg TypeSymbol,
         constraint Type,
+        annotatedConstraint TypeSymbol? = nil,
+        deferAnnotatedNullabilityChecks bool = false,
         depth int32 = 0
     ) bool {
         if depth > 64 || ClrTypeUtilities.AreSame(constraint, typeof(object)) {
@@ -12877,8 +12965,12 @@ internal shared class ClrOverloadResolution {
         if unwrapped == nil {
             return true
         }
+        let hasAnnotatedGenericConstraint = !deferAnnotatedNullabilityChecks &&
+            annotatedConstraint != nil &&
+            constraint.IsGenericType
         try {
-            if !(unwrapped is StructSymbol or InterfaceSymbol) &&
+            if !hasAnnotatedGenericConstraint &&
+                !(unwrapped is StructSymbol or InterfaceSymbol) &&
                 !IsErasedForDependentCheck(actualArg) &&
                 (NullableLifting.GetEffectiveClrType(actualArg) ?? unwrapped.ClrType) is {} exactClr {
                 return ClrTypeUtilities.IsAssignableByName(constraint, exactClr)
@@ -12886,11 +12978,29 @@ internal shared class ClrOverloadResolution {
             if constraint.IsArray {
                 if constraint.GetElementType() is {} expectedElem &&
                     TryGetMatchingArrayElementType(unwrapped, constraint) is {} actualElem {
+                    if TypeSymbol.ContainsTypeParameter(actualElem) {
+                        return CanOpenSlotMatchClosedClr(actualElem, expectedElem, GenericParameterAttributes.Covariant)
+                    }
+                    if !deferAnnotatedNullabilityChecks &&
+                        annotatedConstraint != nil &&
+                        annotatedConstraint.GetElementPositions() is [var expectedAnnElem] {
+                        return IsProjectedConstraintArgumentCompatible(
+                            actualElem,
+                            expectedAnnElem,
+                            GenericParameterAttributes.Covariant
+                        )
+                    }
                     return SameTypeSymbolAndClosedClrIgnoringRefNullability(actualElem, expectedElem) ||
                         (
                         !IsKnownValueTypeForVariance(actualElem) &&
                             !expectedElem.IsValueType &&
-                            IsConcreteTypeSymbolSatisfyingClosedClrConstraint(actualElem, expectedElem, depth + 1)
+                            IsConcreteTypeSymbolSatisfyingClosedClrConstraint(
+                            actualElem,
+                            expectedElem,
+                            annotatedConstraint: nil,
+                            deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks,
+                            depth: depth + 1
+                        )
                     )
                 }
                 return false
@@ -12899,6 +13009,16 @@ internal shared class ClrOverloadResolution {
                 let openDef = constraint.GetGenericTypeDefinition()
                 let constraintArgs = constraint.GetGenericArguments()
                 let defParams = openDef.GetGenericArguments()
+                let expectedAnnArgs = if !deferAnnotatedNullabilityChecks && annotatedConstraint != nil {
+                    GSharp
+                        .Core
+                        .CodeAnalysis
+                        .Binding
+                        .Binder
+                        .GetClrSlotAlignedArguments(PlatformTypeSymbol.StripTopLevel(annotatedConstraint))
+                } else {
+                    default(ImmutableArray[TypeSymbol])
+                }
                 let MatchesProjectedArgs = func (projArgs ImmutableArray[TypeSymbol]) bool {
                     if projArgs.IsDefaultOrEmpty || projArgs.Length != constraintArgs.Length {
                         return false
@@ -12911,13 +13031,31 @@ internal shared class ClrOverloadResolution {
                         }
                         let actualSlot = projArgs[k]
                         let expectedSlotClr = constraintArgs[k]
+                        if TypeSymbol.ContainsTypeParameter(actualSlot) {
+                            if !CanOpenSlotMatchClosedClr(actualSlot, expectedSlotClr, slotVar) {
+                                return false
+                            }
+                            continue
+                        }
+                        if !expectedAnnArgs.IsDefaultOrEmpty && k < expectedAnnArgs.Length {
+                            if IsProjectedConstraintArgumentCompatible(actualSlot, expectedAnnArgs[k], slotVar) {
+                                continue
+                            }
+                            return false
+                        }
                         if SameTypeSymbolAndClosedClrIgnoringRefNullability(actualSlot, expectedSlotClr) {
                             continue
                         }
                         if slotVar == GenericParameterAttributes.Covariant &&
                             !IsKnownValueTypeForVariance(actualSlot) &&
                             !expectedSlotClr.IsValueType &&
-                            IsConcreteTypeSymbolSatisfyingClosedClrConstraint(actualSlot, expectedSlotClr, depth + 1) {
+                            IsConcreteTypeSymbolSatisfyingClosedClrConstraint(
+                            actualSlot,
+                            expectedSlotClr,
+                            annotatedConstraint: nil,
+                            deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks,
+                            depth: depth + 1
+                        ) {
                             continue
                         }
                         if slotVar == GenericParameterAttributes.Contravariant &&
@@ -12987,7 +13125,8 @@ internal shared class ClrOverloadResolution {
             if unwrapped is AsyncSequenceTypeSymbol {
                 return false
             }
-            if unwrapped is ImportedTypeSymbol && unwrapped.ClrType is {} importedFallbackClr {
+            if unwrapped is ImportedTypeSymbol importedFallback &&
+                (importedFallback.OpenDefinition ?? importedFallback.ClrType) is {} importedFallbackClr {
                 return ClrTypeUtilities.IsAssignableByName(constraint, importedFallbackClr)
             }
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
@@ -13001,7 +13140,8 @@ internal shared class ClrOverloadResolution {
         expectedParam Type,
         variance GenericParameterAttributes,
         invariantContext bool,
-        checkNotNullConstraint bool = false
+        checkNotNullConstraint bool = false,
+        deferAnnotatedNullabilityChecks bool = false
     ) bool {
         if actualArg == TypeSymbol.Error || !expectedParam.IsGenericParameter {
             return true
@@ -13013,6 +13153,23 @@ internal shared class ClrOverloadResolution {
             constraints = expectedParam.GetGenericParameterConstraints()
         } catch (ex Exception) when IsMetadataLoadFailure(ex) {
             return true
+        }
+        var annotatedConstraints = ImmutableArray[TypeSymbol].Empty
+        if !deferAnnotatedNullabilityChecks && constraints.Length > 0 {
+            try {
+                annotatedConstraints = ClrNullability.GetGenericParameterConstraintTypeSymbols(
+                    expectedParam,
+                    project: nil
+                )
+            } catch (Exception) {
+                annotatedConstraints = ImmutableArray[TypeSymbol].Empty
+            }
+        }
+        let GetAnnotatedConstraint = (ci int32) -> if ci < annotatedConstraints.Length &&
+            annotatedConstraints[ci] != TypeSymbol.Error {
+            annotatedConstraints[ci]
+        } else {
+            default(TypeSymbol?)
         }
         let actualBare = actualArg.StripTopLevelPlatform()
         let unwrappedActual = UnwrapNullableAndPlatformForProjection(actualArg)
@@ -13031,15 +13188,15 @@ internal shared class ClrOverloadResolution {
             unwrappedActual?.ClrType is {IsArray: true}
         var effectiveActualArg = actualArg
         var effectiveCheckNotNull = checkNotNullConstraint
-        // In a contravariant slot against a sealed non-array concrete reference type (e.g. `string` / `string?`),
+        let actualShapeClr Type? = TryGetGenericOpenDefinition(unwrappedActual) ?? unwrappedActual?.ClrType
+        // In a contravariant slot against a sealed non-array reference type (e.g. `string` / `string?`),
         // `U` is forced to `unwrappedActual` (arrays stay covariant in their element type; `string <: string?` stays valid).
-        if effVar == GenericParameterAttributes.Contravariant && !isArrayActual && !TypeSymbol.ContainsTypeParameter(
-            actualArg
-        ) &&
-            !IsErasedForDependentCheck(actualArg) &&
-            unwrappedActual?.ClrType is {IsSealed: true} {
+        if effVar == GenericParameterAttributes.Contravariant &&
+            !isArrayActual &&
+            !(actualBare is TypeParameterSymbol) &&
+            actualShapeClr is {IsSealed: true} {
             effVar = GenericParameterAttributes.None
-            effectiveActualArg = unwrappedActual
+            effectiveActualArg = unwrappedActual!!
             effectiveCheckNotNull = false
         }
         if effVar == GenericParameterAttributes.None {
@@ -13052,14 +13209,13 @@ internal shared class ClrOverloadResolution {
                 }
                 return true
             }
-            if TypeSymbol.ContainsTypeParameter(actualArg) {
-                return true
-            }
             if (attrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
                 if !actualIsKnownValueType || NullableLifting.IsAnyValueTypeNullable(effectiveActualArg) {
                     return false
                 }
-                if HasDeclaredUnmanagedConstraint(expectedParam) &&
+                if HasDeclaredUnmanagedConstraint(expectedParam) && !TypeSymbol.ContainsTypeParameter(
+                    effectiveActualArg
+                ) &&
                     !GSharp.Core.CodeAnalysis.Binding.Binder.IsUnmanagedTypeForConstraint(effectiveActualArg) {
                     return false
                 }
@@ -13077,11 +13233,17 @@ internal shared class ClrOverloadResolution {
                 !GSharp.Core.CodeAnalysis.Binding.Binder.SatisfiesNotNullConstraint(effectiveActualArg) {
                 return false
             }
-            for c in constraints {
+            for var ci = 0; ci < constraints.Length; ci++ {
+                let c = constraints[ci]
                 if c.IsGenericParameter || c.ContainsGenericParameters {
                     continue
                 }
-                if !IsConcreteTypeSymbolSatisfyingClosedClrConstraint(effectiveActualArg, c) {
+                if !IsConcreteTypeSymbolSatisfyingClosedClrConstraint(
+                    effectiveActualArg,
+                    c,
+                    GetAnnotatedConstraint(ci),
+                    deferAnnotatedNullabilityChecks
+                ) {
                     return false
                 }
             }
@@ -13096,7 +13258,7 @@ internal shared class ClrOverloadResolution {
                 !GSharp.Core.CodeAnalysis.Binding.Binder.SatisfiesNotNullConstraint(actualArg) {
                 return false
             }
-            if !TypeSymbol.ContainsTypeParameter(actualArg) {
+            if !(actualBare is TypeParameterSymbol) {
                 if (attrs & GenericParameterAttributes.DefaultConstructorConstraint) != 0 {
                     // Only concrete non-abstract classes in `actualArg`'s class chain can jointly satisfy `new()` and all bounds.
                     for sup in EnumerateReferenceClassSupertypes(actualArg) {
@@ -13104,11 +13266,17 @@ internal shared class ClrOverloadResolution {
                             continue
                         }
                         var supSatisfiesAll = true
-                        for c in constraints {
+                        for var ci = 0; ci < constraints.Length; ci++ {
+                            let c = constraints[ci]
                             if c.IsGenericParameter || c.ContainsGenericParameters {
                                 continue
                             }
-                            if !IsConcreteTypeSymbolSatisfyingClosedClrConstraint(sup, c) {
+                            if !IsConcreteTypeSymbolSatisfyingClosedClrConstraint(
+                                sup,
+                                c,
+                                GetAnnotatedConstraint(ci),
+                                deferAnnotatedNullabilityChecks
+                            ) {
                                 supSatisfiesAll = false
                                 break
                             }
@@ -13119,11 +13287,17 @@ internal shared class ClrOverloadResolution {
                     }
                     return false
                 }
-                for c in constraints {
+                for var ci = 0; ci < constraints.Length; ci++ {
+                    let c = constraints[ci]
                     if c.IsGenericParameter || c.ContainsGenericParameters {
                         continue
                     }
-                    if !IsConcreteTypeSymbolSatisfyingClosedClrConstraint(actualArg, c) {
+                    if !IsConcreteTypeSymbolSatisfyingClosedClrConstraint(
+                        actualArg,
+                        c,
+                        GetAnnotatedConstraint(ci),
+                        deferAnnotatedNullabilityChecks
+                    ) {
                         return false
                     }
                 }
@@ -13134,9 +13308,8 @@ internal shared class ClrOverloadResolution {
         if (attrs & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 {
             return false
         }
-        if !TypeSymbol.ContainsTypeParameter(actualArg) &&
-            !IsErasedForDependentCheck(actualArg) &&
-            unwrappedActual?.ClrType is {IsClass: true} actualClassClr &&
+        if !(actualBare is TypeParameterSymbol) &&
+            actualShapeClr is {IsClass: true} actualClassClr &&
             !ClrTypeUtilities.AreSame(actualClassClr, typeof(object)) {
             try {
                 for c in constraints {

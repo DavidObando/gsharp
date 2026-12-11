@@ -10160,6 +10160,76 @@ func Main() {
         }
     }
 
+    @Fact
+    func Issue6388_R59_AllowNullParamsIndexer_NilUsesNormalFormAndMultiExpands() {
+        let dir = CreateWorkDir("issue6388-r59-allownull-params-idx")
+        try {
+            let libSrc = `#nullable enable
+using System.Diagnostics.CodeAnalysis;
+
+namespace ExtR59AllowNull;
+
+public interface IAllowNullParams59
+{
+    string this[[AllowNull] params object?[] keys] { get; }
+}
+
+public sealed class AllowNullParamsBox59 : IAllowNullParams59
+{
+    public string this[[AllowNull] params object?[] keys]
+        => keys == null ? "null" : $"len:{keys.Length}:{(keys.Length > 0 && keys[0] == null ? "nil0" : "val0")}";
+}
+
+public sealed class NonNullParamsBox59
+{
+    public string this[params object?[] keys]
+        => keys == null ? "null" : $"len:{keys.Length}:{(keys.Length > 0 && keys[0] == null ? "nil0" : "val0")}";
+}
+
+public sealed class SetOnlyAllowNullParamsBox59
+{
+    public string Last = "";
+    public string this[[AllowNull] params object?[] keys]
+    {
+        set => Last = (keys == null ? "null" : $"len:{keys.Length}") + "=" + value;
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR59AllowNull", libSrc, nullable: true)
+            let gsSrc = `package main
+import System
+import ExtR59AllowNull
+
+func ReadConstrained[T IAllowNullParams59](x T) string -> x[nil]
+
+func Main() {
+    let a = AllowNullParamsBox59()
+    let n = NonNullParamsBox59()
+    let s = SetOnlyAllowNullParamsBox59()
+    let r1 = a[nil]
+    let r2 = a[nil, nil]
+    let r3 = n[nil]
+    let r4 = ReadConstrained(a)
+    s[nil] = "v1"
+    let s1 = s.Last
+    s[nil, nil] = "v2"
+    let s2 = s.Last
+    Console.WriteLine(r1 + "|" + r2 + "|" + r3 + "|" + r4 + "|" + s1 + "|" + s2)
+}
+`
+            let exe = Path.Combine(dir, "app59.dll")
+            let log = Compile(dir, "app59.gs", gsSrc, exe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(exe), "[AllowNull] params indexer test must compile:\n" + log)
+            Assert.DoesNotContain("GS9998", log, StringComparison.Ordinal)
+            IlVerifier.Verify(exe, []string{libPath})
+            let (exit, output) = RunDotnet(exe)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"null|len:2:nil0|len:1:nil0|null|null=v1|len:2=v2"}, NonEmptyLines(output))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

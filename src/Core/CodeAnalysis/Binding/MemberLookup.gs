@@ -258,6 +258,10 @@ internal class MemberLookup {
             if parameterType is ByRefTypeSymbol parameterByRef && parameters[0].ParameterType.IsByRef {
                 parameterType = parameterByRef.PointeeType
             }
+            let rawParameterType = parameterType
+            if !parameters[0].ParameterType.IsByRef && ClrNullability.HasAllowNull(parameters[0]) {
+                parameterType = NullabilityImportRule.ApplyAllowNullInput(parameterType)
+            }
             let parameterRefKind = RefCapabilities.GetParameterRefKind(parameters[0])
             let synthetic = MakeSyntheticClrIndexer(property, parameters, parameterType, parameterRefKind)
             // Retain multi-parameter declarations whose trailing parameters are non-optional with
@@ -305,7 +309,7 @@ internal class MemberLookup {
                 if !conversion.IsImplicit && !hasUserImplicit {
                     var expandedParamsApplicable = false
                     if parameters.Length == 1 && ClrOverloadResolution.IsParamsArrayParameter(parameters[0]) &&
-                        VariadicCarriers.GetElementType(parameterType) is {} paramsElem &&
+                        VariadicCarriers.GetElementType(rawParameterType) is {} paramsElem &&
                         paramsElem != TypeSymbol.Error {
                         if indexArg.Syntax is InterpolatedStringExpressionSyntax &&
                             ExpressionBinder.IsFormattableStringTargetType(paramsElem) {
@@ -400,6 +404,12 @@ internal class MemberLookup {
                     if parameterType is ByRefTypeSymbol parameterByRef && parameters[paramIndex].ParameterType.IsByRef {
                         parameterType = parameterByRef.PointeeType
                     }
+                    let rawParameterType = parameterType
+                    if !parameters[paramIndex].ParameterType.IsByRef && ClrNullability.HasAllowNull(
+                        parameters[paramIndex]
+                    ) {
+                        parameterType = NullabilityImportRule.ApplyAllowNullInput(parameterType)
+                    }
                     let parameterRefKind = RefCapabilities.GetParameterRefKind(parameters[paramIndex])
                     if boundArguments[i].Syntax is RefArgumentExpressionSyntax refArgSyntax {
                         let explicitRefKind = Binder.GetRefKindFromModifier(refArgSyntax.RefKindModifier)
@@ -429,7 +439,7 @@ internal class MemberLookup {
                     }
                     let effectiveTargetType = if usesExpandedForm &&
                         paramIndex == parameters.Length - 1 &&
-                        VariadicCarriers.GetElementType(parameterType) is {} expElem && expElem != TypeSymbol.Error {
+                        VariadicCarriers.GetElementType(rawParameterType) is {} expElem && expElem != TypeSymbol.Error {
                         expElem
                     } else {
                         parameterType
@@ -449,7 +459,7 @@ internal class MemberLookup {
                         if !usesExpandedForm &&
                             hasTrailingParams &&
                             paramIndex == parameters.Length - 1 &&
-                            VariadicCarriers.GetElementType(parameterType) is {} singleExpElem &&
+                            VariadicCarriers.GetElementType(rawParameterType) is {} singleExpElem &&
                             singleExpElem != TypeSymbol.Error &&
                             (
                             ClassifySymbolicIndexerConversion(boundArguments[i], singleExpElem).IsImplicit ||

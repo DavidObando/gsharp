@@ -1795,6 +1795,155 @@ func Probe(
     }
 
     @Fact
+    func Issue6388_R59_LookupMembers_OpenConstructedConstraints_AnnotatedInterface_PrivateCtor_AndDeepHierarchy() {
+        let dir = CreateWorkDir("issue6388-r59-meta")
+        try {
+            let deepBuilder = System.Text.StringBuilder()
+            deepBuilder.AppendLine(
+                "    public class DeepBase0 : IDisposable { public DeepBase0() { } public void Dispose() { } }"
+            )
+            for var d = 1; d <= 70; d++ {
+                let prev = if d == 1 {
+                    "DeepBase0"
+                } else {
+                    "Deep${d - 1}"
+                }
+                let baseCall = if d == 1 {
+                    ""
+                } else {
+                    " : base(x)"
+                }
+                deepBuilder.AppendLine("    public class Deep${d} : ${prev} { public Deep${d}(int x)${baseCall} { } }")
+            }
+            let cs = `#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace ExtR59Meta
+{
+    public interface IBox59<A> { }
+    public interface ICov59<out A> { }
+    public interface IOut59<out A> { }
+
+` + deepBuilder.ToString() + `
+    public static class ExtR59
+    {
+        // 1: invariant U : struct
+        extension<T, U>(T x) where T : IBox59<U> where U : struct
+        {
+            public int this[U a] => 1;
+        }
+        // 2: invariant U : class
+        extension<T, U>(T x) where T : IBox59<U> where U : class
+        {
+            public int this[U a, int b] => 2;
+        }
+        // 3: invariant U : IDisposable
+        extension<T, U>(T x) where T : IBox59<U> where U : IDisposable
+        {
+            public int this[U a, int b, int c] => 3;
+        }
+        // 4: invariant U : class, new()
+        extension<T, U>(T x) where T : IBox59<U> where U : class, new()
+        {
+            public int this[U a, int b, int c, int d] => 4;
+        }
+        // 5: annotated interface constraint U : IOut59<string> (non-null)
+        extension<T, U>(T x) where T : ICov59<U[]> where U : IOut59<string>
+        {
+            public int this[U a, int b, int c, int d, int e] => 5;
+        }
+        // 6: joint covariant U : IDisposable, new()
+        extension<T, U>(T x) where T : ICov59<U[]> where U : IDisposable, new()
+        {
+            public int this[U a, int b, int c, int d, int e, int f] => 6;
+        }
+    }
+}
+`
+            let asmPath = CompileCSharp15(dir, "ExtR59Meta", cs)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{asmPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR59Meta
+
+class OpenListBox59[V] : IBox59[List[V]] { }
+class OpenValTupleBox59[V] : IBox59[ValueTuple[V, int32]] { }
+class OpenRefTupleBox59[V] : IBox59[Tuple[V, int32]] { }
+
+class NullOutElem59 : IOut59[string?] { }
+class NonNullOutElem59 : IOut59[string] { }
+class CovNullOut59 : ICov59[[]NullOutElem59] { }
+class CovNonNullOut59 : ICov59[[]NonNullOutElem59] { }
+
+class PrivCtorDisp59 : IDisposable {
+    private init() { }
+    public func Dispose() { }
+}
+class PubCtorDisp59 : IDisposable {
+    public init() { }
+    public func Dispose() { }
+}
+class CovPrivCtorDisp59 : ICov59[[]PrivCtorDisp59] { }
+class CovPubCtorDisp59 : ICov59[[]PubCtorDisp59] { }
+class CovDeep70Disp59 : ICov59[[]Deep70] { }
+
+func Probe[V](
+    openListBox OpenListBox59[V],
+    openValTupleBox OpenValTupleBox59[V],
+    openRefTupleBox OpenRefTupleBox59[V],
+    covNullOut CovNullOut59,
+    covNonNullOut CovNonNullOut59,
+    covPrivCtorDisp CovPrivCtorDisp59,
+    covPubCtorDisp CovPubCtorDisp59,
+    covDeep70Disp CovDeep70Disp59
+) {
+    let _ = openListBox
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta59.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let offset = gsSrc.IndexOf("let _ = openListBox", StringComparison.Ordinal)
+            let LookupIdxCount = func (recv TypeSymbol, arity int32) int32 {
+                return model
+                    .LookupMembers(offset, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == arity)
+                    .Count()
+            }
+            let ParamType = func (paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(offset, paramName)))
+                    .Type
+            }
+
+            // Item 2 (PRRT_kwDOCzQNb87DDYyG): open constructed types enforce decidable constraints.
+            Assert.Equal(0, LookupIdxCount(ParamType("openListBox"), 1))
+            Assert.Equal(1, LookupIdxCount(ParamType("openListBox"), 2))
+            Assert.Equal(0, LookupIdxCount(ParamType("openListBox"), 3))
+            Assert.Equal(1, LookupIdxCount(ParamType("openListBox"), 4))
+            Assert.Equal(1, LookupIdxCount(ParamType("openValTupleBox"), 1))
+            Assert.Equal(0, LookupIdxCount(ParamType("openValTupleBox"), 2))
+            Assert.Equal(0, LookupIdxCount(ParamType("openRefTupleBox"), 4))
+
+            // Item 3 (6ee3a8fe #1): annotated interface constraint rejects IOut59<string?> for IOut59<string>.
+            Assert.Equal(0, LookupIdxCount(ParamType("covNullOut"), 5))
+            Assert.Equal(1, LookupIdxCount(ParamType("covNonNullOut"), 5))
+
+            // Item 4 (6ee3a8fe #2): private parameterless ctor rejected for new(); public accepted.
+            Assert.Equal(0, LookupIdxCount(ParamType("covPrivCtorDisp"), 6))
+            Assert.Equal(1, LookupIdxCount(ParamType("covPubCtorDisp"), 6))
+
+            // Item 5 (6ee3a8fe #3): 70-level hierarchy reaches constructible IDisposable DeepBase0 beyond 64 steps.
+            Assert.Equal(1, LookupIdxCount(ParamType("covDeep70Disp"), 6))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
+    @Fact
     func Issue6388_R31_LookupMembers_OpenArrayRank_NullableAndTupleStructure_InvariantContext_AndValueVariance() {
         let dir = CreateWorkDir("issue6388-r31-meta")
         try {

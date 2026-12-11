@@ -5039,8 +5039,16 @@ internal partial class ExpressionBinder {
         ) &&
             arguments.Length >= indexParameters.Length {
             let paramsIndex = indexParameters.Length - 1
-            let paramsParamType = MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, paramsIndex)
-            let paramsElemType = VariadicCarriers.GetElementType(paramsParamType)
+            let paramsParamInfo = indexParameters[paramsIndex]
+            let rawParamsParamType = MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, paramsIndex)
+            let paramsElemType = VariadicCarriers.GetElementType(rawParamsParamType)
+            let paramsParamType = if !paramsParamInfo.ParameterType.IsByRef && ClrNullability.HasAllowNull(
+                paramsParamInfo
+            ) {
+                NullabilityImportRule.ApplyAllowNullInput(rawParamsParamType)
+            } else {
+                rawParamsParamType
+            }
             let paramsArg = arguments[paramsIndex]
             let isBareDefault = paramsArg is BoundDefaultExpression &&
                 paramsArg.Type == TypeSymbol.Error &&
@@ -5072,7 +5080,7 @@ internal partial class ExpressionBinder {
                 }
                 let packedArray = BoundArrayCreationExpression(
                     nil,
-                    paramsParamType as SliceTypeSymbol ?? SliceTypeSymbol.Get(paramsElemType),
+                    rawParamsParamType as SliceTypeSymbol ?? SliceTypeSymbol.Get(paramsElemType),
                     packedBuilder.MoveToImmutable()
                 )
                 let fixedBuilder = ImmutableArray.CreateBuilder[BoundExpression](indexParameters.Length)
@@ -5121,7 +5129,12 @@ internal partial class ExpressionBinder {
                 syntax = singleIndexSyntax
             }
             let location = syntax?.Location ?? diagnosticLocation
-            let parameterType = MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, i)
+            var parameterType = MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, i)
+            if i < indexParameters.Length && !indexParameters[i].ParameterType.IsByRef && ClrNullability.HasAllowNull(
+                indexParameters[i]
+            ) {
+                parameterType = NullabilityImportRule.ApplyAllowNullInput(parameterType)
+            }
             let expectedRefKind = if i < indexParameters.Length {
                 RefCapabilities.GetParameterRefKind(indexParameters[i])
             } else {
