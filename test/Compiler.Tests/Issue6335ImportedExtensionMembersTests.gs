@@ -9664,12 +9664,13 @@ import ExtR39Polish
 
 func ReadClr[T ExpandedIndexTie39](x T) string -> x[^1]
 func ReadCounted[T CountedExpandedTie39](x T) string -> x[^1]
+func ReadCountedOrd[T CountedExpandedTie39](x T) string -> x[1]
 
 func Main() {
     let idx = ExpandedIndexTie39()
     let cnt = CountedExpandedTie39()
     Console.WriteLine("clr_idx:" + idx[^1] + ":" + ReadClr(idx))
-    Console.WriteLine("cnt_idx:" + cnt[^1] + ":" + ReadCounted(cnt))
+    Console.WriteLine("cnt_idx:" + cnt[^1] + ":" + ReadCounted(cnt) + ":" + ReadCountedOrd(cnt))
 }
 `
             let idxExe = Path.Combine(dir, "idx.dll")
@@ -9679,7 +9680,10 @@ func Main() {
             IlVerifier.Verify(idxExe, []string{libPath})
             let (idxExit, idxOutput) = RunDotnet(idxExe)
             Assert.Equal(0, idxExit)
-            Assert.Equal([]string{"clr_idx:long:1:7:long:1:7", "cnt_idx:clong:4:9:clong:4:9"}, NonEmptyLines(idxOutput))
+            Assert.Equal(
+                []string{"clr_idx:long:1:7:long:1:7", "cnt_idx:clong:4:9:clong:4:9:clong:1:9"},
+                NonEmptyLines(idxOutput)
+            )
 
             // Item 4 (6ee3a8fe #1): bare nil on non-null params string?[] packs [nil]; default/nil on params int[]? passes null.
             const nilSrc = `package App6388R39Nil

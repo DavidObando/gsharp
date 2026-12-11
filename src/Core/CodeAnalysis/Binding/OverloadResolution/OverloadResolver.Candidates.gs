@@ -2303,7 +2303,33 @@ internal partial class OverloadResolver {
             pool = FilterTiedUserCandidates(
                 pool,
                 argTypes,
-                (o UserCandidateRankData, c UserCandidateRankData) -> o.DefaultsUsed < c.DefaultsUsed
+                (o UserCandidateRankData, c UserCandidateRankData) -> (
+                    !o.IsExpanded && !c.IsExpanded && o.DefaultsUsed < c.DefaultsUsed
+                ) ||
+                    (
+                    o.IsExpanded &&
+                        c.IsExpanded &&
+                        (
+                        o.Candidate.Parameters.Length -
+                        (
+                            if o.Candidate.ExplicitReceiverParameter == nil {
+                                0
+                            } else {
+                                1
+                            }
+                        )
+                    ) >
+                    (
+                        c.Candidate.Parameters.Length -
+                        (
+                            if c.Candidate.ExplicitReceiverParameter == nil {
+                                0
+                            } else {
+                                1
+                            }
+                        )
+                    )
+                )
             )
         }
         if pool.Count > 1 {
