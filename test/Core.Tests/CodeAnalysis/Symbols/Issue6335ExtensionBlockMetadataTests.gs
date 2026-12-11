@@ -2572,6 +2572,112 @@ func ProbeAbsBaseCtor[V AbstractBase50 init()](cAbs ConsTp50[V]) {
         }
     }
 
+    /// Issue #6388 R51:
+    /// 1. `OpenValueTypeMayBeUnmanaged` accepts function-pointer fields (`delegate* unmanaged<void>`) in `FnPtrBox51<U>` for `V unmanaged`.
+    /// 2. `OpenValueTypeMayBeUnmanaged` rejects reference-constrained open field parameters (`ClassFieldBox51<U> where U : class`) for `V unmanaged`.
+    /// 3. Contravariant `init()` with interface constraints (`V IFoo51 init()` vs `AbstractDerivedFoo51<U> : IFoo51`, and `V ICloneable init()` vs `U[]`) rejects when no concrete class with a public parameterless constructor satisfies the interface bound, while `V init()` (satisfied by `object`) stays accepted.
+    @Fact
+    func Issue6388_R51_LookupMembers_UnmanagedFnPtrClassParamAndContravariantInterfaceInit() {
+        let dir = CreateWorkDir("issue6388-r51-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+namespace ExtR51Meta
+{
+    public interface IBox51<X> { }
+    public interface IConsumer51<in X> { }
+    public interface IFoo51 { }
+    public unsafe struct FnPtrBox51<U>
+    {
+        public delegate* unmanaged<void> Fn;
+        public U Value;
+    }
+    public struct ClassFieldBox51<U> where U : class
+    {
+        public U Value;
+    }
+    public abstract class AbstractDerivedFoo51<U> : IFoo51 { }
+    public static class Ext51
+    {
+        extension<T, U>(T self) where T : IBox51<FnPtrBox51<U>>
+        {
+            public int this[U a] => 1;
+        }
+        extension<T, U>(T self) where T : IBox51<ClassFieldBox51<U>> where U : class
+        {
+            public int this[U a, int b] => 2;
+        }
+        extension<T, U>(T self) where T : IConsumer51<AbstractDerivedFoo51<U>>
+        {
+            public int this[U a, int b, int c] => 3;
+        }
+        extension<T, U>(T self) where T : IConsumer51<U[]>
+        {
+            public int this[U a, int b, int c, int d] => 4;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR51Meta", extSrc, allowUnsafe: true)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSrc = `package main
+import System
+import ExtR51Meta
+
+class BoxTp51[A] : IBox51[A] { }
+class ConsTp51[A] : IConsumer51[A] { }
+
+func ProbeUnm[V unmanaged](bUnm BoxTp51[V]) {
+    let _ = bUnm
+}
+
+func ProbeIfaceInit[V IFoo51 init()](cFooInit ConsTp51[V]) {
+    let _ = cFooInit
+}
+
+func ProbeArrIfaceInit[V ICloneable init()](cArrInit ConsTp51[V]) {
+    let _ = cArrInit
+}
+
+func ProbeObjInit[V init()](cObjInit ConsTp51[V]) {
+    let _ = cObjInit
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta51.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let LookupIdxCount = func (pos int32, recv TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(pos, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ParamType = func (pos int32, paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(pos, paramName))).Type
+            }
+
+            // 1 & 2. V unmanaged accepts FnPtrBox51<U> (1-arg), rejects ClassFieldBox51<U> (2-arg).
+            let unmPos = gsSrc.IndexOf("let _ = bUnm", StringComparison.Ordinal)
+            let bUnm = ParamType(unmPos, "bUnm")
+            Assert.Equal(1, LookupIdxCount(unmPos, bUnm, 1))
+            Assert.Equal(0, LookupIdxCount(unmPos, bUnm, 2))
+
+            // 3. Contravariant init() with interface bounds vs bare init().
+            let fooPos = gsSrc.IndexOf("let _ = cFooInit", StringComparison.Ordinal)
+            let arrPos = gsSrc.IndexOf("let _ = cArrInit", StringComparison.Ordinal)
+            let objPos = gsSrc.IndexOf("let _ = cObjInit", StringComparison.Ordinal)
+            Assert.Equal(0, LookupIdxCount(fooPos, ParamType(fooPos, "cFooInit"), 3))
+            Assert.Equal(0, LookupIdxCount(arrPos, ParamType(arrPos, "cArrInit"), 4))
+            let cObjInit = ParamType(objPos, "cObjInit")
+            Assert.Equal(1, LookupIdxCount(objPos, cObjInit, 3))
+            Assert.Equal(1, LookupIdxCount(objPos, cObjInit, 4))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

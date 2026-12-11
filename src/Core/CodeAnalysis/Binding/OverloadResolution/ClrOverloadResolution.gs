@@ -12078,8 +12078,33 @@ internal shared class ClrOverloadResolution {
     }
 
     private func OpenValueTypeMayBeUnmanaged(openValueType Type, visitedTypes HashSet[Type]? = nil) bool {
-        if openValueType.IsGenericParameter ||
-            openValueType.IsPointer ||
+        if openValueType.IsGenericParameter {
+            try {
+                if (
+                    openValueType.GenericParameterAttributes & GenericParameterAttributes.ReferenceTypeConstraint
+                ) != 0 {
+                    return false
+                }
+                for gpBound in openValueType.GetGenericParameterConstraints() {
+                    if !gpBound.IsInterface && !gpBound.IsGenericParameter && !ClrTypeUtilities.AreSame(
+                        gpBound,
+                        typeof(object)
+                    ) &&
+                        !ClrTypeUtilities.AreSame(gpBound, typeof(ValueType)) && !ClrTypeUtilities.AreSame(
+                        gpBound,
+                        typeof(Enum)
+                    ) {
+                        return false
+                    }
+                }
+            } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+                return true
+            }
+            return true
+        }
+        if openValueType.IsPointer ||
+            openValueType.IsFunctionPointer ||
+            openValueType.IsUnmanagedFunctionPointer ||
             openValueType.IsPrimitive ||
             openValueType.IsEnum {
             return true
@@ -12128,7 +12153,14 @@ internal shared class ClrOverloadResolution {
         }
     }
 
-    private func ClassChainHasPublicParameterlessConstructorUpTo(subDef Type, upperBoundDef Type) bool {
+    private func ClassChainHasConstructibleSupertype(
+        subDef Type,
+        upperBoundDef Type?,
+        requiredInterfaceDefs List[string]
+    ) bool {
+        if subDef.IsInterface {
+            return upperBoundDef == nil && requiredInterfaceDefs.Count == 0
+        }
         try {
             var cur Type? = subDef
             while cur != nil {
@@ -12138,9 +12170,33 @@ internal shared class ClrOverloadResolution {
                     cur
                 }
                 if OpenGenericDefinitionHasPublicParameterlessConstructor(curDef) {
-                    return true
+                    var allIfaces = true
+                    if requiredInterfaceDefs.Count > 0 {
+                        let curIfaces = ClrTypeUtilities.SafeGetInterfaces(curDef)
+                        for reqName in requiredInterfaceDefs {
+                            var found = false
+                            for iface in curIfaces {
+                                let iDef = if iface.IsGenericType && !iface.IsGenericTypeDefinition {
+                                    iface.GetGenericTypeDefinition()
+                                } else {
+                                    iface
+                                }
+                                if string.Equals(iDef.FullName, reqName, StringComparison.Ordinal) {
+                                    found = true
+                                    break
+                                }
+                            }
+                            if !found {
+                                allIfaces = false
+                                break
+                            }
+                        }
+                    }
+                    if allIfaces {
+                        return true
+                    }
                 }
-                if SameOpenDefinitionName(curDef, upperBoundDef) {
+                if upperBoundDef != nil && SameOpenDefinitionName(curDef, upperBoundDef) {
                     return false
                 }
                 cur = ClrTypeUtilities.SafeGetBaseType(cur)
@@ -12232,6 +12288,9 @@ internal shared class ClrOverloadResolution {
                     return false
                 }
                 if p.ClrInterfaceConstraint is {} clrIface {
+                    if allowSupertypeInstantiation && tp.HasDefaultConstructorConstraint {
+                        return false
+                    }
                     if !TryMatchNonArraySupertypeOfOpenArray(
                         UnwrapNullableAndPlatformForProjection(clrIface),
                         expectedOpenClr,
@@ -12246,6 +12305,11 @@ internal shared class ClrOverloadResolution {
                 }
                 let classBound = UnwrapNullableAndPlatformForProjection(p.ClassConstraint)
                 if classBound != nil && !(classBound is TypeParameterSymbol) {
+                    if allowSupertypeInstantiation &&
+                        tp.HasDefaultConstructorConstraint &&
+                        (classBound.ClrType is not{} cb || !ClrTypeUtilities.AreSame(cb, typeof(object))) {
+                        return false
+                    }
                     if !TryMatchNonArraySupertypeOfOpenArray(
                         classBound,
                         expectedOpenClr,
@@ -12290,6 +12354,8 @@ internal shared class ClrOverloadResolution {
         let nextVisited = visitedTypeParams ?? HashSet[TypeParameterSymbol](ReferenceEqualityComparer.Instance)
         nextVisited.Add(tp)
         try {
+            var requiredClassBound Type? = nil
+            var requiredInterfaceDefs List[string]? = nil
             for p in GSharp.Core.CodeAnalysis.Binding.Binder.EnumerateForwardedParameterChain(tp) {
                 if subDef.IsValueType && p.HasUnmanagedConstraint && !OpenValueTypeMayBeUnmanaged(expectedOpenClr) {
                     return false
@@ -12302,15 +12368,32 @@ internal shared class ClrOverloadResolution {
                 if p.InterfaceConstraint != nil {
                     return false
                 }
-                if p.ClrInterfaceConstraint is {} clrIface &&
-                    !MatchesProjectedSupertypeOfOpenGeneric(
-                    expectedOpenClr,
-                    expectedAnnotatedSym,
-                    clrIface,
-                    nextVisited,
-                    depth + 1
-                ) {
-                    return false
+                if p.ClrInterfaceConstraint is {} clrIface {
+                    if !MatchesProjectedSupertypeOfOpenGeneric(
+                        expectedOpenClr,
+                        expectedAnnotatedSym,
+                        clrIface,
+                        nextVisited,
+                        depth + 1
+                    ) {
+                        return false
+                    }
+                    if allowSupertypeInstantiation && tp.HasDefaultConstructorConstraint {
+                        let unwrappedIface = UnwrapNullableAndPlatformForProjection(clrIface)
+                        let ifaceFullName = if TryExtractGenericTargetInfo(
+                            unwrappedIface,
+                            out var genericIfaceName,
+                            out var _
+                        ) {
+                            genericIfaceName
+                        } else {
+                            unwrappedIface?.ClrType?.FullName
+                        }
+                        if ifaceFullName != nil {
+                            requiredInterfaceDefs ??= List[string]()
+                            requiredInterfaceDefs.Add(ifaceFullName)
+                        }
+                    }
                 }
                 let classBound = UnwrapNullableAndPlatformForProjection(p.ClassConstraint)
                 if classBound != nil && !(classBound is TypeParameterSymbol) {
@@ -12323,14 +12406,23 @@ internal shared class ClrOverloadResolution {
                     ) {
                         return false
                     }
-                    if allowSupertypeInstantiation && tp.HasDefaultConstructorConstraint {
+                    if allowSupertypeInstantiation && tp.HasDefaultConstructorConstraint && requiredClassBound == nil {
                         let classBoundTarget = TryGetGenericOpenDefinition(classBound) ?? classBound.ClrType
-                        if classBoundTarget != nil && !ClrTypeUtilities.AreSame(classBoundTarget, typeof(object)) &&
-                            !ClassChainHasPublicParameterlessConstructorUpTo(subDef, classBoundTarget) {
-                            return false
+                        if classBoundTarget != nil && !ClrTypeUtilities.AreSame(classBoundTarget, typeof(object)) {
+                            requiredClassBound = classBoundTarget
                         }
                     }
                 }
+            }
+            if allowSupertypeInstantiation &&
+                tp.HasDefaultConstructorConstraint &&
+                (requiredClassBound != nil || (requiredInterfaceDefs != nil && requiredInterfaceDefs.Count > 0)) &&
+                !ClassChainHasConstructibleSupertype(
+                subDef,
+                requiredClassBound,
+                requiredInterfaceDefs ?? List[string]()
+            ) {
+                return false
             }
             return true
         } finally {
