@@ -2376,6 +2376,35 @@ internal partial class ExpressionBinder {
                             continue
                         }
                     }
+                    // C# §12.6.3: without explicit method type arguments, an own method type parameter
+                    // not mentioned in any supplied parameter cannot be inferred by any phase.
+                    if !hasExplicitTypeArgs && impl.IsGenericMethodDefinition {
+                        let ownCheckParams = impl.GetGenericArguments()
+                        var hasUninferableOwnTypeParam = false
+                        for var i = groupingArity; i < implArity; i++ {
+                            if symTypeArgsArray[i] != nil {
+                                continue
+                            }
+                            let tp = ownCheckParams[i]
+                            var mentionedInSupplied = false
+                            for var si = 0; si < mappedSourceSlots.Length; si++ {
+                                if ClrOverloadResolution.MentionsGenericParameter(
+                                    parameters[mappedSourceSlots[si]].ParameterType,
+                                    tp
+                                ) {
+                                    mentionedInSupplied = true
+                                    break
+                                }
+                            }
+                            if !mentionedInSupplied {
+                                hasUninferableOwnTypeParam = true
+                                break
+                            }
+                        }
+                        if hasUninferableOwnTypeParam {
+                            continue
+                        }
+                    }
                     // Validate constraints on all resolved type parameters while leaving unresolved slots open.
                     if impl.IsGenericMethodDefinition {
                         let implTypeParams = impl.GetGenericArguments()
