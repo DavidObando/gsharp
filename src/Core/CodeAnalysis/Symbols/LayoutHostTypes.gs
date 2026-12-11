@@ -165,18 +165,11 @@ internal shared class LayoutHostTypes {
         }
         if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
             let underlyingHost = TryResolveHostType(nullableUnderlying)
-            if underlyingHost != nil &&
-                underlyingHost.IsValueType &&
-                !underlyingHost.IsByRefLike &&
-                underlyingHost != typeof(Void) &&
-                !(underlyingHost.IsGenericType && underlyingHost.GetGenericTypeDefinition() == typeof(Nullable[_])) {
-                try {
-                    return typeof(Nullable[_]).MakeGenericType(underlyingHost)
-                } catch (ArgumentException) {
-                    return nil
-                }
+            return if underlyingHost != nil {
+                TryMakeHostNullableType(underlyingHost)
+            } else {
+                nil
             }
-            return nil
         }
         if TryGetBuiltInHostType(type, out var builtIn) {
             return builtIn
@@ -285,21 +278,11 @@ internal shared class LayoutHostTypes {
             if exactUnderlying == nil {
                 return nil
             }
-            if exactUnderlying.IsValueType {
-                if exactUnderlying.IsByRefLike ||
-                    exactUnderlying == typeof(Void) ||
-                    (
-                    exactUnderlying.IsGenericType && exactUnderlying.GetGenericTypeDefinition() == typeof(Nullable[_])
-                ) {
-                    return nil
-                }
-                try {
-                    return typeof(Nullable[_]).MakeGenericType(exactUnderlying)
-                } catch (ArgumentException) {
-                    return nil
-                }
+            return if exactUnderlying.IsValueType {
+                TryMakeHostNullableType(exactUnderlying)
+            } else {
+                exactUnderlying
             }
-            return exactUnderlying
         }
         if TryGetBuiltInHostType(type, out var builtIn) {
             return builtIn
@@ -471,6 +454,26 @@ internal shared class LayoutHostTypes {
             TryGetHostType(aqn)
         } else {
             nil
+        }
+    }
+
+    private func TryMakeHostNullableType(underlyingHost Type) Type? {
+        if !underlyingHost.IsValueType || underlyingHost.IsByRefLike || ClrTypeUtilities.AreSame(
+            underlyingHost,
+            typeof(Void)
+        ) ||
+            (
+            underlyingHost.IsGenericType && ClrTypeUtilities.AreSame(
+                underlyingHost.GetGenericTypeDefinition(),
+                typeof(Nullable[_])
+            )
+        ) {
+            return nil
+        }
+        try {
+            return typeof(Nullable[_]).MakeGenericType(underlyingHost)
+        } catch (ArgumentException) {
+            return nil
         }
     }
 
