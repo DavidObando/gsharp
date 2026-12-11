@@ -20,4 +20,7 @@ internal class ConstructedMetadataTypeSymbol : TypeSymbol {
 
     /// Gets the type arguments, in order.
     internal prop TypeArguments ImmutableArray[TypeSymbol]
+
+    /// Reads the value-type kind from the generic definition.
+    override prop IsValueType bool -> Definition.Kinds.IsValueType
 }
