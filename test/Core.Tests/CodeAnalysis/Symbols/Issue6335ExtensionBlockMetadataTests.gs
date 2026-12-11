@@ -2678,6 +2678,89 @@ func ProbeObjInit[V init()](cObjInit ConsTp51[V]) {
         }
     }
 
+    /// Issue #6388 R52:
+    /// 1. Contravariant `init()` with generic interface constraints validates constructed & annotated interface arguments against the SAME constructible ancestor (`Base52 : IFoo52<int>` + abstract `Derived52<U> : Base52, IFoo52<string>`: `V IFoo52[string] init()` rejected, `V IFoo52[int] init()` accepted).
+    /// 2. `OpenValueTypeMayBeUnmanaged` follows forwarded CLR generic-parameter bounds (`Holder52<U, W> where U : W where W : Exception` rejected for `V unmanaged`).
+    @Fact
+    func Issue6388_R52_LookupMembers_ConstructibleAncestorInterfaceArgsAndForwardedUnmanagedParam() {
+        let dir = CreateWorkDir("issue6388-r52-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+namespace ExtR52Meta
+{
+    public interface IBox52<X> { }
+    public interface IConsumer52<in X> { }
+    public interface IFoo52<X> { }
+    public class Base52 : IFoo52<int> { }
+    public abstract class Derived52<U> : Base52, IFoo52<string> { }
+    public struct Holder52<U, W> where U : W where W : Exception
+    {
+        public U Value;
+    }
+    public static class Ext52
+    {
+        extension<T, U>(T self) where T : IConsumer52<Derived52<U>>
+        {
+            public int this[U a] => 1;
+        }
+        extension<T, U, W>(T self) where T : IBox52<Holder52<U, W>> where U : W where W : Exception
+        {
+            public int this[U a, W b] => 2;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR52Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSrc = `package main
+import System
+import ExtR52Meta
+
+class BoxTp52[A] : IBox52[A] { }
+class ConsTp52[A] : IConsumer52[A] { }
+
+func ProbeFooStrInit[V IFoo52[string] init()](cStr ConsTp52[V]) {
+    let _ = cStr
+}
+
+func ProbeFooIntInit[V IFoo52[int32] init()](cInt ConsTp52[V]) {
+    let _ = cInt
+}
+
+func ProbeUnm[V unmanaged](bUnm BoxTp52[V]) {
+    let _ = bUnm
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta52.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let LookupIdxCount = func (pos int32, recv TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(pos, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ParamType = func (pos int32, paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(pos, paramName))).Type
+            }
+
+            // 1. Constructible ancestor Base52 implements IFoo52<int>, not IFoo52<string> (1-arg).
+            let strPos = gsSrc.IndexOf("let _ = cStr", StringComparison.Ordinal)
+            let intPos = gsSrc.IndexOf("let _ = cInt", StringComparison.Ordinal)
+            Assert.Equal(0, LookupIdxCount(strPos, ParamType(strPos, "cStr"), 1))
+            Assert.Equal(1, LookupIdxCount(intPos, ParamType(intPos, "cInt"), 1))
+
+            // 2. Forwarded U : W : Exception field rejects V unmanaged (2-arg).
+            let unmPos = gsSrc.IndexOf("let _ = bUnm", StringComparison.Ordinal)
+            Assert.Equal(0, LookupIdxCount(unmPos, ParamType(unmPos, "bUnm"), 2))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))
