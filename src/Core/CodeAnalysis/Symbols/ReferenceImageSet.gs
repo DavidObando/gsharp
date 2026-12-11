@@ -68,10 +68,23 @@ internal class ReferenceImageSet {
     ]()
     private let extensionBlockMembers ConcurrentDictionary[MetadataTypeSymbol, MetadataExtensionBlockMembers] =
     ConcurrentDictionary[MetadataTypeSymbol, MetadataExtensionBlockMembers](ReferenceEqualityComparer.Instance)
+    private var extensionHolders MetadataExtensionHolderIndex?
 
     /// Returns cached handle-backed C# 14/15 extension-block members for [`holder`](paramref) (ADR-0209, #6335).
     internal func GetExtensionBlockMembers(holder MetadataTypeSymbol) MetadataExtensionBlockMembers ->
     extensionBlockMembers.GetOrAdd(holder, ImportedExtensionBlockMetadata.Read)
+
+    /// Gets the lazily published whole-set extension-holder index in reference-set table order (ADR-0209 Q26).
+    internal prop ExtensionHolders MetadataExtensionHolderIndex {
+        get {
+            let existing = Volatile.Read(&extensionHolders)
+            if existing != nil {
+                return existing
+            }
+            let created = MetadataExtensionHolderIndex.Build(this)
+            return Interlocked.CompareExchange(&extensionHolders, created, nil) ?? created
+        }
+    }
 
     /// Creates a set. The searched images must come before the others.
     /// @param images The images in reference order.

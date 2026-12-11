@@ -298,23 +298,31 @@ internal class MetadataExtensionBlockMembers {
         instanceProperties ImmutableArray[MetadataExtensionProperty],
         staticProperties ImmutableArray[MetadataExtensionProperty],
         instanceIndexers ImmutableArray[MetadataExtensionIndexer],
-        staticMethods ImmutableArray[MetadataStaticExtensionMethod]
+        staticMethods ImmutableArray[MetadataStaticExtensionMethod],
+        extraInstanceMethods ImmutableArray[MetadataMethodSymbol] = default(ImmutableArray[MetadataMethodSymbol])
     ) {
         InstanceProperties = instanceProperties
         StaticProperties = staticProperties
         InstanceIndexers = instanceIndexers
         StaticMethods = staticMethods
+        ExtraInstanceMethods = if extraInstanceMethods.IsDefault {
+            ImmutableArray[MetadataMethodSymbol].Empty
+        } else {
+            extraInstanceMethods
+        }
     }
 
     internal prop InstanceProperties ImmutableArray[MetadataExtensionProperty]
     internal prop StaticProperties ImmutableArray[MetadataExtensionProperty]
     internal prop InstanceIndexers ImmutableArray[MetadataExtensionIndexer]
     internal prop StaticMethods ImmutableArray[MetadataStaticExtensionMethod]
+    internal prop ExtraInstanceMethods ImmutableArray[MetadataMethodSymbol]
 
     internal prop IsEmpty bool -> InstanceProperties.IsEmpty &&
         StaticProperties.IsEmpty &&
         InstanceIndexers.IsEmpty &&
-        StaticMethods.IsEmpty
+        StaticMethods.IsEmpty &&
+        ExtraInstanceMethods.IsEmpty
 
     shared {
         internal let Empty MetadataExtensionBlockMembers = MetadataExtensionBlockMembers(
@@ -640,6 +648,8 @@ internal shared class ImportedExtensionBlockMetadata {
         let staticProps = ImmutableArray.CreateBuilder[MetadataExtensionProperty]()
         let instanceIndexers = ImmutableArray.CreateBuilder[MetadataExtensionIndexer]()
         let staticExtensionMethods = ImmutableArray.CreateBuilder[MetadataStaticExtensionMethod]()
+        let extraInstanceMethods = ImmutableArray.CreateBuilder[MetadataMethodSymbol]()
+        let seenExtraHandles = HashSet[MethodDefinitionHandle]()
         for grouping in groupingTypes {
             let markerMethods = ReadMetadataMarkerMethods(grouping)
             if markerMethods.Count == 0 {
@@ -758,20 +768,22 @@ internal shared class ImportedExtensionBlockMetadata {
                     continue
                 }
                 let isStatic = (method.Flags & MethodAttributes.Static) != 0
-                if !isStatic {
-                    continue
-                }
                 let impl = FindMetadataLoweredImplementation(
                     staticMethods,
                     groupingArity,
                     markerMethod,
                     method,
-                    isStatic: true
+                    isStatic: isStatic
                 )
-                if impl != nil {
+                if impl == nil {
+                    continue
+                }
+                if isStatic {
                     staticExtensionMethods.Add(
                         MetadataStaticExtensionMethod(method.Name, holder, grouping, method, markerMethod, impl)
                     )
+                } else if !impl.IsExtension && seenExtraHandles.Add(impl.Handle) {
+                    extraInstanceMethods.Add(impl)
                 }
             }
         }
@@ -779,7 +791,8 @@ internal shared class ImportedExtensionBlockMetadata {
             instanceProps.ToImmutable(),
             staticProps.ToImmutable(),
             instanceIndexers.ToImmutable(),
-            staticExtensionMethods.ToImmutable()
+            staticExtensionMethods.ToImmutable(),
+            extraInstanceMethods.ToImmutable()
         )
     }
 

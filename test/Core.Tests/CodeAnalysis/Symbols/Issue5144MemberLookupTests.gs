@@ -1,0 +1,484 @@
+// <copyright file="Issue5144MemberLookupTests.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.Tests.CodeAnalysis.Symbols
+
+import GSharp.Core.CodeAnalysis.Symbols
+import System
+import System.Collections.Immutable
+import System.Linq
+import System.Reflection
+import Xunit
+
+/// ADR-0209 PR 3a (#5144): handle-backed member-lookup foundations (Q6 name index, Q12 InternalsVisibleTo and
+/// accessibility, Q22 delegate Invoke query, Q26 whole-assembly extension-holder index).
+open class Issue5144MemberLookupTests {
+    @Fact
+    func Q6_MemberIndex_PreservesTableOrderAndClassifiesConstructorsOperatorsIndexers() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "namespace N5144Q6 {",
+                    "    public class Widget {",
+                    "        static Widget() { }",
+                    "        public Widget(int count) { Value = count; }",
+                    "        public Widget(string label) { Label = label; }",
+                    "        public int Value;",
+                    "        public string Label;",
+                    "        public int Compute(int x) { return x; }",
+                    "        public string Compute(string s) { return s; }",
+                    "        public int Compute(int x, int y) { return x + y; }",
+                    "        public string Title { get; set; }",
+                    "        public int this[int index] { get { return index; } }",
+                    "        public string this[string key] { get { return key; } }",
+                    "        public event EventHandler Changed;",
+                    "        public static Widget operator +(Widget a, Widget b) { return a; }",
+                    "        public static bool operator ==(Widget a, Widget b) { return object.ReferenceEquals(a, b); }",
+                    "        public static bool operator !=(Widget a, Widget b) { return !object.ReferenceEquals(a, b); }",
+                    "        public override bool Equals(object o) { return base.Equals(o); }",
+                    "        public override int GetHashCode() { return base.GetHashCode(); }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "MemberIndex5144Q6"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("MemberIndex5144Q6")!!
+        module.TryGetDefinition("N5144Q6.Widget", out var handle)
+        let widget = module.GetTypeSymbol(handle)
+
+        // Repeated reads return the same published index instance.
+        Assert.Same(widget.MemberIndex, widget.MemberIndex)
+
+        // Constructors and static constructors preserve table order.
+        Assert.Equal(2, widget.Constructors.Length)
+        Assert.Equal(
+            []string{"System.Int32", "System.String"},
+            widget
+                .Constructors
+                .Select((c MetadataMethodSymbol) -> MetadataTypeKeys.Of(c.Signature.Parameters[0].Type))
+                .ToArray()
+        )
+        Assert.Equal(1, widget.StaticConstructors.Length)
+        Assert.Equal(".cctor", widget.StaticConstructors[0].Name)
+
+        // Overloaded methods keep exact table order.
+        let computes = widget.GetMethods("Compute")
+        Assert.Equal(3, computes.Length)
+        Assert.Equal(
+            []int32{1, 1, 2},
+            computes.Select((m MetadataMethodSymbol) -> m.Signature.Parameters.Length).ToArray()
+        )
+        Assert.Equal("System.Int32", MetadataTypeKeys.Of(computes[0].Signature.Parameters[0].Type))
+        Assert.Equal("System.String", MetadataTypeKeys.Of(computes[1].Signature.Parameters[0].Type))
+
+        // Indexers and operators are classified without eager signature decode.
+        Assert.Equal(2, widget.Indexers.Length)
+        Assert.Equal(
+            []string{"System.Int32", "System.String"},
+            widget
+                .Indexers
+                .Select((p MetadataPropertySymbol) -> MetadataTypeKeys.Of(p.Signature.Parameters[0].Type))
+                .ToArray()
+        )
+        Assert.Equal(
+            []string{"op_Addition", "op_Equality", "op_Inequality"},
+            widget.Operators.Select((m MetadataMethodSymbol) -> m.Name).ToArray()
+        )
+
+        // Kind-specific lookups and combined GetMembers preserve deterministic kind-then-table order.
+        Assert.Equal(1, widget.GetFields("Value").Length)
+        Assert.Equal(1, widget.GetProperties("Title").Length)
+        Assert.Equal(1, widget.GetEvents("Changed").Length)
+        let changedMembers = widget.GetMembers("Changed")
+        Assert.Equal(2, changedMembers.Length)
+        Assert.Equal(SymbolKind.Field, changedMembers[0].Kind)
+        Assert.Equal(SymbolKind.Event, changedMembers[1].Kind)
+
+        Assert.True(widget.HasMemberNamed("Compute"))
+        Assert.True(widget.HasMemberNamed("Title"))
+        Assert.True(widget.HasMemberNamed("Changed"))
+        Assert.False(widget.HasMemberNamed("NoSuchMember"))
+        Assert.Empty(widget.GetMethods("NoSuchMember"))
+        Assert.Empty(widget.GetMembers("NoSuchMember"))
+
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
+    func Q12_InternalsVisibleTo_AndAccessibilityMatrix_MatchReflection() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.Runtime.CompilerServices;",
+                    "[assembly: InternalsVisibleTo(\"FriendPlain5144\")]",
+                    "[assembly: InternalsVisibleTo(\"FriendSigned5144, PublicKey=00000000000000000400000000000000\")]",
+                    "namespace N5144Q12 {",
+                    "    public class PublicOuter {",
+                    "        public class NestedPub { }",
+                    "        internal class NestedInt { public class DeepPub { } }",
+                    "        protected class NestedProt { }",
+                    "        protected internal class NestedProtInt { }",
+                    "        private protected class NestedPrivProt { }",
+                    "        private class NestedPriv { }",
+                    "        public int PubField;",
+                    "        internal int IntField;",
+                    "        protected int ProtField;",
+                    "        protected internal int ProtIntField;",
+                    "        private protected int PrivProtField;",
+                    "        private int PrivField;",
+                    "        public void PubMethod() { }",
+                    "        internal void IntMethod() { }",
+                    "        protected void ProtMethod() { }",
+                    "        protected internal void ProtIntMethod() { }",
+                    "        private protected void PrivProtMethod() { }",
+                    "        private void PrivMethod() { }",
+                    "        public int PubGetIntSet { get; internal set; }",
+                    "        public int PubGetProtSet { get; protected set; }",
+                    "        internal int IntGetPrivSet { get; private set; }",
+                    "        public event EventHandler PubEvent;",
+                    "        internal event EventHandler IntEvent;",
+                    "        protected event EventHandler ProtEvent;",
+                    "        private event EventHandler PrivEvent;",
+                    "    }",
+                    "    internal class InternalOuter {",
+                    "        public class InnerPub { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Access5144Q12"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("Access5144Q12")!!
+
+        // InternalsVisibleTo matching: plain name, PublicKey-stripped name, self, and rejections.
+        Assert.True(MetadataAccessibility.GrantsInternalAccessTo(module, "FriendPlain5144"))
+        Assert.True(MetadataAccessibility.GrantsInternalAccessTo(module, "FriendSigned5144"))
+        Assert.True(MetadataAccessibility.GrantsInternalAccessTo(module, "FriendSigned5144, PublicKey=00240000"))
+        Assert.True(MetadataAccessibility.GrantsInternalAccessTo(module, "Access5144Q12"))
+        Assert.False(MetadataAccessibility.GrantsInternalAccessTo(module, nil))
+        Assert.False(MetadataAccessibility.GrantsInternalAccessTo(module, ""))
+        Assert.False(MetadataAccessibility.GrantsInternalAccessTo(module, "   "))
+        Assert.False(MetadataAccessibility.GrantsInternalAccessTo(module, "Stranger5144"))
+        Assert.False(MetadataAccessibility.GrantsInternalAccessTo(module, "friendplain5144"))
+
+        // Type accessibility across top-level and nested chains.
+        let publicOuter = TypeOf(module, "N5144Q12.PublicOuter")
+        let internalOuter = TypeOf(module, "N5144Q12.InternalOuter")
+        let innerPub = TypeOf(module, "N5144Q12.InternalOuter+InnerPub")
+        let nestedPub = TypeOf(module, "N5144Q12.PublicOuter+NestedPub")
+        let nestedInt = TypeOf(module, "N5144Q12.PublicOuter+NestedInt")
+        let deepPub = TypeOf(module, "N5144Q12.PublicOuter+NestedInt+DeepPub")
+        let nestedProt = TypeOf(module, "N5144Q12.PublicOuter+NestedProt")
+        let nestedProtInt = TypeOf(module, "N5144Q12.PublicOuter+NestedProtInt")
+        let nestedPrivProt = TypeOf(module, "N5144Q12.PublicOuter+NestedPrivProt")
+        let nestedPriv = TypeOf(module, "N5144Q12.PublicOuter+NestedPriv")
+
+        Assert.True(MetadataAccessibility.IsTypeAccessibleTo(publicOuter, "Stranger5144"))
+        Assert.False(MetadataAccessibility.IsTypeAccessibleTo(internalOuter, "Stranger5144"))
+        Assert.True(MetadataAccessibility.IsTypeAccessibleTo(internalOuter, "FriendPlain5144"))
+        Assert.False(MetadataAccessibility.IsTypeAccessibleTo(innerPub, "Stranger5144"))
+        Assert.True(MetadataAccessibility.IsTypeAccessibleTo(innerPub, "FriendSigned5144"))
+
+        Assert.True(MetadataAccessibility.IsTypeAccessibleTo(nestedPub, "Stranger5144"))
+        Assert.False(MetadataAccessibility.IsTypeAccessibleTo(nestedInt, "Stranger5144"))
+        Assert.True(MetadataAccessibility.IsTypeAccessibleTo(nestedInt, "FriendPlain5144"))
+        Assert.False(MetadataAccessibility.IsTypeAccessibleTo(deepPub, "Stranger5144"))
+        Assert.True(MetadataAccessibility.IsTypeAccessibleTo(deepPub, "FriendPlain5144"))
+
+        Assert.False(MetadataAccessibility.IsTypeAccessibleTo(nestedProt, "Stranger5144", hasFamilyAccess: false))
+        Assert.True(MetadataAccessibility.IsTypeAccessibleTo(nestedProt, "Stranger5144", hasFamilyAccess: true))
+        Assert.False(MetadataAccessibility.IsTypeAccessibleTo(nestedProtInt, "Stranger5144", hasFamilyAccess: false))
+        Assert.True(MetadataAccessibility.IsTypeAccessibleTo(nestedProtInt, "Stranger5144", hasFamilyAccess: true))
+        Assert.True(MetadataAccessibility.IsTypeAccessibleTo(nestedProtInt, "FriendPlain5144", hasFamilyAccess: false))
+        Assert.False(MetadataAccessibility.IsTypeAccessibleTo(nestedPrivProt, "Stranger5144", hasFamilyAccess: true))
+        Assert.False(
+            MetadataAccessibility.IsTypeAccessibleTo(nestedPrivProt, "FriendPlain5144", hasFamilyAccess: false)
+        )
+        Assert.True(MetadataAccessibility.IsTypeAccessibleTo(nestedPrivProt, "FriendPlain5144", hasFamilyAccess: true))
+        Assert.False(MetadataAccessibility.IsTypeAccessibleTo(nestedPriv, "FriendPlain5144", hasFamilyAccess: true))
+
+        // Method accessibility matrix matching ClrMemberVisibility.
+        AssertMethodMatrix(publicOuter, "PubMethod", true, true, true, true)
+        AssertMethodMatrix(publicOuter, "IntMethod", false, false, true, true)
+        AssertMethodMatrix(publicOuter, "ProtMethod", false, true, false, true)
+        AssertMethodMatrix(publicOuter, "ProtIntMethod", false, true, true, true)
+        AssertMethodMatrix(publicOuter, "PrivProtMethod", false, false, false, false)
+        AssertMethodMatrix(publicOuter, "PrivMethod", false, false, false, false)
+
+        // Field accessibility matrix matching ClrMemberVisibility.
+        AssertFieldMatrix(publicOuter, "PubField", true, true, true, true)
+        AssertFieldMatrix(publicOuter, "IntField", false, false, true, true)
+        AssertFieldMatrix(publicOuter, "ProtField", false, true, false, true)
+        AssertFieldMatrix(publicOuter, "ProtIntField", false, true, true, true)
+        AssertFieldMatrix(publicOuter, "PrivProtField", false, false, false, false)
+        AssertFieldMatrix(publicOuter, "PrivField", false, false, false, false)
+
+        // Property and event accessor visibility.
+        let pubGetIntSet = publicOuter.GetProperties("PubGetIntSet")[0]
+        Assert.NotNull(MetadataAccessibility.GetVisibleGetter(pubGetIntSet, false))
+        Assert.Null(MetadataAccessibility.GetVisibleSetter(pubGetIntSet, false))
+        Assert.NotNull(MetadataAccessibility.GetVisibleSetter(pubGetIntSet, true))
+
+        let pubGetProtSet = publicOuter.GetProperties("PubGetProtSet")[0]
+        Assert.Null(MetadataAccessibility.GetVisibleSetter(pubGetProtSet, false))
+        Assert.NotNull(MetadataAccessibility.GetDerivedVisibleSetter(pubGetProtSet, false))
+
+        let intGetPrivSet = publicOuter.GetProperties("IntGetPrivSet")[0]
+        Assert.False(MetadataAccessibility.IsVisible(intGetPrivSet, false))
+        Assert.True(MetadataAccessibility.IsVisible(intGetPrivSet, true))
+
+        Assert.True(MetadataAccessibility.IsVisible(publicOuter.GetEvents("PubEvent")[0], false))
+        Assert.False(MetadataAccessibility.IsVisible(publicOuter.GetEvents("IntEvent")[0], false))
+        Assert.True(MetadataAccessibility.IsVisible(publicOuter.GetEvents("IntEvent")[0], true))
+        Assert.False(MetadataAccessibility.IsVisible(publicOuter.GetEvents("ProtEvent")[0], false))
+        Assert.True(MetadataAccessibility.IsVisibleFromDerived(publicOuter.GetEvents("ProtEvent")[0], false))
+        Assert.False(MetadataAccessibility.IsVisibleFromDerived(publicOuter.GetEvents("PrivEvent")[0], true))
+
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
+    func Q22_DelegateInvokeQuery_HandlesNonGenericGenericByRefAndRejections() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "namespace N5144Q22 {",
+                    "    public delegate int PlainDel(string label, ref int count, in double scale);",
+                    "    public delegate TOut MapDel<TIn, TOut>(TIn input, out bool ok);",
+                    "    public class FakeInvoker { public int Invoke(int x) { return x; } }",
+                    "    public interface IInvoker { void Invoke(); }",
+                    "}"
+                }
+            ),
+            assemblyName: "Delegates5144Q22"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("Delegates5144Q22")!!
+
+        // Non-generic delegate with ref and in parameters reduces by-ref slots to their pointee.
+        let plainDel = TypeOf(module, "N5144Q22.PlainDel")
+        let plainInvoke = MetadataMemberLookup.TryGetDelegateInvokeMethod(plainDel)
+        Assert.NotNull(plainInvoke)
+        Assert.Equal("Invoke", plainInvoke!!.Name)
+        Assert.True(MetadataMemberLookup.TryGetDelegateSignature(plainDel, out var plainParams, out var plainReturn))
+        Assert.Equal("System.Int32", MetadataTypeKeys.Of(plainReturn))
+        Assert.Equal(
+            []string{"System.String", "System.Int32", "System.Double"},
+            plainParams.Select((t TypeSymbol) -> MetadataTypeKeys.Of(t)).ToArray()
+        )
+
+        // Generic delegate exposes type-parameter slots and reduces out parameters to their pointee.
+        let mapDel = TypeOf(module, "N5144Q22.MapDel`2")
+        Assert.NotNull(MetadataMemberLookup.TryGetDelegateInvokeMethod(mapDel))
+        Assert.True(MetadataMemberLookup.TryGetDelegateSignature(mapDel, out var mapParams, out var mapReturn))
+        Assert.Equal("!1", MetadataTypeKeys.Of(mapReturn))
+        Assert.Equal(
+            []string{"!0", "System.Boolean"},
+            mapParams.Select((t TypeSymbol) -> MetadataTypeKeys.Of(t)).ToArray()
+        )
+
+        // Non-delegates that happen to define Invoke are rejected.
+        let fakeInvoker = TypeOf(module, "N5144Q22.FakeInvoker")
+        Assert.Null(MetadataMemberLookup.TryGetDelegateInvokeMethod(fakeInvoker))
+        Assert.False(MetadataMemberLookup.TryGetDelegateSignature(fakeInvoker, out _, out _))
+
+        let ifaceInvoker = TypeOf(module, "N5144Q22.IInvoker")
+        Assert.Null(MetadataMemberLookup.TryGetDelegateInvokeMethod(ifaceInvoker))
+        Assert.False(MetadataMemberLookup.TryGetDelegateSignature(ifaceInvoker, out _, out _))
+
+        // System.Delegate and System.MulticastDelegate themselves have no Invoke signature.
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        Assert.Null(MetadataMemberLookup.TryGetDelegateInvokeMethod(TypeOf(coreLib, "System.Delegate")))
+        Assert.Null(MetadataMemberLookup.TryGetDelegateInvokeMethod(TypeOf(coreLib, "System.MulticastDelegate")))
+
+        // Built-in generic delegates System.Action`1 and System.Func`2 resolve cleanly.
+        let func2 = TypeOf(coreLib, "System.Func`2")
+        Assert.True(MetadataMemberLookup.TryGetDelegateSignature(func2, out var funcParams, out var funcReturn))
+        Assert.Equal([]string{"!0"}, funcParams.Select((t TypeSymbol) -> MetadataTypeKeys.Of(t)).ToArray())
+        Assert.Equal("!1", MetadataTypeKeys.Of(funcReturn))
+
+        let action1 = TypeOf(coreLib, "System.Action`1")
+        Assert.True(MetadataMemberLookup.TryGetDelegateSignature(action1, out var actionParams, out var actionReturn))
+        Assert.Equal([]string{"!0"}, actionParams.Select((t TypeSymbol) -> MetadataTypeKeys.Of(t)).ToArray())
+        Assert.Equal("System.Void", MetadataTypeKeys.Of(actionReturn))
+
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
+    func Q26_ExtensionHolderIndex_ScansHoldersInTableOrderAndExcludesNonHolders() {
+        using let extFixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.Runtime.CompilerServices;",
+                    "[assembly: InternalsVisibleTo(\"ExtFriend5144\")]",
+                    "public static class GlobalExt { public static int GlobalOp(this int x) { return x; } }",
+                    "namespace ExtNsA {",
+                    "    public static class FirstExt {",
+                    "        public static int Double(this int x) { return x * 2; }",
+                    "        public static int Helper(int x) { return x; }",
+                    "        internal static int Secret(this int x) { return x + 1; }",
+                    "    }",
+                    "    public static class PlainStatic {",
+                    "        public static int NotAnExt(int x) { return x; }",
+                    "    }",
+                    "    public class InstanceClass { public int Value; }",
+                    "    internal static class InternalExt {",
+                    "        public static string Tag(this string s) { return s; }",
+                    "    }",
+                    "    public static class SecondExt {",
+                    "        public static int Double(this int x, int n) { return x * n; }",
+                    "        public static int Triple(this int x) { return x * 3; }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Extensions5144Q26A"
+        )
+        using let extFixtureB = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace ExtNsB {",
+                    "    public static class OtherNsExt {",
+                    "        public static bool IsEven(this int x) { return x % 2 == 0; }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "Extensions5144Q26B"
+        )
+        using let plainFixture = CSharpFixture(
+            "namespace PlainNs5144 { public static class NoExtensions { public static int Id(int x) { return x; } } }",
+            assemblyName: "NoExtensions5144Q26"
+        )
+        using let resolver = HandleResolver(
+            []string{extFixture.AssemblyPath, extFixtureB.AssemblyPath, plainFixture.AssemblyPath}
+        )
+        let set = resolver.ImageSet!!
+        let extModule = set.FindModule("Extensions5144Q26A")!!
+        let plainModule = set.FindModule("NoExtensions5144Q26")!!
+
+        Assert.True(extModule.HasExtensionAttribute)
+        Assert.False(plainModule.HasExtensionAttribute)
+
+        let index = set.ExtensionHolders
+        Assert.Same(index, set.ExtensionHolders)
+
+        // Exact metadata table order within ExtNsA; PlainStatic, InstanceClass, OtherNsExt, and GlobalExt excluded.
+        let nsAHolders = index.GetHolders("ExtNsA")
+        Assert.Equal(
+            []string{"ExtNsA.FirstExt", "ExtNsA.InternalExt", "ExtNsA.SecondExt"},
+            nsAHolders.Select((h MetadataTypeSymbol) -> h.FullName).ToArray()
+        )
+        Assert.Empty(index.GetHolders("PlainNs5144"))
+        Assert.Empty(index.GetHolders(""))
+
+        // Visibility filtering respects InternalsVisibleTo without mutating the set-wide index.
+        Assert.Equal(
+            []string{"ExtNsA.FirstExt", "ExtNsA.SecondExt"},
+            index.GetVisibleHolders("ExtNsA", "Stranger5144").Select((h MetadataTypeSymbol) -> h.FullName).ToArray()
+        )
+        Assert.Equal(
+            []string{"ExtNsA.FirstExt", "ExtNsA.InternalExt", "ExtNsA.SecondExt"},
+            index.GetVisibleHolders("ExtNsA", "ExtFriend5144").Select((h MetadataTypeSymbol) -> h.FullName).ToArray()
+        )
+
+        // Multi-namespace merge preserves reference-set table order even when namespaces are passed in reverse order.
+        Assert.Equal(
+            []string{"ExtNsA.FirstExt", "ExtNsA.SecondExt", "ExtNsB.OtherNsExt"},
+            index
+                .GetVisibleHolders([]string{"ExtNsB", "ExtNsA"}, nil)
+                .Select((h MetadataTypeSymbol) -> h.FullName)
+                .ToArray()
+        )
+
+        // Per-holder extension methods include only [Extension] static methods and respect method accessibility.
+        let firstExt = nsAHolders[0]
+        Assert.Equal(1, index.GetExtensionMethods(firstExt, "Double").Length)
+        Assert.Empty(index.GetExtensionMethods(firstExt, "Helper"))
+        Assert.Empty(index.GetVisibleExtensionMethods(firstExt, "Secret", "Stranger5144"))
+        Assert.Equal(1, index.GetVisibleExtensionMethods(firstExt, "Secret", "ExtFriend5144").Length)
+
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    private func AssertMethodMatrix(
+        owner MetadataTypeSymbol,
+        name string,
+        nonFriendGeneral bool,
+        nonFriendDerived bool,
+        friendGeneral bool,
+        friendDerived bool
+    ) {
+        let method = owner.GetMethods(name)[0]
+        Assert.Equal(
+            nonFriendGeneral,
+            MetadataAccessibility.IsMemberAccessibleTo(method.Flags, owner, "Stranger5144", isDerivedAccess: false)
+        )
+        Assert.Equal(
+            nonFriendDerived,
+            MetadataAccessibility.IsMemberAccessibleTo(method.Flags, owner, "Stranger5144", isDerivedAccess: true)
+        )
+        Assert.Equal(
+            friendGeneral,
+            MetadataAccessibility.IsMemberAccessibleTo(method.Flags, owner, "FriendPlain5144", isDerivedAccess: false)
+        )
+        Assert.Equal(
+            friendDerived,
+            MetadataAccessibility.IsMemberAccessibleTo(method.Flags, owner, "FriendPlain5144", isDerivedAccess: true)
+        )
+    }
+
+    private func AssertFieldMatrix(
+        owner MetadataTypeSymbol,
+        name string,
+        nonFriendGeneral bool,
+        nonFriendDerived bool,
+        friendGeneral bool,
+        friendDerived bool
+    ) {
+        let field = owner.GetFields(name)[0]
+        Assert.Equal(
+            nonFriendGeneral,
+            MetadataAccessibility.IsMemberAccessibleTo(field.Flags, owner, "Stranger5144", isDerivedAccess: false)
+        )
+        Assert.Equal(
+            nonFriendDerived,
+            MetadataAccessibility.IsMemberAccessibleTo(field.Flags, owner, "Stranger5144", isDerivedAccess: true)
+        )
+        Assert.Equal(
+            friendGeneral,
+            MetadataAccessibility.IsMemberAccessibleTo(field.Flags, owner, "FriendPlain5144", isDerivedAccess: false)
+        )
+        Assert.Equal(
+            friendDerived,
+            MetadataAccessibility.IsMemberAccessibleTo(field.Flags, owner, "FriendPlain5144", isDerivedAccess: true)
+        )
+    }
+
+    private func TypeOf(module MetadataModule, fullName string) MetadataTypeSymbol {
+        Assert.True(module.TryGetDefinition(fullName, out var handle), fullName)
+        return module.GetTypeSymbol(handle)
+    }
+
+    private func HandleResolver(paths[]string) ReferenceResolver {
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        return ReferenceResolver.WithReferences(paths)
+    }
+}

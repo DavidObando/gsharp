@@ -23,6 +23,8 @@ internal class MetadataModule {
     private let names Lazy[MetadataModuleNames]
     private let isCoreLibrary Lazy[bool]
     private let decoder Lazy[MetadataSignatureDecoder]
+    private var friendAssemblies ImmutableHashSet[string]?
+    private let hasExtensionAttribute Lazy[bool]
     // One slot for each TypeRef row. A race publishes one winner (ADR-0209 section 11).
     private let typeReferences[]ResolvedTypeReference?
     // One slot for each TypeDef row, indexed by row number.
@@ -67,6 +69,15 @@ internal class MetadataModule {
             () -> MetadataSignatureDecoder(this),
             LazyThreadSafetyMode.ExecutionAndPublication
         )
+        hasExtensionAttribute = Lazy[bool](
+            () -> MetadataAttributes.HasAttribute(
+                Reader,
+                EntityHandle.AssemblyDefinition,
+                MetadataAttributes.CompilerServicesNamespace,
+                MetadataAttributes.ExtensionName
+            ),
+            LazyThreadSafetyMode.ExecutionAndPublication
+        )
     }
 
     /// Gets the set that owns the module.
@@ -90,6 +101,34 @@ internal class MetadataModule {
 
     /// Gets the identity of the assembly.
     internal prop Identity AssemblyIdentity
+
+    /// Gets the normalized simple names granted internal access by `[assembly: InternalsVisibleToAttribute]` (ADR-0209 Q12).
+    internal prop FriendAssemblies ImmutableHashSet[string] {
+        get {
+            let existing = Volatile.Read(&friendAssemblies)
+            if existing != nil {
+                return existing
+            }
+            let created = MetadataAccessibility.ReadFriendAssemblies(Reader)
+            return Interlocked.CompareExchange(&friendAssemblies, created, nil) ?? created
+        }
+    }
+
+    /// Gets whether the assembly definition carries `[System.Runtime.CompilerServices.ExtensionAttribute]` (ADR-0209 Q26).
+    internal prop HasExtensionAttribute bool -> hasExtensionAttribute.Value
+
+    /// Tells whether this assembly grants internal access to [`consumerAssemblyName`](paramref) (ADR-0209 Q12).
+    internal func GrantsInternalAccessTo(consumerAssemblyName string?) bool {
+        let normalizedConsumer = MetadataAccessibility.NormalizeAssemblyName(consumerAssemblyName)
+        if string.IsNullOrEmpty(normalizedConsumer) {
+            return false
+        }
+        let ownerName = MetadataAccessibility.NormalizeAssemblyName(Identity.Name)
+        if string.Equals(ownerName, normalizedConsumer, StringComparison.Ordinal) {
+            return true
+        }
+        return FriendAssemblies.Contains(normalizedConsumer)
+    }
 
     /// Gets the full names of the types that the assembly defines, in table order, without `<Module>`.
     /// A nested type is spelled `Outer+Inner`, and a name is escaped as reflection escapes it.

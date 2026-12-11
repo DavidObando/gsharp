@@ -87,6 +87,7 @@ internal shared class MetadataAttributes {
     internal const DecimalConstantName string = "DecimalConstantAttribute"
     internal const DateTimeConstantName string = "DateTimeConstantAttribute"
     internal const DefaultParameterValueName string = "DefaultParameterValueAttribute"
+    internal const InternalsVisibleToName string = "InternalsVisibleToAttribute"
 
     /// Tells whether a custom attribute names a top-level attribute type by namespace and name.
     internal func IsAttribute(

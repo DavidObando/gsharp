@@ -61,6 +61,7 @@ internal class MetadataTypeSymbol : TypeSymbol {
     private let baseChain Lazy[MetadataBaseChain]
     private let typeParameters Lazy[MetadataGenericParameterSet]
     private let decodedBase Lazy[TypeSymbol?]
+    private var memberIndex MetadataMemberIndex?
 
     internal init(module MetadataModule, handle TypeDefinitionHandle) : base(
         module.Reader.GetString(module.Reader.GetTypeDefinition(handle).Name)
@@ -117,49 +118,59 @@ internal class MetadataTypeSymbol : TypeSymbol {
     /// the kind flags of the same type are still being computed.
     internal prop IsInterface bool -> (Attributes & TypeAttributes.ClassSemanticsMask) == TypeAttributes.Interface
 
-    /// Gets the methods and constructors the type declares, in table order.
-    internal prop Methods ImmutableArray[MetadataMethodSymbol] {
+    /// Gets the lazily published per-type member index in metadata table order (ADR-0209 Q6).
+    internal prop MemberIndex MetadataMemberIndex {
         get {
-            let builder = ImmutableArray.CreateBuilder[MetadataMethodSymbol]()
-            for handle in Module.Reader.GetTypeDefinition(Handle).GetMethods() {
-                builder.Add(Module.GetMethodSymbol(handle))
+            let existing = Volatile.Read(&memberIndex)
+            if existing != nil {
+                return existing
             }
-            return builder.ToImmutable()
+            let created = MetadataMemberIndex.Build(this)
+            return Interlocked.CompareExchange(&memberIndex, created, nil) ?? created
         }
     }
+
+    /// Gets the methods and constructors the type declares, in table order.
+    internal prop Methods ImmutableArray[MetadataMethodSymbol] -> MemberIndex.Methods
 
     /// Gets the fields the type declares, in table order.
-    internal prop Fields ImmutableArray[MetadataFieldSymbol] {
-        get {
-            let builder = ImmutableArray.CreateBuilder[MetadataFieldSymbol]()
-            for handle in Module.Reader.GetTypeDefinition(Handle).GetFields() {
-                builder.Add(Module.GetFieldSymbol(handle))
-            }
-            return builder.ToImmutable()
-        }
-    }
+    internal prop Fields ImmutableArray[MetadataFieldSymbol] -> MemberIndex.Fields
 
     /// Gets the properties the type declares, in table order.
-    internal prop Properties ImmutableArray[MetadataPropertySymbol] {
-        get {
-            let builder = ImmutableArray.CreateBuilder[MetadataPropertySymbol]()
-            for handle in Module.Reader.GetTypeDefinition(Handle).GetProperties() {
-                builder.Add(Module.GetPropertySymbol(this, handle))
-            }
-            return builder.ToImmutable()
-        }
-    }
+    internal prop Properties ImmutableArray[MetadataPropertySymbol] -> MemberIndex.Properties
 
     /// Gets the events the type declares, in table order.
-    internal prop Events ImmutableArray[MetadataEventSymbol] {
-        get {
-            let builder = ImmutableArray.CreateBuilder[MetadataEventSymbol]()
-            for handle in Module.Reader.GetTypeDefinition(Handle).GetEvents() {
-                builder.Add(Module.GetEventSymbol(this, handle))
-            }
-            return builder.ToImmutable()
-        }
-    }
+    internal prop Events ImmutableArray[MetadataEventSymbol] -> MemberIndex.Events
+
+    /// Gets declared instance constructors (`.ctor`) in table order (ADR-0209 Q6).
+    internal prop Constructors ImmutableArray[MetadataMethodSymbol] -> MemberIndex.Constructors
+
+    /// Gets declared static constructors (`.cctor`) in table order (ADR-0209 Q6).
+    internal prop StaticConstructors ImmutableArray[MetadataMethodSymbol] -> MemberIndex.StaticConstructors
+
+    /// Gets declared indexers in table order (ADR-0209 Q6).
+    internal prop Indexers ImmutableArray[MetadataPropertySymbol] -> MemberIndex.Indexers
+
+    /// Gets declared special-name operators (`op_*`) in table order (ADR-0209 Q6).
+    internal prop Operators ImmutableArray[MetadataMethodSymbol] -> MemberIndex.Operators
+
+    /// Gets declared methods named [`name`](paramref) in table order (ADR-0209 Q6).
+    internal func GetMethods(name string) ImmutableArray[MetadataMethodSymbol] -> MemberIndex.GetMethods(name)
+
+    /// Gets declared properties named [`name`](paramref) in table order (ADR-0209 Q6).
+    internal func GetProperties(name string) ImmutableArray[MetadataPropertySymbol] -> MemberIndex.GetProperties(name)
+
+    /// Gets declared fields named [`name`](paramref) in table order (ADR-0209 Q6).
+    internal func GetFields(name string) ImmutableArray[MetadataFieldSymbol] -> MemberIndex.GetFields(name)
+
+    /// Gets declared events named [`name`](paramref) in table order (ADR-0209 Q6).
+    internal func GetEvents(name string) ImmutableArray[MetadataEventSymbol] -> MemberIndex.GetEvents(name)
+
+    /// Gets all declared members named [`name`](paramref) in deterministic kind-then-table order (ADR-0209 Q6).
+    internal func GetMembers(name string) ImmutableArray[Symbol] -> MemberIndex.GetMembers(name)
+
+    /// Tells whether the type declares any member named [`name`](paramref) (ADR-0209 Q6).
+    internal func HasMemberNamed(name string) bool -> MemberIndex.HasMemberNamed(name)
 
     /// Gets the kind flags.
     internal prop Kinds MetadataTypeKinds -> kinds.Value
