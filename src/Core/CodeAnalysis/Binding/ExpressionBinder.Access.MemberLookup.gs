@@ -5048,7 +5048,10 @@ internal partial class ExpressionBinder {
                     paramsArg.Syntax is DefaultExpressionSyntax{TypeClause: nil}
             ) ||
                 paramsArg is BoundLiteralExpression{Value: nil}
-            let hasNormalFormConversion = isBareDefaultOrNil || Conversion.Classify(paramsArg.Type, paramsParamType)
+            let hasNormalFormConversion = (isBareDefaultOrNil && paramsParamType.AdmitsNil) || Conversion.Classify(
+                paramsArg.Type,
+                paramsParamType
+            )
                 .IsImplicit ||
                 ConversionClassifier.HasUserDefinedImplicitConversionForTypes(paramsArg.Type, paramsParamType)
             let needsPacking = paramsElemType != TypeSymbol.Error &&
@@ -7257,6 +7260,10 @@ internal partial class ExpressionBinder {
             return BoundVariableExpression(nil, copyLocal)
         }
         if receiver.Type is TypeParameterSymbol tp && !tp.HasValueTypeConstraint && IsLvalue(receiver) {
+            if receiver is BoundVariableExpression ||
+                (receiver is BoundDereferenceExpression{Operand: BoundVariableExpression}) {
+                return CaptureSavedStorageReceiver(receiver, statements)
+            }
             let refAddr = BoundAddressOfExpression(receiver.Syntax, receiver, unmanaged: false, isReadOnly: false)
             let refLocalName = "<idxRecvRef${Interlocked.Increment(&binderCtx.SyntheticLocalCounter)}>"
             let refLocal = LocalVariableSymbol(refLocalName, isReadOnly: true, refAddr.Type)
@@ -7620,7 +7627,7 @@ internal partial class ExpressionBinder {
         let len = indexer.Parameters.Length
         let usesExpandedParams = len > 1 && indexer.Parameters[len - 1].IsVariadic
         return if usesExpandedParams {
-            100000 + len
+            int32.MaxValue - len
         } else {
             len
         }
@@ -7631,7 +7638,7 @@ internal partial class ExpressionBinder {
         let len = indexParams.Length
         let usesExpandedParams = len > 1 && ClrOverloadResolution.IsParamsArrayParameter(indexParams[len - 1])
         return if usesExpandedParams {
-            100000 + len
+            int32.MaxValue - len
         } else {
             len
         }
@@ -7918,7 +7925,7 @@ internal partial class ExpressionBinder {
                 survivingClrs.Add(c)
             }
         }
-        // Prefer non-expanded over expanded `params`, and fewer omitted defaults (`1 < 2 < 3`) (#6388).
+        // Prefer non-expanded over expanded `params`, fewer omitted defaults in normal form, and more parameters in expanded form (#6388).
         var bestArityRank = int32.MaxValue
         for u in remainingUsers {
             let rank = SingleArgUserIndexerArityRank(u.Indexer)

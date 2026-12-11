@@ -2289,12 +2289,29 @@ internal partial class OverloadResolver {
         Debug.Assert(survivors.Count > 0, "pairwise domination must leave at least one survivor")
         var pool = survivors
         // Phase 2b: prefer non-expanded (normal-form) candidates over expanded
-        // variadic/`params` candidates before comparing omitted optional defaults,
-        // matching C# §12.6.4.3 and concrete CLR overload resolution (#6388).
+        // variadic/`params` candidates only when their per-argument conversions
+        // tie (never across incomparable conversion vectors), before comparing
+        // omitted optional defaults (C# §12.6.4.3, #6388).
         if pool.Count > 1 {
-            let nonExpanded = pool.Where((w UserCandidateRankData) -> !w.IsExpanded).ToList()
-            if nonExpanded.Count > 0 && nonExpanded.Count < pool.Count {
-                pool = nonExpanded
+            let preferred = List[UserCandidateRankData](pool.Count)
+            for c in pool {
+                var dominated = false
+                if c.IsExpanded {
+                    for o in pool {
+                        if !object.ReferenceEquals(c.Candidate, o.Candidate) &&
+                            !o.IsExpanded &&
+                            AreUserCandidateConversionsTied(o, c, argTypes) {
+                            dominated = true
+                            break
+                        }
+                    }
+                }
+                if !dominated {
+                    preferred.Add(c)
+                }
+            }
+            if preferred.Count > 0 && preferred.Count < pool.Count {
+                pool = preferred
             }
         }
         // Phase 2c: prefer the fewest defaulted parameters (an exact-arity
@@ -2309,9 +2326,25 @@ internal partial class OverloadResolver {
         // Phase 2c2: prefer a non-variadic declaration over a variadic one
         // when otherwise tied in normal form (ADR-0063 §6.6).
         if pool.Count > 1 {
-            let nonVariadic = pool.Where((w UserCandidateRankData) -> !w.IsVariadic).ToList()
-            if nonVariadic.Count > 0 && nonVariadic.Count < pool.Count {
-                pool = nonVariadic
+            let preferred = List[UserCandidateRankData](pool.Count)
+            for c in pool {
+                var dominated = false
+                if c.IsVariadic {
+                    for o in pool {
+                        if !object.ReferenceEquals(c.Candidate, o.Candidate) &&
+                            !o.IsVariadic &&
+                            AreUserCandidateConversionsTied(o, c, argTypes) {
+                            dominated = true
+                            break
+                        }
+                    }
+                }
+                if !dominated {
+                    preferred.Add(c)
+                }
+            }
+            if preferred.Count > 0 && preferred.Count < pool.Count {
+                pool = preferred
             }
         }
         // Phase 2d: prefer a non-generic candidate over a generic one when
@@ -3460,6 +3493,27 @@ internal partial class OverloadResolver {
                 }
             }
             return hasStrictlyBetter
+        }
+
+        private func AreUserCandidateConversionsTied(
+            a UserCandidateRankData,
+            b UserCandidateRankData,
+            argTypes[]TypeSymbol?
+        ) bool {
+            for var i = 0; i < a.Kinds.Length; i++ {
+                if CompareUserConversions(
+                    a.Kinds[i],
+                    a.ParamTypes[i],
+                    a.IsTailSlot[i],
+                    b.Kinds[i],
+                    b.ParamTypes[i],
+                    b.IsTailSlot[i],
+                    argTypes[i]
+                ) != 0 {
+                    return false
+                }
+            }
+            return true
         }
 
         /// Issue #1631: compares two candidate conversions for the SAME argument,

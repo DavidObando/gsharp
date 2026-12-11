@@ -102,12 +102,13 @@ internal partial class ExpressionBinder {
         if nullableType == nil && boundRead.Type.TryGetPlatformUnderlying(out var platformUnderlying) {
             nullableType = NullableTypeSymbol.Get(platformUnderlying)
         }
+        let unwrappedRead = UnwrapSyntheticReceiverCaptureBlock(boundRead)
         let isNonNullableReferenceTarget = nullableType == nil && Conversion.IsReferenceLikeTarget(boundRead.Type) &&
             (
-            boundRead is BoundIndexExpression or
+            unwrappedRead is BoundIndexExpression or
                 BoundClrIndexExpression ||
                 (
-                boundRead is BoundUserInstanceCallExpression userIdxRead &&
+                unwrappedRead is BoundUserInstanceCallExpression userIdxRead &&
                     FindIndexerByGetter(userIdxRead.Receiver.Type, userIdxRead.Method) != nil
             )
         )
@@ -486,7 +487,22 @@ internal partial class ExpressionBinder {
         createVariableMutationChecker((BoundExpression) -> (VariableSymbol) -> bool)? = nil,
         assignedValueType TypeSymbol? = nil
     )(Read BoundExpression?, Write BoundExpression?) {
-        let memberReceiver = GetNullCoalescingReceiver(boundRead)
+        var boundRead = boundRead
+        while boundRead is BoundBlockExpression readBlock &&
+            readBlock.Syntax is not BlockExpressionSyntax &&
+            readBlock.Expression is {} innerRead {
+            preStatements.AddRange(readBlock.Statements)
+            boundRead = innerRead
+        }
+        let rawMemberReceiver = GetNullCoalescingReceiver(boundRead)
+        let memberReceiver = if rawMemberReceiver is BoundDereferenceExpression{
+            Operand: BoundConditionalAddressExpression condAddr
+        } &&
+            SideEffectSpiller.IsCapturedRuntimeGenericStorageReceiver(rawMemberReceiver) {
+            condAddr.WhenTrueOperand
+        } else {
+            rawMemberReceiver
+        }
         if memberReceiver != nil &&
             !ReceiverTypeIsReference(memberReceiver.Type) &&
             !IsWritableStructFieldReceiver(memberReceiver) {
@@ -1175,6 +1191,9 @@ internal partial class ExpressionBinder {
         preStatements ImmutableArray[BoundStatement].Builder,
         forceCapture bool
     ) BoundExpression {
+        if SideEffectSpiller.IsCapturedRuntimeGenericStorageReceiver(receiver) {
+            return receiver
+        }
         if ReceiverTypeIsReference(receiver.Type) {
             return CaptureReceiver(anchor, receiver, preStatements, forceCapture)
         }
@@ -1465,7 +1484,19 @@ internal partial class ExpressionBinder {
     }
 
     shared {
-        private func GetNullCoalescingReceiver(read BoundExpression) BoundExpression? -> switch read {
+        private func UnwrapSyntheticReceiverCaptureBlock(expression BoundExpression) BoundExpression {
+            var current = expression
+            while current is BoundBlockExpression block &&
+                block.Syntax is not BlockExpressionSyntax &&
+                block.Expression is {} inner {
+                current = inner
+            }
+            return current
+        }
+
+        private func GetNullCoalescingReceiver(
+            read BoundExpression
+        ) BoundExpression? -> switch UnwrapSyntheticReceiverCaptureBlock(read) {
             case field is BoundFieldAccessExpression: field.Receiver
             case property is BoundPropertyAccessExpression: property.Receiver
             case imported is BoundClrPropertyAccessExpression: imported.Receiver
@@ -1682,6 +1713,9 @@ internal partial class ExpressionBinder {
                     case BoundDereferenceExpression{Operand: {} operand} {
                         current = operand
                     }
+                    case BoundConditionalAddressExpression{WhenTrueOperand: {} whenTrue} {
+                        current = whenTrue
+                    }
                     case BoundVariableExpression{Variable: {} variable} when variable.IsReadOnly ||
                         RefCapabilities.IsReadOnlyReference(current) {
                         return variable.Name
@@ -1713,7 +1747,7 @@ internal partial class ExpressionBinder {
         private func GetNullCoalescingTargetMemberName(
             boundRead BoundExpression,
             targetSyntax ExpressionSyntax
-        ) string -> switch boundRead {
+        ) string -> switch UnwrapSyntheticReceiverCaptureBlock(boundRead) {
             case field is BoundFieldAccessExpression: field.Field.Name
             case property is BoundPropertyAccessExpression: property.Property.Name
             case clr is BoundClrPropertyAccessExpression: clr.Member.Name

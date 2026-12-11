@@ -9616,6 +9616,112 @@ func Main() {
         }
     }
 
+    /// Issue #6388 R39: exact/counted single-arg expanded `params` indexers prefer longer parameter
+    /// lists (matching `MemberLookup.IsBetterSymbolicIndexerCandidate`), `BindClrIndexerArguments`
+    /// packs bare `nil` into a 1-element array when the `params` array carrier is non-null while
+    /// keeping `default` as `null` on nullable carriers, and normal-over-expanded tie-breaking in
+    /// `OverloadResolver` never resolves incomparable conversion vectors (`GS0266`).
+    @Fact
+    func Issue6388_R39_ExpandedIndexArity_NonNullParamsNilPacking_AndIncomparableParamsAmbiguity_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r39")
+        try {
+            const csharpSource = `#nullable enable
+using System;
+namespace ExtR39Polish
+{
+    public class ExpandedIndexTie39
+    {
+        public string this[Index i, params int[] rest] => "short:" + i.Value;
+        public string this[Index i, int tag = 7, params int[] rest] => "long:" + i.Value + ":" + tag;
+    }
+
+    public class CountedExpandedTie39
+    {
+        public int Length => 5;
+        public string this[int i, params int[] rest] => "cshort:" + i;
+        public string this[int i, int tag = 9, params int[] rest] => "clong:" + i + ":" + tag;
+    }
+
+    public class NonNullParamsCarrier39
+    {
+        public string this[params string?[] xs] => xs == null
+            ? "null"
+            : "len:" + xs.Length + ":" + (xs.Length > 0 ? (xs[0] ?? "elem_null") : "empty");
+    }
+
+    public class NullableParamsCarrier39
+    {
+        public string this[params int[]? xs] => xs == null ? "null" : "len:" + xs.Length;
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR39Polish", csharpSource, nullable: true)
+
+            // Item 3 (PRRT_kwDOCzQNb87CorS7): exact Index & counted int32 expanded params prefer longer parameter list.
+            const idxSrc = `package App6388R39Idx
+import System
+import ExtR39Polish
+
+func ReadClr[T ExpandedIndexTie39](x T) string -> x[^1]
+func ReadCounted[T CountedExpandedTie39](x T) string -> x[^1]
+
+func Main() {
+    let idx = ExpandedIndexTie39()
+    let cnt = CountedExpandedTie39()
+    Console.WriteLine("clr_idx:" + idx[^1] + ":" + ReadClr(idx))
+    Console.WriteLine("cnt_idx:" + cnt[^1] + ":" + ReadCounted(cnt))
+}
+`
+            let idxExe = Path.Combine(dir, "idx.dll")
+            let idxLog = Compile(dir, "idx.gs", idxSrc, idxExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(idxExe), "R39 idx test must compile:\n" + idxLog)
+            Assert.DoesNotContain("GS9998", idxLog, StringComparison.Ordinal)
+            IlVerifier.Verify(idxExe, []string{libPath})
+            let (idxExit, idxOutput) = RunDotnet(idxExe)
+            Assert.Equal(0, idxExit)
+            Assert.Equal([]string{"clr_idx:long:1:7:long:1:7", "cnt_idx:clong:4:9:clong:4:9"}, NonEmptyLines(idxOutput))
+
+            // Item 4 (6ee3a8fe #1): bare nil on non-null params string?[] packs [nil]; default/nil on params int[]? passes null.
+            const nilSrc = `package App6388R39Nil
+import System
+import ExtR39Polish
+
+func Main() {
+    let nn = NonNullParamsCarrier39()
+    let nc = NullableParamsCarrier39()
+    Console.WriteLine("params_nil:" + nn[nil] + ":" + nc[default] + ":" + nc[nil])
+}
+`
+            let nilExe = Path.Combine(dir, "nil.dll")
+            let nilLog = Compile(dir, "nil.gs", nilSrc, nilExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(nilExe), "R39 nil test must compile:\n" + nilLog)
+            Assert.DoesNotContain("GS9998", nilLog, StringComparison.Ordinal)
+            IlVerifier.Verify(nilExe, []string{libPath})
+            let (nilExit, nilOutput) = RunDotnet(nilExe)
+            Assert.Equal(0, nilExit)
+            Assert.Equal([]string{"params_nil:len:1:elem_null:null:null"}, NonEmptyLines(nilOutput))
+
+            // Item 5 (6ee3a8fe #2): incomparable conversion vectors must report GS0266, never tie-break via normal-over-expanded.
+            const diagSrc = `package App6388R39Diag
+func F(a string, rest ...object) int32 -> 1
+func F(a object, rest ...string) int32 -> 2
+func G(a string, rest ...object) int32 -> 1
+func G(a object, xs []string) int32 -> 2
+
+func Main() {
+    let _ = F("hi", []string{"a"})
+    let _ = G("hi", []string{"a"})
+}
+`
+            let diagExe = Path.Combine(dir, "diag.dll")
+            let diagLog = Compile(dir, "diag.gs", diagSrc, diagExe, "/target:exe")
+            Assert.False(File.Exists(diagExe), "Incomparable conversion vectors must be ambiguous:\n" + diagLog)
+            Assert.Equal([]string{"GS0266", "GS0266"}, ErrorIds(diagLog))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

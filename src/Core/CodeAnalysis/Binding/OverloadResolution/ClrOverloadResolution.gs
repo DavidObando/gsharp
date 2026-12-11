@@ -2210,7 +2210,14 @@ internal shared class ClrOverloadResolution {
         if !ClosedExtensionReceiverConversionMayApply(method, receiver, typeArguments) {
             return false
         }
-        let constraintsSatisfied = SatisfiesDeclaredConstraints(typeParameters, typeArguments, default, out _, out _)
+        let constraintsSatisfied = SatisfiesDeclaredConstraints(
+            typeParameters,
+            typeArguments,
+            default,
+            out _,
+            out _,
+            deferAnnotatedNullabilityChecks: true
+        )
         if typeArguments.Any((argument Type) -> argument.ContainsGenericParameters) || !constraintsSatisfied {
             return ArgumentDependentBoundsMaySatisfyConstraints(
                 typeParameters,
@@ -2571,7 +2578,8 @@ internal shared class ClrOverloadResolution {
             NormalizeExtensionReceiverArguments(parameters, possibleArguments),
             default,
             out _,
-            out _
+            out _,
+            deferAnnotatedNullabilityChecks: true
         )
     }
 
@@ -3695,7 +3703,14 @@ internal shared class ClrOverloadResolution {
     ) bool {
         let arguments = NormalizeExtensionReceiverArguments(parameters, arguments)
         let refine = CreateExtensionReceiverRefinementQuery(parameters, arguments, receiverTerms, choices, refinements)
-        if !SatisfiesDeclaredConstraints(parameters, arguments, default, out _, out _) {
+        if !SatisfiesDeclaredConstraints(
+            parameters,
+            arguments,
+            default,
+            out _,
+            out _,
+            deferAnnotatedNullabilityChecks: true
+        ) {
             return false
         }
         for term in receiverTerms {
@@ -3879,7 +3894,8 @@ internal shared class ClrOverloadResolution {
                         NormalizeExtensionReceiverArguments(parameters, candidateArguments),
                         default,
                         out _,
-                        out _
+                        out _,
+                        deferAnnotatedNullabilityChecks: true
                     ) {
                         supported = true
                         break
@@ -4940,7 +4956,8 @@ internal shared class ClrOverloadResolution {
                 openMethod,
                 clrTypeArgs,
                 constraintSymbolicArgs,
-                allowPartialUnresolvedTypeArgs: !hasExplicitTypeArgs
+                allowPartialUnresolvedTypeArgs: !hasExplicitTypeArgs,
+                deferAnnotatedNullabilityChecks: symbolicMethodTypeArguments.IsDefault
             ) {
                 return false
             }
@@ -8851,7 +8868,8 @@ internal shared class ClrOverloadResolution {
         typeArgs[]?Type,
         typeArgSymbols ImmutableArray[TypeSymbol?] = default(ImmutableArray[TypeSymbol?]),
         missingArgHierarchy MissingArgHierarchyBox? = nil,
-        allowPartialUnresolvedTypeArgs bool = false
+        allowPartialUnresolvedTypeArgs bool = false,
+        deferAnnotatedNullabilityChecks bool = false
     ) bool {
         if openMethod == nil || typeArgs == nil {
             return true
@@ -8871,7 +8889,8 @@ internal shared class ClrOverloadResolution {
             out _,
             missingArgHierarchy: missingArgHierarchy,
             constraintOwnerMethod: openMethod,
-            allowPartialUnresolvedTypeArgs: allowPartialUnresolvedTypeArgs
+            allowPartialUnresolvedTypeArgs: allowPartialUnresolvedTypeArgs,
+            deferAnnotatedNullabilityChecks: deferAnnotatedNullabilityChecks
         )
     }
 
@@ -9034,7 +9053,8 @@ internal shared class ClrOverloadResolution {
         startIndex int32 = 0,
         missingArgHierarchy MissingArgHierarchyBox? = nil,
         constraintOwnerMethod MethodInfo? = nil,
-        allowPartialUnresolvedTypeArgs bool = false
+        allowPartialUnresolvedTypeArgs bool = false,
+        deferAnnotatedNullabilityChecks bool = false
     ) bool {
         failedIndex = -1
         failedConstraint = nil
@@ -9307,28 +9327,30 @@ internal shared class ClrOverloadResolution {
                     arg,
                     NullabilityFreeReason.TypeStructure
                 )
-                // Issue #6388: an erased constructed generic CLR `Type` without a symbolic `argSymbol`,
-                // or a generic constraint mentioning a type parameter whose `typeArgSymbols[p]` is absent
-                // (e.g. CLR-only prefilters), cannot distinguish `T` from `T?`; defer annotated nullability
-                // checking to the symbolic pass rather than fabricating non-null arguments.
-                var hasMissingMentionedArgSymbol = false
-                if rawConstraint.ContainsGenericParameters {
-                    for var p = 0; p < typeParams.Length; p++ {
-                        if MentionsGenericParameter(rawConstraint, typeParams[p]) &&
-                            (
-                            typeArgSymbols.IsDefaultOrEmpty || p >= typeArgSymbols.Length || typeArgSymbols[p] == nil
-                        ) {
-                            hasMissingMentionedArgSymbol = true
-                            break
+                // Issue #6388: only CLR-only prefilters (`deferAnnotatedNullabilityChecks`) lack
+                // symbolic nullability for erased generic arguments or mentioned parameters; real
+                // resolution drops `typeArgSymbols` only when every argument is genuinely non-null
+                // (#4988), so keep annotated generic constraint checks active there.
+                var deferGenericAnnotatedCheck = false
+                if deferAnnotatedNullabilityChecks {
+                    if argSymbol == nil && arg.IsGenericType {
+                        deferGenericAnnotatedCheck = true
+                    } else if rawConstraint.ContainsGenericParameters {
+                        for var p = 0; p < typeParams.Length; p++ {
+                            if MentionsGenericParameter(rawConstraint, typeParams[p]) &&
+                                (
+                                typeArgSymbols.IsDefaultOrEmpty ||
+                                    p >= typeArgSymbols.Length ||
+                                    typeArgSymbols[p] == nil
+                            ) {
+                                deferGenericAnnotatedCheck = true
+                                break
+                            }
                         }
                     }
                 }
                 if (
-                    (
-                        rawConstraint.IsGenericType &&
-                            (argSymbol != nil || !arg.IsGenericType) &&
-                            !hasMissingMentionedArgSymbol
-                    ) ||
+                    (rawConstraint.IsGenericType && !deferGenericAnnotatedCheck) ||
                         annotatedCandidate.IsStatedNullable ||
                         annotatedCandidate is TypeParameterSymbol
                 ) &&
