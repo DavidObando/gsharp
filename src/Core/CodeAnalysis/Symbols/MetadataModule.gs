@@ -70,12 +70,7 @@ internal class MetadataModule {
             LazyThreadSafetyMode.ExecutionAndPublication
         )
         hasExtensionAttribute = Lazy[bool](
-            () -> MetadataAttributes.HasAttribute(
-                Reader,
-                EntityHandle.AssemblyDefinition,
-                MetadataAttributes.CompilerServicesNamespace,
-                MetadataAttributes.ExtensionName
-            ),
+            () -> MetadataMemberLookup.HasResolvedExtensionAttribute(this, EntityHandle.AssemblyDefinition),
             LazyThreadSafetyMode.ExecutionAndPublication
         )
     }

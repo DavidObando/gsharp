@@ -247,25 +247,30 @@ internal class MetadataMemberIndex {
 /// `ICustomAttributeTypeProvider` backed by a (cref:MetadataModule) and its (cref:ReferenceImageSet)
 /// so (cref:CustomAttribute.DecodeValue) shares the exact ECMA-335 decoder used by `MetadataLoadContext`
 /// (ADR-0209 sections 5 and 6).
-internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvider[TypeSymbol] {
+internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvider[TypeSymbol?] {
     private let module MetadataModule
 
     internal init(module MetadataModule) {
         this.module = module
     }
 
-    func GetPrimitiveType(typeCode PrimitiveTypeCode) TypeSymbol -> MetadataSignatureDecoder.BuiltIn(typeCode)
+    func GetPrimitiveType(typeCode PrimitiveTypeCode) TypeSymbol? -> MetadataSignatureDecoder.BuiltIn(typeCode)
 
-    func GetSZArrayType(elementType TypeSymbol) TypeSymbol -> module.Set.GetArray(elementType)
+    func GetSZArrayType(elementType TypeSymbol?) TypeSymbol? {
+        if elementType == nil {
+            throw BadImageFormatException("Custom attribute array element type is null.")
+        }
+        return module.Set.GetArray(elementType)
+    }
 
-    func GetSystemType() TypeSymbol {
+    func GetSystemType() TypeSymbol? {
         if module.Set.WellKnown.TryGet("System.Type") is {} resolved && resolved.IsResolved {
             return module.Set.GetTypeSymbol(resolved)!!
         }
         throw TypeLoadException("Could not resolve System.Type.")
     }
 
-    func IsSystemType(type TypeSymbol) bool -> type is MetadataTypeSymbol def &&
+    func IsSystemType(type TypeSymbol?) bool -> type is MetadataTypeSymbol def &&
         def.Module.IsCoreLibrary &&
         def.FullName == "System.Type"
 
@@ -273,9 +278,9 @@ internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvide
         reader MetadataReader,
         handle TypeDefinitionHandle,
         rawTypeKind uint8
-    ) TypeSymbol -> module.GetTypeSymbol(handle)
+    ) TypeSymbol? -> module.GetTypeSymbol(handle)
 
-    func GetTypeFromReference(reader MetadataReader, handle TypeReferenceHandle, rawTypeKind uint8) TypeSymbol {
+    func GetTypeFromReference(reader MetadataReader, handle TypeReferenceHandle, rawTypeKind uint8) TypeSymbol? {
         let resolved = module.Set.ResolveTypeReference(module, handle)
         if !resolved.IsResolved {
             throw TypeLoadException("Could not resolve custom attribute type reference: " + resolved.FullName)
@@ -283,8 +288,11 @@ internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvide
         return module.Set.GetTypeSymbol(resolved)!!
     }
 
-    func GetTypeFromSerializedName(name string) TypeSymbol {
-        if string.IsNullOrEmpty(name) {
+    func GetTypeFromSerializedName(name string?) TypeSymbol? {
+        if name == nil {
+            return nil
+        }
+        if name.Length == 0 {
             throw BadImageFormatException("Custom attribute serialized type name is empty.")
         }
         if !TypeName.TryParse(name.AsSpan(), out var parsed) {
@@ -293,7 +301,7 @@ internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvide
         return ResolveParsedTypeName(parsed)
     }
 
-    func GetUnderlyingEnumType(type TypeSymbol) PrimitiveTypeCode {
+    func GetUnderlyingEnumType(type TypeSymbol?) PrimitiveTypeCode {
         if type is not MetadataTypeSymbol enumSymbol || !enumSymbol.Kinds.IsEnum {
             throw BadImageFormatException("Custom attribute enum type is not an enum.")
         }
@@ -421,30 +429,30 @@ internal shared class MetadataAccessibility {
         let reader = module.Reader
         let builder = ImmutableHashSet.CreateBuilder[string](StringComparer.Ordinal)
         var provider MetadataCustomAttributeTypeProvider? = nil
-        for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
-            let attribute = reader.GetCustomAttribute(handle)
-            // ImportedAssemblySemantics reads every assembly attribute's AttributeType; any unresolvable
-            // attribute dependency aborts the scan and denies all external friends for the assembly.
-            if !CanResolveAttributeType(module, attribute.Constructor) {
-                return ImmutableHashSet[string].Empty
-            }
-            let isIvt = MetadataAttributes.IsAttribute(
-                reader,
-                attribute,
-                MetadataAttributes.CompilerServicesNamespace,
-                MetadataAttributes.InternalsVisibleToName
-            )
-            let isAsmMeta = !isIvt && MetadataAttributes.IsAttribute(
-                reader,
-                attribute,
-                MetadataAttributes.ReflectionNamespace,
-                MetadataAttributes.AssemblyMetadataName
-            )
-            if !isIvt && !isAsmMeta {
-                continue
-            }
-            provider ??= MetadataCustomAttributeTypeProvider(module)
-            try {
+        try {
+            for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
+                let attribute = reader.GetCustomAttribute(handle)
+                // ImportedAssemblySemantics reads every assembly attribute's AttributeType; any unresolvable
+                // or malformed attribute dependency aborts the scan and denies all external friends.
+                if !CanResolveAttributeType(module, attribute.Constructor) {
+                    return ImmutableHashSet[string].Empty
+                }
+                let isIvt = MetadataAttributes.IsAttribute(
+                    reader,
+                    attribute,
+                    MetadataAttributes.CompilerServicesNamespace,
+                    MetadataAttributes.InternalsVisibleToName
+                )
+                let isAsmMeta = !isIvt && MetadataAttributes.IsAttribute(
+                    reader,
+                    attribute,
+                    MetadataAttributes.ReflectionNamespace,
+                    MetadataAttributes.AssemblyMetadataName
+                )
+                if !isIvt && !isAsmMeta {
+                    continue
+                }
+                provider ??= MetadataCustomAttributeTypeProvider(module)
                 let decoded = attribute.DecodeValue(provider)
                 if isIvt && decoded.FixedArguments.Length > 0 && decoded.FixedArguments[0].Value is string rawName {
                     let normalized = NormalizeAssemblyName(rawName)
@@ -452,19 +460,19 @@ internal shared class MetadataAccessibility {
                         builder.Add(normalized)
                     }
                 }
-            } catch (ex Exception) when ex is BadImageFormatException ||
-                ex is TypeLoadException ||
-                ex is FileNotFoundException ||
-                ex is FileLoadException ||
-                ex is InvalidOperationException ||
-                ex is ArgumentException {
-                return ImmutableHashSet[string].Empty
             }
+        } catch (ex Exception) when ex is BadImageFormatException ||
+            ex is TypeLoadException ||
+            ex is FileNotFoundException ||
+            ex is FileLoadException ||
+            ex is InvalidOperationException ||
+            ex is ArgumentException {
+            return ImmutableHashSet[string].Empty
         }
         return builder.ToImmutable()
     }
 
-    private func CanResolveAttributeType(module MetadataModule, constructor EntityHandle) bool {
+    internal func CanResolveAttributeType(module MetadataModule, constructor EntityHandle) bool {
         let reader = module.Reader
         if constructor.Kind == HandleKind.MethodDefinition {
             return true
@@ -722,22 +730,59 @@ internal shared class MetadataMemberLookup {
         }
         let builder = ImmutableArray.CreateBuilder[TypeSymbol](signature.Parameters.Length)
         for parameter in signature.Parameters {
-            let unwrapped = if parameter.Type is MetadataModifiedTypeSymbol modified {
-                modified.Unmodified
-            } else {
-                parameter.Type
-            }
+            let unwrapped = StripModifiers(parameter.Type)
             builder.Add(
                 if unwrapped is ByRefTypeSymbol byRef {
-                    byRef.PointeeType
+                    StripModifiers(byRef.PointeeType)
                 } else {
                     unwrapped
                 }
             )
         }
         parameterTypes = builder.MoveToImmutable()
-        returnType = signature.ReturnType
+        returnType = StripModifiers(signature.ReturnType)
         return true
+    }
+
+    /// Tells whether [`entity`](paramref) carries a resolved `[System.Runtime.CompilerServices.ExtensionAttribute]`
+    /// before any unresolvable or malformed custom attribute in metadata table order, matching
+    /// `MemberLookup.HasExtensionAttribute` under `MetadataLoadContext` (ADR-0209 Q26).
+    internal func HasResolvedExtensionAttribute(module MetadataModule, entity EntityHandle) bool {
+        if entity.IsNil {
+            return false
+        }
+        let reader = module.Reader
+        try {
+            for handle in reader.GetCustomAttributes(entity) {
+                let attribute = reader.GetCustomAttribute(handle)
+                if !MetadataAccessibility.CanResolveAttributeType(module, attribute.Constructor) {
+                    return false
+                }
+                if MetadataAttributes.IsAttribute(
+                    reader,
+                    attribute,
+                    MetadataAttributes.CompilerServicesNamespace,
+                    MetadataAttributes.ExtensionName
+                ) {
+                    return true
+                }
+            }
+        } catch (ex Exception) when ex is BadImageFormatException ||
+            ex is TypeLoadException ||
+            ex is FileNotFoundException ||
+            ex is FileLoadException ||
+            ex is InvalidOperationException {
+            return false
+        }
+        return false
+    }
+
+    private func StripModifiers(type TypeSymbol) TypeSymbol {
+        var current = type
+        while current is MetadataModifiedTypeSymbol modified {
+            current = modified.Unmodified
+        }
+        return current
     }
 }
 
@@ -822,7 +867,10 @@ internal class MetadataExtensionMethodIndex {
             let buckets = Dictionary[string, List[MetadataMethodSymbol]](StringComparer.Ordinal)
             let seen = HashSet[MethodDefinitionHandle]()
             for method in index.Methods {
-                if (method.Flags & MethodAttributes.Static) == 0 || !method.IsExtension {
+                if (method.Flags & MethodAttributes.Static) == 0 || !MetadataMemberLookup.HasResolvedExtensionAttribute(
+                    holder.Module,
+                    method.Handle
+                ) {
                     continue
                 }
                 seen.Add(method.Handle)
@@ -1031,12 +1079,7 @@ internal class MetadataExtensionHolderIndex {
                     if rawNamespace.Length == 0 {
                         continue
                     }
-                    if !MetadataAttributes.HasAttribute(
-                        reader,
-                        handle,
-                        MetadataAttributes.CompilerServicesNamespace,
-                        MetadataAttributes.ExtensionName
-                    ) {
+                    if !MetadataMemberLookup.HasResolvedExtensionAttribute(module, handle) {
                         continue
                     }
                     let symbol = module.GetTypeSymbol(handle)
