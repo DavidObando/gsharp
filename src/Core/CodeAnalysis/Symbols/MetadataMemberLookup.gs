@@ -664,7 +664,8 @@ internal shared class MetadataAccessibility {
         attributeType TypeSymbol?,
         namespaceName string,
         typeName string
-    ) bool -> attributeType is MetadataTypeSymbol def &&
+    ) bool -> attributeType != nil &&
+        MetadataMemberLookup.StripModifiers(attributeType) is MetadataTypeSymbol def &&
         def.EnclosingType == nil &&
         string.Equals(def.Namespace, namespaceName, StringComparison.Ordinal) && string.Equals(
         def.Name,

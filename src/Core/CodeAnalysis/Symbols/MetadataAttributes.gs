@@ -110,7 +110,14 @@ internal shared class MetadataAttributes {
                     if blob.RemainingBytes < 2 {
                         return false
                     }
-                    let code = blob.ReadByte()
+                    var code = blob.ReadByte()
+                    while code == 0x1F || code == 0x20 {
+                        let _ = blob.ReadTypeHandle()
+                        if blob.RemainingBytes < 2 {
+                            return false
+                        }
+                        code = blob.ReadByte()
+                    }
                     if code != 0x12 && code != 0x11 {
                         return false
                     }
