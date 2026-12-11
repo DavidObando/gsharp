@@ -16,6 +16,7 @@ import System.Linq
 import System.Reflection.Metadata
 import System.Runtime.CompilerServices
 import System.Runtime.InteropServices
+import System.Threading.Channels
 import Xunit
 
 /// ADR-0209 PR 2d (#5144): `LayoutHostTypes` bridge parity (section 8, row Q30).
@@ -432,6 +433,134 @@ struct Outer {
         )
         Assert.True(StructValue.TryGetStorageSize(holder, out var size))
         Assert.Equal(nint.Size, size)
+    }
+
+    @Fact
+    func TuplesWithCompositeHostElements_PreserveValueTupleRepresentation_AndFallbackOnUnavailableParts() {
+        let tree = SyntaxTree.Parse(SourceText.From("package P\nstruct LocalNode { var V int32 }\n"))
+        let scope_ = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree))
+        let localNode = scope_.Structs.Single((s StructSymbol) -> s.Name == "LocalNode")
+
+        let sliceInt = SliceTypeSymbol.Get(TypeSymbol.Int32)
+        let fixedArrayInt = ArrayTypeSymbol.Get(TypeSymbol.Int32, 4)
+        let rectArrayInt = RectangularArrayTypeSymbol.Get(TypeSymbol.Int32, 2)
+        let funcIntToInt = FunctionTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.Int32), TypeSymbol.Int32)
+        let actionVoid = FunctionTypeSymbol.Get(ImmutableArray[TypeSymbol].Empty, TypeSymbol.Void)
+        let mapStrInt = MapTypeSymbol.Get(TypeSymbol.String, TypeSymbol.Int32)
+        let seqInt = SequenceTypeSymbol.Get(TypeSymbol.Int32)
+        let asyncSeqInt = AsyncSequenceTypeSymbol.Get(TypeSymbol.Int32)
+        let chanInt = ChannelTypeSymbol.Get(TypeSymbol.Int32, ChannelDirection.In)
+
+        let tupleWithSlice = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64, sliceInt))
+        let tupleWithFixedArray = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64, fixedArrayInt)
+        )
+        let tupleWithRectArray = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64, rectArrayInt))
+        let tupleWithFunc = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64, funcIntToInt))
+        let tupleWithAction = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64, actionVoid))
+        let tupleWithMap = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64, mapStrInt))
+        let tupleWithSeq = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64, seqInt))
+        let tupleWithAsyncSeq = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64, asyncSeqInt))
+        let tupleWithChan = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64, chanInt))
+
+        Assert.Equal(typeof(ValueTuple[int64, []int32]), LayoutHostTypes.ResolveFieldHostType(tupleWithSlice))
+        Assert.Equal(typeof(ValueTuple[int64, []int32]), LayoutHostTypes.ResolveFieldHostType(tupleWithFixedArray))
+        Assert.Equal(typeof(ValueTuple[int64, [,]int32]), LayoutHostTypes.ResolveFieldHostType(tupleWithRectArray))
+        Assert.Equal(typeof(ValueTuple[int64, Func[int32, int32]]), LayoutHostTypes.ResolveFieldHostType(tupleWithFunc))
+        Assert.Equal(typeof(ValueTuple[int64, Action]), LayoutHostTypes.ResolveFieldHostType(tupleWithAction))
+        Assert.Equal(
+            typeof(ValueTuple[int64, Dictionary[string, int32]]),
+            LayoutHostTypes.ResolveFieldHostType(tupleWithMap)
+        )
+        Assert.Equal(typeof(ValueTuple[int64, IEnumerable[int32]]), LayoutHostTypes.ResolveFieldHostType(tupleWithSeq))
+        Assert.Equal(
+            typeof(ValueTuple[int64, IAsyncEnumerable[int32]]),
+            LayoutHostTypes.ResolveFieldHostType(tupleWithAsyncSeq)
+        )
+        Assert.Equal(
+            typeof(ValueTuple[int64, ChannelReader[int32]]),
+            LayoutHostTypes.ResolveFieldHostType(tupleWithChan)
+        )
+
+        // (int64, []int32) occupies 16 bytes inline on 64-bit, not a single 8-byte object pointer.
+        let sliceHolder = MakePackedStruct(
+            "SliceTupleHolder",
+            ImmutableArray.Create(FieldSymbol("Item", tupleWithSlice, Accessibility.Public))
+        )
+        Assert.True(StructValue.TryGetStorageSize(sliceHolder, out var sliceHolderSize))
+        Assert.Equal(Unsafe.SizeOf[ValueTuple[int64, []int32]](), sliceHolderSize)
+
+        // Unavailable element inside any composite falls back whole-field to typeof(object).
+        let tupleWithSourceSlice = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64, SliceTypeSymbol.Get(localNode))
+        )
+        let tupleWithSourceFunc = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](
+                TypeSymbol.Int64,
+                FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](localNode), TypeSymbol.Int32)
+            )
+        )
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(tupleWithSourceSlice))
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(tupleWithSourceFunc))
+    }
+
+    @Fact
+    func ErasedImportedConstructionOverSourceTypeOrTypeParameter_FallsBackWholeField_MatchingHandleModel() {
+        let tree = SyntaxTree.Parse(SourceText.From("package P\nstruct MySourceStruct { var X int64 }\n"))
+        let scope_ = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree))
+        let sourceStruct = scope_.Structs.Single((s StructSymbol) -> s.Name == "MySourceStruct")
+        let sourceParam = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
+
+        let erasedListOverSource = ImportedTypeSymbol.GetConstructed(
+            typeof(List[object]),
+            typeof(List[_]),
+            ImmutableArray.Create[TypeSymbol](sourceStruct)
+        )
+        let erasedListOverParam = ImportedTypeSymbol.GetConstructed(
+            typeof(List[object]),
+            typeof(List[_]),
+            ImmutableArray.Create[TypeSymbol](sourceParam)
+        )
+        let erasedKvpOverSource = ImportedTypeSymbol.GetConstructed(
+            typeof(KeyValuePair[object, int64]),
+            typeof(KeyValuePair[_, _]),
+            ImmutableArray.Create[TypeSymbol](sourceStruct, TypeSymbol.Int64)
+        )
+        let tupleWithErasedList = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](erasedListOverSource, TypeSymbol.Int64)
+        )
+        let tupleWithParamList = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](erasedListOverParam, TypeSymbol.Int64)
+        )
+
+        // Must reject erased constructions with source or type-parameter arguments instead of using ClrType AQN.
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(tupleWithErasedList))
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(tupleWithParamList))
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(erasedKvpOverSource))
+
+        // Handle-backed equivalent produces the exact same whole-field fallback.
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let listDef = TypeOf(coreLib, "System.Collections.Generic.List`1")
+        let importContext = CompilationImportContext(set)
+        let handleListOverSource = importContext.GetConstructed(
+            listDef,
+            ImmutableArray.Create[TypeSymbol](sourceStruct)
+        )
+        let handleTuple = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](handleListOverSource, TypeSymbol.Int64))
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(handleTuple))
+
+        // Positive control: symbolic List[int32] still resolves to ValueTuple<List<int>, long>.
+        let symbolicListOfInt = ImportedTypeSymbol.GetConstructed(
+            typeof(List[int32]),
+            typeof(List[_]),
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        let tupleWithIntList = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](symbolicListOfInt, TypeSymbol.Int64)
+        )
+        Assert.Equal(typeof(ValueTuple[List[int32], int64]), LayoutHostTypes.ResolveFieldHostType(tupleWithIntList))
     }
 
     shared {

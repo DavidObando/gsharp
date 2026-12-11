@@ -5,8 +5,10 @@
 package GSharp.Core.CodeAnalysis.Symbols
 
 import System
+import System.Collections.Generic
 import System.IO
 import System.Reflection
+import System.Threading.Channels
 
 /// Maps type symbols onto host runtime `Type` objects for the dynamic struct-layout oracle
 /// (ADR-0209 section 8, row Q30).
@@ -330,22 +332,68 @@ internal shared class LayoutHostTypes {
             }
         }
         if type is MetadataArrayTypeSymbol array {
-            let elemHost = TryResolveExactHostType(array.ElementType)
+            return TryMakeHostArrayType(array.ElementType, isVector: array.IsVector, rank: 1)
+        }
+        if type is SliceTypeSymbol slice {
+            return TryMakeHostArrayType(slice.ElementType, isVector: true, rank: 1)
+        }
+        if type is ArrayTypeSymbol array {
+            return TryMakeHostArrayType(array.ElementType, isVector: true, rank: 1)
+        }
+        if type is RectangularArrayTypeSymbol rectangular {
+            return TryMakeHostArrayType(rectangular.ElementType, isVector: false, rank: rectangular.Rank)
+        }
+        if type is FunctionTypeSymbol function {
+            return TryResolveExactFunctionHostType(function)
+        }
+        if type is MapTypeSymbol mapType {
+            let keyHost = TryResolveExactHostType(mapType.KeyType)
+            let valHost = TryResolveExactHostType(mapType.ValueType)
+            if keyHost == nil || valHost == nil {
+                return nil
+            }
+            try {
+                return typeof(Dictionary[_, _]).MakeGenericType(keyHost, valHost)
+            } catch (ArgumentException) {
+                return nil
+            }
+        }
+        if type is SequenceTypeSymbol sequenceType {
+            let elemHost = TryResolveExactHostType(sequenceType.ElementType)
             if elemHost == nil {
                 return nil
             }
-            return if array.IsVector {
-                elemHost.MakeArrayType()
-            } else {
-                elemHost.MakeArrayType(1)
+            try {
+                return typeof(IEnumerable[_]).MakeGenericType(elemHost)
+            } catch (ArgumentException) {
+                return nil
             }
         }
-        if type is RectangularArrayTypeSymbol rectangular {
-            let elemHost = TryResolveExactHostType(rectangular.ElementType)
-            return if elemHost != nil {
-                elemHost.MakeArrayType(rectangular.Rank)
-            } else {
-                nil
+        if type is AsyncSequenceTypeSymbol asyncSequence {
+            let elemHost = TryResolveExactHostType(asyncSequence.ElementType)
+            if elemHost == nil {
+                return nil
+            }
+            try {
+                return typeof(IAsyncEnumerable[_]).MakeGenericType(elemHost)
+            } catch (ArgumentException) {
+                return nil
+            }
+        }
+        if type is ChannelTypeSymbol channel {
+            let elemHost = TryResolveExactHostType(channel.ElementType)
+            if elemHost == nil {
+                return nil
+            }
+            let openChannel = switch channel.Direction {
+                case ChannelDirection.In: typeof(ChannelReader[_])
+                case ChannelDirection.Out: typeof(ChannelWriter[_])
+                default: typeof(Channel[_])
+            }
+            try {
+                return openChannel.MakeGenericType(elemHost)
+            } catch (ArgumentException) {
+                return nil
             }
         }
         if type is TupleTypeSymbol tuple {
@@ -364,6 +412,31 @@ internal shared class LayoutHostTypes {
             return BuildHostValueTupleType(elements, 0, count)
         }
         if type is ImportedTypeSymbol importedType {
+            // Symbolic constructions may carry an erased ClrType (e.g. List<object> for List[MySourceStruct]).
+            // Resolve each symbolic argument by exact host identity before trusting ClrType.AssemblyQualifiedName.
+            if !importedType.TypeArguments.IsDefaultOrEmpty {
+                let openAqn = importedType.OpenDefinition?.AssemblyQualifiedName
+                if openAqn == nil {
+                    return nil
+                }
+                let openHost = TryGetHostType(openAqn)
+                if openHost == nil || !openHost.IsGenericTypeDefinition {
+                    return nil
+                }
+                let args = [importedType.TypeArguments.Length]Type
+                for var i = 0; i < importedType.TypeArguments.Length; i++ {
+                    let argHost = TryResolveExactHostType(importedType.TypeArguments[i])
+                    if argHost == nil {
+                        return nil
+                    }
+                    args[i] = argHost
+                }
+                try {
+                    return openHost.MakeGenericType(args)
+                } catch (ArgumentException) {
+                    return nil
+                }
+            }
             let aqn = importedType.ClrType?.AssemblyQualifiedName
             return if aqn != nil {
                 TryGetHostType(aqn)
@@ -372,6 +445,67 @@ internal shared class LayoutHostTypes {
             }
         }
         return nil
+    }
+
+    private func TryMakeHostArrayType(elementType TypeSymbol, isVector bool, rank int32) Type? {
+        let elemHost = TryResolveExactHostType(elementType)
+        if elemHost == nil {
+            return nil
+        }
+        try {
+            return if isVector {
+                elemHost.MakeArrayType()
+            } else {
+                elemHost.MakeArrayType(rank)
+            }
+        } catch (ex Exception) when ex is ArgumentException || ex is TypeLoadException {
+            return nil
+        }
+    }
+
+    private func TryResolveExactFunctionHostType(function FunctionTypeSymbol) Type? {
+        let paramCount = function.ParameterTypes.Length
+        if paramCount > 16 {
+            return nil
+        }
+        let paramHosts = [paramCount]Type
+        for var i = 0; i < paramCount; i++ {
+            let paramHost = TryResolveExactHostType(function.ParameterTypes[i])
+            if paramHost == nil {
+                return nil
+            }
+            paramHosts[i] = paramHost
+        }
+        if object.ReferenceEquals(function.ReturnType, TypeSymbol.Void) {
+            if paramCount == 0 {
+                return typeof(Action)
+            }
+            let openAction = TryGetHostType("System.Action`${paramCount}")
+            if openAction == nil {
+                return nil
+            }
+            try {
+                return openAction.MakeGenericType(paramHosts)
+            } catch (ArgumentException) {
+                return nil
+            }
+        }
+        let retHost = TryResolveExactHostType(function.ReturnType)
+        if retHost == nil {
+            return nil
+        }
+        let openFunc = TryGetHostType("System.Func`${paramCount + 1}")
+        if openFunc == nil {
+            return nil
+        }
+        let args = [paramCount + 1]Type
+        Array.Copy(paramHosts, args, paramCount)
+        args[paramCount] = retHost
+        try {
+            return openFunc.MakeGenericType(args)
+        } catch (ArgumentException) {
+            return nil
+        }
     }
 
     private func TryResolveImportedHostType(imported ImportedTypeSymbol) Type? {
@@ -388,9 +522,13 @@ internal shared class LayoutHostTypes {
         if !ClrTypeUtilities.SafeIsValueType(clr) || ClrTypeUtilities.IsByRefLike(clr) {
             return nil
         }
-        let aqn = clr.AssemblyQualifiedName
-        return if aqn != nil {
-            TryResolveHostValueTypeByName(aqn)
+        let resolved = TryResolveExactHostType(imported)
+        return if resolved != nil &&
+            resolved.IsValueType &&
+            !resolved.IsGenericTypeDefinition &&
+            !resolved.ContainsGenericParameters &&
+            !resolved.IsByRefLike {
+            resolved
         } else {
             nil
         }
