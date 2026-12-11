@@ -11552,6 +11552,10 @@ internal shared class ClrOverloadResolution {
                 return true
             }
             if varMask == GenericParameterAttributes.None {
+                let actualBare = PlatformTypeSymbol.StripTopLevel(actualSym)
+                if subDef.IsValueType && actualBare is TypeParameterSymbol tpVal {
+                    return !GSharp.Core.CodeAnalysis.Binding.Binder.IsReferenceTypeForConstraint(tpVal)
+                }
                 let actualSubOpen = TryGetGenericOpenDefinition(actualSym)
                 if actualSubOpen == nil || !SameOpenDefinitionName(actualSubOpen, subDef) {
                     return false

@@ -1809,6 +1809,81 @@ func Probe(
         }
     }
 
+    /// Issue #6388 R45: invariant matching on open value-type slots (`KeyValuePair<string, U>`, `U?`)
+    /// preserves unconstrained type parameters (`Probe[T]`) that could instantiate to that value type
+    /// while rejecting reference-constrained type parameters (`ProbeRef[T class]`).
+    @Fact
+    func Issue6388_R45_LookupMembers_ContravariantOpenValueType_TypeParameterBounds() {
+        let dir = CreateWorkDir("issue6388-r45-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+namespace ExtR45Meta
+{
+    public interface IConsumer45<in X> { }
+    public static class Ext45
+    {
+        extension<T, U>(T self) where T : IConsumer45<U?> where U : struct
+        {
+            public int this[U a] => 1;
+        }
+        extension<T, U>(T self) where T : IConsumer45<KeyValuePair<string, U>>
+        {
+            public int this[U a, int b] => 2;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR45Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR45Meta
+
+class ConsTp45[A] : IConsumer45[A] { }
+
+func Probe[T](cUncon ConsTp45[T]) {
+    let _ = cUncon
+}
+
+func ProbeRef[T class](cRef ConsTp45[T]) {
+    let _ = cRef
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta45.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let unconOffset = gsSrc.IndexOf("let _ = cUncon", StringComparison.Ordinal)
+            let refOffset = gsSrc.IndexOf("let _ = cRef", StringComparison.Ordinal)
+            let LookupIdxCount = func (pos int32, recv TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(pos, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ParamType = func (pos int32, paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(pos, paramName))).Type
+            }
+
+            let cUncon = ParamType(unconOffset, "cUncon")
+            let cRef = ParamType(refOffset, "cRef")
+
+            // Unconstrained T can instantiate to int32? or KeyValuePair[string, int32]: both accepted.
+            Assert.Equal(1, LookupIdxCount(unconOffset, cUncon, 1))
+            Assert.Equal(1, LookupIdxCount(unconOffset, cUncon, 2))
+
+            // Reference-constrained T class can never instantiate to U? (value nullable) or KeyValuePair: both rejected.
+            Assert.Equal(0, LookupIdxCount(refOffset, cRef, 1))
+            Assert.Equal(0, LookupIdxCount(refOffset, cRef, 2))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))
