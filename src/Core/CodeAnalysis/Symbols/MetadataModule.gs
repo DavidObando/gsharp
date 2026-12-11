@@ -109,7 +109,7 @@ internal class MetadataModule {
             if existing != nil {
                 return existing
             }
-            let created = MetadataAccessibility.ReadFriendAssemblies(Reader)
+            let created = MetadataAccessibility.ReadFriendAssemblies(this)
             return Interlocked.CompareExchange(&friendAssemblies, created, nil) ?? created
         }
     }

@@ -7,8 +7,12 @@ package GSharp.Core.Tests.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Symbols
 import System
 import System.Collections.Immutable
+import System.IO
 import System.Linq
 import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
 import Xunit
 
 /// ADR-0209 PR 3a (#5144): handle-backed member-lookup foundations (Q6 name index, Q12 InternalsVisibleTo and
@@ -416,6 +420,192 @@ open class Issue5144MemberLookupTests {
         Assert.Equal(1, index.GetVisibleExtensionMethods(firstExt, "Secret", "ExtFriend5144").Length)
 
         Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
+    func Q12_InternalsVisibleTo_NonStringConstructor_DoesNotGrantFriendAccess() {
+        // 16641 == 0x00004101 -> payload `01 00 01 41 00 00 00 00`, whose int bytes look like length-1 string `"A"`.
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(16641)]",
+                    "namespace System.Runtime.CompilerServices {",
+                    "    [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]",
+                    "    internal sealed class InternalsVisibleToAttribute : Attribute {",
+                    "        public InternalsVisibleToAttribute(int code) { }",
+                    "    }",
+                    "}",
+                    "namespace N5144Q12Int { internal class Hidden { } }"
+                }
+            ),
+            assemblyName: "IvtIntCtor5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("IvtIntCtor5144")!!
+
+        Assert.False(MetadataAccessibility.GrantsInternalAccessTo(module, "A"))
+        Assert.Empty(module.FriendAssemblies)
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
+    func Q12_InternalsVisibleTo_MalformedOrTruncatedNamedArgs_DenyAccess_AndValidNamedArgSucceeds() {
+        // 1. Missing the 2-byte uint16 named-argument count after `"Friend"`.
+        let missingCountPayload = []uint8{0x01, 0x00, 0x06, 0x46, 0x72, 0x69, 0x65, 0x6E, 0x64}
+        // 2. NumNamed = 1 with invalid named-arg kind byte `0x99` (must be FIELD 0x53 or PROPERTY 0x54).
+        let badKindPayload = []uint8{
+            0x01,
+            0x00,
+            0x06,
+            0x46,
+            0x72,
+            0x69,
+            0x65,
+            0x6E,
+            0x64,
+            0x01,
+            0x00,
+            0x99,
+            0x02,
+            0x01,
+            0x58,
+            0x01
+        }
+        // 3. NumNamed = 1 with PROPERTY (0x54), Boolean (0x02), name `"A"`, truncated value byte.
+        let truncatedValuePayload = []uint8{
+            0x01,
+            0x00,
+            0x07,
+            0x46,
+            0x72,
+            0x69,
+            0x65,
+            0x6E,
+            0x64,
+            0x32,
+            0x01,
+            0x00,
+            0x54,
+            0x02,
+            0x01,
+            0x41
+        }
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let missingCountPath = Path.Combine(dir, "IvtMissingCount5144.dll")
+            let malformedNamedPath = Path.Combine(dir, "IvtMalformedNamed5144.dll")
+            File.WriteAllBytes(
+                missingCountPath,
+                BuildIvtAssembly("IvtMissingCount5144", [][]uint8{missingCountPayload})
+            )
+            File.WriteAllBytes(
+                malformedNamedPath,
+                BuildIvtAssembly("IvtMalformedNamed5144", [][]uint8{badKindPayload, truncatedValuePayload})
+            )
+            using let validFixture = CSharpFixture(
+                string.Join(
+                    "\n",
+                    []string{
+                        "using System.Runtime.CompilerServices;",
+                        "[assembly: InternalsVisibleTo(\"ValidFriend5144\", AllInternalsVisible = true)]",
+                        "namespace N5144Q12Valid { internal class Secret { } }"
+                    }
+                ),
+                assemblyName: "IvtValidNamed5144"
+            )
+            using let resolver = HandleResolver(
+                []string{missingCountPath, malformedNamedPath, validFixture.AssemblyPath}
+            )
+            let set = resolver.ImageSet!!
+
+            let missingMod = set.FindModule("IvtMissingCount5144")!!
+            Assert.False(MetadataAccessibility.GrantsInternalAccessTo(missingMod, "Friend"))
+            Assert.Empty(missingMod.FriendAssemblies)
+
+            let malformedMod = set.FindModule("IvtMalformedNamed5144")!!
+            Assert.False(MetadataAccessibility.GrantsInternalAccessTo(malformedMod, "Friend"))
+            Assert.False(MetadataAccessibility.GrantsInternalAccessTo(malformedMod, "Friend2"))
+            Assert.Empty(malformedMod.FriendAssemblies)
+
+            let validMod = set.FindModule("IvtValidNamed5144")!!
+            Assert.True(MetadataAccessibility.GrantsInternalAccessTo(validMod, "ValidFriend5144"))
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
+    func Q6_CompareMode_TypeDeclaringMissingMemberProbeName_HasZeroDisagreements() {
+        using let fixture = CSharpFixture(
+            "namespace N5144Q6Probe { public class ProbeNameHost { public int __MissingMember5144__() { return 1; } } }",
+            assemblyName: "ProbeName5144Q6"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("ProbeName5144Q6")!!
+        let host = TypeOf(module, "N5144Q6Probe.ProbeNameHost")
+
+        Assert.True(host.HasMemberNamed("__MissingMember5144__"))
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    private func BuildIvtAssembly(assemblyName string, payloads[][]uint8)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let ivtTypeRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("InternalsVisibleToAttribute")
+        )
+        let ivtCtorRef = metadata.AddMemberReference(
+            ivtTypeRef,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x01, 0x01, 0x0E})
+        )
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        for payload in payloads {
+            metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, ivtCtorRef, metadata.GetOrAddBlob(payload))
+        }
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
     }
 
     private func AssertMethodMatrix(

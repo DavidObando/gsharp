@@ -371,7 +371,11 @@ internal shared class MetadataMemberLookupComparison {
                     )
                 }
             }
-            if symbol.HasMemberNamed(MissingMemberProbe) {
+            var missingProbe = MissingMemberProbe
+            while seenNames.Contains(missingProbe) {
+                missingProbe = missingProbe + "_"
+            }
+            if symbol.HasMemberNamed(missingProbe) {
                 result.Add(ModelDisagreement("Q6.has-member-negative", subject, "False", "True"))
             }
 

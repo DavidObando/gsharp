@@ -261,8 +261,9 @@ internal shared class MetadataAccessibility {
     }
 
     /// Reads normalized friend assembly names from `[assembly: InternalsVisibleToAttribute]` rows.
-    /// Malformed rows are skipped so access is conservatively denied (ADR-0209 table 7b, Q12).
-    internal func ReadFriendAssemblies(reader MetadataReader) ImmutableHashSet[string] {
+    /// Malformed rows or non-string constructors are skipped so access is conservatively denied (ADR-0209 table 7b, Q12).
+    internal func ReadFriendAssemblies(module MetadataModule) ImmutableHashSet[string] {
+        let reader = module.Reader
         let builder = ImmutableHashSet.CreateBuilder[string](StringComparer.Ordinal)
         for handle in reader.GetAssemblyDefinition().GetCustomAttributes() {
             let attribute = reader.GetCustomAttribute(handle)
@@ -275,7 +276,7 @@ internal shared class MetadataAccessibility {
                 continue
             }
             let signature = MetadataAttributes.ConstructorSignature(reader, attribute.Constructor)
-            if MetadataAttributes.MethodSignatureParameterCount(reader, signature) != 1 {
+            if !IsSingleStringConstructorSignature(reader, signature) {
                 continue
             }
             try {
@@ -284,6 +285,9 @@ internal shared class MetadataAccessibility {
                     continue
                 }
                 let rawName = blob.ReadSerializedString()
+                if !TrySkipNamedArguments(module, &blob) {
+                    continue
+                }
                 let normalized = NormalizeAssemblyName(rawName)
                 if !string.IsNullOrEmpty(normalized) {
                     builder.Add(normalized)
@@ -293,6 +297,285 @@ internal shared class MetadataAccessibility {
             }
         }
         return builder.ToImmutable()
+    }
+
+    private func IsSingleStringConstructorSignature(reader MetadataReader, signature BlobHandle) bool {
+        if signature.IsNil {
+            return false
+        }
+        var blob = reader.GetBlobReader(signature)
+        if blob.RemainingBytes < 4 {
+            return false
+        }
+        let header = blob.ReadSignatureHeader()
+        if header.Kind != SignatureKind.Method || header.IsGeneric || !header.IsInstance {
+            return false
+        }
+        if !blob.TryReadCompressedInteger(out var parameterCount) || parameterCount != 1 {
+            return false
+        }
+        if !TryReadUnmodifiedTypeCode(&blob, out var returnCode) || returnCode != 0x01 {
+            return false
+        }
+        if !TryReadUnmodifiedTypeCode(&blob, out var paramCode) || paramCode != 0x0E {
+            return false
+        }
+        return blob.RemainingBytes == 0
+    }
+
+    private func TryReadUnmodifiedTypeCode(ref blob BlobReader, out typeCode uint8) bool {
+        typeCode = 0
+        while true {
+            if blob.RemainingBytes < 1 {
+                return false
+            }
+            let code = blob.ReadByte()
+            // Skip CMOD_REQD (0x1F) and CMOD_OPT (0x20) followed by a TypeDefOrRefOrSpec coded index.
+            if code == 0x1F || code == 0x20 {
+                if !blob.TryReadCompressedInteger(out _) {
+                    return false
+                }
+                continue
+            }
+            typeCode = code
+            return true
+        }
+    }
+
+    private func TrySkipNamedArguments(module MetadataModule, ref blob BlobReader) bool {
+        if blob.RemainingBytes < 2 {
+            return false
+        }
+        let namedCount = blob.ReadUInt16()
+        for var i = 0; i < int32(namedCount); i++ {
+            if blob.RemainingBytes < 1 {
+                return false
+            }
+            let kind = blob.ReadByte()
+            if kind != 0x53 && kind != 0x54 {
+                return false
+            }
+            if !TryReadCustomAttributeFieldOrPropType(
+                module,
+                &blob,
+                allowArray: true,
+                allowBoxed: true,
+                out var tag,
+                out var elementTag,
+                out var enumByteSize
+            ) {
+                return false
+            }
+            if blob.RemainingBytes < 1 {
+                return false
+            }
+            let name = blob.ReadSerializedString()
+            if string.IsNullOrEmpty(name) {
+                return false
+            }
+            if !TrySkipCustomAttributeValue(module, &blob, tag, elementTag, enumByteSize) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func TryReadCustomAttributeFieldOrPropType(
+        module MetadataModule,
+        ref blob BlobReader,
+        allowArray bool,
+        allowBoxed bool,
+        out tag uint8,
+        out elementTag uint8,
+        out enumByteSize int32
+    ) bool {
+        tag = 0
+        elementTag = 0
+        enumByteSize = 0
+        if blob.RemainingBytes < 1 {
+            return false
+        }
+        tag = blob.ReadByte()
+        if (tag >= 0x02 && tag <= 0x0E) || tag == 0x50 {
+            return true
+        }
+        if tag == 0x51 {
+            return allowBoxed
+        }
+        if tag == 0x55 {
+            if blob.RemainingBytes < 1 {
+                return false
+            }
+            let enumTypeName = blob.ReadSerializedString()
+            if string.IsNullOrEmpty(enumTypeName) {
+                return false
+            }
+            enumByteSize = ResolveEnumByteSize(module, enumTypeName)
+            return enumByteSize > 0
+        }
+        if tag == 0x1D && allowArray {
+            return TryReadCustomAttributeFieldOrPropType(
+                module,
+                &blob,
+                allowArray: false,
+                allowBoxed: true,
+                out elementTag,
+                out _,
+                out enumByteSize
+            )
+        }
+        return false
+    }
+
+    private func TrySkipCustomAttributeValue(
+        module MetadataModule,
+        ref blob BlobReader,
+        tag uint8,
+        elementTag uint8,
+        enumByteSize int32
+    ) bool {
+        switch tag {
+            case 0x02, 0x04, 0x05 {
+                if blob.RemainingBytes < 1 {
+                    return false
+                }
+                blob.ReadByte()
+                return true
+            }
+            case 0x03, 0x06, 0x07 {
+                if blob.RemainingBytes < 2 {
+                    return false
+                }
+                blob.ReadUInt16()
+                return true
+            }
+            case 0x08, 0x09, 0x0C {
+                if blob.RemainingBytes < 4 {
+                    return false
+                }
+                blob.ReadUInt32()
+                return true
+            }
+            case 0x0A, 0x0B, 0x0D {
+                if blob.RemainingBytes < 8 {
+                    return false
+                }
+                blob.ReadUInt64()
+                return true
+            }
+            case 0x0E, 0x50 {
+                if blob.RemainingBytes < 1 {
+                    return false
+                }
+                let _ = blob.ReadSerializedString()
+                return true
+            }
+            case 0x55 {
+                if enumByteSize <= 0 || blob.RemainingBytes < enumByteSize {
+                    return false
+                }
+                blob.Offset = blob.Offset + enumByteSize
+                return true
+            }
+            case 0x51 {
+                if !TryReadCustomAttributeFieldOrPropType(
+                    module,
+                    &blob,
+                    allowArray: true,
+                    allowBoxed: false,
+                    out var innerTag,
+                    out var innerElementTag,
+                    out var innerEnumSize
+                ) {
+                    return false
+                }
+                return TrySkipCustomAttributeValue(module, &blob, innerTag, innerElementTag, innerEnumSize)
+            }
+            case 0x1D {
+                if blob.RemainingBytes < 4 {
+                    return false
+                }
+                let length = blob.ReadInt32()
+                if length == -1 {
+                    return true
+                }
+                if length < -1 || length > blob.RemainingBytes {
+                    return false
+                }
+                for var i = 0; i < length; i++ {
+                    if !TrySkipCustomAttributeValue(module, &blob, elementTag, 0, enumByteSize) {
+                        return false
+                    }
+                }
+                return true
+            }
+            default {
+                return false
+            }
+        }
+    }
+
+    private func ResolveEnumByteSize(module MetadataModule, serializedTypeName string) int32 {
+        let comma = serializedTypeName.IndexOf(',')
+        let fullName = if comma >= 0 {
+            serializedTypeName.Substring(0, comma).Trim()
+        } else {
+            serializedTypeName.Trim()
+        }
+        let assemblyName = if comma >= 0 {
+            NormalizeAssemblyName(serializedTypeName.Substring(comma + 1))
+        } else {
+            nil
+        }
+        var resolved ResolvedTypeReference? = nil
+        if assemblyName != nil {
+            resolved = module.Set.TryResolveNameInAssembly(assemblyName, fullName)
+        } else if module.TryGetDefinition(fullName, out var localHandle) {
+            resolved = ResolvedTypeReference(module, localHandle)
+        } else {
+            resolved = module.Set.TryResolveName(fullName)
+        }
+        if resolved == nil || !resolved.IsResolved {
+            return 0
+        }
+        let enumSymbol = module.Set.GetTypeSymbol(resolved)
+        if enumSymbol == nil || !enumSymbol.Kinds.IsEnum {
+            return 0
+        }
+        for field in enumSymbol.Fields {
+            if (field.Flags & FieldAttributes.Static) != 0 {
+                continue
+            }
+            let underlying = field.FieldType
+            if object.ReferenceEquals(underlying, TypeSymbol.Int8) || object.ReferenceEquals(
+                underlying,
+                TypeSymbol.UInt8
+            ) ||
+                object.ReferenceEquals(underlying, TypeSymbol.Bool) {
+                return 1
+            }
+            if object.ReferenceEquals(underlying, TypeSymbol.Int16) || object.ReferenceEquals(
+                underlying,
+                TypeSymbol.UInt16
+            ) ||
+                object.ReferenceEquals(underlying, TypeSymbol.Char) {
+                return 2
+            }
+            if object.ReferenceEquals(underlying, TypeSymbol.Int32) || object.ReferenceEquals(
+                underlying,
+                TypeSymbol.UInt32
+            ) {
+                return 4
+            }
+            if object.ReferenceEquals(underlying, TypeSymbol.Int64) || object.ReferenceEquals(
+                underlying,
+                TypeSymbol.UInt64
+            ) {
+                return 8
+            }
+            return 0
+        }
+        return 0
     }
 
     /// Tells whether [`module`](paramref) grants internal access to [`consumerAssemblyName`](paramref).
