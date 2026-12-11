@@ -863,14 +863,16 @@ internal shared class MetadataMemberLookup {
     /// `System.Delegate`, `System.MulticastDelegate`, or types without a unique public `Invoke` method (ADR-0209 Q22).
     internal func TryGetDelegateInvokeMethod(type MetadataTypeSymbol) MetadataMethodSymbol? {
         var kinds MetadataTypeKinds
+        var isBaseChainComplete bool
         try {
             kinds = type.Kinds
+            isBaseChainComplete = type.IsBaseChainComplete
         } catch (ex Exception) when ex is BadImageFormatException ||
             ex is ArgumentException ||
             ex is InvalidOperationException {
             return nil
         }
-        if !kinds.IsDelegate || kinds.IsInterface {
+        if !isBaseChainComplete || !kinds.IsDelegate || kinds.IsInterface {
             return nil
         }
         let set = type.Module.Set
@@ -946,22 +948,38 @@ internal shared class MetadataMemberLookup {
         }
     }
 
-    /// Tells whether [`property`](paramref)'s signature and selected accessor (`Getter ?? Setter`, matching MLC
-    /// `RoProperty.GetIndexParameters`) decode cleanly with no (cref:MissingTypeSymbol) (ADR-0209 table 7b, Q6/Q26).
-    internal func HasCompleteReadableSignature(property MetadataPropertySymbol) bool {
+    /// Selects the primary accessor (`Getter ?? Setter`) of [`property`](paramref), filtering out private accessors
+    /// when [`isInherited`](paramref) is `true` to match MLC v9.0.0 `RoProperty` + `Helpers.FilterInheritedAccessor`.
+    internal func SelectPropertyAccessor(property MetadataPropertySymbol, isInherited bool) MetadataMethodSymbol? {
+        let module = property.Owner.Module
+        if !property.Getter.IsNil {
+            let getter = module.GetMethodSymbol(property.Getter)
+            if !isInherited || (getter.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Private {
+                return getter
+            }
+        }
+        if !property.Setter.IsNil {
+            let setter = module.GetMethodSymbol(property.Setter)
+            if !isInherited || (setter.Flags & MethodAttributes.MemberAccessMask) != MethodAttributes.Private {
+                return setter
+            }
+        }
+        return nil
+    }
+
+    /// Tells whether [`property`](paramref)'s signature and selected accessor (`Getter ?? Setter`, filtered for
+    /// inherited private accessors when [`isInherited`](paramref) is `true` to match MLC `RoProperty.GetIndexParameters`)
+    /// decode cleanly with no (cref:MissingTypeSymbol) (ADR-0209 table 7b, Q6/Q26).
+    internal func HasCompleteReadableSignature(property MetadataPropertySymbol, isInherited bool = false) bool {
         try {
             if property.Signature.ContainsMissing {
                 return false
             }
-            let accessorHandle = if !property.Getter.IsNil {
-                property.Getter
-            } else {
-                property.Setter
-            }
-            if accessorHandle.IsNil {
+            let accessor = SelectPropertyAccessor(property, isInherited)
+            if accessor == nil {
                 return false
             }
-            return HasCompleteReadableSignature(property.Owner.Module.GetMethodSymbol(accessorHandle))
+            return HasCompleteReadableSignature(accessor)
         } catch (ex Exception) when ex is BadImageFormatException ||
             ex is ArgumentException ||
             ex is InvalidOperationException {
@@ -1256,24 +1274,24 @@ internal class MetadataExtensionMethodIndex {
                 CollectFallbackPropertyScopeNames(chain, names)
                 return
             }
-            // Matches MLC v9.0.0 QueriedMemberList<PropertyInfo> + PropertyPolicies + MemberPolicies:
-            // primary accessor is Getter ?? Setter, private primary accessors on ancestors are skipped,
-            // non-private static ancestors participate in suppression/decoding before inherited-static
-            // filtering, and accessor names are matched before decoding signatures or PropertyType.
-            let priorByAccessorName = Dictionary[string, List[MetadataPropertySymbol]](StringComparer.Ordinal)
+            // Matches MLC v9.0.0 QueriedMemberList<PropertyInfo> + PropertyPolicies + MemberPolicies +
+            // Helpers.FilterInheritedAccessor: inherited private accessors are hidden before selecting
+            // Getter ?? Setter for visibility, suppression, and readability; non-private static ancestors
+            // participate in suppression/decoding before inherited-static filtering; accessor names are
+            // matched before decoding signatures or PropertyType.
+            let priorByAccessorName = Dictionary[string, List[(MetadataPropertySymbol, MetadataMethodSymbol, bool)]](
+                StringComparer.Ordinal
+            )
             let pendingNames = List[string]()
             for var level = 0; level < chain.Count; level++ {
-                let levelProps = List[MetadataPropertySymbol]()
+                let isInherited = level > 0
+                let levelProps = List[(MetadataPropertySymbol, MetadataMethodSymbol, bool)]()
                 for prop in chain[level].MemberIndex.Properties {
-                    let accessor = GetPrimaryPropertyAccessor(prop)
-                    if level > 0 &&
-                        (
-                        accessor == nil ||
-                            (accessor.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Private
-                    ) {
+                    let accessor = MetadataMemberLookup.SelectPropertyAccessor(prop, isInherited)
+                    if isInherited && accessor == nil {
                         continue
                     }
-                    if level > 0 && accessor != nil && priorByAccessorName.TryGetValue(
+                    if isInherited && accessor != nil && priorByAccessorName.TryGetValue(
                         accessor.Name,
                         out var moreDerived
                     ) {
@@ -1285,22 +1303,23 @@ internal class MetadataExtensionMethodIndex {
                             continue
                         }
                     }
-                    levelProps.Add(prop)
-                    let isInheritedStatic = level > 0 &&
+                    if accessor != nil {
+                        levelProps.Add((prop, accessor, isInherited))
+                    }
+                    let isInheritedStatic = isInherited &&
                         accessor != nil &&
                         (accessor.Flags & MethodAttributes.Static) != 0
-                    if !isInheritedStatic && MetadataMemberLookup.HasCompleteReadableSignature(prop) {
+                    if !isInheritedStatic && MetadataMemberLookup.HasCompleteReadableSignature(prop, isInherited) {
                         pendingNames.Add(prop.Name)
                     }
                 }
-                for prop in levelProps {
-                    if GetPrimaryPropertyAccessor(prop) is {} accessor {
-                        if !priorByAccessorName.TryGetValue(accessor.Name, out var list) {
-                            list = List[MetadataPropertySymbol]()
-                            priorByAccessorName[accessor.Name] = list
-                        }
-                        list.Add(prop)
+                for entry in levelProps {
+                    let accessorName = entry.Item2.Name
+                    if !priorByAccessorName.TryGetValue(accessorName, out var list) {
+                        list = List[(MetadataPropertySymbol, MetadataMethodSymbol, bool)]()
+                        priorByAccessorName[accessorName] = list
                     }
+                    list.Add(entry)
                 }
             }
             names.AddRange(pendingNames)
@@ -1317,18 +1336,17 @@ internal class MetadataExtensionMethodIndex {
         }
 
         private func TryCheckPropertySuppressed(
-            moreDerived List[MetadataPropertySymbol],
+            moreDerived List[(MetadataPropertySymbol, MetadataMethodSymbol, bool)],
             baseProp MetadataPropertySymbol,
             baseAccessor MetadataMethodSymbol,
             out isSuppressed bool
         ) bool {
             isSuppressed = false
             let baseStatic = (baseAccessor.Flags & MethodAttributes.Static) != 0
-            for priorProp in moreDerived {
-                let priorAccessor = GetPrimaryPropertyAccessor(priorProp)
-                if priorAccessor == nil {
-                    continue
-                }
+            for prior in moreDerived {
+                let priorProp = prior.Item1
+                let priorAccessor = prior.Item2
+                let priorIsInherited = prior.Item3
                 if !TryAreMethodSignaturesEqual(baseAccessor, priorAccessor, out var sigsEqual) {
                     return false
                 }
@@ -1338,8 +1356,8 @@ internal class MetadataExtensionMethodIndex {
                 if ((priorAccessor.Flags & MethodAttributes.Static) != 0) != baseStatic {
                     continue
                 }
-                if !MetadataMemberLookup.HasCompleteReadableSignature(priorProp) ||
-                    !MetadataMemberLookup.HasCompleteReadableSignature(baseProp) {
+                if !MetadataMemberLookup.HasCompleteReadableSignature(priorProp, priorIsInherited) ||
+                    !MetadataMemberLookup.HasCompleteReadableSignature(baseProp, isInherited: true) {
                     return false
                 }
                 if MetadataTypeKeys.Of(priorProp.Signature.ReturnType) ==
@@ -1459,17 +1477,6 @@ internal class MetadataExtensionMethodIndex {
             }
             equal = true
             return true
-        }
-
-        private func GetPrimaryPropertyAccessor(property MetadataPropertySymbol) MetadataMethodSymbol? {
-            let module = property.Owner.Module
-            if !property.Getter.IsNil {
-                return module.GetMethodSymbol(property.Getter)
-            }
-            if !property.Setter.IsNil {
-                return module.GetMethodSymbol(property.Setter)
-            }
-            return nil
         }
 
         private func IsInheritedInstanceField(flags FieldAttributes) bool -> (flags & FieldAttributes.Static) == 0 &&

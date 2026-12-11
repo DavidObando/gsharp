@@ -2239,6 +2239,68 @@ open class Issue5144MemberLookupTests {
     }
 
     @Fact
+    func Q22_DelegateSignature_BaseWithOmittedModoptDependency_ReturnsFalseLikeMlc() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let path = Path.Combine(dir, "ModoptDelBase5144.dll")
+            File.WriteAllBytes(path, BuildModoptDelegateBaseAssembly("ModoptDelBase5144"))
+            using let resolver = HandleResolver([]string{path})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("ModoptDelBase5144")!!
+            let del = TypeOf(module, "ModoptDelNs5144.ModoptDel")
+            let clrDel = resolver.FindTypeForComparison("ModoptDelBase5144", "ModoptDelNs5144.ModoptDel")!!
+
+            Assert.False(del.IsBaseChainComplete)
+            Assert.False(ClrLoadContext.TryGetDelegateSignature(clrDel, out _, out _))
+            Assert.Null(MetadataMemberLookup.TryGetDelegateInvokeMethod(del))
+            Assert.False(MetadataMemberLookup.TryGetDelegateSignature(del, out _, out _))
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
+    func Q26_ExtensionAliasScope_InheritedPropertyWithPrivateGetAndPublicSet_RetainedLikeMlc() {
+        using let baseLib = CSharpFixture(
+            "namespace N5144MixedPropBase { public abstract class MixedPropBase { public int if_ { private get { return 0; } set { } } } }",
+            assemblyName: "MixedPropBase5144"
+        )
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let holderPath = Path.Combine(dir, "MixedPropHolder5144.dll")
+            File.WriteAllBytes(holderPath, BuildMixedPropBaseHolderAssembly("MixedPropHolder5144"))
+            using let resolver = HandleResolver([]string{baseLib.AssemblyPath, holderPath})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("MixedPropHolder5144")!!
+            let holder = TypeOf(module, "MixedPropHolderNs5144.MixedPropExt")
+            let clrHolder = resolver.FindTypeForComparison(
+                "MixedPropHolder5144",
+                "MixedPropHolderNs5144.MixedPropExt"
+            )!!
+
+            const allMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance
+            let reflectionProps = ClrTypeUtilities
+                .SafeGetProperties(clrHolder, allMembers)
+                .Select((p PropertyInfo) -> p.Name)
+                .ToArray()
+            Assert.Contains("if_", reflectionProps)
+
+            Assert.Single(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "if__", nil))
+            Assert.Empty(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "if_", nil))
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
     func Q6_CompareMode_TypeDeclaringMissingMemberProbeName_HasZeroDisagreements() {
         using let fixture = CSharpFixture(
             "namespace N5144Q6Probe { public class ProbeNameHost { public int __MissingMember5144__() { return 1; } } }",
@@ -6403,6 +6465,166 @@ open class Issue5144MemberLookupTests {
         metadata.AddCustomAttribute(extIf, extCtorRef, emptyAttrBlob)
         metadata.AddCustomAttribute(vtType, extCtorRef, emptyAttrBlob)
         metadata.AddCustomAttribute(enumType, extCtorRef, emptyAttrBlob)
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildModoptDelegateBaseAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let omittedRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("OmittedDelBaseMod5144"),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let multicastRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("MulticastDelegate")
+        )
+        let missingModRef = metadata.AddTypeReference(
+            omittedRef,
+            metadata.GetOrAddString("N5144DelMod"),
+            metadata.GetOrAddString("MissingMod")
+        )
+        let baseSpecBlob = BlobBuilder()
+        let baseEncoder = BlobEncoder(baseSpecBlob).TypeSpecificationSignature()
+        baseEncoder.CustomModifiers().AddModifier(missingModRef, isOptional: true)
+        baseEncoder.Type(multicastRef, isValueType: false)
+        let baseSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(baseSpecBlob))
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let invokeMethod = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot,
+            MethodImplAttributes.Runtime,
+            metadata.GetOrAddString("Invoke"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x01, 0x08, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("ModoptDelNs5144"),
+            metadata.GetOrAddString("ModoptDel"),
+            baseSpec,
+            MetadataTokens.FieldDefinitionHandle(1),
+            invokeMethod
+        )
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildMixedPropBaseHolderAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let baseAsmRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("MixedPropBase5144"),
+            Version(0, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let baseTypeRef = metadata.AddTypeReference(
+            baseAsmRef,
+            metadata.GetOrAddString("N5144MixedPropBase"),
+            metadata.GetOrAddString("MixedPropBase")
+        )
+        let extTypeRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("ExtensionAttribute")
+        )
+        let extCtorRef = metadata.AddMemberReference(
+            extTypeRef,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x01})
+        )
+        let emptyAttrBlob = metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let extIf = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("if"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x08, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let holder = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+            metadata.GetOrAddString("MixedPropHolderNs5144"),
+            metadata.GetOrAddString("MixedPropExt"),
+            baseTypeRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            extIf
+        )
+        metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(holder, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(extIf, extCtorRef, emptyAttrBlob)
         let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
         let blob = BlobBuilder()
         pe.Serialize(blob)
