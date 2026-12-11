@@ -2326,6 +2326,113 @@ func ProbeNodeRec[V IEquatable[ChainB48[V]]](bNode BoxTp48[V]) {
         }
     }
 
+    /// Issue #6388 R49:
+    /// 1. Unconstrained `V` in `IBox[V]` accepts nullable open reference generic `IBox<List<U>?>`, while non-null-constrained `V class` rejects `IBox<List<U>?>`.
+    /// 2. Multi-instantiated generic interfaces (`Wrap<U> : IProd<Tuple<string?, U>>, IProd<Tuple<int, U>>`) pair each open CLR projection with its own annotated supertype (accepting `Tuple<string?, int>` and `Tuple<int, int>`, rejecting nullability-mismatched `Tuple<string, int>`).
+    /// 3. Invariant `V init()` rejects `NoCtor<U>` (lacking a public parameterless constructor) while accepting `List<U>`.
+    @Fact
+    func Issue6388_R49_LookupMembers_UnconstrainedNullableMultiInterfaceAndCtorConstraint() {
+        let dir = CreateWorkDir("issue6388-r49-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+namespace ExtR49Meta
+{
+    public interface IBox49<X> { }
+    public interface IConsumer49<in X> { }
+    public interface IProd49<out X> { }
+    public sealed class Wrap49<U> : IProd49<Tuple<string?, U>>, IProd49<Tuple<int, U>> { }
+    public sealed class NoCtor49<U>
+    {
+        public NoCtor49(int seed) { }
+    }
+    public static class Ext49
+    {
+        extension<T, U>(T self) where T : IBox49<List<U>?>
+        {
+            public int this[U a] => 1;
+        }
+        extension<T, U>(T self) where T : IConsumer49<Wrap49<U>>
+        {
+            public int this[U a, int b] => 2;
+        }
+        extension<T, U>(T self) where T : IBox49<NoCtor49<U>>
+        {
+            public int this[U a, int b, int c] => 3;
+        }
+        extension<T, U>(T self) where T : IBox49<List<U>>
+        {
+            public int this[U a, int b, int c, int d] => 4;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR49Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR49Meta
+
+class BoxTp49[A] : IBox49[A] { }
+class ConsIntInt49 : IConsumer49[IProd49[Tuple[int32, int32]]] { }
+class ConsStrNullInt49 : IConsumer49[IProd49[Tuple[string?, int32]]] { }
+class ConsStrInt49 : IConsumer49[IProd49[Tuple[string, int32]]] { }
+
+func ProbeUncon[V](bUncon BoxTp49[V]) {
+    let _ = bUncon
+}
+
+func ProbeNotNullRef[V class](bRef BoxTp49[V]) {
+    let _ = bRef
+}
+
+func ProbeInit[V init()](bInit BoxTp49[V]) {
+    let _ = bInit
+}
+
+func ProbeConcrete(cIntInt ConsIntInt49, cStrNullInt ConsStrNullInt49, cStrInt ConsStrInt49) {
+    let _ = cIntInt
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta49.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let LookupIdxCount = func (pos int32, recv TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(pos, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ParamType = func (pos int32, paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(pos, paramName))).Type
+            }
+
+            // 1. Unconstrained V accepts IBox<List<U>?> (1-arg); V class rejects IBox<List<U>?>.
+            let unconPos = gsSrc.IndexOf("let _ = bUncon", StringComparison.Ordinal)
+            let refPos = gsSrc.IndexOf("let _ = bRef", StringComparison.Ordinal)
+            Assert.Equal(1, LookupIdxCount(unconPos, ParamType(unconPos, "bUncon"), 1))
+            Assert.Equal(0, LookupIdxCount(refPos, ParamType(refPos, "bRef"), 1))
+
+            // 2. Multi-interface Wrap49<U> (2-arg): Tuple<int,int> & Tuple<string?,int> accepted; Tuple<string,int> rejected.
+            let cPos = gsSrc.IndexOf("let _ = cIntInt", StringComparison.Ordinal)
+            Assert.Equal(1, LookupIdxCount(cPos, ParamType(cPos, "cIntInt"), 2))
+            Assert.Equal(1, LookupIdxCount(cPos, ParamType(cPos, "cStrNullInt"), 2))
+            Assert.Equal(0, LookupIdxCount(cPos, ParamType(cPos, "cStrInt"), 2))
+
+            // 3. V init() rejects NoCtor49<U> (3-arg) and accepts List<U> (4-arg).
+            let initPos = gsSrc.IndexOf("let _ = bInit", StringComparison.Ordinal)
+            let bInit = ParamType(initPos, "bInit")
+            Assert.Equal(0, LookupIdxCount(initPos, bInit, 3))
+            Assert.Equal(1, LookupIdxCount(initPos, bInit, 4))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

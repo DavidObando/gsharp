@@ -11366,26 +11366,32 @@ internal shared class ClrOverloadResolution {
         }
         // Validate outer reference nullability on open generic/array nodes before descending into children (#6388).
         if expectedAnnotatedSym != nil && (expectedOpenClr.IsArray || !expectedOpenClr.IsValueType) {
-            let actualNull = actualSym.ReferenceNullability
-            let expectedNull = expectedAnnotatedSym.ReferenceNullability
-            if varMask == GenericParameterAttributes.None {
-                if actualNull != expectedNull {
-                    return false
-                }
-            } else if varMask == GenericParameterAttributes.Covariant {
-                if expectedNull == ReferenceNullabilityKind.NotNull &&
-                    (
-                    actualNull == ReferenceNullabilityKind.Nullable || actualNull == ReferenceNullabilityKind.Platform
-                ) {
-                    return false
-                }
-            } else if varMask == GenericParameterAttributes.Contravariant {
-                if actualNull == ReferenceNullabilityKind.NotNull &&
-                    (
-                    expectedNull == ReferenceNullabilityKind.Nullable ||
-                        expectedNull == ReferenceNullabilityKind.Platform
-                ) {
-                    return false
+            let actualBareForNull = PlatformTypeSymbol.StripTopLevel(actualSym)
+            let deferTpOuterNull = actualBareForNull is TypeParameterSymbol tpNullOuter &&
+                !tpNullOuter.ProvesNotNullConstraint
+            if !deferTpOuterNull {
+                let actualNull = actualSym.ReferenceNullability
+                let expectedNull = expectedAnnotatedSym.ReferenceNullability
+                if varMask == GenericParameterAttributes.None {
+                    if actualNull != expectedNull {
+                        return false
+                    }
+                } else if varMask == GenericParameterAttributes.Covariant {
+                    if expectedNull == ReferenceNullabilityKind.NotNull &&
+                        (
+                        actualNull == ReferenceNullabilityKind.Nullable ||
+                            actualNull == ReferenceNullabilityKind.Platform
+                    ) {
+                        return false
+                    }
+                } else if varMask == GenericParameterAttributes.Contravariant {
+                    if actualNull == ReferenceNullabilityKind.NotNull &&
+                        (
+                        expectedNull == ReferenceNullabilityKind.Nullable ||
+                            expectedNull == ReferenceNullabilityKind.Platform
+                    ) {
+                        return false
+                    }
                 }
             }
         }
@@ -11870,10 +11876,7 @@ internal shared class ClrOverloadResolution {
                     }
                     var compat = true
                     for var m = 0; m < projClrArgs.Length; m++ {
-                        if !projClrArgs[m].ContainsGenericParameters && UnwrapNullableAndPlatformForProjection(
-                            candAnn[m]
-                        )?.ClrType is {} annClr &&
-                            !ClrTypeUtilities.AreSame(annClr, projClrArgs[m]) {
+                        if !AnnotatedArgMatchesProjectedClrShape(candAnn[m], projClrArgs[m]) {
                             compat = false
                             break
                         }
@@ -11974,6 +11977,89 @@ internal shared class ClrOverloadResolution {
             return true
         }
         return false
+    }
+
+    private func AnnotatedArgMatchesProjectedClrShape(annSym TypeSymbol, projClr Type) bool {
+        if projClr.IsGenericParameter {
+            return true
+        }
+        let unwrapped = UnwrapNullableAndPlatformForProjection(annSym)
+        if unwrapped == nil {
+            return false
+        }
+        if projClr.IsArray {
+            if unwrapped is TypeParameterSymbol {
+                return false
+            }
+            if projClr.IsSZArray {
+                let annElem TypeSymbol? = switch unwrapped {
+                    case s is SliceTypeSymbol: s.ElementType
+                    case a is ArrayTypeSymbol: a.ElementType
+                    case ma is MetadataArrayTypeSymbol{IsVector: true}: ma.ElementType
+                    case _ when unwrapped.ClrType is {IsSZArray: true} && unwrapped.GetElementPositions() is [var e]: e
+                    case _ when unwrapped.ClrType is {IsSZArray: true} c && c.GetElementType() is {} ec:
+                    TypeSymbol.FromClrTypeWithoutNullability(ec, NullabilityFreeReason.TypeStructure)
+                    default: default(TypeSymbol?)
+                }
+                return annElem != nil && projClr.GetElementType() is {} pe &&
+                    AnnotatedArgMatchesProjectedClrShape(annElem, pe)
+            }
+            return unwrapped.ClrType is {IsArray: true, IsSZArray: false} mc &&
+                mc.GetArrayRank() == projClr.GetArrayRank() && projClr.GetElementType() is {} mpe &&
+                mc.GetElementType() is {} mac &&
+                AnnotatedArgMatchesProjectedClrShape(
+                TypeSymbol.FromClrTypeWithoutNullability(mac, NullabilityFreeReason.TypeStructure),
+                mpe
+            )
+        }
+        if projClr.IsGenericType {
+            let projDef = projClr.GetGenericTypeDefinition()
+            if projDef.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true {
+                let annElems = FlattenSymbolicValueTupleElems(PlatformTypeSymbol.StripTopLevel(annSym))
+                let projElems = FlattenClrValueTupleArgs(projClr)
+                if annElems == nil || annElems.Count != projElems.Count {
+                    return false
+                }
+                for var t = 0; t < projElems.Count; t++ {
+                    if !AnnotatedArgMatchesProjectedClrShape(annElems[t], projElems[t]) {
+                        return false
+                    }
+                }
+                return true
+            }
+            if !TryExtractGenericTargetInfo(unwrapped, out var annDefName, out var annArgs) || !string.Equals(
+                annDefName,
+                projDef.FullName,
+                StringComparison.Ordinal
+            ) {
+                return false
+            }
+            let projArgs = projClr.GetGenericArguments()
+            if annArgs.IsDefaultOrEmpty || annArgs.Length != projArgs.Length {
+                return true
+            }
+            for var i = 0; i < projArgs.Length; i++ {
+                if !AnnotatedArgMatchesProjectedClrShape(annArgs[i], projArgs[i]) {
+                    return false
+                }
+            }
+            return true
+        }
+        return unwrapped.ClrType is {} annClr && ClrTypeUtilities.AreSame(annClr, projClr)
+    }
+
+    private func OpenGenericDefinitionHasPublicParameterlessConstructor(subDef Type) bool {
+        if subDef.IsValueType {
+            return true
+        }
+        if subDef.IsInterface || subDef.IsAbstract {
+            return false
+        }
+        try {
+            return subDef.GetConstructor(Type.EmptyTypes) is {IsPublic: true}
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
     }
 
     private func CollectProjectedAnnotatedSupertypes(expectedAnnotatedSym TypeSymbol, targetDefName string) List[
@@ -12100,7 +12186,7 @@ internal shared class ClrOverloadResolution {
             for p in GSharp.Core.CodeAnalysis.Binding.Binder.EnumerateForwardedParameterChain(tp) {
                 if !allowSupertypeInstantiation &&
                     p.HasDefaultConstructorConstraint &&
-                    (subDef.IsInterface || subDef.IsAbstract) {
+                    !OpenGenericDefinitionHasPublicParameterlessConstructor(subDef) {
                     return false
                 }
                 if p.InterfaceConstraint != nil {
