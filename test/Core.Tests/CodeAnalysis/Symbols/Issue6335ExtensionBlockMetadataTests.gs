@@ -2433,6 +2433,145 @@ func ProbeConcrete(cIntInt ConsIntInt49, cStrNullInt ConsStrNullInt49, cStrInt C
         }
     }
 
+    /// Issue #6388 R50:
+    /// 1. Indirect multi-interface hierarchy (`Wrap<U> : IMid<Tuple<string?, U>>, IMid<Tuple<int, U>>` with `IMid<X> : IProd<X>`) preserves both paths (`IProd<Tuple<int, int>>` accepted, `IProd<Tuple<string, int>>` rejected).
+    /// 2. `Probe[V unmanaged]` rejects `IBox<KeyValuePair<string, U>>` (managed string field) while accepting `IBox<KeyValuePair<int, U>>`.
+    /// 3. Forwarded `init()` is non-transitive (`Probe[B init(), V B]` accepts both `IBox<NoCtor50<U>>` and `IBox<U[]>`).
+    /// 4. Value-type `Nullable<T>` arguments inside multi-instantiated interfaces (`WrapNull<U> : IProd<Tuple<int?, U>>, IProd<Tuple<long?, U>>`) match `Tuple<int?, int>` and `Tuple<long?, int>`.
+    /// 5. Contravariant `V AbstractBase50 init()` rejects `IConsumer<AbstractDerived50<U>>` when no class in `[AbstractDerived50 .. AbstractBase50]` has a public parameterless constructor.
+    @Fact
+    func Issue6388_R50_LookupMembers_IndirectMultiInterfaceUnmanagedNonTransitiveCtorAndValueNullable() {
+        let dir = CreateWorkDir("issue6388-r50-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+namespace ExtR50Meta
+{
+    public interface IBox50<X> { }
+    public interface IConsumer50<in X> { }
+    public interface IProd50<out X> { }
+    public interface IMid50<out X> : IProd50<X> { }
+    public interface IWrapIndirect50<U> : IMid50<Tuple<string?, U>>, IMid50<Tuple<int, U>> { }
+    public sealed class WrapValNull50<U> : IProd50<Tuple<int?, U>>, IProd50<Tuple<long?, U>> { }
+    public sealed class NoCtor50<U>
+    {
+        public NoCtor50(int seed) { }
+    }
+    public abstract class AbstractBase50 { }
+    public abstract class AbstractDerived50<U> : AbstractBase50 { }
+    public static class Ext50
+    {
+        extension<T, U>(T self) where T : IConsumer50<IWrapIndirect50<U>>
+        {
+            public int this[U a] => 1;
+        }
+        extension<T, U>(T self) where T : IBox50<KeyValuePair<string, U>>
+        {
+            public int this[U a, int b] => 2;
+        }
+        extension<T, U>(T self) where T : IBox50<KeyValuePair<int, U>>
+        {
+            public int this[U a, int b, int c] => 3;
+        }
+        extension<T, U>(T self) where T : IBox50<NoCtor50<U>>
+        {
+            public int this[U a, int b, int c, int d] => 4;
+        }
+        extension<T, U>(T self) where T : IBox50<U[]>
+        {
+            public int this[U a, int b, int c, int d, int e] => 5;
+        }
+        extension<T, U>(T self) where T : IConsumer50<WrapValNull50<U>>
+        {
+            public int this[U a, int b, int c, int d, int e, int f] => 6;
+        }
+        extension<T, U>(T self) where T : IConsumer50<AbstractDerived50<U>>
+        {
+            public int this[U a, int b, int c, int d, int e, int f, int g] => 7;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR50Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR50Meta
+
+class BoxTp50[A] : IBox50[A] { }
+class ConsTp50[A] : IConsumer50[A] { }
+class ConsIntInt50 : IConsumer50[IProd50[Tuple[int32, int32]]] { }
+class ConsStrInt50 : IConsumer50[IProd50[Tuple[string, int32]]] { }
+class ConsNullInt50 : IConsumer50[IProd50[Tuple[int32?, int32]]] { }
+class ConsNullLong50 : IConsumer50[IProd50[Tuple[int64?, int32]]] { }
+
+func ProbeConcrete(
+    cIntInt ConsIntInt50,
+    cStrInt ConsStrInt50,
+    cNullInt ConsNullInt50,
+    cNullLong ConsNullLong50
+) {
+    let _ = cIntInt
+}
+
+func ProbeUnmanaged[V unmanaged](bUnm BoxTp50[V]) {
+    let _ = bUnm
+}
+
+func ProbeFwdCtor[B init(), V B](bFwd BoxTp50[V]) {
+    let _ = bFwd
+}
+
+func ProbeAbsBaseCtor[V AbstractBase50 init()](cAbs ConsTp50[V]) {
+    let _ = cAbs
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta50.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let LookupIdxCount = func (pos int32, recv TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(pos, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ParamType = func (pos int32, paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(pos, paramName))).Type
+            }
+
+            // 1. Indirect multi-interface WrapIndirect50<U> (1-arg).
+            let cPos = gsSrc.IndexOf("let _ = cIntInt", StringComparison.Ordinal)
+            Assert.Equal(1, LookupIdxCount(cPos, ParamType(cPos, "cIntInt"), 1))
+            Assert.Equal(0, LookupIdxCount(cPos, ParamType(cPos, "cStrInt"), 1))
+
+            // 2. V unmanaged rejects KVP<string, U> (2-arg), accepts KVP<int, U> (3-arg).
+            let unmPos = gsSrc.IndexOf("let _ = bUnm", StringComparison.Ordinal)
+            let bUnm = ParamType(unmPos, "bUnm")
+            Assert.Equal(0, LookupIdxCount(unmPos, bUnm, 2))
+            Assert.Equal(1, LookupIdxCount(unmPos, bUnm, 3))
+
+            // 3. Forwarded init() is non-transitive: Probe[B init(), V B] accepts NoCtor50<U> (4-arg) & U[] (5-arg).
+            let fwdPos = gsSrc.IndexOf("let _ = bFwd", StringComparison.Ordinal)
+            let bFwd = ParamType(fwdPos, "bFwd")
+            Assert.Equal(1, LookupIdxCount(fwdPos, bFwd, 4))
+            Assert.Equal(1, LookupIdxCount(fwdPos, bFwd, 5))
+
+            // 4. Value-type Nullable<T> in multi-interface WrapValNull50<U> (6-arg).
+            Assert.Equal(1, LookupIdxCount(cPos, ParamType(cPos, "cNullInt"), 6))
+            Assert.Equal(1, LookupIdxCount(cPos, ParamType(cPos, "cNullLong"), 6))
+
+            // 5. Contravariant V AbstractBase50 init() rejects AbstractDerived50<U> (7-arg).
+            let absPos = gsSrc.IndexOf("let _ = cAbs", StringComparison.Ordinal)
+            Assert.Equal(0, LookupIdxCount(absPos, ParamType(absPos, "cAbs"), 7))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))

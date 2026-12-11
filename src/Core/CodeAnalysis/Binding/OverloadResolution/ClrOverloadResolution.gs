@@ -12014,6 +12014,21 @@ internal shared class ClrOverloadResolution {
         }
         if projClr.IsGenericType {
             let projDef = projClr.GetGenericTypeDefinition()
+            if projDef.FullName == "System.Nullable`1" {
+                let annBare = PlatformTypeSymbol.StripTopLevel(annSym)
+                let annUnderlying TypeSymbol? = if annBare.TryGetValueNullableUnderlying(out var vUnder) {
+                    vUnder
+                } else if annBare.ClrType is {} vClr && NullableLifting.IsValueTypeNullableClr(vClr) {
+                    TypeSymbol.FromClrTypeWithoutNullability(
+                        vClr.GetGenericArguments()[0],
+                        NullabilityFreeReason.TypeStructure
+                    )
+                } else {
+                    default(TypeSymbol?)
+                }
+                return annUnderlying != nil &&
+                    AnnotatedArgMatchesProjectedClrShape(annUnderlying, projClr.GetGenericArguments()[0])
+            }
             if projDef.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true {
                 let annElems = FlattenSymbolicValueTupleElems(PlatformTypeSymbol.StripTopLevel(annSym))
                 let projElems = FlattenClrValueTupleArgs(projClr)
@@ -12062,16 +12077,100 @@ internal shared class ClrOverloadResolution {
         }
     }
 
+    private func OpenValueTypeMayBeUnmanaged(openValueType Type, visitedTypes HashSet[Type]? = nil) bool {
+        if openValueType.IsGenericParameter ||
+            openValueType.IsPointer ||
+            openValueType.IsPrimitive ||
+            openValueType.IsEnum {
+            return true
+        }
+        if !openValueType.IsValueType {
+            return false
+        }
+        let seen = visitedTypes ?? HashSet[Type](TypeIdentityComparer.Instance)
+        if !seen.Add(openValueType) {
+            return true
+        }
+        try {
+            let fieldOwner = if openValueType.IsGenericType && !openValueType.IsGenericTypeDefinition {
+                openValueType.GetGenericTypeDefinition()
+            } else {
+                openValueType
+            }
+            let ownerParams = if fieldOwner.IsGenericTypeDefinition {
+                fieldOwner.GetGenericArguments()
+            } else {
+                Array.Empty[Type]()
+            }
+            let ownerArgs = if openValueType.IsGenericType && !openValueType.IsGenericTypeDefinition {
+                openValueType.GetGenericArguments()
+            } else {
+                Array.Empty[Type]()
+            }
+            for field in fieldOwner.GetFields(
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly
+            ) {
+                let rawFieldType = field.FieldType
+                let fieldType = if ownerParams.Length > 0 && ownerArgs.Length == ownerParams.Length {
+                    SubstituteOpenGenericParams(rawFieldType, ownerParams, ownerArgs)
+                } else {
+                    rawFieldType
+                }
+                if !OpenValueTypeMayBeUnmanaged(fieldType, seen) {
+                    return false
+                }
+            }
+            return true
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        } finally {
+            seen.Remove(openValueType)
+        }
+    }
+
+    private func ClassChainHasPublicParameterlessConstructorUpTo(subDef Type, upperBoundDef Type) bool {
+        try {
+            var cur Type? = subDef
+            while cur != nil {
+                let curDef = if cur.IsGenericType && !cur.IsGenericTypeDefinition {
+                    cur.GetGenericTypeDefinition()
+                } else {
+                    cur
+                }
+                if OpenGenericDefinitionHasPublicParameterlessConstructor(curDef) {
+                    return true
+                }
+                if SameOpenDefinitionName(curDef, upperBoundDef) {
+                    return false
+                }
+                cur = ClrTypeUtilities.SafeGetBaseType(cur)
+            }
+        } catch (ex Exception) when IsMetadataLoadFailure(ex) {
+            return true
+        }
+        return false
+    }
+
     private func CollectProjectedAnnotatedSupertypes(expectedAnnotatedSym TypeSymbol, targetDefName string) List[
         ImmutableArray[TypeSymbol]
     ] {
         let matches = List[ImmutableArray[TypeSymbol]]()
         let root = PlatformTypeSymbol.StripTopLevel(expectedAnnotatedSym)
-        let queue = Queue[TypeSymbol]()
-        let seenDefs = HashSet[Type](TypeIdentityComparer.Instance)
-        queue.Enqueue(root)
+        let queue = Queue[(TypeSymbol, ImmutableHashSet[Type])]()
+        let seenSymbols = HashSet[string](StringComparer.Ordinal)
+        let SymbolKey = func (sym TypeSymbol) string {
+            let fullName = TryGetGenericOpenDefinition(sym)?.FullName ?? UnwrapNullableAndPlatformForProjection(sym)
+                ?.ClrType
+                ?.FullName ??
+                ""
+            return fullName + "|" + SymbolDisplay.FormatTypeWithInnerNullability(sym)
+        }
+        seenSymbols.Add(SymbolKey(root))
+        queue.Enqueue((root, ImmutableHashSet.Create[Type](TypeIdentityComparer.Instance)))
         while queue.Count > 0 {
-            let cur = queue.Dequeue()
+            let entry = queue.Dequeue()
+            let cur = entry.Item1
+            let ancestors = entry.Item2
             if TryExtractGenericTargetInfo(cur, out var curDefName, out var curArgs) && string.Equals(
                 curDefName,
                 targetDefName,
@@ -12081,12 +12180,20 @@ internal shared class ClrOverloadResolution {
                 matches.Add(curArgs)
             }
             let curDef = TryGetGenericOpenDefinition(cur) ?? UnwrapNullableAndPlatformForProjection(cur)?.ClrType
-            if curDef != nil && !seenDefs.Add(curDef) {
+            if curDef != nil && ancestors.Contains(curDef) {
                 continue
+            }
+            let nextAncestors = if curDef != nil {
+                ancestors.Add(curDef)
+            } else {
+                ancestors
             }
             try {
                 for rel in MemberLookup.GetClrRelationshipTypeSymbols(cur) {
-                    queue.Enqueue(PlatformTypeSymbol.StripTopLevel(rel))
+                    let stripped = PlatformTypeSymbol.StripTopLevel(rel)
+                    if seenSymbols.Add(SymbolKey(stripped)) {
+                        queue.Enqueue((stripped, nextAncestors))
+                    }
                 }
             } catch (ex Exception) when IsMetadataLoadFailure(ex) ||
                 ex is System.IO.InvalidDataException ||
@@ -12118,7 +12225,7 @@ internal shared class ClrOverloadResolution {
         nextVisited.Add(tp)
         try {
             for p in GSharp.Core.CodeAnalysis.Binding.Binder.EnumerateForwardedParameterChain(tp) {
-                if !allowSupertypeInstantiation && p.HasDefaultConstructorConstraint {
+                if !allowSupertypeInstantiation && object.ReferenceEquals(p, tp) && p.HasDefaultConstructorConstraint {
                     return false
                 }
                 if p.InterfaceConstraint != nil {
@@ -12184,7 +12291,10 @@ internal shared class ClrOverloadResolution {
         nextVisited.Add(tp)
         try {
             for p in GSharp.Core.CodeAnalysis.Binding.Binder.EnumerateForwardedParameterChain(tp) {
-                if !allowSupertypeInstantiation &&
+                if subDef.IsValueType && p.HasUnmanagedConstraint && !OpenValueTypeMayBeUnmanaged(expectedOpenClr) {
+                    return false
+                }
+                if !allowSupertypeInstantiation && object.ReferenceEquals(p, tp) &&
                     p.HasDefaultConstructorConstraint &&
                     !OpenGenericDefinitionHasPublicParameterlessConstructor(subDef) {
                     return false
@@ -12203,16 +12313,23 @@ internal shared class ClrOverloadResolution {
                     return false
                 }
                 let classBound = UnwrapNullableAndPlatformForProjection(p.ClassConstraint)
-                if classBound != nil &&
-                    !(classBound is TypeParameterSymbol) &&
-                    !MatchesProjectedSupertypeOfOpenGeneric(
-                    expectedOpenClr,
-                    expectedAnnotatedSym,
-                    classBound,
-                    nextVisited,
-                    depth + 1
-                ) {
-                    return false
+                if classBound != nil && !(classBound is TypeParameterSymbol) {
+                    if !MatchesProjectedSupertypeOfOpenGeneric(
+                        expectedOpenClr,
+                        expectedAnnotatedSym,
+                        classBound,
+                        nextVisited,
+                        depth + 1
+                    ) {
+                        return false
+                    }
+                    if allowSupertypeInstantiation && tp.HasDefaultConstructorConstraint {
+                        let classBoundTarget = TryGetGenericOpenDefinition(classBound) ?? classBound.ClrType
+                        if classBoundTarget != nil && !ClrTypeUtilities.AreSame(classBoundTarget, typeof(object)) &&
+                            !ClassChainHasPublicParameterlessConstructorUpTo(subDef, classBoundTarget) {
+                            return false
+                        }
+                    }
                 }
             }
             return true
