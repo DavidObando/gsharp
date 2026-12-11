@@ -190,7 +190,7 @@ internal shared class LayoutHostTypes {
             return typeof(nint)
         }
         if type is TupleTypeSymbol tuple {
-            return TryResolveTupleHostType(tuple)
+            return TryResolveExactHostType(tuple)
         }
         if type is MetadataTypeSymbol metadataType {
             return TryResolveMetadataHostType(metadataType)
@@ -202,18 +202,6 @@ internal shared class LayoutHostTypes {
             return TryResolveImportedHostType(importedType)
         }
         return nil
-    }
-
-    private func TryResolveTupleHostType(tuple TupleTypeSymbol) Type? {
-        let count = tuple.ElementTypes.Length
-        if count == 0 {
-            return nil
-        }
-        let elements = [count]Type
-        for var i = 0; i < count; i++ {
-            elements[i] = ResolveFieldHostType(tuple.ElementTypes[i])
-        }
-        return BuildHostValueTupleType(elements, 0, count)
     }
 
     private func BuildHostValueTupleType(elements[]Type, start int32, count int32) Type? {
@@ -310,6 +298,9 @@ internal shared class LayoutHostTypes {
         }
         if TryGetBuiltInHostType(type, out var builtIn) {
             return builtIn
+        }
+        if type is FunctionPointerTypeSymbol || type is MetadataFunctionPointerTypeSymbol {
+            return typeof(nint)
         }
         if type is MetadataTypeSymbol metadataType {
             if metadataType.GenericParameters.Length > 0 {

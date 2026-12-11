@@ -373,6 +373,67 @@ struct Outer {
         Assert.Equal(typeof(KeyValuePair[Uri, int64]), LayoutHostTypes.ResolveFieldHostType(mlcWithHostRef))
     }
 
+    @Fact
+    func RuntimeBackedImportedRecordStruct_UsesClrStorageSizeBeforeDynamicOracle() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System.Runtime.InteropServices;",
+                    "namespace N5144Padded {",
+                    "    [StructLayout(LayoutKind.Sequential, Size = 32)]",
+                    "    public record struct PaddedRecord { public int Value; }",
+                    "}"
+                }
+            ),
+            assemblyName: "PaddedRecord5144"
+        )
+        let loaded = fixture.Load()
+        let runtimeType = loaded.GetType("N5144Padded.PaddedRecord", throwOnError: true)!!
+        Assert.True(ImportedTypeSymbol.TryCreateSemanticAggregate(runtimeType, nil, out var aggregate))
+        Assert.NotNull(aggregate)
+        Assert.NotNull(aggregate.ClrType)
+        Assert.Single(aggregate.Fields)
+
+        // Must measure 32 bytes from CLR Marshal.SizeOf, not 4 bytes from the single copied int field.
+        Assert.True(StructLayoutBinder.TryGetStorageSize(aggregate, out var size))
+        Assert.Equal(32, size)
+
+        // Overlap validation detects a reference field at offset 16 overlapping the 32-byte record struct.
+        let holder = MakeExplicitStruct(
+            "OverlapHolder",
+            ImmutableArray.Create(MakeOffsetField("Head", aggregate, 0), MakeOffsetField("Ref", TypeSymbol.String, 16))
+        )
+        let diagnostics = DiagnosticBag()
+        StructLayoutBinder.ReportReferenceFieldOverlaps(holder, diagnostics)
+        Assert.NotEmpty(diagnostics.ToImmutableArray())
+    }
+
+    @Fact
+    func MixedSourceAndPrimitiveTuple_FallsBackWholeFieldToObject() {
+        let tree = SyntaxTree.Parse(SourceText.From("package P\nstruct MySourceStruct { var X int64; var Y int64 }\n"))
+        let scope_ = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree))
+        let sourceStruct = scope_.Structs.Single((s StructSymbol) -> s.Name == "MySourceStruct")
+
+        let mixedTuple = TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](sourceStruct, TypeSymbol.Int64))
+        let nullableMixedTuple = NullableTypeSymbol.Get(mixedTuple)
+        let refNullableElemTuple = TupleTypeSymbol.Get(
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int64, NullableTypeSymbol.Get(TypeSymbol.String))
+        )
+
+        // Any unavailable tuple element falls back for the whole field instead of building ValueTuple<object, long>.
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(mixedTuple))
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(nullableMixedTuple))
+        Assert.Equal(typeof(ValueTuple[int64, string]), LayoutHostTypes.ResolveFieldHostType(refNullableElemTuple))
+
+        let holder = MakePackedStruct(
+            "MixedTupleHolder",
+            ImmutableArray.Create(FieldSymbol("Mixed", mixedTuple, Accessibility.Public))
+        )
+        Assert.True(StructValue.TryGetStorageSize(holder, out var size))
+        Assert.Equal(nint.Size, size)
+    }
+
     shared {
         private func HandleResolver(paths[]string) ReferenceResolver {
             using let _ = MetadataModel.Override(MetadataModelMode.Handles)
@@ -391,6 +452,21 @@ struct Outer {
             symbol.SetLayoutMetadata(StructLayoutMetadata(LayoutKind.Sequential, pack: 1, size: nil))
             symbol.SetInstanceFieldsAndPrimaryConstructorParameters(fields, ImmutableArray[ParameterSymbol].Empty)
             return symbol
+        }
+
+        private func MakeExplicitStruct(name string, fields ImmutableArray[FieldSymbol]) StructSymbol {
+            let tree = SyntaxTree.Parse(SourceText.From("package P\nstruct ${name} {}\n"))
+            let scope_ = Binder.BindGlobalScope(previous: nil, ImmutableArray.Create(tree))
+            let symbol = scope_.Structs.Single((s StructSymbol) -> s.Name == name)
+            symbol.SetLayoutMetadata(StructLayoutMetadata(LayoutKind.Explicit, pack: nil, size: nil))
+            symbol.SetInstanceFieldsAndPrimaryConstructorParameters(fields, ImmutableArray[ParameterSymbol].Empty)
+            return symbol
+        }
+
+        private func MakeOffsetField(name string, type TypeSymbol, offset int32) FieldSymbol {
+            let field = FieldSymbol(name, type, Accessibility.Public)
+            field.SetExplicitOffset(offset)
+            return field
         }
     }
 }

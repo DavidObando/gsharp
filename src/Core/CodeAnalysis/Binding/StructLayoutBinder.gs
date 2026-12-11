@@ -192,7 +192,13 @@ internal shared class StructLayoutBinder {
             return true
         }
         if type is StructSymbol structType {
-            return !structType.IsClass && StructValue.TryGetStorageSize(structType, out size)
+            return !structType.IsClass &&
+                (
+                TryGetClrStorageSize(structType.ClrType, out size) || StructValue.TryGetStorageSize(
+                    structType,
+                    out size
+                )
+            )
         }
         // ADR-0209 sections 8 and 15: Marshal.SizeOf fails on MLC-loaded imported types, so
         // handle-backed imported types keep the same false result until PR 6 symbolic layout.
