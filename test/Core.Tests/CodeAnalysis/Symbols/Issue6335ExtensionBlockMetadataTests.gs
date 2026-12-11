@@ -2178,6 +2178,154 @@ func ProbeEqSelf[T IEquatable[T]](cEqSelf ConsTp47[T]) {
         }
     }
 
+    /// Issue #6388 R48:
+    /// 1. Open array slots validate `TypeParameterSymbol` class/interface bounds (`Box[V]` with `V : IDisposable` rejected for `IBox<U[]>`).
+    /// 2. Contravariant open-generic slots validate `TypeParameterSymbol` bounds (`IConsumer[V]` with `V : IDisposable` rejected for `IConsumer<List<U>>`, while `V : IEnumerable[object]` stays accepted).
+    /// 3. Nested generic argument nullability annotations survive supertype projection (`Wrap<string?, U> : IProd<KeyValuePair<string?, U>>` rejected for `IConsumer<IProd<KeyValuePair<string, int>>>`, `Wrap<string, U>` accepted).
+    /// 4. Deep generic+array nesting (18-layer `IProd<IProd<...<U[]>...>>` vs `IProd<IProd<...<int32>...>>`) descends past depth 16 and rejects cleanly.
+    /// 5. Recursive nested bounds (`Foo<X> : IEquatable<List<Foo<X>>>` with `V : IEquatable<List<V>>`, and `Node<X> : IEquatable<Node<Node<X>>>` with `V : IEquatable<Node<V>>`) thread `visitedTypeParams` through `MatchesPartialOpenSymbolicConstraint` and terminate without stack overflow.
+    @Fact
+    func Issue6388_R48_LookupMembers_RecursiveBoundsArrayTypeParamNestedNullabilityAndDeepArrays() {
+        let dir = CreateWorkDir("issue6388-r48-meta")
+        try {
+            let extSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+namespace ExtR48Meta
+{
+    public interface IBox48<X> { }
+    public interface IConsumer48<in X> { }
+    public interface IProd48<out X> { }
+    public sealed class Wrap48<K, V> : IProd48<KeyValuePair<K, V>> { }
+    public sealed class Foo48<X> : IEquatable<List<Foo48<X>>>
+    {
+        public bool Equals(List<Foo48<X>>? other) => false;
+    }
+    public sealed class ChainB48<Y> { }
+    public sealed class Node48<X> : IEquatable<ChainB48<Node48<X>>>
+    {
+        public bool Equals(ChainB48<Node48<X>>? other) => false;
+    }
+    public static class Ext48
+    {
+        extension<T, U>(T self) where T : IBox48<U[]>
+        {
+            public int this[U a] => 1;
+        }
+        extension<T, U>(T self) where T : IConsumer48<List<U>>
+        {
+            public int this[U a, int b] => 2;
+        }
+        extension<T, U>(T self) where T : IConsumer48<Wrap48<string?, U>>
+        {
+            public int this[U a, int b, int c] => 3;
+        }
+        extension<T, U>(T self) where T : IConsumer48<Wrap48<string, U>>
+        {
+            public int this[U a, int b, int c, int d] => 4;
+        }
+        extension<T, U>(T self) where T : IConsumer48<IProd48<IProd48<IProd48<IProd48<IProd48<IProd48<IProd48<IProd48<IProd48<IProd48<IProd48<IProd48<IProd48<IProd48<IProd48<IProd48<IProd48<U[]>>>>>>>>>>>>>>>>>>
+        {
+            public int this[U a, int b, int c, int d, int e] => 5;
+        }
+        extension<T, U>(T self) where T : IBox48<Foo48<U>>
+        {
+            public int this[U a, int b, int c, int d, int e, int f] => 6;
+        }
+        extension<T, U>(T self) where T : IBox48<Node48<U>>
+        {
+            public int this[U a, int b, int c, int d, int e, int f, int g] => 7;
+        }
+    }
+}
+`
+            let dllPath = CompileCSharp15(dir, "ExtR48Meta", extSrc)
+            using let resolver = ReferenceResolver.WithRuntimeReferences([]string{dllPath})
+            let gsSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR48Meta
+
+class BoxTp48[A] : IBox48[A] { }
+class ConsTp48[A] : IConsumer48[A] { }
+class ConsProdKvp48 : IConsumer48[IProd48[KeyValuePair[string, int32]]] { }
+class ConsDeep18Int48 : IConsumer48[IProd48[IProd48[IProd48[IProd48[IProd48[IProd48[IProd48[IProd48[IProd48[IProd48[IProd48[IProd48[IProd48[IProd48[IProd48[IProd48[IProd48[int32]]]]]]]]]]]]]]]]]] { }
+
+func ProbeArrDisp[V IDisposable](bDisp BoxTp48[V]) {
+    let _ = bDisp
+}
+
+func ProbeArrEnum[V IEnumerable[object]](bEnum BoxTp48[V]) {
+    let _ = bEnum
+}
+
+func ProbeContraDisp[V IDisposable](cDisp ConsTp48[V]) {
+    let _ = cDisp
+}
+
+func ProbeContraEnum[V IEnumerable[object]](cEnum ConsTp48[V]) {
+    let _ = cEnum
+}
+
+func ProbeConcrete(cProdKvp ConsProdKvp48, cDeep18 ConsDeep18Int48) {
+    let _ = cProdKvp
+}
+
+func ProbeFooRec[V IEquatable[List[V]]](bFoo BoxTp48[V]) {
+    let _ = bFoo
+}
+
+func ProbeNodeRec[V IEquatable[ChainB48[V]]](bNode BoxTp48[V]) {
+    let _ = bNode
+}
+`
+            let tree = SyntaxTree.Parse(SourceText.From(gsSrc, "Meta48.gs"))
+            let compilation = Compilation(resolver, tree)
+            Assert.Empty(compilation.GetDiagnostics().Where((d Diagnostic) -> d.Severity == DiagnosticSeverity.Error))
+            let model = compilation.GetSemanticModel(tree)
+            let LookupIdxCount = func (pos int32, recv TypeSymbol, paramCount int32) int32 {
+                return model
+                    .LookupMembers(pos, recv, "Item")
+                    .OfType[PropertySymbol]()
+                    .Where((p PropertySymbol) -> p.IsIndexer && p.Parameters.Length == paramCount)
+                    .Count()
+            }
+            let ParamType = func (pos int32, paramName string) TypeSymbol {
+                return Assert.IsAssignableFrom[ParameterSymbol](Assert.Single(model.LookupSymbols(pos, paramName))).Type
+            }
+
+            // 1. Open array type-parameter bounds (1-arg IBox<U[]>).
+            let bDispPos = gsSrc.IndexOf("let _ = bDisp", StringComparison.Ordinal)
+            let bEnumPos = gsSrc.IndexOf("let _ = bEnum", StringComparison.Ordinal)
+            Assert.Equal(0, LookupIdxCount(bDispPos, ParamType(bDispPos, "bDisp"), 1))
+            Assert.Equal(1, LookupIdxCount(bEnumPos, ParamType(bEnumPos, "bEnum"), 1))
+
+            // 2. Contravariant open generic type-parameter bounds (2-arg IConsumer<List<U>>).
+            let cDispPos = gsSrc.IndexOf("let _ = cDisp", StringComparison.Ordinal)
+            let cEnumPos = gsSrc.IndexOf("let _ = cEnum", StringComparison.Ordinal)
+            Assert.Equal(0, LookupIdxCount(cDispPos, ParamType(cDispPos, "cDisp"), 2))
+            Assert.Equal(1, LookupIdxCount(cEnumPos, ParamType(cEnumPos, "cEnum"), 2))
+
+            // 3. Nested generic argument nullability preserved across supertype projection (3-arg Wrap<string?,U>, 4-arg Wrap<string,U>).
+            let cPos = gsSrc.IndexOf("let _ = cProdKvp", StringComparison.Ordinal)
+            let cProdKvp = ParamType(cPos, "cProdKvp")
+            Assert.Equal(0, LookupIdxCount(cPos, cProdKvp, 3))
+            Assert.Equal(1, LookupIdxCount(cPos, cProdKvp, 4))
+
+            // 4. Deep generic+array nesting (5-arg 18-layer IProd<...<U[]>> vs IProd<...<int32>>).
+            let cDeep18 = ParamType(cPos, "cDeep18")
+            Assert.Equal(0, LookupIdxCount(cPos, cDeep18, 5))
+
+            // 5. Nested recursive bounds terminate cleanly without stack overflow (6-arg Foo48<U>, 7-arg Node48<U>).
+            let bFooPos = gsSrc.IndexOf("let _ = bFoo", StringComparison.Ordinal)
+            let bNodePos = gsSrc.IndexOf("let _ = bNode", StringComparison.Ordinal)
+            Assert.Equal(1, LookupIdxCount(bFooPos, ParamType(bFooPos, "bFoo"), 6))
+            Assert.Equal(1, LookupIdxCount(bNodePos, ParamType(bNodePos, "bNode"), 7))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         private func CreateWorkDir(tag string) string {
             let dir = Path.Combine(AppContext.BaseDirectory, "ext-meta-6335", tag + "_" + Guid.NewGuid().ToString("N"))
