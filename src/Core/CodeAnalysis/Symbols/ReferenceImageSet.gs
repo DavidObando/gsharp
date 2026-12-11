@@ -245,16 +245,198 @@ internal class ReferenceImageSet {
         return module != nil && IsWellKnown(module, resolved.Handle, special)
     }
 
-    /// Gets the interned construction of a definition over type arguments.
+    /// Tells whether [`type`](paramref) can be stored in the shared (cref:ReferenceImageSet) tables
+    /// without pinning any compilation-owned symbol (ADR-0209 sections 5 and 7c).
+    internal func IsConsumerIndependent(type TypeSymbol) bool {
+        if MetadataTypeKeys.IsBuiltIn(type) || object.ReferenceEquals(type, TypeSymbol.Error) || object.ReferenceEquals(
+            type,
+            TypeSymbol.Null
+        ) ||
+            object.ReferenceEquals(type, TypeSymbol.Never) {
+            return true
+        }
+        if type is MissingTypeSymbol {
+            return true
+        }
+        if type is MetadataTypeSymbol metadataType {
+            return object.ReferenceEquals(metadataType.Module.Set, this)
+        }
+        if type is TypeParameterSymbol parameter {
+            return object.ReferenceEquals(parameter.OwnerImageSet, this)
+        }
+        if type is ConstructedMetadataTypeSymbol constructed {
+            if !object.ReferenceEquals(constructed.Definition.Module.Set, this) {
+                return false
+            }
+            for arg in constructed.TypeArguments {
+                if !IsConsumerIndependent(arg) {
+                    return false
+                }
+            }
+            return true
+        }
+        if type is MetadataArrayTypeSymbol array {
+            return IsConsumerIndependent(array.ElementType)
+        }
+        if type is MetadataModifiedTypeSymbol modified {
+            if !IsConsumerIndependent(modified.Unmodified) {
+                return false
+            }
+            for modifier in modified.Modifiers {
+                if !IsConsumerIndependent(modifier.Type) {
+                    return false
+                }
+            }
+            return true
+        }
+        if type is MetadataFunctionPointerTypeSymbol fp {
+            if !IsConsumerIndependent(fp.ReturnType) {
+                return false
+            }
+            for paramType in fp.ParameterTypes {
+                if !IsConsumerIndependent(paramType) {
+                    return false
+                }
+            }
+            return true
+        }
+        if type is RectangularArrayTypeSymbol rectangular {
+            return IsConsumerIndependent(rectangular.ElementType)
+        }
+        if type is PointerTypeSymbol pointer {
+            return IsConsumerIndependent(pointer.PointeeType)
+        }
+        if type is ByRefTypeSymbol byRef {
+            return IsConsumerIndependent(byRef.PointeeType)
+        }
+        if type is PinnedTypeSymbol pinned {
+            return IsConsumerIndependent(pinned.UnderlyingType)
+        }
+        if type is TupleTypeSymbol tuple {
+            for element in tuple.ElementTypes {
+                if !IsConsumerIndependent(element) {
+                    return false
+                }
+            }
+            return true
+        }
+        if type.HasNullabilityAnnotation {
+            return false
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return IsConsumerIndependent(nullableUnderlying)
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return IsConsumerIndependent(platformUnderlying)
+        }
+        return false
+    }
+
+    // Rejects source declarations and MLC-backed symbols from entering set-wide intern tables
+    // (ADR-0209 sections 5, 7c, and 11). Standalone test TypeParameterSymbols remain allowed for
+    // direct MetadataSignatureDecoder unit tests; CompilationImportContext partitions all type
+    // parameters strictly through IsConsumerIndependent.
+    private func ContainsCompilationOwnedSymbol(type TypeSymbol) bool {
+        if type is StructSymbol ||
+            type is EnumSymbol ||
+            type is InterfaceSymbol ||
+            type is DelegateTypeSymbol ||
+            type is ImportedTypeSymbol ||
+            type is ArrayTypeSymbol ||
+            type is SliceTypeSymbol ||
+            type is MapTypeSymbol ||
+            type is ChannelTypeSymbol ||
+            type is SequenceTypeSymbol ||
+            type is AsyncSequenceTypeSymbol ||
+            type is FunctionTypeSymbol ||
+            type is FunctionPointerTypeSymbol ||
+            type.HasNullabilityAnnotation {
+            return true
+        }
+        if type is MetadataModifiedTypeSymbol modified {
+            if ContainsCompilationOwnedSymbol(modified.Unmodified) {
+                return true
+            }
+            for modifier in modified.Modifiers {
+                if ContainsCompilationOwnedSymbol(modifier.Type) {
+                    return true
+                }
+            }
+            return false
+        }
+        if type is ConstructedMetadataTypeSymbol constructed {
+            for arg in constructed.TypeArguments {
+                if ContainsCompilationOwnedSymbol(arg) {
+                    return true
+                }
+            }
+            return false
+        }
+        if type is MetadataArrayTypeSymbol array {
+            return ContainsCompilationOwnedSymbol(array.ElementType)
+        }
+        if type is MetadataFunctionPointerTypeSymbol fp {
+            if ContainsCompilationOwnedSymbol(fp.ReturnType) {
+                return true
+            }
+            for paramType in fp.ParameterTypes {
+                if ContainsCompilationOwnedSymbol(paramType) {
+                    return true
+                }
+            }
+            return false
+        }
+        if type is RectangularArrayTypeSymbol rectangular {
+            return ContainsCompilationOwnedSymbol(rectangular.ElementType)
+        }
+        if type is PointerTypeSymbol pointer {
+            return ContainsCompilationOwnedSymbol(pointer.PointeeType)
+        }
+        if type is ByRefTypeSymbol byRef {
+            return ContainsCompilationOwnedSymbol(byRef.PointeeType)
+        }
+        if type is PinnedTypeSymbol pinned {
+            return ContainsCompilationOwnedSymbol(pinned.UnderlyingType)
+        }
+        if type is TupleTypeSymbol tuple {
+            for element in tuple.ElementTypes {
+                if ContainsCompilationOwnedSymbol(element) {
+                    return true
+                }
+            }
+            return false
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            return ContainsCompilationOwnedSymbol(nullableUnderlying)
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return ContainsCompilationOwnedSymbol(platformUnderlying)
+        }
+        return false
+    }
+
+    private func EnsureSetOwned(type TypeSymbol) {
+        if ContainsCompilationOwnedSymbol(type) {
+            throw InvalidOperationException(
+                "Consumer-dependent symbols must be interned in CompilationImportContext (ADR-0209 section 7c)."
+            )
+        }
+    }
+
+    /// Gets the interned construction of a definition over consumer-independent type arguments.
     /// Two lists of the same argument objects give the same object.
     internal func GetConstructed(
         definition MetadataTypeSymbol,
         typeArguments ImmutableArray[TypeSymbol]
-    ) ConstructedMetadataTypeSymbol -> constructions
-        .GetOrAdd(
-        (definition, TypeArgsKey(typeArguments)),
-        (key(MetadataTypeSymbol, TypeArgsKey)) -> ConstructedMetadataTypeSymbol(definition, typeArguments)
-    )
+    ) ConstructedMetadataTypeSymbol {
+        for arg in typeArguments {
+            EnsureSetOwned(arg)
+        }
+        return constructions.GetOrAdd(
+            (definition, TypeArgsKey(typeArguments)),
+            (key(MetadataTypeSymbol, TypeArgsKey)) -> ConstructedMetadataTypeSymbol(definition, typeArguments)
+        )
+    }
 
     /// Gets the interned function pointer type of a full header, a required count, a return type and parameter types.
     internal func GetFunctionPointer(
@@ -263,6 +445,10 @@ internal class ReferenceImageSet {
         returnType TypeSymbol,
         parameterTypes ImmutableArray[TypeSymbol]
     ) MetadataFunctionPointerTypeSymbol {
+        EnsureSetOwned(returnType)
+        for paramType in parameterTypes {
+            EnsureSetOwned(paramType)
+        }
         // The return type is the first part of the key, so one list of objects holds the whole signature.
         let parts = ImmutableArray.CreateBuilder[TypeSymbol](parameterTypes.Length + 1)
         parts.Add(returnType)
@@ -283,9 +469,11 @@ internal class ReferenceImageSet {
         unmodified TypeSymbol,
         modifiers ImmutableArray[MetadataCustomModifier]
     ) MetadataModifiedTypeSymbol {
+        EnsureSetOwned(unmodified)
         let types = ImmutableArray.CreateBuilder[TypeSymbol](modifiers.Length)
         let required = System.Text.StringBuilder()
         for modifier in modifiers {
+            EnsureSetOwned(modifier.Type)
             types.Add(modifier.Type)
             required.Append(
                 if modifier.IsRequired {
@@ -301,17 +489,17 @@ internal class ReferenceImageSet {
         )
     }
 
-    /// Gets the interned single-dimensional array of an element type.
-    internal func GetArray(elementType TypeSymbol) MetadataArrayTypeSymbol -> arrays.GetOrAdd(
-        elementType,
-        (key TypeSymbol) -> MetadataArrayTypeSymbol(key, true)
-    )
+    /// Gets the interned single-dimensional array of a consumer-independent element type.
+    internal func GetArray(elementType TypeSymbol) MetadataArrayTypeSymbol {
+        EnsureSetOwned(elementType)
+        return arrays.GetOrAdd(elementType, (key TypeSymbol) -> MetadataArrayTypeSymbol(key, true))
+    }
 
-    /// Gets the interned rank-one non-vector array of an element type (`ARRAY` with rank 1).
-    internal func GetNonVectorArray(elementType TypeSymbol) MetadataArrayTypeSymbol -> nonVectorArrays.GetOrAdd(
-        elementType,
-        (key TypeSymbol) -> MetadataArrayTypeSymbol(key, false)
-    )
+    /// Gets the interned rank-one non-vector array of a consumer-independent element type (`ARRAY` with rank 1).
+    internal func GetNonVectorArray(elementType TypeSymbol) MetadataArrayTypeSymbol {
+        EnsureSetOwned(elementType)
+        return nonVectorArrays.GetOrAdd(elementType, (key TypeSymbol) -> MetadataArrayTypeSymbol(key, false))
+    }
 
     /// Gets the interned missing type for a pair of assembly identity and full name.
     internal func GetMissing(identity AssemblyIdentity?, fullName string) MissingTypeSymbol -> missingTypes.GetOrAdd(

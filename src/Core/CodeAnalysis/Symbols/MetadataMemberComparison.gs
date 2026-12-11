@@ -244,6 +244,41 @@ internal shared class MetadataMemberComparison {
 
     // ---- symbols
 
+    /// Spells the normalized identity of a constructed method: receiver, declaring member row, and ordered
+    /// method type arguments (ADR-0209 section 10). Two constructions with different method type arguments stay
+    /// distinct even when a type parameter does not occur in any parameter or return type.
+    internal func DescribeConstructedMethod(
+        receiver TypeSymbol,
+        method MetadataMethodSymbol,
+        typeArguments ImmutableArray[TypeSymbol]
+    ) string -> MetadataTypeKeys.Of(receiver) + "::" + MetadataTypeKeys.Of(method.Owner) +
+        "." +
+        method.Name +
+        "#" +
+        Row(method.Handle).ToString() + "<" + string.Join(
+        ",",
+        typeArguments.Select((t TypeSymbol) -> MetadataTypeKeys.Of(t))
+    ) +
+        ">"
+
+    /// The reflection-side twin of (cref:DescribeConstructedMethod(TypeSymbol, MetadataMethodSymbol, ImmutableArray{TypeSymbol})).
+    internal func DescribeConstructedMethod(receiver Type, method MethodInfo, typeArguments[]Type) string {
+        let definition = if method.IsGenericMethod && !method.IsGenericMethodDefinition {
+            method.GetGenericMethodDefinition()
+        } else {
+            method
+        }
+        return MetadataTypeKeys.Of(receiver) + "::" + MetadataTypeKeys.Of(definition.DeclaringType) +
+            "." +
+            definition.Name +
+            "#" +
+            Row(definition.MetadataToken).ToString() + "<" + string.Join(
+            ",",
+            typeArguments.Select((t Type) -> MetadataTypeKeys.Of(t))
+        ) +
+            ">"
+    }
+
     internal func DescribeMethod(method MetadataMethodSymbol) string {
         let generics = method.GenericParameters
         let shape = string.Join(

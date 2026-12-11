@@ -95,6 +95,7 @@ open class Compilation : IDisposable {
     private var reusedGlobalScopeOptions BindingOptionsSnapshot?
     private var reusedBaseProgramOptions BindingOptionsSnapshot?
     private var identifierBodyIndex IdentifierBodyIndex?
+    private var importContext CompilationImportContext?
 
     private sealed class BindingOptionsSnapshot {
         internal init(
@@ -253,6 +254,7 @@ open class Compilation : IDisposable {
             Volatile.Write[Compilation?](&this.forkOriginCompilation, nil)
             forkOriginOldTreeByNewTree = nil
             Volatile.Write[IdentifierBodyIndex?](&this.identifierBodyIndex, nil)
+            Volatile.Write[CompilationImportContext?](&this.importContext, nil)
             isForkCompilation = false
             isBodyOnlyReuse = false
             dirtyMembersOnly = false
@@ -305,6 +307,22 @@ open class Compilation : IDisposable {
     /// Gets the reference resolver used to look up imported CLR types.
     prop References ReferenceResolver? {
         get;
+    }
+
+    /// Gets or creates the compilation-scoped import context for consumer-dependent handle-backed
+    /// constructions, or `null` when the resolver carries no (cref:ReferenceImageSet) (ADR-0209 section 11).
+    internal func GetImportContext() CompilationImportContext? {
+        ThrowIfDisposed()
+        let existing = Volatile.Read[CompilationImportContext?](&this.importContext)
+        if existing != nil {
+            return existing
+        }
+        let set = References?.ImageSet
+        if set == nil {
+            return nil
+        }
+        let created = CompilationImportContext(set, EffectiveConsumerAssemblyName)
+        return Interlocked.CompareExchange(&this.importContext, created, nil) ?? created
     }
 
     /// Gets or sets the managed resources embedded in the runtime assembly.

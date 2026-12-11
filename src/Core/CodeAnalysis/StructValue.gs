@@ -339,14 +339,7 @@ class StructValue {
                         Get(nested).Type
                     }
                 }
-                if type is EnumSymbol enumType {
-                    return enumType.ClrType ?? Invariant.Required(
-                        enumType.UnderlyingType.ClrType,
-                        "an enum has a CLR underlying type",
-                        expression: "enumType.UnderlyingType.ClrType"
-                    )
-                }
-                return NullableTypeSymbol.GetEffectiveClrType(type) ?? typeof(object)
+                return LayoutHostTypes.ResolveFieldHostType(type)
             }
 
             private func ToRuntimeValue(type TypeSymbol, value object?) object? {
@@ -383,11 +376,7 @@ class StructValue {
                 if type is EnumSymbol enumType && enumType.ClrType != nil && value != nil {
                     return Convert.ChangeType(
                         value,
-                        Invariant.Required(
-                            enumType.UnderlyingType.ClrType,
-                            "an enum has a CLR underlying type",
-                            expression: "enumType.UnderlyingType.ClrType"
-                        ),
+                        LayoutHostTypes.ResolveFieldHostType(enumType.UnderlyingType),
                         CultureInfo.InvariantCulture
                     )
                 }

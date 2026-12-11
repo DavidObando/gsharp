@@ -1,0 +1,319 @@
+// <copyright file="LayoutHostTypes.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.CodeAnalysis.Symbols
+
+import System
+import System.IO
+import System.Reflection
+
+/// Maps type symbols onto host runtime `Type` objects for the dynamic struct-layout oracle
+/// (ADR-0209 section 8, row Q30).
+/// @remarks Built-in primitives, source enums, and handle-backed metadata types are mapped
+/// without reading `TypeSymbol.ClrType`. Imported value types resolve to the host runtime type
+/// of the same assembly-qualified name when present, and otherwise fall back to `typeof(object)`.
+internal shared class LayoutHostTypes {
+    /// Returns the (cref:SpecialType) tag of a built-in (cref:TypeSymbol), or (cref:SpecialType.None).
+    internal func TryGetSpecialType(type TypeSymbol) SpecialType {
+        if object.ReferenceEquals(type, TypeSymbol.Bool) {
+            return SpecialType.Boolean
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Char) {
+            return SpecialType.Char
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Int8) {
+            return SpecialType.SByte
+        }
+        if object.ReferenceEquals(type, TypeSymbol.UInt8) {
+            return SpecialType.Byte
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Int16) {
+            return SpecialType.Int16
+        }
+        if object.ReferenceEquals(type, TypeSymbol.UInt16) {
+            return SpecialType.UInt16
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Int32) {
+            return SpecialType.Int32
+        }
+        if object.ReferenceEquals(type, TypeSymbol.UInt32) {
+            return SpecialType.UInt32
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Int64) {
+            return SpecialType.Int64
+        }
+        if object.ReferenceEquals(type, TypeSymbol.UInt64) {
+            return SpecialType.UInt64
+        }
+        if object.ReferenceEquals(type, TypeSymbol.NInt) {
+            return SpecialType.IntPtr
+        }
+        if object.ReferenceEquals(type, TypeSymbol.NUInt) {
+            return SpecialType.UIntPtr
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Float32) {
+            return SpecialType.Single
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Float64) {
+            return SpecialType.Double
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Decimal) {
+            return SpecialType.Decimal
+        }
+        if object.ReferenceEquals(type, TypeSymbol.String) {
+            return SpecialType.String
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Object) {
+            return SpecialType.Object
+        }
+        if object.ReferenceEquals(type, TypeSymbol.Void) {
+            return SpecialType.Void
+        }
+        return SpecialType.None
+    }
+
+    /// Maps a built-in (cref:SpecialType) tag to its host runtime (cref:Type).
+    internal func TryGetBuiltInHostType(special SpecialType, out hostType Type?) bool {
+        hostType = switch special {
+            case SpecialType.Boolean: typeof(bool)
+            case SpecialType.Char: typeof(char)
+            case SpecialType.SByte: typeof(int8)
+            case SpecialType.Byte: typeof(uint8)
+            case SpecialType.Int16: typeof(int16)
+            case SpecialType.UInt16: typeof(uint16)
+            case SpecialType.Int32: typeof(int32)
+            case SpecialType.UInt32: typeof(uint32)
+            case SpecialType.Int64: typeof(int64)
+            case SpecialType.UInt64: typeof(uint64)
+            case SpecialType.IntPtr: typeof(nint)
+            case SpecialType.UIntPtr: typeof(nuint)
+            case SpecialType.Single: typeof(float32)
+            case SpecialType.Double: typeof(float64)
+            case SpecialType.Decimal: typeof(decimal)
+            case SpecialType.String: typeof(string)
+            case SpecialType.Object: typeof(object)
+            case SpecialType.Void: typeof(Void)
+            default: default(Type?)
+        }
+        return hostType != nil
+    }
+
+    /// Maps a built-in (cref:TypeSymbol) to its host runtime (cref:Type) without reading `ClrType`.
+    internal func TryGetBuiltInHostType(type TypeSymbol, out hostType Type?) bool -> TryGetBuiltInHostType(
+        TryGetSpecialType(type),
+        out hostType
+    )
+
+    /// Returns the fixed storage size in bytes for a built-in value-type primitive, without reading `ClrType`.
+    internal func TryGetBuiltInStorageSize(type TypeSymbol, out size int32) bool {
+        size = switch TryGetSpecialType(type) {
+            case SpecialType.Boolean: 1
+            case SpecialType.SByte: 1
+            case SpecialType.Byte: 1
+            case SpecialType.Char: 2
+            case SpecialType.Int16: 2
+            case SpecialType.UInt16: 2
+            case SpecialType.Int32: 4
+            case SpecialType.UInt32: 4
+            case SpecialType.Single: 4
+            case SpecialType.Int64: 8
+            case SpecialType.UInt64: 8
+            case SpecialType.Double: 8
+            case SpecialType.Decimal: 16
+            case SpecialType.IntPtr: nint.Size
+            case SpecialType.UIntPtr: nint.Size
+            default: 0
+        }
+        return size > 0
+    }
+
+    /// Reads the underlying primitive type symbol of a handle-backed enum from its single instance field.
+    internal func TryGetEnumUnderlyingType(type MetadataTypeSymbol, out underlying TypeSymbol?) bool {
+        underlying = nil
+        if !type.Kinds.IsEnum {
+            return false
+        }
+        for field in type.Fields {
+            if (field.Flags & FieldAttributes.Static) == 0 {
+                underlying = MetadataModifiers.Strip(field.FieldType)
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Resolves a field type symbol onto a host runtime (cref:Type) for dynamic struct layout,
+    /// falling back to `typeof(object)` when the host runtime does not supply the type (ADR-0209 section 8).
+    internal func ResolveFieldHostType(type TypeSymbol) Type -> TryResolveHostType(type) ?? typeof(object)
+
+    /// Resolves a type symbol onto its host runtime (cref:Type), or `null` when none is available.
+    internal func TryResolveHostType(type TypeSymbol?) Type? {
+        if type == nil {
+            return nil
+        }
+        if type is MetadataModifiedTypeSymbol modified {
+            return TryResolveHostType(modified.Unmodified)
+        }
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return TryResolveHostType(annotatedBase)
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return TryResolveHostType(platformUnderlying)
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            let underlyingHost = TryResolveHostType(nullableUnderlying)
+            if underlyingHost != nil &&
+                underlyingHost.IsValueType &&
+                !underlyingHost.IsByRefLike &&
+                underlyingHost != typeof(Void) &&
+                !(underlyingHost.IsGenericType && underlyingHost.GetGenericTypeDefinition() == typeof(Nullable[_])) {
+                try {
+                    return typeof(Nullable[_]).MakeGenericType(underlyingHost)
+                } catch (ArgumentException) {
+                    return nil
+                }
+            }
+            return nil
+        }
+        if TryGetBuiltInHostType(type, out var builtIn) {
+            return builtIn
+        }
+        if type is EnumSymbol enumType {
+            return if TryGetBuiltInHostType(enumType.UnderlyingType, out var underlyingHost) {
+                underlyingHost
+            } else {
+                typeof(int32)
+            }
+        }
+        if type is PointerTypeSymbol {
+            return typeof(nint)
+        }
+        if type is MetadataTypeSymbol metadataType {
+            return TryResolveMetadataHostType(metadataType)
+        }
+        if type is ConstructedMetadataTypeSymbol constructed {
+            return TryResolveConstructedMetadataHostType(constructed)
+        }
+        if type is ImportedTypeSymbol importedType {
+            return TryResolveImportedHostType(importedType)
+        }
+        return nil
+    }
+
+    private func TryResolveMetadataHostType(type MetadataTypeSymbol) Type? {
+        if !type.Kinds.IsValueType {
+            return nil
+        }
+        if type.Kinds.IsEnum {
+            if TryGetEnumUnderlyingType(type, out var underlying) &&
+                underlying != nil &&
+                TryGetBuiltInHostType(underlying, out var underlyingHost) {
+                return underlyingHost
+            }
+            return nil
+        }
+        if type.GenericParameters.Length > 0 || type.IsByRefLike {
+            return nil
+        }
+        return TryResolveHostValueTypeByName(type.FullName + ", " + type.Module.Identity.ToString())
+    }
+
+    private func TryResolveConstructedMetadataHostType(constructed ConstructedMetadataTypeSymbol) Type? {
+        let definition = constructed.Definition
+        if !definition.Kinds.IsValueType || definition.Kinds.IsEnum || definition.IsByRefLike {
+            return nil
+        }
+        let openHost = TryGetHostType(definition.FullName + ", " + definition.Module.Identity.ToString())
+        if openHost == nil || !openHost.IsValueType || !openHost.IsGenericTypeDefinition || openHost.IsByRefLike {
+            return nil
+        }
+        let args = [constructed.TypeArguments.Length]Type
+        for var i = 0; i < constructed.TypeArguments.Length; i++ {
+            args[i] = ResolveFieldHostType(constructed.TypeArguments[i])
+        }
+        try {
+            let closed = openHost.MakeGenericType(args)
+            return if closed.IsValueType && !closed.ContainsGenericParameters && !closed.IsByRefLike {
+                closed
+            } else {
+                nil
+            }
+        } catch (ArgumentException) {
+            return nil
+        }
+    }
+
+    private func TryResolveImportedHostType(imported ImportedTypeSymbol) Type? {
+        let clr = imported.ClrType
+        if clr == nil {
+            return nil
+        }
+        if ClrTypeUtilities.SafeIsEnum(clr) {
+            if TryGetHostPrimitiveByFullName(TryGetEnumUnderlyingFullName(clr), out var underlyingHost) {
+                return underlyingHost
+            }
+            return nil
+        }
+        if !ClrTypeUtilities.SafeIsValueType(clr) || ClrTypeUtilities.IsByRefLike(clr) {
+            return nil
+        }
+        let aqn = clr.AssemblyQualifiedName
+        return if aqn != nil {
+            TryResolveHostValueTypeByName(aqn)
+        } else {
+            nil
+        }
+    }
+
+    private func TryGetEnumUnderlyingFullName(clr Type) string? {
+        try {
+            return clr.GetEnumUnderlyingType().FullName
+        } catch (Exception) {
+            return nil
+        }
+    }
+
+    private func TryGetHostPrimitiveByFullName(fullName string?, out hostType Type?) bool {
+        hostType = switch fullName {
+            case "System.Boolean": typeof(bool)
+            case "System.Char": typeof(char)
+            case "System.SByte": typeof(int8)
+            case "System.Byte": typeof(uint8)
+            case "System.Int16": typeof(int16)
+            case "System.UInt16": typeof(uint16)
+            case "System.Int32": typeof(int32)
+            case "System.UInt32": typeof(uint32)
+            case "System.Int64": typeof(int64)
+            case "System.UInt64": typeof(uint64)
+            case "System.IntPtr": typeof(nint)
+            case "System.UIntPtr": typeof(nuint)
+            default: default(Type?)
+        }
+        return hostType != nil
+    }
+
+    private func TryResolveHostValueTypeByName(assemblyQualifiedName string) Type? {
+        let resolved = TryGetHostType(assemblyQualifiedName)
+        if resolved == nil ||
+            !resolved.IsValueType ||
+            resolved.IsGenericTypeDefinition ||
+            resolved.ContainsGenericParameters ||
+            resolved.IsByRefLike {
+            return nil
+        }
+        return resolved
+    }
+
+    private func TryGetHostType(assemblyQualifiedName string) Type? {
+        try {
+            return Type.GetType(assemblyQualifiedName, throwOnError: false)
+        } catch (ex Exception) when ex is FileLoadException ||
+            ex is FileNotFoundException ||
+            ex is BadImageFormatException ||
+            ex is TypeLoadException ||
+            ex is ArgumentException {
+            return nil
+        }
+    }
+}
