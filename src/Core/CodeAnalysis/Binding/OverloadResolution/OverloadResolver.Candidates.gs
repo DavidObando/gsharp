@@ -2315,12 +2315,25 @@ internal partial class OverloadResolver {
             }
         }
         // Phase 2c: prefer the fewest defaulted parameters (an exact-arity
-        // overload beats one that relies on defaults).
+        // overload beats one that relies on defaults) only when conversions tie.
         if pool.Count > 1 {
-            let minDefaults = pool.Min((w UserCandidateRankData) -> w.DefaultsUsed)
-            let fewestDefaults = pool.Where((w UserCandidateRankData) -> w.DefaultsUsed == minDefaults).ToList()
-            if fewestDefaults.Count > 0 && fewestDefaults.Count < pool.Count {
-                pool = fewestDefaults
+            let preferred = List[UserCandidateRankData](pool.Count)
+            for c in pool {
+                var dominated = false
+                for o in pool {
+                    if !object.ReferenceEquals(c.Candidate, o.Candidate) &&
+                        o.DefaultsUsed < c.DefaultsUsed &&
+                        AreUserCandidateConversionsTied(o, c, argTypes) {
+                        dominated = true
+                        break
+                    }
+                }
+                if !dominated {
+                    preferred.Add(c)
+                }
+            }
+            if preferred.Count > 0 && preferred.Count < pool.Count {
+                pool = preferred
             }
         }
         // Phase 2c2: prefer a non-variadic declaration over a variadic one
@@ -3501,7 +3514,8 @@ internal partial class OverloadResolver {
             argTypes[]TypeSymbol?
         ) bool {
             for var i = 0; i < a.Kinds.Length; i++ {
-                if CompareUserConversions(
+                if !TypeSymbol.AreRuntimeEquivalentIgnoringReferenceNullability(a.ParamTypes[i], b.ParamTypes[i]) ||
+                    CompareUserConversions(
                     a.Kinds[i],
                     a.ParamTypes[i],
                     a.IsTailSlot[i],

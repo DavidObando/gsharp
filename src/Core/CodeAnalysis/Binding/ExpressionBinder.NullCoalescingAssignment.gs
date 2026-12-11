@@ -109,7 +109,10 @@ internal partial class ExpressionBinder {
                 BoundClrIndexExpression ||
                 (
                 unwrappedRead is BoundUserInstanceCallExpression userIdxRead &&
-                    FindIndexerByGetter(userIdxRead.Receiver.Type, userIdxRead.Method) != nil
+                    FindIndexerByGetter(
+                    userIdxRead.ConstrainedInterfaceType ?? userIdxRead.Receiver.Type,
+                    userIdxRead.Method
+                ) != nil
             )
         )
         if nullableType == nil && !isNonNullableReferenceTarget {
@@ -821,6 +824,17 @@ internal partial class ExpressionBinder {
                         Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, clrIdx.Indexer.Name)
                         return (nil, nil)
                     }
+                    if !HasCallableClrSetter(clrIdx.Indexer, clrIdx.Target) {
+                        if !TryReportProtectedClrInstanceMemberWrite(
+                            clrIdx.Indexer.DeclaringType,
+                            clrIdx.Indexer.Name,
+                            clrIdx.Target,
+                            syntax.OperatorToken.Location
+                        ) {
+                            Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, clrIdx.Indexer.Name)
+                        }
+                        return (nil, nil)
+                    }
                     let hasSuspendedClrRhs = rhsHasAwait || AsyncBoundTreeQueries.HasAwait(boundRhs)
                     var hasNonReconstructableClrArg = false
                     for arg in clrIdx.Arguments {
@@ -932,13 +946,14 @@ internal partial class ExpressionBinder {
                 }
             }
             case BoundUserInstanceCallExpression userIdx when FindIndexerByGetter(
-                userIdx.Receiver.Type,
+                userIdx.ConstrainedInterfaceType ?? userIdx.Receiver.Type,
                 userIdx.Method
             ) is {} userIndexer {
                 {
                     if userIndexer.SetterSymbol == nil &&
                         !(
-                        userIdx.Receiver.Type is StructSymbol &&
+                        (userIdx.ConstrainedInterfaceType ?? userIdx.Receiver.Type) is StructSymbol or
+                            InterfaceSymbol &&
                             userIndexer.GetterSymbol is {ReturnRefKind: RefKind.Ref}
                     ) {
                         Diagnostics.ReportCannotAssign(syntax.OperatorToken.Location, "this[]")
@@ -1005,7 +1020,9 @@ internal partial class ExpressionBinder {
                         target,
                         userIdx.Method,
                         args,
-                        userIdx.Type
+                        userIdx.Type,
+                        userIdx.ConstrainedReceiverTypeParameter,
+                        userIdx.ConstrainedInterfaceType
                     )
                     if userIndexer.SetterSymbol is {} setter {
                         let write = BoundUserInstanceCallExpression(
@@ -1013,7 +1030,9 @@ internal partial class ExpressionBinder {
                             target,
                             setter,
                             args.Add(boundRhs),
-                            TypeSymbol.Void
+                            TypeSymbol.Void,
+                            userIdx.ConstrainedReceiverTypeParameter,
+                            userIdx.ConstrainedInterfaceType
                         )
                         return (getterCall, write)
                     }
@@ -1503,7 +1522,7 @@ internal partial class ExpressionBinder {
             case tuple is BoundTupleElementAccessExpression: tuple.Receiver
             case index is BoundClrIndexExpression: index.Target
             case userCall is BoundUserInstanceCallExpression when FindIndexerByGetter(
-                userCall.Receiver.Type,
+                userCall.ConstrainedInterfaceType ?? userCall.Receiver.Type,
                 userCall.Method
             ) != nil: userCall.Receiver
             default: default(BoundExpression?)
@@ -1760,7 +1779,7 @@ internal partial class ExpressionBinder {
             }
             case index is BoundClrIndexExpression: index.Indexer.Name
             case userCall is BoundUserInstanceCallExpression when FindIndexerByGetter(
-                userCall.Receiver.Type,
+                userCall.ConstrainedInterfaceType ?? userCall.Receiver.Type,
                 userCall.Method
             ) != nil: "this[]"
             default: targetSyntax.SyntaxTree.Text.ToString(targetSyntax.Span)

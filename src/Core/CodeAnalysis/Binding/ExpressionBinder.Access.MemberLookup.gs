@@ -5042,17 +5042,13 @@ internal partial class ExpressionBinder {
             let paramsParamType = MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, paramsIndex)
             let paramsElemType = VariadicCarriers.GetElementType(paramsParamType)
             let paramsArg = arguments[paramsIndex]
-            let isBareDefaultOrNil = (
-                paramsArg is BoundDefaultExpression &&
-                    paramsArg.Type == TypeSymbol.Error &&
-                    paramsArg.Syntax is DefaultExpressionSyntax{TypeClause: nil}
-            ) ||
-                paramsArg is BoundLiteralExpression{Value: nil}
-            let hasNormalFormConversion = (isBareDefaultOrNil && paramsParamType.AdmitsNil) || Conversion.Classify(
-                paramsArg.Type,
-                paramsParamType
-            )
-                .IsImplicit ||
+            let isBareDefault = paramsArg is BoundDefaultExpression &&
+                paramsArg.Type == TypeSymbol.Error &&
+                paramsArg.Syntax is DefaultExpressionSyntax{TypeClause: nil}
+            let isNilLiteral = paramsArg is BoundLiteralExpression{Value: nil}
+            let hasNormalFormConversion = isBareDefault ||
+                (isNilLiteral && paramsParamType.AdmitsNil) ||
+                Conversion.Classify(paramsArg.Type, paramsParamType).IsImplicit ||
                 ConversionClassifier.HasUserDefinedImplicitConversionForTypes(paramsArg.Type, paramsParamType)
             let needsPacking = paramsElemType != TypeSymbol.Error &&
                 (arguments.Length > indexParameters.Length || !hasNormalFormConversion)

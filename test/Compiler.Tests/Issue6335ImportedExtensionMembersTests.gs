@@ -9722,6 +9722,164 @@ func Main() {
         }
     }
 
+    /// Issue #6388 R40: bare `default` on non-null `params int[]` stays normal form (`null`) while
+    /// bare `nil` on non-null `params string?[]` packs `[nil]`; `AreUserCandidateConversionsTied`
+    /// requires equivalent target types (`F(IA)` vs `F(...IB)` -> `GS0266`) and gates Phase 2c
+    /// default-count tie-breaking (`F(string, object, int = 0)` vs `F(object, ...string)` -> `GS0266`);
+    /// constrained source-interface indexers support `??=` with live mutable-struct storage; and
+    /// CLR indexers with `private set` are rejected on `??=`.
+    @Fact
+    func Issue6388_R40_BareDefaultParams_UnrelatedTargetAndDefaultAmbiguity_ConstrainedSourceNca_AndPrivateClrSetter_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r40")
+        try {
+            const csharpSource = `#nullable enable
+using System;
+namespace ExtR40Polish
+{
+    public class NonNullIntParams40
+    {
+        public string this[params int[] xs] => xs == null ? "null" : "len:" + xs.Length + ":" + (xs.Length > 0 ? xs[0] : -1);
+    }
+
+    public class NonNullNullableElemParams40
+    {
+        public string this[params string?[] xs] => xs == null ? "null" : "len:" + xs.Length + ":" + (xs.Length > 0 ? (xs[0] ?? "elem_null") : "empty");
+    }
+
+    public class PrivSetIndex40
+    {
+        private string? _val;
+        public string? this[Index i] { get => _val; private set => _val = value; }
+        public string? this[int i] { get => _val; private set => _val = value; }
+    }
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR40Polish", csharpSource, nullable: true)
+
+            // Items 1 & 4: p[default] on non-null params int[] passes null; nn[nil] on params string?[] packs [nil];
+            // constrained source interface indexer ??= works on both class and mutable struct (preserving getter & setter mutations).
+            const okSrc = `package App6388R40Ok
+import System
+import ExtR40Polish
+
+interface IBox40 {
+    prop this[i int32] string? { get; set }
+}
+
+class ClsBox40 : IBox40 {
+    public var Val string?
+    public var GetHits int32
+    public var SetHits int32
+    public prop this[i int32] string? {
+        get {
+            GetHits += 1
+            return Val
+        }
+        set {
+            SetHits += 1
+            Val = value
+        }
+    }
+}
+
+struct MutStructBox40 : IBox40 {
+    public var Val string?
+    public var GetHits int32
+    public var SetHits int32
+    public prop this[i int32] string? {
+        get {
+            GetHits += 1
+            return Val
+        }
+        set {
+            SetHits += 1
+            Val = value
+        }
+    }
+}
+
+func FillExpr[T IBox40](ref x T, v string) string? -> x[0] ??= v
+func FillStmt[T IBox40](ref x T, v string) {
+    x[0] ??= v
+}
+
+func Main() {
+    let pi = NonNullIntParams40()
+    let ps = NonNullNullableElemParams40()
+    Console.WriteLine("params:" + pi[default] + ":" + ps[nil])
+
+    var c = ClsBox40()
+    let c1 = FillExpr(ref c, "cls")
+    FillStmt(ref c, "ignored")
+    Console.WriteLine("cls:" + (c1 ?? "nil") + ":" + (c.Val ?? "nil") + ":" + c.GetHits.ToString() + ":" + c.SetHits.ToString())
+
+    var s = default(MutStructBox40)
+    let s1 = FillExpr(ref s, "str")
+    FillStmt(ref s, "ignored")
+    Console.WriteLine("struct:" + (s1 ?? "nil") + ":" + (s.Val ?? "nil") + ":" + s.GetHits.ToString() + ":" + s.SetHits.ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok.dll")
+            let okLog = Compile(dir, "ok.gs", okSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R40 ok test must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (okExit, okOutput) = RunDotnet(okExe)
+            Assert.Equal(0, okExit)
+            Assert.Equal(
+                []string{"params:null:len:1:elem_null", "cls:cls:cls:2:1", "struct:str:str:2:1"},
+                NonEmptyLines(okOutput)
+            )
+
+            // Items 2 & 3: unrelated interface targets & incomparable default-count vectors stay ambiguous (GS0266).
+            const ambigSrc = `package App6388R40Ambig
+interface IA40 { }
+interface IB40 { }
+class Both40 : IA40, IB40 { }
+
+func PickIface(x IA40) int32 -> 1
+func PickIface(xs ...IB40) int32 -> 2
+
+func PickDef(a string, b object, c int32 = 0) int32 -> 1
+func PickDef(a object, rest ...string) int32 -> 2
+
+func Main() {
+    let _ = PickIface(Both40())
+    let _ = PickDef("a", "b")
+}
+`
+            let ambigExe = Path.Combine(dir, "ambig.dll")
+            let ambigLog = Compile(dir, "ambig.gs", ambigSrc, ambigExe, "/target:exe")
+            Assert.False(File.Exists(ambigExe), "Unrelated/incomparable overloads must be ambiguous:\n" + ambigLog)
+            Assert.Equal([]string{"GS0266", "GS0266"}, ErrorIds(ambigLog))
+
+            // Item 5: constrained and concrete CLR indexers with `private set` are rejected on `??=`.
+            const privSrc = `package App6388R40Priv
+import System
+import ExtR40Polish
+
+func WriteConstrainedIdx[T PrivSetIndex40](x T) {
+    x[^1] ??= "v"
+}
+
+func Main() {
+    let p = PrivSetIndex40()
+    p[^1] ??= "v"
+    WriteConstrainedIdx(p)
+}
+`
+            let privExe = Path.Combine(dir, "priv.dll")
+            let privLog = Compile(dir, "priv.gs", privSrc, privExe, "/target:exe", "/reference:" + libPath)
+            Assert.False(File.Exists(privExe), "CLR indexer with private set must reject ??=:\n" + privLog)
+            Assert.DoesNotContain("GS9998", privLog, StringComparison.Ordinal)
+            let privErrors = ErrorIds(privLog)
+            Assert.True(privErrors.Length == 2, "Expected 2 cannot-assign errors:\n" + privLog)
+            Assert.All(privErrors, (id string) -> Assert.Equal("GS0127", id))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()
