@@ -2256,126 +2256,55 @@ internal partial class OverloadResolver {
                 )
             )
         }
-        // Phase 2a: pairwise domination. A candidate survives when no other
-        // candidate is "at least as good on every argument, and strictly
-        // better on at least one" (C# §7.5.3.2). Two candidates whose
-        // per-argument conversions are pairwise incomparable both survive —
-        // exactly the non-generic-vs-generic tie the previous strict-
-        // dominance-over-all-others requirement rejected.
+        // C# §12.6.4.1 ("Best function member"): a candidate `w` is the unique
+        // winner iff `w` is strictly better than EVERY other applicable candidate
+        // `o` in `data` (Condorcet winner). This handles pairwise conversion
+        // domination, the exact .NET 11 `csc` / C# §12.6.4.3 tie-break matrix,
+        // task-shaped lambda delegates (#2172), and omitted-`in` by-value
+        // preference (#4421) uniformly, while ensuring non-transitive tie-break
+        // cycles `{A > B > C > A}` never eliminate tied candidates and falsely
+        // promote an incomparable bystander `D` (#6388, #6466).
         let argTypes = [boundArguments.Count]TypeSymbol?
         for var i = 0; i < boundArguments.Count; i++ {
             argTypes[i] = boundArguments[i]?.Type
         }
-        let survivors = List[UserCandidateRankData](data.Count)
-        for c in data {
-            var dominated = false
+        let IsBetterCandidate = func (w UserCandidateRankData, o UserCandidateRankData) bool {
+            if IsUserCandidateAtLeastAsGoodAs(w, o, argTypes) {
+                return true
+            }
+            if !AreUserCandidateConversionsTied(w, o, argTypes) {
+                return false
+            }
+            let tieCmp = CompareTiedUserCandidates(w, o)
+            if tieCmp != 0 {
+                return tieCmp > 0
+            }
+            let wBetterTask = IsBetterTaskShapedDelegateForTaskLambda(w, o, boundArguments)
+            let oBetterTask = IsBetterTaskShapedDelegateForTaskLambda(o, w, boundArguments)
+            if wBetterTask != oBetterTask {
+                return wBetterTask
+            }
+            return IsBetterOmittedInPassingMode(w, o, argumentNames, boundArguments) &&
+                !IsBetterOmittedInPassingMode(o, w, argumentNames, boundArguments)
+        }
+        for w in data {
+            var beatsAll = true
             for o in data {
-                if object.ReferenceEquals(c.Candidate, o.Candidate) {
+                if object.ReferenceEquals(w.Candidate, o.Candidate) {
                     continue
                 }
-                if IsUserCandidateAtLeastAsGoodAs(o, c, argTypes) {
-                    dominated = true
+                if !IsBetterCandidate(w, o) {
+                    beatsAll = false
                     break
                 }
             }
-            if !dominated {
-                survivors.Add(c)
+            if beatsAll {
+                return w.Candidate
             }
-        }
-        // Domination is a strict partial order over a finite non-empty set
-        // (applicable.Count > 1 here), so a maximal element always survives —
-        // survivors is never empty; the old "fall back to data" branch was
-        // dead code.
-        Debug.Assert(survivors.Count > 0, "pairwise domination must leave at least one survivor")
-        var pool = survivors
-        // Phase 2b–2d: pairwise C# §12.6.4.3 / Roslyn `BetterFunctionMember`
-        // tie-breaks gated on `AreUserCandidateConversionsTied` (verified against
-        // .NET 11 `csc` across all 28 `(NG/G, N/E, 0/1 def)` pairs + M1–M11, #6388, #6466).
-        if pool.Count > 1 {
-            pool = FilterTiedUserCandidates(
-                pool,
-                argTypes,
-                (o UserCandidateRankData, c UserCandidateRankData) -> {
-                    let oHasDef = o.DefaultsUsed > 0
-                    let cHasDef = c.DefaultsUsed > 0
-                    if oHasDef != cHasDef {
-                        if o.IsExpanded != c.IsExpanded {
-                            return !o.IsExpanded && c.IsExpanded
-                        }
-                        return !oHasDef && cHasDef
-                    }
-                    if o.Candidate.IsGeneric != c.Candidate.IsGeneric {
-                        return !o.Candidate.IsGeneric && c.Candidate.IsGeneric
-                    }
-                    if o.IsExpanded != c.IsExpanded {
-                        return !o.IsExpanded && c.IsExpanded
-                    }
-                    if !o.IsExpanded {
-                        if o.DefaultsUsed != c.DefaultsUsed {
-                            return o.DefaultsUsed < c.DefaultsUsed
-                        }
-                        return !o.IsVariadic && c.IsVariadic
-                    }
-                    if !oHasDef {
-                        let oParams = o
-                            .Candidate
-                            .Parameters
-                            .Length - (
-                            if o.Candidate.ExplicitReceiverParameter == nil {
-                                0
-                            } else {
-                                1
-                            }
-                        )
-                        let cParams = c
-                            .Candidate
-                            .Parameters
-                            .Length - (
-                            if c.Candidate.ExplicitReceiverParameter == nil {
-                                0
-                            } else {
-                                1
-                            }
-                        )
-                        return oParams > cParams
-                    }
-                    return false
-                }
-            )
-        }
-        // Phase 2e — issue #2172 / #6466: prefer `(...) -> Task[TResult]` over
-        // `(...) -> TResult` at task-returning-lambda slots when conversions tie.
-        if pool.Count > 1 {
-            pool = PreferTaskShapedDelegateForTaskLambda(pool, argTypes, boundArguments)
-        }
-        // Issue #4421 / #6466: prefer a by-value parameter (`RefKind.None`)
-        // over an `in` parameter (`RefKind.In`) for omitted-`in` arguments
-        // only when candidate conversions tie (C# §12.6.4.3).
-        if pool.Count > 1 {
-            pool = PreferByValueForOmittedInArguments(pool, argTypes, argumentNames, boundArguments)
-        }
-        if pool.Count == 1 {
-            return pool[0].Candidate
         }
         ambiguous = true
         return nil
     }
-
-    private func PreferByValueForOmittedInArguments(
-        pool List[UserCandidateRankData],
-        argTypes[]TypeSymbol?,
-        argumentNames ImmutableArray[string],
-        boundArguments ImmutableArray[BoundExpression].Builder
-    ) List[UserCandidateRankData] -> FilterTiedUserCandidates(
-        pool,
-        argTypes,
-        (o UserCandidateRankData, c UserCandidateRankData) -> IsBetterOmittedInPassingMode(
-            o,
-            c,
-            argumentNames,
-            boundArguments
-        )
-    )
 
     private func IsBetterOmittedInPassingMode(
         candidateRank UserCandidateRankData,
@@ -3354,24 +3283,9 @@ internal partial class OverloadResolver {
             return vector
         }
 
-        /// Issue #2172 / #6466: narrows [`pool`](paramref) pairwise to prefer
-        /// candidates whose OPEN delegate parameter is shaped
-        /// `(...) -> Task[TResult]` over those shaped `(...) -> TResult` at
-        /// task-returning-lambda slots when conversions tie.
-        private func PreferTaskShapedDelegateForTaskLambda(
-            pool List[UserCandidateRankData],
-            argTypes[]TypeSymbol?,
-            boundArguments ImmutableArray[BoundExpression].Builder
-        ) List[UserCandidateRankData] -> FilterTiedUserCandidates(
-            pool,
-            argTypes,
-            (o UserCandidateRankData, c UserCandidateRankData) -> IsBetterTaskShapedDelegateForTaskLambda(
-                o,
-                c,
-                boundArguments
-            )
-        )
-
+        /// Issue #2172 / #6466: returns `true` when [`candidate`](paramref) has an
+        /// OPEN delegate parameter shaped `(...) -> Task[TResult]` where
+        /// [`other`](paramref) is shaped `(...) -> TResult` at a task-returning-lambda slot.
         private func IsBetterTaskShapedDelegateForTaskLambda(
             candidate UserCandidateRankData,
             other UserCandidateRankData,
@@ -3465,31 +3379,84 @@ internal partial class OverloadResolver {
             return hasStrictlyBetter
         }
 
-        private func FilterTiedUserCandidates(
-            pool List[UserCandidateRankData],
-            argTypes[]TypeSymbol?,
-            beats(UserCandidateRankData, UserCandidateRankData) -> bool
-        ) List[UserCandidateRankData] {
-            let preferred = List[UserCandidateRankData](pool.Count)
-            for c in pool {
-                var dominated = false
-                for o in pool {
-                    if !object.ReferenceEquals(c.Candidate, o.Candidate) &&
-                        beats(o, c) &&
-                        AreUserCandidateConversionsTied(o, c, argTypes) {
-                        dominated = true
-                        break
+        private func CompareTiedUserCandidates(w UserCandidateRankData, o UserCandidateRankData) int32 {
+            let wHasDef = w.DefaultsUsed > 0
+            let oHasDef = o.DefaultsUsed > 0
+            if wHasDef != oHasDef {
+                if w.IsExpanded != o.IsExpanded {
+                    return if !w.IsExpanded {
+                        1
+                    } else {
+                        -1
                     }
                 }
-                if !dominated {
-                    preferred.Add(c)
+                return if !wHasDef {
+                    1
+                } else {
+                    -1
                 }
             }
-            return if preferred.Count > 0 && preferred.Count < pool.Count {
-                preferred
-            } else {
-                pool
+            if w.Candidate.IsGeneric != o.Candidate.IsGeneric {
+                return if !w.Candidate.IsGeneric {
+                    1
+                } else {
+                    -1
+                }
             }
+            if w.IsExpanded != o.IsExpanded {
+                return if !w.IsExpanded {
+                    1
+                } else {
+                    -1
+                }
+            }
+            if !w.IsExpanded {
+                if w.DefaultsUsed != o.DefaultsUsed {
+                    return if w.DefaultsUsed < o.DefaultsUsed {
+                        1
+                    } else {
+                        -1
+                    }
+                }
+                if w.IsVariadic != o.IsVariadic {
+                    return if !w.IsVariadic {
+                        1
+                    } else {
+                        -1
+                    }
+                }
+                return 0
+            }
+            if !wHasDef {
+                let wParams = w
+                    .Candidate
+                    .Parameters
+                    .Length - (
+                    if w.Candidate.ExplicitReceiverParameter == nil {
+                        0
+                    } else {
+                        1
+                    }
+                )
+                let oParams = o
+                    .Candidate
+                    .Parameters
+                    .Length - (
+                    if o.Candidate.ExplicitReceiverParameter == nil {
+                        0
+                    } else {
+                        1
+                    }
+                )
+                if wParams != oParams {
+                    return if wParams > oParams {
+                        1
+                    } else {
+                        -1
+                    }
+                }
+            }
+            return 0
         }
 
         private func AreUserCandidateConversionsTied(

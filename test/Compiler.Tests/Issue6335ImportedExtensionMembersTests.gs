@@ -9965,6 +9965,38 @@ func Main() { let _ = M5(1) }
             let m5Log = Compile(dir, "m5.gs", m5Src, m5Exe, "/target:exe")
             Assert.False(File.Exists(m5Exe), "Two defaulted expanded overloads must be ambiguous:\n" + m5Log)
             Assert.Equal([]string{"GS0266"}, ErrorIds(m5Log))
+
+            // R55: non-transitive tie-break cycle {A > B > C > A} plus incomparable 4th overload D
+            // must remain ambiguous (GS0266) and never promote D (C# §12.6.4.1 Condorcet winner).
+            const cyc1Src = `package App6388R55Cyc1
+func F(a string, b object, c object, rest ...int32) int32 -> 1
+func F[T](a string, b object, c T) int32 -> 2
+func F(a string, b object, c object, d int32 = 0) int32 -> 3
+func F(a object, b string, c object) int32 -> 4
+func Main() { let _ = F("a", "b", cast[object](0)) }
+`
+            let cyc1Exe = Path.Combine(dir, "cyc1.dll")
+            let cyc1Log = Compile(dir, "cyc1.gs", cyc1Src, cyc1Exe, "/target:exe")
+            Assert.False(
+                File.Exists(cyc1Exe),
+                "Cyclic tied group + incomparable D (3-arg) must report GS0266:\n" + cyc1Log
+            )
+            Assert.Equal([]string{"GS0266"}, ErrorIds(cyc1Log))
+
+            const cyc2Src = `package App6388R55Cyc2
+func F[T](a T, b object, rest ...int32) int32 -> 1
+func F(a string, b object, z int32 = 0, rest ...int32) int32 -> 2
+func F[T](a T, b object, z int32 = 0) int32 -> 3
+func F(a object, b string) int32 -> 4
+func Main() { let _ = F("a", "b") }
+`
+            let cyc2Exe = Path.Combine(dir, "cyc2.dll")
+            let cyc2Log = Compile(dir, "cyc2.gs", cyc2Src, cyc2Exe, "/target:exe")
+            Assert.False(
+                File.Exists(cyc2Exe),
+                "Cyclic tied group + incomparable D (2-arg) must report GS0266:\n" + cyc2Log
+            )
+            Assert.Equal([]string{"GS0266"}, ErrorIds(cyc2Log))
         } finally {
             Directory.Delete(dir, recursive: true)
         }
