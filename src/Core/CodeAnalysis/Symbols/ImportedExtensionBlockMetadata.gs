@@ -1483,7 +1483,7 @@ internal shared class ImportedExtensionBlockMetadata {
         (symbol.Attributes & TypeAttributes.SpecialName) != 0 &&
         (symbol.Attributes & TypeAttributes.Sealed) != 0 &&
         (symbol.Attributes & TypeAttributes.Abstract) == 0 &&
-        HasMetadataCustomAttribute(symbol.Module, symbol.Handle, ExtensionAttributeNamespace, ExtensionAttributeName)
+        MetadataMemberLookup.HasResolvedExtensionAttribute(symbol.Module, symbol.Handle)
 
     private func IsMetadataExtensionMarkerType(symbol MetadataTypeSymbol) bool {
         if symbol.EnclosingType == nil ||

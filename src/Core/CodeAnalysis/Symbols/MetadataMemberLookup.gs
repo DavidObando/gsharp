@@ -745,7 +745,14 @@ internal shared class MetadataMemberLookup {
     /// Returns the unique public `Invoke` method of a concrete delegate type, or `null` for non-delegates,
     /// `System.Delegate`, `System.MulticastDelegate`, or types without a unique public `Invoke` method (ADR-0209 Q22).
     internal func TryGetDelegateInvokeMethod(type MetadataTypeSymbol) MetadataMethodSymbol? {
-        let kinds = type.Kinds
+        var kinds MetadataTypeKinds
+        try {
+            kinds = type.Kinds
+        } catch (ex Exception) when ex is BadImageFormatException ||
+            ex is ArgumentException ||
+            ex is InvalidOperationException {
+            return nil
+        }
         if !kinds.IsDelegate || kinds.IsInterface {
             return nil
         }
@@ -1016,58 +1023,269 @@ internal class MetadataExtensionMethodIndex {
 
         // Matches MemberLookup.BuildImportedExtensionIndex (`SafeGetProperties`/`SafeGetFields`/
         // `SafeGetEvents`/`SafeGetMethods` with Public | NonPublic | Static | Instance, without
-        // FlattenHierarchy): all readable declared members plus inherited non-private instance members.
+        // FlattenHierarchy): applies MLC hiding before readability filtering on complete chains,
+        // and matches `ClrTypeUtilities.SafeEnumerate`'s `DeclaredOnly` fallback on incomplete chains.
         private func BuildReadableScopeNames(holder MetadataTypeSymbol) List[string] {
+            let chain = List[MetadataTypeSymbol]()
+            let isCompleteChain = CollectReachableBaseChain(holder, chain)
             let names = List[string]()
+            CollectPropertyScopeNames(chain, isCompleteChain, names)
+            CollectFieldScopeNames(chain, isCompleteChain, names)
+            CollectEventScopeNames(chain, isCompleteChain, names)
+            CollectMethodScopeNames(chain, isCompleteChain, names)
+            return names
+        }
+
+        private func CollectReachableBaseChain(holder MetadataTypeSymbol, chain List[MetadataTypeSymbol]) bool {
             let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
             var current MetadataTypeSymbol? = holder
-            var isDeclared = true
-            while current != nil && visited.Add(current) {
-                let index = current.MemberIndex
-                for prop in index.Properties {
-                    if (isDeclared || HasInheritedInstanceAccessor(prop)) &&
-                        MetadataMemberLookup.HasCompleteReadableSignature(prop) {
-                        names.Add(prop.Name)
-                    }
+            while current != nil {
+                if !visited.Add(current) {
+                    return false
                 }
-                for field in index.Fields {
-                    if (isDeclared || IsInheritedInstanceField(field.Flags)) &&
+                chain.Add(current)
+                try {
+                    let resolved = current.BaseDefinition
+                    if resolved == nil {
+                        return true
+                    }
+                    if !resolved.IsResolved || MetadataTypeKeys.ContainsMissing(current.BaseType) {
+                        return false
+                    }
+                    current = current.Module.Set.GetTypeSymbol(resolved)
+                } catch (ex Exception) when ex is BadImageFormatException ||
+                    ex is ArgumentException ||
+                    ex is InvalidOperationException {
+                    return false
+                }
+            }
+            return true
+        }
+
+        private func CollectFieldScopeNames(chain List[MetadataTypeSymbol], isCompleteChain bool, names List[string]) {
+            for var level = 0; level < chain.Count; level++ {
+                let includeAll = !isCompleteChain || level == 0
+                for field in chain[level].MemberIndex.Fields {
+                    if (includeAll || IsInheritedInstanceField(field.Flags)) &&
                         MetadataMemberLookup.HasCompleteReadableSignature(field) {
                         names.Add(field.Name)
                     }
                 }
-                for event_ in index.Events {
-                    if (isDeclared || HasInheritedInstanceAccessor(event_)) &&
-                        MetadataMemberLookup.HasCompleteReadableSignature(event_) {
+            }
+        }
+
+        private func CollectEventScopeNames(chain List[MetadataTypeSymbol], isCompleteChain bool, names List[string]) {
+            if !isCompleteChain {
+                for level in chain {
+                    for event_ in level.MemberIndex.Events {
+                        if MetadataMemberLookup.HasCompleteReadableSignature(event_) {
+                            names.Add(event_.Name)
+                        }
+                    }
+                }
+                return
+            }
+            // MLC EventPolicies hides inherited events strictly by name before SafeGetEvents filters readability.
+            let hiddenNames = HashSet[string](StringComparer.Ordinal)
+            for var level = 0; level < chain.Count; level++ {
+                let levelNames = List[string]()
+                for event_ in chain[level].MemberIndex.Events {
+                    if level > 0 && !HasInheritedInstanceAccessor(event_) {
+                        continue
+                    }
+                    if hiddenNames.Contains(event_.Name) {
+                        continue
+                    }
+                    levelNames.Add(event_.Name)
+                    if MetadataMemberLookup.HasCompleteReadableSignature(event_) {
                         names.Add(event_.Name)
                     }
                 }
-                for method in index.Methods {
+                for name in levelNames {
+                    hiddenNames.Add(name)
+                }
+            }
+        }
+
+        private func CollectPropertyScopeNames(
+            chain List[MetadataTypeSymbol],
+            isCompleteChain bool,
+            names List[string]
+        ) {
+            if !isCompleteChain {
+                CollectFallbackPropertyScopeNames(chain, names)
+                return
+            }
+            // MLC PropertyPolicies loads PropertyType and index parameters when same-named properties collide
+            // across levels; a load failure triggers SafeEnumerate's DeclaredOnly fallback.
+            let seenByName = Dictionary[string, List[MetadataPropertySymbol]](StringComparer.Ordinal)
+            let pendingNames = List[string]()
+            for var level = 0; level < chain.Count; level++ {
+                let levelProps = List[MetadataPropertySymbol]()
+                for prop in chain[level].MemberIndex.Properties {
+                    if level > 0 && !HasInheritedInstanceAccessor(prop) {
+                        continue
+                    }
+                    let propReadable = MetadataMemberLookup.HasCompleteReadableSignature(prop)
+                    if seenByName.TryGetValue(prop.Name, out var moreDerived) {
+                        for existing in moreDerived {
+                            if !propReadable || !MetadataMemberLookup.HasCompleteReadableSignature(existing) {
+                                CollectFallbackPropertyScopeNames(chain, names)
+                                return
+                            }
+                        }
+                    }
+                    levelProps.Add(prop)
+                    if propReadable {
+                        pendingNames.Add(prop.Name)
+                    }
+                }
+                for prop in levelProps {
+                    if !seenByName.TryGetValue(prop.Name, out var list) {
+                        list = List[MetadataPropertySymbol]()
+                        seenByName[prop.Name] = list
+                    }
+                    list.Add(prop)
+                }
+            }
+            names.AddRange(pendingNames)
+        }
+
+        private func CollectFallbackPropertyScopeNames(chain List[MetadataTypeSymbol], names List[string]) {
+            for level in chain {
+                for prop in level.MemberIndex.Properties {
+                    if MetadataMemberLookup.HasCompleteReadableSignature(prop) {
+                        names.Add(prop.Name)
+                    }
+                }
+            }
+        }
+
+        private func CollectMethodScopeNames(chain List[MetadataTypeSymbol], isCompleteChain bool, names List[string]) {
+            if !isCompleteChain {
+                CollectFallbackMethodScopeNames(chain, names)
+                return
+            }
+            // MLC MethodPolicies hides base methods by name for !HideBySig derived methods and by virtual
+            // ReuseSlot parameter-signature match before SafeGetMethods filters readability.
+            let hiddenByName = HashSet[string](StringComparer.Ordinal)
+            let overridesByName = Dictionary[string, List[MetadataMethodSymbol]](StringComparer.Ordinal)
+            let pendingNames = List[string]()
+            for var level = 0; level < chain.Count; level++ {
+                let levelHiddenByName = List[string]()
+                let levelOverrides = List[MetadataMethodSymbol]()
+                for method in chain[level].MemberIndex.Methods {
+                    if method.Name == ".ctor" || method.Name == ".cctor" {
+                        continue
+                    }
+                    if level > 0 && !IsInheritedInstanceMethod(method.Flags) {
+                        continue
+                    }
+                    if hiddenByName.Contains(method.Name) {
+                        continue
+                    }
+                    if level > 0 && (method.Flags & MethodAttributes.Virtual) != 0 && overridesByName.TryGetValue(
+                        method.Name,
+                        out var moreDerivedOverrides
+                    ) {
+                        if !TryCheckMethodOverridden(moreDerivedOverrides, method, out var isOverridden) {
+                            CollectFallbackMethodScopeNames(chain, names)
+                            return
+                        }
+                        if isOverridden {
+                            continue
+                        }
+                    }
+                    if (method.Flags & MethodAttributes.HideBySig) == 0 {
+                        levelHiddenByName.Add(method.Name)
+                    } else if (method.Flags & MethodAttributes.Virtual) != 0 &&
+                        (method.Flags & MethodAttributes.NewSlot) == 0 {
+                        levelOverrides.Add(method)
+                    }
+                    if MetadataMemberLookup.HasCompleteReadableSignature(method) {
+                        pendingNames.Add(method.Name)
+                    }
+                }
+                for name in levelHiddenByName {
+                    hiddenByName.Add(name)
+                }
+                for ov in levelOverrides {
+                    if !overridesByName.TryGetValue(ov.Name, out var list) {
+                        list = List[MetadataMethodSymbol]()
+                        overridesByName[ov.Name] = list
+                    }
+                    list.Add(ov)
+                }
+            }
+            names.AddRange(pendingNames)
+        }
+
+        private func CollectFallbackMethodScopeNames(chain List[MetadataTypeSymbol], names List[string]) {
+            for level in chain {
+                for method in level.MemberIndex.Methods {
                     if method.Name != ".ctor" &&
                         method.Name != ".cctor" &&
-                        (isDeclared || IsInheritedInstanceMethod(method.Flags)) &&
                         MetadataMemberLookup.HasCompleteReadableSignature(method) {
                         names.Add(method.Name)
                     }
                 }
-                current = TryGetNextBaseType(current)
-                isDeclared = false
             }
-            return names
         }
 
-        private func TryGetNextBaseType(type MetadataTypeSymbol) MetadataTypeSymbol? {
+        private func TryCheckMethodOverridden(
+            moreDerivedOverrides List[MetadataMethodSymbol],
+            baseMethod MetadataMethodSymbol,
+            out isOverridden bool
+        ) bool {
+            isOverridden = false
+            var baseSig MetadataMethodSignature
             try {
-                let resolved = type.BaseDefinition
-                if resolved == nil || !resolved.IsResolved || MetadataTypeKeys.ContainsMissing(type.BaseType) {
-                    return nil
-                }
-                return type.Module.Set.GetTypeSymbol(resolved)
+                baseSig = baseMethod.Signature
             } catch (ex Exception) when ex is BadImageFormatException ||
                 ex is ArgumentException ||
                 ex is InvalidOperationException {
-                return nil
+                return false
             }
+            for param in baseSig.Parameters {
+                if MetadataTypeKeys.ContainsMissing(param.Type) {
+                    return false
+                }
+            }
+            let baseArity = baseMethod.GenericParameters.Parameters.Length
+            for derived in moreDerivedOverrides {
+                if derived.GenericParameters.Parameters.Length != baseArity {
+                    continue
+                }
+                var derivedSig MetadataMethodSignature
+                try {
+                    derivedSig = derived.Signature
+                } catch (ex Exception) when ex is BadImageFormatException ||
+                    ex is ArgumentException ||
+                    ex is InvalidOperationException {
+                    return false
+                }
+                for param in derivedSig.Parameters {
+                    if MetadataTypeKeys.ContainsMissing(param.Type) {
+                        return false
+                    }
+                }
+                if derivedSig.Parameters.Length != baseSig.Parameters.Length {
+                    continue
+                }
+                var allMatch = true
+                for var i = 0; i < baseSig.Parameters.Length; i++ {
+                    if MetadataTypeKeys.Of(derivedSig.Parameters[i].Type) !=
+                    MetadataTypeKeys.Of(baseSig.Parameters[i].Type) {
+                        allMatch = false
+                        break
+                    }
+                }
+                if allMatch {
+                    isOverridden = true
+                    return true
+                }
+            }
+            return true
         }
 
         private func IsInheritedInstanceMethod(flags MethodAttributes) bool {
