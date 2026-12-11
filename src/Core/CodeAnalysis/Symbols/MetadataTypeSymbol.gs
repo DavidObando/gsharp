@@ -61,6 +61,7 @@ internal class MetadataTypeSymbol : TypeSymbol {
     private let baseChain Lazy[MetadataBaseChain]
     private let typeParameters Lazy[MetadataGenericParameterSet]
     private let decodedBase Lazy[TypeSymbol?]
+    private let decodedInterfaces Lazy[ImmutableArray[TypeSymbol]]
     private var memberIndex MetadataMemberIndex?
 
     internal init(module MetadataModule, handle TypeDefinitionHandle) : base(
@@ -81,6 +82,10 @@ internal class MetadataTypeSymbol : TypeSymbol {
             LazyThreadSafetyMode.ExecutionAndPublication
         )
         decodedBase = Lazy[TypeSymbol?](DecodeBase, LazyThreadSafetyMode.ExecutionAndPublication)
+        decodedInterfaces = Lazy[ImmutableArray[TypeSymbol]](
+            DecodeInterfaces,
+            LazyThreadSafetyMode.ExecutionAndPublication
+        )
     }
 
     /// Gets the module that defines the type.
@@ -199,6 +204,9 @@ internal class MetadataTypeSymbol : TypeSymbol {
     /// A base that the set lacks is a (cref:MissingTypeSymbol).
     override prop BaseType TypeSymbol? -> decodedBase.Value
 
+    /// Gets the direct interfaces declared by `InterfaceImpl` rows, in table order (ADR-0209 Q5).
+    internal prop Interfaces ImmutableArray[TypeSymbol] -> decodedInterfaces.Value
+
     private func ReadTypeParameters() MetadataGenericParameterSet -> MetadataTypeParameters.Read(
         Module,
         Module.Reader.GetTypeDefinition(Handle).GetGenericParameters(),
@@ -220,6 +228,23 @@ internal class MetadataTypeSymbol : TypeSymbol {
             baseType,
             MetadataGenericContext(MetadataTypeParameters.CastUp(TypeParameters), ImmutableArray[TypeSymbol].Empty)
         )
+    }
+
+    private func DecodeInterfaces() ImmutableArray[TypeSymbol] {
+        let reader = Module.Reader
+        let impls = reader.GetTypeDefinition(Handle).GetInterfaceImplementations()
+        if impls.Count == 0 {
+            return ImmutableArray[TypeSymbol].Empty
+        }
+        let context = MetadataGenericContext(
+            MetadataTypeParameters.CastUp(TypeParameters),
+            ImmutableArray[TypeSymbol].Empty
+        )
+        let builder = ImmutableArray.CreateBuilder[TypeSymbol](impls.Count)
+        for implHandle in impls {
+            builder.Add(Module.Decoder.Decode(reader.GetInterfaceImplementation(implHandle).Interface, context))
+        }
+        return builder.MoveToImmutable()
     }
 
     private func ResolveBase() ResolvedTypeReference? {

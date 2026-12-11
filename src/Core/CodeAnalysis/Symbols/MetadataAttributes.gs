@@ -12,12 +12,14 @@ import System.Reflection
 import System.Reflection.Metadata
 import System.Runtime.InteropServices
 
-/// The layout metadata of a type definition: layout kind, packing size, and explicit class size (ADR-0209 Q20).
+/// The layout metadata of a type definition: layout kind, packing size, explicit class size, and character set
+/// (ADR-0209 Q20).
 internal class MetadataTypeLayout {
-    internal init(kind LayoutKind, packingSize int32, size int32) {
+    internal init(kind LayoutKind, packingSize int32, size int32, charSet CharSet = CharSet.Ansi) {
         Kind = kind
         PackingSize = packingSize
         Size = size
+        CharSet = charSet
     }
 
     internal prop Kind LayoutKind
@@ -25,6 +27,8 @@ internal class MetadataTypeLayout {
     internal prop PackingSize int32
 
     internal prop Size int32
+
+    internal prop CharSet CharSet
 }
 
 /// Decoded `[System.ObsoleteAttribute]` metadata read directly from a custom attribute blob (ADR-0209 Q16).
@@ -704,11 +708,16 @@ internal shared class MetadataAttributes {
             case TypeAttributes.ExplicitLayout: LayoutKind.Explicit
             default: LayoutKind.Auto
         }
+        let charSet = switch definition.Attributes & TypeAttributes.StringFormatMask {
+            case TypeAttributes.UnicodeClass: CharSet.Unicode
+            case TypeAttributes.AutoClass: CharSet.Auto
+            default: CharSet.Ansi
+        }
         let raw = definition.GetLayout()
         return if raw.IsDefault {
-            MetadataTypeLayout(kind, 0, 0)
+            MetadataTypeLayout(kind, 0, 0, charSet)
         } else {
-            MetadataTypeLayout(kind, raw.PackingSize, raw.Size)
+            MetadataTypeLayout(kind, raw.PackingSize, raw.Size, charSet)
         }
     }
 

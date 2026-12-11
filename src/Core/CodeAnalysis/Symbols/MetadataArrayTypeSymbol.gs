@@ -7,7 +7,12 @@ package GSharp.Core.CodeAnalysis.Symbols
 /// A rank-one array of an imported signature, length-free (ADR-0209 section 6, row "Array").
 /// @remarks It is not (cref:ArrayTypeSymbol), the fixed-length source array, and not (cref:SliceTypeSymbol).
 internal class MetadataArrayTypeSymbol : TypeSymbol {
-    internal init(elementType TypeSymbol, isVector bool) : base(
+    internal init(
+        elementType TypeSymbol,
+        isVector bool,
+        ownerImageSet ReferenceImageSet? = nil,
+        isCompilationOwned bool = false
+    ) : base(
         elementType.Name + if isVector {
             "[]"
         } else {
@@ -16,6 +21,8 @@ internal class MetadataArrayTypeSymbol : TypeSymbol {
     ) {
         ElementType = elementType
         IsVector = isVector
+        OwnerImageSet = ownerImageSet
+        IsCompilationOwned = isCompilationOwned
     }
 
     /// Gets whether this is a vector (`SZARRAY`). A rank-one `ARRAY` is not: it keeps its bounds and is a distinct type.
@@ -23,4 +30,10 @@ internal class MetadataArrayTypeSymbol : TypeSymbol {
 
     /// Gets the element type.
     internal prop ElementType TypeSymbol
+
+    /// Gets the (cref:ReferenceImageSet) that validated and interns this array, or `null` when compilation-owned.
+    internal prop OwnerImageSet ReferenceImageSet?
+
+    /// Gets whether this array was interned in a (cref:CompilationImportContext) (never consumer-independent).
+    internal prop IsCompilationOwned bool
 }
