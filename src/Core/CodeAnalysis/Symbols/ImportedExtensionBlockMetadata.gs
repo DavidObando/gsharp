@@ -1746,10 +1746,10 @@ internal shared class ImportedExtensionBlockMetadata {
         try {
             for handle in reader.GetCustomAttributes(target) {
                 let attr = reader.GetCustomAttribute(handle)
-                if !MetadataAccessibility.CanResolveAttributeType(module, attr.Constructor) {
+                if !MetadataAccessibility.TryResolveAttributeType(module, attr.Constructor, out var attributeType) {
                     return nil
                 }
-                if !MetadataAttributes.IsAttribute(reader, attr, attributeNamespace, attributeName) {
+                if !MetadataAccessibility.IsResolvedAttribute(attributeType, attributeNamespace, attributeName) {
                     continue
                 }
                 provider ??= MetadataCustomAttributeTypeProvider(module)

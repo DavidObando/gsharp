@@ -165,10 +165,12 @@ internal class MetadataMemberIndex {
                 let method = module.GetMethodSymbol(handle)
                 methodsBuilder.Add(method)
                 AddBucket(methodBuckets, method.Name, method)
-                if method.Name == ".ctor" {
-                    constructorsBuilder.Add(method)
-                } else if method.Name == ".cctor" {
-                    staticConstructorsBuilder.Add(method)
+                if MetadataMemberLookup.IsConstructorMethod(method) {
+                    if method.Name == ".ctor" {
+                        constructorsBuilder.Add(method)
+                    } else {
+                        staticConstructorsBuilder.Add(method)
+                    }
                 } else if (method.Flags & MethodAttributes.SpecialName) != 0 && method.Name.StartsWith(
                     "op_",
                     StringComparison.Ordinal
@@ -338,7 +340,11 @@ internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvide
         if instanceField == nil {
             throw BadImageFormatException("Custom attribute enum declares no instance field.")
         }
-        let underlying = MetadataMemberLookup.StripModifiers(instanceField.FieldType)
+        let fieldType = instanceField.FieldType
+        if MetadataTypeKeys.ContainsMissing(fieldType) {
+            throw BadImageFormatException("Custom attribute enum field type references a missing type.")
+        }
+        let underlying = MetadataMemberLookup.StripModifiers(fieldType)
         if TryMapEnumUnderlyingType(underlying, out var code) {
             return code
         }
@@ -572,18 +578,17 @@ internal shared class MetadataAccessibility {
                 let attribute = reader.GetCustomAttribute(handle)
                 // ImportedAssemblySemantics reads every assembly attribute's AttributeType; any unresolvable
                 // or malformed attribute dependency aborts the scan and denies all external friends.
-                if !CanResolveAttributeType(module, attribute.Constructor) {
+                if !TryResolveAttributeType(module, attribute.Constructor, out var attributeType) {
                     return ImmutableHashSet[string].Empty
                 }
-                let isIvt = MetadataAttributes.IsAttribute(
-                    reader,
-                    attribute,
+                let isIvt = IsResolvedAttribute(
+                    attributeType,
                     MetadataAttributes.CompilerServicesNamespace,
                     MetadataAttributes.InternalsVisibleToName
                 )
-                let isAsmMeta = !isIvt && MetadataAttributes.IsAttribute(
-                    reader,
-                    attribute,
+                let isAsmMeta = !isIvt &&
+                    IsResolvedAttribute(
+                    attributeType,
                     MetadataAttributes.ReflectionNamespace,
                     MetadataAttributes.AssemblyMetadataName
                 )
@@ -610,9 +615,19 @@ internal shared class MetadataAccessibility {
         return builder.ToImmutable()
     }
 
-    internal func CanResolveAttributeType(module MetadataModule, constructor EntityHandle) bool {
+    internal func TryResolveAttributeType(
+        module MetadataModule,
+        constructor EntityHandle,
+        out resolvedType TypeSymbol?
+    ) bool {
+        resolvedType = nil
         let reader = module.Reader
         if constructor.Kind == HandleKind.MethodDefinition {
+            let declaring = reader.GetMethodDefinition(cast[MethodDefinitionHandle](constructor)).GetDeclaringType()
+            if declaring.IsNil {
+                return false
+            }
+            resolvedType = module.GetTypeSymbol(declaring)
             return true
         }
         if constructor.Kind != HandleKind.MemberReference {
@@ -620,20 +635,42 @@ internal shared class MetadataAccessibility {
         }
         let parent = reader.GetMemberReference(cast[MemberReferenceHandle](constructor)).Parent
         if parent.Kind == HandleKind.TypeDefinition {
+            resolvedType = module.GetTypeSymbol(cast[TypeDefinitionHandle](parent))
             return true
         }
         if parent.Kind == HandleKind.TypeReference {
-            return module.Set.ResolveTypeReference(module, cast[TypeReferenceHandle](parent)).IsResolved
+            let resolved = module.Set.ResolveTypeReference(module, cast[TypeReferenceHandle](parent))
+            if !resolved.IsResolved {
+                return false
+            }
+            resolvedType = module.Set.GetTypeSymbol(resolved)
+            return resolvedType != nil
         }
         if parent.Kind == HandleKind.TypeSpecification {
             let decoded = module.Decoder.Decode(
                 parent,
                 MetadataGenericContext(ImmutableArray[TypeSymbol].Empty, ImmutableArray[TypeSymbol].Empty)
             )
-            return !MetadataTypeKeys.ContainsMissing(decoded)
+            if MetadataTypeKeys.ContainsMissing(decoded) {
+                return false
+            }
+            resolvedType = decoded
+            return true
         }
         return false
     }
+
+    internal func IsResolvedAttribute(
+        attributeType TypeSymbol?,
+        namespaceName string,
+        typeName string
+    ) bool -> attributeType is MetadataTypeSymbol def &&
+        def.EnclosingType == nil &&
+        string.Equals(def.Namespace, namespaceName, StringComparison.Ordinal) && string.Equals(
+        def.Name,
+        typeName,
+        StringComparison.Ordinal
+    )
 
     /// Tells whether [`module`](paramref) grants internal access to [`consumerAssemblyName`](paramref).
     internal func GrantsInternalAccessTo(
@@ -955,12 +992,15 @@ internal shared class MetadataMemberLookup {
         try {
             for handle in reader.GetCustomAttributes(entity) {
                 let attribute = reader.GetCustomAttribute(handle)
-                if !MetadataAccessibility.CanResolveAttributeType(module, attribute.Constructor) {
+                if !MetadataAccessibility.TryResolveAttributeType(
+                    module,
+                    attribute.Constructor,
+                    out var attributeType
+                ) {
                     return false
                 }
-                if MetadataAttributes.IsAttribute(
-                    reader,
-                    attribute,
+                if MetadataAccessibility.IsResolvedAttribute(
+                    attributeType,
                     MetadataAttributes.CompilerServicesNamespace,
                     MetadataAttributes.ExtensionName
                 ) {
@@ -977,6 +1017,12 @@ internal shared class MetadataMemberLookup {
         }
         return false
     }
+
+    // Matches MLC v9.0.0 EcmaHelpers.IsConstructor used by GetConstructors / GetMethods.
+    internal func IsConstructorMethod(method MetadataMethodSymbol) bool -> (
+        method.Flags & (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName)
+    ) == (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName) &&
+        (method.Name == ".ctor" || method.Name == ".cctor")
 
     internal func StripModifiers(type TypeSymbol) TypeSymbol {
         var current = type
@@ -1053,7 +1099,7 @@ internal class MetadataExtensionMethodIndex {
             let buckets = Dictionary[string, List[MetadataMethodSymbol]](StringComparer.Ordinal)
             let seen = HashSet[MethodDefinitionHandle]()
             for method in index.Methods {
-                if IsConstructorMethod(method) ||
+                if MetadataMemberLookup.IsConstructorMethod(method) ||
                     (method.Flags & MethodAttributes.Static) == 0 ||
                     !MetadataMemberLookup.HasResolvedExtensionAttribute(holder.Module, method.Handle) {
                     continue
@@ -1306,7 +1352,7 @@ internal class MetadataExtensionMethodIndex {
             for var level = 0; level < chain.Count; level++ {
                 let levelOverrides = List[MetadataMethodSymbol]()
                 for method in chain[level].MemberIndex.Methods {
-                    if IsConstructorMethod(method) {
+                    if MetadataMemberLookup.IsConstructorMethod(method) {
                         continue
                     }
                     if level > 0 && (method.Flags & MethodAttributes.MemberAccessMask) == MethodAttributes.Private {
@@ -1347,7 +1393,8 @@ internal class MetadataExtensionMethodIndex {
         private func CollectFallbackMethodScopeNames(chain List[MetadataTypeSymbol], names List[string]) {
             for level in chain {
                 for method in level.MemberIndex.Methods {
-                    if !IsConstructorMethod(method) && MetadataMemberLookup.HasCompleteReadableSignature(method) {
+                    if !MetadataMemberLookup.IsConstructorMethod(method) &&
+                        MetadataMemberLookup.HasCompleteReadableSignature(method) {
                         names.Add(method.Name)
                     }
                 }
@@ -1401,12 +1448,6 @@ internal class MetadataExtensionMethodIndex {
             equal = true
             return true
         }
-
-        // Matches MLC v9.0.0 EcmaHelpers.IsConstructor used by GetMethods to exclude constructors.
-        private func IsConstructorMethod(method MetadataMethodSymbol) bool -> (
-            method.Flags & (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName)
-        ) == (MethodAttributes.SpecialName | MethodAttributes.RTSpecialName) &&
-            (method.Name == ".ctor" || method.Name == ".cctor")
 
         private func GetPrimaryPropertyAccessor(property MetadataPropertySymbol) MetadataMethodSymbol? {
             let module = property.Owner.Module

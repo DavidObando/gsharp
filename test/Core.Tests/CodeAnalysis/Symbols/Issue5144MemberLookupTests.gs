@@ -1982,6 +1982,112 @@ open class Issue5144MemberLookupTests {
     }
 
     @Fact
+    func Q6_MemberIndex_UnflaggedCtorAndCctorNamedMethods_ExcludedFromConstructorsLikeMlc() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let path = Path.Combine(dir, "UnflaggedCtor5144.dll")
+            File.WriteAllBytes(path, BuildUnflaggedCtorNamedMethodsAssembly("UnflaggedCtor5144"))
+            using let resolver = HandleResolver([]string{path})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("UnflaggedCtor5144")!!
+            let host = TypeOf(module, "UnflaggedCtorNs5144.Host")
+            let clrHost = resolver.FindTypeForComparison("UnflaggedCtor5144", "UnflaggedCtorNs5144.Host")!!
+
+            const declared = BindingFlags.DeclaredOnly |
+            BindingFlags.Public |
+            BindingFlags.NonPublic |
+            BindingFlags.Static |
+            BindingFlags.Instance
+            let reflectionCtors = clrHost.GetConstructors(declared)
+            Assert.Single(reflectionCtors)
+            Assert.Equal(".ctor", reflectionCtors[0].Name)
+            let reflectionMethodNames = clrHost.GetMethods(declared).Select((m MethodInfo) -> m.Name).ToArray()
+            Assert.Equal([]string{".ctor", ".cctor"}, reflectionMethodNames)
+
+            Assert.Single(host.Constructors)
+            Assert.Empty(host.StaticConstructors)
+            Assert.Equal(2, host.GetMethods(".ctor").Length)
+            Assert.Single(host.GetMethods(".cctor"))
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
+    func Q12_InternalsVisibleTo_EnumFieldWithOmittedModoptDependency_DeniedLikeMlc() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let path = Path.Combine(dir, "IvtModoptEnum5144.dll")
+            File.WriteAllBytes(path, BuildIvtModoptMissingEnumAssembly("IvtModoptEnum5144"))
+            using let resolver = HandleResolver([]string{path})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("IvtModoptEnum5144")!!
+            let clrAsm = resolver.Assemblies.First((a Assembly) -> a.GetName().Name == "IvtModoptEnum5144")
+
+            Assert.False(ImportedAssemblySemantics.GrantsInternalAccessTo(clrAsm, "GoodFriend"))
+            Assert.False(MetadataAccessibility.GrantsInternalAccessTo(module, "GoodFriend"))
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
+    func Q12_Q26_CustomAttributeWithReadableTypeSpecParent_MatchesMlcAcrossIvtExtensionAndMarker() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let path = Path.Combine(dir, "TypeSpecAttr5144.dll")
+            File.WriteAllBytes(path, BuildReadableTypeSpecAttributesAssembly("TypeSpecAttr5144"))
+            using let resolver = HandleResolver([]string{path})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("TypeSpecAttr5144")!!
+            let clrAsm = resolver.Assemblies.First((a Assembly) -> a.GetName().Name == "TypeSpecAttr5144")
+            let clrHolder = resolver.FindTypeForComparison("TypeSpecAttr5144", "TypeSpecAttrNs5144.TypeSpecExtHolder")!!
+
+            // MLC oracle checks across all 3 sites: IVT, [Extension], and [ExtensionMarker].
+            Assert.True(ImportedAssemblySemantics.GrantsInternalAccessTo(clrAsm, "TypeSpecFriend5144"))
+            Assert.Equal(
+                []string{"BlockOp"},
+                resolver
+                    .GetExtensionBlockMembers(clrHolder)
+                    .ExtraInstanceMethods
+                    .Select((m MethodInfo) -> m.Name)
+                    .ToArray()
+            )
+
+            // Handle model checks across all 3 sites.
+            Assert.True(MetadataAccessibility.GrantsInternalAccessTo(module, "TypeSpecFriend5144"))
+            Assert.True(module.HasExtensionAttribute)
+            let holders = set.ExtensionHolders.GetHolders("TypeSpecAttrNs5144")
+            let holder = Assert.Single(holders)
+            Assert.Equal("TypeSpecAttrNs5144.TypeSpecExtHolder", holder.FullName)
+            Assert.Single(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "Ping", nil))
+            Assert.Equal(
+                []string{"BlockOp"},
+                set
+                    .GetExtensionBlockMembers(holder)
+                    .ExtraInstanceMethods
+                    .Select((m MetadataMethodSymbol) -> m.Name)
+                    .ToArray()
+            )
+            Assert.Single(set.ExtensionHolders.GetVisibleExtensionMethods(holder, "BlockOp", nil))
+            Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        } finally {
+            try {
+                Directory.Delete(dir, recursive: true)
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    @Fact
     func Q6_CompareMode_TypeDeclaringMissingMemberProbeName_HasZeroDisagreements() {
         using let fixture = CSharpFixture(
             "namespace N5144Q6Probe { public class ProbeNameHost { public int __MissingMember5144__() { return 1; } } }",
@@ -5444,6 +5550,370 @@ open class Issue5144MemberLookupTests {
         )
         metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, extCtorRef, emptyAttrBlob)
         metadata.AddCustomAttribute(holder, extCtorRef, emptyAttrBlob)
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildUnflaggedCtorNamedMethodsAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        // Real constructor (SpecialName | RTSpecialName).
+        let realCtor = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x01}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        // Ordinary method named ".ctor" missing SpecialName/RTSpecialName.
+        metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.HideBySig,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x01}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        // Ordinary static method named ".cctor" missing SpecialName/RTSpecialName.
+        metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.HideBySig,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".cctor"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x00, 0x01}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            metadata.GetOrAddString("UnflaggedCtorNs5144"),
+            metadata.GetOrAddString("Host"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            realCtor
+        )
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildIvtModoptMissingEnumAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let missingDepRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("OmittedModoptDep5144"),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let enumRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Enum")
+        )
+        let attrRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        let missingModRef = metadata.AddTypeReference(
+            missingDepRef,
+            metadata.GetOrAddString("N5144Modopt"),
+            metadata.GetOrAddString("MissingMod")
+        )
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        // Field signature: int32 modopt([OmittedModoptDep5144]N5144Modopt.MissingMod).
+        let fieldSig = BlobBuilder()
+        let fieldEncoder = BlobEncoder(fieldSig).FieldSignature()
+        fieldEncoder.CustomModifiers().AddModifier(missingModRef, isOptional: true)
+        fieldEncoder.Int32()
+        let valueField = metadata.AddFieldDefinition(
+            FieldAttributes.Public | FieldAttributes.SpecialName | FieldAttributes.RTSpecialName,
+            metadata.GetOrAddString("value__"),
+            metadata.GetOrAddBlob(fieldSig)
+        )
+        let ivtCtor = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x01, 0x01, 0x0E}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("ModoptEnumNs5144"),
+            metadata.GetOrAddString("ModoptEnum"),
+            enumRef,
+            valueField,
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        metadata.AddTypeDefinition(
+            TypeAttributes.NotPublic | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("InternalsVisibleToAttribute"),
+            attrRef,
+            MetadataTokens.FieldDefinitionHandle(2),
+            ivtCtor
+        )
+        // Prolog + "GoodFriend" + NumNamed=1 + PROPERTY(0x54) + ENUM(0x55) + "ModoptEnumNs5144.ModoptEnum" + "M" + int32(1)
+        let enumNameBytes = System.Text.Encoding.UTF8.GetBytes("ModoptEnumNs5144.ModoptEnum")
+        let payload = List[uint8]()
+        payload.AddRange([]uint8{0x01, 0x00, 0x0A, 0x47, 0x6F, 0x6F, 0x64, 0x46, 0x72, 0x69, 0x65, 0x6E, 0x64})
+        payload.AddRange([]uint8{0x01, 0x00, 0x54, 0x55, uint8(enumNameBytes.Length)})
+        payload.AddRange(enumNameBytes)
+        payload.AddRange([]uint8{0x01, 0x4D, 0x01, 0x00, 0x00, 0x00})
+        metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, ivtCtor, metadata.GetOrAddBlob(payload.ToArray()))
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
+    }
+
+    private func BuildReadableTypeSpecAttributesAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        let attrRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Attribute")
+        )
+        let ivtTypeRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("InternalsVisibleToAttribute")
+        )
+        let extTypeRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("ExtensionAttribute")
+        )
+        // Wrap IVT and Extension TypeRefs inside readable CLASS TypeSpecs.
+        let ivtSpecBlob = BlobBuilder()
+        BlobEncoder(ivtSpecBlob).TypeSpecificationSignature().Type(ivtTypeRef, isValueType: false)
+        let ivtSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(ivtSpecBlob))
+        let ivtCtorRef = metadata.AddMemberReference(
+            ivtSpec,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x01, 0x01, 0x0E})
+        )
+
+        let extSpecBlob = BlobBuilder()
+        BlobEncoder(extSpecBlob).TypeSpecificationSignature().Type(extTypeRef, isValueType: false)
+        let extSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(extSpecBlob))
+        let extCtorRef = metadata.AddMemberReference(
+            extSpec,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x01})
+        )
+
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        // Local ExtensionMarkerAttribute(string) referenced through a CLASS TypeSpec.
+        let markerAttrCtorDef = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x01, 0x01, 0x0E}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let ping = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("Ping"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x08, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let loweredBlockOp = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("BlockOp"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x08, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let skeletonBlockOp = metadata.AddMethodDefinition(
+            MethodAttributes.Public,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("BlockOp"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let markerMethod = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static | MethodAttributes.SpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("<Extension>$"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x01, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let markerAttrDef = metadata.AddTypeDefinition(
+            TypeAttributes.NotPublic | TypeAttributes.Class | TypeAttributes.Sealed,
+            metadata.GetOrAddString("System.Runtime.CompilerServices"),
+            metadata.GetOrAddString("ExtensionMarkerAttribute"),
+            attrRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            markerAttrCtorDef
+        )
+        let markerSpecBlob = BlobBuilder()
+        BlobEncoder(markerSpecBlob).TypeSpecificationSignature().Type(markerAttrDef, isValueType: false)
+        let markerSpec = metadata.AddTypeSpecification(metadata.GetOrAddBlob(markerSpecBlob))
+        let markerCtorRef = metadata.AddMemberReference(
+            markerSpec,
+            metadata.GetOrAddString(".ctor"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x01, 0x01, 0x0E})
+        )
+        let holder = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed,
+            metadata.GetOrAddString("TypeSpecAttrNs5144"),
+            metadata.GetOrAddString("TypeSpecExtHolder"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            ping
+        )
+        let grouping = metadata.AddTypeDefinition(
+            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Sealed | TypeAttributes.SpecialName,
+            default(StringHandle),
+            metadata.GetOrAddString("<G>$0"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            skeletonBlockOp
+        )
+        let marker = metadata.AddTypeDefinition(
+            TypeAttributes.NestedPublic | TypeAttributes.Class | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.SpecialName,
+            default(StringHandle),
+            metadata.GetOrAddString("<M>$0"),
+            objectRef,
+            MetadataTokens.FieldDefinitionHandle(1),
+            markerMethod
+        )
+        metadata.AddNestedType(grouping, holder)
+        metadata.AddNestedType(marker, grouping)
+
+        let friendBytes = System.Text.Encoding.UTF8.GetBytes("TypeSpecFriend5144")
+        let ivtPayload = List[uint8]()
+        ivtPayload.AddRange([]uint8{0x01, 0x00, uint8(friendBytes.Length)})
+        ivtPayload.AddRange(friendBytes)
+        ivtPayload.AddRange([]uint8{0x00, 0x00})
+        let emptyAttrBlob = metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x00, 0x00})
+        let markerBlob = metadata.GetOrAddBlob([]uint8{0x01, 0x00, 0x05, 0x3C, 0x4D, 0x3E, 0x24, 0x30, 0x00, 0x00})
+
+        metadata.AddCustomAttribute(
+            EntityHandle.AssemblyDefinition,
+            ivtCtorRef,
+            metadata.GetOrAddBlob(ivtPayload.ToArray())
+        )
+        metadata.AddCustomAttribute(EntityHandle.AssemblyDefinition, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(holder, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(ping, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(grouping, extCtorRef, emptyAttrBlob)
+        metadata.AddCustomAttribute(skeletonBlockOp, markerCtorRef, markerBlob)
+
         let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
         let blob = BlobBuilder()
         pe.Serialize(blob)

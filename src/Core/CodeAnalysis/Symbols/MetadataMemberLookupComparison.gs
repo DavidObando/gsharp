@@ -295,12 +295,16 @@ internal shared class MetadataMemberLookupComparison {
             let orderedEvents = type.GetEvents(AllDeclared).OrderBy((e EventInfo) -> e.MetadataToken).ToList()
 
             // Q6: verify Constructors, StaticConstructors, Indexers, Operators, and name-indexed buckets.
-            let expectedCtors = RowList(orderedMethods.Where((m MethodBase) -> m.Name == ".ctor"))
+            let expectedCtors = RowList(
+                orderedMethods.Where((m MethodBase) -> m is ConstructorInfo && m.Name == ".ctor")
+            )
             let actualCtors = RowList(symbol.Constructors)
             if expectedCtors != actualCtors {
                 result.Add(ModelDisagreement("Q6.constructors", subject, expectedCtors, actualCtors))
             }
-            let expectedCctors = RowList(orderedMethods.Where((m MethodBase) -> m.Name == ".cctor"))
+            let expectedCctors = RowList(
+                orderedMethods.Where((m MethodBase) -> m is ConstructorInfo && m.Name == ".cctor")
+            )
             let actualCctors = RowList(symbol.StaticConstructors)
             if expectedCctors != actualCctors {
                 result.Add(ModelDisagreement("Q6.static-constructors", subject, expectedCctors, actualCctors))
