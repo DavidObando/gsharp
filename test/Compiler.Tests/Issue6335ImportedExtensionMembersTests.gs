@@ -9880,6 +9880,33 @@ func Main() {
         }
     }
 
+    /// Issue #6388 R41: Phase 2d non-generic-over-generic tie-break in `OverloadResolver.Candidates`
+    /// only fires when per-argument conversions and parameter types tie, keeping incomparable
+    /// `F(string, object, int32 = 0)` vs `F[T](object, ...T)` calls ambiguous (`GS0266`).
+    @Fact
+    func Issue6388_R41_IncomparableNonGenericTieBreak_ReportsGS0266() {
+        let dir = CreateWorkDir("issue6388-r41")
+        try {
+            const diagSrc = `package App6388R41
+func F(a string, b object, c int32 = 0) int32 -> 1
+func F[T](a object, rest ...T) int32 -> 2
+
+func Main() {
+    let _ = F("a", "b")
+}
+`
+            let diagExe = Path.Combine(dir, "diag.dll")
+            let diagLog = Compile(dir, "diag.gs", diagSrc, diagExe, "/target:exe")
+            Assert.False(
+                File.Exists(diagExe),
+                "Incomparable non-generic vs generic call must be ambiguous:\n" + diagLog
+            )
+            Assert.Equal([]string{"GS0266"}, ErrorIds(diagLog))
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

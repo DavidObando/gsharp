@@ -2288,85 +2288,37 @@ internal partial class OverloadResolver {
         // dead code.
         Debug.Assert(survivors.Count > 0, "pairwise domination must leave at least one survivor")
         var pool = survivors
-        // Phase 2b: prefer non-expanded (normal-form) candidates over expanded
-        // variadic/`params` candidates only when their per-argument conversions
-        // tie (never across incomparable conversion vectors), before comparing
-        // omitted optional defaults (C# §12.6.4.3, #6388).
+        // Phase 2b–2d: tie-breaks (non-expanded over expanded, fewer defaults,
+        // non-variadic over variadic, non-generic over generic) apply only when
+        // per-argument conversions and parameter types actually tie, never across
+        // incomparable conversion vectors (C# §12.6.4.3, ADR-0063 §6.6, #6388).
         if pool.Count > 1 {
-            let preferred = List[UserCandidateRankData](pool.Count)
-            for c in pool {
-                var dominated = false
-                if c.IsExpanded {
-                    for o in pool {
-                        if !object.ReferenceEquals(c.Candidate, o.Candidate) &&
-                            !o.IsExpanded &&
-                            AreUserCandidateConversionsTied(o, c, argTypes) {
-                            dominated = true
-                            break
-                        }
-                    }
-                }
-                if !dominated {
-                    preferred.Add(c)
-                }
-            }
-            if preferred.Count > 0 && preferred.Count < pool.Count {
-                pool = preferred
-            }
+            pool = FilterTiedUserCandidates(
+                pool,
+                argTypes,
+                (o UserCandidateRankData, c UserCandidateRankData) -> !o.IsExpanded && c.IsExpanded
+            )
         }
-        // Phase 2c: prefer the fewest defaulted parameters (an exact-arity
-        // overload beats one that relies on defaults) only when conversions tie.
         if pool.Count > 1 {
-            let preferred = List[UserCandidateRankData](pool.Count)
-            for c in pool {
-                var dominated = false
-                for o in pool {
-                    if !object.ReferenceEquals(c.Candidate, o.Candidate) &&
-                        o.DefaultsUsed < c.DefaultsUsed &&
-                        AreUserCandidateConversionsTied(o, c, argTypes) {
-                        dominated = true
-                        break
-                    }
-                }
-                if !dominated {
-                    preferred.Add(c)
-                }
-            }
-            if preferred.Count > 0 && preferred.Count < pool.Count {
-                pool = preferred
-            }
+            pool = FilterTiedUserCandidates(
+                pool,
+                argTypes,
+                (o UserCandidateRankData, c UserCandidateRankData) -> o.DefaultsUsed < c.DefaultsUsed
+            )
         }
-        // Phase 2c2: prefer a non-variadic declaration over a variadic one
-        // when otherwise tied in normal form (ADR-0063 §6.6).
         if pool.Count > 1 {
-            let preferred = List[UserCandidateRankData](pool.Count)
-            for c in pool {
-                var dominated = false
-                if c.IsVariadic {
-                    for o in pool {
-                        if !object.ReferenceEquals(c.Candidate, o.Candidate) &&
-                            !o.IsVariadic &&
-                            AreUserCandidateConversionsTied(o, c, argTypes) {
-                            dominated = true
-                            break
-                        }
-                    }
-                }
-                if !dominated {
-                    preferred.Add(c)
-                }
-            }
-            if preferred.Count > 0 && preferred.Count < pool.Count {
-                pool = preferred
-            }
+            pool = FilterTiedUserCandidates(
+                pool,
+                argTypes,
+                (o UserCandidateRankData, c UserCandidateRankData) -> !o.IsVariadic && c.IsVariadic
+            )
         }
-        // Phase 2d: prefer a non-generic candidate over a generic one when
-        // otherwise tied (C# §7.5.3.2's non-generic-over-generic tie-break).
         if pool.Count > 1 {
-            let nonGeneric = pool.Where((w UserCandidateRankData) -> !w.Candidate.IsGeneric).ToList()
-            if nonGeneric.Count > 0 && nonGeneric.Count < pool.Count {
-                pool = nonGeneric
-            }
+            pool = FilterTiedUserCandidates(
+                pool,
+                argTypes,
+                (o UserCandidateRankData, c UserCandidateRankData) -> !o.Candidate.IsGeneric && c.Candidate.IsGeneric
+            )
         }
         // Phase 2e — issue #2172: when an argument is a task-returning lambda
         // (its natural function type returns Task/Task<T>), prefer a candidate
@@ -3506,6 +3458,33 @@ internal partial class OverloadResolver {
                 }
             }
             return hasStrictlyBetter
+        }
+
+        private func FilterTiedUserCandidates(
+            pool List[UserCandidateRankData],
+            argTypes[]TypeSymbol?,
+            beats(UserCandidateRankData, UserCandidateRankData) -> bool
+        ) List[UserCandidateRankData] {
+            let preferred = List[UserCandidateRankData](pool.Count)
+            for c in pool {
+                var dominated = false
+                for o in pool {
+                    if !object.ReferenceEquals(c.Candidate, o.Candidate) &&
+                        beats(o, c) &&
+                        AreUserCandidateConversionsTied(o, c, argTypes) {
+                        dominated = true
+                        break
+                    }
+                }
+                if !dominated {
+                    preferred.Add(c)
+                }
+            }
+            return if preferred.Count > 0 && preferred.Count < pool.Count {
+                preferred
+            } else {
+                pool
+            }
         }
 
         private func AreUserCandidateConversionsTied(
