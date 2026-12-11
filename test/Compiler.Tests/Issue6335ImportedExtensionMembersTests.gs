@@ -10230,6 +10230,112 @@ func Main() {
         }
     }
 
+    @Fact
+    func Issue6388_R62_AllowNullParamsNullableArrayVar_AndOpenUnmanagedGenericStruct_ExecuteAndVerify() {
+        let dir = CreateWorkDir("issue6388-r62-allownull-unmanaged")
+        try {
+            let libSrc = `#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+
+namespace ExtR62;
+
+public static class R62StaticExt
+{
+    extension(List<int>)
+    {
+        public static string Apply<U>(U seed, Func<U, int> f, [AllowNull] params string[] tags)
+            => f(seed).ToString() + ":" + (tags == null ? "null" : "len=" + tags.Length);
+        public static string Apply<U>(U seed, Func<int, int> f, object? tags)
+            => "obj:" + f(0);
+    }
+}
+
+public static class UnmanagedApi62
+{
+    public static int Tag<U>(U value) where U : unmanaged => value.ToString()?.Length ?? 0;
+}
+`
+            let libPath = CompileCSharp(dir, "ExtR62", libSrc, nullable: true)
+            let okSrc = `package main
+import System
+import System.Collections.Generic
+import ExtR62
+
+func CallOpenKvp[T unmanaged](v T) int32 {
+    let kvp = KeyValuePair[T, int32](v, 5)
+    return UnmanagedApi62.Tag[KeyValuePair[T, int32]](kvp)
+}
+
+func CallOpenTuple[T unmanaged](v T) int32 {
+    let tup (T, int32) = (v, 5)
+    return UnmanagedApi62.Tag[(T, int32)](tup)
+}
+
+func CallApply(seed string, tags []?string) string -> List[int32].Apply(seed, (x) -> x.Length, tags)
+
+func Main() {
+    let a = CallApply("abcd", nil)
+    let b = CallApply("01234567890123456789", []string{"a", "b"})
+    let c = CallOpenKvp(7)
+    let d = CallOpenTuple(7)
+    Console.WriteLine(a + "|" + b + "|" + (c > 0).ToString() + "|" + (d > 0).ToString())
+}
+`
+            let okExe = Path.Combine(dir, "ok62.dll")
+            let okLog = Compile(dir, "ok62.gs", okSrc, okExe, "/target:exe", "/reference:" + libPath)
+            Assert.True(File.Exists(okExe), "R62 positive test must compile:\n" + okLog)
+            Assert.DoesNotContain("GS9998", okLog, StringComparison.Ordinal)
+            IlVerifier.Verify(okExe, []string{libPath})
+            let (exit, output) = RunDotnet(okExe)
+            Assert.Equal(0, exit)
+            Assert.Equal([]string{"4:null|20:len=2|True|True"}, NonEmptyLines(output))
+
+            let badManagedFieldSrc = `package main
+import System.Collections.Generic
+import ExtR62
+
+func BadManaged[T unmanaged](v T) int32 {
+    let kvp = KeyValuePair[T, string](v, "x")
+    return UnmanagedApi62.Tag[KeyValuePair[T, string]](kvp)
+}
+func Main() { }
+`
+            let bad1Exe = Path.Combine(dir, "bad62_1.dll")
+            let bad1Log = Compile(
+                dir,
+                "bad62_1.gs",
+                badManagedFieldSrc,
+                bad1Exe,
+                "/target:exe",
+                "/reference:" + libPath
+            )
+            Assert.False(File.Exists(bad1Exe), "KeyValuePair[T, string] must fail unmanaged constraint:\n" + bad1Log)
+            Assert.DoesNotContain("GS9998", bad1Log, StringComparison.Ordinal)
+
+            let badStructOnlySrc = `package main
+import System.Collections.Generic
+import ExtR62
+
+func BadStructOnly[T struct](v T) int32 {
+    let kvp = KeyValuePair[T, int32](v, 5)
+    return UnmanagedApi62.Tag[KeyValuePair[T, int32]](kvp)
+}
+func Main() { }
+`
+            let bad2Exe = Path.Combine(dir, "bad62_2.dll")
+            let bad2Log = Compile(dir, "bad62_2.gs", badStructOnlySrc, bad2Exe, "/target:exe", "/reference:" + libPath)
+            Assert.False(
+                File.Exists(bad2Exe),
+                "KeyValuePair[T struct, int32] must fail unmanaged constraint:\n" + bad2Log
+            )
+            Assert.DoesNotContain("GS9998", bad2Log, StringComparison.Ordinal)
+        } finally {
+            Directory.Delete(dir, recursive: true)
+        }
+    }
+
     shared {
         func DiagnosticCases() IEnumerable[[]object] {
             yield []object{"write-readonly-property", true, `let b = Box()

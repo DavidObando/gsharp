@@ -10323,7 +10323,8 @@ internal shared class ClrOverloadResolution {
     /// @returns `true` when the symbol is a user struct or enum.
     private func IsUserValueTypeSymbol(symbol TypeSymbol) bool -> symbol is StructSymbol &&
         symbol.IsClass == false ||
-        symbol is EnumSymbol
+        symbol is EnumSymbol ||
+        symbol is TupleTypeSymbol
 
     /// Issue #1601: recognizes a type-argument symbol that has no reference-context
     /// CLR type but is guaranteed to be a non-nullable value type — either a

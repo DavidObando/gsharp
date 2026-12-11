@@ -4032,12 +4032,15 @@ internal partial class ExpressionBinder {
         symTypeArgs ImmutableArray[TypeSymbol?]
     ) bool {
         if AllMethodTypeParametersResolved(paramsParameter.ParameterType, impl, symTypeArgsArray) {
-            let expectedCarrier = MemberLookup.GetClrMethodParameterTypeSymbol(
+            var expectedCarrier = MemberLookup.GetClrMethodParameterTypeSymbol(
                 targetType,
                 impl,
                 paramsParameter.Position,
                 symTypeArgs
             )
+            if !paramsParameter.ParameterType.IsByRef && ClrNullability.HasAllowNull(paramsParameter) {
+                expectedCarrier = NullabilityImportRule.ApplyAllowNullInput(expectedCarrier)
+            }
             return Conversion.Classify(argExpr.Type, expectedCarrier).IsImplicit ||
                 ConversionClassifier.HasUserDefinedImplicitConversionForTypes(argExpr.Type, expectedCarrier)
         }
