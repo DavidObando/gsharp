@@ -302,7 +302,12 @@ internal class MetadataCustomAttributeTypeProvider : ICustomAttributeTypeProvide
     }
 
     func GetUnderlyingEnumType(type TypeSymbol?) PrimitiveTypeCode {
-        if type is not MetadataTypeSymbol enumSymbol || !enumSymbol.Kinds.IsEnum {
+        let definition = if type is ConstructedMetadataTypeSymbol constructed {
+            constructed.Definition
+        } else {
+            type
+        }
+        if definition is not MetadataTypeSymbol enumSymbol || !enumSymbol.Kinds.IsEnum {
             throw BadImageFormatException("Custom attribute enum type is not an enum.")
         }
         for field in enumSymbol.Fields {
@@ -746,6 +751,18 @@ internal shared class MetadataMemberLookup {
         return true
     }
 
+    /// Tells whether [`method`](paramref)'s signature decodes cleanly with no (cref:MissingTypeSymbol) in its
+    /// return type or any parameter type (ADR-0209 table 7b, Q6/Q26).
+    internal func HasCompleteReadableSignature(method MetadataMethodSymbol) bool {
+        try {
+            return !method.Signature.ContainsMissing
+        } catch (ex Exception) when ex is BadImageFormatException ||
+            ex is ArgumentException ||
+            ex is InvalidOperationException {
+            return false
+        }
+    }
+
     /// Tells whether [`entity`](paramref) carries a resolved `[System.Runtime.CompilerServices.ExtensionAttribute]`
     /// before any unresolvable or malformed custom attribute in metadata table order, matching
     /// `MemberLookup.HasExtensionAttribute` under `MetadataLoadContext` (ADR-0209 Q26).
@@ -1023,7 +1040,8 @@ internal class MetadataExtensionHolderIndex {
         return MetadataExtensionMethodIndex.Build(holder).GetMethods(methodName)
     }
 
-    /// Gets visible extension methods named [`methodName`](paramref) with at least one parameter on [`holder`](paramref).
+    /// Gets visible extension methods named [`methodName`](paramref) with at least one parameter and a complete
+    /// readable signature on [`holder`](paramref), while raw members stay in the index.
     internal func GetVisibleExtensionMethods(
         holder MetadataTypeSymbol,
         methodName string,
@@ -1034,14 +1052,15 @@ internal class MetadataExtensionHolderIndex {
             return ImmutableArray[MetadataMethodSymbol].Empty
         }
         let includeInternal = MetadataAccessibility.GrantsInternalAccessTo(holder.Module, consumerAssemblyName)
-        let reader = holder.Module.Reader
         let builder = ImmutableArray.CreateBuilder[MetadataMethodSymbol]()
         for method in candidates {
             if !MetadataAccessibility.IsVisible(method, includeInternal) {
                 continue
             }
-            let signature = reader.GetMethodDefinition(method.Handle).Signature
-            if MetadataAttributes.MethodSignatureParameterCount(reader, signature) > 0 {
+            if !MetadataMemberLookup.HasCompleteReadableSignature(method) {
+                continue
+            }
+            if method.Signature.Parameters.Length > 0 {
                 builder.Add(method)
             }
         }
@@ -1087,12 +1106,19 @@ internal class MetadataExtensionHolderIndex {
                     }
                     let symbol = module.GetTypeSymbol(handle)
                     // MLC's Type.IsClass checks only the immediate base (RoType.TypeClassification): a missing
-                    // grandparent retains the holder, while a missing immediate base or base argument rejects it.
-                    let immediateBase = symbol.BaseDefinition
-                    if (immediateBase != nil && !immediateBase.IsResolved) || MetadataTypeKeys.ContainsMissing(
-                        symbol.BaseType
-                    ) ||
-                        symbol.Kinds.IsValueType {
+                    // grandparent retains the holder, while a missing immediate base, missing base argument, or
+                    // malformed BaseType TypeSpec rejects only this candidate.
+                    try {
+                        let immediateBase = symbol.BaseDefinition
+                        if (immediateBase != nil && !immediateBase.IsResolved) || MetadataTypeKeys.ContainsMissing(
+                            symbol.BaseType
+                        ) ||
+                            symbol.Kinds.IsValueType {
+                            continue
+                        }
+                    } catch (ex Exception) when ex is BadImageFormatException ||
+                        ex is ArgumentException ||
+                        ex is InvalidOperationException {
                         continue
                     }
                     let namespaceName = MetadataTypeNameReader.Escape(rawNamespace)
