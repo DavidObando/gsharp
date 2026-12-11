@@ -6,6 +6,7 @@ package GSharp.Core.CodeAnalysis.Symbols
 
 import System
 import System.Collections.Generic
+import System.Collections.Immutable
 
 /// A generic type-parameter declared on a generic function or type (Phase 4.1 / ADR-0020).
 /// At the binder level it behaves like a stand-in (cref:TypeSymbol); at call sites
@@ -210,6 +211,13 @@ class TypeParameterSymbol : TypeSymbol {
     /// Gets or sets the (cref:ReferenceImageSet) that owns this type parameter when decoded from
     /// imported metadata, or `null` for a source-declared type parameter (ADR-0209 section 7c).
     internal prop OwnerImageSet ReferenceImageSet?
+
+    /// Gets or sets whether this type parameter declares `allows ref struct` (`GenericParameterAttributes.AllowByRefLike`).
+    internal prop AllowsByRefLike bool
+
+    /// Gets or sets every decoded constraint type row of a metadata-backed type parameter, in table order (ADR-0209 Q13).
+    /// Remains default for source-declared type parameters.
+    internal prop MetadataConstraintTypes ImmutableArray[TypeSymbol]
 
     internal prop ProvesNotNullConstraint bool {
         get {

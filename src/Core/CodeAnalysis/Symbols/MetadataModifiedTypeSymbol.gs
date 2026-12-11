@@ -26,9 +26,16 @@ internal class MetadataCustomModifier {
 /// (cref:Unmodified), and every identity question about the type asks the unmodified type
 /// (see (cref:MetadataModifiers.Strip)).
 internal class MetadataModifiedTypeSymbol : TypeSymbol {
-    internal init(unmodified TypeSymbol, modifiers ImmutableArray[MetadataCustomModifier]) : base(unmodified.Name) {
+    internal init(
+        unmodified TypeSymbol,
+        modifiers ImmutableArray[MetadataCustomModifier],
+        ownerImageSet ReferenceImageSet? = nil,
+        isCompilationOwned bool = false
+    ) : base(unmodified.Name) {
         Unmodified = unmodified
         Modifiers = modifiers
+        OwnerImageSet = ownerImageSet
+        IsCompilationOwned = isCompilationOwned
     }
 
     /// Gets the type without its modifiers. It is never itself a modified type.
@@ -36,6 +43,12 @@ internal class MetadataModifiedTypeSymbol : TypeSymbol {
 
     /// Gets the modifiers, in blob order.
     internal prop Modifiers ImmutableArray[MetadataCustomModifier]
+
+    /// Gets the (cref:ReferenceImageSet) that validated and interns this symbol, or `null` when compilation-owned.
+    internal prop OwnerImageSet ReferenceImageSet?
+
+    /// Gets whether this symbol was interned in a (cref:CompilationImportContext) (never consumer-independent).
+    internal prop IsCompilationOwned bool
 }
 
 /// The rules for custom modifiers. Each rule is decided here once, for the decoder, the keys and the comparison.

@@ -57,7 +57,11 @@ internal class CompilationImportContext {
         }
         return constructions.GetOrAdd(
             (definition, TypeArgsKey(typeArguments)),
-            (key(MetadataTypeSymbol, TypeArgsKey)) -> ConstructedMetadataTypeSymbol(definition, typeArguments)
+            (key(MetadataTypeSymbol, TypeArgsKey)) -> ConstructedMetadataTypeSymbol(
+                definition,
+                typeArguments,
+                isCompilationOwned: true
+            )
         )
     }
 
@@ -66,7 +70,10 @@ internal class CompilationImportContext {
         if ImageSet.IsConsumerIndependent(elementType) {
             return ImageSet.GetArray(elementType)
         }
-        return arrays.GetOrAdd(elementType, (key TypeSymbol) -> MetadataArrayTypeSymbol(key, true))
+        return arrays.GetOrAdd(
+            elementType,
+            (key TypeSymbol) -> MetadataArrayTypeSymbol(key, true, isCompilationOwned: true)
+        )
     }
 
     /// Gets the interned rank-one non-vector array (`ARRAY` rank 1) of [`elementType`](paramref).
@@ -74,7 +81,10 @@ internal class CompilationImportContext {
         if ImageSet.IsConsumerIndependent(elementType) {
             return ImageSet.GetNonVectorArray(elementType)
         }
-        return nonVectorArrays.GetOrAdd(elementType, (key TypeSymbol) -> MetadataArrayTypeSymbol(key, false))
+        return nonVectorArrays.GetOrAdd(
+            elementType,
+            (key TypeSymbol) -> MetadataArrayTypeSymbol(key, false, isCompilationOwned: true)
+        )
     }
 
     /// Gets the interned function pointer type, routed to (cref:ImageSet) when consumer-independent.
@@ -96,7 +106,8 @@ internal class CompilationImportContext {
                 header,
                 requiredParameterCount,
                 returnType,
-                parameterTypes
+                parameterTypes,
+                isCompilationOwned: true
             )
         )
     }
@@ -123,7 +134,11 @@ internal class CompilationImportContext {
         }
         return modifiedTypes.GetOrAdd(
             (unmodified, TypeArgsKey(types.ToImmutable()), required.ToString()),
-            (key(TypeSymbol, TypeArgsKey, string)) -> MetadataModifiedTypeSymbol(unmodified, modifiers)
+            (key(TypeSymbol, TypeArgsKey, string)) -> MetadataModifiedTypeSymbol(
+                unmodified,
+                modifiers,
+                isCompilationOwned: true
+            )
         )
     }
 
