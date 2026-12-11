@@ -8,6 +8,8 @@ import System
 import System.Collections.Generic
 import System.Collections.Immutable
 import System.Reflection
+import System.Reflection.Metadata
+import System.Runtime.InteropServices
 
 /// Handle-backed structural identity, transitive interface closure, generic variance, and CLR assignability
 /// over imported metadata symbols (ADR-0209 §7 Q4, Q5, Q15).
@@ -132,7 +134,11 @@ internal shared class MetadataAssignability {
 
     /// Tells whether [`type`](paramref) is known to be a reference type eligible for CLR generic and array variance.
     /// Value types, pointers, by-refs, function pointers, and unconstrained type parameters return `false`.
-    internal func IsReferenceTypeForVariance(set ReferenceImageSet, type TypeSymbol) bool {
+    internal func IsReferenceTypeForVariance(
+        set ReferenceImageSet,
+        type TypeSymbol,
+        context CompilationImportContext? = nil
+    ) bool {
         let unwrapped = UnwrapStructural(set, type)
         if unwrapped is PointerTypeSymbol ||
             unwrapped is ByRefTypeSymbol ||
@@ -150,7 +156,7 @@ internal shared class MetadataAssignability {
             return false
         }
         if unwrapped is TypeParameterSymbol tp {
-            return TypeParameterProvesReferenceType(set, tp)
+            return TypeParameterProvesReferenceType(set, tp, context)
         }
         if IsNonNullableValueType(set, unwrapped) {
             return false
@@ -166,6 +172,9 @@ internal shared class MetadataAssignability {
             unwrapped is ArrayTypeSymbol ||
             unwrapped is SliceTypeSymbol ||
             unwrapped is MapTypeSymbol ||
+            unwrapped is SequenceTypeSymbol ||
+            unwrapped is AsyncSequenceTypeSymbol ||
+            unwrapped is ChannelTypeSymbol ||
             unwrapped is FunctionTypeSymbol ||
             unwrapped is DelegateTypeSymbol ||
             unwrapped is InterfaceSymbol {
@@ -186,13 +195,18 @@ internal shared class MetadataAssignability {
         if type is ConstructedMetadataTypeSymbol constructed {
             return constructed.Definition.IsInterface
         }
-        return type is InterfaceSymbol
+        return type is InterfaceSymbol || type is SequenceTypeSymbol || type is AsyncSequenceTypeSymbol
     }
 
     /// Tells whether [`left`](paramref) and [`right`](paramref) denote the same CLR type structurally.
-    internal func AreStructurallyEqual(set ReferenceImageSet, left TypeSymbol, right TypeSymbol) bool {
-        let a = UnwrapStructural(set, left)
-        let b = UnwrapStructural(set, right)
+    internal func AreStructurallyEqual(
+        set ReferenceImageSet,
+        left TypeSymbol,
+        right TypeSymbol,
+        context CompilationImportContext? = nil
+    ) bool {
+        let a = UnwrapStructural(set, MetadataTypeSubstitution.NormalizeSourceLinkedType(set, left, context))
+        let b = UnwrapStructural(set, MetadataTypeSubstitution.NormalizeSourceLinkedType(set, right, context))
         if object.ReferenceEquals(a, b) {
             return true
         }
@@ -207,92 +221,188 @@ internal shared class MetadataAssignability {
         let aIsNullable = TryGetValueNullableUnderlying(set, a, out var innerA)
         let bIsNullable = TryGetValueNullableUnderlying(set, b, out var innerB)
         if aIsNullable || bIsNullable {
-            return aIsNullable && bIsNullable && AreStructurallyEqual(set, innerA!!, innerB!!)
+            return aIsNullable && bIsNullable && AreStructurallyEqual(set, innerA!!, innerB!!, context)
         }
         if a is MetadataTypeSymbol defA && b is MetadataTypeSymbol defB {
             return object.ReferenceEquals(defA.Module, defB.Module) && defA.Handle == defB.Handle
         }
         if a is ConstructedMetadataTypeSymbol conA && b is ConstructedMetadataTypeSymbol conB {
-            if !AreStructurallyEqual(set, conA.Definition, conB.Definition) ||
+            if !AreStructurallyEqual(set, conA.Definition, conB.Definition, context) ||
                 conA.TypeArguments.Length != conB.TypeArguments.Length {
                 return false
             }
             for var i = 0; i < conA.TypeArguments.Length; i++ {
-                if !AreStructurallyEqual(set, conA.TypeArguments[i], conB.TypeArguments[i]) {
+                if !AreStructurallyEqual(set, conA.TypeArguments[i], conB.TypeArguments[i], context) {
                     return false
                 }
             }
             return true
         }
         if a is MetadataArrayTypeSymbol arrA && b is MetadataArrayTypeSymbol arrB {
-            return arrA.IsVector == arrB.IsVector && AreStructurallyEqual(set, arrA.ElementType, arrB.ElementType)
+            return arrA.IsVector == arrB.IsVector &&
+                AreStructurallyEqual(set, arrA.ElementType, arrB.ElementType, context)
         }
         if a is SliceTypeSymbol sliceA && b is SliceTypeSymbol sliceB {
-            return AreStructurallyEqual(set, sliceA.ElementType, sliceB.ElementType)
+            return AreStructurallyEqual(set, sliceA.ElementType, sliceB.ElementType, context)
         }
         if a is SliceTypeSymbol sliceL && b is MetadataArrayTypeSymbol arrR && arrR.IsVector {
-            return AreStructurallyEqual(set, sliceL.ElementType, arrR.ElementType)
+            return AreStructurallyEqual(set, sliceL.ElementType, arrR.ElementType, context)
         }
         if a is MetadataArrayTypeSymbol arrL && arrL.IsVector && b is SliceTypeSymbol sliceR {
-            return AreStructurallyEqual(set, arrL.ElementType, sliceR.ElementType)
+            return AreStructurallyEqual(set, arrL.ElementType, sliceR.ElementType, context)
         }
         if a is RectangularArrayTypeSymbol rectA && b is RectangularArrayTypeSymbol rectB {
-            return rectA.Rank == rectB.Rank && AreStructurallyEqual(set, rectA.ElementType, rectB.ElementType)
+            return rectA.Rank == rectB.Rank && AreStructurallyEqual(set, rectA.ElementType, rectB.ElementType, context)
         }
         if a is ArrayTypeSymbol fixedA && b is ArrayTypeSymbol fixedB {
-            return fixedA.Length == fixedB.Length && AreStructurallyEqual(set, fixedA.ElementType, fixedB.ElementType)
+            return fixedA.Length == fixedB.Length &&
+                AreStructurallyEqual(set, fixedA.ElementType, fixedB.ElementType, context)
         }
         if a is PointerTypeSymbol ptrA && b is PointerTypeSymbol ptrB {
-            return AreStructurallyEqual(set, ptrA.PointeeType, ptrB.PointeeType)
+            return AreStructurallyEqual(set, ptrA.PointeeType, ptrB.PointeeType, context)
         }
         if a is ByRefTypeSymbol refA && b is ByRefTypeSymbol refB {
-            return AreStructurallyEqual(set, refA.PointeeType, refB.PointeeType)
+            return AreStructurallyEqual(set, refA.PointeeType, refB.PointeeType, context)
         }
         if a is MetadataFunctionPointerTypeSymbol fpA && b is MetadataFunctionPointerTypeSymbol fpB {
             if fpA.Header.RawValue != fpB.Header.RawValue ||
                 fpA.RequiredParameterCount != fpB.RequiredParameterCount ||
                 fpA.ParameterTypes.Length != fpB.ParameterTypes.Length ||
-                !AreStructurallyEqual(set, fpA.ReturnType, fpB.ReturnType) {
+                !AreStructurallyEqual(set, fpA.ReturnType, fpB.ReturnType, context) {
                 return false
             }
             for var i = 0; i < fpA.ParameterTypes.Length; i++ {
-                if !AreStructurallyEqual(set, fpA.ParameterTypes[i], fpB.ParameterTypes[i]) {
+                if !AreStructurallyEqual(set, fpA.ParameterTypes[i], fpB.ParameterTypes[i], context) {
                     return false
                 }
             }
             return true
+        }
+        if a is FunctionPointerTypeSymbol srcFpA && b is FunctionPointerTypeSymbol srcFpB {
+            return srcFpA.SignatureEquals(
+                srcFpB,
+                (x TypeSymbol, y TypeSymbol) -> AreStructurallyEqual(set, x, y, context)
+            )
+        }
+        if a is FunctionPointerTypeSymbol srcFpL && b is MetadataFunctionPointerTypeSymbol metaFpR {
+            return SourceAndMetadataFunctionPointersEqual(set, srcFpL, metaFpR, context)
+        }
+        if a is MetadataFunctionPointerTypeSymbol metaFpL && b is FunctionPointerTypeSymbol srcFpR {
+            return SourceAndMetadataFunctionPointersEqual(set, srcFpR, metaFpL, context)
         }
         if a is TupleTypeSymbol tupA && b is TupleTypeSymbol tupB {
             if tupA.ElementTypes.Length != tupB.ElementTypes.Length {
                 return false
             }
             for var i = 0; i < tupA.ElementTypes.Length; i++ {
-                if !AreStructurallyEqual(set, tupA.ElementTypes[i], tupB.ElementTypes[i]) {
+                if !AreStructurallyEqual(set, tupA.ElementTypes[i], tupB.ElementTypes[i], context) {
                     return false
                 }
             }
             return true
         }
         if a is TupleTypeSymbol tupL && b is ConstructedMetadataTypeSymbol conR {
-            return TupleMatchesConstructedValueTuple(set, tupL, conR)
+            return TupleMatchesConstructedValueTuple(set, tupL, conR, context)
         }
         if a is ConstructedMetadataTypeSymbol conL && b is TupleTypeSymbol tupR {
-            return TupleMatchesConstructedValueTuple(set, tupR, conL)
+            return TupleMatchesConstructedValueTuple(set, tupR, conL, context)
+        }
+        // Project CLR-backed G# alias symbols (MapTypeSymbol, SequenceTypeSymbol, AsyncSequenceTypeSymbol,
+        // ChannelTypeSymbol, FunctionTypeSymbol) to their canonical metadata constructions for structural identity.
+        let projA = if MetadataTypeSubstitution.TryProjectToMetadataShape(set, a, out var pa, context) && pa != nil {
+            pa
+        } else {
+            default(TypeSymbol?)
+        }
+        let projB = if MetadataTypeSubstitution.TryProjectToMetadataShape(set, b, out var pb, context) && pb != nil {
+            pb
+        } else {
+            default(TypeSymbol?)
+        }
+        if projA != nil || projB != nil {
+            return AreStructurallyEqual(set, projA ?? a, projB ?? b, context)
         }
         return false
+    }
+
+    private func SourceAndMetadataFunctionPointersEqual(
+        set ReferenceImageSet,
+        sourceFp FunctionPointerTypeSymbol,
+        metaFp MetadataFunctionPointerTypeSymbol,
+        context CompilationImportContext?
+    ) bool {
+        if metaFp.Header.IsInstance ||
+            metaFp.RequiredParameterCount != metaFp.ParameterTypes.Length ||
+            sourceFp.ParameterTypes.Length != metaFp.ParameterTypes.Length {
+            return false
+        }
+        let cc = metaFp.Header.CallingConvention
+        let metaConvs = metaFp.UnmanagedConventions
+        if sourceFp.IsManaged {
+            if cc != SignatureCallingConvention.Default || !metaConvs.IsEmpty {
+                return false
+            }
+        } else if sourceFp.IsUnmanagedExtended {
+            if cc != SignatureCallingConvention.Unmanaged || metaConvs.Length != sourceFp.UnmanagedConventions.Length {
+                return false
+            }
+            for var i = 0; i < metaConvs.Length; i++ {
+                if !CallingConventionModifierMatchesShortName(metaConvs[i], sourceFp.UnmanagedConventions[i]) {
+                    return false
+                }
+            }
+        } else {
+            let expectedCc = switch sourceFp.CallingConvention {
+                case CallingConvention.Cdecl: SignatureCallingConvention.CDecl
+                case CallingConvention.StdCall: SignatureCallingConvention.StdCall
+                case CallingConvention.ThisCall: SignatureCallingConvention.ThisCall
+                case CallingConvention.FastCall: SignatureCallingConvention.FastCall
+                default: SignatureCallingConvention.Default
+            }
+            if expectedCc == SignatureCallingConvention.Default || cc != expectedCc || !metaConvs.IsEmpty {
+                return false
+            }
+        }
+        if !AreStructurallyEqual(set, sourceFp.ReturnType, metaFp.ReturnType, context) {
+            return false
+        }
+        for var i = 0; i < sourceFp.ParameterTypes.Length; i++ {
+            if !AreStructurallyEqual(set, sourceFp.ParameterTypes[i], metaFp.ParameterTypes[i], context) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func CallingConventionModifierMatchesShortName(modifierType TypeSymbol, expectedShortName string) bool {
+        const prefix = "System.Runtime.CompilerServices.CallConv"
+        let key = MetadataTypeKeys.Of(modifierType)
+        let separator = key.IndexOf('!')
+        let fullName = if separator >= 0 {
+            key.Substring(separator + 1)
+        } else {
+            key
+        }
+        return fullName.StartsWith(prefix, StringComparison.Ordinal) && string.Equals(
+            fullName.Substring(prefix.Length),
+            expectedShortName,
+            StringComparison.Ordinal
+        )
     }
 
     private func TupleMatchesConstructedValueTuple(
         set ReferenceImageSet,
         tuple TupleTypeSymbol,
-        constructed ConstructedMetadataTypeSymbol
-    ) bool -> TupleSliceMatchesConstructedValueTuple(set, tuple.ElementTypes, 0, constructed)
+        constructed ConstructedMetadataTypeSymbol,
+        context CompilationImportContext?
+    ) bool -> TupleSliceMatchesConstructedValueTuple(set, tuple.ElementTypes, 0, constructed, context)
 
     private func TupleSliceMatchesConstructedValueTuple(
         set ReferenceImageSet,
         elements ImmutableArray[TypeSymbol],
         startIndex int32,
-        constructed ConstructedMetadataTypeSymbol
+        constructed ConstructedMetadataTypeSymbol,
+        context CompilationImportContext?
     ) bool {
         let remaining = elements.Length - startIndex
         if remaining <= 0 {
@@ -305,7 +415,7 @@ internal shared class MetadataAssignability {
                 return false
             }
             for var i = 0; i < remaining; i++ {
-                if !AreStructurallyEqual(set, elements[startIndex + i], constructed.TypeArguments[i]) {
+                if !AreStructurallyEqual(set, elements[startIndex + i], constructed.TypeArguments[i], context) {
                     return false
                 }
             }
@@ -316,13 +426,13 @@ internal shared class MetadataAssignability {
             return false
         }
         for var i = 0; i < 7; i++ {
-            if !AreStructurallyEqual(set, elements[startIndex + i], constructed.TypeArguments[i]) {
+            if !AreStructurallyEqual(set, elements[startIndex + i], constructed.TypeArguments[i], context) {
                 return false
             }
         }
         let restArg = UnwrapStructural(set, constructed.TypeArguments[7])
         return restArg is ConstructedMetadataTypeSymbol restCon &&
-            TupleSliceMatchesConstructedValueTuple(set, elements, startIndex + 7, restCon)
+            TupleSliceMatchesConstructedValueTuple(set, elements, startIndex + 7, restCon, context)
     }
 
     /// Computes the transitive interface closure of [`type`](paramref) in deterministic order, substituting generic
@@ -332,7 +442,7 @@ internal shared class MetadataAssignability {
         type TypeSymbol,
         context CompilationImportContext? = nil
     ) ImmutableArray[TypeSymbol] {
-        let unwrapped = UnwrapStructural(set, type)
+        let unwrapped = UnwrapStructural(set, MetadataTypeSubstitution.NormalizeSourceLinkedType(set, type, context))
         if unwrapped is MissingTypeSymbol ||
             unwrapped is PointerTypeSymbol ||
             unwrapped is ByRefTypeSymbol ||
@@ -380,7 +490,7 @@ internal shared class MetadataAssignability {
                             paramQueue.Enqueue(depParam)
                         }
                     } else if IsInterfaceType(bound) {
-                        AddInterfaceIfNew(set, bound, collected, queue)
+                        AddInterfaceIfNew(set, bound, context, collected, queue)
                     } else {
                         EnqueueBaseChainInterfaces(set, bound, context, visitedBases, collected, queue)
                     }
@@ -536,10 +646,21 @@ internal shared class MetadataAssignability {
         allowNullableLift bool,
         inProgress List[(TypeSymbol, TypeSymbol)]?
     ) bool {
-        let source = UnwrapStructural(set, rawSource)
-        let target = UnwrapStructural(set, rawTarget)
+        var source = UnwrapStructural(set, MetadataTypeSubstitution.NormalizeSourceLinkedType(set, rawSource, context))
+        var target = UnwrapStructural(set, MetadataTypeSubstitution.NormalizeSourceLinkedType(set, rawTarget, context))
 
-        if AreStructurallyEqual(set, source, target) {
+        // Project CLR-backed G# alias symbols (Tuple, Map, Sequence, AsyncSequence, Channel, Function) onto their
+        // canonical metadata shapes so identity, variance, base-chain, and interface closure share one path.
+        if MetadataTypeSubstitution.TryProjectToMetadataShape(set, source, out var projectedSource, context) &&
+            projectedSource != nil {
+            source = UnwrapStructural(set, projectedSource)
+        }
+        if MetadataTypeSubstitution.TryProjectToMetadataShape(set, target, out var projectedTarget, context) &&
+            projectedTarget != nil {
+            target = UnwrapStructural(set, projectedTarget)
+        }
+
+        if AreStructurallyEqual(set, source, target, context) {
             return true
         }
         if source is MissingTypeSymbol || target is MissingTypeSymbol || object.ReferenceEquals(
@@ -550,10 +671,33 @@ internal shared class MetadataAssignability {
             return false
         }
 
+        // Non-identical open generic-definition targets are never assignable targets (MLC Assignability.cs:36-39).
+        if target is MetadataTypeSymbol targetOpenDef && !targetOpenDef.TypeParameters.IsEmpty {
+            return false
+        }
+        // Open generic-definition sources normalize to their self-construction over their own type parameters
+        // (MLC Assignability.cs:36-39), enabling G<> -> G<T> and covariant ICo<> -> ICo<object>.
+        if source is MetadataTypeSymbol sourceOpenDef && !sourceOpenDef.TypeParameters.IsEmpty {
+            if MetadataTypeSubstitution.TryConstruct(
+                set,
+                sourceOpenDef,
+                MetadataTypeParameters.CastUp(sourceOpenDef.TypeParameters),
+                out var selfConstructed,
+                context
+            ) &&
+                selfConstructed != nil {
+                source = UnwrapStructural(set, selfConstructed)
+                if AreStructurallyEqual(set, source, target, context) {
+                    return true
+                }
+            }
+        }
+
         // Cycle guard for recursive variance, pointer/byref, and F-bounded type-parameter checks.
         if inProgress != nil {
             for pair in inProgress {
-                if AreStructurallyEqual(set, pair.Item1, source) && AreStructurallyEqual(set, pair.Item2, target) {
+                if AreStructurallyEqual(set, pair.Item1, source, context) &&
+                    AreStructurallyEqual(set, pair.Item2, target, context) {
                     return false
                 }
             }
@@ -607,7 +751,7 @@ internal shared class MetadataAssignability {
         if allowNullableLift &&
             !(source is TypeParameterSymbol) &&
             TryGetValueNullableUnderlying(set, target, out var targetNullableUnderlying) {
-            return AreStructurallyEqual(set, source, targetNullableUnderlying!!)
+            return AreStructurallyEqual(set, source, targetNullableUnderlying!!, context)
         }
 
         // Type-parameter source: assignable to its base-class, interface, and type-parameter constraints (transitively).
@@ -685,33 +829,21 @@ internal shared class MetadataAssignability {
             return false
         }
 
-        // Generic variance on identical constructed interface or delegate definitions.
-        if source is ConstructedMetadataTypeSymbol sourceCon &&
-            target is ConstructedMetadataTypeSymbol targetCon &&
-            AreStructurallyEqual(set, sourceCon.Definition, targetCon.Definition) {
-            let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
-            active.Add((source, target))
-            let ok = AreGenericArgumentsVariantAssignable(set, sourceCon, targetCon, context, active)
-            active.RemoveAt(active.Count - 1)
-            if ok {
-                return true
-            }
+        // Generic variance on identical constructed metadata or source interface/delegate definitions.
+        if TryMatchSameDefinitionVariant(set, source, target, context, inProgress) {
+            return true
         }
 
-        // Target is an interface: check transitive interface closure with variance.
+        // Target is an interface: check transitive interface closure with variance (metadata and source interfaces).
         if IsInterfaceType(target) {
-            let targetConstructed = target as ConstructedMetadataTypeSymbol
             let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
             active.Add((source, target))
             for iface in GetAllInterfaces(set, source, context) {
-                if AreStructurallyEqual(set, iface, target) {
+                if AreStructurallyEqual(set, iface, target, context) {
                     active.RemoveAt(active.Count - 1)
                     return true
                 }
-                if targetConstructed != nil &&
-                    iface is ConstructedMetadataTypeSymbol ifaceCon &&
-                    AreStructurallyEqual(set, ifaceCon.Definition, targetConstructed.Definition) &&
-                    AreGenericArgumentsVariantAssignable(set, ifaceCon, targetConstructed, context, active) {
+                if TryMatchSameDefinitionVariant(set, iface, target, context, active) {
                     active.RemoveAt(active.Count - 1)
                     return true
                 }
@@ -729,10 +861,10 @@ internal shared class MetadataAssignability {
                 return false
             }
             let unwrappedBase = UnwrapStructural(set, baseType)
-            if AreStructurallyEqual(set, unwrappedBase, target) {
+            if AreStructurallyEqual(set, unwrappedBase, target, context) {
                 return true
             }
-            if ContainsStructurallyEqual(set, visitedBases, unwrappedBase) {
+            if ContainsStructurallyEqual(set, visitedBases, unwrappedBase, context) {
                 return false
             }
             visitedBases.Add(unwrappedBase)
@@ -740,8 +872,8 @@ internal shared class MetadataAssignability {
         }
     }
 
-    // Array-element-compatible-with (ECMA-335 III.1.8.1.2.3): exact identity, reduced signed-integer / enum identity,
-    // or reference-type covariance. Generic interface/delegate variance does NOT use reduced-type identity.
+    // Array-element-compatible-with (ECMA-335 III.1.8.1.2.3 & MLC Assignability.cs:242): exact identity, reduced
+    // signed-integer / enum identity, or reference-type covariance (reference proof required only on source element).
     private func IsArrayElementAssignable(
         set ReferenceImageSet,
         sourceElement TypeSymbol,
@@ -749,14 +881,13 @@ internal shared class MetadataAssignability {
         context CompilationImportContext?,
         inProgress List[(TypeSymbol, TypeSymbol)]
     ) bool {
-        if AreStructurallyEqual(set, sourceElement, targetElement) {
+        if AreStructurallyEqual(set, sourceElement, targetElement, context) {
             return true
         }
         if AreReducedArrayElementsEqual(set, sourceElement, targetElement) {
             return true
         }
-        return IsReferenceTypeForVariance(set, sourceElement) &&
-            IsReferenceTypeForVariance(set, targetElement) &&
+        return IsReferenceTypeForVariance(set, sourceElement, context) &&
             IsAssignableToCore(set, sourceElement, targetElement, context, allowNullableLift: true, inProgress)
     }
 
@@ -808,7 +939,7 @@ internal shared class MetadataAssignability {
     ) {
         var current TypeSymbol? = start
         while current != nil {
-            if ContainsStructurallyEqual(set, visitedBases, current) {
+            if ContainsStructurallyEqual(set, visitedBases, current, context) {
                 break
             }
             visitedBases.Add(current)
@@ -819,6 +950,150 @@ internal shared class MetadataAssignability {
             }
             current = UnwrapStructural(set, next)
         }
+    }
+
+    private func TryMatchSameDefinitionVariant(
+        set ReferenceImageSet,
+        source TypeSymbol,
+        target TypeSymbol,
+        context CompilationImportContext?,
+        inProgress List[(TypeSymbol, TypeSymbol)]?
+    ) bool {
+        if source is ConstructedMetadataTypeSymbol sourceCon &&
+            target is ConstructedMetadataTypeSymbol targetCon &&
+            AreStructurallyEqual(set, sourceCon.Definition, targetCon.Definition, context) {
+            let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
+            active.Add((source, target))
+            let ok = AreGenericArgumentsVariantAssignable(set, sourceCon, targetCon, context, active)
+            active.RemoveAt(active.Count - 1)
+            return ok
+        }
+        if source is InterfaceSymbol sourceIface && target is InterfaceSymbol targetIface {
+            let srcDef = sourceIface.Definition ?? sourceIface
+            let tgtDef = targetIface.Definition ?? targetIface
+            if object.ReferenceEquals(srcDef, tgtDef) &&
+                !sourceIface.TypeArguments.IsDefaultOrEmpty &&
+                !targetIface.TypeArguments.IsDefaultOrEmpty {
+                if !EnclosingTypeArgumentsEqual(
+                    set,
+                    sourceIface.EnclosingTypeArguments,
+                    targetIface.EnclosingTypeArguments,
+                    context
+                ) {
+                    return false
+                }
+                let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
+                active.Add((source, target))
+                let ok = AreSourceTypeParametersVariantAssignable(
+                    set,
+                    srcDef.TypeParameters,
+                    sourceIface.TypeArguments,
+                    targetIface.TypeArguments,
+                    context,
+                    active
+                )
+                active.RemoveAt(active.Count - 1)
+                return ok
+            }
+        }
+        if source is DelegateTypeSymbol sourceDel && target is DelegateTypeSymbol targetDel {
+            let srcDef = sourceDel.Definition ?? sourceDel
+            let tgtDef = targetDel.Definition ?? targetDel
+            if object.ReferenceEquals(srcDef, tgtDef) &&
+                !sourceDel.TypeArguments.IsDefaultOrEmpty &&
+                !targetDel.TypeArguments.IsDefaultOrEmpty {
+                let active = inProgress ?? List[(TypeSymbol, TypeSymbol)]()
+                active.Add((source, target))
+                let ok = AreSourceTypeParametersVariantAssignable(
+                    set,
+                    srcDef.TypeParameters,
+                    sourceDel.TypeArguments,
+                    targetDel.TypeArguments,
+                    context,
+                    active
+                )
+                active.RemoveAt(active.Count - 1)
+                return ok
+            }
+        }
+        return false
+    }
+
+    private func EnclosingTypeArgumentsEqual(
+        set ReferenceImageSet,
+        left ImmutableArray[TypeSymbol],
+        right ImmutableArray[TypeSymbol],
+        context CompilationImportContext?
+    ) bool {
+        let leftLen = if left.IsDefault {
+            0
+        } else {
+            left.Length
+        }
+        let rightLen = if right.IsDefault {
+            0
+        } else {
+            right.Length
+        }
+        if leftLen != rightLen {
+            return false
+        }
+        for var i = 0; i < leftLen; i++ {
+            if !AreStructurallyEqual(set, left[i], right[i], context) {
+                return false
+            }
+        }
+        return true
+    }
+
+    // Shared variance matcher (MLC Assignability.cs:206-216): requires the reference-type proof only on the source of
+    // the argument conversion (`srcArg` for covariant `out`, `tgtArg` for contravariant `in`).
+    private func AreVariantPairAssignable(
+        set ReferenceImageSet,
+        variance TypeParameterVariance,
+        srcArg TypeSymbol,
+        tgtArg TypeSymbol,
+        context CompilationImportContext?,
+        inProgress List[(TypeSymbol, TypeSymbol)]
+    ) bool {
+        if AreStructurallyEqual(set, srcArg, tgtArg, context) {
+            return true
+        }
+        if variance == TypeParameterVariance.Out {
+            return IsReferenceTypeForVariance(set, srcArg, context) &&
+                IsAssignableToCore(set, srcArg, tgtArg, context, allowNullableLift: true, inProgress)
+        }
+        if variance == TypeParameterVariance.In {
+            return IsReferenceTypeForVariance(set, tgtArg, context) &&
+                IsAssignableToCore(set, tgtArg, srcArg, context, allowNullableLift: true, inProgress)
+        }
+        return false
+    }
+
+    private func AreSourceTypeParametersVariantAssignable(
+        set ReferenceImageSet,
+        parameters ImmutableArray[TypeParameterSymbol],
+        sourceArgs ImmutableArray[TypeSymbol],
+        targetArgs ImmutableArray[TypeSymbol],
+        context CompilationImportContext?,
+        inProgress List[(TypeSymbol, TypeSymbol)]
+    ) bool {
+        if parameters.IsDefault || parameters.Length != sourceArgs.Length || parameters.Length != targetArgs.Length {
+            return false
+        }
+        for var i = 0; i < parameters.Length; i++ {
+            if !AreVariantPairAssignable(
+                set,
+                parameters[i].Variance,
+                sourceArgs[i],
+                targetArgs[i],
+                context,
+                inProgress
+            ) {
+                return false
+            }
+        }
+        return true
     }
 
     private func AreGenericArgumentsVariantAssignable(
@@ -833,27 +1108,15 @@ internal shared class MetadataAssignability {
             return false
         }
         for var i = 0; i < parameters.Length; i++ {
-            let srcArg = source.TypeArguments[i]
-            let tgtArg = target.TypeArguments[i]
-            if AreStructurallyEqual(set, srcArg, tgtArg) {
-                continue
-            }
-            let variance = parameters[i].Variance
-            if variance == GenericParameterAttributes.None {
-                return false
-            }
-            if !IsReferenceTypeForVariance(set, srcArg) || !IsReferenceTypeForVariance(set, tgtArg) {
-                return false
-            }
-            if variance == GenericParameterAttributes.Covariant {
-                if !IsAssignableToCore(set, srcArg, tgtArg, context, allowNullableLift: true, inProgress) {
-                    return false
-                }
-            } else if variance == GenericParameterAttributes.Contravariant {
-                if !IsAssignableToCore(set, tgtArg, srcArg, context, allowNullableLift: true, inProgress) {
-                    return false
-                }
-            } else {
+            let variance = MetadataTypeParameters.VarianceOf(parameters[i].Attributes)
+            if !AreVariantPairAssignable(
+                set,
+                variance,
+                source.TypeArguments[i],
+                target.TypeArguments[i],
+                context,
+                inProgress
+            ) {
                 return false
             }
         }
@@ -935,7 +1198,7 @@ internal shared class MetadataAssignability {
                 context
             ) &&
                 constructed != nil {
-                AddInterfaceIfNew(set, constructed, collected, queue)
+                AddInterfaceIfNew(set, constructed, context, collected, queue)
             }
         }
     }
@@ -951,25 +1214,31 @@ internal shared class MetadataAssignability {
             if iface is MissingTypeSymbol {
                 continue
             }
-            AddInterfaceIfNew(set, UnwrapStructural(set, iface), collected, queue)
+            AddInterfaceIfNew(set, UnwrapStructural(set, iface), context, collected, queue)
         }
     }
 
     private func AddInterfaceIfNew(
         set ReferenceImageSet,
         iface TypeSymbol,
+        context CompilationImportContext?,
         collected List[TypeSymbol],
         queue Queue[TypeSymbol]
     ) {
-        if !ContainsStructurallyEqual(set, collected, iface) {
+        if !ContainsStructurallyEqual(set, collected, iface, context) {
             collected.Add(iface)
             queue.Enqueue(iface)
         }
     }
 
-    private func ContainsStructurallyEqual(set ReferenceImageSet, items List[TypeSymbol], candidate TypeSymbol) bool {
+    private func ContainsStructurallyEqual(
+        set ReferenceImageSet,
+        items List[TypeSymbol],
+        candidate TypeSymbol,
+        context CompilationImportContext?
+    ) bool {
         for item in items {
-            if AreStructurallyEqual(set, item, candidate) {
+            if AreStructurallyEqual(set, item, candidate, context) {
                 return true
             }
         }

@@ -324,6 +324,12 @@ internal shared class MetadataTypeSubstitution {
         if unwrapped is EnumSymbol {
             return set.GetTypeSymbol(set.WellKnown.Get(SpecialType.Enum))
         }
+        if unwrapped is DelegateTypeSymbol {
+            return set.GetTypeSymbol(set.WellKnown.Get(SpecialType.MulticastDelegate))
+        }
+        if TryProjectToMetadataShape(set, unwrapped, out var projected, context) && projected != nil {
+            return GetSubstitutedBaseType(set, projected, context)
+        }
         if TryGetMetadataDefinition(set, unwrapped) is {} builtInDef {
             return builtInDef.BaseType
         }
@@ -420,15 +426,160 @@ internal shared class MetadataTypeSubstitution {
             }
             return builder.MoveToImmutable()
         }
-        if unwrapped is TupleTypeSymbol tuple &&
-            TryProjectTupleToMetadataValueTuple(set, tuple, out var projectedTuple, context) &&
-            projectedTuple != nil {
-            return GetSubstitutedDirectInterfaces(set, projectedTuple, context)
+        if TryProjectToMetadataShape(set, unwrapped, out var projectedShape, context) && projectedShape != nil {
+            return GetSubstitutedDirectInterfaces(set, projectedShape, context)
         }
         if TryGetMetadataDefinition(set, unwrapped) is {} builtInDef {
             return builtInDef.Interfaces
         }
         return ImmutableArray[TypeSymbol].Empty
+    }
+
+    /// Projects a CLR-backed G# alias symbol ((cref:TupleTypeSymbol), (cref:MapTypeSymbol), (cref:SequenceTypeSymbol),
+    /// (cref:AsyncSequenceTypeSymbol), (cref:ChannelTypeSymbol), or (cref:FunctionTypeSymbol)) onto its canonical
+    /// handle-backed metadata symbol in [`set`](paramref), preserving compilation ownership via [`context`](paramref).
+    internal func TryProjectToMetadataShape(
+        set ReferenceImageSet,
+        type TypeSymbol,
+        out projected TypeSymbol?,
+        context CompilationImportContext? = nil
+    ) bool {
+        projected = nil
+        if type is TupleTypeSymbol tuple {
+            return TryProjectTupleToMetadataValueTuple(set, tuple, out projected, context)
+        }
+        if type is MapTypeSymbol mapSym {
+            let resolved = set.WellKnown.TryGet("System.Collections.Generic.Dictionary`2")
+            let dictDef = if resolved != nil {
+                set.GetTypeSymbol(resolved)
+            } else {
+                default(MetadataTypeSymbol?)
+            }
+            if dictDef == nil {
+                return false
+            }
+            return TryConstruct(
+                set,
+                dictDef,
+                ImmutableArray.Create(
+                    NormalizeSourceLinkedType(set, mapSym.KeyType, context),
+                    NormalizeSourceLinkedType(set, mapSym.ValueType, context)
+                ),
+                out projected,
+                context
+            )
+        }
+        if type is SequenceTypeSymbol seqSym {
+            let resolved = set.WellKnown.TryGet("System.Collections.Generic.IEnumerable`1")
+            let enumDef = if resolved != nil {
+                set.GetTypeSymbol(resolved)
+            } else {
+                default(MetadataTypeSymbol?)
+            }
+            if enumDef == nil {
+                return false
+            }
+            return TryConstruct(
+                set,
+                enumDef,
+                ImmutableArray.Create(NormalizeSourceLinkedType(set, seqSym.ElementType, context)),
+                out projected,
+                context
+            )
+        }
+        if type is AsyncSequenceTypeSymbol asyncSeqSym {
+            let resolved = set.WellKnown.TryGet("System.Collections.Generic.IAsyncEnumerable`1")
+            let asyncEnumDef = if resolved != nil {
+                set.GetTypeSymbol(resolved)
+            } else {
+                default(MetadataTypeSymbol?)
+            }
+            if asyncEnumDef == nil {
+                return false
+            }
+            return TryConstruct(
+                set,
+                asyncEnumDef,
+                ImmutableArray.Create(NormalizeSourceLinkedType(set, asyncSeqSym.ElementType, context)),
+                out projected,
+                context
+            )
+        }
+        if type is ChannelTypeSymbol chanSym {
+            let fullName = switch chanSym.Direction {
+                case ChannelDirection.In: "System.Threading.Channels.ChannelReader`1"
+                case ChannelDirection.Out: "System.Threading.Channels.ChannelWriter`1"
+                default: "System.Threading.Channels.Channel`1"
+            }
+            let resolved = set.TryResolveVisibleName(fullName, requireCoreLibrary: false)
+            let chanDef = if resolved != nil {
+                set.GetTypeSymbol(resolved)
+            } else {
+                default(MetadataTypeSymbol?)
+            }
+            if chanDef == nil {
+                return false
+            }
+            return TryConstruct(
+                set,
+                chanDef,
+                ImmutableArray.Create(NormalizeSourceLinkedType(set, chanSym.ElementType, context)),
+                out projected,
+                context
+            )
+        }
+        if type is FunctionTypeSymbol fnSym {
+            let isVoid = object.ReferenceEquals(fnSym.ReturnType, TypeSymbol.Void)
+            let paramCount = fnSym.ParameterTypes.Length
+            if isVoid {
+                if paramCount > 16 {
+                    return false
+                }
+                let actionName = if paramCount == 0 {
+                    "System.Action"
+                } else {
+                    "System.Action`${paramCount}"
+                }
+                let resolved = set.WellKnown.TryGet(actionName)
+                let actionDef = if resolved != nil {
+                    set.GetTypeSymbol(resolved)
+                } else {
+                    default(MetadataTypeSymbol?)
+                }
+                if actionDef == nil {
+                    return false
+                }
+                if paramCount == 0 {
+                    projected = actionDef
+                    return true
+                }
+                let args = ImmutableArray.CreateBuilder[TypeSymbol](paramCount)
+                for p in fnSym.ParameterTypes {
+                    args.Add(NormalizeSourceLinkedType(set, p, context))
+                }
+                return TryConstruct(set, actionDef, args.MoveToImmutable(), out projected, context)
+            }
+            let arity = paramCount + 1
+            if arity > 17 {
+                return false
+            }
+            let resolved = set.WellKnown.TryGet("System.Func`${arity}")
+            let funcDef = if resolved != nil {
+                set.GetTypeSymbol(resolved)
+            } else {
+                default(MetadataTypeSymbol?)
+            }
+            if funcDef == nil {
+                return false
+            }
+            let args = ImmutableArray.CreateBuilder[TypeSymbol](arity)
+            for p in fnSym.ParameterTypes {
+                args.Add(NormalizeSourceLinkedType(set, p, context))
+            }
+            args.Add(NormalizeSourceLinkedType(set, fnSym.ReturnType, context))
+            return TryConstruct(set, funcDef, args.MoveToImmutable(), out projected, context)
+        }
+        return false
     }
 
     /// Projects a (cref:TupleTypeSymbol) onto its canonical metadata-backed `System.ValueTuple` construction,
@@ -493,15 +644,168 @@ internal shared class MetadataTypeSubstitution {
         }
     }
 
-    // Lifts legacy ImportedTypeSymbol links attached to source symbols (e.g. StructSymbol.ImportedBaseType or
-    // ImplementedClrInterfaces) into handle-backed symbols in `set` without calling reflection construction APIs.
+    // Lifts legacy ImportedTypeSymbol links attached to source symbols (e.g. StructSymbol.ImportedBaseType,
+    // ImplementedClrInterfaces, InterfaceSymbol.BaseClrInterfaces, or source TypeParameterSymbol constraints) into
+    // handle-backed symbols in `set`, descending through nullability annotations and composite wrappers.
     internal func NormalizeSourceLinkedType(
         set ReferenceImageSet,
         type TypeSymbol,
         context CompilationImportContext? = nil
     ) TypeSymbol {
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return NormalizeSourceLinkedType(set, annotatedBase, context)
+        }
         if type is ImportedTypeSymbol imported {
             return TryResolveImportedToMetadata(set, imported, context) ?? type
+        }
+        if type is MetadataModifiedTypeSymbol modified {
+            let normUnmod = NormalizeSourceLinkedType(set, modified.Unmodified, context)
+            var changed = !object.ReferenceEquals(normUnmod, modified.Unmodified)
+            let mods = ImmutableArray.CreateBuilder[MetadataCustomModifier](modified.Modifiers.Length)
+            for m in modified.Modifiers {
+                let normMod = NormalizeSourceLinkedType(set, m.Type, context)
+                if !object.ReferenceEquals(normMod, m.Type) {
+                    changed = true
+                }
+                mods.Add(MetadataCustomModifier(normMod, m.IsRequired))
+            }
+            return if changed {
+                InternModified(set, context, normUnmod, mods.MoveToImmutable())
+            } else {
+                type
+            }
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            let norm = NormalizeSourceLinkedType(set, nullableUnderlying, context)
+            return if object.ReferenceEquals(norm, nullableUnderlying) {
+                type
+            } else {
+                NullableTypeSymbol.Get(norm)
+            }
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            let norm = NormalizeSourceLinkedType(set, platformUnderlying, context)
+            return if object.ReferenceEquals(norm, platformUnderlying) {
+                type
+            } else {
+                PlatformTypeSymbol.Get(norm)
+            }
+        }
+        if type is ConstructedMetadataTypeSymbol constructed {
+            var changed = false
+            let args = ImmutableArray.CreateBuilder[TypeSymbol](constructed.TypeArguments.Length)
+            for arg in constructed.TypeArguments {
+                let norm = NormalizeSourceLinkedType(set, arg, context)
+                if !object.ReferenceEquals(norm, arg) {
+                    changed = true
+                }
+                args.Add(norm)
+            }
+            return if changed {
+                InternConstructed(set, context, constructed.Definition, args.MoveToImmutable())
+            } else {
+                type
+            }
+        }
+        if type is MetadataArrayTypeSymbol arr {
+            let norm = NormalizeSourceLinkedType(set, arr.ElementType, context)
+            if object.ReferenceEquals(norm, arr.ElementType) {
+                return type
+            }
+            return if arr.IsVector {
+                InternArray(set, context, norm)
+            } else {
+                InternNonVectorArray(set, context, norm)
+            }
+        }
+        if type is RectangularArrayTypeSymbol rect {
+            let norm = NormalizeSourceLinkedType(set, rect.ElementType, context)
+            return if object.ReferenceEquals(norm, rect.ElementType) {
+                type
+            } else {
+                RectangularArrayTypeSymbol.Get(norm, rect.Rank)
+            }
+        }
+        if type is SliceTypeSymbol slice {
+            let norm = NormalizeSourceLinkedType(set, slice.ElementType, context)
+            return if object.ReferenceEquals(norm, slice.ElementType) {
+                type
+            } else {
+                SliceTypeSymbol.Get(norm)
+            }
+        }
+        if type is ArrayTypeSymbol fixedArr {
+            let norm = NormalizeSourceLinkedType(set, fixedArr.ElementType, context)
+            return if object.ReferenceEquals(norm, fixedArr.ElementType) {
+                type
+            } else {
+                ArrayTypeSymbol.Get(norm, fixedArr.Length)
+            }
+        }
+        if type is PointerTypeSymbol ptr {
+            let norm = NormalizeSourceLinkedType(set, ptr.PointeeType, context)
+            return if object.ReferenceEquals(norm, ptr.PointeeType) {
+                type
+            } else {
+                PointerTypeSymbol.Get(norm)
+            }
+        }
+        if type is ByRefTypeSymbol byRef {
+            let norm = NormalizeSourceLinkedType(set, byRef.PointeeType, context)
+            return if object.ReferenceEquals(norm, byRef.PointeeType) {
+                type
+            } else {
+                ByRefTypeSymbol.Get(norm)
+            }
+        }
+        if type is MapTypeSymbol mapSym {
+            let normK = NormalizeSourceLinkedType(set, mapSym.KeyType, context)
+            let normV = NormalizeSourceLinkedType(set, mapSym.ValueType, context)
+            return if object.ReferenceEquals(normK, mapSym.KeyType) && object.ReferenceEquals(normV, mapSym.ValueType) {
+                type
+            } else {
+                MapTypeSymbol.Get(normK, normV)
+            }
+        }
+        if type is SequenceTypeSymbol seqSym {
+            let norm = NormalizeSourceLinkedType(set, seqSym.ElementType, context)
+            return if object.ReferenceEquals(norm, seqSym.ElementType) {
+                type
+            } else {
+                SequenceTypeSymbol.Get(norm)
+            }
+        }
+        if type is AsyncSequenceTypeSymbol asyncSeqSym {
+            let norm = NormalizeSourceLinkedType(set, asyncSeqSym.ElementType, context)
+            return if object.ReferenceEquals(norm, asyncSeqSym.ElementType) {
+                type
+            } else {
+                AsyncSequenceTypeSymbol.Get(norm)
+            }
+        }
+        if type is ChannelTypeSymbol chanSym {
+            let norm = NormalizeSourceLinkedType(set, chanSym.ElementType, context)
+            return if object.ReferenceEquals(norm, chanSym.ElementType) {
+                type
+            } else {
+                ChannelTypeSymbol.Get(norm, chanSym.Direction)
+            }
+        }
+        if type is TupleTypeSymbol tuple {
+            var changed = false
+            let elems = ImmutableArray.CreateBuilder[TypeSymbol](tuple.ElementTypes.Length)
+            for elem in tuple.ElementTypes {
+                let norm = NormalizeSourceLinkedType(set, elem, context)
+                if !object.ReferenceEquals(norm, elem) {
+                    changed = true
+                }
+                elems.Add(norm)
+            }
+            return if changed {
+                TupleTypeSymbol.Get(elems.MoveToImmutable(), tuple.ElementNames)
+            } else {
+                type
+            }
         }
         return type
     }
@@ -872,6 +1176,25 @@ internal shared class MetadataTypeSubstitution {
                     for var i = tuple.ElementTypes.Length - 1; i >= 0; i-- {
                         work.Push((tuple.ElementTypes[i], false))
                     }
+                } else if node is MapTypeSymbol mapSym {
+                    work.Push((node, true))
+                    work.Push((mapSym.ValueType, false))
+                    work.Push((mapSym.KeyType, false))
+                } else if node is SequenceTypeSymbol seqSym {
+                    work.Push((node, true))
+                    work.Push((seqSym.ElementType, false))
+                } else if node is AsyncSequenceTypeSymbol asyncSeqSym {
+                    work.Push((node, true))
+                    work.Push((asyncSeqSym.ElementType, false))
+                } else if node is ChannelTypeSymbol chanSym {
+                    work.Push((node, true))
+                    work.Push((chanSym.ElementType, false))
+                } else if node is FunctionTypeSymbol fnSym {
+                    work.Push((node, true))
+                    for var i = fnSym.ParameterTypes.Length - 1; i >= 0; i-- {
+                        work.Push((fnSym.ParameterTypes[i], false))
+                    }
+                    work.Push((fnSym.ReturnType, false))
                 } else {
                     results.Push(node)
                 }
@@ -1086,6 +1409,70 @@ internal shared class MetadataTypeSubstitution {
                             elementsBuilder.Add(subElemsArr[i])
                         }
                         results.Push(TupleTypeSymbol.Get(elementsBuilder.MoveToImmutable(), tuple.ElementNames))
+                    }
+                } else if node is MapTypeSymbol mapSym {
+                    let subVal = results.Pop()
+                    let subKey = results.Pop()
+                    results.Push(
+                        if object.ReferenceEquals(subKey, mapSym.KeyType) && object.ReferenceEquals(
+                            subVal,
+                            mapSym.ValueType
+                        ) {
+                            node
+                        } else {
+                            MapTypeSymbol.Get(subKey, subVal)
+                        }
+                    )
+                } else if node is SequenceTypeSymbol seqSym {
+                    let subElem = results.Pop()
+                    results.Push(
+                        if object.ReferenceEquals(subElem, seqSym.ElementType) {
+                            node
+                        } else {
+                            SequenceTypeSymbol.Get(subElem)
+                        }
+                    )
+                } else if node is AsyncSequenceTypeSymbol asyncSeqSym {
+                    let subElem = results.Pop()
+                    results.Push(
+                        if object.ReferenceEquals(subElem, asyncSeqSym.ElementType) {
+                            node
+                        } else {
+                            AsyncSequenceTypeSymbol.Get(subElem)
+                        }
+                    )
+                } else if node is ChannelTypeSymbol chanSym {
+                    let subElem = results.Pop()
+                    results.Push(
+                        if object.ReferenceEquals(subElem, chanSym.ElementType) {
+                            node
+                        } else {
+                            ChannelTypeSymbol.Get(subElem, chanSym.Direction)
+                        }
+                    )
+                } else if node is FunctionTypeSymbol fnSym {
+                    let paramCount = fnSym.ParameterTypes.Length
+                    let subParamsArr = [paramCount]TypeSymbol
+                    var changed = false
+                    for var i = paramCount - 1; i >= 0; i-- {
+                        let subParam = results.Pop()
+                        subParamsArr[i] = subParam
+                        if !object.ReferenceEquals(subParam, fnSym.ParameterTypes[i]) {
+                            changed = true
+                        }
+                    }
+                    let subReturn = results.Pop()
+                    if !object.ReferenceEquals(subReturn, fnSym.ReturnType) {
+                        changed = true
+                    }
+                    if !changed {
+                        results.Push(node)
+                    } else {
+                        let paramsBuilder = ImmutableArray.CreateBuilder[TypeSymbol](paramCount)
+                        for var i = 0; i < paramCount; i++ {
+                            paramsBuilder.Add(subParamsArr[i])
+                        }
+                        results.Push(fnSym.WithSignature(paramsBuilder.MoveToImmutable(), subReturn))
                     }
                 } else {
                     results.Push(node)

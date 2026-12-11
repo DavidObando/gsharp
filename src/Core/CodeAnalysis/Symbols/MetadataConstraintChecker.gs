@@ -183,7 +183,10 @@ internal shared class MetadataConstraintChecker {
         if rawArgument == nil {
             return MetadataConstraintCheckResult.Fail(MetadataConstraintFailureKind.InvalidTypeArgument, parameterIndex)
         }
-        let argument = MetadataAssignability.UnwrapStructural(set, rawArgument)
+        let argument = MetadataAssignability.UnwrapStructural(
+            set,
+            MetadataTypeSubstitution.NormalizeSourceLinkedType(set, rawArgument, context)
+        )
         if IsDisallowedGenericArgument(set, argument) {
             return MetadataConstraintCheckResult.Fail(MetadataConstraintFailureKind.InvalidTypeArgument, parameterIndex)
         }
@@ -210,7 +213,7 @@ internal shared class MetadataConstraintChecker {
             return MetadataConstraintCheckResult.Fail(MetadataConstraintFailureKind.ValueTypeConstraint, parameterIndex)
         }
 
-        if hasNewConstraint && !hasStructConstraint && !SatisfiesDefaultConstructorConstraint(set, argument) {
+        if hasNewConstraint && !hasStructConstraint && !SatisfiesDefaultConstructorConstraint(set, argument, context) {
             return MetadataConstraintCheckResult.Fail(
                 MetadataConstraintFailureKind.DefaultConstructorConstraint,
                 parameterIndex
@@ -298,7 +301,11 @@ internal shared class MetadataConstraintChecker {
         return MetadataAssignability.IsNonNullableValueType(set, argument)
     }
 
-    private func SatisfiesDefaultConstructorConstraint(set ReferenceImageSet, argument TypeSymbol) bool {
+    private func SatisfiesDefaultConstructorConstraint(
+        set ReferenceImageSet,
+        argument TypeSymbol,
+        context CompilationImportContext?
+    ) bool {
         if argument is TypeParameterSymbol tp {
             return MetadataAssignability.TypeParameterHasDefaultConstructorConstraint(tp)
         }
@@ -329,7 +336,18 @@ internal shared class MetadataConstraintChecker {
             }
             return !sourceClass.HasPrimaryConstructor
         }
-        let def = MetadataTypeSubstitution.TryGetMetadataDefinition(set, argument)
+        let effective = if MetadataTypeSubstitution.TryProjectToMetadataShape(
+            set,
+            argument,
+            out var projected,
+            context
+        ) &&
+            projected != nil {
+            projected
+        } else {
+            argument
+        }
+        let def = MetadataTypeSubstitution.TryGetMetadataDefinition(set, effective)
         if def == nil || def.IsInterface || def.Kinds.IsAbstract || def.Kinds.IsDelegate {
             return false
         }
