@@ -344,7 +344,7 @@ internal shared class MetadataModelComparison {
         return if layout == nil {
             "none"
         } else {
-            "${layout.Kind}:${layout.PackingSize}:${layout.Size}"
+            "${layout.Kind}:${layout.PackingSize}:${layout.Size}:${layout.CharSet}"
         }
     }
 
@@ -356,7 +356,7 @@ internal shared class MetadataModelComparison {
         return if layout == nil {
             "none"
         } else {
-            "${layout.Value}:${layout.Pack}:${layout.Size}"
+            "${layout.Value}:${layout.Pack}:${layout.Size}:${layout.CharSet}"
         }
     }
 
