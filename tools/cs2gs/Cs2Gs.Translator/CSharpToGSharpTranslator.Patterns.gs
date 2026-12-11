@@ -5553,7 +5553,8 @@ partial class CSharpToGSharpTranslator {
                 GetCollectionTargetElementType(target)
             }
             if target is INamedTypeSymbol namedCollectionTarget {
-                target = this.GetManagedReferenceArrayProjectedCollectionType(collection, namedCollectionTarget)
+                target = this.TryGetManagedReferenceArrayProjectedCollectionType(collection, namedCollectionTarget) ??
+                    namedCollectionTarget
             }
             let isConstructibleClassTarget = target is INamedTypeSymbol namedTarget &&
                 namedTarget.TypeKind == TypeKind.Class &&
@@ -6059,7 +6060,7 @@ partial class CSharpToGSharpTranslator {
                 if this.context.SemanticModel.ClassifyConversion(element, parameterType).IsImplicit {
                     return true
                 }
-                if this.GetManagedReferenceArrayProjectedArgumentType(element) is {} projectedArgumentType &&
+                if this.TryGetManagedReferenceArrayProjectedArgumentType(element) is {} projectedArgumentType &&
                     (
                     SymbolEqualityComparer.Default.Equals(parameterType, projectedArgumentType) ||
                         this.context.Compilation.ClassifyConversion(projectedArgumentType, parameterType).IsImplicit
@@ -6080,13 +6081,13 @@ partial class CSharpToGSharpTranslator {
             )
         }
 
-        private func GetManagedReferenceArrayProjectedCollectionType(
+        private func TryGetManagedReferenceArrayProjectedCollectionType(
             collection CollectionExpressionSyntax,
             target INamedTypeSymbol
-        ) INamedTypeSymbol {
+        ) INamedTypeSymbol? {
             let originalElementType ITypeSymbol? = this.GetCollectionProjectionElementType(collection, target)
             if originalElementType == nil {
-                return target
+                return nil
             }
             let replacements = Dictionary[ITypeParameterSymbol, ITypeSymbol](SymbolEqualityComparer.Default)
             var widenedFromManagedReference = false
@@ -6094,9 +6095,7 @@ partial class CSharpToGSharpTranslator {
                 // A spread contributes its projected enumerable element type
                 // exactly as a plain element contributes its own projected type.
                 let projectedElement ITypeSymbol? = switch collectionElement {
-                    case item is ExpressionElementSyntax: this.GetManagedReferenceArrayProjectedArgumentType(
-                        item.Expression
-                    )
+                    case item is ExpressionElementSyntax: this.GetEffectiveArgumentType(item.Expression)
                     case spread is SpreadElementSyntax: this.GetProjectedSpreadElementType(spread)
                     default: default(ITypeSymbol?)
                 }
@@ -6155,7 +6154,7 @@ partial class CSharpToGSharpTranslator {
                                 collection,
                                 "collection expression managed-reference projection requires nullable type parameter '${parameter.Name}', but its translated constraints do not admit nullable type arguments; no exact G# translation exists."
                             )
-                            return target
+                            return nil
                         }
                         if conflictingProjection ||
                             (
@@ -6176,7 +6175,7 @@ partial class CSharpToGSharpTranslator {
                                     "collection expression elements have conflicting managed-reference projections."
                                 )
                             }
-                            return target
+                            return nil
                         }
                         widenedFromManagedReference |= replacementWidened
                         replacements[parameter] = replacement
@@ -6184,11 +6183,11 @@ partial class CSharpToGSharpTranslator {
                 }
             }
             if replacements.Count == 0 {
-                return target
+                return nil
             }
             let projected = ProjectNamedType(target, replacements)
-            if SymbolEqualityComparer.IncludeNullability.Equals(projected, target) {
-                return target
+            if this.HasSameProjectedNullability(projected, target) {
+                return nil
             }
             var destinationValue Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax = collection
             var castBoundaryBlocked = false
@@ -6262,7 +6261,7 @@ partial class CSharpToGSharpTranslator {
                     "collection expression managed-reference projection cannot change fixed destination storage; no exact G# translation exists."
                 )
             }
-            return target
+            return nil
         }
 
         private func GetCollectionProjectionElementType(
@@ -6308,10 +6307,13 @@ partial class CSharpToGSharpTranslator {
         private func GetProjectedSpreadElementType(spread SpreadElementSyntax) ITypeSymbol? {
             var spreadElement ITypeSymbol? = this.GetMappedArrayElementType(spread.Expression)
             if spreadElement == nil {
-                let projectedSpread ITypeSymbol? = this.GetManagedReferenceArrayProjectedArgumentType(
+                let spreadTypeInfo = this.context.GetTypeInfo(spread.Expression)
+                let projectedSpread ITypeSymbol? = this.TryGetManagedReferenceArrayProjectedArgumentType(
                     spread.Expression
                 ) ??
-                    this.GetProjectedReceiverType(spread.Expression)
+                    this.GetProjectedReceiverType(spread.Expression) ??
+                    spreadTypeInfo.Type ??
+                    spreadTypeInfo.ConvertedType
                 spreadElement = this.GetProjectedCollectionTargetElementType(projectedSpread)
             }
             if spreadElement != nil &&

@@ -8277,7 +8277,7 @@ partial class CSharpToGSharpTranslator {
                 this.context.GetSymbolInfo(assignment.Left).Symbol
             )
             var assignmentTargetType ITypeSymbol? = this.GetAssignmentTargetType(assignment.Left, assignmentTarget)
-            let projectedValue ITypeSymbol? = this.GetManagedReferenceArrayProjectedArgumentType(assignment.Right)
+            let projectedValue ITypeSymbol? = this.TryGetManagedReferenceArrayProjectedArgumentType(assignment.Right)
             // The rejectability check passes no destination: the generic
             // member's fixed receiver type can never adopt the projection.
             if (

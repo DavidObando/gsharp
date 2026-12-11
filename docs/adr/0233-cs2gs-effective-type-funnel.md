@@ -130,6 +130,8 @@ In reality, the contract is broken in **five verified places**:
 4. **Anonymous-type member access arm (`CSharpToGSharpTranslator.Expressions.gs:2119-2143`).** Both return paths return `this.ApplyMappedArrayElementShape(anonymousProperty.Type, ...)` unconditionally — non-`nil` even when `ApplyMappedArrayElementShape` returns `anonymousProperty.Type` unchanged.
 5. **Source-declared array-returning method arm (`CSharpToGSharpTranslator.Expressions.gs:2414-2442`).** Tests `mappedReturn is ArrayTypeReference && mappedReturn.ElementType.IsNullable == true` without checking whether `returnArray.ElementType` was already declared nullable, returning a non-`nil` array symbol even for an unprojected `string?[] M()`.
 
+> **Progress note (#4570):** All five false-claim arms above are now fixed ahead of Phase 1 by splitting `TryGetManagedReferenceArrayProjectedArgumentType` / `GetEffectiveArgumentType`, making `TryGetManagedReferenceArrayProjectedCollectionType` return `nil` when unchanged, and gating the array, anonymous-member, and source-declared array-returning method arms with `HasSameProjectedNullability` (covered by `Issue4570ProjectedTypeStrictDeltaTests`). Full `EffectiveTypeResolver` and `GSA0010` adoption remains `Proposed` pending maintainer review of this ADR.
+
 #### Layer 3 — The seven distinct projection families and cross-family disagreements
 
 `Cs2Gs.Translator` currently applies seven distinct projection families, each owned by different files and queried with different predicates:
