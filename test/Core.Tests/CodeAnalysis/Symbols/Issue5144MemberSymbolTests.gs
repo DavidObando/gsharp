@@ -157,7 +157,7 @@ open class Issue5144MemberSymbolTests {
         let indexer = shapes.Properties[0]
         Assert.Equal(1, indexer.Signature.Parameters.Length)
         let described = MetadataMemberComparison.DescribeProperty(indexer)
-        Assert.EndsWith("|System.Int32(System.Int32)", described)
+        Assert.EndsWith("|System.Int32(:0:System.Int32)", described)
         let type = resolver.FindTypeForComparison("Shapes5144S", "N5144S.S")!!
         // Reflection reports the same single index parameter, so nothing is dropped from either side.
         Assert.Equal(
@@ -166,7 +166,7 @@ open class Issue5144MemberSymbolTests {
         )
         let changed = shapes.Events[0]
         Assert.False(changed.Raiser.IsNil)
-        Assert.EndsWith("|2/3/4|System.Object", MetadataMemberComparison.DescribeEvent(changed))
+        Assert.EndsWith("|2/3/4/n:!|System.Object", MetadataMemberComparison.DescribeEvent(changed))
         Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
     }
 
