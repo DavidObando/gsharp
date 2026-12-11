@@ -186,8 +186,11 @@ internal shared class LayoutHostTypes {
                 typeof(int32)
             }
         }
-        if type is PointerTypeSymbol {
+        if type is PointerTypeSymbol || type is FunctionPointerTypeSymbol || type is MetadataFunctionPointerTypeSymbol {
             return typeof(nint)
+        }
+        if type is TupleTypeSymbol tuple {
+            return TryResolveTupleHostType(tuple)
         }
         if type is MetadataTypeSymbol metadataType {
             return TryResolveMetadataHostType(metadataType)
@@ -199,6 +202,39 @@ internal shared class LayoutHostTypes {
             return TryResolveImportedHostType(importedType)
         }
         return nil
+    }
+
+    private func TryResolveTupleHostType(tuple TupleTypeSymbol) Type? {
+        let count = tuple.ElementTypes.Length
+        if count == 0 {
+            return nil
+        }
+        let elements = [count]Type
+        for var i = 0; i < count; i++ {
+            elements[i] = ResolveFieldHostType(tuple.ElementTypes[i])
+        }
+        return BuildHostValueTupleType(elements, 0, count)
+    }
+
+    private func BuildHostValueTupleType(elements[]Type, start int32, count int32) Type? {
+        try {
+            if count <= 7 {
+                let openType = TupleTypeSymbol.GetOpenClrType(count)
+                let args = [count]Type
+                Array.Copy(elements, start, args, 0, count)
+                return openType.MakeGenericType(args)
+            }
+            let rest = BuildHostValueTupleType(elements, start + 7, count - 7)
+            if rest == nil {
+                return nil
+            }
+            let args = [8]Type
+            Array.Copy(elements, start, args, 0, 7)
+            args[7] = rest
+            return typeof(ValueTuple[_, _, _, _, _, _, _, _]).MakeGenericType(args)
+        } catch (ArgumentException) {
+            return nil
+        }
     }
 
     private func TryResolveMetadataHostType(type MetadataTypeSymbol) Type? {
@@ -224,24 +260,127 @@ internal shared class LayoutHostTypes {
         if !definition.Kinds.IsValueType || definition.Kinds.IsEnum || definition.IsByRefLike {
             return nil
         }
-        let openHost = TryGetHostType(definition.FullName + ", " + definition.Module.Identity.ToString())
-        if openHost == nil || !openHost.IsValueType || !openHost.IsGenericTypeDefinition || openHost.IsByRefLike {
+        let closed = TryResolveExactHostType(constructed)
+        return if closed != nil &&
+            closed.IsValueType &&
+            !closed.IsGenericTypeDefinition &&
+            !closed.ContainsGenericParameters &&
+            !closed.IsByRefLike {
+            closed
+        } else {
+            nil
+        }
+    }
+
+    // Resolves a type argument by exact host identity (preserving enums and reference types, with
+    // no object erasure) so a constructed imported value type matches MLC's all-or-nothing lookup.
+    private func TryResolveExactHostType(type TypeSymbol?) Type? {
+        if type == nil {
             return nil
         }
-        let args = [constructed.TypeArguments.Length]Type
-        for var i = 0; i < constructed.TypeArguments.Length; i++ {
-            args[i] = ResolveFieldHostType(constructed.TypeArguments[i])
+        if type is MetadataModifiedTypeSymbol modified {
+            return TryResolveExactHostType(modified.Unmodified)
         }
-        try {
-            let closed = openHost.MakeGenericType(args)
-            return if closed.IsValueType && !closed.ContainsGenericParameters && !closed.IsByRefLike {
-                closed
+        if type.TryGetNullabilityAnnotationBase(out var annotatedBase) {
+            return TryResolveExactHostType(annotatedBase)
+        }
+        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
+            return TryResolveExactHostType(platformUnderlying)
+        }
+        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
+            let exactUnderlying = TryResolveExactHostType(nullableUnderlying)
+            if exactUnderlying == nil {
+                return nil
+            }
+            if exactUnderlying.IsValueType {
+                if exactUnderlying.IsByRefLike ||
+                    exactUnderlying == typeof(Void) ||
+                    (
+                    exactUnderlying.IsGenericType && exactUnderlying.GetGenericTypeDefinition() == typeof(Nullable[_])
+                ) {
+                    return nil
+                }
+                try {
+                    return typeof(Nullable[_]).MakeGenericType(exactUnderlying)
+                } catch (ArgumentException) {
+                    return nil
+                }
+            }
+            return exactUnderlying
+        }
+        if TryGetBuiltInHostType(type, out var builtIn) {
+            return builtIn
+        }
+        if type is MetadataTypeSymbol metadataType {
+            if metadataType.GenericParameters.Length > 0 {
+                return nil
+            }
+            return TryGetHostType(metadataType.FullName + ", " + metadataType.Module.Identity.ToString())
+        }
+        if type is ConstructedMetadataTypeSymbol constructed {
+            let openHost = TryGetHostType(
+                constructed.Definition.FullName + ", " + constructed.Definition.Module.Identity.ToString()
+            )
+            if openHost == nil || !openHost.IsGenericTypeDefinition {
+                return nil
+            }
+            let args = [constructed.TypeArguments.Length]Type
+            for var i = 0; i < constructed.TypeArguments.Length; i++ {
+                let argHost = TryResolveExactHostType(constructed.TypeArguments[i])
+                if argHost == nil {
+                    return nil
+                }
+                args[i] = argHost
+            }
+            try {
+                return openHost.MakeGenericType(args)
+            } catch (ArgumentException) {
+                return nil
+            }
+        }
+        if type is MetadataArrayTypeSymbol array {
+            let elemHost = TryResolveExactHostType(array.ElementType)
+            if elemHost == nil {
+                return nil
+            }
+            return if array.IsVector {
+                elemHost.MakeArrayType()
+            } else {
+                elemHost.MakeArrayType(1)
+            }
+        }
+        if type is RectangularArrayTypeSymbol rectangular {
+            let elemHost = TryResolveExactHostType(rectangular.ElementType)
+            return if elemHost != nil {
+                elemHost.MakeArrayType(rectangular.Rank)
             } else {
                 nil
             }
-        } catch (ArgumentException) {
-            return nil
         }
+        if type is TupleTypeSymbol tuple {
+            let count = tuple.ElementTypes.Length
+            if count == 0 {
+                return nil
+            }
+            let elements = [count]Type
+            for var i = 0; i < count; i++ {
+                let elemHost = TryResolveExactHostType(tuple.ElementTypes[i])
+                if elemHost == nil {
+                    return nil
+                }
+                elements[i] = elemHost
+            }
+            return BuildHostValueTupleType(elements, 0, count)
+        }
+        if type is ImportedTypeSymbol importedType {
+            let aqn = importedType.ClrType?.AssemblyQualifiedName
+            return if aqn != nil {
+                TryGetHostType(aqn)
+            } else {
+                nil
+            }
+        }
+        return nil
     }
 
     private func TryResolveImportedHostType(imported ImportedTypeSymbol) Type? {

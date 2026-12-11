@@ -111,6 +111,35 @@ open class Issue5144RetentionTests {
                 let _ = set.GetArray(structA)
             }
         )
+        Assert.Throws[InvalidOperationException](
+            () -> {
+                let _ = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](sourceParam))
+            }
+        )
+        Assert.Throws[InvalidOperationException](
+            () -> {
+                let _ = set.GetArray(sourceParam)
+            }
+        )
+    }
+
+    @Fact
+    func SourceTypeParameterSymbol_IsRejectedBySet_AndCollectedAfterCompilationDisposal() {
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        Assert.True(coreLib.TryGetDefinition("System.Collections.Generic.List`1", out var listHandle))
+        let listDef = coreLib.GetTypeSymbol(listHandle)
+
+        let (weakBox, weakParam, weakListOfParam, weakArrayOfParam) = RunGenericSourceCompilation(resolver, listDef)
+
+        CollectUntilDead([]WeakReference{weakBox, weakParam, weakListOfParam, weakArrayOfParam}, maxAttempts: 20)
+
+        Assert.False(weakBox.IsAlive, "generic source StructSymbol was retained")
+        Assert.False(weakParam.IsAlive, "source TypeParameterSymbol was retained")
+        Assert.False(weakListOfParam.IsAlive, "List[T] over source TypeParameterSymbol was retained")
+        Assert.False(weakArrayOfParam.IsAlive, "T[] over source TypeParameterSymbol was retained")
+        GC.KeepAlive(set)
     }
 
     shared {
@@ -158,6 +187,41 @@ open class Issue5144RetentionTests {
                 WeakReference(arrayOfSource),
                 WeakReference(nullableOfSource),
                 listOfIntHash
+            )
+        }
+
+        @MethodImpl(MethodImplOptions.NoInlining)
+        private func RunGenericSourceCompilation(resolver ReferenceResolver, listDef MetadataTypeSymbol)(
+            SourceBox WeakReference,
+            SourceParam WeakReference,
+            ListOfParam WeakReference,
+            ArrayOfParam WeakReference
+        ) {
+            let tree = SyntaxTree.Parse(SourceText.From("package PG\nstruct GenericBox[T] { var Value T }\n"))
+            using let compilation = Compilation(resolver, ownsReferences: false, tree)
+            let box = compilation.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "GenericBox")
+            let sourceParam = Assert.Single(box.TypeParameters)
+            let set = resolver.ImageSet!!
+            Assert.False(set.IsConsumerIndependent(sourceParam))
+            Assert.Throws[InvalidOperationException](
+                () -> {
+                    let _ = set.GetArray(sourceParam)
+                }
+            )
+            Assert.Throws[InvalidOperationException](
+                () -> {
+                    let _ = set.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](sourceParam))
+                }
+            )
+
+            let context = compilation.GetImportContext()!!
+            let listOfParam = context.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](sourceParam))
+            let arrayOfParam = context.GetArray(sourceParam)
+            return (
+                WeakReference(box),
+                WeakReference(sourceParam),
+                WeakReference(listOfParam),
+                WeakReference(arrayOfParam)
             )
         }
 

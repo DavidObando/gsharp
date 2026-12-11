@@ -29,6 +29,7 @@ open class Issue5144SignatureDecoderTests {
         let method = FindMethod(module, "M")
         let parameter = TypeParameterSymbol("T", 0, TypeParameterConstraint.Any, TypeParameterVariance.None)
         parameter.IsMethodTypeParameter = true
+        parameter.OwnerImageSet = set
         let context = MetadataGenericContext(
             ImmutableArray[TypeSymbol].Empty,
             ImmutableArray.Create[TypeSymbol](parameter)

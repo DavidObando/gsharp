@@ -10,8 +10,10 @@ import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
 import System
+import System.Collections.Generic
 import System.Collections.Immutable
 import System.Linq
+import System.Reflection.Metadata
 import System.Runtime.CompilerServices
 import System.Runtime.InteropServices
 import Xunit
@@ -203,6 +205,172 @@ struct Outer {
         )
         Assert.True(StructValue.TryGetStorageSize(nonHostFieldsStruct, out var nonHostFieldsSize))
         Assert.Equal(nint.Size, nonHostFieldsSize)
+    }
+
+    @Fact
+    func TupleAndFunctionPointerFields_PreserveValueTupleAndPointerStorageRepresentations() {
+        let pairTuple = TupleTypeSymbol.Get(ImmutableArray.Create(TypeSymbol.Int64, TypeSymbol.Int64))
+        let nullablePairTuple = NullableTypeSymbol.Get(pairTuple)
+        let eightTuple = TupleTypeSymbol.Get(
+            ImmutableArray.Create(
+                TypeSymbol.Int64,
+                TypeSymbol.Int64,
+                TypeSymbol.Int64,
+                TypeSymbol.Int64,
+                TypeSymbol.Int64,
+                TypeSymbol.Int64,
+                TypeSymbol.Int64,
+                TypeSymbol.Int64
+            )
+        )
+        let managedFnPtr = FunctionPointerTypeSymbol.GetManaged(
+            ImmutableArray.Create(TypeSymbol.Int32),
+            TypeSymbol.Void
+        )
+        let unmanagedFnPtr = FunctionPointerTypeSymbol.Get(
+            CallingConvention.Cdecl,
+            ImmutableArray.Create(TypeSymbol.Int32),
+            TypeSymbol.Int32
+        )
+
+        Assert.Equal(typeof(ValueTuple[int64, int64]), LayoutHostTypes.ResolveFieldHostType(pairTuple))
+        Assert.Equal(
+            typeof(Nullable[ValueTuple[int64, int64]]),
+            LayoutHostTypes.ResolveFieldHostType(nullablePairTuple)
+        )
+        Assert.Equal(
+            typeof(ValueTuple[int64, int64, int64, int64, int64, int64, int64, ValueTuple[int64]]),
+            LayoutHostTypes.ResolveFieldHostType(eightTuple)
+        )
+        Assert.Equal(typeof(nint), LayoutHostTypes.ResolveFieldHostType(managedFnPtr))
+        Assert.Equal(typeof(nint), LayoutHostTypes.ResolveFieldHostType(unmanagedFnPtr))
+        Assert.True(StructLayoutBinder.TryGetStorageSize(managedFnPtr, out var fnPtrSize))
+        Assert.Equal(nint.Size, fnPtrSize)
+
+        let pairStruct = MakePackedStruct(
+            "PairHolder",
+            ImmutableArray.Create(FieldSymbol("Pair", pairTuple, Accessibility.Public))
+        )
+        Assert.True(StructValue.TryGetStorageSize(pairStruct, out var pairSize))
+        Assert.Equal(16, pairSize)
+
+        let nullablePairStruct = MakePackedStruct(
+            "NullablePairHolder",
+            ImmutableArray.Create(FieldSymbol("MaybePair", nullablePairTuple, Accessibility.Public))
+        )
+        Assert.True(StructValue.TryGetStorageSize(nullablePairStruct, out var nullablePairSize))
+        Assert.Equal(Unsafe.SizeOf[Nullable[ValueTuple[int64, int64]]](), nullablePairSize)
+
+        let eightStruct = MakePackedStruct(
+            "EightHolder",
+            ImmutableArray.Create(FieldSymbol("Eight", eightTuple, Accessibility.Public))
+        )
+        Assert.True(StructValue.TryGetStorageSize(eightStruct, out var eightSize))
+        Assert.Equal(64, eightSize)
+
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let metaFnPtr = set.GetFunctionPointer(
+            SignatureHeader(SignatureKind.Method, SignatureCallingConvention.Default, SignatureAttributes.None),
+            1,
+            TypeSymbol.Void,
+            ImmutableArray.Create(TypeSymbol.Int32)
+        )
+        Assert.Equal(typeof(nint), LayoutHostTypes.ResolveFieldHostType(metaFnPtr))
+        Assert.True(StructLayoutBinder.TryGetStorageSize(metaFnPtr, out var metaFnPtrSize))
+        Assert.Equal(nint.Size, metaFnPtrSize)
+    }
+
+    @Fact
+    func ConstructedImportedValueTypes_ResolveGenericArgumentsByExactHostIdentity() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "using System;",
+                    "using System.Collections.Generic;",
+                    "namespace N5144GenericLayout {",
+                    "    public enum NonHostEnum : byte { A = 1 }",
+                    "    public struct NonHostStruct { public long X; public long Y; }",
+                    "    public class NonHostClass { public int Z; }",
+                    "    public class Carrier {",
+                    "        public KeyValuePair<NonHostStruct, long> WithNonHostStruct;",
+                    "        public KeyValuePair<NonHostEnum, long> WithNonHostEnum;",
+                    "        public KeyValuePair<NonHostClass, long> WithNonHostClass;",
+                    "        public KeyValuePair<DayOfWeek, long> WithHostEnum;",
+                    "        public KeyValuePair<Uri, long> WithHostRef;",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "GenericLayout5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let custom = set.FindModule("GenericLayout5144")!!
+
+        let kvpDef = TypeOf(coreLib, "System.Collections.Generic.KeyValuePair`2")
+        let dayOfWeek = TypeOf(coreLib, "System.DayOfWeek")
+        let uriModule = set.FindModule("System.Private.Uri")!!
+        let uri = TypeOf(uriModule, "System.Uri")
+        let nonHostStruct = TypeOf(custom, "N5144GenericLayout.NonHostStruct")
+        let nonHostEnum = TypeOf(custom, "N5144GenericLayout.NonHostEnum")
+        let nonHostClass = TypeOf(custom, "N5144GenericLayout.NonHostClass")
+
+        let handleWithNonHostStruct = set.GetConstructed(
+            kvpDef,
+            ImmutableArray.Create[TypeSymbol](nonHostStruct, TypeSymbol.Int64)
+        )
+        let handleWithNonHostEnum = set.GetConstructed(
+            kvpDef,
+            ImmutableArray.Create[TypeSymbol](nonHostEnum, TypeSymbol.Int64)
+        )
+        let handleWithNonHostClass = set.GetConstructed(
+            kvpDef,
+            ImmutableArray.Create[TypeSymbol](nonHostClass, TypeSymbol.Int64)
+        )
+        let handleWithHostEnum = set.GetConstructed(
+            kvpDef,
+            ImmutableArray.Create[TypeSymbol](dayOfWeek, TypeSymbol.Int64)
+        )
+        let handleWithHostRef = set.GetConstructed(kvpDef, ImmutableArray.Create[TypeSymbol](uri, TypeSymbol.Int64))
+
+        let carrierType = resolver.FindTypeForComparison("GenericLayout5144", "N5144GenericLayout.Carrier")!!
+        let mlcWithNonHostStruct = ImportedTypeSymbol.GetWithoutNullability(
+            carrierType.GetField("WithNonHostStruct")!!.FieldType,
+            NullabilityFreeReason.TypeStructure
+        )
+        let mlcWithNonHostEnum = ImportedTypeSymbol.GetWithoutNullability(
+            carrierType.GetField("WithNonHostEnum")!!.FieldType,
+            NullabilityFreeReason.TypeStructure
+        )
+        let mlcWithNonHostClass = ImportedTypeSymbol.GetWithoutNullability(
+            carrierType.GetField("WithNonHostClass")!!.FieldType,
+            NullabilityFreeReason.TypeStructure
+        )
+        let mlcWithHostEnum = ImportedTypeSymbol.GetWithoutNullability(
+            carrierType.GetField("WithHostEnum")!!.FieldType,
+            NullabilityFreeReason.TypeStructure
+        )
+        let mlcWithHostRef = ImportedTypeSymbol.GetWithoutNullability(
+            carrierType.GetField("WithHostRef")!!.FieldType,
+            NullabilityFreeReason.TypeStructure
+        )
+
+        // Any unavailable generic argument falls back for the whole construction, matching MLC.
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(handleWithNonHostStruct))
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(mlcWithNonHostStruct))
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(handleWithNonHostEnum))
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(mlcWithNonHostEnum))
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(handleWithNonHostClass))
+        Assert.Equal(typeof(object), LayoutHostTypes.ResolveFieldHostType(mlcWithNonHostClass))
+
+        // Available host enum and reference type arguments keep exact host identity (not underlying primitive / object).
+        Assert.Equal(typeof(KeyValuePair[DayOfWeek, int64]), LayoutHostTypes.ResolveFieldHostType(handleWithHostEnum))
+        Assert.Equal(typeof(KeyValuePair[DayOfWeek, int64]), LayoutHostTypes.ResolveFieldHostType(mlcWithHostEnum))
+        Assert.Equal(typeof(KeyValuePair[Uri, int64]), LayoutHostTypes.ResolveFieldHostType(handleWithHostRef))
+        Assert.Equal(typeof(KeyValuePair[Uri, int64]), LayoutHostTypes.ResolveFieldHostType(mlcWithHostRef))
     }
 
     shared {

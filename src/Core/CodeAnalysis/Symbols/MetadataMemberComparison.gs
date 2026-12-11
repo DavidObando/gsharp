@@ -268,15 +268,15 @@ internal shared class MetadataMemberComparison {
         } else {
             method
         }
-        return MetadataTypeKeys.Of(receiver) + "::" + MetadataTypeKeys.Of(definition.DeclaringType) +
-            "." +
-            definition.Name +
-            "#" +
-            Row(definition.MetadataToken).ToString() + "<" + string.Join(
-            ",",
-            typeArguments.Select((t Type) -> MetadataTypeKeys.Of(t))
-        ) +
-            ">"
+        let declaringType = definition.DeclaringType
+        let owner = if declaringType != nil && declaringType.IsGenericType && !declaringType.IsGenericTypeDefinition {
+            declaringType.GetGenericTypeDefinition()
+        } else {
+            declaringType
+        }
+        return MetadataTypeKeys.Of(receiver) + "::" + MetadataTypeKeys.Of(owner) + "." + definition.Name + "#" + Row(
+            definition.MetadataToken
+        ).ToString() + "<" + string.Join(",", typeArguments.Select((t Type) -> MetadataTypeKeys.Of(t))) + ">"
     }
 
     internal func DescribeMethod(method MetadataMethodSymbol) string {

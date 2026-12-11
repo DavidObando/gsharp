@@ -332,91 +332,8 @@ internal class ReferenceImageSet {
         return false
     }
 
-    // Rejects source declarations and MLC-backed symbols from entering set-wide intern tables
-    // (ADR-0209 sections 5, 7c, and 11). Standalone test TypeParameterSymbols remain allowed for
-    // direct MetadataSignatureDecoder unit tests; CompilationImportContext partitions all type
-    // parameters strictly through IsConsumerIndependent.
-    private func ContainsCompilationOwnedSymbol(type TypeSymbol) bool {
-        if type is StructSymbol ||
-            type is EnumSymbol ||
-            type is InterfaceSymbol ||
-            type is DelegateTypeSymbol ||
-            type is ImportedTypeSymbol ||
-            type is ArrayTypeSymbol ||
-            type is SliceTypeSymbol ||
-            type is MapTypeSymbol ||
-            type is ChannelTypeSymbol ||
-            type is SequenceTypeSymbol ||
-            type is AsyncSequenceTypeSymbol ||
-            type is FunctionTypeSymbol ||
-            type is FunctionPointerTypeSymbol ||
-            type.HasNullabilityAnnotation {
-            return true
-        }
-        if type is MetadataModifiedTypeSymbol modified {
-            if ContainsCompilationOwnedSymbol(modified.Unmodified) {
-                return true
-            }
-            for modifier in modified.Modifiers {
-                if ContainsCompilationOwnedSymbol(modifier.Type) {
-                    return true
-                }
-            }
-            return false
-        }
-        if type is ConstructedMetadataTypeSymbol constructed {
-            for arg in constructed.TypeArguments {
-                if ContainsCompilationOwnedSymbol(arg) {
-                    return true
-                }
-            }
-            return false
-        }
-        if type is MetadataArrayTypeSymbol array {
-            return ContainsCompilationOwnedSymbol(array.ElementType)
-        }
-        if type is MetadataFunctionPointerTypeSymbol fp {
-            if ContainsCompilationOwnedSymbol(fp.ReturnType) {
-                return true
-            }
-            for paramType in fp.ParameterTypes {
-                if ContainsCompilationOwnedSymbol(paramType) {
-                    return true
-                }
-            }
-            return false
-        }
-        if type is RectangularArrayTypeSymbol rectangular {
-            return ContainsCompilationOwnedSymbol(rectangular.ElementType)
-        }
-        if type is PointerTypeSymbol pointer {
-            return ContainsCompilationOwnedSymbol(pointer.PointeeType)
-        }
-        if type is ByRefTypeSymbol byRef {
-            return ContainsCompilationOwnedSymbol(byRef.PointeeType)
-        }
-        if type is PinnedTypeSymbol pinned {
-            return ContainsCompilationOwnedSymbol(pinned.UnderlyingType)
-        }
-        if type is TupleTypeSymbol tuple {
-            for element in tuple.ElementTypes {
-                if ContainsCompilationOwnedSymbol(element) {
-                    return true
-                }
-            }
-            return false
-        }
-        if type.TryGetStatedNullableUnderlying(out var nullableUnderlying) {
-            return ContainsCompilationOwnedSymbol(nullableUnderlying)
-        }
-        if type.TryGetPlatformUnderlying(out var platformUnderlying) {
-            return ContainsCompilationOwnedSymbol(platformUnderlying)
-        }
-        return false
-    }
-
     private func EnsureSetOwned(type TypeSymbol) {
-        if ContainsCompilationOwnedSymbol(type) {
+        if !IsConsumerIndependent(type) {
             throw InvalidOperationException(
                 "Consumer-dependent symbols must be interned in CompilationImportContext (ADR-0209 section 7c)."
             )
@@ -429,6 +346,7 @@ internal class ReferenceImageSet {
         definition MetadataTypeSymbol,
         typeArguments ImmutableArray[TypeSymbol]
     ) ConstructedMetadataTypeSymbol {
+        EnsureSetOwned(definition)
         for arg in typeArguments {
             EnsureSetOwned(arg)
         }

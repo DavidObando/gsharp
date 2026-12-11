@@ -181,7 +181,10 @@ internal shared class StructLayoutBinder {
         if type is EnumSymbol enumType {
             return TryGetStorageSize(enumType.UnderlyingType, out size)
         }
-        if type is PointerTypeSymbol || type is ByRefTypeSymbol {
+        if type is PointerTypeSymbol ||
+            type is ByRefTypeSymbol ||
+            type is FunctionPointerTypeSymbol ||
+            type is MetadataFunctionPointerTypeSymbol {
             size = nint.Size
             return true
         }

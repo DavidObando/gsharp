@@ -161,6 +161,54 @@ open class Issue5144CorpusTests {
     }
 
     @Fact
+    func ConstructedMethodOnClosedGenericOwner_NormalizesDeclaringTypeToOpenDefinition_OnBothModels() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{
+                    "namespace N5144Corpus {",
+                    "    public class GenericOwner<T> {",
+                    "        public void M<U>() { }",
+                    "    }",
+                    "}"
+                }
+            ),
+            assemblyName: "ClosedOwnerMethod5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let module = set.FindModule("ClosedOwnerMethod5144")!!
+
+        let ownerDef = TypeOf(module, "N5144Corpus.GenericOwner`1")
+        let closedOwnerSymbol = set.GetConstructed(ownerDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let methodSymbol = ownerDef.Methods.Single((m MetadataMethodSymbol) -> m.Name == "M")
+        let handleKey = MetadataMemberComparison.DescribeConstructedMethod(
+            closedOwnerSymbol,
+            methodSymbol,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+        )
+
+        let ownerType = resolver.FindTypeForComparison("ClosedOwnerMethod5144", "N5144Corpus.GenericOwner`1")!!
+        let intType = resolver.FindTypeForComparison("System.Private.CoreLib", "System.Int32")!!
+        let stringType = resolver.FindTypeForComparison("System.Private.CoreLib", "System.String")!!
+        let closedOwnerType = ownerType.MakeGenericType(intType)
+        let closedMethodInfo = closedOwnerType.GetMethod("M")!!.MakeGenericMethod(stringType)
+        let reflectionKey = MetadataMemberComparison.DescribeConstructedMethod(
+            closedOwnerType,
+            closedMethodInfo,
+            []Type{stringType}
+        )
+
+        Assert.Equal(reflectionKey, handleKey)
+        Assert.StartsWith(
+            "ClosedOwnerMethod5144!N5144Corpus.GenericOwner`1<System.Int32>::ClosedOwnerMethod5144!N5144Corpus.GenericOwner`1.M#",
+            handleKey
+        )
+        Assert.EndsWith("<System.String>", handleKey)
+        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+    }
+
+    @Fact
     func StructConstrainedNullableTypeParameter_DecodesToCanonicalNullableTypeSymbol_AndAgreesWithOracle() {
         using let fixture = CSharpFixture(
             string.Join(
