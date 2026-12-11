@@ -2288,74 +2288,59 @@ internal partial class OverloadResolver {
         // dead code.
         Debug.Assert(survivors.Count > 0, "pairwise domination must leave at least one survivor")
         var pool = survivors
-        // Phase 2b–2d: C# §12.6.4.3 tie-breaks apply only when per-argument
-        // conversions and parameter types actually tie (never across incomparable
-        // conversion vectors), in exact spec order:
-        //   1. non-generic over generic;
-        //   2. non-expanded (normal) over expanded variadic/`params`;
-        //   3. fewer omitted defaults in normal form; in expanded form, 0 omitted
-        //      defaults over defaulted, then more declared parameters when neither
-        //      omits defaults (matching `csc`, `MemberLookup`, and `SingleArg*IndexerArityRank`);
-        //   4. non-variadic over variadic in normal form (ADR-0063 §6.6, #6388, #6466).
+        // Phase 2b–2d: pairwise C# §12.6.4.3 / Roslyn `BetterFunctionMember`
+        // tie-breaks gated on `AreUserCandidateConversionsTied` (verified against
+        // .NET 11 `csc` across all 28 `(NG/G, N/E, 0/1 def)` pairs + M1–M11, #6388, #6466).
         if pool.Count > 1 {
             pool = FilterTiedUserCandidates(
                 pool,
                 argTypes,
-                (o UserCandidateRankData, c UserCandidateRankData) -> !o.Candidate.IsGeneric && c.Candidate.IsGeneric
-            )
-        }
-        if pool.Count > 1 {
-            pool = FilterTiedUserCandidates(
-                pool,
-                argTypes,
-                (o UserCandidateRankData, c UserCandidateRankData) -> !o.IsExpanded && c.IsExpanded
-            )
-        }
-        if pool.Count > 1 {
-            pool = FilterTiedUserCandidates(
-                pool,
-                argTypes,
-                (o UserCandidateRankData, c UserCandidateRankData) -> (
-                    !o.IsExpanded && !c.IsExpanded && o.DefaultsUsed < c.DefaultsUsed
-                ) ||
-                    (
-                    o.IsExpanded &&
-                        c.IsExpanded &&
-                        (
-                        (o.DefaultsUsed == 0 && c.DefaultsUsed > 0) ||
-                            (
-                            o.DefaultsUsed == 0 &&
-                                c.DefaultsUsed == 0 &&
-                                (
-                                o.Candidate.Parameters.Length -
-                                (
-                                    if o.Candidate.ExplicitReceiverParameter == nil {
-                                        0
-                                    } else {
-                                        1
-                                    }
-                                )
-                            ) >
-                            (
-                                c.Candidate.Parameters.Length -
-                                (
-                                    if c.Candidate.ExplicitReceiverParameter == nil {
-                                        0
-                                    } else {
-                                        1
-                                    }
-                                )
-                            )
+                (o UserCandidateRankData, c UserCandidateRankData) -> {
+                    let oHasDef = o.DefaultsUsed > 0
+                    let cHasDef = c.DefaultsUsed > 0
+                    if oHasDef != cHasDef {
+                        if o.IsExpanded != c.IsExpanded {
+                            return !o.IsExpanded && c.IsExpanded
+                        }
+                        return !oHasDef && cHasDef
+                    }
+                    if o.Candidate.IsGeneric != c.Candidate.IsGeneric {
+                        return !o.Candidate.IsGeneric && c.Candidate.IsGeneric
+                    }
+                    if o.IsExpanded != c.IsExpanded {
+                        return !o.IsExpanded && c.IsExpanded
+                    }
+                    if !o.IsExpanded {
+                        if o.DefaultsUsed != c.DefaultsUsed {
+                            return o.DefaultsUsed < c.DefaultsUsed
+                        }
+                        return !o.IsVariadic && c.IsVariadic
+                    }
+                    if !oHasDef {
+                        let oParams = o
+                            .Candidate
+                            .Parameters
+                            .Length - (
+                            if o.Candidate.ExplicitReceiverParameter == nil {
+                                0
+                            } else {
+                                1
+                            }
                         )
-                    )
-                )
-            )
-        }
-        if pool.Count > 1 {
-            pool = FilterTiedUserCandidates(
-                pool,
-                argTypes,
-                (o UserCandidateRankData, c UserCandidateRankData) -> !o.IsVariadic && c.IsVariadic
+                        let cParams = c
+                            .Candidate
+                            .Parameters
+                            .Length - (
+                            if c.Candidate.ExplicitReceiverParameter == nil {
+                                0
+                            } else {
+                                1
+                            }
+                        )
+                        return oParams > cParams
+                    }
+                    return false
+                }
             )
         }
         // Phase 2e — issue #2172 / #6466: prefer `(...) -> Task[TResult]` over

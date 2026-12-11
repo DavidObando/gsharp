@@ -9921,8 +9921,27 @@ func M2[T](first T, rest ...object) string -> "M2_generic"
 func M3(rest ...object) string -> "M3_nongeneric"
 func M3[T](first T) string -> "M3_generic"
 
+func M7(v int32, align int32 = 0, fmt string? = nil) string -> "M7_nongen_2def"
+func M7[T](v T) string -> "M7_gen_0def"
+
+func M8(a int32, b int32 = 7) string -> "M8_nongen_normal_1def"
+func M8[T](a T, rest ...int32) string -> "M8_gen_exp_0def"
+
+func M7f(a int32, rest ...int32) string -> "M7f_nongen_exp_0def"
+func M7f[T](a T, b int32 = 0) string -> "M7f_gen_normal_1def"
+
 func Main() {
-    Console.WriteLine(M2(cast[object](1), cast[object](2)) + ":" + M3(cast[object](1)))
+    Console.WriteLine(
+        M2(cast[object](1), cast[object](2)) +
+            ":" +
+            M3(cast[object](1)) +
+            ":" +
+            M7(1) +
+            ":" +
+            M8(1) +
+            ":" +
+            M7f(1)
+    )
 }
 `
             let okExe = Path.Combine(dir, "ok43.dll")
@@ -9932,7 +9951,10 @@ func Main() {
             IlVerifier.Verify(okExe)
             let (okExit, okOut) = RunDotnet(okExe)
             Assert.Equal(0, okExit)
-            Assert.Equal([]string{"M2_nongeneric:M3_nongeneric"}, NonEmptyLines(okOut))
+            Assert.Equal(
+                []string{"M2_nongeneric:M3_nongeneric:M7_gen_0def:M8_nongen_normal_1def:M7f_gen_normal_1def"},
+                NonEmptyLines(okOut)
+            )
 
             const m5Src = `package App6388R43M5
 func M5(i int32, a int32 = 1, rest ...int32) int32 -> 1
