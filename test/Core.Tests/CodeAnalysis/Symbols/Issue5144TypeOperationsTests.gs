@@ -259,15 +259,16 @@ open class Issue5144TypeOperationsTests {
             MetadataTypeSubstitution.Substitute(set, platformType, typeMap)
         )
 
-        let subTuple = cast[TupleTypeSymbol](MetadataTypeSubstitution.Substitute(set, tupleType, typeMap))
-        Assert.Same(TypeSymbol.String, subTuple.ElementTypes[0])
-        Assert.Same(TypeSymbol.Int32, subTuple.ElementTypes[1])
-        Assert.Equal("first", subTuple.ElementNames[0])
-        Assert.Equal("second", subTuple.ElementNames[1])
+        let subTuple = MetadataTypeSubstitution.Substitute(set, tupleType, typeMap)
+        Assert.Null(subTuple.ClrType)
+        Assert.Equal(
+            "System.Private.CoreLib!System.ValueTuple`2<System.String,System.Int32>",
+            MetadataTypeKeys.Of(subTuple)
+        )
 
-        let subFixed = cast[ArrayTypeSymbol](MetadataTypeSubstitution.Substitute(set, fixedArrType, typeMap))
-        Assert.Same(TypeSymbol.String, subFixed.ElementType)
-        Assert.Equal(4, subFixed.Length)
+        let subFixed = MetadataTypeSubstitution.Substitute(set, fixedArrType, typeMap)
+        Assert.Null(subFixed.ClrType)
+        Assert.Same(set.GetArray(TypeSymbol.String), subFixed)
 
         let subMod = cast[MetadataModifiedTypeSymbol](MetadataTypeSubstitution.Substitute(set, modType, typeMap))
         Assert.Same(TypeSymbol.String, subMod.Unmodified)
@@ -1788,7 +1789,7 @@ func TakeStream[S Stream](s S) { }
         Assert.Contains(sliceIfaces, (i TypeSymbol) -> MetadataAssignability.AreStructurallyEqual(set, i, iEnumInt))
         Assert.Contains(sliceIfaces, (i TypeSymbol) -> MetadataAssignability.AreStructurallyEqual(set, i, iListInt))
 
-        // Q14: Substitute rewrites SliceTypeSymbol element type.
+        // Q14: Substitute rewrites SliceTypeSymbol element type to handle-backed SZ array (zero MakeGenericType).
         let listDef = TypeOf(coreLib, "System.Collections.Generic.List`1")
         let openSlice = SliceTypeSymbol.Get(listDef.TypeParameters[0])
         let closedSlice = MetadataTypeSubstitution.Substitute(
@@ -1796,7 +1797,9 @@ func TakeStream[S Stream](s S) { }
             openSlice,
             MetadataTypeMap.ForType(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
         )
-        Assert.Same(intSlice, closedSlice)
+        Assert.Null(closedSlice.ClrType)
+        Assert.Same(intVec, closedSlice)
+        Assert.True(MetadataAssignability.AreStructurallyEqual(set, intSlice, closedSlice))
 
         // Q15: Structural identity with SZ array, covariance, and generic interfaces.
         Assert.True(MetadataAssignability.AreStructurallyEqual(set, intSlice, intVec))
@@ -2502,14 +2505,16 @@ delegate Handler(x int32) string
             )
         )
 
-        // Q14: Substitute rewrites MapTypeSymbol key and value types.
+        // Q14: Substitute rewrites MapTypeSymbol key/value types to handle-backed Dictionary<K, V> (zero MakeGenericType).
         let openMap = MapTypeSymbol.Get(dictDef.TypeParameters[0], dictDef.TypeParameters[1])
         let closedMap = MetadataTypeSubstitution.Substitute(
             set,
             openMap,
             MetadataTypeMap.ForType(dictDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String, TypeSymbol.Int32))
         )
-        Assert.Same(mapStrInt, closedMap)
+        Assert.Null(closedMap.ClrType)
+        Assert.Same(dictStrInt, closedMap)
+        Assert.True(MetadataAssignability.AreStructurallyEqual(set, mapStrInt, closedMap))
 
         // Compilation-owned value type preserves CompilationImportContext without throwing on ReferenceImageSet.
         let tree = SyntaxTree.Parse(SourceText.From("package P5144MapCtx\nclass SrcVal { }\n"))
@@ -2522,6 +2527,275 @@ delegate Handler(x int32) string
         Assert.True(MetadataAssignability.IsAssignableTo(set, mapSrc, iDictSrc, ctx))
     }
 
+    // -------------------------------------------------------------------------
+    // Review Round-4 Regressions (PR #6473 threads 4891618330..4891618590)
+    // -------------------------------------------------------------------------
+
+    @Fact
+    func Q15_MetadataFunctionPointerIdentity_DistinguishesUnmanagedCallConvModifiers() {
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let callConvCdecl = TypeOf(coreLib, "System.Runtime.CompilerServices.CallConvCdecl")
+        let callConvStdcall = TypeOf(coreLib, "System.Runtime.CompilerServices.CallConvStdcall")
+        let callConvSuppressGc = TypeOf(coreLib, "System.Runtime.CompilerServices.CallConvSuppressGCTransition")
+
+        let header = SignatureHeader(cast[uint8](SignatureCallingConvention.Unmanaged))
+        let cdeclGcRet = MetadataModifiers.Add(
+            set,
+            callConvCdecl,
+            isRequired: false,
+            MetadataModifiers.Add(set, callConvSuppressGc, isRequired: false, TypeSymbol.Void)
+        )
+        let stdcallGcRet = MetadataModifiers.Add(
+            set,
+            callConvStdcall,
+            isRequired: false,
+            MetadataModifiers.Add(set, callConvSuppressGc, isRequired: false, TypeSymbol.Void)
+        )
+        let cdeclOnlyRet = MetadataModifiers.Add(set, callConvCdecl, isRequired: false, TypeSymbol.Void)
+
+        let fpCdeclGc = set.GetFunctionPointer(
+            header,
+            1,
+            cdeclGcRet,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        let fpStdcallGc = set.GetFunctionPointer(
+            header,
+            1,
+            stdcallGcRet,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        let fpCdeclOnly = set.GetFunctionPointer(
+            header,
+            1,
+            cdeclOnlyRet,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)
+        )
+        let fpCdeclGcStr = set.GetFunctionPointer(
+            header,
+            1,
+            cdeclGcRet,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String)
+        )
+        let fpCdeclGcStrNullable = set.GetFunctionPointer(
+            header,
+            1,
+            cdeclGcRet,
+            ImmutableArray.Create[TypeSymbol](NullableTypeSymbol.Get(TypeSymbol.String))
+        )
+
+        // Different CallConv* modifiers must NOT compare equal or identity-assignable!
+        Assert.False(MetadataAssignability.AreStructurallyEqual(set, fpCdeclGc, fpStdcallGc))
+        Assert.False(MetadataAssignability.IsAssignableTo(set, fpCdeclGc, fpStdcallGc))
+        Assert.False(MetadataAssignability.AreStructurallyEqual(set, fpCdeclGc, fpCdeclOnly))
+
+        // Identical CallConv* modifiers differing only in reference nullability compare equal!
+        Assert.True(MetadataAssignability.AreStructurallyEqual(set, fpCdeclGcStr, fpCdeclGcStrNullable))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, fpCdeclGcStr, fpCdeclGcStrNullable))
+    }
+
+    @Fact
+    func Q15_Q13_ConstructedSourceTypes_CompareStructurallyIgnoringReferenceNullabilityWhilePreservingValueNullable() {
+        using let fixture = CSharpFixture(
+            string.Join(
+                "\n",
+                []string{"namespace N5144SrcEq {", "    public class NeedsCross<T, U> where T : U { }", "}"}
+            ),
+            assemblyName: "SrcEq5144"
+        )
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let listDef = TypeOf(coreLib, "System.Collections.Generic.List`1")
+        let needsCross = TypeOf(set.FindModule("SrcEq5144")!!, "N5144SrcEq.NeedsCross`2")
+
+        let source = `package P5144SrcEq
+interface IBox[T] {
+    func Get() T
+}
+class SrcWrap[T] {
+    var Value T
+}
+delegate SrcTransform[T](x T) T
+`
+        let tree = SyntaxTree.Parse(SourceText.From(source))
+        using let compilation = Compilation(resolver, ownsReferences: false, tree)
+        Assert.Empty(compilation.GlobalScope.Diagnostics)
+        let ctx = compilation.GetImportContext()!!
+
+        let iBoxDef = compilation.GlobalScope.Interfaces.Single((i InterfaceSymbol) -> i.Name == "IBox")
+        let wrapDef = compilation.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "SrcWrap")
+        let delDef = compilation.GlobalScope.Delegates.Single((d DelegateTypeSymbol) -> d.Name == "SrcTransform")
+
+        let strNullable = NullableTypeSymbol.Get(TypeSymbol.String)
+        let intNullable = NullableTypeSymbol.Get(TypeSymbol.Int32)
+
+        let iBoxStr = InterfaceSymbol.Construct(iBoxDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let iBoxStrNull = InterfaceSymbol.Construct(iBoxDef, ImmutableArray.Create[TypeSymbol](strNullable))
+        let iBoxInt = InterfaceSymbol.Construct(iBoxDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let iBoxIntNull = InterfaceSymbol.Construct(iBoxDef, ImmutableArray.Create[TypeSymbol](intNullable))
+
+        let wrapStr = StructSymbol.Construct(wrapDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let wrapStrNull = StructSymbol.Construct(wrapDef, ImmutableArray.Create[TypeSymbol](strNullable))
+        let wrapInt = StructSymbol.Construct(wrapDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32))
+        let wrapIntNull = StructSymbol.Construct(wrapDef, ImmutableArray.Create[TypeSymbol](intNullable))
+
+        let delStr = DelegateTypeSymbol.Construct(delDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String))
+        let delStrNull = DelegateTypeSymbol.Construct(delDef, ImmutableArray.Create[TypeSymbol](strNullable))
+
+        // Reference-nullability difference inside constructed source interface/class/delegate is CLR identity!
+        Assert.NotSame(iBoxStr, iBoxStrNull)
+        Assert.True(MetadataAssignability.AreStructurallyEqual(set, iBoxStr, iBoxStrNull, ctx))
+        Assert.True(MetadataAssignability.AreStructurallyEqual(set, wrapStr, wrapStrNull, ctx))
+        Assert.True(MetadataAssignability.AreStructurallyEqual(set, delStr, delStrNull, ctx))
+
+        // Invariant generic containers over IBox[string] and IBox[string?] compare equal & assignable in Q15 & Q13!
+        let listIBoxStr = ctx.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](iBoxStr))
+        let listIBoxStrNull = ctx.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](iBoxStrNull))
+        Assert.True(MetadataAssignability.AreStructurallyEqual(set, listIBoxStr, listIBoxStrNull, ctx))
+        Assert.True(MetadataAssignability.IsAssignableTo(set, listIBoxStr, listIBoxStrNull, ctx))
+        Assert.True(
+            MetadataConstraintChecker.SatisfiesTypeConstraints(
+                set,
+                needsCross,
+                ImmutableArray.Create[TypeSymbol](listIBoxStr, listIBoxStrNull),
+                ctx
+            )
+        )
+
+        // Value-type Nullable<int> distinction is strictly preserved!
+        Assert.False(MetadataAssignability.AreStructurallyEqual(set, iBoxInt, iBoxIntNull, ctx))
+        Assert.False(MetadataAssignability.AreStructurallyEqual(set, wrapInt, wrapIntNull, ctx))
+        let listIBoxInt = ctx.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](iBoxInt))
+        let listIBoxIntNull = ctx.GetConstructed(listDef, ImmutableArray.Create[TypeSymbol](iBoxIntNull))
+        Assert.False(MetadataAssignability.IsAssignableTo(set, listIBoxInt, listIBoxIntNull, ctx))
+    }
+
+    @Fact
+    func Q14_ColdCacheSubstitutionOfAliasShapes_ReconstructsHandleBackedSymbolsWithZeroMakeGenericType() {
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let dictDef = TypeOf(coreLib, "System.Collections.Generic.Dictionary`2")
+        let iEnumDef = TypeOf(coreLib, "System.Collections.Generic.IEnumerable`1")
+        let iAsyncEnumDef = TypeOf(coreLib, "System.Collections.Generic.IAsyncEnumerable`1")
+        let func2Def = TypeOf(coreLib, "System.Func`2")
+        let vt2Def = TypeOf(coreLib, "System.ValueTuple`2")
+
+        let tpK = dictDef.TypeParameters[0]
+        let tpV = dictDef.TypeParameters[1]
+        let intNullable = NullableTypeSymbol.Get(TypeSymbol.Int32)
+        let typeMap = MetadataTypeMap.ForType(
+            dictDef,
+            ImmutableArray.Create[TypeSymbol](TypeSymbol.String, intNullable)
+        )
+
+        // Cold caches: substituting sequence[K], async sequence[K], map[K, V], (K, V), func(K) V, []V must NOT
+        // materialize reflection-backed ClrType symbols via MakeGenericType!
+        SequenceTypeSymbol.ClearCache()
+        AsyncSequenceTypeSymbol.ClearCache()
+        SliceTypeSymbol.ClearCache()
+
+        let subSeq = MetadataTypeSubstitution.Substitute(set, SequenceTypeSymbol.Get(tpK), typeMap)
+        let subAsyncSeq = MetadataTypeSubstitution.Substitute(set, AsyncSequenceTypeSymbol.Get(tpK), typeMap)
+        let subMap = MetadataTypeSubstitution.Substitute(set, MapTypeSymbol.Get(tpK, tpV), typeMap)
+        let subTuple = MetadataTypeSubstitution.Substitute(
+            set,
+            TupleTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](tpK, tpV)),
+            typeMap
+        )
+        let subFunc = MetadataTypeSubstitution.Substitute(
+            set,
+            FunctionTypeSymbol.Get(ImmutableArray.Create[TypeSymbol](tpK), tpV),
+            typeMap
+        )
+        let subSlice = MetadataTypeSubstitution.Substitute(set, SliceTypeSymbol.Get(tpV), typeMap)
+
+        // Every reconstructed symbol is pure handle-backed (ClrType == nil, zero MakeGenericType!).
+        Assert.Null(subSeq.ClrType)
+        Assert.Null(subAsyncSeq.ClrType)
+        Assert.Null(subMap.ClrType)
+        Assert.Null(subTuple.ClrType)
+        Assert.Null(subFunc.ClrType)
+        Assert.Null(subSlice.ClrType)
+
+        Assert.Same(set.GetConstructed(iEnumDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String)), subSeq)
+        Assert.Same(
+            set.GetConstructed(iAsyncEnumDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String)),
+            subAsyncSeq
+        )
+        Assert.Same(
+            set.GetConstructed(dictDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.String, intNullable)),
+            subMap
+        )
+        Assert.Same(
+            set.GetConstructed(vt2Def, ImmutableArray.Create[TypeSymbol](TypeSymbol.String, intNullable)),
+            subTuple
+        )
+        Assert.Same(
+            set.GetConstructed(func2Def, ImmutableArray.Create[TypeSymbol](TypeSymbol.String, intNullable)),
+            subFunc
+        )
+        Assert.Same(set.GetArray(intNullable), subSlice)
+    }
+
+    @Fact
+    func Q14_DeepJaggedArray4000Levels_RebuildsInLinearTimeWithIterativeOwnershipChecks() {
+        using let resolver = HandleResolver([]string{typeof(ReferenceResolver).Assembly.Location})
+        let set = resolver.ImageSet!!
+        let coreLib = set.FindModule("System.Private.CoreLib")!!
+        let listDef = TypeOf(coreLib, "System.Collections.Generic.List`1")
+        let typeParam = listDef.TypeParameters[0]
+
+        let tree = SyntaxTree.Parse(SourceText.From("package P5144Deep\nclass DeepSrc { }\n"))
+        using let compilation = Compilation(resolver, ownsReferences: false, tree)
+        Assert.Empty(compilation.GlobalScope.Diagnostics)
+        let ctx = compilation.GetImportContext()!!
+        let deepSrc = compilation.GlobalScope.Structs.Single((s StructSymbol) -> s.Name == "DeepSrc")
+
+        let depth = 4000
+        var openJagged TypeSymbol = typeParam
+        for var i = 0; i < depth; i++ {
+            openJagged = set.GetArray(openJagged)
+        }
+
+        let sw = System.Diagnostics.Stopwatch.StartNew()
+        let closedShared = MetadataTypeSubstitution.Substitute(
+            set,
+            openJagged,
+            MetadataTypeMap.ForType(listDef, ImmutableArray.Create[TypeSymbol](TypeSymbol.Int32)),
+            ctx
+        )
+        let closedSource = MetadataTypeSubstitution.Substitute(
+            set,
+            openJagged,
+            MetadataTypeMap.ForType(listDef, ImmutableArray.Create[TypeSymbol](deepSrc)),
+            ctx
+        )
+        sw.Stop()
+
+        // O(n) iterative ownership checks finish 4000-level shared + source rebuilds well under 500ms
+        // (quadratic recursive ownership checks take seconds and O(n) call-stack depth).
+        Assert.True(
+            sw.ElapsedMilliseconds < 500,
+            "Deep 4000-level rebuild took ${sw.ElapsedMilliseconds} ms (expected O(n) < 500 ms)"
+        )
+        Assert.True(set.IsConsumerIndependent(closedShared))
+        Assert.False(set.IsConsumerIndependent(closedSource))
+
+        // Verify the innermost leaf at depth 4000 was substituted completely in both cases.
+        var leafShared = closedShared
+        var leafSource = closedSource
+        for var i = 0; i < depth; i++ {
+            leafShared = (cast[MetadataArrayTypeSymbol](leafShared)).ElementType
+            leafSource = (cast[MetadataArrayTypeSymbol](leafSource)).ElementType
+        }
+        Assert.Same(TypeSymbol.Int32, leafShared)
+        Assert.Same(deepSrc, leafSource)
+    }
+
     @Fact
     func HandleBackedTypeOperationFiles_NeverCallReflectionMakeGenericOrIsAssignableFrom() {
         let files = []string{
@@ -2529,14 +2803,28 @@ delegate Handler(x int32) string
             "src/Core/CodeAnalysis/Symbols/MetadataAssignability.gs",
             "src/Core/CodeAnalysis/Symbols/MetadataConstraintChecker.gs"
         }
-        let forbidden = []string{".MakeGenericType(", ".MakeGenericMethod(", ".IsAssignableFrom("}
+        let forbidden = []string{
+            `\.MakeGenericType\(`,
+            `\.MakeGenericMethod\(`,
+            `\.IsAssignableFrom\(`,
+            `\bSequenceTypeSymbol\.Get\(`,
+            `\bAsyncSequenceTypeSymbol\.Get\(`,
+            `\bMapTypeSymbol\.Get\(`,
+            `\bChannelTypeSymbol\.Get\(`,
+            `\bTupleTypeSymbol\.Get\(`,
+            `\bSliceTypeSymbol\.Get\(`,
+            `\bArrayTypeSymbol\.Get\(`
+        }
         Assert.NotEmpty(files)
         for rel in files {
             let full = Path.Combine(TestSource.Root, rel)
             Assert.True(File.Exists(full), "Expected file to exist: ${full}")
             let text = File.ReadAllText(full)
-            for token in forbidden {
-                Assert.DoesNotContain(token, text)
+            for pattern in forbidden {
+                Assert.False(
+                    System.Text.RegularExpressions.Regex.IsMatch(text, pattern),
+                    "Forbidden reflection pattern '${pattern}' found in ${rel}"
+                )
             }
         }
     }

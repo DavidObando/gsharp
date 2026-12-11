@@ -4,6 +4,7 @@
 
 package GSharp.Core.CodeAnalysis.Symbols
 
+import GSharp.Core.CodeAnalysis.Binding
 import System
 import System.Collections.Generic
 import System.Collections.Immutable
@@ -267,8 +268,20 @@ internal shared class MetadataAssignability {
         if a is MetadataFunctionPointerTypeSymbol fpA && b is MetadataFunctionPointerTypeSymbol fpB {
             if fpA.Header.RawValue != fpB.Header.RawValue ||
                 fpA.RequiredParameterCount != fpB.RequiredParameterCount ||
-                fpA.ParameterTypes.Length != fpB.ParameterTypes.Length ||
-                !AreStructurallyEqual(set, fpA.ReturnType, fpB.ReturnType, context) {
+                fpA.ParameterTypes.Length != fpB.ParameterTypes.Length {
+                return false
+            }
+            let convsA = fpA.UnmanagedConventions
+            let convsB = fpB.UnmanagedConventions
+            if convsA.Length != convsB.Length {
+                return false
+            }
+            for var i = 0; i < convsA.Length; i++ {
+                if !AreStructurallyEqual(set, convsA[i], convsB[i], context) {
+                    return false
+                }
+            }
+            if !AreStructurallyEqual(set, fpA.ReturnType, fpB.ReturnType, context) {
                 return false
             }
             for var i = 0; i < fpA.ParameterTypes.Length; i++ {
@@ -307,6 +320,48 @@ internal shared class MetadataAssignability {
         if a is ConstructedMetadataTypeSymbol conL && b is TupleTypeSymbol tupR {
             return TupleMatchesConstructedValueTuple(set, tupR, conL, context)
         }
+        // Constructed source types (class/struct, enum, interface, delegate): compare definition identity and
+        // effective enclosing/own arguments recursively, ignoring reference nullability while preserving Nullable<V>.
+        if a is StructSymbol structA && b is StructSymbol structB {
+            return AreSameConstructedSourceType(
+                set,
+                structA.Definition ?? structA,
+                Conversion.GetEffectiveStructTypeArguments(structA),
+                structB.Definition ?? structB,
+                Conversion.GetEffectiveStructTypeArguments(structB),
+                context
+            )
+        }
+        if a is EnumSymbol enumA && b is EnumSymbol enumB {
+            return AreSameConstructedSourceType(
+                set,
+                enumA.Definition ?? enumA,
+                enumA.EnclosingTypeArguments,
+                enumB.Definition ?? enumB,
+                enumB.EnclosingTypeArguments,
+                context
+            )
+        }
+        if a is InterfaceSymbol ifaceA && b is InterfaceSymbol ifaceB {
+            return AreSameConstructedSourceType(
+                set,
+                ifaceA.Definition ?? ifaceA,
+                Conversion.GetEffectiveInterfaceTypeArguments(ifaceA),
+                ifaceB.Definition ?? ifaceB,
+                Conversion.GetEffectiveInterfaceTypeArguments(ifaceB),
+                context
+            )
+        }
+        if a is DelegateTypeSymbol delA && b is DelegateTypeSymbol delB {
+            return AreSameConstructedSourceType(
+                set,
+                delA.Definition ?? delA,
+                delA.TypeArguments,
+                delB.Definition ?? delB,
+                delB.TypeArguments,
+                context
+            )
+        }
         // Project CLR-backed G# alias symbols (MapTypeSymbol, SequenceTypeSymbol, AsyncSequenceTypeSymbol,
         // ChannelTypeSymbol, FunctionTypeSymbol) to their canonical metadata constructions for structural identity.
         let projA = if MetadataTypeSubstitution.TryProjectToMetadataShape(set, a, out var pa, context) && pa != nil {
@@ -323,6 +378,38 @@ internal shared class MetadataAssignability {
             return AreStructurallyEqual(set, projA ?? a, projB ?? b, context)
         }
         return false
+    }
+
+    private func AreSameConstructedSourceType(
+        set ReferenceImageSet,
+        defA TypeSymbol,
+        argsA ImmutableArray[TypeSymbol],
+        defB TypeSymbol,
+        argsB ImmutableArray[TypeSymbol],
+        context CompilationImportContext?
+    ) bool {
+        if !object.ReferenceEquals(defA, defB) {
+            return false
+        }
+        let lenA = if argsA.IsDefault {
+            0
+        } else {
+            argsA.Length
+        }
+        let lenB = if argsB.IsDefault {
+            0
+        } else {
+            argsB.Length
+        }
+        if lenA != lenB {
+            return false
+        }
+        for var i = 0; i < lenA; i++ {
+            if !AreStructurallyEqual(set, argsA[i], argsB[i], context) {
+                return false
+            }
+        }
+        return true
     }
 
     private func SourceAndMetadataFunctionPointersEqual(
