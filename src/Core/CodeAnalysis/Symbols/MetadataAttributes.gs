@@ -298,6 +298,9 @@ internal shared class MetadataAttributes {
                 return true
             }
             case ConstantTypeCode.NullReference {
+                if blob.Length != 4 || blob.ReadUInt32() != 0 {
+                    return false
+                }
                 value = nil
                 return true
             }
@@ -324,14 +327,14 @@ internal shared class MetadataAttributes {
         let hasDecimalConstant = TryReadDecimalConstant(reader, handle, out var decimalValue)
         if (attributes & ParameterAttributes.HasDefault) != 0 {
             let constantHandle = reader.GetParameter(handle).GetDefaultValue()
-            if TryReadConstant(reader, constantHandle, out var constantValue) {
-                let isNull = constantValue == nil && !hasDecimalConstant
-                return MetadataParameterDefault(true, true, constantValue, isNull)
+            if constantHandle.IsNil {
+                throw BadImageFormatException("Parameter has HasDefault without a Constant row.")
             }
-            if hasDecimalConstant {
-                return MetadataParameterDefault(true, true, decimalValue, false)
+            if !TryReadConstant(reader, constantHandle, out var constantValue) {
+                throw BadImageFormatException("Parameter Constant row has a malformed or unsupported payload.")
             }
-            return MetadataParameterDefault(true, true, DBNull.Value, true)
+            let isNull = constantValue == nil && !hasDecimalConstant
+            return MetadataParameterDefault(true, true, constantValue, isNull)
         }
         if hasDecimalConstant {
             return MetadataParameterDefault(true, true, decimalValue, false)

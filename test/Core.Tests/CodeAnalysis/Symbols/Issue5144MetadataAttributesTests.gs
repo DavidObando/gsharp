@@ -155,7 +155,147 @@ open class Issue5144MetadataAttributesTests {
         Assert.False(parameters[3].HasSimpleDefaultValue)
         Assert.False(parameters[3].IsNullDefault)
 
-        Assert.Empty(MetadataModelComparison.CompareFixture(resolver, set))
+        // Reflection resolves `DefaultParameterValueAttribute` from `System.Runtime.InteropServices` without skipping.
+        let reflectedType = resolver.FindTypeForComparison("DpvAttr5144D", "N5144D.Host")!!
+        let reflectedParams = reflectedType.GetMethod("Call")!!.GetParameters()
+        Assert.Equal(4, reflectedParams.Length)
+        for p in reflectedParams {
+            let dpv = p.GetCustomAttributesData().FirstOrDefault(
+                (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
+                "System.Runtime.InteropServices.DefaultParameterValueAttribute"
+            )
+            Assert.NotNull(dpv)
+            Assert.Equal(1, dpv!!.ConstructorArguments.Count)
+            // MLC does not recognize attribute-only `DefaultParameterValueAttribute` defaults without `HasDefault`.
+            Assert.False(p.HasDefaultValue)
+            Assert.True(object.ReferenceEquals(p.RawDefaultValue, Missing.Value))
+        }
+        Assert.Equal(
+            77,
+            reflectedParams[0]
+                .GetCustomAttributesData()
+                .First(
+                (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
+                "System.Runtime.InteropServices.DefaultParameterValueAttribute"
+            )
+                .ConstructorArguments[0]
+                .Value
+        )
+        Assert.Null(
+            reflectedParams[1]
+                .GetCustomAttributesData()
+                .First(
+                (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
+                "System.Runtime.InteropServices.DefaultParameterValueAttribute"
+            )
+                .ConstructorArguments[0]
+                .Value
+        )
+        Assert.Null(
+            reflectedParams[2]
+                .GetCustomAttributesData()
+                .First(
+                (ad CustomAttributeData) -> ad.AttributeType?.FullName ==
+                "System.Runtime.InteropServices.DefaultParameterValueAttribute"
+            )
+                .ConstructorArguments[0]
+                .Value
+        )
+
+        // Because MLC ignores attribute-only `DefaultParameterValue` defaults, comparison reports exactly the 4
+        // `Q9.parameter` default differences and the 1 `Q6.member` nullability lift difference on `Call`.
+        let disagreements = MetadataModelComparison.CompareFixture(resolver, set)
+        Assert.Equal(5, disagreements.Count)
+        Assert.Equal(1, disagreements.Count((d ModelDisagreement) -> d.Question == "Q6.member"))
+        Assert.Equal(4, disagreements.Count((d ModelDisagreement) -> d.Question == "Q9.parameter"))
+    }
+
+    @Fact
+    func MalformedConstants_AreRejected_AndNeverInventNullDefaults() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "csharp-fixtures", Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+
+        // Positive control: valid 4-byte zero `NullReference` constant succeeds.
+        let validFile = Path.Combine(dir, "ConstValid5144.dll")
+        File.WriteAllBytes(validFile, BuildConstantAssembly("ConstValid5144", ConstantMutation.None))
+        using let validResolver = HandleResolver([]string{validFile})
+        let validType = TypeOf(validResolver.ImageSet!!.FindModule("ConstValid5144")!!, "N5144C.Host")
+        let validParam = MethodOf(validType, "TakeNull").Signature.Parameters[0]
+        Assert.True(validParam.HasDefaultValue)
+        Assert.Null(validParam.RawDefaultValue)
+        Assert.True(validParam.IsNullDefault)
+        Assert.True(FieldOf(validType, "NullField").TryGetRawConstantValue(out var validFieldVal))
+        Assert.Null(validFieldVal)
+
+        // Missing Constant row on a `HasDefault` parameter must throw instead of inventing `IsNullDefault = true`.
+        let missingFile = Path.Combine(dir, "ConstMissing5144.dll")
+        File.WriteAllBytes(missingFile, BuildConstantAssembly("ConstMissing5144", ConstantMutation.MissingRow))
+        using let missingResolver = HandleResolver([]string{missingFile})
+        let missingType = TypeOf(missingResolver.ImageSet!!.FindModule("ConstMissing5144")!!, "N5144C.Host")
+        let missingMethod = MethodOf(missingType, "TakeNull")
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = missingMethod.Signature.Parameters[0].DefaultInfo
+            }
+        )
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = missingMethod.NullableSignature
+            }
+        )
+
+        // Empty `NullReference` payload must fail `TryReadConstant` and throw on `HasDefault` parameter.
+        let emptyFile = Path.Combine(dir, "ConstEmptyNull5144.dll")
+        File.WriteAllBytes(emptyFile, BuildConstantAssembly("ConstEmptyNull5144", ConstantMutation.EmptyNullRef))
+        using let emptyResolver = HandleResolver([]string{emptyFile})
+        let emptyType = TypeOf(emptyResolver.ImageSet!!.FindModule("ConstEmptyNull5144")!!, "N5144C.Host")
+        let emptyMethod = MethodOf(emptyType, "TakeNull")
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = emptyMethod.Signature.Parameters[0].DefaultInfo
+            }
+        )
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = emptyMethod.NullableSignature
+            }
+        )
+        Assert.False(FieldOf(emptyType, "NullField").TryGetRawConstantValue(out _))
+
+        // Nonzero 4-byte `NullReference` payload must fail `TryReadConstant` and throw on `HasDefault` parameter.
+        let nonZeroFile = Path.Combine(dir, "ConstNonZeroNull5144.dll")
+        File.WriteAllBytes(nonZeroFile, BuildConstantAssembly("ConstNonZeroNull5144", ConstantMutation.NonZeroNullRef))
+        using let nonZeroResolver = HandleResolver([]string{nonZeroFile})
+        let nonZeroType = TypeOf(nonZeroResolver.ImageSet!!.FindModule("ConstNonZeroNull5144")!!, "N5144C.Host")
+        let nonZeroMethod = MethodOf(nonZeroType, "TakeNull")
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = nonZeroMethod.Signature.Parameters[0].DefaultInfo
+            }
+        )
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = nonZeroMethod.NullableSignature
+            }
+        )
+        Assert.False(FieldOf(nonZeroType, "NullField").TryGetRawConstantValue(out _))
+
+        // Truncated `Int32` payload (< 4 bytes) must throw on `HasDefault` parameter.
+        let truncFile = Path.Combine(dir, "ConstTruncInt5144.dll")
+        File.WriteAllBytes(truncFile, BuildConstantAssembly("ConstTruncInt5144", ConstantMutation.TruncatedInt32))
+        using let truncResolver = HandleResolver([]string{truncFile})
+        let truncType = TypeOf(truncResolver.ImageSet!!.FindModule("ConstTruncInt5144")!!, "N5144C.Host")
+        let truncMethod = MethodOf(truncType, "TakeInt")
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = truncMethod.Signature.Parameters[0].DefaultInfo
+            }
+        )
+        Assert.Throws[BadImageFormatException](
+            () -> {
+                let _ = truncMethod.NullableSignature
+            }
+        )
     }
 
     @Fact
@@ -417,6 +557,14 @@ open class Issue5144MetadataAttributesTests {
         )
     }
 
+    private enum ConstantMutation {
+        None,
+        MissingRow,
+        EmptyNullRef,
+        NonZeroNullRef,
+        TruncatedInt32
+    }
+
     shared {
         private func HandleResolver(paths[]string) ReferenceResolver {
             using let override_ = MetadataModel.Override(MetadataModelMode.Handles)
@@ -536,13 +684,22 @@ open class Issue5144MetadataAttributesTests {
                 cast[AssemblyFlags](0),
                 default(BlobHandle)
             )
+            let interopName = typeof(DefaultParameterValueAttribute).Assembly.GetName()
+            let interopRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString(interopName.Name!!),
+                interopName.Version ?? Version(10, 0, 0, 0),
+                default(StringHandle),
+                metadata.GetOrAddBlob(interopName.GetPublicKeyToken() ?? Array.Empty[uint8]()),
+                cast[AssemblyFlags](0),
+                default(BlobHandle)
+            )
             let objectRef = metadata.AddTypeReference(
                 coreRef,
                 metadata.GetOrAddString("System"),
                 metadata.GetOrAddString("Object")
             )
             let dpvRef = metadata.AddTypeReference(
-                coreRef,
+                interopRef,
                 metadata.GetOrAddString("System.Runtime.InteropServices"),
                 metadata.GetOrAddString("DefaultParameterValueAttribute")
             )
@@ -605,6 +762,156 @@ open class Issue5144MetadataAttributesTests {
             let blob = BlobBuilder()
             pe.Serialize(blob)
             return blob.ToArray()
+        }
+
+        // Builds a minimal PE image with `HasDefault` parameter and field constants, optionally patching a Constant
+        // `#Blob` entry in-place to test malformed payloads deterministically.
+        private func BuildConstantAssembly(assemblyName string, mutation ConstantMutation)[]uint8 {
+            let metadata = MetadataBuilder()
+            metadata.AddModule(
+                0,
+                metadata.GetOrAddString(assemblyName + ".dll"),
+                metadata.GetOrAddGuid(Guid.NewGuid()),
+                default(GuidHandle),
+                default(GuidHandle)
+            )
+            metadata.AddAssembly(
+                metadata.GetOrAddString(assemblyName),
+                Version(1, 0, 0, 0),
+                default(StringHandle),
+                default(BlobHandle),
+                cast[AssemblyFlags](0),
+                AssemblyHashAlgorithm.None
+            )
+            let coreRef = metadata.AddAssemblyReference(
+                metadata.GetOrAddString("System.Runtime"),
+                Version(10, 0, 0, 0),
+                default(StringHandle),
+                metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+                cast[AssemblyFlags](0),
+                default(BlobHandle)
+            )
+            let objectRef = metadata.AddTypeReference(
+                coreRef,
+                metadata.GetOrAddString("System"),
+                metadata.GetOrAddString("Object")
+            )
+            metadata.AddTypeDefinition(
+                cast[TypeAttributes](0),
+                default(StringHandle),
+                metadata.GetOrAddString("<Module>"),
+                default(EntityHandle),
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            metadata.AddTypeDefinition(
+                TypeAttributes.Public | TypeAttributes.Class,
+                metadata.GetOrAddString("N5144C"),
+                metadata.GetOrAddString("Host"),
+                objectRef,
+                MetadataTokens.FieldDefinitionHandle(1),
+                MetadataTokens.MethodDefinitionHandle(1)
+            )
+            let nullField = metadata.AddFieldDefinition(
+                FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault,
+                metadata.GetOrAddString("NullField"),
+                metadata.GetOrAddBlob([]uint8{0x06, 0x0E})
+            )
+            let pNull = metadata.AddParameter(
+                ParameterAttributes.Optional | ParameterAttributes.HasDefault,
+                metadata.GetOrAddString("text"),
+                1
+            )
+            let pInt = metadata.AddParameter(
+                ParameterAttributes.Optional | ParameterAttributes.HasDefault,
+                metadata.GetOrAddString("count"),
+                1
+            )
+            // static void TakeNull(string)
+            metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("TakeNull"),
+                metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x01, 0x0E}),
+                -1,
+                pNull
+            )
+            // static void TakeInt(int)
+            metadata.AddMethodDefinition(
+                MethodAttributes.Public | MethodAttributes.Static,
+                MethodImplAttributes.IL,
+                metadata.GetOrAddString("TakeInt"),
+                metadata.GetOrAddBlob([]uint8{0x00, 0x01, 0x01, 0x08}),
+                -1,
+                pInt
+            )
+            var nullParamConstant = default(ConstantHandle)
+            var nullFieldConstant = default(ConstantHandle)
+            if mutation != ConstantMutation.MissingRow {
+                nullFieldConstant = metadata.AddConstant(nullField, nil)
+                nullParamConstant = metadata.AddConstant(pNull, nil)
+            }
+            let intParamConstant = metadata.AddConstant(pInt, 42)
+
+            let pe = ManagedPEBuilder(
+                PEHeaderBuilder.CreateLibraryHeader(),
+                MetadataRootBuilder(metadata),
+                BlobBuilder()
+            )
+            let blob = BlobBuilder()
+            pe.Serialize(blob)
+            let bytes = blob.ToArray()
+            if mutation == ConstantMutation.None || mutation == ConstantMutation.MissingRow {
+                return bytes
+            }
+
+            using let stream = MemoryStream(bytes)
+            using let peReader = PEReader(stream)
+            let reader = peReader.GetMetadataReader()
+            let metadataStart = peReader.PEHeaders.MetadataStartOffset
+            let blobStreamStart = metadataStart + FindMetadataStreamOffset(bytes, metadataStart, "#Blob")
+            if mutation == ConstantMutation.EmptyNullRef {
+                let offset = blobStreamStart + MetadataTokens.GetHeapOffset(reader.GetConstant(nullParamConstant).Value)
+                bytes[offset] = uint8(0)
+                let fieldOffset = blobStreamStart + MetadataTokens.GetHeapOffset(
+                    reader.GetConstant(nullFieldConstant).Value
+                )
+                bytes[fieldOffset] = uint8(0)
+            } else if mutation == ConstantMutation.NonZeroNullRef {
+                let offset = blobStreamStart + MetadataTokens.GetHeapOffset(reader.GetConstant(nullParamConstant).Value)
+                bytes[offset + 1] = uint8(1)
+                let fieldOffset = blobStreamStart + MetadataTokens.GetHeapOffset(
+                    reader.GetConstant(nullFieldConstant).Value
+                )
+                bytes[fieldOffset + 1] = uint8(1)
+            } else if mutation == ConstantMutation.TruncatedInt32 {
+                let offset = blobStreamStart + MetadataTokens.GetHeapOffset(reader.GetConstant(intParamConstant).Value)
+                bytes[offset] = uint8(2)
+            }
+            return bytes
+        }
+
+        // Locates a named metadata stream's relative offset from the `BSJB` metadata root header (ECMA-335 II.24.2.1).
+        private func FindMetadataStreamOffset(peBytes[]uint8, metadataStart int32, targetName string) int32 {
+            let versionLength = BitConverter.ToInt32(peBytes, metadataStart + 12)
+            var cursor = metadataStart + 16 + versionLength + 2
+            let streamCount = int32(BitConverter.ToUInt16(peBytes, cursor))
+            cursor += 2
+            for var i = 0; i < streamCount; i++ {
+                let offset = BitConverter.ToInt32(peBytes, cursor)
+                cursor += 8
+                let nameStart = cursor
+                while peBytes[cursor] != 0 {
+                    cursor++
+                }
+                let name = System.Text.Encoding.ASCII.GetString(peBytes, nameStart, cursor - nameStart)
+                // Stream names are null-terminated and padded to a 4-byte boundary.
+                cursor = ((cursor + 1 - metadataStart + 3) & ~3) + metadataStart
+                if name == targetName {
+                    return offset
+                }
+            }
+            throw InvalidOperationException("Metadata stream not found: " + targetName)
         }
     }
 }
