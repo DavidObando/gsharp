@@ -5,7 +5,9 @@
 package GSharp.Core.CodeAnalysis.CodeFixes.BuiltIn
 
 import GSharp.Core.CodeAnalysis
+import GSharp.Core.CodeAnalysis.Binding
 import GSharp.Core.CodeAnalysis.CodeFixes
+import GSharp.Core.CodeAnalysis.Documentation
 import GSharp.Core.CodeAnalysis.Symbols
 import GSharp.Core.CodeAnalysis.Syntax
 import GSharp.Core.CodeAnalysis.Text
@@ -238,10 +240,9 @@ internal class NullableValueCodeFixProvider : GSharpCodeFixProvider {
                 return false
             }
         }
-        if string.IsNullOrEmpty(sourceType) || string.IsNullOrEmpty(targetType) || !sourceType.EndsWith(
-            "?",
-            StringComparison.Ordinal
-        ) {
+        if string.IsNullOrEmpty(sourceType) || string.IsNullOrEmpty(targetType) ||
+            sourceType[0] == '[' ||
+            !sourceType.EndsWith("?", StringComparison.Ordinal) {
             return false
         }
         return string.Equals(sourceType.Substring(0, sourceType.Length - 1), targetType, StringComparison.Ordinal)
@@ -336,5 +337,340 @@ internal shared class NullabilitySyntax {
             return false
         }
         return tree.Text[span.End - 1] == '?'
+    }
+}
+
+/// GS0154 on an invariant array or list-like parameter widened in element nullability (#6479):
+/// changes a read-only source parameter from `[]T?` / `[N]T?` / `List[T?]` / `IList[T?]` /
+/// `ICollection[T?]` to `IReadOnlyList[T?]` (or `IReadOnlyCollection[T?]`), rewriting
+/// `param.Length` to `param.Count` on array parameters.
+/// @remarks Changing a declaration's parameter type alters its signature, so the fix is
+/// (cref:Applicability.MaybeIncorrect).
+internal class ParameterNullabilityInvarianceCodeFixProvider : GSharpCodeFixProvider {
+    override prop FixableDiagnosticIds ImmutableArray[string] -> ImmutableArray.Create("GS0154")
+
+    override prop Id string -> "GSharp.CodeFixes.ParameterNullabilityInvariance"
+
+    override func RegisterCodeFixes(context CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !diagnostic.Properties.TryGetValue(DiagnosticPropertyKeys.ParameterName, out var parameterName) ||
+            string.IsNullOrEmpty(parameterName) {
+            return
+        }
+        let span = diagnostic.Location.Span
+        if span.Length == 0 || span.End > context.Tree.Text.Length {
+            return
+        }
+        let argNode SyntaxNode? = FixSyntax.NodeWithSpan(context.Tree, span)
+        if argNode == nil {
+            return
+        }
+        let call = FindEnclosingCall(argNode)
+        if call == nil {
+            return
+        }
+        let function = ResolveTargetFunction(context, call, diagnostic)
+        if function == nil {
+            return
+        }
+        let declaration = function.Declaration
+        let body = declaration?.Body
+        if declaration == nil ||
+            body == nil ||
+            declaration.IsOverride ||
+            declaration.IsOpen ||
+            declaration.IsPartial ||
+            declaration.HasExplicitInterfaceClause ||
+            declaration.IsConversionOperator ||
+            IsInsideInterface(declaration) {
+            return
+        }
+        let declTree = declaration.SyntaxTree
+        if !context.Compilation.SyntaxTrees.Contains(declTree) {
+            return
+        }
+        var paramSymbol ParameterSymbol? = nil
+        for candidate in function.Parameters {
+            if candidate.Name == parameterName {
+                paramSymbol = candidate
+                break
+            }
+        }
+        if paramSymbol == nil {
+            return
+        }
+        var paramSyntax ParameterSyntax? = nil
+        for candidate in declaration.Parameters {
+            if candidate.Identifier?.Text == parameterName {
+                paramSyntax = candidate
+                break
+            }
+        }
+        if paramSyntax == nil || paramSyntax.Type == nil || paramSyntax.HasRefKindModifier || paramSyntax.IsVariadic {
+            return
+        }
+        let argType = context.SemanticModel.GetTypeInfo(argNode, context.CancellationToken).Type
+        if argType == nil || !NullabilityInvarianceDiagnostics.TryClassify(argType, paramSymbol.Type, out var info) {
+            return
+        }
+        if info.Direction != NullabilityInvarianceDirection.Widening ||
+            info.ReadOnlyViewTypeName == nil ||
+            info.ReadOnlyViewElementDisplay == nil {
+            return
+        }
+        let declModel = context.Compilation.GetSemanticModel(declTree)
+        let lengthTokens = List[SyntaxToken]()
+        if !IsParameterReadOnlyInBody(body, declModel, paramSymbol, info, lengthTokens, context.CancellationToken) {
+            return
+        }
+
+        let viewName = info.ReadOnlyViewTypeName!!
+        let elemDisplay = info.ReadOnlyViewElementDisplay!!
+        let outerSuffix = if info.ReadOnlyViewIsOuterNullable {
+            "?"
+        } else {
+            ""
+        }
+        let shortView = "$viewName[$elemDisplay]$outerSuffix"
+        let fullView = if HasSystemCollectionsGenericImport(declTree) {
+            shortView
+        } else {
+            "System.Collections.Generic.$shortView"
+        }
+        let typeToReplace = paramSyntax.Type!!
+        let tokensToRename = lengthTokens.ToImmutableArray()
+        let title = "Change parameter '$parameterName' to '$shortView'"
+
+        if object.ReferenceEquals(declTree, context.Tree) {
+            context.RegisterFix(
+                title,
+                "GS0154.ParameterReadOnlyView",
+                Applicability.MaybeIncorrect,
+                (editor SyntaxEditor) -> {
+                    editor.ReplaceNode(typeToReplace, fullView)
+                    for token in tokensToRename {
+                        editor.ReplaceToken(token, "Count")
+                    }
+                }
+            )
+        } else {
+            context.RegisterMultiDocumentFix(
+                title,
+                "GS0154.ParameterReadOnlyView",
+                Applicability.MaybeIncorrect,
+                (multiEditor MultiDocumentEditor) -> {
+                    let editor = multiEditor.EditorFor(declTree)
+                    editor.ReplaceNode(typeToReplace, fullView)
+                    for token in tokensToRename {
+                        editor.ReplaceToken(token, "Count")
+                    }
+                }
+            )
+        }
+    }
+
+    private func FindEnclosingCall(node SyntaxNode) CallExpressionSyntax? {
+        var current SyntaxNode? = node.Parent
+        while current != nil {
+            if current is CallExpressionSyntax call {
+                return call
+            }
+            current = current.Parent
+        }
+        return nil
+    }
+
+    private func ResolveTargetFunction(
+        context CodeFixContext,
+        call CallExpressionSyntax,
+        diagnostic Diagnostic
+    ) FunctionSymbol? {
+        let model = context.SemanticModel
+        let info = model.GetSymbolInfo(call, context.CancellationToken)
+        if info.Symbol is FunctionSymbol direct {
+            return direct.OriginalDefinition ?? direct
+        }
+        let idInfo = model.GetSymbolInfo(call.Identifier, context.CancellationToken)
+        if idInfo.Symbol is FunctionSymbol idDirect {
+            return idDirect.OriginalDefinition ?? idDirect
+        }
+        if diagnostic.Properties.TryGetValue(DiagnosticPropertyKeys.CalleeSymbolId, out var calleeId) &&
+            !string.IsNullOrEmpty(calleeId) {
+            for fn in context.Compilation.BoundProgram.Functions.Keys {
+                let canonical = fn.OriginalDefinition ?? fn
+                if SymbolDocumentationIdProvider.GetDocumentationId(function: canonical) == calleeId {
+                    return canonical
+                }
+            }
+        }
+        return nil
+    }
+
+    private func IsInsideInterface(declaration FunctionDeclarationSyntax) bool {
+        var current SyntaxNode? = declaration.Parent
+        while current != nil {
+            if current is InterfaceDeclarationSyntax {
+                return true
+            }
+            current = current.Parent
+        }
+        return false
+    }
+
+    private func IsParameterReadOnlyInBody(
+        body BlockStatementSyntax,
+        model SemanticModel,
+        parameter ParameterSymbol,
+        info NullabilityInvarianceInfo,
+        lengthTokens List[SyntaxToken],
+        ct System.Threading.CancellationToken
+    ) bool {
+        // Reject any direct identifier-token write target (`items = ...`, `items[i] = ...`, `items.F = ...`).
+        for node in body.DescendantNodesAndSelf() {
+            switch node {
+                case assign is AssignmentExpressionSyntax when assign.IdentifierToken.Text == parameter.Name {
+                    let sym = model.GetSymbolInfo(assign, ct).Symbol
+                    if sym == nil || object.ReferenceEquals(sym, parameter) {
+                        return false
+                    }
+                }
+                case indexAssign is IndexAssignmentExpressionSyntax when indexAssign.TargetIdentifier.Text ==
+                parameter.Name {
+                    let sym = model.GetSymbolInfo(indexAssign, ct).Symbol
+                    if sym == nil || object.ReferenceEquals(sym, parameter) {
+                        return false
+                    }
+                }
+                case fieldAssign is FieldAssignmentExpressionSyntax when fieldAssign.Receiver.Text == parameter.Name {
+                    let sym = model.GetSymbolInfo(fieldAssign, ct).Symbol
+                    if sym == nil || object.ReferenceEquals(sym, parameter) {
+                        return false
+                    }
+                }
+            }
+        }
+        let allowIndexing = info.ReadOnlyViewTypeName == "IReadOnlyList"
+        let allowCount = info.ReadOnlyViewTypeName == "IReadOnlyList" ||
+            info.ReadOnlyViewTypeName == "IReadOnlyCollection"
+        for nameNode in body.DescendantNodesAndSelf().OfType[NameExpressionSyntax]() {
+            if nameNode.IdentifierToken.Text != parameter.Name {
+                continue
+            }
+            // Skip right-hand member identifiers (`other.items`).
+            if nameNode.Parent is AccessorExpressionSyntax memberAccessor && object.ReferenceEquals(
+                memberAccessor.RightPart,
+                nameNode
+            ) {
+                continue
+            }
+            let symbol = model.GetSymbolInfo(nameNode, ct).Symbol
+            if !object.ReferenceEquals(symbol, parameter) {
+                continue
+            }
+            if !IsSupportedReadOnlyUsage(nameNode, info.IsArray, allowIndexing, allowCount, lengthTokens) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func IsSupportedReadOnlyUsage(
+        nameNode NameExpressionSyntax,
+        isArray bool,
+        allowIndexing bool,
+        allowCount bool,
+        lengthTokens List[SyntaxToken]
+    ) bool {
+        var current SyntaxNode = nameNode
+        while current.Parent is ParenthesizedExpressionSyntax paren {
+            current = paren
+        }
+        let parent = current.Parent
+        if parent is AccessorExpressionSyntax accessor && object.ReferenceEquals(accessor.LeftPart, current) {
+            if accessor.RightPart is NameExpressionSyntax memberName {
+                let memberText = memberName.IdentifierToken.Text
+                if allowCount && memberText == "Count" && !IsWriteTarget(accessor) {
+                    return true
+                }
+                if isArray && allowIndexing && memberText == "Length" && !IsWriteTarget(accessor) {
+                    lengthTokens.Add(memberName.IdentifierToken)
+                    return true
+                }
+            }
+            return false
+        }
+        if allowIndexing && parent is IndexExpressionSyntax indexExpr && object.ReferenceEquals(
+            indexExpr.Target,
+            current
+        ) {
+            return indexExpr.Indices.Count == 1 && !IsWriteTarget(indexExpr) && !IsAddressOrByRefUse(indexExpr)
+        }
+        if parent is ForRangeStatementSyntax forRange && object.ReferenceEquals(forRange.Collection, current) &&
+            forRange.SecondIdentifier == nil {
+            return true
+        }
+        if parent is ForTupleRangeStatementSyntax forTuple && object.ReferenceEquals(forTuple.Collection, current) {
+            return true
+        }
+        if parent is BinaryExpressionSyntax binary &&
+            (
+            binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken ||
+                binary.OperatorToken.Kind == SyntaxKind.BangEqualsToken
+        ) {
+            let other = if object.ReferenceEquals(binary.Left, current) {
+                binary.Right
+            } else {
+                binary.Left
+            }
+            return other is LiteralExpressionSyntax lit && lit.LiteralToken.Kind == SyntaxKind.NilKeyword
+        }
+        return false
+    }
+
+    private func IsWriteTarget(node SyntaxNode) bool {
+        var current = node
+        while current.Parent is ParenthesizedExpressionSyntax paren {
+            current = paren
+        }
+        return switch current.Parent {
+            case member is MemberFieldAssignmentExpressionSyntax: object.ReferenceEquals(member.Receiver, current)
+            case index is MemberIndexAssignmentExpressionSyntax: object.ReferenceEquals(index.Target, current)
+            case compoundIndex is CompoundIndexAssignmentExpressionSyntax: object.ReferenceEquals(
+                compoundIndex.Target,
+                current
+            )
+            case coalescing is NullCoalescingAssignmentExpressionSyntax: object.ReferenceEquals(
+                coalescing.Target,
+                current
+            )
+            case multi is MultiAssignmentStatementSyntax: multi.Targets.Any(
+                (t ExpressionSyntax) -> object.ReferenceEquals(t, current)
+            )
+            default: false
+        }
+    }
+
+    private func IsAddressOrByRefUse(node SyntaxNode) bool {
+        var current = node
+        while current.Parent is ParenthesizedExpressionSyntax paren {
+            current = paren
+        }
+        if current.Parent is UnaryExpressionSyntax unary && unary.OperatorToken.Kind == SyntaxKind.AmpersandToken {
+            return true
+        }
+        return current.Parent is RefArgumentExpressionSyntax
+    }
+
+    private func HasSystemCollectionsGenericImport(tree SyntaxTree) bool {
+        for importNode in tree.Root.DescendantNodesAndSelf().OfType[ImportSyntax]() {
+            if importNode.AliasIdentifier != nil {
+                continue
+            }
+            let ids = importNode.Identifiers
+            if ids.Length == 3 && ids[0].Text == "System" && ids[1].Text == "Collections" && ids[2].Text == "Generic" {
+                return true
+            }
+        }
+        return false
     }
 }
