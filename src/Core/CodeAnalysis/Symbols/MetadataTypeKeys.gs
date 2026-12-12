@@ -96,35 +96,50 @@ internal shared class MetadataTypeKeys {
     }
 
     /// Spells a reflection type by the same rules.
-    internal func Of(type Type?) string {
+    internal func Of(type Type?) string -> OfReflection(type, expandRuntimeOpenDefinition: false)
+
+    /// Spells a reflection type that appears in a signature, base, interface, or constraint position.
+    /// CoreCLR runtime reflection collapses self-instantiations (`C<!0, !1>`) back to the open definition
+    /// (`IsGenericTypeDefinition == true`), whereas `MetadataLoadContext` keeps them constructed.
+    internal func OfSignature(type Type?) string -> OfReflection(type, expandRuntimeOpenDefinition: true)
+
+    private func OfReflection(type Type?, expandRuntimeOpenDefinition bool) string {
         if type == nil {
             return ""
         }
         if type.IsFunctionPointer {
             return FunctionPointer(
-                Of(type.GetFunctionPointerReturnType()),
-                type.GetFunctionPointerParameterTypes().Select((t Type) -> Of(t)).ToList()
+                OfReflection(type.GetFunctionPointerReturnType(), expandRuntimeOpenDefinition),
+                type
+                    .GetFunctionPointerParameterTypes()
+                    .Select((t Type) -> OfReflection(t, expandRuntimeOpenDefinition))
+                    .ToList()
             )
         }
         if type.IsGenericParameter {
             return Parameter(type.DeclaringMethod != nil, type.GenericParameterPosition)
         }
         if type.IsByRef {
-            return Of(type.GetElementType()) + "&"
+            return OfReflection(type.GetElementType(), expandRuntimeOpenDefinition) + "&"
         }
         if type.IsPointer {
-            return Of(type.GetElementType()) + "*"
+            return OfReflection(type.GetElementType(), expandRuntimeOpenDefinition) + "*"
         }
         if type.IsArray {
-            return Of(type.GetElementType()) + ArraySuffix(type.IsSZArray, type.GetArrayRank())
+            return OfReflection(type.GetElementType(), expandRuntimeOpenDefinition) +
+                ArraySuffix(type.IsSZArray, type.GetArrayRank())
         }
-        if type.IsGenericType && !type.IsGenericTypeDefinition {
+        if type.IsGenericType &&
+            (!type.IsGenericTypeDefinition || (expandRuntimeOpenDefinition && type.IsRuntimeProvidedType())) {
             let definition = type.GetGenericTypeDefinition()
-            let arguments = type.GetGenericArguments().Select((a Type) -> Of(a)).ToList()
+            let arguments = type
+                .GetGenericArguments()
+                .Select((a Type) -> OfReflection(a, expandRuntimeOpenDefinition))
+                .ToList()
             return if definition.FullName == NullableName && IsCoreLibrary(definition.Assembly) {
                 Generic(NullableName, arguments)
             } else {
-                Generic(Of(definition), arguments)
+                Generic(OfReflection(definition, expandRuntimeOpenDefinition: false), arguments)
             }
         }
         return Definition(type.Assembly.GetName().Name ?? "", type.FullName ?? "", IsCoreLibrary(type.Assembly))
