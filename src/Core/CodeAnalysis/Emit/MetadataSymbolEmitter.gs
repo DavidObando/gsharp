@@ -93,12 +93,31 @@ internal class MetadataSymbolEmitter {
             }
             return existing
         }
-        let handle = ImportedMemberRefFactory.AddAssemblyReferenceRow(this.metadata, identity)
+        // Production ImportedMemberRefFactory.GetAssemblyReference always emits an empty culture
+        // on AssemblyRef rows; reproduce that in legacy parity mode (ADR-0209 §7d) while preserving
+        // culture in faithful mode.
+        let emittedIdentity = if this.legacyModifierParity && identity.CultureName.Length > 0 {
+            AssemblyIdentity(identity.Name, identity.Version, string.Empty, identity.PublicKeyToken)
+        } else {
+            identity
+        }
+        if !object.ReferenceEquals(emittedIdentity, identity) &&
+            this.cache.SymbolAssemblyRefs.TryGetValue(emittedIdentity, out var existingEmitted) {
+            this.cache.SymbolAssemblyRefs[identity] = existingEmitted
+            if isSystemRuntimeRemap && this.cache.SymbolSystemRuntimeAssemblyRef.IsNil {
+                this.cache.SymbolSystemRuntimeAssemblyRef = existingEmitted
+            }
+            return existingEmitted
+        }
+        let handle = ImportedMemberRefFactory.AddAssemblyReferenceRow(this.metadata, emittedIdentity)
         this.cache.SymbolAssemblyRefs[identity] = handle
+        if !object.ReferenceEquals(emittedIdentity, identity) {
+            this.cache.SymbolAssemblyRefs[emittedIdentity] = handle
+        }
         if isSystemRuntimeRemap {
             this.cache.SymbolSystemRuntimeAssemblyRef = handle
         }
-        this.onAssemblyRefAdded?.Invoke(identity, handle)
+        this.onAssemblyRefAdded?.Invoke(emittedIdentity, handle)
         return handle
     }
 
@@ -660,7 +679,19 @@ internal class MetadataSymbolEmitter {
         let returnModifiers = MetadataModifiers.Of(fnPtr.ReturnType)
         let returnCore = MetadataModifiers.Strip(fnPtr.ReturnType)
         if !returnModifiers.IsEmpty {
-            this.WriteModifiersInBlobOrder(retEnc.CustomModifiers(), returnModifiers)
+            if !this.legacyModifierParity {
+                this.WriteModifiersInBlobOrder(retEnc.CustomModifiers(), returnModifiers)
+            } else if fnPtr.Header.CallingConvention == SignatureCallingConvention.Unmanaged {
+                // Match FunctionPointerTypeSymbol.FromClrSignature + SignatureEncoder.EncodeCallConvModifiers:
+                // only optional CallConv* return modifiers survive on an extended Unmanaged pointer;
+                // managed and legacy-convention pointers drop non-calling-convention return modifiers.
+                var modEnc = retEnc.CustomModifiers()
+                for modifier in returnModifiers {
+                    if !modifier.IsRequired && MetadataModifiers.IsCallingConvention(modifier.Type) {
+                        modEnc = modEnc.AddModifier(this.GetModifierTypeHandle(modifier.Type), isOptional: true)
+                    }
+                }
+            }
         }
         if returnCore == TypeSymbol.Void || IsCoreVoidDefinition(returnCore) {
             retEnc.Void()

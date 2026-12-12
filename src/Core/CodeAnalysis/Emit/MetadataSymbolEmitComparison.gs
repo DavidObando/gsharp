@@ -1287,10 +1287,12 @@ internal shared class MetadataSymbolEmitComparison {
 
         private func IdentityFromAssemblyName(name AssemblyName) AssemblyIdentity {
             let pkt = name.GetPublicKeyToken()
+            // Production ImportedMemberRefFactory.GetAssemblyReference always writes an empty
+            // culture (default(StringHandle)) on AssemblyRef rows.
             return AssemblyIdentity(
                 name.Name ?? string.Empty,
                 name.Version ?? Version(0, 0, 0, 0),
-                name.CultureName ?? string.Empty,
+                string.Empty,
                 if pkt == nil || pkt.Length == 0 {
                     ImmutableArray[uint8].Empty
                 } else {

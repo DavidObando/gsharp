@@ -1240,6 +1240,166 @@ open class Issue5144EmitComparisonTests {
         }
     }
 
+    @Fact
+    func AssemblyRef_NonNeutralCulture_MatchesProductionEmptyCultureInLegacyParityAndPreservesCultureInFaithfulMode() {
+        let culturedImage = BuildPeImageWithCulture(
+            "CulturedLib5144",
+            Version(1, 2, 3, 4),
+            "en-US",
+            (mb MetadataBuilder, _ EntityHandle, objRef EntityHandle) -> {
+                let _ = mb.AddTypeDefinition(
+                    TypeAttributes.Public | TypeAttributes.Class,
+                    mb.GetOrAddString("C"),
+                    mb.GetOrAddString("Item"),
+                    objRef,
+                    MetadataTokens.FieldDefinitionHandle(1),
+                    MetadataTokens.MethodDefinitionHandle(1)
+                )
+            }
+        )
+        let tempDir = Path.Combine(
+            Path.GetDirectoryName(typeof(Issue5144EmitComparisonTests).Assembly.Location)!!,
+            "cultured-asm-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let culturedPath = Path.Combine(tempDir, "CulturedLib5144.dll")
+            File.WriteAllBytes(culturedPath, culturedImage)
+            using let resolver = HandleResolver([]string{culturedPath})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("CulturedLib5144")!!
+            Assert.Equal("en-US", module.Identity.CultureName)
+            let itemSym = TypeOf(module, "C.Item")
+
+            // Legacy parity mode emits empty culture, matching production ImportedMemberRefFactory.GetAssemblyReference.
+            let legacyAsmRows = List[AssemblyIdentity]()
+            let legacyMb = MetadataBuilder()
+            let legacyEmitter = MetadataSymbolEmitter(
+                legacyMb,
+                MetadataRowInterner(legacyMb),
+                MetadataTokenCache(),
+                set,
+                legacyModifierParity: true,
+                onAssemblyRefAdded: (id AssemblyIdentity, _ AssemblyReferenceHandle) -> legacyAsmRows.Add(id)
+            )
+            let _ = legacyEmitter.GetTypeReference(itemSym)
+            Assert.Single(legacyAsmRows)
+            Assert.Equal("", legacyAsmRows[0].CultureName)
+
+            // Faithful mode preserves the non-neutral culture on the emitted AssemblyRef row.
+            let faithfulAsmRows = List[AssemblyIdentity]()
+            let faithfulMb = MetadataBuilder()
+            let faithfulEmitter = MetadataSymbolEmitter(
+                faithfulMb,
+                MetadataRowInterner(faithfulMb),
+                MetadataTokenCache(),
+                set,
+                legacyModifierParity: false,
+                onAssemblyRefAdded: (id AssemblyIdentity, _ AssemblyReferenceHandle) -> faithfulAsmRows.Add(id)
+            )
+            let _ = faithfulEmitter.GetTypeReference(itemSym)
+            Assert.Single(faithfulAsmRows)
+            Assert.Equal("en-US", faithfulAsmRows[0].CultureName)
+
+            // Differential comparison against the production-shaped reflection oracle must report zero disagreements.
+            let disagreements = MetadataSymbolEmitComparison.CompareFixture(resolver, set)
+            Assert.Empty(disagreements)
+        } finally {
+            if Directory.Exists(tempDir) {
+                Directory.Delete(tempDir, recursive: true)
+            }
+        }
+    }
+
+    @Fact
+    func EncodeType_ManagedFunctionPointerReturnModifier_DroppedInLegacyParityAndPreservedInFaithfulMode() {
+        let fnPtrRetModImage = BuildPeImage(
+            "FnPtrRetMod5144",
+            Version(1, 0, 0, 0),
+            (mb MetadataBuilder, _ EntityHandle, objRef EntityHandle) -> {
+                let customMod = mb.AddTypeDefinition(
+                    TypeAttributes.Public | TypeAttributes.Class,
+                    mb.GetOrAddString("F"),
+                    mb.GetOrAddString("CustomMod"),
+                    objRef,
+                    MetadataTokens.FieldDefinitionHandle(1),
+                    MetadataTokens.MethodDefinitionHandle(1)
+                )
+                let _ = mb.AddTypeDefinition(
+                    TypeAttributes.Public | TypeAttributes.Class,
+                    mb.GetOrAddString("F"),
+                    mb.GetOrAddString("Holder"),
+                    objRef,
+                    MetadataTokens.FieldDefinitionHandle(1),
+                    MetadataTokens.MethodDefinitionHandle(1)
+                )
+                let fieldSig = BlobBuilder()
+                let fp = BlobEncoder(fieldSig).FieldSignature().FunctionPointer(
+                    SignatureCallingConvention.Default,
+                    FunctionPointerAttributes.None,
+                    0
+                )
+                fp.Parameters(1, out var retEnc, out var paramsEnc)
+                retEnc.CustomModifiers().AddModifier(customMod, isOptional: true)
+                retEnc.Type().Int32()
+                paramsEnc.AddParameter().Type().Int32()
+                mb.AddFieldDefinition(
+                    FieldAttributes.Public,
+                    mb.GetOrAddString("ManagedWithRetMod"),
+                    mb.GetOrAddBlob(fieldSig)
+                )
+            }
+        )
+        let tempDir = Path.Combine(
+            Path.GetDirectoryName(typeof(Issue5144EmitComparisonTests).Assembly.Location)!!,
+            "fnptr-retmod-" + Guid.NewGuid().ToString("N")
+        )
+        Directory.CreateDirectory(tempDir)
+        try {
+            let dllPath = Path.Combine(tempDir, "FnPtrRetMod5144.dll")
+            File.WriteAllBytes(dllPath, fnPtrRetModImage)
+            using let resolver = HandleResolver([]string{dllPath})
+            let set = resolver.ImageSet!!
+            let module = set.FindModule("FnPtrRetMod5144")!!
+            let holder = TypeOf(module, "F.Holder")
+            let field = holder.GetFields("ManagedWithRetMod").Single()
+
+            // Legacy parity mode drops non-calling-convention return modifiers on managed fnptrs: 1B 00 01 08 08.
+            let legacyMb = MetadataBuilder()
+            let legacyEmitter = MetadataSymbolEmitter(
+                legacyMb,
+                MetadataRowInterner(legacyMb),
+                MetadataTokenCache(),
+                set,
+                legacyModifierParity: true
+            )
+            let legacyBlob = BlobBuilder()
+            legacyEmitter.EncodeType(BlobEncoder(legacyBlob).TypeSpecificationSignature(), field.FieldType)
+            Assert.Equal("1B00010808", Convert.ToHexString(legacyBlob.ToArray()))
+
+            // Faithful mode preserves modopt(F.CustomMod): 1B 00 01 20 05 08 08.
+            let faithfulMb = MetadataBuilder()
+            let faithfulEmitter = MetadataSymbolEmitter(
+                faithfulMb,
+                MetadataRowInterner(faithfulMb),
+                MetadataTokenCache(),
+                set,
+                legacyModifierParity: false
+            )
+            let faithfulBlob = BlobBuilder()
+            faithfulEmitter.EncodeType(BlobEncoder(faithfulBlob).TypeSpecificationSignature(), field.FieldType)
+            Assert.Equal("1B000120050808", Convert.ToHexString(faithfulBlob.ToArray()))
+
+            // Differential comparison against reflection must agree with zero disagreements.
+            let disagreements = MetadataSymbolEmitComparison.CompareFixture(resolver, set)
+            Assert.Empty(disagreements)
+        } finally {
+            if Directory.Exists(tempDir) {
+                Directory.Delete(tempDir, recursive: true)
+            }
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
@@ -1296,6 +1456,13 @@ open class Issue5144EmitComparisonTests {
         assemblyName string,
         version Version,
         populate(MetadataBuilder, EntityHandle, EntityHandle) -> void
+    )[]uint8 -> BuildPeImageWithCulture(assemblyName, version, string.Empty, populate)
+
+    private func BuildPeImageWithCulture(
+        assemblyName string,
+        version Version,
+        cultureName string,
+        populate(MetadataBuilder, EntityHandle, EntityHandle) -> void
     )[]uint8 {
         let mb = MetadataBuilder()
         let moduleHandle = mb.AddModule(
@@ -1309,7 +1476,11 @@ open class Issue5144EmitComparisonTests {
         mb.AddAssembly(
             mb.GetOrAddString(assemblyName),
             version,
-            default(StringHandle),
+            if cultureName.Length > 0 {
+                mb.GetOrAddString(cultureName)
+            } else {
+                default(StringHandle)
+            },
             default(BlobHandle),
             default(AssemblyFlags),
             AssemblyHashAlgorithm.None
