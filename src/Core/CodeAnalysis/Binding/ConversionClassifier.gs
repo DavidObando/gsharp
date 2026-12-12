@@ -4592,6 +4592,48 @@ internal class ConversionClassifier {
         return false
     }
 
+    /// Issue #6480: rebinds a deferred branchy placeholder or a unified branchy
+    /// argument whose natural common type does not implicitly convert to
+    /// [`targetType`](paramref) (such as a `params` / variadic element targeting
+    /// an interface). Returns `false` when no contextual rebind is needed.
+    internal func TryRebindBranchyArgument(
+        argument BoundExpression,
+        targetType TypeSymbol,
+        @NotNullWhen(true) out rebound BoundExpression?
+    ) bool {
+        rebound = nil
+        if targetType == TypeSymbol.Error || targetType == TypeSymbol.Void || TypeSymbol.ContainsTypeParameter(
+            targetType
+        ) {
+            return false
+        }
+        if ExpressionBinder.IsDeferredBranchyArgumentPlaceholder(argument, out var deferredSyntax) {
+            let syntaxToRebind = deferredSyntax
+            let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(syntaxToRebind, targetType)
+            rebound = if rebindDeferredArgumentWithSnapshot != nil {
+                rebindDeferredArgumentWithSnapshot(syntaxToRebind, rebind)
+            } else {
+                rebind()
+            }
+            return true
+        }
+        if !ClassifyArgumentConversion(argument, targetType).IsImplicit && ExpressionBinder.TryGetUnifiedBranchySyntax(
+            argument,
+            out var unifiedSyntax
+        ) &&
+            ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(argument, targetType, this) {
+            let syntaxToRebind = unifiedSyntax
+            let rebind() -> BoundExpression = () -> bindExpressionWithTargetType(syntaxToRebind, targetType)
+            rebound = if rebindDeferredArgumentWithSnapshot != nil {
+                rebindDeferredArgumentWithSnapshot(syntaxToRebind, rebind)
+            } else {
+                rebind()
+            }
+            return true
+        }
+        return false
+    }
+
     /// Issue #4400 (ADR-0060 amendment): binds an argument written WITHOUT a
     /// call-site modifier against an `in` parameter, matching C#. The
     /// argument is first converted to the parameter type exactly as a by-value

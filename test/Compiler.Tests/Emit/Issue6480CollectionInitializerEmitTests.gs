@@ -488,6 +488,69 @@ Console.WriteLine(Build(false).Summary())`
         )
     }
 
+    @Fact
+    func ImportedClr_ParamsArray_WithDeferredAndUnifiedIfElse_CompilesVerifiesAndRuns() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+func PackSource(items ...IBlob) string {
+    var result = ""
+    for var i = 0; i < items.Length; i++ {
+        if i > 0 { result = result + "," }
+        result = result + items[i].Kind()
+    }
+    return result
+}
+
+func RunClr(flag bool) string {
+    return ParamsConsumer.Take(
+        if flag { ImpA{TextA: "pa"} } else { ImpB{TextB: "pb"} },
+        if !flag { SharedSubA{LabelA: "sa"} } else { SharedSubB{LabelB: "sb"} }
+    )
+}
+
+func RunSource(flag bool) string {
+    return PackSource(
+        if flag { ImpA{TextA: "pa"} } else { ImpB{TextB: "pb"} },
+        if !flag { SharedSubA{LabelA: "sa"} } else { SharedSubB{LabelB: "sb"} }
+    )
+}
+
+Console.WriteLine(RunClr(true))
+Console.WriteLine(RunClr(false))
+Console.WriteLine(RunSource(true))
+Console.WriteLine(RunSource(false))`
+        let expected = string.Join(
+            Environment.NewLine,
+            []string{"A(pa),SB(sb)", "B(pb),SA(sa)", "A(pa),SB(sb)", "B(pb),SA(sa)"}
+        ) +
+            Environment.NewLine
+        Assert.Equal(expected, CompileAndRun(source, fixture.AssemblyPath))
+    }
+
+    @Fact
+    func OverloadedTake_WithBlockExpressionPlainTail_DoesNotStackOverflow() {
+        using let fixture = CSharpFixture(ImportedGooLibrary, assemblyName: "Goo6480")
+        let source = `package Probe
+import Goo
+import System
+
+class SourceBlockConsumer {
+    func Take(value string) string { return "src-s:" + value }
+    func Take(value int32) string { return "src-i:" + value.ToString() }
+}
+
+let src = SourceBlockConsumer{}
+Console.WriteLine(BlockConsumer.Take({ let n = 0 1 }))
+Console.WriteLine(src.Take({ let n = 0 2 }))`
+        Assert.Equal(
+            "clr-i:1${Environment.NewLine}src-i:2${Environment.NewLine}",
+            CompileAndRun(source, fixture.AssemblyPath)
+        )
+    }
+
     shared {
         private const ImportedGooLibrary string = `#nullable enable
 using System.Collections.Generic;
@@ -589,6 +652,15 @@ namespace Goo {
     public static class CoalesceConsumer {
         public static string Take(string? value, int n) => "s:" + (value ?? "<nil>") + ":" + n;
         public static string Take(int value, int n) => "i:" + value + ":" + n;
+    }
+
+    public static class ParamsConsumer {
+        public static string Take(params IBlob[] items) => string.Join(",", items.Select(i => i.Kind()));
+    }
+
+    public static class BlockConsumer {
+        public static string Take(string value) => "clr-s:" + value;
+        public static string Take(int value) => "clr-i:" + value;
     }
 }
 `

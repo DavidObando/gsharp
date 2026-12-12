@@ -6357,11 +6357,7 @@ internal partial class ExpressionBinder {
                     conv.Syntax is not AsExpressionSyntax {
                     CollectUnifiedBranchyLeaves(conv.Expression, stripTopLevelNullable, leaves)
                 }
-                case block is BoundBlockExpression when block.Type == TypeSymbol.Error ||
-                    block.Expression is BoundConditionalExpression or
-                    BoundSwitchExpression or
-                    BoundBinaryExpression{Op: {Kind: BoundBinaryOperatorKind.NullCoalesce}} or
-                    BoundConversionExpression {
+                case block is BoundBlockExpression {
                     CollectUnifiedBranchyLeaves(block.Expression, stripTopLevelNullable, leaves)
                 }
                 case cond is BoundConditionalExpression {
@@ -6438,9 +6434,6 @@ internal partial class ExpressionBinder {
             }
             if ConversionClassifier.HasUserDefinedImplicitConversionForTypes(branchType, targetType) {
                 return ClrOverloadResolution.ImplicitConversionKind.UserDefinedImplicit
-            }
-            if TryGetUnifiedBranchySyntax(branch, out _) {
-                return ClassifyUnifiedBranchyArgumentForClr(branch, targetType, conversions)
             }
             return ClrOverloadResolution.ImplicitConversionKind.None
         }

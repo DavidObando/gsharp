@@ -2878,6 +2878,13 @@ internal partial class OverloadResolver {
                     if conversions.CanApplyUserDefinedImplicitArgumentConversion(tailArg, elementType) {
                         continue
                     }
+                    if tailArg != nil && ExpressionBinder.CanRebindUnifiedBranchyArgumentTo(
+                        tailArg,
+                        elementType,
+                        conversions
+                    ) {
+                        continue
+                    }
                     return false
                 }
             }
