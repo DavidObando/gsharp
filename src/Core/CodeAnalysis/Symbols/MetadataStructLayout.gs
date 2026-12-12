@@ -42,15 +42,35 @@ internal class MetadataByteRange {
         (Count <= 1 || Stride % int64(pointerSize) == 0)
 
     shared {
-        internal func Overlaps(left MetadataByteRange, right MetadataByteRange) bool {
+        private const MaxOverlapIterations int32 = 4096
+
+        /// Tests whether two byte ranges overlap. Returns `false` (fail closed) only when an unequal-stride
+        /// check exceeds the bounded step budget; equal-stride and single-interval checks are exact in O(1).
+        internal func TryOverlaps(left MetadataByteRange, right MetadataByteRange, out overlaps bool) bool {
+            overlaps = false
             if left.End <= right.Start || right.End <= left.Start {
-                return false
+                return true
             }
             if left.Count == 1 {
-                return SingleOverlaps(left.Start, left.Start + left.Length, right)
+                overlaps = SingleOverlaps(left.Start, left.Start + left.Length, right)
+                return true
             }
             if right.Count == 1 {
-                return SingleOverlaps(right.Start, right.Start + right.Length, left)
+                overlaps = SingleOverlaps(right.Start, right.Start + right.Length, left)
+                return true
+            }
+            if left.Stride == right.Stride {
+                // O(1) exact equal-stride check: [s1 + i*S, s1 + i*S + l1) overlaps [s2 + j*S, s2 + j*S + l2)
+                // iff d = i - j in [-(c2 - 1), c1 - 1] satisfies s2 - s1 - l1 + 1 <= d*S <= s2 - s1 + l2 - 1.
+                let s = left.Stride
+                let loNum = right.Start - left.Start - left.Length + 1
+                let hiNum = right.Start - left.Start + right.Length - 1
+                let dMin = CeilDiv(loNum, s)
+                let dMax = FloorDiv(hiNum, s)
+                let loBound = Math.Max(dMin, -int64(right.Count - 1))
+                let hiBound = Math.Min(dMax, int64(left.Count - 1))
+                overlaps = loBound <= hiBound
+                return true
             }
             let outer = if left.Count <= right.Count {
                 left
@@ -68,16 +88,42 @@ internal class MetadataByteRange {
             } else {
                 (minDelta + outer.Stride - 1) / outer.Stride
             }
+            var steps = 0
             for var k = kStart; k < int64(outer.Count); k++ {
                 let s = outer.Start + k * outer.Stride
                 if s >= inner.End {
                     break
                 }
                 if SingleOverlaps(s, s + outer.Length, inner) {
+                    overlaps = true
                     return true
                 }
+                steps++
+                if steps >= MaxOverlapIterations {
+                    return false
+                }
             }
-            return false
+            return true
+        }
+
+        private func FloorDiv(n int64, d int64) int64 {
+            let q = n / d
+            let r = n % d
+            return if r < 0 {
+                q - 1
+            } else {
+                q
+            }
+        }
+
+        private func CeilDiv(n int64, d int64) int64 {
+            let q = n / d
+            let r = n % d
+            return if r > 0 {
+                q + 1
+            } else {
+                q
+            }
         }
 
         private func SingleOverlaps(aStart int64, aEnd int64, span MetadataByteRange) bool {
@@ -138,14 +184,18 @@ internal class MetadataByteRange {
                             curEnd = next.End
                         }
                     } else {
-                        let len = curEnd - curStart
-                        result.Add(MetadataByteRange(curStart, len, len, 1))
+                        if !IsCoveredByAnyStrided(curStart, curEnd, strided) {
+                            let len = curEnd - curStart
+                            result.Add(MetadataByteRange(curStart, len, len, 1))
+                        }
                         curStart = next.Start
                         curEnd = next.End
                     }
                 }
-                let finalLen = curEnd - curStart
-                result.Add(MetadataByteRange(curStart, finalLen, finalLen, 1))
+                if !IsCoveredByAnyStrided(curStart, curEnd, strided) {
+                    let finalLen = curEnd - curStart
+                    result.Add(MetadataByteRange(curStart, finalLen, finalLen, 1))
+                }
             }
             if strided.Count > 0 {
                 strided.Sort(
@@ -171,6 +221,18 @@ internal class MetadataByteRange {
                 }
             }
             return result.ToImmutable()
+        }
+
+        private func IsCoveredByAnyStrided(start int64, end int64, strided List[MetadataByteRange]) bool {
+            for span in strided {
+                if start >= span.Start && end <= span.End {
+                    let k = (start - span.Start) / span.Stride
+                    if k < int64(span.Count) && end <= span.Start + k * span.Stride + span.Length {
+                        return true
+                    }
+                }
+            }
+            return false
         }
 
         /// Computes the exact non-reference storage map across `[0, totalSize)` as the complement of the union
@@ -256,6 +318,7 @@ internal class MetadataByteRange {
                 return false
             }
             var minStart = gcRanges[0].Start
+            var maxEndInPeriod = gcRanges[0].Start + gcRanges[0].Length
             for span in gcRanges {
                 if span.Count != commonCount || span.Stride != commonStride {
                     return false
@@ -263,14 +326,23 @@ internal class MetadataByteRange {
                 if span.Start < minStart {
                     minStart = span.Start
                 }
+                let firstEnd = span.Start + span.Length
+                if firstEnd > maxEndInPeriod {
+                    maxEndInPeriod = firstEnd
+                }
             }
-            let periodEnd = minStart + int64(commonCount) * commonStride
-            if periodEnd > size64 {
+            // Choose a period origin inside [originLo, originHi] so every range's first slot lies in
+            // [origin, origin + commonStride) and all `commonCount` periods fit inside [0, size64).
+            let originLo = Math.Max(int64(0), maxEndInPeriod - commonStride)
+            let originHi = Math.Min(minStart, size64 - int64(commonCount) * commonStride)
+            if originLo > originHi {
                 return false
             }
+            let periodOrigin = originLo
+            let periodEnd = periodOrigin + int64(commonCount) * commonStride
             let withinPeriod = List[MetadataByteRange](gcRanges.Length)
             for span in gcRanges {
-                let relStart = span.Start - minStart
+                let relStart = span.Start - periodOrigin
                 if relStart < 0 || relStart + span.Length > commonStride {
                     return false
                 }
@@ -278,11 +350,11 @@ internal class MetadataByteRange {
             }
             let periodNonRef = ComplementNormalizedSingles(Normalize(withinPeriod), commonStride)
             let combined = List[MetadataByteRange](periodNonRef.Length + 2)
-            if minStart > 0 {
-                combined.Add(MetadataByteRange(0, minStart, minStart, 1))
+            if periodOrigin > 0 {
+                combined.Add(MetadataByteRange(0, periodOrigin, periodOrigin, 1))
             }
             for gap in periodNonRef {
-                combined.Add(MetadataByteRange(minStart + gap.Start, gap.Length, commonStride, commonCount))
+                combined.Add(MetadataByteRange(periodOrigin + gap.Start, gap.Length, commonStride, commonCount))
             }
             if periodEnd < size64 {
                 let tail = size64 - periodEnd
@@ -1155,7 +1227,7 @@ internal shared class MetadataStructLayout {
         out layout MetadataComputedLayout?
     ) bool {
         layout = nil
-        if IsVariableWidthIntrinsicStruct(definition) {
+        if IsUnsupportedIntrinsicLayoutStruct(definition) {
             return false
         }
         let rawLayout = definition.Layout
@@ -1424,7 +1496,7 @@ internal shared class MetadataStructLayout {
                 normalizedNonRefRanges = MetadataByteRange.Normalize(explicitNonRefRanges)
                 for gcRange in normalizedGcRanges {
                     for nonRefRange in normalizedNonRefRanges {
-                        if MetadataByteRange.Overlaps(gcRange, nonRefRange) {
+                        if !MetadataByteRange.TryOverlaps(gcRange, nonRefRange, out var hasOverlap) || hasOverlap {
                             return false
                         }
                     }
@@ -1896,15 +1968,25 @@ internal shared class MetadataStructLayout {
         return false
     }
 
-    private func IsVariableWidthIntrinsicStruct(definition MetadataTypeSymbol) bool ->
-    definition.FullName == "System.Numerics.Vector`1" &&
-        (
-        definition.Module.IsCoreLibrary || string.Equals(
+    // Hardware/ABI-dependent SIMD intrinsic vectors (variable width or target-specific vector alignment).
+    private func IsUnsupportedIntrinsicLayoutStruct(definition MetadataTypeSymbol) bool {
+        let isCoreOrVectors = definition.Module.IsCoreLibrary || string.Equals(
             definition.Module.Identity.Name,
             "System.Numerics.Vectors",
             StringComparison.OrdinalIgnoreCase
         )
-    )
+        if !isCoreOrVectors {
+            return false
+        }
+        return switch definition.FullName {
+            case "System.Numerics.Vector`1": true
+            case "System.Runtime.Intrinsics.Vector64`1": true
+            case "System.Runtime.Intrinsics.Vector128`1": true
+            case "System.Runtime.Intrinsics.Vector256`1": true
+            case "System.Runtime.Intrinsics.Vector512`1": true
+            default: false
+        }
+    }
 
     private func IsValidPackingSize(pack int32) bool -> pack == 0 ||
         (pack > 0 && pack <= 128 && (pack & (pack - 1)) == 0)

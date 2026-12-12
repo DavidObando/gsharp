@@ -1374,6 +1374,212 @@ public struct SourceInlineLong3Pack1AfterByte {
     }
 
     @Fact
+    func FixedWidthSimdIntrinsicVectors_AndEnclosingStruct_FailClosed() {
+        let csharpSource = string.Join(
+            "\n",
+            []string{
+                "using System.Runtime.InteropServices;",
+                "using System.Runtime.Intrinsics;",
+                "namespace N5144SimdVec {",
+                "    [StructLayout(LayoutKind.Sequential, Pack = 16)]",
+                "    public struct WithVector128 { public byte Tag; public Vector128<int> Vec; }",
+                "}"
+            }
+        )
+        using let fixture = CSharpFixture(csharpSource, assemblyName: "SimdVec5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let set = resolver.ImageSet!!
+
+        let vectorNames = []string{
+            "System.Runtime.Intrinsics.Vector64`1",
+            "System.Runtime.Intrinsics.Vector128`1",
+            "System.Runtime.Intrinsics.Vector256`1",
+            "System.Runtime.Intrinsics.Vector512`1"
+        }
+        Assert.NotEmpty(vectorNames)
+        for vecName in vectorNames {
+            let resolved = set.TryResolveVisibleName(vecName, requireCoreLibrary: false)
+            Assert.NotNull(resolved)
+            let def = set.GetTypeSymbol(resolved!!)!!
+            Assert.True(
+                MetadataTypeSubstitution.TryConstruct(
+                    set,
+                    def,
+                    ImmutableArray.Create(TypeSymbol.Int32),
+                    out var closed
+                ),
+                vecName
+            )
+            Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(closed, out _, pointerSize: 8), vecName)
+            Assert.False(
+                MetadataStructLayout.TryComputeLayout(closed, out _, pointerSize: 8, allowManagedReferences: true),
+                vecName
+            )
+        }
+
+        let withVec128 = TypeOf(set.FindModule("SimdVec5144")!!, "N5144SimdVec.WithVector128")
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(withVec128, out _, pointerSize: 8))
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(withVec128, out _, pointerSize: 8, allowManagedReferences: true)
+        )
+    }
+
+    @Fact
+    func LargeInlineArray_4097ElementsWithLeadingNonRefBytes_InExplicitWrapper_SucceedsViaCommonPeriod() {
+        let csharpSource = string.Join(
+            "\n",
+            []string{
+                "using System.Runtime.CompilerServices;",
+                "using System.Runtime.InteropServices;",
+                "namespace N5144PeriodIA {",
+                "    [StructLayout(LayoutKind.Explicit, Size = 32)]",
+                "    public struct LeadingGapElem { [FieldOffset(0)] public int Head; [FieldOffset(8)] public object Ref; }",
+                "    [InlineArray(4097)]",
+                "    public struct LeadingGapArray4097 { private LeadingGapElem _e; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct Wrap4097 { [FieldOffset(0)] public LeadingGapArray4097 Arr; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct Wrap4097ValidAlias { [FieldOffset(0)] public LeadingGapArray4097 Arr; [FieldOffset(40)] public object Alias; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct Wrap4097BadRefAt0 { [FieldOffset(0)] public LeadingGapArray4097 Arr; [FieldOffset(0)] public object Bad; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct Wrap4097BadRefAt16 { [FieldOffset(0)] public LeadingGapArray4097 Arr; [FieldOffset(16)] public object Bad; }",
+                "}"
+            }
+        )
+        using let fixture = CSharpFixture(csharpSource, assemblyName: "PeriodIA4097_5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let module = resolver.ImageSet!!.FindModule("PeriodIA4097_5144")!!
+
+        Assert.True(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144PeriodIA.Wrap4097"),
+                out var wrapLayout,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+        Assert.Equal(4097 * 32, wrapLayout.Size)
+        Assert.Equal(8, wrapLayout.Alignment)
+        Assert.True(wrapLayout.ContainsReferences)
+
+        Assert.True(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144PeriodIA.Wrap4097ValidAlias"),
+                out var aliasLayout,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+        Assert.Equal(4097 * 32, aliasLayout.Size)
+
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144PeriodIA.Wrap4097BadRefAt0"),
+                out _,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144PeriodIA.Wrap4097BadRefAt16"),
+                out _,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+    }
+
+    @Fact
+    func LargeInlineArray_OneMillionRefElements_InExplicitWrapper_ChecksOverlapInConstantTime() {
+        let csharpSource = string.Join(
+            "\n",
+            []string{
+                "using System.Runtime.CompilerServices;",
+                "using System.Runtime.InteropServices;",
+                "namespace N5144MillionIA {",
+                "    [StructLayout(LayoutKind.Explicit, Size = 16)]",
+                "    public struct RefAndTag { [FieldOffset(0)] public object R; [FieldOffset(8)] public int Tag; }",
+                "    [InlineArray(1000000)]",
+                "    public struct MillionArr { private RefAndTag _e; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct WrapMillion { [FieldOffset(0)] public MillionArr Arr; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct WrapMillionValidAlias { [FieldOffset(0)] public MillionArr Arr; [FieldOffset(0)] public object Alias; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct WrapMillionBadRef { [FieldOffset(0)] public MillionArr Arr; [FieldOffset(8)] public object Bad; }",
+                "    [InlineArray(1000000)]",
+                "    public struct MillionArr24 { private RefAndTag24 _e; }",
+                "    [StructLayout(LayoutKind.Explicit, Size = 24)]",
+                "    public struct RefAndTag24 { [FieldOffset(0)] public object R; [FieldOffset(8)] public long Tag; }",
+                "    [StructLayout(LayoutKind.Explicit)]",
+                "    public struct WrapUnequalMillion { [FieldOffset(0)] public MillionArr A; [FieldOffset(0)] public MillionArr24 B; }",
+                "}"
+            }
+        )
+        using let fixture = CSharpFixture(csharpSource, assemblyName: "MillionIA5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let module = resolver.ImageSet!!.FindModule("MillionIA5144")!!
+
+        // Equal-stride O(1) overlap check: 1,000,000-element explicit wrapper succeeds in milliseconds.
+        Assert.True(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144MillionIA.WrapMillion"),
+                out var wrapLayout,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+        Assert.Equal(16_000_000, wrapLayout.Size)
+        Assert.Equal(8, wrapLayout.Alignment)
+
+        Assert.True(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144MillionIA.WrapMillionValidAlias"),
+                out var aliasLayout,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+        Assert.Equal(16_000_000, aliasLayout.Size)
+
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144MillionIA.WrapMillionBadRef"),
+                out _,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+
+        // Unequal-stride huge arrays (16 vs 24): overlap at offset 16 (ref in A vs non-ref in B) fails closed quickly.
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(
+                TypeOf(module, "N5144MillionIA.WrapUnequalMillion"),
+                out _,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+
+        // Direct O(1) equal-stride and bounded unequal-stride TryOverlaps checks.
+        let eqA = MetadataByteRange(0, 8, 16, 100_000_000)
+        let eqB = MetadataByteRange(8, 8, 16, 100_000_000)
+        Assert.True(MetadataByteRange.TryOverlaps(eqA, eqB, out var eqDisjoint))
+        Assert.False(eqDisjoint)
+
+        let eqC = MetadataByteRange(16, 8, 16, 100_000_000)
+        Assert.True(MetadataByteRange.TryOverlaps(eqA, eqC, out var eqOverlap))
+        Assert.True(eqOverlap)
+
+        // Non-overlapping unequal strides exceeding the 4096-step budget fail closed (TryOverlaps returns false).
+        let uneqA = MetadataByteRange(0, 8, 16, 100_000)
+        let uneqB = MetadataByteRange(8, 8, 32, 100_000)
+        Assert.False(MetadataByteRange.TryOverlaps(uneqA, uneqB, out _))
+    }
+
+    @Fact
     func MissingDependencyMissingOffsetCyclicAndMalformedInlineArrayStructs_FailClosedWithoutThrowing() {
         // 1. Missing dependency field type.
         using let dep = CSharpFixture(
