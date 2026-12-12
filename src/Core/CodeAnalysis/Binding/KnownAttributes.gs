@@ -58,6 +58,51 @@ internal shared class KnownAttributes {
         return attribute?.AttributeType?.ClrType.IsSameAs(typeof(ObsoleteAttribute)) == true
     }
 
+    /// Returns `true` when [`attribute`](paramref) is
+    /// (cref:System.Runtime.CompilerServices.CallerLineNumberAttribute).
+    func IsCallerLineNumber(attribute BoundAttribute?) bool -> attribute
+        ?.AttributeType
+        ?.ClrType
+        .IsSameAs(typeof(CallerLineNumberAttribute)) == true
+
+    /// Returns `true` when [`attribute`](paramref) is
+    /// (cref:System.Runtime.CompilerServices.CallerFilePathAttribute).
+    func IsCallerFilePath(attribute BoundAttribute?) bool -> attribute
+        ?.AttributeType
+        ?.ClrType
+        .IsSameAs(typeof(CallerFilePathAttribute)) == true
+
+    /// Returns `true` when [`attribute`](paramref) is
+    /// (cref:System.Runtime.CompilerServices.CallerMemberNameAttribute).
+    func IsCallerMemberName(attribute BoundAttribute?) bool -> attribute
+        ?.AttributeType
+        ?.ClrType
+        .IsSameAs(typeof(CallerMemberNameAttribute)) == true
+
+    /// Returns `true` when [`attribute`](paramref) is
+    /// (cref:System.Runtime.CompilerServices.CallerArgumentExpressionAttribute).
+    func IsCallerArgumentExpression(attribute BoundAttribute?) bool -> attribute
+        ?.AttributeType
+        ?.ClrType
+        .IsSameAs(typeof(CallerArgumentExpressionAttribute)) == true
+
+    /// Extracts the custom indexer name from `@IndexerName("...")`, when present.
+    func TryGetIndexerName(attributes ImmutableArray[BoundAttribute], @NotNullWhen(true) out name string?) bool {
+        name = nil
+        if attributes.IsDefaultOrEmpty {
+            return false
+        }
+        for attribute in attributes {
+            if attribute.AttributeType?.ClrType.IsSameAs(typeof(IndexerNameAttribute)) == true &&
+                attribute.GetConstructorArgument(0, "indexerName")?.Value is string indexerName &&
+                indexerName.Length > 0 {
+                name = indexerName
+                return true
+            }
+        }
+        return false
+    }
+
     /// Returns `true` when [`clrType`](paramref) is
     /// (cref:System.Runtime.InteropServices.DllImportAttribute). ADR-0047 §6
     /// recognises `[DllImport]` but only on declarations whose body marker is

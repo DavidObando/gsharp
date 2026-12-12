@@ -194,6 +194,14 @@ class FunctionSymbol : Symbol {
         internal set;
     }
 
+    /// Gets or sets the explicit C# `[CallerMemberName]` value for synthetic
+    /// contexts such as lambdas, local functions, field initializers, event
+    /// accessors, and primary-constructor base initializers (issue #6478).
+    internal prop CallerMemberName string? {
+        get;
+        set;
+    }
+
     /// Gets what kind of function this is — the Roslyn
     /// `IMethodSymbol.MethodKind` analogue (ADR-0169, issue #4436).
     prop MethodKind MethodKind {

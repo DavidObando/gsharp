@@ -1,0 +1,386 @@
+// <copyright file="CallerInfo.gs" company="GSharp">
+// Copyright (C) GSharp Authors. All rights reserved.
+// </copyright>
+
+package GSharp.Core.CodeAnalysis.Binding
+
+import GSharp.Core.CodeAnalysis.Symbols
+import GSharp.Core.CodeAnalysis.Syntax
+import GSharp.Core.CodeAnalysis.Text
+import System
+import System.Collections.Immutable
+import System.Reflection
+
+/// Decoded caller-info attributes on a G# or imported CLR parameter.
+internal data struct CallerInfoAttributes(
+    HasCallerLineNumber bool,
+    HasCallerFilePath bool,
+    HasCallerMemberName bool,
+    CallerArgumentExpressionParameterName string?
+) : IEquatable[CallerInfoAttributes] {
+    /// Gets whether the parameter carries any caller-info attribute.
+    internal prop HasAny bool -> HasCallerLineNumber ||
+        HasCallerFilePath ||
+        HasCallerMemberName ||
+        CallerArgumentExpressionParameterName != nil
+}
+
+/// Call-site context used to substitute omitted caller-info optional parameters.
+internal data struct CallerInfoContext(
+    Location TextLocation,
+    EnclosingFunction FunctionSymbol?,
+    ResolveArgumentSyntax((string) -> ExpressionSyntax?)?
+) : IEquatable[CallerInfoContext] {
+    /// Gets whether this context carries a real call site.
+    internal prop HasCallSite bool -> Location.Text != nil || EnclosingFunction != nil || ResolveArgumentSyntax != nil
+}
+
+/// Resolves C# caller-info attributes for omitted optional parameters on both
+/// G# declarations and imported CLR metadata (issue #6478).
+internal shared class CallerInfo {
+    private const CallerLineNumberFullName string = "System.Runtime.CompilerServices.CallerLineNumberAttribute"
+    private const CallerFilePathFullName string = "System.Runtime.CompilerServices.CallerFilePathAttribute"
+    private const CallerMemberNameFullName string = "System.Runtime.CompilerServices.CallerMemberNameAttribute"
+    private const CallerArgumentExpressionFullName string = "System.Runtime.CompilerServices.CallerArgumentExpressionAttribute"
+    private const BackingFieldSuffix string = ">k__BackingField"
+
+    /// Extracts caller-info attributes from bound source attributes.
+    /// @param attributes The parameter's bound attributes.
+    /// @returns The decoded caller-info attributes.
+    internal func FromBoundAttributes(attributes ImmutableArray[BoundAttribute]) CallerInfoAttributes {
+        if attributes.IsDefaultOrEmpty {
+            return default(CallerInfoAttributes)
+        }
+        var hasLineNumber = false
+        var hasFilePath = false
+        var hasMemberName = false
+        var argExprParamName string? = nil
+        for attribute in attributes {
+            if KnownAttributes.IsCallerLineNumber(attribute) {
+                hasLineNumber = true
+            } else if KnownAttributes.IsCallerFilePath(attribute) {
+                hasFilePath = true
+            } else if KnownAttributes.IsCallerMemberName(attribute) {
+                hasMemberName = true
+            } else if KnownAttributes.IsCallerArgumentExpression(attribute) &&
+                argExprParamName == nil &&
+                attribute.GetConstructorArgument(0, "parameterName")?.Value is string parameterName {
+                argExprParamName = parameterName
+            }
+        }
+        return CallerInfoAttributes(hasLineNumber, hasFilePath, hasMemberName, argExprParamName)
+    }
+
+    /// Extracts caller-info attributes from an imported CLR parameter.
+    /// @param parameter The imported parameter metadata.
+    /// @returns The decoded caller-info attributes.
+    internal func FromClrParameter(parameter ParameterInfo) CallerInfoAttributes {
+        let attributes = RefCapabilities.SafeGetCustomAttributesData(parameter)
+        if attributes.Count == 0 {
+            return default(CallerInfoAttributes)
+        }
+        var hasLineNumber = false
+        var hasFilePath = false
+        var hasMemberName = false
+        var argExprParamName string? = nil
+        for data in attributes {
+            let fullName = data.AttributeType.FullName
+            if string.Equals(fullName, CallerLineNumberFullName, StringComparison.Ordinal) {
+                hasLineNumber = true
+            } else if string.Equals(fullName, CallerFilePathFullName, StringComparison.Ordinal) {
+                hasFilePath = true
+            } else if string.Equals(fullName, CallerMemberNameFullName, StringComparison.Ordinal) {
+                hasMemberName = true
+            } else if string.Equals(fullName, CallerArgumentExpressionFullName, StringComparison.Ordinal) &&
+                argExprParamName == nil &&
+                data.ConstructorArguments.Count == 1 &&
+                data.ConstructorArguments[0].Value is string parameterName {
+                argExprParamName = parameterName
+            }
+        }
+        return CallerInfoAttributes(hasLineNumber, hasFilePath, hasMemberName, argExprParamName)
+    }
+
+    /// Builds caller-info context for a G# call with parameter-ordered argument syntax.
+    internal func ForUserCall(
+        location TextLocation,
+        enclosingFunction FunctionSymbol?,
+        parameters ImmutableArray[ParameterSymbol],
+        parameterSyntax[]ExpressionSyntax?,
+        parameterOffset int32 = 0,
+        receiverSyntax ExpressionSyntax? = nil
+    ) CallerInfoContext -> CallerInfoContext(
+        location,
+        enclosingFunction,
+        (targetName string) -> {
+            if parameterOffset == 1 && parameters.Length > 0 && string.Equals(
+                parameters[0].Name,
+                targetName,
+                StringComparison.Ordinal
+            ) {
+                return receiverSyntax
+            }
+            for var i = parameterOffset; i < parameters.Length; i++ {
+                if !string.Equals(parameters[i].Name, targetName, StringComparison.Ordinal) {
+                    continue
+                }
+                let syntaxIndex = i - parameterOffset
+                return if syntaxIndex >= 0 && syntaxIndex < parameterSyntax.Length {
+                    parameterSyntax[syntaxIndex]
+                } else {
+                    default(ExpressionSyntax?)
+                }
+            }
+            return default(ExpressionSyntax?)
+        }
+    )
+
+    /// Builds caller-info context for a G# call with positional argument syntax.
+    internal func ForPositionalUserCall(
+        location TextLocation,
+        enclosingFunction FunctionSymbol?,
+        parameters ImmutableArray[ParameterSymbol],
+        argumentSyntaxAt((int32) -> ExpressionSyntax?)?,
+        suppliedCount int32
+    ) CallerInfoContext -> CallerInfoContext(
+        location,
+        enclosingFunction,
+        if argumentSyntaxAt == nil {
+            default(((string) -> ExpressionSyntax?)?)
+        } else {
+            (targetName string) -> {
+                let limit = Math.Min(suppliedCount, parameters.Length)
+                for var i = 0; i < limit; i++ {
+                    if string.Equals(parameters[i].Name, targetName, StringComparison.Ordinal) {
+                        return argumentSyntaxAt(i)
+                    }
+                }
+                return default(ExpressionSyntax?)
+            }
+        }
+    )
+
+    /// Builds caller-info context for an imported CLR call.
+    internal func ForClrCall(
+        location TextLocation,
+        enclosingFunction FunctionSymbol?,
+        parameters[]ParameterInfo,
+        sourceArguments SeparatedSyntaxList[ExpressionSyntax],
+        parameterMapping ImmutableArray[int32] = default(ImmutableArray[int32]),
+        receiverArgCount int32 = 0,
+        receiverSyntax ExpressionSyntax? = nil
+    ) CallerInfoContext -> CallerInfoContext(
+        location,
+        enclosingFunction,
+        (targetName string) -> {
+            var targetSlot = -1
+            for var i = 0; i < parameters.Length; i++ {
+                if string.Equals(parameters[i].Name, targetName, StringComparison.Ordinal) {
+                    targetSlot = i
+                    break
+                }
+            }
+            if targetSlot < 0 {
+                return default(ExpressionSyntax?)
+            }
+            if receiverArgCount == 1 && targetSlot == 0 {
+                return receiverSyntax
+            }
+            if parameterMapping.IsDefault {
+                let argIndex = targetSlot - receiverArgCount
+                return if argIndex >= 0 && argIndex < sourceArguments.Count {
+                    sourceArguments[argIndex]
+                } else {
+                    default(ExpressionSyntax?)
+                }
+            }
+            for var sourceIndex = 0; sourceIndex < parameterMapping.Length; sourceIndex++ {
+                if parameterMapping[sourceIndex] != targetSlot {
+                    continue
+                }
+                if receiverArgCount == 1 && sourceIndex == 0 {
+                    return receiverSyntax
+                }
+                let argIndex = sourceIndex - receiverArgCount
+                return if argIndex >= 0 && argIndex < sourceArguments.Count {
+                    sourceArguments[argIndex]
+                } else {
+                    default(ExpressionSyntax?)
+                }
+            }
+            return default(ExpressionSyntax?)
+        }
+    )
+
+    /// Builds caller-info context for an imported CLR call with positional argument syntax.
+    internal func ForPositionalClrCall(
+        location TextLocation,
+        enclosingFunction FunctionSymbol?,
+        parameters[]ParameterInfo,
+        argumentSyntaxAt((int32) -> ExpressionSyntax?)?,
+        suppliedCount int32
+    ) CallerInfoContext -> CallerInfoContext(
+        location,
+        enclosingFunction,
+        if argumentSyntaxAt == nil {
+            default(((string) -> ExpressionSyntax?)?)
+        } else {
+            (targetName string) -> {
+                let limit = Math.Min(suppliedCount, parameters.Length)
+                for var i = 0; i < limit; i++ {
+                    if string.Equals(parameters[i].Name, targetName, StringComparison.Ordinal) {
+                        return argumentSyntaxAt(i)
+                    }
+                }
+                return default(ExpressionSyntax?)
+            }
+        }
+    )
+
+    /// Computes the C# caller member name for the active enclosing function.
+    internal func GetCallerMemberName(function FunctionSymbol?) string {
+        if function == nil {
+            return string.Empty
+        }
+        if function.CallerMemberName is {} explicitName {
+            return explicitName
+        }
+        if function.AssociatedSymbol is PropertySymbol property {
+            if property.IsIndexer {
+                if KnownAttributes.TryGetIndexerName(property.Attributes, out var indexerName) {
+                    return indexerName
+                }
+                return "Item"
+            }
+            return property.Name
+        }
+        if function.IsTopLevelEntryPoint {
+            return "<Main>$"
+        }
+        if function.IsStaticInitializer {
+            return ".cctor"
+        }
+        return function.Name
+    }
+
+    /// Maps a field symbol name (including auto-property backing fields) to its
+    /// source-level caller member name.
+    internal func GetFieldInitializerMemberName(fieldName string) string {
+        if fieldName.StartsWith("<", StringComparison.Ordinal) && fieldName.EndsWith(
+            BackingFieldSuffix,
+            StringComparison.Ordinal
+        ) &&
+            fieldName.Length > BackingFieldSuffix.Length +
+            1 {
+            return fieldName.Substring(1, fieldName.Length - BackingFieldSuffix.Length - 1)
+        }
+        return fieldName
+    }
+
+    /// Substitutes a caller-info argument when an optional parameter carries an
+    /// applicable caller-info attribute, following C# precedence:
+    /// CallerLineNumber > CallerFilePath > CallerMemberName > CallerArgumentExpression.
+    internal func TryCreateArgument(
+        attributes CallerInfoAttributes,
+        omittedParameterName string?,
+        targetType TypeSymbol,
+        callerInfo CallerInfoContext
+    ) BoundExpression? {
+        if !attributes.HasAny || !callerInfo.HasCallSite {
+            return nil
+        }
+        if attributes.HasCallerLineNumber &&
+            callerInfo.Location.Text != nil &&
+            CanConvertCallerInfo(TypeSymbol.Int32, targetType) {
+            return CreateInt32Argument(callerInfo.Location.StartLine + 1, targetType)
+        }
+        if attributes.HasCallerFilePath &&
+            callerInfo.Location.Text != nil &&
+            CanConvertCallerInfo(TypeSymbol.String, targetType) {
+            return CreateStringArgument(callerInfo.Location.FileName ?? string.Empty, targetType)
+        }
+        if attributes.HasCallerMemberName && CanConvertCallerInfo(TypeSymbol.String, targetType) {
+            return CreateStringArgument(GetCallerMemberName(callerInfo.EnclosingFunction), targetType)
+        }
+        if attributes.CallerArgumentExpressionParameterName is {} targetParameterName && !string.Equals(
+            targetParameterName,
+            omittedParameterName,
+            StringComparison.Ordinal
+        ) &&
+            CanConvertCallerInfo(TypeSymbol.String, targetType) &&
+            callerInfo.ResolveArgumentSyntax?(targetParameterName) is {} argumentSyntax &&
+            GetArgumentExpressionText(argumentSyntax) is {} expressionText {
+            return CreateStringArgument(expressionText, targetType)
+        }
+        return nil
+    }
+
+    /// Extracts the trimmed argument expression text per C# CallerArgumentExpression rules.
+    internal func GetArgumentExpressionText(syntax ExpressionSyntax) string? {
+        var current ExpressionSyntax = switch syntax {
+            case named is NamedArgumentExpressionSyntax: named.Expression
+            case namedTuple is NamedTupleElementSyntax: namedTuple.Expression
+            default: syntax
+        }
+        if current is RefArgumentExpressionSyntax refArg {
+            if refArg.Expression is {} inner {
+                current = inner
+            } else if refArg.IsInlineDeclaration {
+                let startToken = refArg.DeclarationKeyword ?? refArg.DiscardToken
+                if startToken == nil {
+                    return nil
+                }
+                let span = TextSpan.FromBounds(startToken.Span.Start, refArg.Span.End)
+                return refArg.SyntaxTree.Text.ToString(span).Trim()
+            } else {
+                return nil
+            }
+        }
+        while current is ParenthesizedExpressionSyntax parenthesized {
+            current = parenthesized.Expression
+        }
+        return current.SyntaxTree.Text.ToString(current.Span).Trim()
+    }
+
+    private func CanConvertCallerInfo(sourceType TypeSymbol, targetType TypeSymbol) bool {
+        if targetType == TypeSymbol.Error || targetType == TypeSymbol.Void {
+            return false
+        }
+        let conversion = Conversion.Classify(sourceType, targetType)
+        return conversion.Exists &&
+            (conversion.IsIdentity || conversion.IsImplicit) &&
+            !conversion.IsStructuralProjection
+    }
+
+    private func CreateStringArgument(text string, targetType TypeSymbol) BoundExpression {
+        if targetType.StripToBareShape() == TypeSymbol.String {
+            return BoundLiteralExpression(nil, text, targetType)
+        }
+        return BoundConversionExpression(nil, targetType, BoundLiteralExpression(nil, text, TypeSymbol.String))
+    }
+
+    private func CreateInt32Argument(lineNumber int32, targetType TypeSymbol) BoundExpression {
+        let valueType = if targetType.TryGetValueNullableUnderlying(out var underlying) {
+            underlying
+        } else {
+            targetType
+        }
+        let converted BoundExpression = switch valueType.ClrType?.FullName {
+            case "System.Int32": BoundLiteralExpression(nil, lineNumber, valueType)
+            case "System.Int64": BoundLiteralExpression(nil, cast[int64](lineNumber), valueType)
+            case "System.Single": BoundLiteralExpression(nil, cast[float32](lineNumber), valueType)
+            case "System.Double": BoundLiteralExpression(nil, cast[float64](lineNumber), valueType)
+            case "System.Decimal": BoundLiteralExpression(nil, cast[decimal](lineNumber), valueType)
+            default: BoundConversionExpression(
+                nil,
+                valueType,
+                BoundLiteralExpression(nil, lineNumber, TypeSymbol.Int32)
+            )
+        }
+        return if object.ReferenceEquals(valueType, targetType) {
+            converted
+        } else {
+            BoundConversionExpression(nil, targetType, converted)
+        }
+    }
+}

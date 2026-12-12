@@ -829,6 +829,10 @@ class ImportedTypeSymbol : TypeSymbol {
                 if TryGetOptionalDefault(clrParameters[i], out var defaultValue) {
                     parameters[i].SetExplicitDefaultValue(defaultValue)
                 }
+                let callerInfo = CallerInfo.FromClrParameter(clrParameters[i])
+                if callerInfo.HasAny {
+                    parameters[i].SetCallerInfo(callerInfo)
+                }
             }
         }
 

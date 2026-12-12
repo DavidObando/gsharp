@@ -2620,6 +2620,12 @@ internal partial class OverloadResolver {
                 return false
             }
         }
+        let ctorCallerInfo = CallerInfo.ForUserCall(
+            diagnosticLocation,
+            getCurrentFunction(),
+            parameters,
+            parameterSyntax
+        )
         for var i = 0; i < parameters.Length; i++ {
             if (filled[i]) {
                 continue
@@ -2634,7 +2640,7 @@ internal partial class OverloadResolver {
                 permutedBound = ImmutableArray[BoundExpression].Empty
                 return false
             }
-            slotted[i] = CreateOptionalUserDefaultArgument(parameters[i])
+            slotted[i] = CreateOptionalUserDefaultArgument(parameters[i], callerInfo: ctorCallerInfo)
         }
         permutedBound = ImmutableArray.Create(slotted)
         return true

@@ -565,6 +565,7 @@ internal class LambdaBinder {
         let outerScope = Scope
         let outerFunction = getCurrentFunction()
         Scope = BoundScope(outerScope)
+        synthetic.CallerMemberName = CallerInfo.GetCallerMemberName(outerFunction)
         setCurrentFunction(synthetic)
         synthetic.LexicalEnclosingType = ResolveLexicalEnclosingType(outerFunction)
         for ps in synthetic.Parameters {
@@ -1709,6 +1710,7 @@ internal class LambdaBinder {
             default(DeferredReturnState?)
         }
         Scope = BoundScope(outerScope)
+        placeholder.CallerMemberName = CallerInfo.GetCallerMemberName(outerFunction)
         setCurrentFunction(placeholder)
         placeholder.LexicalEnclosingType = ResolveLexicalEnclosingType(outerFunction)
         for ps in placeholder.Parameters {

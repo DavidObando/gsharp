@@ -174,7 +174,9 @@ internal partial class DeclarationBinder {
         var clrInit BaseConstructorInitializer? = nil
         var gsharpInit BaseConstructorInitializer? = nil
         let savedFunction = getCurrentFunction()
-        setCurrentFunction(CreateFieldInitializerAccessibilityContext(structSymbol))
+        let primaryCtorBaseContext = CreateFieldInitializerAccessibilityContext(structSymbol)
+        primaryCtorBaseContext.CallerMemberName = ".ctor"
+        setCurrentFunction(primaryCtorBaseContext)
         try {
             {
                 using let _ = PushStaticMemberScope(structSymbol)
@@ -540,13 +542,23 @@ internal partial class DeclarationBinder {
                 packed.Add(element)
             }
             let arrayExpr = BoundArrayCreationExpression(syntax: nil, sliceType, packed.MoveToImmutable())
+            let baseCtorCallerInfo = CallerInfo.ForPositionalClrCall(
+                location,
+                getCurrentFunction(),
+                ctorParams,
+                argSyntax,
+                boundArguments.Count
+            )
             let expandedBuilder = ImmutableArray.CreateBuilder[BoundExpression](ctorParams.Length)
             for var i = 0; i < paramsIndex; i++ {
                 expandedBuilder.Add(
                     if i < boundArguments.Count {
                         boundArguments[i]
                     } else {
-                        ConversionClassifier.CreateOptionalDefaultArgument(ctorParams[i])
+                        ConversionClassifier.CreateOptionalDefaultArgument(
+                            ctorParams[i],
+                            callerInfo: baseCtorCallerInfo
+                        )
                     }
                 )
             }
@@ -561,8 +573,25 @@ internal partial class DeclarationBinder {
             // the compiler crashes with an IndexOutOfRangeException. Before this
             // fix the case was unreachable from an erased argument only because
             // resolution never ran at all.
-            orderedArgs = ConversionClassifier.AppendOmittedOptionalArguments(boundArguments.ToImmutable(), ctorParams)
+            orderedArgs = ConversionClassifier.AppendOmittedOptionalArguments(
+                boundArguments.ToImmutable(),
+                ctorParams,
+                callerInfo: CallerInfo.ForPositionalClrCall(
+                    location,
+                    getCurrentFunction(),
+                    ctorParams,
+                    argSyntax,
+                    boundArguments.Count
+                )
+            )
         }
+        let baseCtorCallerInfoForLoop = CallerInfo.ForPositionalClrCall(
+            location,
+            getCurrentFunction(),
+            ctorParams,
+            argSyntax,
+            suppliedArgumentCount
+        )
         let refKindsBuilder = ImmutableArray.CreateBuilder[RefKind](ctorParams.Length)
         let convertedArgs = ImmutableArray.CreateBuilder[BoundExpression](ctorParams.Length)
         for var i = 0; i < ctorParams.Length; i++ {
@@ -585,7 +614,8 @@ internal partial class DeclarationBinder {
                         i,
                         ConversionClassifier.CreateOptionalDefaultArgument(
                             ctorParams[i],
-                            parameterType: optionalPointee
+                            parameterType: optionalPointee,
+                            callerInfo: baseCtorCallerInfoForLoop
                         )
                     )
                 }
@@ -733,8 +763,12 @@ internal partial class DeclarationBinder {
             // the same recovery #1471 applies to an explicit `default`
             // argument, and the reason it matters is identical: `default(T)`
             // must reify over the real slot rather than lower to `ldnull`.
-            if symbolicTarget != nil && i >= suppliedArgumentCount && orderedArg is BoundDefaultExpression {
-                orderedArg = BoundDefaultExpression(orderedArg.Syntax, symbolicTarget)
+            if symbolicTarget != nil && i >= suppliedArgumentCount {
+                orderedArg = ConversionClassifier.CreateOptionalDefaultArgument(
+                    ctorParams[i],
+                    parameterType: symbolicTarget,
+                    callerInfo: baseCtorCallerInfoForLoop
+                )
             }
             if conversions.TryRejectClrPlatformContainerArgument(
                 orderedArg,
@@ -939,11 +973,24 @@ internal partial class DeclarationBinder {
             Diagnostics.ReportNoMatchingBaseConstructor(location, baseClassSymbol.Name, boundArguments.Count)
             return nil
         }
+        let primaryBaseCallerInfo = CallerInfo.ForPositionalUserCall(
+            location,
+            getCurrentFunction(),
+            baseParams,
+            (k int32) -> if k < boundArguments.Count {
+                boundArguments[k].Syntax as ExpressionSyntax
+            } else {
+                default(ExpressionSyntax?)
+            },
+            boundArguments.Count
+        )
         let convertedArgs = ImmutableArray.CreateBuilder[BoundExpression](baseParams.Length)
         for var i = 0; i < baseParams.Length; i++ {
             let parameter = baseParams[i]
             if i >= boundArguments.Count {
-                convertedArgs.Add(CreateProjectedOptionalUserDefaultArgument(parameter, parameter.Type))
+                convertedArgs.Add(
+                    OverloadResolver.CreateOptionalUserDefaultArgument(parameter, parameter.Type, primaryBaseCallerInfo)
+                )
                 continue
             }
             var argument = boundArguments[i]
@@ -1114,10 +1161,27 @@ internal partial class DeclarationBinder {
             return nil
         }
         let bestParamTypes = baseClassSymbol.GetConstructorParameterTypesForConstruction(best)
+        let explicitBaseCallerInfo = CallerInfo.ForPositionalUserCall(
+            location,
+            getCurrentFunction(),
+            best.Parameters,
+            (k int32) -> if k < boundArguments.Count {
+                boundArguments[k].Syntax as ExpressionSyntax
+            } else {
+                default(ExpressionSyntax?)
+            },
+            boundArguments.Count
+        )
         let convertedArgs = ImmutableArray.CreateBuilder[BoundExpression](best.Parameters.Length)
         for var i = 0; i < best.Parameters.Length; i++ {
             if i >= boundArguments.Count {
-                convertedArgs.Add(CreateProjectedOptionalUserDefaultArgument(best.Parameters[i], bestParamTypes[i]))
+                convertedArgs.Add(
+                    OverloadResolver.CreateOptionalUserDefaultArgument(
+                        best.Parameters[i],
+                        bestParamTypes[i],
+                        explicitBaseCallerInfo
+                    )
+                )
                 continue
             }
             if IsImplicitInArgument(best.Parameters[i], boundArguments[i]) {
@@ -1840,14 +1904,6 @@ internal partial class DeclarationBinder {
             case "in": RefKind.In
             default: RefKind.None
         }
-
-        private func CreateProjectedOptionalUserDefaultArgument(
-            parameter ParameterSymbol,
-            targetType TypeSymbol
-        ) BoundExpression -> ConversionClassifier.CreateConstantDefaultArgument(
-            parameter.ExplicitDefaultValue,
-            targetType
-        )
 
         private func TryGetAddressedArgumentType(
             argument BoundExpression,

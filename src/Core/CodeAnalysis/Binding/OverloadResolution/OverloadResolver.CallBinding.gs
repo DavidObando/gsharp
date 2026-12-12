@@ -2692,11 +2692,19 @@ internal partial class OverloadResolver {
             ) {
                 return BoundErrorExpression(nil)
             }
+            let callerInfo = CallerInfo.ForUserCall(
+                syntax.Location,
+                getCurrentFunction(),
+                function.Parameters,
+                parameterSyntax
+            )
             boundArguments = ImmutableArray.CreateBuilder[BoundExpression](permutedBound.Length)
             for var i = 0; i < permutedBound.Length; i++ {
                 if permutedBound[i] == nil {
                     // ADR-0063: fill the omitted optional slot with the parameter's default.
-                    boundArguments.Add(CreateOptionalUserDefaultArgument(function.Parameters[i]))
+                    boundArguments.Add(
+                        CreateOptionalUserDefaultArgument(function.Parameters[i], callerInfo: callerInfo)
+                    )
                 } else {
                     boundArguments.Add(permutedBound[i])
                 }
@@ -2707,12 +2715,20 @@ internal partial class OverloadResolver {
                 parameterSyntax[i] = syntax.Arguments[i]
             }
         }
+        let userCallCallerInfo = CallerInfo.ForUserCall(
+            syntax.Location,
+            getCurrentFunction(),
+            function.Parameters,
+            parameterSyntax
+        )
         if isVariadic && boundArguments.Count < fixedParamCount {
             let paddedSyntax = [fixedParamCount]ExpressionSyntax?
             Array.Copy(parameterSyntax, paddedSyntax, parameterSyntax.Length)
             parameterSyntax = paddedSyntax
             for var i = boundArguments.Count; i < fixedParamCount; i++ {
-                boundArguments.Add(CreateOptionalUserDefaultArgument(function.Parameters[i]))
+                boundArguments.Add(
+                    CreateOptionalUserDefaultArgument(function.Parameters[i], callerInfo: userCallCallerInfo)
+                )
             }
         }
         var hasErrors = false
@@ -2844,7 +2860,9 @@ internal partial class OverloadResolver {
                 !parameter.IsVariadic &&
                 expectedType != nil &&
                 expectedType != parameter.Type {
-                boundArguments[i] = (argument = CreateOptionalUserDefaultArgument(parameter, expectedType))
+                boundArguments[i] = (
+                    argument = CreateOptionalUserDefaultArgument(parameter, expectedType, userCallCallerInfo)
+                )
             }
             // Issue #1238: a deferred target-typed conditional/if/switch
             // argument is re-bound here against the resolved parameter type so

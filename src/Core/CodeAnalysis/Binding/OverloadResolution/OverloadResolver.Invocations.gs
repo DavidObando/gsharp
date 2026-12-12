@@ -464,6 +464,7 @@ internal partial class OverloadResolver {
             }
         }
         if !parameters.IsDefaultOrEmpty {
+            let callerInfo = CallerInfo.ForUserCall(syntax.Location, getCurrentFunction(), parameters, parameterSyntax)
             let filled = permutedArgs.ToBuilder()
             if isVariadic && filled.Count == functionType.Arity && filled[fixedCount] == nil {
                 filled.RemoveAt(fixedCount)
@@ -481,7 +482,7 @@ internal partial class OverloadResolver {
                     )
                     return false
                 }
-                let argument = CreateOptionalUserDefaultArgument(parameters[i])
+                let argument = CreateOptionalUserDefaultArgument(parameters[i], callerInfo: callerInfo)
                 if i < filled.Count {
                     filled[i] = argument
                 } else {
@@ -643,8 +644,14 @@ internal partial class OverloadResolver {
                 return false
             }
             let filled = arguments.ToBuilder()
+            let namedDelegateCallerInfo = CallerInfo.ForUserCall(
+                syntax.Location,
+                getCurrentFunction(),
+                parameters,
+                parameterSyntax
+            )
             for var i = 0; i < filled.Count; i++ {
-                filled[i] ??= CreateOptionalUserDefaultArgument(parameters[i])
+                filled[i] ??= CreateOptionalUserDefaultArgument(parameters[i], callerInfo: namedDelegateCallerInfo)
             }
             arguments = filled.MoveToImmutable()
         } else {
@@ -687,10 +694,16 @@ internal partial class OverloadResolver {
                 return false
             }
         } else if arguments.Length < parameters.Length {
+            let paddedCallerInfo = CallerInfo.ForUserCall(
+                syntax.Location,
+                getCurrentFunction(),
+                parameters,
+                parameterSyntax
+            )
             let padded = ImmutableArray.CreateBuilder[BoundExpression](parameters.Length)
             padded.AddRange(arguments)
             for var i = arguments.Length; i < parameters.Length; i++ {
-                padded.Add(CreateOptionalUserDefaultArgument(parameters[i]))
+                padded.Add(CreateOptionalUserDefaultArgument(parameters[i], callerInfo: paddedCallerInfo))
             }
             arguments = padded.MoveToImmutable()
         }
@@ -1562,8 +1575,19 @@ internal partial class OverloadResolver {
             if isVariadic && filledArguments[fixedUserParamCount] == nil {
                 filledArguments.RemoveAt(fixedUserParamCount)
             }
+            let reorderedExtensionCallerInfo = CallerInfo.ForUserCall(
+                ce.Location,
+                getCurrentFunction(),
+                extension.Parameters,
+                permutedSyntax,
+                parameterOffset: 1,
+                receiverSyntax: receiver.Syntax as ExpressionSyntax
+            )
             for var i = 0; i < filledArguments.Count; i++ {
-                filledArguments[i] ??= CreateOptionalUserDefaultArgument(extension.Parameters[i + 1])
+                filledArguments[i] ??= CreateOptionalUserDefaultArgument(
+                    extension.Parameters[i + 1],
+                    callerInfo: reorderedExtensionCallerInfo
+                )
             }
             permutedArguments = filledArguments.ToImmutable()
         } else {
@@ -1573,12 +1597,22 @@ internal partial class OverloadResolver {
             }
             permutedArguments = arguments
         }
+        let extensionCallerInfo = CallerInfo.ForUserCall(
+            ce.Location,
+            getCurrentFunction(),
+            extension.Parameters,
+            permutedSyntax,
+            parameterOffset: 1,
+            receiverSyntax: receiver.Syntax as ExpressionSyntax
+        )
         // Pad only fixed optional parameters; the carrier is synthesized below.
         if (argumentNames.IsDefault || isVariadic) && permutedArguments.Length < fixedUserParamCount {
             let padded = ImmutableArray.CreateBuilder[BoundExpression](fixedUserParamCount)
             padded.AddRange(permutedArguments)
             for var i = permutedArguments.Length; i < fixedUserParamCount; i++ {
-                padded.Add(CreateOptionalUserDefaultArgument(extension.Parameters[i + 1]))
+                padded.Add(
+                    CreateOptionalUserDefaultArgument(extension.Parameters[i + 1], callerInfo: extensionCallerInfo)
+                )
             }
             permutedArguments = padded.MoveToImmutable()
             Array.Resize(&permutedSyntax, fixedUserParamCount)
@@ -1737,7 +1771,7 @@ internal partial class OverloadResolver {
                 expectedType != paramType {
                 permutedArguments = permutedArguments.SetItem(
                     i,
-                    CreateOptionalUserDefaultArgument(extension.Parameters[i + 1], expectedType)
+                    CreateOptionalUserDefaultArgument(extension.Parameters[i + 1], expectedType, extensionCallerInfo)
                 )
             }
             let permutedArgument = conversions.ResolveReboundSibling(permutedArguments[i])
@@ -2050,8 +2084,19 @@ internal partial class OverloadResolver {
                 return BoundErrorExpression(nil)
             }
             let filledArguments = permutedArguments.ToBuilder()
+            let reorderedMethodCallerInfo = CallerInfo.ForUserCall(
+                ce.Location,
+                getCurrentFunction(),
+                method.Parameters,
+                permutedSyntax,
+                parameterOffset,
+                receiver.Syntax as ExpressionSyntax
+            )
             for var i = 0; i < filledArguments.Count; i++ {
-                filledArguments[i] ??= CreateOptionalUserDefaultArgument(method.Parameters[i + parameterOffset])
+                filledArguments[i] ??= CreateOptionalUserDefaultArgument(
+                    method.Parameters[i + parameterOffset],
+                    callerInfo: reorderedMethodCallerInfo
+                )
             }
             permutedArguments = filledArguments.MoveToImmutable()
         } else {
@@ -2061,6 +2106,14 @@ internal partial class OverloadResolver {
             }
             permutedArguments = arguments
         }
+        let methodCallerInfo = CallerInfo.ForUserCall(
+            ce.Location,
+            getCurrentFunction(),
+            method.Parameters,
+            permutedSyntax,
+            parameterOffset,
+            receiver.Syntax as ExpressionSyntax
+        )
         // ADR-0063 / issue #1319: pad any omitted trailing optional parameters
         // with their captured default values so the per-position conversion loop
         // binds the full callable parameter list (matching the top-level and
@@ -2071,7 +2124,12 @@ internal partial class OverloadResolver {
             let padded = ImmutableArray.CreateBuilder[BoundExpression](callableParameterCount)
             padded.AddRange(permutedArguments)
             for var i = permutedArguments.Length; i < callableParameterCount; i++ {
-                padded.Add(CreateOptionalUserDefaultArgument(method.Parameters[i + parameterOffset]))
+                padded.Add(
+                    CreateOptionalUserDefaultArgument(
+                        method.Parameters[i + parameterOffset],
+                        callerInfo: methodCallerInfo
+                    )
+                )
             }
             permutedArguments = padded.MoveToImmutable()
         }
@@ -2214,7 +2272,12 @@ internal partial class OverloadResolver {
                 let padded = ImmutableArray.CreateBuilder[BoundExpression](fixedCallableParamCount)
                 padded.AddRange(permutedArguments)
                 for var i = permutedArguments.Length; i < fixedCallableParamCount; i++ {
-                    padded.Add(CreateOptionalUserDefaultArgument(method.Parameters[i + parameterOffset]))
+                    padded.Add(
+                        CreateOptionalUserDefaultArgument(
+                            method.Parameters[i + parameterOffset],
+                            callerInfo: methodCallerInfo
+                        )
+                    )
                 }
                 permutedArguments = padded.MoveToImmutable()
                 Array.Resize(&permutedSyntax, fixedCallableParamCount)
@@ -2280,7 +2343,7 @@ internal partial class OverloadResolver {
                 expectedType != paramType {
                 permutedArguments = permutedArguments.SetItem(
                     i,
-                    CreateOptionalUserDefaultArgument(parameter, expectedType)
+                    CreateOptionalUserDefaultArgument(parameter, expectedType, methodCallerInfo)
                 )
             }
             // ADR-0060 / issue #1133: an inline-decl `out var n` / `out let n` /

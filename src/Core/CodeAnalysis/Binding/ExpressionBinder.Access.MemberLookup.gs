@@ -5101,6 +5101,26 @@ internal partial class ExpressionBinder {
                 )
             }
         }
+        let suppliedIndexCount = if indexSyntaxes != nil {
+            indexSyntaxes.Count
+        } else if singleIndexSyntax != nil {
+            1
+        } else {
+            arguments.Length
+        }
+        let indexerCallerInfo = CallerInfo.ForPositionalClrCall(
+            diagnosticLocation,
+            getCurrentFunction(),
+            indexParameters,
+            (k int32) -> if indexSyntaxes != nil && k < indexSyntaxes.Count {
+                indexSyntaxes[k]
+            } else if k == 0 {
+                singleIndexSyntax
+            } else {
+                default(ExpressionSyntax?)
+            },
+            suppliedIndexCount
+        )
         var orderedArguments = arguments
         if arguments.Length < indexParameters.Length {
             let paramTypeOverrides = Dictionary[int32, TypeSymbol](indexParameters.Length - arguments.Length)
@@ -5117,8 +5137,33 @@ internal partial class ExpressionBinder {
                 indexParameters,
                 method: indexer.GetMethod ?? indexer.SetMethod,
                 receiverType: targetType,
-                parameterTypeOverrides: paramTypeOverrides
+                parameterTypeOverrides: paramTypeOverrides,
+                callerInfo: indexerCallerInfo
             )
+        } else if suppliedIndexCount < indexParameters.Length {
+            var rebuilt ImmutableArray[BoundExpression].Builder? = nil
+            for var i = suppliedIndexCount; i < indexParameters.Length && i < orderedArguments.Length; i++ {
+                if (indexParameters[i].IsOptional || indexParameters[i].HasDefaultValue) && CallerInfo.FromClrParameter(
+                    indexParameters[i]
+                )
+                    .HasAny {
+                    var omittedParamType = MemberLookup.GetIndexerParameterTypeSymbol(targetType, indexer, i)
+                    if omittedParamType is ByRefTypeSymbol omittedByRef && indexParameters[i].ParameterType.IsByRef {
+                        omittedParamType = omittedByRef.PointeeType
+                    }
+                    rebuilt ??= orderedArguments.ToBuilder()
+                    rebuilt[i] = ConversionClassifier.CreateOptionalDefaultArgument(
+                        indexParameters[i],
+                        indexer.GetMethod ?? indexer.SetMethod,
+                        targetType,
+                        parameterType: omittedParamType,
+                        callerInfo: indexerCallerInfo
+                    )
+                }
+            }
+            if rebuilt != nil {
+                orderedArguments = rebuilt.MoveToImmutable()
+            }
         }
         let converted = ImmutableArray.CreateBuilder[BoundExpression](orderedArguments.Length)
         for var i = 0; i < orderedArguments.Length; i++ {
@@ -12744,7 +12789,14 @@ internal partial class ExpressionBinder {
             parameters,
             method: method,
             receiverType: constraintType,
-            symbolicMethodTypeArgs: symbolicMethodTypeArgs
+            symbolicMethodTypeArgs: symbolicMethodTypeArgs,
+            callerInfo: CallerInfo.ForClrCall(
+                callSyntax.Location,
+                getCurrentFunction(),
+                parameters,
+                callSyntax.Arguments,
+                downstreamMapping
+            )
         )
         if resolution.IsExpanded {
             orderedArgs = OverloadResolver.PreserveExpandedArgumentEvaluationOrder(

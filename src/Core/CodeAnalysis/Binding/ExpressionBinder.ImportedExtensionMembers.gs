@@ -1950,7 +1950,18 @@ internal partial class ExpressionBinder {
             parameters,
             method: best,
             receiverType: targetType,
-            symbolicMethodTypeArgs: symbolicArgs
+            symbolicMethodTypeArgs: symbolicArgs,
+            callerInfo: CallerInfo.ForClrCall(
+                ce.Location,
+                getCurrentFunction(),
+                parameters,
+                ce.Arguments,
+                if resolution.IsExpanded {
+                    default(ImmutableArray[int32])
+                } else {
+                    resolution.ParameterMapping
+                }
+            )
         )
         let refKinds = ComputeArgumentRefKinds(parameters)
         overloads.ValidateRefArguments(orderedArgs, refKinds, methodName, ce.Location, parameters)
@@ -6111,7 +6122,18 @@ internal partial class ExpressionBinder {
                     closedAccessor,
                     receiverType,
                     mergedTypeArgs,
-                    paramType
+                    paramType,
+                    CallerInfo.ForPositionalClrCall(
+                        location,
+                        getCurrentFunction(),
+                        parameters,
+                        (idx int32) -> if idx > 0 && idx - 1 < boundIndices.Length {
+                            boundIndices[idx - 1].Syntax as ExpressionSyntax
+                        } else {
+                            default(ExpressionSyntax?)
+                        },
+                        boundIndices.Length + 1
+                    )
                 )
                 if rk == RefKind.In {
                     argsBuilder.Add(conversions.CreateImplicitInReference(defExpr, paramType))

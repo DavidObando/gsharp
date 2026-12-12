@@ -2576,7 +2576,14 @@ internal partial class ExpressionBinder {
                         inheritedParameters,
                         method: best,
                         receiverType: symbolicReceiverType,
-                        symbolicMethodTypeArgs: inheritedTypeArgSymbolsForCall
+                        symbolicMethodTypeArgs: inheritedTypeArgSymbolsForCall,
+                        callerInfo: CallerInfo.ForClrCall(
+                            ce.Location,
+                            getCurrentFunction(),
+                            inheritedParameters,
+                            ce.Arguments,
+                            inheritedDownstreamMapping
+                        )
                     )
                 }
                 let refKinds = ComputeArgumentRefKinds(inheritedParameters)
@@ -3364,7 +3371,16 @@ internal partial class ExpressionBinder {
                 parameters,
                 method: best,
                 receiverType: receiver.Type,
-                symbolicMethodTypeArgs: extensionTypeArgSymbolsForCall
+                symbolicMethodTypeArgs: extensionTypeArgSymbolsForCall,
+                callerInfo: CallerInfo.ForClrCall(
+                    ce.Location,
+                    getCurrentFunction(),
+                    parameters,
+                    ce.Arguments,
+                    downstreamMapping,
+                    receiverArgCount: 1,
+                    receiverSyntax: receiver.Syntax as ExpressionSyntax
+                )
             )
         }
         let refKinds = ComputeArgumentRefKinds(parameters)
@@ -3549,7 +3565,16 @@ internal partial class ExpressionBinder {
                 } else {
                     receiverType
                 },
-                parameterTypeOverrides: parameterTypeOverrides
+                parameterTypeOverrides: parameterTypeOverrides,
+                callerInfo: CallerInfo.ForClrCall(
+                    call.Location,
+                    getCurrentFunction(),
+                    parameters,
+                    call.Arguments,
+                    parameterMapping,
+                    receiverArgCount,
+                    receiver?.Syntax as ExpressionSyntax
+                )
             )
             parameterMapping = default(ImmutableArray[int32])
         }
@@ -5718,7 +5743,14 @@ internal partial class ExpressionBinder {
             parameters,
             method: method,
             receiverType: constraintType,
-            symbolicMethodTypeArgs: symbolicMethodTypeArgs
+            symbolicMethodTypeArgs: symbolicMethodTypeArgs,
+            callerInfo: CallerInfo.ForClrCall(
+                ce.Location,
+                getCurrentFunction(),
+                parameters,
+                ce.Arguments,
+                downstreamMapping
+            )
         )
         if resolution.IsExpanded {
             orderedArgs = OverloadResolver.PreserveExpandedArgumentEvaluationOrder(
