@@ -1666,6 +1666,78 @@ public struct SourceInlineLong3Pack1AfterByte {
     }
 
     @Fact
+    func NestedInlineArrayOverDisjointExplicitStruct_ExceedsAggregateRangeBudget_FailsClosedQuickly() {
+        // S11 has 2048 disjoint GC ranges. InnerArr ([InlineArray(2)] of S11) produces 2048 strided ranges
+        // with Count == 2. OuterArr ([InlineArray(2048)] of InnerArr) would expand 2048 * 2048 = 4,194,304
+        // ranges if the budget were checked per span instead of against aggregate builder.Count.
+        let lines = List[string]()
+        lines.Add("using System.Runtime.CompilerServices;")
+        lines.Add("using System.Runtime.InteropServices;")
+        lines.Add("namespace N5144NestedIA {")
+        lines.Add("    [StructLayout(LayoutKind.Explicit, Size = 16)]")
+        lines.Add("    public struct S0 { [FieldOffset(0)] public object Ref; }")
+        for var i = 1; i <= 11; i++ {
+            let halfSize = 16 << (i - 1)
+            lines.Add("    [StructLayout(LayoutKind.Explicit)]")
+            lines.Add(
+                "    public struct S${i} { [FieldOffset(0)] public S${i - 1} Left; [FieldOffset(${halfSize})] public S${i - 1} Right; }"
+            )
+        }
+        lines.Add("    [InlineArray(2)]")
+        lines.Add("    public struct InnerArr { private S11 _e; }")
+        lines.Add("    [InlineArray(2048)]")
+        lines.Add("    public struct OuterArr { private InnerArr _e; }")
+        lines.Add("}")
+        using let fixture = CSharpFixture(string.Join("\n", lines), assemblyName: "NestedIA5144")
+        using let resolver = HandleResolver([]string{fixture.AssemblyPath})
+        let module = resolver.ImageSet!!.FindModule("NestedIA5144")!!
+
+        let innerArr = TypeOf(module, "N5144NestedIA.InnerArr")
+        Assert.True(
+            MetadataStructLayout.TryComputeLayout(
+                innerArr,
+                out var innerLayout,
+                pointerSize: 8,
+                allowManagedReferences: true
+            )
+        )
+        Assert.Equal(2048, innerLayout.GcSlotRanges.Length)
+
+        let outerArr = TypeOf(module, "N5144NestedIA.OuterArr")
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(outerArr, out _, pointerSize: 8, allowManagedReferences: true)
+        )
+    }
+
+    @Fact
+    func ExplicitRefStructWithByRefField_ObjectAndRefIntAtOffset0_FailsClosed() {
+        // CoreCLR rejects overlapping an object reference with an interior byref (`ref int`) at offset 0
+        // (TypeLoadException). Interior byref fields must fail closed until separate byref-slot tracking exists.
+        let peBytes = BuildExplicitByRefStructPe("ExplicitByRef5144")
+        using let handles = MetadataModel.Override(MetadataModelMode.Handles)
+        using let baseResolver = ReferenceResolver.Default()
+        let combined = ImmutableArray.CreateBuilder[ReferenceImage]()
+        combined.Add(ReferenceImage(peBytes, nil, true))
+        for m in baseResolver.ImageSet!!.Modules {
+            combined.Add(ReferenceImage(m.Image, m.Path, false))
+        }
+        let set = ReferenceImageSet(combined.ToImmutable())
+        let mod = set.FindModule("ExplicitByRef5144")!!
+
+        let objAndRef = TypeOf(mod, "ExplicitObjectAndRefInt")
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(objAndRef, out _, pointerSize: 8))
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(objAndRef, out _, pointerSize: 8, allowManagedReferences: true)
+        )
+
+        let refOnly = TypeOf(mod, "ExplicitRefIntOnly")
+        Assert.False(MetadataStructLayout.TryComputeUnmanagedLayout(refOnly, out _, pointerSize: 8))
+        Assert.False(
+            MetadataStructLayout.TryComputeLayout(refOnly, out _, pointerSize: 8, allowManagedReferences: true)
+        )
+    }
+
+    @Fact
     func BranchingGenericRecursion_GrowPairTT_CompletesInLinearTimeAndFailsClosed() {
         // Synthetic PE with `Pair<T1, T2>` and `struct Grow<T> { Grow<Pair<T, T>> Next; }`.
         // Each depth step shares the same TypeSymbol in both type arguments of Pair<X, X>, creating a 2^depth
@@ -2262,6 +2334,113 @@ func Main() {
             MetadataTokens.MethodDefinitionHandle(1)
         )
         md.AddGenericParameter(actualGrow, GenericParameterAttributes.None, md.GetOrAddString("T"), 0)
+
+        let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(md), BlobBuilder())
+        let peBlob = BlobBuilder()
+        peBuilder.Serialize(peBlob)
+        return peBlob.ToArray()
+    }
+
+    // Builds a synthetic PE containing two explicit-layout ref structs with interior `byref` (`ref int`) fields:
+    // - ExplicitObjectAndRefInt: `object Obj` at offset 0 and `ref int RefVal` at offset 0
+    // - ExplicitRefIntOnly: `ref int RefVal` at offset 0
+    private func BuildExplicitByRefStructPe(assemblyName string)[]uint8 {
+        let md = MetadataBuilder()
+        md.AddModule(
+            0,
+            md.GetOrAddString(assemblyName + ".dll"),
+            md.GetOrAddGuid(Guid.NewGuid()),
+            GuidHandle(),
+            GuidHandle()
+        )
+        md.AddAssembly(
+            md.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            StringHandle(),
+            BlobHandle(),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef EntityHandle = md.AddAssemblyReference(
+            md.GetOrAddString("System.Private.CoreLib"),
+            Version(10, 0, 0, 0),
+            StringHandle(),
+            BlobHandle(),
+            cast[AssemblyFlags](0),
+            BlobHandle()
+        )
+        let valueTypeRef EntityHandle = md.AddTypeReference(
+            coreRef,
+            md.GetOrAddString("System"),
+            md.GetOrAddString("ValueType")
+        )
+        let byRefLikeAttrRef EntityHandle = md.AddTypeReference(
+            coreRef,
+            md.GetOrAddString("System.Runtime.CompilerServices"),
+            md.GetOrAddString("IsByRefLikeAttribute")
+        )
+        let ctorSig = BlobBuilder()
+        BlobEncoder(ctorSig).MethodSignature(isInstanceMethod: true).Parameters(
+            0,
+            (r ReturnTypeEncoder) -> r.Void(),
+            (_ ParametersEncoder) -> { }
+        )
+        let byRefLikeCtor EntityHandle = md.AddMemberReference(
+            byRefLikeAttrRef,
+            md.GetOrAddString(".ctor"),
+            md.GetOrAddBlob(ctorSig)
+        )
+        let emptyAttrBlob = BlobBuilder()
+        emptyAttrBlob.WriteUInt16(1)
+        emptyAttrBlob.WriteUInt16(0)
+        let emptyAttrBlobHandle = md.GetOrAddBlob(emptyAttrBlob)
+
+        md.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            StringHandle(),
+            md.GetOrAddString("<Module>"),
+            EntityHandle(),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+
+        // ECMA-335 field signatures: object = [0x06, 0x1C], ref int = [0x06, 0x10, 0x08].
+        let objSig = BlobBuilder()
+        objSig.WriteBytes([]uint8{0x06, 0x1C})
+        let objSigHandle = md.GetOrAddBlob(objSig)
+
+        let byRefIntSig = BlobBuilder()
+        byRefIntSig.WriteBytes([]uint8{0x06, 0x10, 0x08})
+        let byRefIntSigHandle = md.GetOrAddBlob(byRefIntSig)
+
+        let fObj = md.AddFieldDefinition(FieldAttributes.Public, md.GetOrAddString("Obj"), objSigHandle)
+        md.AddFieldLayout(fObj, 0)
+        let fRef = md.AddFieldDefinition(FieldAttributes.Public, md.GetOrAddString("RefVal"), byRefIntSigHandle)
+        md.AddFieldLayout(fRef, 0)
+
+        let fRefOnly = md.AddFieldDefinition(FieldAttributes.Public, md.GetOrAddString("RefVal"), byRefIntSigHandle)
+        md.AddFieldLayout(fRefOnly, 0)
+
+        let expStructAttrs = TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.ExplicitLayout
+        let objAndRefType EntityHandle = md.AddTypeDefinition(
+            expStructAttrs,
+            StringHandle(),
+            md.GetOrAddString("ExplicitObjectAndRefInt"),
+            valueTypeRef,
+            fObj,
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        md.AddCustomAttribute(objAndRefType, byRefLikeCtor, emptyAttrBlobHandle)
+
+        let refOnlyType EntityHandle = md.AddTypeDefinition(
+            expStructAttrs,
+            StringHandle(),
+            md.GetOrAddString("ExplicitRefIntOnly"),
+            valueTypeRef,
+            fRefOnly,
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        md.AddCustomAttribute(refOnlyType, byRefLikeCtor, emptyAttrBlobHandle)
 
         let peBuilder = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(md), BlobBuilder())
         let peBlob = BlobBuilder()

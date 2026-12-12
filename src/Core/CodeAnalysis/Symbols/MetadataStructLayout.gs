@@ -565,7 +565,7 @@ internal shared class MetadataStructLayout {
     /// @param type The type symbol to measure.
     /// @param layout The computed layout on success.
     /// @param pointerSize Target pointer size in bytes (`4` or `8`; `0` defaults to `nint.Size`).
-    /// @param allowManagedReferences When `true`, managed references and `byref` fields measure as pointer-sized slots.
+    /// @param allowManagedReferences When `true`, managed object references measure as pointer-sized slots (interior `byref` / `ref T` fields fail closed).
     /// @param context Optional compilation import context for consumer-dependent generic constructions.
     /// @returns `true` when [`type`](paramref) has a deterministic layout under the selected mode.
     internal func TryComputeLayout(
@@ -913,13 +913,11 @@ internal shared class MetadataStructLayout {
             return true
         }
 
-        // Managed interior reference (`byref` / `ref T` field).
+        // Managed interior reference (`byref` / `ref T` field): CoreCLR distinguishes interior byref slots
+        // from object-reference slots (e.g., rejecting overlapping `object` and `ref int` at the same offset),
+        // so fail closed until separate byref-slot tracking is supported.
         if type is ByRefTypeSymbol {
-            if !allowManagedReferences {
-                return false
-            }
-            layout = MakeScalarLayout(pointerSize, pointerSize, containsReferences: true)
-            return true
+            return false
         }
 
         // Source enum.
@@ -1444,7 +1442,8 @@ internal shared class MetadataStructLayout {
             var normalizedGc = ImmutableArray[MetadataByteRange].Empty
             var normalizedNonRef = ImmutableArray.Create(MetadataByteRange(0, total, total, 1))
             if elemLayout.ContainsReferences {
-                if !MetadataByteRange.TryComplement(elemLayout.GcSlotRanges, elementStride, out var elemNonRef) {
+                if !MetadataByteRange.TryComplement(elemLayout.GcSlotRanges, elementStride, out var elemNonRef) ||
+                    elemNonRef.Length > MetadataByteRange.MaxNormalizedRanges {
                     return false
                 }
                 if !TryRepeatRanges(elemLayout.GcSlotRanges, elementStride, inlineArrayLength, out var repeatedGc) ||
@@ -1656,24 +1655,35 @@ internal shared class MetadataStructLayout {
             repeated = ImmutableArray[MetadataByteRange].Empty
             return true
         }
+        let maxRanges64 = int64(MetadataByteRange.MaxNormalizedRanges)
+        if int64(ranges.Length) > maxRanges64 {
+            repeated = ImmutableArray[MetadataByteRange].Empty
+            return false
+        }
         let builder = ImmutableArray.CreateBuilder[MetadataByteRange](ranges.Length)
         let stride64 = int64(elementStride)
         for span in ranges {
             if span.Count == 1 {
+                if int64(builder.Count) + 1 > maxRanges64 {
+                    repeated = ImmutableArray[MetadataByteRange].Empty
+                    return false
+                }
                 builder.Add(MetadataByteRange(span.Start, span.Length, stride64, repeatCount))
                 continue
             }
             if span.Start == 0 && span.Length == span.Stride && int64(span.Count) * span.Stride == stride64 {
                 let mergedCount = int64(span.Count) * int64(repeatCount)
-                if mergedCount > int64(int32.MaxValue) {
+                if mergedCount > int64(int32.MaxValue) || int64(builder.Count) + 1 > maxRanges64 {
                     repeated = ImmutableArray[MetadataByteRange].Empty
                     return false
                 }
                 builder.Add(MetadataByteRange(0, span.Length, span.Stride, int32(mergedCount)))
                 continue
             }
-            // Nested non-contiguous strided inline array: expand within a bounded budget, else fail closed.
-            if int64(span.Count) * int64(repeatCount) > 4096 {
+            // Nested non-contiguous strided inline array: enforce the aggregate MaxNormalizedRanges cap
+            // before expanding this span so total builder growth remains strictly bounded.
+            let addedCount = int64(repeatCount)
+            if int64(span.Count) * addedCount > maxRanges64 || int64(builder.Count) + addedCount > maxRanges64 {
                 repeated = ImmutableArray[MetadataByteRange].Empty
                 return false
             }
