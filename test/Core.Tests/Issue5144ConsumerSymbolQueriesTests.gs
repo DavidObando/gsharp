@@ -15,6 +15,10 @@ import System
 import System.Collections.Immutable
 import System.IO
 import System.Linq
+import System.Reflection
+import System.Reflection.Metadata
+import System.Reflection.Metadata.Ecma335
+import System.Reflection.PortableExecutable
 import Xunit
 
 /// ADR-0209 PR 6b (#5144) regressions covering handle-backed `SemanticModel.LookupMembers`,
@@ -115,18 +119,31 @@ namespace Demo
         )
 
         let titles = model.LookupMembers(0, derivedType, "Title")
-        let title = Assert.Single(titles)
+        let title = Assert.IsType[PropertySymbol](Assert.Single(titles))
+        Assert.True(title.IsVirtual)
+        Assert.True(title.IsOverride)
         Assert.Equal(
             "Demo.DerivedHolder.Title string { get; }",
             SymbolDisplay.ToImportedDisplayString(title, SymbolDisplayFormat.Hover, compilation)
         )
 
         let events = model.LookupMembers(0, derivedType, "Changed")
-        let ev = Assert.Single(events)
+        let ev = Assert.IsType[EventSymbol](Assert.Single(events))
+        Assert.True(ev.IsVirtual)
+        Assert.True(ev.IsOverride)
         Assert.Equal(
             "event Demo.DerivedHolder.Changed System.EventHandler?",
             SymbolDisplay.ToImportedDisplayString(ev, SymbolDisplayFormat.Hover, compilation)
         )
+
+        // BaseHolder's new virtual property and event must report IsOverride == false.
+        Assert.True(resolver.TryResolveTypeSymbol("Demo.BaseHolder", out var baseType))
+        let baseTitle = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, baseType, "Title")))
+        Assert.True(baseTitle.IsVirtual)
+        Assert.False(baseTitle.IsOverride)
+        let baseEvent = Assert.IsType[EventSymbol](Assert.Single(model.LookupMembers(0, baseType, "Changed")))
+        Assert.True(baseEvent.IsVirtual)
+        Assert.False(baseEvent.IsOverride)
 
         let sbToStrings = model.LookupMembers(0, sbType, "ToString")
         Assert.Equal(2, sbToStrings.Length)
@@ -762,10 +779,18 @@ func Main() {}
         let mutableRef = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, hostType, "MutableRef")))
         Assert.Equal(RefKind.Ref, mutableRef.ReturnRefKind)
         Assert.False(mutableRef.IsInitOnly)
+        Assert.Equal(
+            "Demo.PropHost.MutableRef int32@ { get; }",
+            SymbolDisplay.ToImportedDisplayString(mutableRef, SymbolDisplayFormat.Hover, compilation)
+        )
 
         let readOnlyRef = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, hostType, "ReadOnlyRef")))
         Assert.Equal(RefKind.RefReadOnly, readOnlyRef.ReturnRefKind)
         Assert.False(readOnlyRef.IsInitOnly)
+        Assert.Equal(
+            "Demo.PropHost.ReadOnlyRef int32@ { get; }",
+            SymbolDisplay.ToImportedDisplayString(readOnlyRef, SymbolDisplayFormat.Hover, compilation)
+        )
 
         let plain = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, hostType, "Plain")))
         Assert.Equal(RefKind.None, plain.ReturnRefKind)
@@ -1048,5 +1073,166 @@ namespace Demo
         let appliedSourceInner = Assert.IsType[MetadataModifiedTypeSymbol](appliedSourceByRef.PointeeType)
         Assert.True(appliedSourceInner.IsCompilationOwned)
         Assert.Equal(ReferenceNullabilityKind.Nullable, appliedSourceInner.Unmodified.ReferenceNullability)
+    }
+
+    @Fact
+    func LookupMembers_OnMetadataTypeWithKeywordMemberNames_MatchesCollisionAwareEmittedSpellings() {
+        const source = `using System;
+namespace Demo
+{
+    public class KeywordHost
+    {
+        public int @if() => 1;
+        public int @for { get; set; }
+        public int for_ { get; set; }
+        public int @let;
+        public event EventHandler? @func;
+    }
+}
+`
+        using let fixture = CSharpFixture(source)
+        using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+        using let resolver = ReferenceResolver.WithReferences([]string{fixture.AssemblyPath})
+        Assert.True(resolver.TryResolveTypeSymbol("Demo.KeywordHost", out var hostType))
+        Assert.Null(hostType.ClrType)
+
+        let tree = SyntaxTree.Parse(SourceText.From("let x = 1\n", "Consumer.gs"))
+        let compilation = Compilation(resolver, tree)
+        let model = compilation.GetSemanticModel(tree)
+
+        // Keyword member names match both raw metadata names and G# collision-aware emitted spellings.
+        let ifMethod = Assert.Single(model.LookupMembers(0, hostType, "if_"))
+        Assert.Equal("if", ifMethod.Name)
+
+        // `for_` already exists on KeywordHost, so `@for` collides to `for__`.
+        let forProp = Assert.IsType[PropertySymbol](Assert.Single(model.LookupMembers(0, hostType, "for__")))
+        Assert.Equal("for", forProp.Name)
+
+        let letField = Assert.IsType[FieldSymbol](Assert.Single(model.LookupMembers(0, hostType, "let_")))
+        Assert.Equal("let", letField.Name)
+
+        let funcEvent = Assert.IsType[EventSymbol](Assert.Single(model.LookupMembers(0, hostType, "func_")))
+        Assert.Equal("func", funcEvent.Name)
+    }
+
+    @Fact
+    func LookupMembers_OnMetadataTypeWithTruncatedPropertySignature_SkipsUnreadableAndReturnsValidMembers() {
+        let dir = Path.Combine(AppContext.BaseDirectory, "issue5144-trunc-prop-" + Guid.NewGuid().ToString("N"))
+        Directory.CreateDirectory(dir)
+        try {
+            let assemblyPath = Path.Combine(dir, "TruncPropConsumer5144.dll")
+            File.WriteAllBytes(assemblyPath, BuildTruncatedPropertyAssembly("TruncPropConsumer5144"))
+
+            using let _ = MetadataModel.Override(MetadataModelMode.Handles)
+            using let resolver = ReferenceResolver.WithReferences([]string{assemblyPath})
+            Assert.True(resolver.TryResolveTypeSymbol("TruncDemo.Host", out var hostType))
+            Assert.Null(hostType.ClrType)
+
+            let tree = SyntaxTree.Parse(SourceText.From("let x = 1\n", "Consumer.gs"))
+            let compilation = Compilation(resolver, tree)
+            let model = compilation.GetSemanticModel(tree)
+
+            // Filtered and unfiltered lookup must skip the truncated private/public property signatures without throwing.
+            let ping = Assert.Single(model.LookupMembers(0, hostType, "Ping"))
+            Assert.Equal("Ping", ping.Name)
+
+            let allMembers = model.LookupMembers(0, hostType)
+            Assert.Contains(allMembers, (m Symbol) -> m.Name == "Count")
+            Assert.Contains(allMembers, (m Symbol) -> m.Name == "Ping")
+            Assert.DoesNotContain(allMembers, (m Symbol) -> m.Name == "BrokenPrivate")
+            Assert.DoesNotContain(allMembers, (m Symbol) -> m.Name == "BrokenPublic")
+        } finally {
+            if Directory.Exists(dir) {
+                Directory.Delete(dir, recursive: true)
+            }
+        }
+    }
+
+    private func BuildTruncatedPropertyAssembly(assemblyName string)[]uint8 {
+        let metadata = MetadataBuilder()
+        metadata.AddModule(
+            0,
+            metadata.GetOrAddString(assemblyName + ".dll"),
+            metadata.GetOrAddGuid(Guid.NewGuid()),
+            default(GuidHandle),
+            default(GuidHandle)
+        )
+        metadata.AddAssembly(
+            metadata.GetOrAddString(assemblyName),
+            Version(1, 0, 0, 0),
+            default(StringHandle),
+            default(BlobHandle),
+            cast[AssemblyFlags](0),
+            AssemblyHashAlgorithm.None
+        )
+        let coreRef = metadata.AddAssemblyReference(
+            metadata.GetOrAddString("System.Runtime"),
+            Version(10, 0, 0, 0),
+            default(StringHandle),
+            metadata.GetOrAddBlob([]uint8{0xB0, 0x3F, 0x5F, 0x7F, 0x11, 0xD5, 0x0A, 0x3A}),
+            cast[AssemblyFlags](0),
+            default(BlobHandle)
+        )
+        let objectRef = metadata.AddTypeReference(
+            coreRef,
+            metadata.GetOrAddString("System"),
+            metadata.GetOrAddString("Object")
+        )
+        metadata.AddTypeDefinition(
+            cast[TypeAttributes](0),
+            default(StringHandle),
+            metadata.GetOrAddString("<Module>"),
+            default(EntityHandle),
+            MetadataTokens.FieldDefinitionHandle(1),
+            MetadataTokens.MethodDefinitionHandle(1)
+        )
+        let countField = metadata.AddFieldDefinition(
+            FieldAttributes.Public,
+            metadata.GetOrAddString("Count"),
+            metadata.GetOrAddBlob([]uint8{0x06, 0x08})
+        )
+        let pingMethod = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.Static,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("Ping"),
+            metadata.GetOrAddBlob([]uint8{0x00, 0x00, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let brokenPublicGetter = metadata.AddMethodDefinition(
+            MethodAttributes.Public | MethodAttributes.SpecialName,
+            MethodImplAttributes.IL,
+            metadata.GetOrAddString("get_BrokenPublic"),
+            metadata.GetOrAddBlob([]uint8{0x20, 0x00, 0x08}),
+            -1,
+            MetadataTokens.ParameterHandle(1)
+        )
+        let host = metadata.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            metadata.GetOrAddString("TruncDemo"),
+            metadata.GetOrAddString("Host"),
+            objectRef,
+            countField,
+            pingMethod
+        )
+        // Private property (no public accessors) with truncated 1-byte signature blob (0x28).
+        let brokenPrivate = metadata.AddProperty(
+            PropertyAttributes.None,
+            metadata.GetOrAddString("BrokenPrivate"),
+            metadata.GetOrAddBlob([]uint8{0x28})
+        )
+        // Public property with truncated 1-byte signature blob (0x28).
+        let brokenPublic = metadata.AddProperty(
+            PropertyAttributes.None,
+            metadata.GetOrAddString("BrokenPublic"),
+            metadata.GetOrAddBlob([]uint8{0x28})
+        )
+        metadata.AddMethodSemantics(brokenPublic, MethodSemanticsAttributes.Getter, brokenPublicGetter)
+        metadata.AddPropertyMap(host, brokenPrivate)
+
+        let pe = ManagedPEBuilder(PEHeaderBuilder.CreateLibraryHeader(), MetadataRootBuilder(metadata), BlobBuilder())
+        let blob = BlobBuilder()
+        pe.Serialize(blob)
+        return blob.ToArray()
     }
 }

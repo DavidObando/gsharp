@@ -102,13 +102,19 @@ shared class SymbolDisplay {
             }
             case property is PropertySymbol {
                 if property.MetadataMember is {} metaProp {
+                    let displayPropertyType = if property.ReturnRefKind != RefKind.None &&
+                        !(MetadataMemberLookup.StripModifiers(property.Type) is ByRefTypeSymbol) {
+                        cast[TypeSymbol](ByRefTypeSymbol.Get(property.Type))
+                    } else {
+                        property.Type
+                    }
                     let builder = PartBuilder()
                     AppendMetadataProperty(
                         builder,
                         format,
                         property.ContainingType ?? metaProp.Owner,
                         property.Name,
-                        property.Type,
+                        displayPropertyType,
                         property.HasGetter,
                         property.HasSetter
                     )

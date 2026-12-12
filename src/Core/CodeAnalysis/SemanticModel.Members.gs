@@ -1847,11 +1847,10 @@ partial class SemanticModel {
     ) {
         using let nullabilityScope = NullabilityOptions.Enter(compilation.Nullability, compilation.PlatformNilChecks)
         let module = definition.Module
+        var scopeNames[]?string = nil
         for property in definition.Properties {
-            if !property.Signature.Parameters.IsEmpty {
-                continue
-            }
-            if name != nil && !string.Equals(property.Name, name, StringComparison.Ordinal) {
+            if name != nil &&
+                !MetadataMemberNameMatches(set, importContext, definition, property.Name, name, &scopeNames) {
                 continue
             }
             let getter = if !property.Getter.IsNil {
@@ -1876,6 +1875,9 @@ partial class SemanticModel {
             if isStatic && !includeStatic {
                 continue
             }
+            if !MetadataMemberLookup.HasCompleteReadableSignature(property) || !property.Signature.Parameters.IsEmpty {
+                continue
+            }
             if !isStatic && seenPropertyNames != nil && !seenPropertyNames.Add(property.Name) {
                 continue
             }
@@ -1893,7 +1895,8 @@ partial class SemanticModel {
                         propType = byRef.PointeeType
                     }
                     let returnRefKind = GetMetadataPropertyReturnRefKind(property, getter)
-                    let isInitOnly = setter != nil && IsMetadataInitOnlySetter(setter)
+                    let isInitOnly = setter != nil && MetadataMemberLookup.HasCompleteReadableSignature(setter) &&
+                        IsMetadataInitOnlySetter(setter)
                     let getterAccessibility = if getter == nil {
                         default(Accessibility?)
                     } else {
@@ -1912,7 +1915,7 @@ partial class SemanticModel {
                         hasSetter: setter != nil,
                         isAutoProperty: false,
                         isVirtual: accessor != nil && (accessor.Flags & MethodAttributes.Virtual) != 0,
-                        isOverride: false,
+                        isOverride: accessor != nil && IsMetadataOverrideAccessor(accessor),
                         isStatic: isStatic,
                         isInitOnly: isInitOnly,
                         getterAccessibility: getterAccessibility,
@@ -1934,7 +1937,11 @@ partial class SemanticModel {
             if isStatic && !includeStatic {
                 continue
             }
-            if name != nil && !string.Equals(field.Name, name, StringComparison.Ordinal) {
+            if name != nil &&
+                !MetadataMemberNameMatches(set, importContext, definition, field.Name, name, &scopeNames) {
+                continue
+            }
+            if !MetadataMemberLookup.HasCompleteReadableSignature(field) {
                 continue
             }
             let cachedField = metadataMembers.GetOrAdd(
@@ -1982,7 +1989,11 @@ partial class SemanticModel {
             if isStatic && !includeStatic {
                 continue
             }
-            if name != nil && !string.Equals(method.Name, name, StringComparison.Ordinal) {
+            if name != nil &&
+                !MetadataMemberNameMatches(set, importContext, definition, method.Name, name, &scopeNames) {
+                continue
+            }
+            if !MetadataMemberLookup.HasCompleteReadableSignature(method) {
                 continue
             }
             if !isStatic &&
@@ -2009,7 +2020,7 @@ partial class SemanticModel {
             result.Add(cachedMethod)
         }
         for ev in definition.Events {
-            if name != nil && !string.Equals(ev.Name, name, StringComparison.Ordinal) {
+            if name != nil && !MetadataMemberNameMatches(set, importContext, definition, ev.Name, name, &scopeNames) {
                 continue
             }
             let adder = if !ev.Adder.IsNil {
@@ -2022,6 +2033,9 @@ partial class SemanticModel {
             }
             let isStatic = (adder.Flags & MethodAttributes.Static) != 0
             if isStatic && !includeStatic {
+                continue
+            }
+            if !MetadataMemberLookup.HasCompleteReadableSignature(ev) {
                 continue
             }
             if !isStatic && seenEventNames != nil && !seenEventNames.Add(ev.Name) {
@@ -2043,7 +2057,7 @@ partial class SemanticModel {
                         Accessibility.Public,
                         isFieldLike: false,
                         isVirtual: (adder.Flags & MethodAttributes.Virtual) != 0,
-                        isOverride: false,
+                        isOverride: IsMetadataOverrideAccessor(adder),
                         isStatic: isStatic
                     )
                     symbol.MetadataMember = ev
@@ -2055,13 +2069,62 @@ partial class SemanticModel {
         }
     }
 
+    private func IsMetadataOverrideAccessor(accessor MetadataMethodSymbol) bool -> (
+        accessor.Flags & MethodAttributes.Virtual
+    ) != 0 &&
+        (accessor.Flags & MethodAttributes.NewSlot) == 0
+
+    private func MetadataMemberNameMatches(
+        set ReferenceImageSet,
+        importContext CompilationImportContext,
+        definition MetadataTypeSymbol,
+        rawName string,
+        emittedName string,
+        ref scopeNames[]?string
+    ) bool {
+        if string.Equals(rawName, emittedName, StringComparison.Ordinal) {
+            return true
+        }
+        if scopeNames == nil {
+            let names = List[string]()
+            let visited = HashSet[MetadataTypeSymbol](ReferenceEqualityComparer.Instance)
+            var current TypeSymbol? = definition
+            while current != nil {
+                let currentDef = MetadataTypeSubstitution.TryGetMetadataDefinition(set, current)
+                if currentDef == nil || !visited.Add(currentDef) {
+                    break
+                }
+                for p in currentDef.Properties {
+                    names.Add(p.Name)
+                }
+                for f in currentDef.Fields {
+                    names.Add(f.Name)
+                }
+                for e in currentDef.Events {
+                    names.Add(e.Name)
+                }
+                for m in currentDef.Methods {
+                    names.Add(m.Name)
+                }
+                current = MetadataTypeSubstitution.GetSubstitutedBaseType(set, current, importContext)
+            }
+            scopeNames = names.ToArray()
+        }
+        return string.Equals(
+            SyntaxFacts.GetEmittedIdentifier(rawName, IdentifierNameContext.General, scopeNames),
+            emittedName,
+            StringComparison.Ordinal
+        )
+    }
+
     private func GetMetadataPropertyReturnRefKind(
         property MetadataPropertySymbol,
         getter MetadataMethodSymbol?
     ) RefKind {
         let rawPropType = property.Signature.ReturnType
+        let getterReadable = getter != nil && MetadataMemberLookup.HasCompleteReadableSignature(getter)
         let isByRef = MetadataModifiers.Strip(rawPropType) is ByRefTypeSymbol ||
-            (getter != nil && MetadataModifiers.Strip(getter.Signature.ReturnType) is ByRefTypeSymbol)
+            (getterReadable && MetadataModifiers.Strip(getter!!.Signature.ReturnType) is ByRefTypeSymbol)
         if !isByRef {
             return RefKind.None
         }
@@ -2076,7 +2139,8 @@ partial class SemanticModel {
             return RefKind.RefReadOnly
         }
         if getter != nil {
-            if HasRequiredMetadataModifier(getter.Signature.ReturnType, "System.Runtime.InteropServices.InAttribute") {
+            if getterReadable &&
+                HasRequiredMetadataModifier(getter.Signature.ReturnType, "System.Runtime.InteropServices.InAttribute") {
                 return RefKind.RefReadOnly
             }
             let getterDef = reader.GetMethodDefinition(getter.Handle)
